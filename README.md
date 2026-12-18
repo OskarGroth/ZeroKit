@@ -165,6 +165,8 @@ ZeroKit was built in 3 days to prove the core systems architecture — not to pr
 | **Accessibility** | Lazy on-demand `NSAccessibility` / `UIAccessibilityElement` projection across 22 semantic roles (`AXSlider`, `AXPopUpButton`, `AXTextArea`, etc.) + modal focus trapping | Full VoiceOver document rotors, virtualized off-screen list row announcements, `accessibilityCustomActions` on iOS swipe rows, and automated AX regression testing |
 | **OS Integration** | `ZeroKitCanvasRepresentable` hybrid SwiftUI/AppKit embedding, App Store–safe `.systemDesktopGlass` fallback | Native cross-app Drag & Drop, Printing/PDF pagination, Services, and window-escaping native `NSMenu`/popovers (best handled via hybrid AppKit bridges rather than re-inventing inside the canvas) |
 
+The point isn't that a 3-day proof of concept already solves everything in the right-hand column — it's that **you never need all of it up front**, and **you're never blocked on Apple when you do**. Use native AppKit/UIKit where OS services win (`ZeroKitCanvasRepresentable`), and use this same agent-driven loop + invariant test suite to fill in only the exact right-column capabilities your app actually needs, on your own schedule.
+
 ---
 
 ## License, Media & Trademark Notice
