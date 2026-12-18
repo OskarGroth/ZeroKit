@@ -114,53 +114,54 @@ extension Lab12TimeMachineDesktop {
             dockBarRect = dockR
         }
 
-        // --- CONTINUOUSLY BLENDED DOCK SHELF LAYERS (ZERO HARD CUTS!) ---
+        // --- SINGLE UNIFIED GPU-MORPHING DOCK SILHOUETTE (ZERO DOUBLE EDGES OR GHOSTED STACKED RECTANGLES!) ---
+        // Across 2001 -> 2007 -> 2014 -> 2026, ONE continuous physical Dock shape morphs its width,
+        // horizon height, 3D perspective trapezoid slant, top/bottom corner radii, bottom lift, and material!
+        let sideExt: CGFloat = (6.0 * CGFloat(d01) + 26.0 * CGFloat(d07) + 2.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
+        let topInset: CGFloat = (4.0 * CGFloat(d01) + 20.0 * CGFloat(d07) + 3.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
 
-        // Layer A: 2001 OS X Aqua Flush Translucent White Horizontal Pinstripe Shelf (match ref_2001_puma.png!)
-        if d01 > 0.005 {
-            let a01 = d01 * dockVis
-            let aquaDockR = CGRect(x: dockR.minX - 6, y: dockR.minY + 4 * uiScale, width: dockR.width + 12, height: dockH - 4 * uiScale)
-            ctx.addRect(aquaDockR, radiusPt: 0, fill: SIMD4(0.95, 0.97, 1.0, 0.56 * a01), fillBottom: SIMD4(0.86, 0.90, 0.96, 0.68 * a01), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-            // Subtle authentic horizontal Aqua pinstripes across Dock strip
-            var py = aquaDockR.minY + 2
-            while py < aquaDockR.maxY - 1 {
-                ctx.addRect(CGRect(x: aquaDockR.minX + 1, y: py, width: aquaDockR.width - 2, height: 1.0), fill: SIMD4(1, 1, 1, 0.24 * a01), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                py += 3.0
-            }
-            // Crisp 1px bright white rim on Top, Left, and Right edges ONLY (flush bottom!)
-            ctx.addRect(CGRect(x: aquaDockR.minX, y: aquaDockR.minY, width: aquaDockR.width, height: 1.0), fill: SIMD4(1, 1, 1, 0.82 * a01), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: aquaDockR.minX, y: aquaDockR.minY, width: 1.0, height: aquaDockR.height), fill: SIMD4(1, 1, 1, 0.72 * a01), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: aquaDockR.maxX - 1, y: aquaDockR.minY, width: 1.0, height: aquaDockR.height), fill: SIMD4(1, 1, 1, 0.72 * a01), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-        }
-
-        // Layer B: 2007 OS X Leopard 3D Perspective Mirror Glass Table + Realistic Smoked Front Glass Bezel (match ref_2007_leopard.png!)
-        if d07 > 0.005 {
-            let a07 = d07 * dockVis
-            // Blend width smoothly by d07^2 so zero stepped double outline during 2.5 / 3.5 scrub!
-            let shelfExpand = 26.0 * uiScale * CGFloat(d07 * d07)
-            let shelfR = CGRect(x: dockR.minX - shelfExpand, y: dockR.minY + 20 * uiScale, width: dockR.width + shelfExpand * 2, height: dockH - 20 * uiScale)
-            ctx.addRect(shelfR, radiusPt: 1, fill: SIMD4(0.76, 0.78, 0.82, 1), opacity: a07, clipPt: deskR, layer: .overlay, specialMaterial: 9.0, specialStrength: d07, bypassEraMorph: true)
-        }
-
-        // Layer C+D: Single unified morphing glass silhouette across 2014 Yosemite flush slab -> 2026 Floating Liquid Glass capsule (ZERO double shelf edge at 4.5!)
-        let modernW = (d14 + d26) * dockVis
-        if modernW > 0.005 {
+        if d26 <= 0.005 {
+            // 2001 Aqua <-> 2007 Leopard 3D Perspective Mirror Shelf <-> 2014 Yosemite Frosted Slab:
+            // ONE single GPU SDF draw call (`specialMaterial == 9.0`) morphs width, height, 3D slant, top radius & material!
+            let topRPt: Float = (0.0 * d01 + 1.5 * d07 + 5.5 * d14) * Float(uiScale)
+            let unifiedR = CGRect(
+                x: dockR.minX - sideExt,
+                y: dockR.minY + topInset,
+                width: dockR.width + sideExt * 2,
+                height: max(12, dockH - topInset)
+            )
+            ctx.addRect(
+                unifiedR,
+                radiusPt: 0,
+                fill: SIMD4<Float>(d01, d07, d14, 1.0),
+                opacity: dockVis,
+                clipPt: deskR,
+                layer: .overlay,
+                specialMaterial: 9.0,
+                specialStrength: topRPt,
+                bypassEraMorph: true
+            )
+        } else {
+            // 2014 Yosemite flush frosted slab <-> 2026 Floating Liquid Glass capsule:
+            // Seamlessly continues from the exact same `sideExt=2, topInset=3, topR=5.5` geometry at eraProgress == 4.0!
             let t26 = d26 / max(0.001, d14 + d26)
             let flushExt = CGFloat(1.0 - t26) * 8.0 * uiScale
-            let topInset = CGFloat(1.0 - t26) * 3.0 * uiScale
-            let sideExt = CGFloat(1.0 - t26) * 2.0
-            let morphR = CGRect(x: dockR.minX - sideExt, y: dockR.minY + topInset, width: dockR.width + sideExt * 2, height: dockR.height - topInset + flushExt)
-            let morphRad = Float((5.0 * (1.0 - t26) + 18.0 * t26)) * Float(uiScale)
+            let morphR = CGRect(
+                x: dockR.minX - sideExt,
+                y: dockR.minY + topInset,
+                width: dockR.width + sideExt * 2,
+                height: dockR.height - topInset + flushExt
+            )
+            let morphRad = Float(5.5 * (1.0 - t26) + 18.0 * t26) * Float(uiScale)
             if t26 > 0.02 {
-                ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), opacity: t26 * modernW, clipPt: deskR, layer: .overlay)
+                ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
             }
             if t26 >= 0.995 {
-                ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: modernW, clipPt: deskR, layer: .overlay)
+                ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: dockVis, clipPt: deskR, layer: .overlay)
             } else {
-                // Smoothly blend Yosemite light frosted tint -> 2026 Liquid Glass tint on ONE unified rect!
                 let tint = SIMD4<Float>(0.92, 0.93, 0.96, 0.56 * (1.0 - t26))
                 let bord = SIMD4<Float>(1, 1, 1, 0.65 * (1.0 - t26) + 0.16 * t26)
-                ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: modernW, clipPt: deskR, layer: .overlay)
+                ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: dockVis, clipPt: deskR, layer: .overlay)
             }
         }
 

@@ -1897,7 +1897,7 @@ fragment float4 uiSurfaceFragment(
     }
 
     // Fast-path for unrounded borderless solid/gradient quads (hairlines, cells, backdrop scrims)
-    if (mode <= 0.5 && radius < 0.25 && borderW <= 0.05) {
+    if (mode <= 0.5 && radius < 0.25 && borderW <= 0.05 && in.params2.y < 0.5) {
         float gradMode = in.params1.y;
         float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
         float gradT = uvLocal.y;
@@ -2399,28 +2399,76 @@ fragment float4 uiSurfaceFragment(
             rgb = saturate(procCol);
             alpha = saturate(1.0 - w26);
         } else {
-            // Special Material 9: 2007 OS X Leopard Iconic 3D Perspective Mirror Glass Dock Shelf!
-            float2 uvD = uvLocal;
-            float y = saturate(uvD.y);
-            // Perspective trapezoid narrowing cleanly toward top edge (authentic 10.5 glass table angle)
-            float insetX = (1.0 - y) * 0.058;
-            float inTrap = smoothstep(insetX - 0.005, insetX + 0.005, uvD.x) * (1.0 - smoothstep(1.0 - insetX - 0.005, 1.0 - insetX + 0.005, uvD.x));
-            // Neutral cool-silver mirrored glass top surface (NOT pale blue!)
+            // Special Material 9: Unified Single-Shape GPU Morphing macOS Dock Silhouette!
+            // Smoothly morphs ONE continuous physical shape across:
+            //   2001 OS X Aqua (flush white pinstripe slab, 0pt radius, vertical sides)
+            //   <-> 2007 OS X Leopard (wide 3D perspective trapezoid mirror table + smoked front glass bevel)
+            //   <-> 2014 OS X Yosemite (flush live-blurred frosted light vibrancy slab, 5.5pt rounded top corners)
+            // Weights arrive in `in.fillColor.xyz = (d01, d07, d14)` and `in.params2.w = topRadiusPt`.
+            float d01 = saturate(in.fillColor.x);
+            float d07 = saturate(in.fillColor.y);
+            float d14 = saturate(in.fillColor.z);
+            float wSum = max(0.0001, d01 + d07 + d14);
+            d01 /= wSum; d07 /= wSum; d14 /= wSum;
+
+            float2 pPt = in.localPos / backing0;
+            float2 halfPt = max(halfSize / backing0, float2(1.0));
+            float y = saturate(uvLocal.y);
+            float topRPt = clamp(in.params2.w, 0.0, min(halfPt.x * 0.45, halfPt.y * 0.90));
+
+            // Continuous perspective trapezoid slant (0.0 in 2001/2014 <-> 0.058 in 2007 Leopard!)
+            float slant = 0.058 * d07;
+            float hwY = max(2.0, halfPt.x * (1.0 - 2.0 * slant * (1.0 - y)));
+
+            // Exact continuous SDF: rounded top corners (`topRPt`), crisp flush square bottom edge!
+            float rC = (pPt.y < 0.0) ? topRPt : 0.0;
+            float2 qD = abs(float2(pPt.x, pPt.y)) - float2(max(1.0, hwY - rC), max(1.0, halfPt.y - rC));
+            float dDock = length(max(qD, 0.0)) + min(max(qD.x, qD.y), 0.0) - rC;
+            float aaPt = max(fwidth(dDock), 0.5 / backing0);
+            float dockMask = 1.0 - smoothstep(-aaPt * 0.65, aaPt * 0.65, dDock);
+            if (dockMask <= 0.001) discard_fragment();
+
+            // Sample live blurred desktop wallpaper for 2014 Yosemite frosted vibrancy (and subtle 2001/2007 translucency)
+            float2 minUV = float2(0.0005);
+            float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
+            float lod14 = appleBlurRadiusToLod(18.0);
+            float4 bg14Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(lod14));
+            float3 bg14 = (bg14Raw.a > 1e-4) ? saturate(bg14Raw.rgb / bg14Raw.a) : float3(0.45);
+
+            // 1) 2001 OS X Aqua: translucent white-blue horizontal pinstripe slab + crisp 1pt bright white top/side rim
+            float3 aquaGrad = mix(float3(0.95, 0.97, 1.0), float3(0.86, 0.90, 0.96), y);
+            float stripe01 = step(0.66, fract((in.pixelPos.y / backing0) / 3.0));
+            float3 col01 = mix(aquaGrad, float3(1.0), stripe01 * 0.24);
+            float a01 = mix(0.56, 0.68, y);
+
+            // 2) 2007 OS X Leopard: neutral cool-silver 3D mirror glass table + smoked front glass lip + specular ridge
             float3 glassTop = mix(float3(0.56, 0.57, 0.60), float3(0.80, 0.81, 0.84), y);
-            // Subtle glossy vertical specular sheen across table
-            float streak = exp(-pow((uvD.x - 0.5) * 2.8, 2.0)) * 0.14;
-            float3 shelfCol = saturate(glassTop + float3(streak));
-            // Crisp bright 1px white specular ridge along the top edge of the front glass bevel, darker smoked front edge below
+            float streak = exp(-pow((uvLocal.x - 0.5) * 2.8, 2.0)) * 0.14;
+            float3 col07 = saturate(glassTop + float3(streak));
             float lip = smoothstep(0.84, 0.87, y);
             float3 frontFace = mix(float3(0.42, 0.43, 0.46), float3(0.22, 0.23, 0.26), saturate((y - 0.86) / 0.14));
-            shelfCol = mix(shelfCol, frontFace, lip);
+            col07 = mix(col07, frontFace, lip);
             float edgeLine = smoothstep(0.82, 0.85, y) * (1.0 - smoothstep(0.86, 0.89, y));
-            shelfCol = mix(shelfCol, float3(1.0), edgeLine * 0.92);
-            // Subtle crisp side glass bevel edges
-            float sideEdge = (1.0 - smoothstep(insetX, insetX + 0.008, uvD.x)) + smoothstep(1.0 - insetX - 0.008, 1.0 - insetX, uvD.x);
-            shelfCol = mix(shelfCol, float3(0.95, 0.96, 0.98), saturate(sideEdge) * 0.35);
-            rgb = shelfCol;
-            alpha = inTrap * mix(0.56, 0.84, lip) * saturate(in.params2.w > 0.01 ? in.params2.w : 1.0);
+            col07 = mix(col07, float3(1.0), edgeLine * 0.92);
+            float a07 = mix(0.58, 0.86, lip);
+
+            // 3) 2014 OS X Yosemite: live blurred frosted light glass vibrancy matching addLiquidGlass at eraProgress == 4.0!
+            float3 col14 = mix(bg14, float3(0.92, 0.93, 0.96), 0.56);
+            float a14 = 0.96;
+
+            // Continuous material blend on ONE single unified silhouette!
+            rgb = col01 * d01 + col07 * d07 + col14 * d14;
+            float baseA = a01 * d01 + a07 * d07 + a14 * d14;
+
+            // Crisp continuous SDF rim along top + left/right edges (omitting flush bottom edge!)
+            float notBottom = 1.0 - smoothstep(halfPt.y - 1.6, halfPt.y - 0.4, pPt.y);
+            float rimW = 1.0 * d01 + 1.0 * d07 + 0.75 * d14;
+            float rimMask = (1.0 - smoothstep(rimW - aaPt, rimW + aaPt, -dDock)) * notBottom;
+            float rimA = 0.80 * d01 + 0.36 * d07 + 0.65 * d14;
+            rgb = mix(rgb, float3(0.98, 0.99, 1.0), rimMask * rimA);
+            baseA = max(baseA, rimMask * rimA * 0.92);
+
+            alpha = dockMask * baseA;
         }
     } else if (bypassAutoEra < 0.5 && in.eraProgress < 4.999 && alpha > 0.35 && in.rect.z >= 14.0 * backing0 && in.rect.w >= 12.0 * backing0) {
         // 40-Year Apple UI Era Morph on Solid Buttons, Pills, Switches, and Cards (exact identity at eraProgress >= 4.999)
