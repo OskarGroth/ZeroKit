@@ -1,0 +1,90 @@
+// swift-tools-version: 5.10
+import PackageDescription
+
+let package = Package(
+    name: "ZeroKit",
+    platforms: [
+        .macOS(.v14),
+        .iOS(.v17)
+    ],
+    products: [
+        .library(name: "ZeroKitCore", targets: ["ZeroKitCore"]),
+        .library(name: "ZeroKitMac", targets: ["ZeroKitMac"]),
+        .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
+        .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
+        .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"])
+    ],
+    targets: [
+        .target(
+            name: "ZeroKitCore",
+            path: "Sources/ZeroKitCore",
+            linkerSettings: [
+                .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("IOSurface")
+            ]
+        ),
+        .target(
+            name: "ZeroKitMac",
+            dependencies: ["ZeroKitCore"],
+            path: "Sources/ZeroKitMac",
+            linkerSettings: [
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("SwiftUI", .when(platforms: [.macOS]))
+            ]
+        ),
+        .target(
+            name: "ZeroKitIOS",
+            dependencies: ["ZeroKitCore"],
+            path: "Sources/ZeroKitIOS",
+            linkerSettings: [
+                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("SwiftUI", .when(platforms: [.iOS]))
+            ]
+        ),
+        .target(
+            name: "ZeroKitShowcaseKit",
+            dependencies: ["ZeroKitCore", "ZeroKitMac"],
+            path: "Sources/ZeroKitShowcase",
+            resources: [
+                .copy("Resources/Photos"),
+                .copy("Resources/EraIcons")
+            ],
+            linkerSettings: [
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("SwiftUI", .when(platforms: [.macOS])),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("CoreMedia")
+            ]
+        ),
+        .executableTarget(
+            name: "ZeroKitShowcase",
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitShowcaseKit"],
+            path: "Sources/ZeroKitShowcaseApp",
+            linkerSettings: [
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("SwiftUI", .when(platforms: [.macOS])),
+                .linkedFramework("Metal"),
+                .linkedFramework("QuartzCore")
+            ]
+        ),
+        .testTarget(
+            name: "ZeroKitTests",
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitShowcaseKit"],
+            path: "Tests/ZeroKitTests"
+        )
+    ]
+)

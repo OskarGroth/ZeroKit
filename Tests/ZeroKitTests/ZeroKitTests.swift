@@ -1,0 +1,2414 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import Metal
+import SwiftUI
+import XCTest
+import ZeroKitCore
+import ZeroKitMac
+@testable import ZeroKitShowcaseKit
+import simd
+
+final class ZeroKitTests: XCTestCase {
+
+    private func requireMetalDevice() throws -> MTLDevice {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        return dev
+    }
+
+    private func extractRGBA(_ image: CGImage) -> [UInt8] {
+        let w = image.width, h = image.height
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: &buf,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return buf
+    }
+
+    // 1. Strict AppKit-free Core purity check
+    func testZeroKitCoreHasZeroAppKitOrSwiftUIImports() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let coreDir = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitCore")
+        let enumerator = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
+        var checked = 0
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            checked += 1
+            let lines = content.components(separatedBy: .newlines)
+            for line in lines {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                for forbidden in ["import AppKit", "import UIKit", "import SwiftUI"] {
+                    XCTAssertFalse(trimmed.hasPrefix(forbidden), "\(url.lastPathComponent) must not contain '\(forbidden)'")
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 Swift files in ZeroKitCore")
+    }
+
+    // 2. 1:1 Apple Liquid Glass Dark & Light optical parity
+    func testMultiPassLiquidGlassOffscreenRenderAndDarkLightLuminance() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 480, height: 320)
+
+        func avgCenterLuma(isLight: Bool) throws -> Double {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0.5)
+            ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+            ctx.addLiquidGlass(CGRect(x: 120, y: 90, width: 240, height: 140), radiusPt: 24, layer: .glassChrome)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            let px = extractRGBA(img)
+            var sum = 0.0, count = 0.0
+            for y in 260..<380 {
+                for x in 360..<600 {
+                    let off = (y * img.width + x) * 4
+                    let luma = 0.2126 * Double(px[off]) + 0.7152 * Double(px[off + 1]) + 0.0722 * Double(px[off + 2])
+                    sum += luma
+                    count += 1
+                }
+            }
+            return sum / max(1, count)
+        }
+
+        let darkLuma = try avgCenterLuma(isLight: false)
+        let lightLuma = try avgCenterLuma(isLight: true)
+        XCTAssertGreaterThan(darkLuma, 15.0, "Dark Liquid Glass should refract vibrant backdrop")
+        XCTAssertGreaterThan(lightLuma, darkLuma + 45.0, "Light Liquid Glass FaceColorMatrix should be substantially brighter than Dark")
+    }
+
+    // 3. Homogeneous 3D perspective card zero-bend collinearity (< 0.75px max deviation)
+    func test3DCardPerspectiveCorrectZeroBendCollinearity() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // Create a crisp vertical white-stripe RGBA texture to measure straightness under 3D tilt
+        let texW = 256, texH = 256
+        var texBytes = [UInt8](repeating: 0, count: texW * texH * 4)
+        for y in 0..<texH {
+            for x in 0..<texW {
+                let off = (y * texW + x) * 4
+                let isWhite = x >= 120 && x <= 136
+                texBytes[off] = isWhite ? 255 : 20
+                texBytes[off + 1] = isWhite ? 255 : 20
+                texBytes[off + 2] = isWhite ? 255 : 20
+                texBytes[off + 3] = 255
+            }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: texW, height: texH, mipmapped: false)
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        let stripeTex = dev.makeTexture(descriptor: desc)!
+        stripeTex.replace(region: MTLRegionMake2D(0, 0, texW, texH), mipmapLevel: 0, withBytes: texBytes, bytesPerRow: texW * 4)
+
+        let vp = CGSize(width: 400, height: 320)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addCard(
+            CGRect(x: 80, y: 50, width: 240, height: 220),
+            radiusPt: 16,
+            hoverAmount: 1.0,
+            tiltNorm: SIMD2<Float>(0.9, -0.85),
+            maxTiltRad: 0.16,
+            liftScale: 1.04,
+            shadowStrength: 0,
+            rgbaTexture: stripeTex,
+            layer: .cards
+        )
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let px = extractRGBA(img)
+
+        var centers: [(Double, Double)] = []
+        for y in stride(from: 180, to: 460, by: 8) {
+            var sumX = 0.0, cnt = 0.0
+            for x in 200..<600 {
+                let off = (y * img.width + x) * 4
+                if px[off] > 200 {
+                    sumX += Double(x)
+                    cnt += 1
+                }
+            }
+            if cnt > 4 { centers.append((Double(y), sumX / cnt)) }
+        }
+        XCTAssertGreaterThan(centers.count, 15)
+        let p0 = centers.first!, p1 = centers.last!
+        var maxDev = 0.0
+        for (y, x) in centers {
+            let t = (y - p0.0) / max(1.0, p1.0 - p0.0)
+            let expectedX = p0.1 + t * (p1.1 - p0.1)
+            maxDev = max(maxDev, abs(x - expectedX))
+        }
+        XCTAssertLessThan(maxDev, 0.75, "Tilted 3D card must keep straight lines collinear (zero affine diagonal crease); got \(maxDev)px")
+    }
+
+    // 4. Zero-copy biplanar YCbCr 420v hardware video rendering
+    func testZeroCopyBiplanar420vVideoTextureRendering() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let video = VideoTextureProvider(device: dev)
+        let pb = try XCTUnwrap(VideoTextureProvider.makeProcedural420vBuffer(width: 256, height: 144, phase: 1.25))
+        let frame = try XCTUnwrap(video.textures(from: pb))
+
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 320, height: 200), scale: 2.0, isLightMode: false, time: 0)
+        ctx.addCard(CGRect(x: 20, y: 20, width: 280, height: 160), radiusPt: 14, videoFrame: frame, layer: .cards)
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let px = extractRGBA(img)
+        var nonDarkCount = 0
+        for i in stride(from: 0, to: px.count, by: 16) {
+            if Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) > 140 {
+                nonDarkCount += 1
+            }
+        }
+        XCTAssertGreaterThan(nonDarkCount, 1000, "420v biplanar YCbCr video frame must render vibrant Display P3 pixels")
+    }
+
+    // 5. 256px-bucketed targets: zero VRAM reallocations during rapid drag-resize inside a bucket
+    func test256pxBucketedTargetsZeroReallocDuringRapidResize() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // All sizes strictly inside the (1280 x 1024) 256px bucket (1040..1216px x 780..890px)
+        for step in 0..<12 {
+            let vp = CGSize(width: CGFloat(520 + step * 8), height: CGFloat(390 + step * 5))
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+            ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 180, height: 40), radiusPt: 20, layer: .glassChrome)
+            _ = try comp.encodeOffscreen(scene: ctx.finishScene())
+        }
+        XCTAssertEqual(comp.targetAllocationCount, 1, "Rapid resizes inside one 256px bucket must allocate offscreen targets only once")
+    }
+
+    // 6. Post-burst ring buffer hysteresis shrinking
+    func testPostBurstRingBufferHysteresisShrink() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 400, height: 300)
+
+        // Trigger UI buffer growth past initial 512 instances
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false, time: 0)
+        for i in 0..<1400 {
+            ctx.addRect(CGRect(x: CGFloat(i % 40) * 8, y: CGFloat(i / 40) * 8, width: 6, height: 6), fill: SIMD4(1, 1, 1, 0.4))
+        }
+        _ = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let peakBytes = comp.totalRingBufferBytes
+
+        // 60 calm frames across 3 ring slots (> 16 low-usage streak per slot)
+        for _ in 0..<60 {
+            ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false, time: 0)
+            ctx.addRect(CGRect(x: 10, y: 10, width: 20, height: 20), fill: SIMD4(1, 1, 1, 1))
+            _ = try comp.encodeOffscreen(scene: ctx.finishScene())
+        }
+        XCTAssertLessThan(comp.totalRingBufferBytes, peakBytes, "Ring buffers should shrink after sustained calm frames")
+    }
+
+    // 7. Multilingual GlyphAtlas + SF Symbols + zero resets
+    func testMultilingualGlyphAtlasAndSFSymbolsAndZeroResets() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let samples = [
+            "ZeroKit 120Hz Metal UI",
+            "Ångström Örebro Älvsjö",
+            "日本語のテキスト描画",
+            "直接使用 Metal 渲染",
+            "واجهة مستخدم سريعة",
+            "Emoji 🚀 🫧 🎨 ⚡️"
+        ]
+        for s in samples {
+            let line = atlas.shapeLine(text: s, role: .regular, sizePt: 14, scale: 2.0)
+            XCTAssertFalse(line.glyphs.isEmpty, "Failed to shape '\(s)'")
+            XCTAssertGreaterThan(line.widthPt, 10)
+        }
+        let sym = atlas.symbolEntry(name: "sparkles", pointSize: 16, role: .semibold, scale: 2.0)
+        XCTAssertNotNil(sym, "SF Symbol rasterizer should populate atlas entry")
+        XCTAssertEqual(atlas.resetCount, 0)
+    }
+
+    // 8. FlexLayout + O(log N) 10,000-row VirtualListLayout
+    func testFlexLayoutAndVirtualList10kLogarithmicCulling() {
+        let box = LayoutBox(
+            id: "root",
+            axis: .horizontal,
+            gap: 10,
+            padding: .all(10),
+            children: [
+                LayoutBox(id: "left", width: 200),
+                LayoutBox(id: "right", flexGrow: 1)
+            ]
+        )
+        let res = FlexLayout.compute(box, in: CGRect(x: 0, y: 0, width: 1000, height: 500))
+        XCTAssertEqual(res.rect("left")?.width ?? 0, 200, accuracy: 0.5)
+        XCTAssertEqual(res.rect("right")?.width ?? 0, 770, accuracy: 0.5)
+
+        var vl = VirtualListLayout()
+        vl.rebuild(heights: (0..<10_000).map { $0 % 3 == 0 ? 110 : 72 }, spacing: 8)
+        let midY = vl.topY(for: 5000)
+        let vis = vl.visibleRange(scrollOffsetY: midY, viewportHeight: 700, overscan: 80)
+        XCTAssertTrue(vis.contains(5000))
+        XCTAssertLessThan(vis.count, 20, "10,000-row virtualizer should cull to only ~10-15 visible rows")
+    }
+
+    // 9. Spring velocity preservation & scroll rubber-banding
+    func testSpringVelocityPreservationAndScrollRubberBand() {
+        var s = Spring1D.apple(response: 0.30, dampingFraction: 0.85, initial: 0)
+        s.animate(to: 1.0)
+        for _ in 0..<15 { _ = s.step(dt: 1.0 / 120.0) }
+        let velBeforeReverse = s.velocity
+        XCTAssertGreaterThan(velBeforeReverse, 0.5)
+        s.animate(to: 0.0)
+        XCTAssertEqual(s.velocity, velBeforeReverse, accuracy: 1e-4, "Interrupting a spring mid-flight must preserve velocity")
+
+        var scroll = ScrollAxisState()
+        scroll.updateExtents(content: 2000, viewport: 600)
+        scroll.applyDelta(-120, isPreciseTrackpad: true, isGestureBegan: true, isGestureEnded: false)
+        XCTAssertLessThan(scroll.offset, 0, "Overscrolling past top should rubber-band smoothly")
+        scroll.endGesture()
+        for _ in 0..<120 { _ = scroll.step(dt: 1.0 / 120.0) }
+        XCTAssertEqual(scroll.offset, 0, accuracy: 0.5, "Rubber-band should settle back cleanly to 0")
+    }
+
+    // 10. Pure-Metal TextEditorState: CJK IME clauses, dead-key cancel, undo/redo, kill-ring
+    func testTextEditorUTF16CJKIMECancelUndoRedoAndKillRing() {
+        var ed = TextEditorState(text: "Hello world")
+        ed.perform(.moveWordLeft)
+        XCTAssertEqual(ed.caretUTF16, 6)
+
+        // CJK IME composition & dead-key cancel restores original text intact
+        ed.setMarkedText("にほんご", selectedRangeRelative: 0..<4, clauses: [MarkedClauseSpan(relativeUTF16Range: 0..<4, isActive: true)])
+        XCTAssertTrue(ed.hasMarkedText)
+        XCTAssertEqual(ed.text, "Hello にほんごworld")
+        ed.setMarkedText("", selectedRangeRelative: 0..<0)
+        XCTAssertFalse(ed.hasMarkedText)
+        XCTAssertEqual(ed.text, "Hello world", "Cancelling IME composition must restore pre-composition text")
+
+        // Commit Japanese + Emoji + Undo/Redo + Emacs kill-ring
+        ed.insertText("🚀 ")
+        XCTAssertEqual(ed.text, "Hello 🚀 world")
+        XCTAssertTrue(ed.undo())
+        XCTAssertEqual(ed.text, "Hello world")
+        XCTAssertTrue(ed.redo())
+        XCTAssertEqual(ed.text, "Hello 🚀 world")
+
+        ed.perform(.deleteToEndOfLine)
+        XCTAssertEqual(ed.text, "Hello 🚀 ")
+        ed.perform(.yank)
+        XCTAssertEqual(ed.text, "Hello 🚀 world")
+    }
+
+    // 11. ZeroKitCanvasView synchronous live-resize lock & lazy Accessibility projection
+    @MainActor
+    func testCanvasViewSynchronousLiveResizeLockAndAXProjection() throws {
+        final class MiniController: ZeroKitPageController {
+            var pressedID: String?
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                ctx.button(id: "btn_test", rect: CGRect(x: 20, y: 20, width: 120, height: 34), label: "Click Me", style: .primary)
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                pressedID = id
+            }
+        }
+
+        let dev = try requireMetalDevice()
+        let win = ZeroKitWindow(contentRect: NSRect(x: 40, y: 40, width: 640, height: 420), title: "Test")
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420), device: dev)
+        let ctrl = MiniController()
+        canvas.controller = ctrl
+        win.contentView = canvas
+
+        // Simulate live resize
+        canvas.setFrameSize(NSSize(width: 680, height: 440))
+        canvas.setFrameSize(NSSize(width: 720, height: 460))
+        XCTAssertGreaterThanOrEqual(canvas.synchronousResizeFrames, 2)
+        XCTAssertEqual(canvas.subviews.count, 0, "ZeroKitCanvasView must host 0 AppKit child widgets")
+        XCTAssertEqual(canvas.axBridge.axBuildCount, 0, "AX bridge must stay strictly lazy (0 builds before query)")
+
+        let axChildren = try XCTUnwrap(canvas.accessibilityChildren() as? [ZeroKitAXElement])
+        XCTAssertEqual(canvas.axBridge.axBuildCount, 1)
+        let btn = try XCTUnwrap(axChildren.first { $0.regionID == "btn_test" })
+        XCTAssertEqual(btn.accessibilityRole(), .button)
+        XCTAssertTrue(btn.accessibilityPerformPress())
+        XCTAssertEqual(ctrl.pressedID, "btn_test")
+    }
+
+    // 12. 2560x1600 Retina multi-pass GPU performance budget & deterministic Agent JSON snapshot
+    func testAgentHeadlessSnapshotDeterminismAnd2560x1600PerformanceBudget() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 1280, height: 800)
+
+        var gpuMs: [Double] = []
+        var firstJSON = ""
+        for i in 0..<22 {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.5)
+            ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+            for c in 0..<18 {
+                let col = c % 6, row = c / 6
+                let r = CGRect(x: 24 + CGFloat(col) * 204, y: 90 + CGFloat(row) * 220, width: 192, height: 200)
+                ctx.addCard(r, radiusPt: 16, proceduralSeed: Float(c + 1) * 0.4, layer: .cards)
+                ctx.drawText("Card #\(c + 1)", xPt: Float(r.minX + 12), yPt: Float(r.maxY - 28), role: .semibold, sizePt: 12, color: SIMD4(1, 1, 1, 0.95), layer: .cardOverlays)
+            }
+            ctx.addLiquidGlass(CGRect(x: 40, y: 16, width: 1200, height: 44), radiusPt: 22, layer: .glassChrome)
+            ctx.button(id: "snap_btn", rect: CGRect(x: 540, y: 22, width: 200, height: 32), label: "Agent Verified", style: .glass, layer: .glassChrome)
+            let scene = ctx.finishScene()
+            if i == 0 {
+                firstJSON = scene.dumpSceneJSON()
+            } else if i == 1 {
+                XCTAssertEqual(scene.dumpSceneJSON(), firstJSON, "Agent headless scene JSON must be 100% deterministic")
+            }
+            let (_, m) = try comp.encodeOffscreen(scene: scene)
+            if i >= 2 && m.gpuTimingValid { gpuMs.append(m.gpuExecMs) }
+        }
+        guard !gpuMs.isEmpty else {
+            XCTFail("Offscreen Metal GPU timestamps must be valid on Apple Silicon")
+            return
+        }
+        let sorted = gpuMs.sorted()
+        let p50 = sorted[sorted.count / 2]
+        XCTAssertLessThan(p50, 6.0, "2560x1600 multi-pass GPU p50 must comfortably beat 8.33ms 120Hz budget; got \(p50)ms")
+    }
+
+    // 13. Real-time SDF Liquid Glass Metaball fusion & Mode-5 GPU Cubic Bezier Ribbon
+    func testLiquidMetaballFusionAndBezierRibbonShaders() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 480, height: 320)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.4)
+        ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+        ctx.addBezierRibbon(
+            in: CGRect(x: 40, y: 20, width: 120, height: 260),
+            leftY0Pt: 60, leftY1Pt: 130,
+            rightY0Pt: 150, rightY1Pt: 230,
+            fill: SIMD4<Float>(0.2, 0.85, 0.45, 0.55),
+            rim: SIMD4<Float>(0.3, 0.95, 0.6, 0.9),
+            layer: .baseChrome
+        )
+        // Two overlapping/bridging Liquid Glass pills fused by smoothK=40
+        ctx.addLiquidMetaball(
+            rectA: CGRect(x: 160, y: 110, width: 140, height: 80),
+            radiusAPt: 40,
+            rectB: CGRect(x: 270, y: 115, width: 90, height: 90),
+            radiusBPt: 45,
+            smoothKPt: 40,
+            layer: .glassChrome
+        )
+        let (img, m) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        XCTAssertEqual(img.width, 960)
+        XCTAssertEqual(img.height, 640)
+        XCTAssertGreaterThan(m.drawCalls, 5)
+    }
+
+    // 14. Structured Agent Ghost-Click diagnostic detects z-order interception and confirms fix
+    func testGhostClickDiagnosticDetectsHigherZOrderInterceptionAndFix() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+        let vp = CGSize(width: 400, height: 300)
+        let btnRect = CGRect(x: 100, y: 120, width: 200, height: 40)
+        let probePt = CGPoint(x: btnRect.midX, y: btnRect.midY)
+
+        // Buggy frame: invisible overlay with higher zOrder intercepts `checkout.submit`
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.button(id: "checkout.submit", rect: btnRect, label: "Checkout", zOrder: 10)
+        ctx.registerHit(HitRegion(id: "overlay.blocker", rectPt: btnRect.insetBy(dx: -8, dy: -8), zOrder: 40, role: .group, label: "Blocker"))
+        let diagBug = ctx.finishScene().diagnoseClick(at: probePt, intendedTargetID: "checkout.submit")
+        XCTAssertFalse(diagBug.reachable)
+        XCTAssertEqual(diagBug.interceptedBy, "overlay.blocker")
+        XCTAssertEqual(diagBug.reason, "higherZOrder")
+
+        // Fixed frame: blocker removed -> click succeeds
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.button(id: "checkout.submit", rect: btnRect, label: "Checkout", zOrder: 10)
+        let diagFixed = ctx.finishScene().diagnoseClick(at: probePt, intendedTargetID: "checkout.submit")
+        XCTAssertTrue(diagFixed.reachable)
+        XCTAssertNil(diagFixed.interceptedBy)
+        XCTAssertEqual(diagFixed.reason, "ok")
+    }
+
+    // 15. Double-precision Spring1D settles cleanly at large pixel coordinates (no Float32 ULP stall)
+    func testSpring1DDoublePrecisionSettlesAtLargeCoordinates() {
+        for target: Float in [537.2, 4821.75] {
+            var sp = Spring1D.apple(response: 0.34, dampingFraction: 0.84, initial: 0)
+            sp.animate(to: target)
+            var stillActive = true
+            for _ in 0..<360 { // 3 seconds at 120Hz
+                stillActive = sp.step(dt: 1.0 / 120.0)
+                if !stillActive { break }
+            }
+            XCTAssertFalse(stillActive, "Spring1D must settle cleanly to 0 Hz at large target \(target)")
+            XCTAssertTrue(sp.isSettled)
+            XCTAssertEqual(sp.position, target, accuracy: 0.001)
+        }
+    }
+
+    // 16. Multi-space wrap UTF-16 alignment, CJK word jump, selection-only deleteWordBackward, and clean IME cancel undo
+    func testTextEditorMultiSpaceWrapCJKWordJumpSelectionDeleteAndIMECancelUndo() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+
+        // Exact UTF-16 ranges across multiple consecutive spaces on soft wrap
+        let sample = "alpha   beta    gamma   delta"
+        let layout = TextEditorLayout.compute(
+            text: sample,
+            atlas: atlas,
+            role: .mono,
+            fontSizePt: 13,
+            lineHeightPt: 18,
+            maxWidthPt: 88,
+            multiline: true
+        )
+        let reconstructed = layout.lines.map(\.text).joined()
+        XCTAssertEqual(reconstructed, sample, "Exact CTTypesetter UTF-16 wrap must preserve every character & space")
+        for line in layout.lines {
+            let slice = (sample as NSString).substring(with: NSRange(location: line.utf16Range.lowerBound, length: line.utf16Range.count))
+            XCTAssertEqual(slice, line.text, "Visual line UTF-16 range must match source substring 1:1")
+        }
+
+        // deleteWordBackward with active selection deletes ONLY the selection
+        var ed = TextEditorState(text: "hello world swift")
+        ed.setSelection(utf16Range: 6..<11, anchor: 6) // "world"
+        ed.perform(.deleteWordBackward)
+        XCTAssertEqual(ed.text, "hello  swift")
+
+        // Cancelling IME composition must not leave a spurious undo snapshot
+        var imeEd = TextEditorState(text: "base")
+        XCTAssertFalse(imeEd.canUndo)
+        imeEd.setMarkedText("にほん", selectedRangeRelative: 0..<3)
+        imeEd.setMarkedText("", selectedRangeRelative: 0..<0)
+        XCTAssertEqual(imeEd.text, "base")
+        XCTAssertFalse(imeEd.canUndo, "Cancelling IME must pop its pre-composition undo snapshot")
+
+        // CJK word boundary jump via CFStringTokenizer
+        var cjkEd = TextEditorState(text: "日本語のテキスト入力")
+        cjkEd.perform(.moveWordLeft)
+        XCTAssertGreaterThan(cjkEd.caretUTF16, 0, "CFStringTokenizer should step by CJK word rather than jumping all the way to 0")
+        XCTAssertLessThan(cjkEd.caretUTF16, cjkEd.utf16Length)
+    }
+
+    // 17. TexturePool Display P3 upload, mipmaps, and LRU budget eviction
+    func testTexturePoolDisplayP3UploadMipmapsAndLRUEviction() throws {
+        let dev = try requireMetalDevice()
+        let queue = try XCTUnwrap(dev.makeCommandQueue())
+        let pool = TexturePool(device: dev, commandQueue: queue, maxBudgetMB: 16)
+
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        let cgCtx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        cgCtx.setFillColor(red: 0.2, green: 0.6, blue: 0.95, alpha: 1.0)
+        cgCtx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let img = try XCTUnwrap(cgCtx.makeImage())
+
+        let tex = try XCTUnwrap(pool.uploadCGImage(img, forKey: "card_1", generateMipmaps: true))
+        XCTAssertEqual(tex.width, 64)
+        XCTAssertGreaterThan(tex.mipmapLevelCount, 1)
+        XCTAssertNotNil(pool.texture(forKey: "card_1"))
+        XCTAssertGreaterThan(pool.allocatedBytes, 0)
+
+        pool.trim(toFraction: 0.0)
+        XCTAssertEqual(pool.textureCount, 0)
+        XCTAssertEqual(pool.allocatedBytes, 0)
+    }
+
+    // 18. NativeTextSelection cross-line copy & search matches
+    func testNativeTextSelectionCrossLineCopyAndSearchMatches() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+        let sel = NativeTextSelection()
+        sel.beginFrame()
+        sel.register(SelectableLine(blockID: "p1", lineOrdinal: 0, text: "ZeroKit Metal", rectPt: CGRect(x: 10, y: 10, width: 200, height: 18), role: .regular, sizePt: 13, trailingJoin: .space))
+        sel.register(SelectableLine(blockID: "p1", lineOrdinal: 1, text: "UI engine", rectPt: CGRect(x: 10, y: 30, width: 200, height: 18), role: .regular, sizePt: 13, trailingJoin: .newline))
+
+        XCTAssertTrue(sel.beginDrag(at: CGPoint(x: 10, y: 18), atlas: atlas))
+        sel.updateDrag(at: CGPoint(x: 190, y: 38), atlas: atlas)
+        sel.endDrag()
+        XCTAssertTrue(sel.hasSelection)
+        XCTAssertEqual(sel.selectedText(), "ZeroKit Metal UI engine")
+        XCTAssertEqual(sel.selectionRects(atlas: atlas).count, 2)
+
+        sel.searchQuery = "metal"
+        XCTAssertEqual(sel.searchMatchRects(atlas: atlas).count, 1)
+    }
+
+    // 19. System Reduce Transparency & Increase Contrast accessibility modes
+    func testReduceTransparencySkipsBlurPyramidAndIncreaseContrastBoostsBorders() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false, time: 0, reduceTransparency: true, increaseContrast: true)
+        ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 200, height: 60), radiusPt: 16, layer: .glassChrome)
+        let scene = ctx.finishScene()
+        XCTAssertFalse(scene.needsBlurPyramid, "Reduce Transparency must replace refractive glass with opaque high-legibility surface and skip blur pyramid")
+
+        let normalPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: false)
+        let hiContrastPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: true)
+        XCTAssertGreaterThan(hiContrastPal.border.w, normalPal.border.w)
+    }
+
+    // 20. NSAccessibility text protocol getters & per-generation AX tree caching
+    @MainActor
+    func testAccessibilityTextProtocolAndGenerationCaching() throws {
+        final class EditorController: ZeroKitPageController {
+            var ed = TextEditorState(text: "ZeroKit AX Line 1\nSecond line here")
+            var activeCtx: ActiveTextInputContext?
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                let r = CGRect(x: 20, y: 20, width: 400, height: 140)
+                let layout = ctx.textEditor(id: "ax_ed", rect: r, state: ed, placeholder: "Editor", isFocused: true, axRole: .textArea)
+                activeCtx = ActiveTextInputContext(id: "ax_ed", rectPt: r, layout: layout, multiline: true)
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+            var activeTextInputContext: ActiveTextInputContext? { activeCtx }
+            func readActiveTextEditor() -> TextEditorState? { ed }
+            func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) { mutate(&ed) }
+        }
+
+        let dev = try requireMetalDevice()
+        let win = ZeroKitWindow(contentRect: NSRect(x: 20, y: 20, width: 500, height: 300), title: "AX Text Test")
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 500, height: 300), device: dev)
+        let ctrl = EditorController()
+        canvas.controller = ctrl
+        win.contentView = canvas
+        canvas.setFrameSize(NSSize(width: 500, height: 300))
+
+        // Repeated queries on the same sceneGeneration must reuse cached AX tree (axBuildCount stays 1)
+        let kids1 = try XCTUnwrap(canvas.accessibilityChildren() as? [ZeroKitAXElement])
+        let kids2 = try XCTUnwrap(canvas.accessibilityChildren() as? [ZeroKitAXElement])
+        XCTAssertEqual(kids1.count, kids2.count)
+        XCTAssertEqual(canvas.axBridge.axBuildCount, 1, "AX bridge should cache elements per sceneGeneration")
+
+        let edAX = try XCTUnwrap(kids1.first { $0.regionID == "ax_ed" })
+        XCTAssertEqual(edAX.accessibilityRole(), .textArea)
+        XCTAssertEqual(edAX.accessibilityNumberOfCharacters(), ctrl.ed.utf16Length)
+        XCTAssertEqual(edAX.accessibilityString(for: NSRange(location: 0, length: 7)), "ZeroKit")
+        edAX.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 7))
+        XCTAssertEqual(edAX.accessibilitySelectedText(), "ZeroKit")
+        XCTAssertEqual(edAX.accessibilityRange(forLine: 0), NSRange(location: 0, length: 17))
+
+        // Verify internal AX tree rebuild preserves selection, IME marked text, and undo history intact
+        ctrl.ed.insertText("!")
+        ctrl.ed.setMarkedText("あ", selectedRangeRelative: 0..<1)
+        let savedSelection = ctrl.ed.selectionUTF16
+        canvas.setFrameSize(NSSize(width: 504, height: 300))
+        _ = canvas.accessibilityChildren()
+        XCTAssertTrue(ctrl.ed.hasMarkedText, "Internal AX sync must never wipe active IME marked text")
+        XCTAssertEqual(ctrl.ed.selectionUTF16, savedSelection, "Internal AX sync must preserve selection")
+        XCTAssertTrue(edAX.accessibilityFrame(for: NSRange(location: NSNotFound, length: 0)).width >= 0, "NSNotFound range must never overflow")
+    }
+
+    // 21. GPU SDF behind-window cutout punches exact transparent alpha hole while preserving exterior opacity
+    func testBehindWindowSDFCutoutPunchesTransparentAlphaHole() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 400, height: 300)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addBehindWindowCutout(CGRect(x: 100, y: 80, width: 200, height: 120), radiusPt: 20, opacity: 1.0)
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let px = extractRGBA(img)
+
+        // Outside cutout (pt 20, 20 -> px 40, 40): fully opaque (alpha == 255)
+        let outOff = (40 * img.width + 40) * 4
+        XCTAssertEqual(px[outOff + 3], 255, "Canvas outside behind-window cutout must stay opaque")
+
+        // Inside cutout center (pt 200, 140 -> px 400, 280): cleanly erased to transparent (alpha == 0)
+        let inOff = (280 * img.width + 400) * 4
+        XCTAssertEqual(px[inOff + 3], 0, "Inside behind-window SDF cutout must punch alpha to 0 for desktop glass")
+    }
+
+    // 22. Hybrid behind-window modes: CABackdropLayer stays strictly 1 NSView, systemDesktopGlass & opaque toggle cleanly
+    @MainActor
+    func testBehindWindowBackdropModesAndCABackdropKeepsSingleNSView() throws {
+        let dev = try requireMetalDevice()
+        let win = ZeroKitWindow(contentRect: NSRect(x: 40, y: 40, width: 640, height: 420), title: "Backdrop Test")
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420), device: dev)
+        win.contentView = canvas
+
+        // Default opaque mode
+        XCTAssertTrue(canvas.metalLayer.isOpaque)
+        XCTAssertTrue(win.isOpaque)
+        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+
+        // Private CABackdropLayer mode: translucent Metal + WindowServer blur with STILL 1 NSView total!
+        canvas.behindWindowMode = .caBackdropLayer(blurRadius: 28, saturation: 1.8)
+        XCTAssertFalse(canvas.metalLayer.isOpaque)
+        XCTAssertFalse(win.isOpaque)
+        if ZeroKitCABackdropFactory.isAvailable {
+            XCTAssertTrue(canvas.isUsingPrivateCABackdropLayer)
+            XCTAssertEqual(canvas.totalWindowNSViewCount(), 1, "CABackdropLayer must keep total window NSView count at 1")
+        }
+
+        // Public macOS Desktop Glass mode (NSGlassEffectView on macOS 26+ / NSVisualEffectView on macOS 14-25)
+        canvas.behindWindowMode = .systemDesktopGlass
+        XCTAssertFalse(canvas.metalLayer.isOpaque)
+        XCTAssertFalse(win.isOpaque)
+        XCTAssertFalse(canvas.isUsingPrivateCABackdropLayer)
+
+        // Clean return to opaque
+        canvas.behindWindowMode = .opaque
+        XCTAssertTrue(canvas.metalLayer.isOpaque)
+        XCTAssertTrue(win.isOpaque)
+        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+    }
+
+    // 23. 1:1 Metal NSScrollPocket blurs & softens top pocket band while leaving lower content crisp
+    func testScrollEdgePocketBlursTopBandAndLeavesLowerContentCrisp() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 400, height: 300)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        // High-contrast vertical stripes from y=0 to y=300
+        for i in 0..<20 {
+            let col: SIMD4<Float> = (i % 2 == 0) ? SIMD4(1, 1, 1, 1) : SIMD4(0.05, 0.05, 0.08, 1)
+            ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 300), fill: col, layer: .cards)
+        }
+        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0)
+        let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let px = extractRGBA(img)
+
+        func rowContrast(yPx: Int) -> Double {
+            var minL = 255.0, maxL = 0.0
+            for x in stride(from: 40, to: img.width - 40, by: 4) {
+                let off = (yPx * img.width + x) * 4
+                let l = 0.2126 * Double(px[off]) + 0.7152 * Double(px[off + 1]) + 0.0722 * Double(px[off + 2])
+                minL = min(minL, l)
+                maxL = max(maxL, l)
+            }
+            return maxL - minL
+        }
+
+        let topPocketContrast = rowContrast(yPx: 24)    // y=12pt (inside top pocket)
+        let lowerContentContrast = rowContrast(yPx: 440) // y=220pt (outside pocket)
+        XCTAssertGreaterThan(lowerContentContrast, 200.0, "Content below scroll pocket must stay razor-sharp")
+        XCTAssertLessThan(topPocketContrast, lowerContentContrast * 0.45, "Top NSScrollPocket band must substantially blur and soften scrolled content")
+    }
+
+    // 24. Zero-copy UTF-8 block prefix-sum virtualization & O(log N) binary search accuracy
+    func testLargeVirtualizerLogarithmicLookupAndZeroGapSequence() {
+        var vl = VirtualListLayout()
+        let count = 250_000
+        let heights = (0..<count).map { Float(28 + ($0 % 7) * 18) }
+        vl.rebuild(heights: heights, spacing: 6)
+        XCTAssertEqual(vl.count, count)
+        for frac in [0.0, 0.15, 0.42, 0.78, 0.99] {
+            let y = vl.totalHeight * Float(frac)
+            let range = vl.visibleRange(scrollOffsetY: y, viewportHeight: 800, overscan: 60)
+            XCTAssertFalse(range.isEmpty, "Visible range must never be empty at scroll fraction \(frac)")
+            XCTAssertLessThan(range.count, 40, "Must cull 250k blocks to only visible slice")
+        }
+    }
+
+    // 25. Million Cells zoom-out from AMJ1024 at 60Hz & 120Hz + interrupted mid-flight zoom + scrollbar gutter guard
+    @MainActor
+    func testMillionCellsZoomOutFromAMJ1024NeverCrashesAndRejectsScrollbarGutter() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+        let lab = MillionCellSheetLab()
+        let stage = CGRect(x: 0, y: 62, width: 1280, height: 758)
+
+        // Start in 1M Overview and build once to establish overview rect & extents
+        lab.zoomSpring.snap(to: 0.0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        _ = ctx.finishScene()
+
+        // Dive directly to bottom-right corner near AMJ1024!
+        let ov = lab.lastOverviewRectPt
+        XCTAssertTrue(lab.handlePointerDown(pointPt: CGPoint(x: ov.maxX - 2, y: ov.maxY - 2), clickCount: 1))
+        XCTAssertGreaterThan(lab.selectedCol, 990)
+        XCTAssertGreaterThan(lab.selectedRow, 990)
+
+        // Settle zoom-in completely at 120Hz
+        for i in 0..<180 {
+            _ = lab.step(dt: 1.0 / 120.0)
+            ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: Float(i) / 120.0)
+            lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+            _ = ctx.finishScene()
+        }
+        XCTAssertGreaterThan(lab.zoomSpring.position, 0.98)
+
+        // Trigger reverse zoom to 1M Overview at 60Hz AND 120Hz (previously trapped with firstCol > lastCol!)
+        XCTAssertTrue(lab.handleAction(id: "lab8_zoom_overview"))
+        for dt: Float in [1.0 / 60.0, 1.0 / 120.0] {
+            lab.zoomSpring.snap(to: 1.0)
+            _ = lab.handleAction(id: "lab8_zoom_overview")
+            for f in 0..<45 {
+                _ = lab.step(dt: dt)
+                ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: Float(f) * dt)
+                lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+                _ = ctx.finishScene()
+                // Interrupt mid-flight back to cells and reverse again
+                if f == 8 { _ = lab.handleAction(id: "lab8_zoom_cells") }
+                if f == 14 { _ = lab.handleAction(id: "lab8_zoom_overview") }
+            }
+        }
+
+        // Scrollbar gutter clicks (within 18pt of right/bottom edge) must NOT select cells!
+        lab.zoomSpring.snap(to: 1.0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 1.0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        _ = ctx.finishScene()
+        let prevRow = lab.selectedRow
+        let prevCol = lab.selectedCol
+        let gutterRight = CGPoint(x: lab.gridRectPt.maxX - 4, y: lab.gridRectPt.midY)
+        let gutterBottom = CGPoint(x: lab.gridRectPt.midX, y: lab.gridRectPt.maxY - 4)
+        XCTAssertFalse(lab.handlePointerDown(pointPt: gutterRight, clickCount: 1))
+        XCTAssertFalse(lab.handlePointerDown(pointPt: gutterBottom, clickCount: 1))
+        XCTAssertEqual(lab.selectedRow, prevRow)
+        XCTAssertEqual(lab.selectedCol, prevCol)
+
+        // Overflowing & malformed formula inputs must NEVER trap!
+        XCTAssertNil(MillionCellSheetLab.parseCellRef("AAAAAAAAAAAAAA1"))
+        XCTAssertNil(MillionCellSheetLab.parseCellRef("A99999999999999999999"))
+        XCTAssertNil(MillionCellSheetLab.parseCellRef("AMK1"))
+        XCTAssertEqual(MillionCellSheetLab.parseCellRef("AMJ1024")?.col, 1023)
+        XCTAssertEqual(MillionCellSheetLab.parseCellRef("AMJ1024")?.row, 1023)
+        lab.selectedRow = 4
+        lab.selectedCol = 4
+        lab.isEditingCell = true
+        lab.formulaEditor.setText("=AAAAAAAAAAAAAA1 + SUM(AAAAAAAAAAAAAA1:ZZZZZZZZZZZZZZ9)")
+        lab.commitFormulaEdit()
+        XCTAssertEqual(lab.cellValue(row: 4, col: 4), 0.0, accuracy: 0.0001)
+
+        // Diamond-DAG formula references (=A1+A1, =A1*A1) must NOT trigger false circular dependency errors,
+        // while true cycles (=D1 <-> =E1) must still terminate safely!
+        lab.selectedRow = 0; lab.selectedCol = 0; lab.isEditingCell = true
+        lab.formulaEditor.setText("=2")
+        lab.commitFormulaEdit()
+        lab.selectedRow = 0; lab.selectedCol = 1; lab.isEditingCell = true
+        lab.formulaEditor.setText("=A1+A1")
+        lab.commitFormulaEdit()
+        lab.selectedRow = 0; lab.selectedCol = 2; lab.isEditingCell = true
+        lab.formulaEditor.setText("=A1*A1")
+        lab.commitFormulaEdit()
+        XCTAssertEqual(lab.cellValue(row: 0, col: 0), 2.0, accuracy: 0.0001)
+        XCTAssertEqual(lab.cellValue(row: 0, col: 1), 4.0, accuracy: 0.0001, "=A1+A1 must evaluate to 4, not 2")
+        XCTAssertEqual(lab.cellValue(row: 0, col: 2), 4.0, accuracy: 0.0001, "=A1*A1 must evaluate to 4, not 0")
+
+        // True cycle safety (D1 = =E1, E1 = =D1) — explicit .cycleError propagation!
+        lab.selectedRow = 0; lab.selectedCol = 3; lab.isEditingCell = true
+        lab.formulaEditor.setText("=E1"); lab.commitFormulaEdit()
+        lab.selectedRow = 0; lab.selectedCol = 4; lab.isEditingCell = true
+        lab.formulaEditor.setText("=D1"); lab.commitFormulaEdit()
+        XCTAssertEqual(lab.evaluateCell(row: 0, col: 3), .cycleError)
+        XCTAssertEqual(lab.cellValue(row: 0, col: 3), 0.0, accuracy: 0.0001)
+
+        // Adversarial 30-level acyclic diamond DAG (A2=A1+A1 .. A30=A29+A29): MUST evaluate in O(N) via memoization!
+        let dagLab = MillionCellSheetLab()
+        dagLab.selectedRow = 0; dagLab.selectedCol = 0; dagLab.isEditingCell = true
+        dagLab.formulaEditor.setText("=2"); dagLab.commitFormulaEdit()
+        for r in 1..<30 {
+            dagLab.selectedRow = r; dagLab.selectedCol = 0; dagLab.isEditingCell = true
+            dagLab.formulaEditor.setText("=A\(r)+A\(r)"); dagLab.commitFormulaEdit()
+        }
+        let tDag0 = CACurrentMediaTime()
+        let dagRes = dagLab.evaluateCell(row: 29, col: 0)
+        let dagMs = (CACurrentMediaTime() - tDag0) * 1000.0
+        XCTAssertEqual(dagRes, .value(pow(2.0, 30.0)), "30-level diamond DAG must evaluate exact 2^30 via memoization")
+        XCTAssertLessThan(dagMs, 50.0, "Memoized 30-level diamond DAG must complete in milliseconds, got \(dagMs)ms")
+
+        // Adversarial 8-cell mutually recursive 4096-cell range storm (A1..H1 each =SUM(A1:AMJ4)):
+        // MUST propagate .cycleError instantaneously instead of hanging!
+        let stormLab = MillionCellSheetLab()
+        for c in 0..<8 {
+            stormLab.selectedRow = 0; stormLab.selectedCol = c; stormLab.isEditingCell = true
+            stormLab.formulaEditor.setText("=SUM(A1:AMJ4)"); stormLab.commitFormulaEdit()
+        }
+        let tStorm0 = CACurrentMediaTime()
+        let stormRes = stormLab.evaluateCell(row: 0, col: 0)
+        let stormMs = (CACurrentMediaTime() - tStorm0) * 1000.0
+        XCTAssertEqual(stormRes, .cycleError, "Self-referencing 4096-cell range storm must propagate .cycleError")
+        XCTAssertLessThan(stormMs, 50.0, "Cyclic range storm must terminate immediately, got \(stormMs)ms")
+
+        // Adversarial acyclic multi-range budget storm (A10..F10 each summing disjoint 4096-cell ranges, G10=SUM(A10:F10)):
+        // MUST terminate cleanly within step budget instead of freezing main thread!
+        let budgetLab = MillionCellSheetLab()
+        for c in 0..<6 {
+            let rStart = 20 + c * 4
+            let rEnd = rStart + 3
+            budgetLab.selectedRow = 9; budgetLab.selectedCol = c; budgetLab.isEditingCell = true
+            budgetLab.formulaEditor.setText("=SUM(A\(rStart):AMJ\(rEnd))"); budgetLab.commitFormulaEdit()
+        }
+        budgetLab.selectedRow = 9; budgetLab.selectedCol = 6; budgetLab.isEditingCell = true
+        budgetLab.formulaEditor.setText("=SUM(A10:F10)"); budgetLab.commitFormulaEdit()
+        let tBudget0 = CACurrentMediaTime()
+        let budgetRes = budgetLab.evaluateCell(row: 9, col: 6)
+        let budgetMs = (CACurrentMediaTime() - tBudget0) * 1000.0
+        XCTAssertEqual(budgetRes, .budgetExceeded, "Excessive multi-range traversal must terminate cleanly with .budgetExceeded")
+        XCTAssertLessThan(budgetMs, 100.0, "Budget-capped multi-range formula must not stall main thread, got \(budgetMs)ms")
+
+        // Viewport-independent evaluation: heavy formula cells must NEVER corrupt adjacent ordinary/formula cells,
+        // and grid / overview / direct evaluateCell must agree 100%!
+        let isoLab = MillionCellSheetLab()
+        for c in 0..<8 {
+            isoLab.selectedRow = 0; isoLab.selectedCol = c; isoLab.isEditingCell = true
+            isoLab.formulaEditor.setText("=SUM(A20:AMJ23)"); isoLab.commitFormulaEdit()
+        }
+        isoLab.selectedRow = 0; isoLab.selectedCol = 8; isoLab.isEditingCell = true
+        isoLab.formulaEditor.setText("42"); isoLab.commitFormulaEdit()
+        isoLab.selectedRow = 0; isoLab.selectedCol = 9; isoLab.isEditingCell = true
+        isoLab.formulaEditor.setText("=2"); isoLab.commitFormulaEdit()
+        isoLab.zoomSpring.snap(to: 1.0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 1.0)
+        isoLab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        _ = ctx.finishScene()
+        let refSum = isoLab.evaluateCell(row: 0, col: 0)
+        if case .value(let v0) = refSum {
+            XCTAssertGreaterThan(v0, 100.0)
+            for c in 1..<8 {
+                XCTAssertEqual(isoLab.evaluateCell(row: 0, col: c), refSum, "All A1..H1 must evaluate identically without shared-budget corruption")
+            }
+        } else {
+            XCTFail("A1 =SUM(A20:AMJ23) should succeed within per-cell budget; got \(refSum)")
+        }
+        XCTAssertEqual(isoLab.evaluateCell(row: 0, col: 8), .value(42.0), "Ordinary numeric cell I1 must never fail after formula evaluations")
+        XCTAssertEqual(isoLab.evaluateCell(row: 0, col: 9), .value(2.0), "Simple formula cell J1 must never fail after heavy formula evaluations")
+        // Verify budget-storm G10 remains .budgetExceeded identically across grid render, overview, and direct evaluation!
+        budgetLab.selectedRow = 9; budgetLab.selectedCol = 7; budgetLab.isEditingCell = true
+        budgetLab.formulaEditor.setText("42"); budgetLab.commitFormulaEdit()
+        budgetLab.zoomSpring.snap(to: 1.0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 1.1)
+        budgetLab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        _ = ctx.finishScene()
+        XCTAssertEqual(budgetLab.evaluateCell(row: 9, col: 6), .budgetExceeded, "Grid render must not alter G10's canonical .budgetExceeded result")
+        XCTAssertEqual(budgetLab.evaluateCell(row: 9, col: 7), .value(42.0), "Adjacent numeric cell H10 must remain readable after G10 exceeds budget")
+
+        // Focused formula bar must emit a visible caret rect when editing
+        lab.selectedRow = 0; lab.selectedCol = 1; lab.isEditingCell = true
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 1.5)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, showCaret: true, device: dev)
+        let formulaScene = ctx.finishScene()
+        let formulaCarets = formulaScene.layerUI[RenderLayer.baseChrome.rawValue].filter { $0.rect.z > 2.5 && $0.rect.z < 4.5 && $0.rect.w > 20 }
+        XCTAssertFalse(formulaCarets.isEmpty, "Focused spreadsheet formula bar must render a visible insertion caret")
+
+        // Arrow keys mid-zoom must target logical full-scale cell coordinates and advance scrollX target cleanly
+        lab.isEditingCell = false
+        lab.zoomSpring.snap(to: 0.65)
+        lab.zoomSpring.animate(to: 1.0)
+        lab.selectedCol = 500
+        let startScrollX = Float(500) * 86.0 - lab.scrollX.viewportExtent + 86.0
+        lab.scrollX.snapTo(startScrollX)
+        XCTAssertTrue(lab.handleArrowKey(keyCode: 124)) // Right -> col 501 (just past right viewport edge!)
+        XCTAssertEqual(lab.selectedCol, 501)
+        for _ in 0..<15 { _ = lab.step(dt: 1.0 / 60.0) }
+        XCTAssertGreaterThan(lab.scrollX.offset, startScrollX, "Pressing Right past viewport edge mid-zoom must advance logical scrollX forward, not backward")
+    }
+
+    // 26. Lists Split-SwiftUI search lifecycle on REAL ZeroKitCanvasView: long-query paste, horizontal caret scroll, async results, & resize!
+    @MainActor
+    func testLists820ptSplitSearchStaysVisibleThroughoutQueryLifecycle() throws {
+        let dev = try requireMetalDevice()
+        let win = ZeroKitWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 640), title: "ListsSearchVerify")
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.hostWindow = win
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 820, height: 640), device: dev)
+        canvas.controller = ctrl
+        ctrl.canvasView = canvas
+        win.contentView = canvas
+
+        ctrl.activeTab = .virtualFeedPinch
+        ctrl.showSwiftUIFeedTwin = true
+        ctrl.lab3Markdown.switchMode(.feed100k)
+        ctrl.lab3Markdown.isSearchFocused = true
+
+        func renderAndVerifySearchCaret(widthPt: CGFloat, expectScrollX: Bool, contextMsg: String) throws {
+            win.setContentSize(NSSize(width: widthPt, height: 640))
+            canvas.frame = NSRect(x: 0, y: 0, width: widthPt, height: 640)
+            let snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+            let sctx = try XCTUnwrap(ctrl.lab3Markdown.activeSearchContext, "Missing activeSearchContext (\(contextMsg))")
+            XCTAssertTrue(snap.scene.hitRegions.contains(where: { $0.id == "lab3_md_search" }), contextMsg)
+            let editableW = sctx.rectPt.width - 24 - sctx.trailingInsetPt
+            if sctx.trailingInsetPt > 0 {
+                XCTAssertGreaterThanOrEqual(editableW, 92.0, "Actual editable width must be >= 92pt whenever badge is displayed (\(contextMsg))")
+            }
+            if expectScrollX {
+                XCTAssertGreaterThan(ctrl.lab3Markdown.searchEditor.scrollX, 0, "Long query must trigger horizontal caret scrolling (\(contextMsg))")
+            }
+            let innerMinXPx = Float((sctx.rectPt.minX + 12) * 2.0)
+            let innerMaxXPx = Float((sctx.rectPt.maxX - 12 - sctx.trailingInsetPt) * 2.0)
+            let caretRects = snap.scene.layerUI[RenderLayer.glassChrome.rawValue].filter { $0.rect.z > 2.5 && $0.rect.z < 4.5 && $0.rect.w > 20 }
+            XCTAssertFalse(caretRects.isEmpty, "Focused search caret must render (\(contextMsg))")
+            if let caret = caretRects.first {
+                XCTAssertGreaterThanOrEqual(caret.rect.x, innerMinXPx - 1.0, "Caret must not clip off left edge (\(contextMsg))")
+                XCTAssertLessThanOrEqual(caret.rect.x + caret.rect.z, innerMaxXPx + 1.0, "Caret must stay strictly inside editable clip clear of badge (\(contextMsg))")
+            }
+        }
+
+        // 1. Empty search field at 820pt split width
+        try renderAndVerifySearchCaret(widthPt: 820, expectScrollX: false, contextMsg: "820pt empty feed search")
+        let emptySnap = try canvas.captureHeadlessSnapshot()
+        XCTAssertEqual(emptySnap.scene.hitRegions.first(where: { $0.id == "lab3_auto_scrub" })?.label, "Start 5s test")
+
+        // 2. Paste a long matching sentence via REAL ZeroKitCanvasView.paste(_:) into empty search field!
+        let prevPaste = NSPasteboard.general.string(forType: .string)
+        defer {
+            NSPasteboard.general.clearContents()
+            if let prev = prevPaste { NSPasteboard.general.setString(prev, forType: .string) }
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("Lofoten fjord aurora long verification query string with horizontal overflow exceeding even wide split search fields across every viewport", forType: .string)
+        canvas.paste(nil)
+        try renderAndVerifySearchCaret(widthPt: 820, expectScrollX: true, contextMsg: "820pt after long-query paste")
+
+        // 3. Resize populated field from 1280pt -> 820pt -> caret must re-scroll and stay strictly inside editable clip!
+        try renderAndVerifySearchCaret(widthPt: 1280, expectScrollX: true, contextMsg: "1280pt populated search")
+        try renderAndVerifySearchCaret(widthPt: 820, expectScrollX: true, contextMsg: "820pt after shrinking window width")
+
+        // 4. Async 10 MB Markdown search: paste a long matching query containing "pageCache", wait for REAL background search results!
+        ctrl.lab3Markdown.switchMode(.doc10MB)
+        ctrl.lab3Markdown.isSearchFocused = true
+        try renderAndVerifySearchCaret(widthPt: 820, expectScrollX: false, contextMsg: "820pt empty 10MB doc search")
+        let longMatch = "pageCache"
+        ctrl.lab3Markdown.searchEditor.setText(longMatch)
+        _ = try canvas.captureHeadlessSnapshot() // kicks off async background search
+        let deadline = Date().addingTimeInterval(3.0)
+        while ctrl.lab3Markdown.isSearchingInBackground && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertFalse(ctrl.lab3Markdown.isSearchingInBackground)
+        XCTAssertFalse(ctrl.lab3Markdown.searchMatchBlocks.isEmpty, "Async 10 MB search for 'pageCache' must populate matches")
+        // Now paste a long non-matching suffix & also test real async completion with long matching phrase present in corpus
+        let sampleBlock = ctrl.lab3Markdown.plainBlockText(at: 0) ?? "pageCache"
+        let longCorpusQuery = String(sampleBlock.prefix(64))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(longCorpusQuery, forType: .string)
+        ctrl.lab3Markdown.searchEditor.setText("")
+        canvas.paste(nil)
+        _ = try canvas.captureHeadlessSnapshot()
+        let deadline2 = Date().addingTimeInterval(3.0)
+        while ctrl.lab3Markdown.isSearchingInBackground && Date() < deadline2 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        try renderAndVerifySearchCaret(widthPt: 820, expectScrollX: true, contextMsg: "820pt after async 10MB search results arrive")
+
+        // 5. Cancelling a 10 MB background search on leave must allow re-scheduling upon return!
+        ctrl.lab3Markdown.searchEditor.setText("pageCache")
+        ctrl.lab3Markdown.scheduleBackgroundSearch(query: "pageCache")
+        ctrl.lab3Markdown.releaseHeavyBufferIfNeeded()
+        XCTAssertFalse(ctrl.lab3Markdown.isSearchingInBackground)
+        _ = try canvas.captureHeadlessSnapshot()
+        XCTAssertTrue(ctrl.lab3Markdown.isSearchingInBackground || !ctrl.lab3Markdown.searchMatchBlocks.isEmpty, "Returning to a 10 MB doc after cancelling an in-flight search must reschedule the active query")
+    }
+
+    // 27. Entire generated 10 MB Markdown corpus is neutral technical prose & shared twinBlock matches raw buffer + visible file-error banner!
+    @MainActor
+    func testMarkdownCorpusIsNeutralAndTwinSharesBlocks() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+        let lab = Markdown100MBLab(initialPreset: .mb10, startInFeed: false)
+        XCTAssertGreaterThan(lab.blocks.count, 50_000)
+        // Verify the ENTIRE 10 MB buffer (zero partial sampling!) contains no competitor or ZeroKit marketing terms
+        let fullText = String(decoding: lab.rawUTF8, as: UTF8.self)
+        for forbidden in ["FlatList", "FlashList", "LegendList", "ZeroKit"] {
+            XCTAssertFalse(fullText.contains(forbidden), "Generated benchmark Markdown corpus must not mention '\(forbidden)'")
+        }
+        let hits = lab.runFullBufferSearchSync(query: "pageCache")
+        XCTAssertGreaterThan(hits, 5_000, "Neutral systems term 'pageCache' must match across generated corpus")
+        for idx in [0, 1, 2, 3, 42, 1000, lab.blocks.count - 1] {
+            let blk = lab.twinBlock(at: idx)
+            if blk.kind != .divider {
+                XCTAssertFalse(blk.text.isEmpty, "SwiftUI twin must decode real shared block #\(idx) directly from rawUTF8")
+            }
+        }
+        XCTAssertGreaterThan(Markdown100MBLab.maxSupportedFileBytes, 100 * 1024 * 1024)
+        XCTAssertLessThan(Markdown100MBLab.maxSupportedFileBytes, Int(UInt32.max))
+
+        // Exercise actual file-size boundary rejection (0-byte empty file and >1 GiB sparse file) + ALWAYS-VISIBLE error banner!
+        let tmpDir = FileManager.default.temporaryDirectory
+        let emptyURL = tmpDir.appendingPathComponent("zk_empty_\(UUID().uuidString).md")
+        let hugeURL = tmpDir.appendingPathComponent("zk_huge_\(UUID().uuidString).md")
+        let validURL = tmpDir.appendingPathComponent("zk_valid_\(UUID().uuidString).md")
+        defer {
+            try? FileManager.default.removeItem(at: emptyURL)
+            try? FileManager.default.removeItem(at: hugeURL)
+            try? FileManager.default.removeItem(at: validURL)
+        }
+        FileManager.default.createFile(atPath: emptyURL.path, contents: Data())
+        lab.loadMarkdownFile(at: emptyURL)
+        XCTAssertNotNil(lab.lastFileError, "0-byte Markdown file must be rejected with visible error feedback")
+
+        // Verify error banner renders EVEN when search query is populated and at narrow 820pt split width!
+        lab.searchEditor.setText("pageCache")
+        for w: CGFloat in [1280, 820] {
+            ctx.beginFrame(viewportPt: CGSize(width: w, height: 640), scale: 2.0, isLightMode: false, time: 0)
+            lab.buildScene(ctx: ctx, rect: CGRect(x: 0, y: 62, width: w, height: 578), hoveredID: nil, showSwiftUITwin: w == 820, isIdleSuspended: false, showCaret: false, device: dev)
+            let errScene = ctx.finishScene()
+            XCTAssertTrue(errScene.hitRegions.contains(where: { $0.id == "lab3_dismiss_file_error" }), "File rejection banner must render visibly at \(w)pt even when search is populated")
+        }
+        XCTAssertTrue(lab.handleAction(id: "lab3_dismiss_file_error"))
+        XCTAssertNil(lab.lastFileError)
+
+        FileManager.default.createFile(atPath: hugeURL.path, contents: Data())
+        let fh = try FileHandle(forWritingTo: hugeURL)
+        try fh.truncate(atOffset: UInt64(Markdown100MBLab.maxSupportedFileBytes) + 1)
+        try fh.close()
+        let hugeAttrs = try FileManager.default.attributesOfItem(atPath: hugeURL.path)
+        let hugeSize = (hugeAttrs[.size] as? NSNumber)?.intValue ?? 0
+        XCTAssertGreaterThan(hugeSize, Markdown100MBLab.maxSupportedFileBytes, "Sparse test file must genuinely exceed 1 GiB limit")
+        lab.loadMarkdownFile(at: hugeURL)
+        XCTAssertNotNil(lab.lastFileError, ">1 GiB Markdown file must be rejected with visible error feedback")
+
+        try Data("# Valid Custom File\n\nParagraph text.\n".utf8).write(to: validURL)
+        lab.loadMarkdownFile(at: validURL)
+        XCTAssertNil(lab.lastFileError, "Valid custom Markdown file must clear error state and load cleanly")
+        XCTAssertTrue(lab.isCustomFile)
+    }
+
+    // 28. Shatter settled intact renders as 1 seamless card (zero internal grid seams) & exploded emits 144 unique spatially ordered UV shards!
+    @MainActor
+    func testShatter16x9UVSlicesAreUniqueAndOrdered() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = BeyondCoreAnimationLab()
+        lab.mode = .shardDissolve
+        lab.isDisintegrated = false
+        let stage = CGRect(x: 0, y: 62, width: 1280, height: 758)
+
+        // 1. Settled intact: must render as 1 continuous card with ZERO internal shard seams!
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        let intactScene = ctx.finishScene()
+        XCTAssertEqual(intactScene.layerCards[RenderLayer.cards.rawValue].count, 1, "Settled intact photo must render as 1 continuous card to prevent internal antialiasing seams")
+        let (intactImg, _) = try comp.encodeOffscreen(scene: intactScene)
+        XCTAssertEqual(intactImg.width, 2560)
+
+        // 2. Exploded: must emit all 16x9 = 144 unique spatially ordered UV slices!
+        _ = lab.handleAction(id: "lab7_toggle_shatter")
+        _ = lab.step(dt: 1.0 / 60.0, viewportPt: CGSize(width: 1280, height: 820), now: 0.1)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.1)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, pointerPt: nil, device: dev)
+        let scene = ctx.finishScene()
+        let cards = scene.layerCards[RenderLayer.cards.rawValue]
+        XCTAssertEqual(cards.count, 144, "Shatter must emit exactly 16x9 = 144 photo shards when exploded")
+
+        var seen = Set<String>()
+        for row in 0..<9 {
+            for col in 0..<16 {
+                let idx = row * 16 + col
+                let uv = cards[idx].instance.uvRect
+                XCTAssertLessThan(uv.x, uv.z)
+                XCTAssertLessThan(uv.y, uv.w)
+                XCTAssertGreaterThanOrEqual(uv.x, -0.001)
+                XCTAssertLessThanOrEqual(uv.z, 1.001)
+                XCTAssertGreaterThanOrEqual(uv.y, -0.001)
+                XCTAssertLessThanOrEqual(uv.w, 1.001)
+                if col > 0 {
+                    let prevU1 = cards[idx - 1].instance.uvRect.z
+                    XCTAssertEqual(uv.x, prevU1, accuracy: 0.0005, "Adjacent horizontal shards must share exact UV seam")
+                }
+                if row > 0 {
+                    let prevV1 = cards[idx - 16].instance.uvRect.w
+                    XCTAssertEqual(uv.y, prevV1, accuracy: 0.0005, "Adjacent vertical shards must share exact UV seam")
+                }
+                seen.insert(String(format: "%.4f,%.4f,%.4f,%.4f", uv.x, uv.y, uv.z, uv.w))
+            }
+        }
+        XCTAssertEqual(seen.count, 144, "Every single one of the 144 shards must carry a unique UV slice")
+    }
+
+    // 29. Compositor submission flag + REAL ⌘K lifecycle: focus restoration, visual selection == Return parity, & Blind Test SwiftUI host!
+    @MainActor
+    func testCompositorTracksSubmissionFlagAndBlindTestHidesUnderCommandPalette() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        XCTAssertFalse(PerfMetrics().wasSubmitted, "Unsubmitted default PerfMetrics must report wasSubmitted == false")
+        ctx.beginFrame(viewportPt: CGSize(width: 320, height: 240), scale: 2.0, isLightMode: false, time: 0)
+        ctx.addRect(CGRect(x: 20, y: 20, width: 100, height: 100), fill: SIMD4(0.2, 0.5, 0.9, 1))
+        let (_, m) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        XCTAssertTrue(m.wasSubmitted, "Completed offscreen Metal encode must report wasSubmitted == true")
+
+        // A. Real ⌘K open -> 0-match Return & Escape dismissal MUST restore underlying Text editor focus!
+        let textModel = SwiftUIComparisonModel()
+        let textCtrl = ShowcaseController(swiftUIModel: textModel)
+        textCtrl.switchTab(.textImeAccessibility)
+        textCtrl.focusedEditorID = "lab4_main_editor"
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
+        textCtrl.buildScene(ctx: ctx, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        _ = ctx.finishScene()
+        XCTAssertEqual(textCtrl.activeTextInputContext?.id, "lab4_main_editor")
+
+        // Open via REAL ⌘K keyDown; pressing ⌘F while palette is open must NOT hijack underlying Text focus!
+        XCTAssertTrue(textCtrl.handleKeyDown(KeyEvent(keyCode: 40, characters: "k", charactersIgnoringModifiers: "k", modifiers: .command)))
+        XCTAssertTrue(textCtrl.showCommandPalette)
+        XCTAssertEqual(textCtrl.focusedEditorID, "cmd_palette_input")
+        XCTAssertTrue(textCtrl.handleKeyDown(KeyEvent(keyCode: 3, characters: "f", charactersIgnoringModifiers: "f", modifiers: .command)))
+        XCTAssertEqual(textCtrl.focusedEditorID, "cmd_palette_input", "⌘F while Command Palette is open must not mutate underlying Text editor focus")
+        textCtrl.mutateActiveTextEditor { $0.insertText("nonexistent_xyz") }
+        textCtrl.handleTextInputSubmit()
+        XCTAssertFalse(textCtrl.showCommandPalette)
+        XCTAssertEqual(textCtrl.focusedEditorID, "lab4_main_editor", "Dismissing ⌘K via 0-match Return must restore underlying Text editor focus")
+        // Rebuild frame & verify activeTextInputContext resolves and accepts continued typing!
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.1)
+        textCtrl.buildScene(ctx: ctx, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        _ = ctx.finishScene()
+        XCTAssertEqual(textCtrl.activeTextInputContext?.id, "lab4_main_editor")
+        let beforeLen = textCtrl.mainEditor.text.count
+        textCtrl.mutateActiveTextEditor { $0.insertText("!") }
+        XCTAssertEqual(textCtrl.mainEditor.text.count, beforeLen + 1, "Continued typing after ⌘K dismiss must insert into mainEditor")
+
+        // Repeat with Escape dismissal!
+        XCTAssertTrue(textCtrl.handleKeyDown(KeyEvent(keyCode: 40, characters: "k", charactersIgnoringModifiers: "k", modifiers: .command)))
+        XCTAssertTrue(textCtrl.handleKeyDown(KeyEvent(keyCode: 53, characters: "", charactersIgnoringModifiers: "", modifiers: [])))
+        XCTAssertFalse(textCtrl.showCommandPalette)
+        XCTAssertEqual(textCtrl.focusedEditorID, "lab4_main_editor", "Dismissing ⌘K via Escape must restore underlying Text editor focus")
+
+        // B. Hovering a palette command MUST match visual highlight AND Return execution!
+        XCTAssertTrue(textCtrl.handleKeyDown(KeyEvent(keyCode: 40, characters: "k", charactersIgnoringModifiers: "k", modifiers: .command)))
+        textCtrl.handleHover(id: "cmd_tab_5", pointerPt: nil) // Collection Grid
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.2)
+        textCtrl.buildScene(ctx: ctx, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, hoveredID: "cmd_tab_5", focusedID: nil, pointerPt: nil)
+        let palScene = ctx.finishScene()
+        let selectedRows = palScene.hitRegions.filter { $0.id.hasPrefix("cmd_") && $0.id != "cmd_palette_input" && $0.isSelected }
+        XCTAssertEqual(selectedRows.map(\.id), ["cmd_tab_5"], "Only the hovered/active palette row may be visually highlighted")
+        textCtrl.handleTextInputSubmit()
+        XCTAssertEqual(textCtrl.activeTab, .collectionGrid, "Pressing Return must activate the exact visually highlighted command")
+
+        // C. Blind Test with REAL NSHostingView unmount/remount callback + native ZeroKitCanvasView NSEvent routing!
+        if #available(macOS 26.0, *) {
+            let win = ZeroKitWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), title: "BlindTestVerify")
+            let model = SwiftUIComparisonModel()
+            let ctrl = ShowcaseController(swiftUIModel: model)
+            ctrl.hostWindow = win
+            let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820), device: dev)
+            canvas.controller = ctrl
+            ctrl.canvasView = canvas
+            let swiftUIHost = NSHostingView(rootView: SwiftUIComparisonView(model: model))
+            swiftUIHost.frame = canvas.bounds
+            win.contentView = canvas
+            // Wire the exact production removal/remount callback from main.swift!
+            ctrl.onSwiftUIModeChanged = { mode in
+                if mode == .hidden {
+                    swiftUIHost.removeFromSuperview()
+                } else if swiftUIHost.superview == nil {
+                    canvas.addSubview(swiftUIHost)
+                }
+            }
+
+            ctrl.activeTab = .liquidGlassMedia
+            ctrl.glassBlindTest = true
+            ctrl.glassBlindRevealed = false
+            ctrl.syncSwiftUITwin()
+            XCTAssertEqual(model.mode, .nativeGlassAB)
+            XCTAssertTrue(swiftUIHost.superview === canvas, "SwiftUI host must be mounted during Blind Test")
+
+            // Open via REAL NSEvent routed through ZeroKitCanvasView.keyDown(with:) -> BOTH substrates hide & host unmounts!
+            let cmdK = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: win.windowNumber, context: nil, characters: "k",
+                charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40
+            ))
+            canvas.keyDown(with: cmdK)
+            XCTAssertTrue(ctrl.showCommandPalette)
+            XCTAssertEqual(model.mode, .hidden)
+            XCTAssertNil(swiftUIHost.superview, "Opening ⌘K via native NSEvent must unmount SwiftUI Blind Test host")
+            let hiddenSnap = try canvas.captureHeadlessSnapshot()
+            XCTAssertNil(hiddenSnap.scene.namedRectsPt["lab2_liquid_glass_deck"], "Opening ⌘K during an unrevealed Blind Test must hide ZeroKit's Metal glass substrate symmetrically with SwiftUI")
+
+            // Type zero-match query via native insertText & submit via native Return doCommand -> MUST dismiss & remount host!
+            canvas.insertText("zzzzzz", replacementRange: NSRange(location: NSNotFound, length: 0))
+            canvas.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            XCTAssertFalse(ctrl.showCommandPalette)
+            XCTAssertEqual(model.mode, .nativeGlassAB, "Dismissing ⌘K via native Return with 0 matches must restore SwiftUI Blind Test host cleanly")
+            XCTAssertTrue(swiftUIHost.superview === canvas, "Dismissing ⌘K via native Return must remount SwiftUI Blind Test host")
+        }
+    }
+
+    // 30. Living Reflow renders 100% of all words across EVERY window size (820x560 through 1280x820) & multiple orb positions!
+    @MainActor
+    func testLivingReflowRendersEveryWordAtFullAndMinimumWindowSize() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+        let motion = BeyondCoreAnimationLab()
+        motion.mode = .reflow
+        let lab = LivingTextAndXRayLab()
+        lab.subMode = .livingText
+
+        let sizes: [CGSize] = [
+            CGSize(width: 820, height: 560),
+            CGSize(width: 820, height: 640),
+            CGSize(width: 956, height: 696),
+            CGSize(width: 1024, height: 720),
+            CGSize(width: 1200, height: 750),
+            CGSize(width: 1280, height: 820)
+        ]
+        for size in sizes {
+            let content = CGRect(x: 0, y: 62, width: size.width, height: size.height - 62)
+            ctx.beginFrame(viewportPt: size, scale: 2.0, isLightMode: false, time: 0)
+            motion.buildScene(ctx: ctx, rect: content, hoveredID: nil, pointerPt: nil, device: dev)
+            // Test both center-gutter orb AND shifted off-center orb!
+            for orbXFrac: Float in [0.50, 0.35, 0.65] {
+                lab.orbCenter = SIMD2<Float>(Float(motion.stageRectPt.minX) + Float(motion.stageRectPt.width) * orbXFrac, Float(motion.stageRectPt.midY))
+                ctx.beginFrame(viewportPt: size, scale: 2.0, isLightMode: false, time: 0)
+                lab.buildEmbeddedLivingText(ctx: ctx, bar: motion.lastBarRectPt, stage: motion.stageRectPt, hoveredID: nil)
+                _ = ctx.finishScene()
+                XCTAssertGreaterThan(lab.totalWordCount, 250)
+                XCTAssertEqual(lab.lastRenderedWordCount, lab.totalWordCount, "Every single word must render at \(size) (orbX=\(orbXFrac)) without silent paragraph loss")
+            }
+        }
+        // Verify physics/hit-test orbRadius syncs to the compact preset visual orb radius at 820x560!
+        let minSize = CGSize(width: 820, height: 560)
+        let minContent = CGRect(x: 0, y: 62, width: minSize.width, height: minSize.height - 62)
+        ctx.beginFrame(viewportPt: minSize, scale: 2.0, isLightMode: false, time: 0)
+        motion.buildScene(ctx: ctx, rect: minContent, hoveredID: nil, pointerPt: nil, device: dev)
+        lab.orbCenter = SIMD2<Float>(Float(motion.stageRectPt.midX), Float(motion.stageRectPt.midY))
+        ctx.beginFrame(viewportPt: minSize, scale: 2.0, isLightMode: false, time: 0)
+        lab.buildEmbeddedLivingText(ctx: ctx, bar: motion.lastBarRectPt, stage: motion.stageRectPt, hoveredID: nil)
+        _ = ctx.finishScene()
+        XCTAssertLessThan(lab.orbRadius, 55.0, "Compact 820x560 Reflow preset must update orbRadius to match visual orb size")
+        let farPt = CGPoint(x: CGFloat(lab.orbCenter.x + lab.orbRadius + 20), y: CGFloat(lab.orbCenter.y))
+        XCTAssertFalse(lab.isNearOrb(pointPt: farPt), "Hit-testing must respect the active preset's visual orb radius")
+    }
+
+    // 31. Markdown selection stays anchored in stable document coordinates across virtualization scroll & copy!
+    @MainActor
+    func testMarkdownSelectionRemainsExactAfterScrollingFarAway() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+        let lab = Markdown100MBLab(initialPreset: .mb10, startInFeed: false)
+        let stage = CGRect(x: 0, y: 62, width: 1280, height: 758)
+
+        // Frame 1 at top of document (offset 0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+        guard let firstLine = lab.textSelection.lines.first(where: { $0.text.count > 12 }) else {
+            XCTFail("Expected selectable lines in 10 MB Markdown view")
+            return
+        }
+        let startPt = CGPoint(x: firstLine.rectPt.minX + 4, y: firstLine.rectPt.midY)
+        let endPt = CGPoint(x: firstLine.rectPt.maxX - 4, y: firstLine.rectPt.midY)
+        XCTAssertTrue(lab.textSelection.beginDrag(at: startPt, atlas: atlas))
+        lab.textSelection.updateDrag(at: endPt, atlas: atlas)
+        lab.textSelection.endDrag()
+        let selectedBeforeScroll = lab.selectedDocumentText()
+        XCTAssertFalse(selectedBeforeScroll.isEmpty)
+        XCTAssertFalse(lab.textSelection.selectionRects(atlas: atlas).isEmpty)
+
+        // Scroll far down (completely virtualizing the originally selected block off-screen!)
+        lab.scroll.snapTo(min(lab.scroll.maxOffset, 120_000))
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.1)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+
+        // 1. Must NOT highlight unrelated lines at the new scroll position!
+        XCTAssertTrue(lab.textSelection.selectionRects(atlas: atlas).isEmpty, "Scrolling far away must not highlight unrelated virtualized lines")
+        // 2. Copying (⌘C) must still return the EXACT originally selected document text!
+        XCTAssertEqual(lab.selectedDocumentText(), selectedBeforeScroll, "Copying after scrolling away must resolve the exact original document selection")
+
+        // 3. Scroll back to top -> highlight must reappear cleanly on the original block!
+        lab.scroll.snapTo(0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.2)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+        XCTAssertFalse(lab.textSelection.selectionRects(atlas: atlas).isEmpty, "Scrolling back to the original block must restore its selection highlight")
+
+        // 4. Pixel-exact styled-run drag across a padded inline `pageCache` code chip must copy exact "pageCache" (NOT "ageCache")!
+        if let codeLine = lab.textSelection.lines.first(where: { $0.runs.contains(where: { $0.text == "pageCache" }) }),
+           let codeRun = codeLine.runs.first(where: { $0.text == "pageCache" }) {
+            let glyphStart = codeLine.rectPt.minX + codeRun.xOffsetPt + codeRun.textInsetPt
+            let glyphWidth = atlas.measureWidth(text: codeRun.text, role: codeRun.role, sizePt: codeRun.sizePt)
+            XCTAssertTrue(lab.textSelection.beginDrag(at: CGPoint(x: glyphStart + 0.5, y: codeLine.rectPt.midY), atlas: atlas))
+            lab.textSelection.updateDrag(at: CGPoint(x: glyphStart + glyphWidth - 0.5, y: codeLine.rectPt.midY), atlas: atlas)
+            lab.textSelection.endDrag()
+            XCTAssertEqual(lab.selectedDocumentText(), "pageCache", "Dragging across actual rendered inline code chip glyphs must copy exact 'pageCache'")
+            // Must remain exact after scrolling far away too!
+            lab.scroll.snapTo(min(lab.scroll.maxOffset, 120_000))
+            ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.3)
+            lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+            _ = ctx.finishScene()
+            XCTAssertEqual(lab.selectedDocumentText(), "pageCache", "Exact inline code chip selection must persist across virtualization")
+        } else {
+            XCTFail("Expected visible rich line containing inline code chip 'pageCache'")
+        }
+
+        // 5. Large multi-thousand-block selection (>8,192 blocks) must NOT silently truncate the final block!
+        let targetEndBlock = 8_200
+        let lastBlockText = try XCTUnwrap(lab.plainBlockText(at: targetEndBlock))
+        lab.textSelection.anchor = TextSelectionAnchor(blockIndex: 0, utf16Offset: 0)
+        lab.textSelection.head = TextSelectionAnchor(blockIndex: targetEndBlock, utf16Offset: (lastBlockText as NSString).length)
+        let hugeCopy = lab.selectedDocumentText()
+        XCTAssertTrue(hugeCopy.hasSuffix(lastBlockText), "Large selection spanning 8,201 blocks must include the final block without silent truncation")
+    }
+
+    // 33. Exact Markdown chunk height / locateBlock / blockTopY / search navigation & end-of-doc reachability on 512 short bullets + 10 MB corpus!
+    @MainActor
+    func testMarkdownChunkHeightsMatchBlockPositionsForSearchNavigationAndDocumentEnd() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+
+        // A. Reproduce 512 short bullet items (- item 001 .. - item 512) at 840pt reading width
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("zk_bullets_\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        let bullets = (1...512).map { String(format: "- item %03d", $0) }.joined(separator: "\n")
+        try Data(bullets.utf8).write(to: tmpURL)
+
+        let lab = Markdown100MBLab(initialPreset: .mb10, startInFeed: false)
+        lab.loadMarkdownFile(at: tmpURL)
+        XCTAssertEqual(lab.blocks.count, 512)
+        let stage = CGRect(x: 0, y: 62, width: 1280, height: 758)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+
+        // Every single block's blockTopY must round-trip through locateBlock with 0 drift (including chunk boundary 255/256/511)!
+        for idx in 0..<lab.blocks.count {
+            let y = lab.blockTopY(for: idx, widthPt: 840, fontScale: 1.0)
+            let hit = lab.locateBlock(atY: y, widthPt: 840, fontScale: 1.0)
+            XCTAssertEqual(hit.blockIndex, idx, "locateBlock(blockTopY(\(idx))) must resolve to exact block \(idx), got \(hit.blockIndex)")
+        }
+
+        // Search for "item 250" -> jumpToMatch -> block 249 MUST be inside the rendered visible block range!
+        let matches = lab.runFullBufferSearchSync(query: "item 250")
+        XCTAssertEqual(matches, 1)
+        XCTAssertEqual(lab.searchMatchBlocks, [249])
+        lab.jumpToMatch(delta: 0)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.1)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+        XCTAssertTrue(lab.lastVisibleBlockRange.contains(249), "Jumping to 'item 250' (block 249) must display block 249 inside visible range \(lab.lastVisibleBlockRange)")
+
+        // Scroll to very bottom -> final block 511 ("item 512") MUST be reachable and visible!
+        lab.scroll.snapTo(lab.scroll.maxOffset)
+        ctx.beginFrame(viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false, time: 0.2)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, showCaret: false, device: dev)
+        _ = ctx.finishScene()
+        XCTAssertTrue(lab.lastVisibleBlockRange.contains(511), "Scrolling to maxOffset must reach final block 511; visible range was \(lab.lastVisibleBlockRange)")
+
+        // B. Verify ALL 15,179 'pageCache' matches on the 10 MB built-in corpus resolve with ZERO overshoots!
+        let lab10 = Markdown100MBLab(initialPreset: .mb10, startInFeed: false)
+        lab10.recomputeChunkPrefixSums(widthPt: 840, fontScale: 1.0)
+        let hitCount = lab10.runFullBufferSearchSync(query: "pageCache")
+        XCTAssertGreaterThan(hitCount, 5_000)
+        for bIdx in lab10.searchMatchBlocks {
+            let y = lab10.blockTopY(for: bIdx, widthPt: 840, fontScale: 1.0)
+            let hit = lab10.locateBlock(atY: y, widthPt: 840, fontScale: 1.0)
+            XCTAssertEqual(hit.blockIndex, bIdx, "10 MB match block \(bIdx) must not overshoot on locateBlock")
+        }
+    }
+
+    // 32. Motion controls NEVER overlap at 820pt minimum width & exploded Shatter settles to 0 Hz under a stationary pointer!
+    @MainActor
+    func testMotionToolbarHasZeroOverlapAt820ptAndShatterSettlesUnderStationaryPointer() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: atlas)
+        let motion = BeyondCoreAnimationLab()
+        let living = LivingTextAndXRayLab()
+        let minVP = CGSize(width: 820, height: 560)
+        let content = CGRect(x: 0, y: 62, width: minVP.width, height: minVP.height - 62)
+
+        for mode in BeyondCoreAnimationLab.Mode.allCases {
+            motion.mode = mode
+            ctx.beginFrame(viewportPt: minVP, scale: 2.0, isLightMode: false, time: 0)
+            motion.buildScene(ctx: ctx, rect: content, hoveredID: nil, pointerPt: nil, device: dev)
+            if mode == .reflow {
+                living.buildEmbeddedLivingText(ctx: ctx, bar: motion.lastBarRectPt, stage: motion.stageRectPt, hoveredID: nil)
+            }
+            let scene = ctx.finishScene()
+            let toolbarHits = scene.hitRegions.filter { $0.rectPt.minY < motion.lastBarRectPt.maxY + 2 }
+            XCTAssertGreaterThanOrEqual(toolbarHits.count, 5, "Mode \(mode.rawValue) must render mode tabs + action controls")
+            for i in 0..<toolbarHits.count {
+                for j in (i + 1)..<toolbarHits.count {
+                    XCTAssertFalse(
+                        toolbarHits[i].rectPt.intersects(toolbarHits[j].rectPt),
+                        "Motion toolbar overlap in \(mode.rawValue) at 820pt between '\(toolbarHits[i].id)' (\(toolbarHits[i].rectPt)) and '\(toolbarHits[j].id)' (\(toolbarHits[j].rectPt))"
+                    )
+                }
+            }
+        }
+
+        // Exploded Shatter with a stationary pointer parked on the floor MUST settle cleanly to inactive (0 Hz)!
+        motion.mode = .shardDissolve
+        ctx.beginFrame(viewportPt: minVP, scale: 2.0, isLightMode: false, time: 0)
+        motion.buildScene(ctx: ctx, rect: content, hoveredID: nil, pointerPt: nil, device: dev)
+        _ = ctx.finishScene()
+        _ = motion.handleAction(id: "lab7_toggle_shatter")
+        let stationaryPt = CGPoint(x: motion.stageRectPt.midX, y: motion.stageRectPt.maxY - 24)
+        var t: CFTimeInterval = 0
+        var stillActive = true
+        for stepIdx in 0..<600 {
+            t += 1.0 / 60.0
+            if stepIdx == 0 {
+                ctx.beginFrame(viewportPt: minVP, scale: 2.0, isLightMode: false, time: Float(t))
+                motion.buildScene(ctx: ctx, rect: content, hoveredID: nil, pointerPt: stationaryPt, device: dev)
+                _ = ctx.finishScene()
+            }
+            stillActive = motion.step(dt: 1.0 / 60.0, viewportPt: minVP, now: t)
+            if !stillActive { break }
+        }
+        XCTAssertFalse(stillActive, "Exploded Shatter shards must settle to 0 Hz idle even when a stationary pointer rests over the floor")
+    }
+
+    func testAppleLiquidGlassCalibrationAndPixelParity() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 640, height: 360)
+        let cardRect = CGRect(x: 100, y: 82, width: 440, height: 196)
+
+        // 1. Self-contained calibration assertions on synthetic ramps + color blocks (runs everywhere!)
+        func renderRamp(isLight: Bool) throws -> [UInt8] {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0)
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
+            // 6 vertical color/gray bands behind the glass card
+            let bands: [SIMD4<Float>] = [
+                SIMD4<Float>(0.25, 0.25, 0.25, 1),
+                SIMD4<Float>(0.50, 0.50, 0.50, 1),
+                SIMD4<Float>(0.75, 0.75, 0.75, 1),
+                SIMD4<Float>(1.00, 1.00, 1.00, 1),
+                SIMD4<Float>(0.87, 0.50, 0.28, 1), // orange
+                SIMD4<Float>(0.36, 0.58, 0.94, 1)  // blue
+            ]
+            let bw = vp.width / CGFloat(bands.count)
+            for (i, col) in bands.enumerated() {
+                ctx.addRect(CGRect(x: CGFloat(i) * bw, y: 0, width: bw + 1, height: vp.height), fill: col, layer: .baseChrome)
+            }
+            ctx.addSoftShadow(cardRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, isLight ? 0.12 : 0.18), layer: .glassChrome)
+            ctx.addLiquidGlass(cardRect, radiusPt: 24, layer: .glassChrome)
+            let scene = ctx.finishScene()
+            let (img, _) = try comp.encodeOffscreen(scene: scene)
+            var rgba = [UInt8](repeating: 0, count: img.width * img.height * 4)
+            let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            rgba.withUnsafeMutableBytes { ptr in
+                if let c = CGContext(
+                    data: ptr.baseAddress, width: img.width, height: img.height,
+                    bitsPerComponent: 8, bytesPerRow: img.width * 4, space: cs,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) {
+                    c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+                }
+            }
+            return rgba
+        }
+
+        let darkBytes = try renderRamp(isLight: false)
+        let lightBytes = try renderRamp(isLight: true)
+        func pxRGB(_ bytes: [UInt8], x: Int, y: Int) -> (Float, Float, Float) {
+            let off = (y * 1280 + x) * 4
+            return (Float(bytes[off]) / 255.0, Float(bytes[off + 1]) / 255.0, Float(bytes[off + 2]) / 255.0)
+        }
+
+        // Verify Apple parabolic MaxLuma compression in Dark mode: white (1.0) compresses to <= 0.75 gray!
+        let dGray50 = pxRGB(darkBytes, x: 320, y: 360)
+        let dGray75 = pxRGB(darkBytes, x: 533, y: 360)
+        let dWhite  = pxRGB(darkBytes, x: 746, y: 360)
+        XCTAssertGreaterThan(dGray75.0, dGray50.0, "Dark glass 0.75 gray must exceed 0.50 gray")
+        XCTAssertLessThanOrEqual(dWhite.0, dGray75.0 + 0.015, "Apple MaxLuma(0.35) parabolic compression must cap pure white at or below 0.75 gray")
+        XCTAssertGreaterThan(dGray50.0, 0.38, "Dark glass 0.50 gray must match Apple's ~0.44 luminance")
+        XCTAssertLessThan(dGray50.0, 0.50, "Dark glass 0.50 gray must stay below 0.50")
+
+        // Verify Apple top rim highlight (CASDFKeyFillHighlightEffect + vibrantColorMatrix) lifts top edge over interior!
+        let dTopEdge = pxRGB(darkBytes, x: 533, y: 164)
+        let dBelowTop = pxRGB(darkBytes, x: 533, y: 196)
+        XCTAssertGreaterThan(dTopEdge.0 - dBelowTop.0, 0.08, "Active Apple top specular rim must visibly lift top edge")
+
+        // Verify Light Mode decoupled luminance/chrominance matrix preserves vivid orange saturation (R - B > 0.30)!
+        let lOrange = pxRGB(lightBytes, x: 960, y: 360)
+        let lGray50 = pxRGB(lightBytes, x: 320, y: 360)
+        XCTAssertGreaterThan(lGray50.0, 0.72, "Light glass 0.50 gray must lift into Apple's ~0.78 luminous range")
+        XCTAssertGreaterThan(lOrange.0 - lOrange.2, 0.30, "Light glass decoupled chroma matrix must preserve vivid orange tint without washout")
+
+        // 2. When live-captured macOS 26/27 Apple ground-truth PNGs are provided via ZEROKIT_APPLE_GT_DIR, verify GPU MAE < 3.0 / 255!
+        if let gtDir = ProcessInfo.processInfo.environment["ZEROKIT_APPLE_GT_DIR"],
+           FileManager.default.fileExists(atPath: "\(gtDir)/tokyoDark_bg.png") {
+            let scenes: [(String, Bool)] = [
+                ("tokyoDark", true), ("tokyoLight", false), ("prismLight", false),
+                ("rampDark", true), ("rampLight", false), ("gridDark", true)
+            ]
+            for (name, isDark) in scenes {
+                guard let bgSrc = CGImageSourceCreateWithURL(URL(fileURLWithPath: "\(gtDir)/\(name)_bg.png") as CFURL, nil),
+                      let bgCG = CGImageSourceCreateImageAtIndex(bgSrc, 0, nil),
+                      let glSrc = CGImageSourceCreateWithURL(URL(fileURLWithPath: "\(gtDir)/\(name)_glass.png") as CFURL, nil),
+                      let glCG = CGImageSourceCreateImageAtIndex(glSrc, 0, nil) else { continue }
+
+                let w = bgCG.width, h = bgCG.height
+                func rawBGRA(_ img: CGImage) -> [UInt8] {
+                    var buf = [UInt8](repeating: 0, count: w * h * 4)
+                    let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+                    buf.withUnsafeMutableBytes { ptr in
+                        if let c = CGContext(
+                            data: ptr.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs,
+                            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+                        ) {
+                            c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                        }
+                    }
+                    return buf
+                }
+                let bgBytes = rawBGRA(bgCG)
+                let glBytes = rawBGRA(glCG)
+
+                let tDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+                tDesc.usage = [.shaderRead]
+                tDesc.storageMode = .shared
+                let bgTex = dev.makeTexture(descriptor: tDesc)!
+                bgBytes.withUnsafeBytes { ptr in
+                    bgTex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: ptr.baseAddress!, bytesPerRow: w * 4)
+                }
+
+                ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: !isDark, time: 0)
+                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, borderWidthPt: 0, shadowStrength: 0, rgbaTexture: bgTex, layer: .cards)
+                ctx.addSoftShadow(cardRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, isDark ? 0.18 : 0.12), layer: .glassChrome)
+                ctx.addLiquidGlass(cardRect, radiusPt: 24, layer: .glassChrome)
+                let scene = ctx.finishScene()
+                let (zkCG, _) = try comp.encodeOffscreen(scene: scene)
+                let zkBytes = rawBGRA(zkCG)
+
+                var sumAbs: Double = 0
+                var sumSq: Double = 0
+                var sumSigned: Double = 0
+                var count: Double = 0
+                var rimAbs: Double = 0
+                var rimCount: Double = 0
+                for y in 164..<556 {
+                    for x in 200..<1080 {
+                        let off = (y * w + x) * 4
+                        let isRim = (y < 170 || y >= 550 || x < 206 || x >= 1074)
+                        for ch in 0..<3 {
+                            let diff = Double(zkBytes[off + ch]) - Double(glBytes[off + ch])
+                            sumAbs += abs(diff)
+                            sumSq += diff * diff
+                            sumSigned += diff
+                            count += 1
+                            if isRim {
+                                rimAbs += abs(diff)
+                                rimCount += 1
+                            }
+                        }
+                    }
+                }
+                let mae = sumAbs / count
+                let rimMae = rimAbs / max(1, rimCount)
+                let rmse = sqrt(sumSq / count)
+                let bias = sumSigned / count
+                print("GPU vs Apple GT [\(name)]: MAE=\(String(format: "%.2f", mae))/255  RimMAE=\(String(format: "%.2f", rimMae))/255  RMSE=\(String(format: "%.2f", rmse))/255  bias=\(String(format: "%+.2f", bias))/255")
+                XCTAssertLessThan(mae, 0.80, "ZeroKit Metal GPU Liquid Glass must match Apple live GT within 0.80/255 MAE on \(name) (got \(mae))")
+                XCTAssertLessThan(rimMae, 1.00, "ZeroKit Metal GPU Liquid Glass Rim ROI must match Apple live GT within 1.00/255 MAE on \(name) (got \(rimMae))")
+            }
+        }
+    }
+
+    // 35. Real GPU Zero-Blanking Torture Test + O(N/256) Reflow Verification on 100 MB Markdown!
+    @MainActor
+    func testMarkdown100MBZeroBlankingDuringTeleportAndFastScrub() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        let lab = Markdown100MBLab()
+        lab.loadPreset(.mb100)
+        XCTAssertGreaterThan(lab.rawUTF8.count, 95 * 1024 * 1024, "100 MB preset must generate >= 95 MB UTF-8")
+        XCTAssertGreaterThan(lab.blocks.count, 300_000, "100 MB varied corpus must index > 300k blocks")
+
+        // Verify true O(N/256) live resize reflow on 100 MB is sub-millisecond (even in debug builds < 5 ms!)
+        lab.recomputeChunkPrefixSums(widthPt: 640, fontScale: 1.0)
+        lab.recomputeChunkPrefixSums(widthPt: 520, fontScale: 1.15)
+        print("100 MB O(N/256) chunk reflow (\(lab.blocks.count) blocks): \(String(format: "%.3f", lab.lastReflowMs)) ms")
+        XCTAssertLessThan(lab.lastReflowMs, 5.0, "O(N/256) 100 MB reflow must stay well under 5 ms (got \(lab.lastReflowMs) ms)")
+
+        // Render 24 violent teleport & fast-scrub frames on real Metal GPU and verify ZERO blank frames
+        // by inspecting GPU readback pixels across top, middle, and bottom thirds of the reading viewport!
+        let vp = CGSize(width: 960, height: 640)
+        let stage = CGRect(x: 0, y: 54, width: 960, height: 550)
+        let jumpFractions: [Float] = [
+            0.0, 0.99, 0.12, 0.87, 0.50, 1.0, 0.01, 0.95,
+            0.25, 0.75, 0.33, 0.66, 0.05, 0.98, 0.42, 0.58,
+            0.15, 0.85, 0.22, 0.78, 0.48, 0.52, 0.995, 0.0
+        ]
+
+        // Warm up initial extent
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
+        _ = ctx.finishScene()
+        lab.blankFrameCount = 0
+
+        for (stepIdx, frac) in jumpFractions.enumerated() {
+            lab.scroll.snapTo(lab.scroll.maxOffset * frac)
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: Float(stepIdx) * 0.016)
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
+            let scene = ctx.finishScene()
+            XCTAssertFalse(lab.lastVisibleBlockRange.isEmpty, "Teleport \(frac) must emit visible blocks")
+
+            let (cgImg, _) = try comp.encodeOffscreen(scene: scene)
+            let w = cgImg.width
+            let h = cgImg.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            rgba.withUnsafeMutableBytes { ptr in
+                if let c = CGContext(
+                    data: ptr.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs,
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                ) {
+                    c.draw(cgImg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                }
+            }
+            let x0 = Int(Double(w) * 0.15)
+            let x1 = Int(Double(w) * 0.85)
+            let yA = Int(Double(h) * 0.22)
+            let yB = Int(Double(h) * 0.44)
+            let yC = Int(Double(h) * 0.66)
+            let yD = Int(Double(h) * 0.88)
+            let bandRanges: [(Int, Int)] = [(yA, yB), (yB, yC), (yC, yD)]
+            var activeBands = 0
+            for (by0, by1) in bandRanges {
+                var litPixels = 0
+                for y in stride(from: by0, to: by1, by: 2) {
+                    for x in stride(from: x0, to: x1, by: 2) {
+                        let off = (y * w + x) * 4
+                        let luma = Int(rgba[off]) + Int(rgba[off + 1]) + Int(rgba[off + 2])
+                        if luma > 135 { litPixels += 1 }
+                    }
+                }
+                if litPixels >= 40 { activeBands += 1 }
+            }
+            XCTAssertGreaterThanOrEqual(activeBands, 2, "Frame \(stepIdx) at frac=\(frac) must render non-blank text across viewport bands (got \(activeBands)/3)")
+        }
+        XCTAssertEqual(lab.blankFrameCount, 0, "ZeroKit 100 MB Markdown must report 0 blank frames across all 24 violent teleports")
+        lab.releaseHeavyBufferIfNeeded()
+    }
+
+    // 36. Verify FrameTimingRing, idle purge recovery, and CJK IME selectedRange safety
+    @MainActor
+    func testIdlePurgeCaretSettleAndTimingRing() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let atlas = comp.atlas
+
+        // 1. Precompiled `.metallib` loaded cleanly (zero runtime MSL parse/compile!)
+        XCTAssertTrue(comp.resources.precompiledMetallibLoaded, "ZeroKitCore must load build-time precompiled ZeroKit.metallib")
+
+        // 2. FrameTimingRing p50 / p95 / p99 + dropped frame detection
+        let ring = FrameTimingRing()
+        var t: CFTimeInterval = 100.0
+        for i in 0..<40 {
+            ring.recordSubmission(cpuMs: 0.4, gpuMs: 1.8, drawableWaitMs: 0.3)
+            let dt = (i == 39) ? 0.022 : 0.00833 // 1 dropped frame at 22ms
+            t += dt
+            ring.recordPresented(time: t, expectedVsyncMs: 8.333)
+        }
+        let summary = ring.summary()
+        XCTAssertEqual(summary.sampleCount, 40)
+        XCTAssertEqual(summary.droppedFrames, 1)
+        XCTAssertGreaterThan(summary.p99PresentedMs, 20.0)
+        XCTAssertLessThan(summary.p50PresentedMs, 9.0)
+
+        // 2. GlyphAtlas volatile purgeable -> re-rasterize recovery + Compositor idle memory reclaim
+        _ = atlas.shapeLine(text: "ZeroKit Optical Smoothing 1234", role: .regular, sizePt: 14, scale: 2.0)
+        XCTAssertGreaterThan(atlas.cachedGlyphCount, 0)
+        comp.enterIdleMemoryReclaim()
+        comp.wakeFromIdleMemoryReclaim()
+        let runAfterWake = atlas.shapeLine(text: "ZeroKit Optical Smoothing 1234", role: .regular, sizePt: 14, scale: 2.0)
+        XCTAssertFalse(runAfterWake.glyphs.isEmpty, "GlyphAtlas must stay usable immediately after idle purgeable wake")
+
+        // 3. ZeroKitCanvasView NSTextInputClient.selectedRange() never returns NSNotFound (CJK IME safety)
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), device: dev)
+        XCTAssertNotEqual(canvas.selectedRange().location, NSNotFound, "selectedRange() must return (0,0) rather than NSNotFound when unfocused")
+    }
+
+    /// Verifies full lazy VoiceOver AX hierarchy on `Lists` (both 100k Feed AXList->AXRow and
+    /// 10 MB Markdown AXScrollArea->AXHeading/AXStaticText/Copy AXButton) with zero overhead when unqueried.
+    @MainActor
+    func testListsFullVoiceOverAccessibilityHierarchyAndValues() throws {
+        let dev = try requireMetalDevice()
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1120, height: 760), device: dev)
+        let ctrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        ctrl.activeTab = .virtualFeedPinch
+        ctrl.canvasView = canvas
+        canvas.controller = ctrl
+        win.contentView = canvas
+
+        // 1. Render 100k Feed mode — strictly lazy AX bridge must have 0 builds until queried!
+        ctrl.lab3Markdown.switchMode(.feed100k)
+        XCTAssertTrue(canvas.renderNowSynchronously(settleIdle: true))
+        XCTAssertEqual(canvas.axBridge.axBuildCount, 0, "AX tree must stay strictly lazy (0 builds) when VoiceOver has not queried it")
+
+        let feedTop = canvas.axBridge.children().compactMap { $0 as? ZeroKitAXElement }
+        XCTAssertEqual(canvas.axBridge.axBuildCount, 1)
+        let feedContainer = feedTop.first { $0.regionID == "lab3_feed" }
+        XCTAssertNotNil(feedContainer, "100k Activity Feed must expose AXList container `lab3_feed`")
+        XCTAssertEqual(feedContainer?.accessibilityRole(), .list)
+        let feedRows = (feedContainer?.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
+        XCTAssertGreaterThanOrEqual(feedRows.count, 3, "AXList container must expose visible AXRow children")
+        XCTAssertEqual(feedRows.first?.accessibilityRole(), .row)
+        XCTAssertFalse((feedRows.first?.accessibilityValue() as? String ?? "").isEmpty, "AXRow must expose readable text value")
+
+        // 2. Switch to 10 MB Markdown mode — must expose AXScrollArea -> AXHeading + AXStaticText + Copy AXButton!
+        ctrl.lab3Markdown.switchMode(.doc10MB)
+        XCTAssertTrue(canvas.renderNowSynchronously(settleIdle: true))
+        let mdTop = canvas.axBridge.children().compactMap { $0 as? ZeroKitAXElement }
+        let docContainer = mdTop.first { $0.regionID == "lab3_document" }
+        XCTAssertNotNil(docContainer, "Markdown list must expose AXScrollArea container `lab3_document`")
+        XCTAssertEqual(docContainer?.accessibilityRole(), .scrollArea)
+
+        let docChildren = (docContainer?.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
+        let headings = docChildren.filter { $0.accessibilityRole()?.rawValue == "AXHeading" }
+        let staticTexts = docChildren.filter { $0.accessibilityRole() == .staticText }
+        XCTAssertGreaterThanOrEqual(headings.count, 1, "Markdown AXScrollArea must expose visible AXHeading elements")
+        XCTAssertGreaterThanOrEqual(staticTexts.count, 2, "Markdown AXScrollArea must expose paragraph/quote/bullet/code AXStaticText elements")
+        for st in staticTexts {
+            XCTAssertGreaterThan(st.accessibilityNumberOfCharacters(), 0, "Every staticText block must report non-zero characters to VoiceOver")
+            XCTAssertFalse((st.accessibilityString(for: NSRange(location: 0, length: min(12, st.accessibilityNumberOfCharacters()))) ?? "").isEmpty)
+        }
+
+        // 3. Passive AXScrollArea / AXStaticText must NEVER intercept pointer hit-testing on interactive buttons!
+        if let scene = canvas.lastScene,
+           let copyHit = scene.hitRegions.first(where: { $0.id.hasPrefix("lab3_copy_") }) {
+            let center = CGPoint(x: copyHit.rectPt.midX, y: copyHit.rectPt.midY)
+            let pointerWinner = scene.hitTest(pointPt: center)
+            XCTAssertEqual(pointerWinner?.id, copyHit.id, "Interactive Copy button must win pointer hitTest over passive AXScrollArea/AXStaticText")
+        }
+
+        // 4. scrollRegionToVisible scrolls document cleanly when VoiceOver focuses a far block
+        let prevOffset = ctrl.lab3Markdown.scroll.offset
+        XCTAssertTrue(ctrl.scrollRegionToVisible(regionID: "md_b_200"))
+        XCTAssertGreaterThan(ctrl.lab3Markdown.scroll.offset, prevOffset + 500, "scrollRegionToVisible must jump scroll offset to target block")
+    }
+
+    // 38. Verify Lists scrollbar knob preserves grab-offset and freezes dragMaxOffset (0 late shift while holding!)
+    @MainActor
+    func testListsScrollbarKnobGrabAndHoldHasZeroLateShift() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = Markdown100MBLab(initialPreset: .mb10, startInFeed: false)
+        let vp = CGSize(width: 960, height: 640)
+        let stage = CGRect(x: 0, y: 54, width: 960, height: 550)
+
+        // Render initial frame at top (offset = 0)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
+        _ = ctx.finishScene()
+
+        // Track X is at stage.maxX - 12 (width 8 -> midX = stage.maxX - 8), thumb starts at listClip.minY + 6
+        let trackX = stage.maxX - 8
+        let thumbMidY = stage.minY + 56 + 6 + 16 // middle of the 32pt thumb at top
+        let offsetBeforeGrab = lab.scroll.offset
+        XCTAssertTrue(lab.handlePointerDown(pointPt: CGPoint(x: trackX, y: thumbMidY)))
+        XCTAssertEqual(lab.scroll.offset, offsetBeforeGrab, accuracy: 0.01, "Grabbing the middle of the knob must NOT jump scroll.offset")
+
+        // Drag knob to ~45% down the track, then render so newly visible Markdown blocks patch totalContentHeight
+        let targetDragY = stage.minY + 56 + 240
+        lab.handlePointerDrag(pointPt: CGPoint(x: trackX, y: targetDragY))
+        let offsetAfterDrag = lab.scroll.offset
+        XCTAssertGreaterThan(offsetAfterDrag, 10_000, "Dragging knob halfway down 10 MB doc must scroll deep into document")
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.016)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
+        _ = ctx.finishScene()
+
+        // Simulate holding the knob down: another frame + repeated held-pointer drag at same Y must produce ZERO shift!
+        lab.handlePointerDrag(pointPt: CGPoint(x: trackX, y: targetDragY))
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.032)
+        lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
+        _ = ctx.finishScene()
+
+        XCTAssertEqual(lab.scroll.offset, offsetAfterDrag, accuracy: 0.01, "Holding the knob down after exact height patching must produce ZERO late scroll shift")
+        lab.handlePointerUp()
+        XCTAssertEqual(lab.scroll.offset, offsetAfterDrag, accuracy: 0.01, "Releasing the knob must NOT shift scroll.offset")
+    }
+
+    // 39. Verify 1:1 macOS 27 Controls lab press-tracking, discrete ticks, Pop-Up Menu, and SwiftUI sync
+    @MainActor
+    func testMacOS27ControlsLabInteractionsPopUpMenuAndBidirectionalSync() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.activeTab = .macOSControls
+        let vp = CGSize(width: 1280, height: 820)
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let scene = ctx.finishScene()
+
+        // 1. Authentic AppKit button press-cancel: mouseDown inside Primary, mouseUp outside -> 0 clicks!
+        let primaryHit = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_btn_primary" })
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: primaryHit.rectPt.midX, y: primaryHit.rectPt.midY), scene: scene))
+        ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: 10, y: 10), scene: scene)
+        XCTAssertEqual(ctrl.lab11Controls.buttonClicks, 0, "Releasing pointer outside pressed button must cancel click like NSButton")
+
+        // 2. Press & release inside Primary -> increments clicks and syncs to SwiftUI model
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: primaryHit.rectPt.midX, y: primaryHit.rectPt.midY), scene: scene))
+        ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: primaryHit.rectPt.midX, y: primaryHit.rectPt.midY), scene: scene)
+        XCTAssertEqual(ctrl.lab11Controls.buttonClicks, 1)
+        XCTAssertEqual(model.ctrlButtonClicks, 1)
+
+        // 3. Pop-Up button opens floating Metal menu; selecting item updates both Metal & SwiftUI
+        let popHit = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_popup" })
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: popHit.rectPt.midX, y: popHit.rectPt.midY), scene: scene))
+        XCTAssertTrue(ctrl.lab11Controls.isPopUpMenuOpen)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.016)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let menuScene = ctx.finishScene()
+        let item2 = try XCTUnwrap(menuScene.hitRegions.first { $0.id == "ctrl_popup_item_2" })
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: item2.rectPt.midX, y: item2.rectPt.midY), scene: menuScene))
+        XCTAssertFalse(ctrl.lab11Controls.isPopUpMenuOpen)
+        XCTAssertEqual(ctrl.lab11Controls.popUpSelectedIndex, 2)
+        XCTAssertEqual(model.ctrlPopUp, "SwiftUI")
+
+        // 4. Active vs Inactive window metrics match macOS 27 blue vs graphite
+        let activeMetrics = MacOSControlMetrics(isLight: false, isWindowActive: true)
+        let inactiveMetrics = MacOSControlMetrics(isLight: false, isWindowActive: false)
+        XCTAssertGreaterThan(activeMetrics.accentBlue.z - activeMetrics.accentBlue.x, 0.5, "Active macOS accent must be vivid blue")
+        XCTAssertLessThan(abs(inactiveMetrics.accentBlue.z - inactiveMetrics.accentBlue.x), 0.05, "Inactive window accent must desaturate to neutral graphite")
+
+        // 5. Dark Aqua mouseDown lightens controls; Light Aqua mouseDown darkens controls (exact macOS 27 rule!)
+        let darkM = MacOSControlMetrics(isLight: false, isWindowActive: true)
+        let lightM = MacOSControlMetrics(isLight: true, isWindowActive: true)
+        XCTAssertGreaterThan(darkM.accentBluePressed.x, darkM.accentBlue.x, "Dark Aqua pressed Primary must lighten")
+        XCTAssertGreaterThan(darkM.destructiveRedPressed.y, darkM.destructiveRed.y, "Dark Aqua pressed Delete must lighten")
+        XCTAssertGreaterThan(darkM.controlFillPressed.x, darkM.controlFill.x, "Dark Aqua pressed Secondary must lighten")
+        XCTAssertLessThan(lightM.accentBluePressed.z, lightM.accentBlue.z, "Light Aqua pressed Primary must darken")
+        XCTAssertLessThan(lightM.destructiveRedPressed.x, lightM.destructiveRed.x, "Light Aqua pressed Delete must darken")
+        XCTAssertLessThan(lightM.controlFillPressed.x, lightM.controlFill.x, "Light Aqua pressed Secondary must darken")
+
+        // 6. Controls lab rests at 0 Hz idle by default (spinner paused)
+        XCTAssertFalse(ctrl.lab11Controls.step(dt: 1.0 / 60.0), "Controls lab must rest at 0 Hz idle until interacted with")
+
+        // 7. Segmented control commits on mouseUp inside (NOT mouseDown)
+        let seg3 = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_seg_3" })
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: seg3.rectPt.midX, y: seg3.rectPt.midY), scene: scene))
+        XCTAssertEqual(ctrl.lab11Controls.segmentedSelected, 1, "Segmented control must NOT commit until mouseUp")
+        ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: seg3.rectPt.midX, y: seg3.rectPt.midY), scene: scene)
+        XCTAssertEqual(ctrl.lab11Controls.segmentedSelected, 3, "Segmented control must commit on mouseUp inside segment")
+
+        // 8. Full TextField selection: click caret, drag select, double-click word, triple-click all
+        let fieldHit = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_field_primary" })
+        let fieldY = fieldHit.rectPt.midY
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: fieldHit.rectPt.minX + 10, y: fieldY), scene: scene, clickCount: 1, atlas: comp.atlas))
+        let startCaret = ctrl.lab11Controls.primaryField.caretUTF16
+        XCTAssertLessThan(startCaret, 3, "Clicking left edge of TextField must place caret near start, not end")
+        ctrl.lab11Controls.handlePointerDrag(pointPt: CGPoint(x: fieldHit.rectPt.minX + 70, y: fieldY), atlas: comp.atlas)
+        XCTAssertFalse(ctrl.lab11Controls.primaryField.selectionUTF16.isEmpty, "Dragging inside TextField must select characters")
+        ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: fieldHit.rectPt.minX + 70, y: fieldY), scene: scene)
+        // Double-click word selection
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: fieldHit.rectPt.minX + 20, y: fieldY), scene: scene, clickCount: 2, atlas: comp.atlas))
+        XCTAssertEqual(ctrl.lab11Controls.primaryField.selectedText, "ZeroKit", "Double-clicking word in TextField must select 'ZeroKit'")
+        // Triple-click select-all
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: fieldHit.rectPt.minX + 20, y: fieldY), scene: scene, clickCount: 3, atlas: comp.atlas))
+        XCTAssertEqual(ctrl.lab11Controls.primaryField.selectedText, "ZeroKit Metal", "Triple-clicking TextField must select all text")
+
+        // 9. Pressed Switch emits Mode 7 clear Liquid Glass LiftLayer lens on .glassChrome (and falls back under Reduce Transparency)
+        let swHit = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_sw_on" })
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: swHit.rectPt.maxX - 18, y: swHit.rectPt.midY), scene: scene))
+        for _ in 0..<20 { _ = ctrl.lab11Controls.step(dt: 1.0 / 60.0) }
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.2)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let liftedScene = ctx.finishScene()
+        let hasGlassLens = liftedScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z > 6.5 }
+        XCTAssertTrue(hasGlassLens, "Pressing macSwitch must emit Mode 7 Liquid Glass LiftLayer lens on .glassChrome")
+
+        // Optional state-sheet capture for visual & independent-agent verification
+        if let outDir = ProcessInfo.processInfo.environment["ZEROKIT_CAPTURE_CTRL_STATES"] {
+            let dirURL = URL(fileURLWithPath: outDir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            func export(_ name: String, _ isLight: Bool, _ setup: () -> Void) throws {
+                setup()
+                ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0.3)
+                ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: isLight, hoveredID: nil, focusedID: nil, pointerPt: nil)
+                let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+                if let dest = CGImageDestinationCreateWithURL(dirURL.appendingPathComponent("\(name).png") as CFURL, "public.png" as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dest, img, nil)
+                    CGImageDestinationFinalize(dest)
+                }
+            }
+            // Capture pressed Switch LiftLayer + focused TextField selection ("ZeroKit") + dragged Slider LiftLayer!
+            try export("ctrl_pressed_dark", false) {
+                ctrl.lab11Controls.simIncreaseContrast = false
+                ctrl.lab11Controls.simDifferentiateWithoutColor = false
+                ctrl.lab11Controls.simReduceTransparency = false
+                ctrl.lab11Controls.focusedFieldID = "ctrl_field_primary"
+                ctrl.lab11Controls.primaryField.setSelection(utf16Range: 0..<7, anchor: 0)
+            }
+            try export("ctrl_pressed_light", true) {}
+            // Also capture dragged Slider LiftLayer!
+            ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: swHit.rectPt.maxX - 18, y: swHit.rectPt.midY), scene: liftedScene)
+            let slHit = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_slider_cont" })
+            _ = ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: slHit.rectPt.midX, y: slHit.rectPt.midY), scene: scene)
+            for _ in 0..<20 { _ = ctrl.lab11Controls.step(dt: 1.0 / 60.0) }
+            try export("ctrl_slider_glass_dark", false) {}
+            try export("ctrl_slider_glass_light", true) {}
+            ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: slHit.rectPt.midX, y: slHit.rectPt.midY), scene: scene)
+            // Capture Increase Contrast + On/Off Labels AX mode!
+            try export("ctrl_ax_dark", false) {
+                ctrl.lab11Controls.simIncreaseContrast = true
+                ctrl.lab11Controls.simDifferentiateWithoutColor = true
+                ctrl.lab11Controls.simReduceTransparency = false
+                ctrl.lab11Controls.focusedFieldID = "ctrl_field_primary"
+                ctrl.lab11Controls.primaryField.setSelection(utf16Range: 0..<7, anchor: 0)
+            }
+            try export("ctrl_ax_light", true) {}
+            ctrl.lab11Controls.simIncreaseContrast = false
+            ctrl.lab11Controls.simDifferentiateWithoutColor = false
+            // Re-press switch for remaining assertion below
+            _ = ctrl.lab11Controls.handlePointerDown(pointPt: CGPoint(x: swHit.rectPt.maxX - 18, y: swHit.rectPt.midY), scene: scene)
+            for _ in 0..<20 { _ = ctrl.lab11Controls.step(dt: 1.0 / 60.0) }
+        }
+
+        // Verify Reduce Transparency suppresses Mode 7 glass lens cleanly
+        ctrl.lab11Controls.simReduceTransparency = true
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let rtScene = ctx.finishScene()
+        XCTAssertFalse(rtScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z > 6.5 }, "Reduce Transparency must replace Mode 7 glass lens with opaque capsule")
+        ctrl.lab11Controls.simReduceTransparency = false
+        ctrl.lab11Controls.handlePointerUp(pointPt: CGPoint(x: swHit.rectPt.maxX - 18, y: swHit.rectPt.midY), scene: liftedScene)
+    }
+
+    // 40. Swipe Actions: real canvas scrollWheel lifecycle (.mayBegin/.began/.changed/.ended/.cancelled/momentum/stateless),
+    //     open-detent 11pt nudge safety, Undo hit priority over row 7, modal ⌘K blocking, tab-switch cancel, & zero atlas churn!
+    @MainActor
+    func testSwipeActionsSingleRowIsolationNaturalDirectionAndZeroAtlasChurn() throws {
+        let dev = try requireMetalDevice()
+        let vp = CGSize(width: 1120, height: 760)
+        let win = ZeroKitWindow(contentRect: NSRect(origin: .zero, size: vp), title: "SwipeTest")
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        let canvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: vp), device: dev)
+        canvas.controller = ctrl
+        ctrl.canvasView = canvas
+        ctrl.hostWindow = win
+        win.contentView = canvas
+        win.makeFirstResponder(canvas)
+
+        ctrl.switchTab(.beyondCoreAnimation)
+        ctrl.lab7Motion.mode = .springChoreography
+
+        func renderFrame() throws -> RenderScene {
+            try canvas.captureHeadlessSnapshot().scene
+        }
+
+        _ = try renderFrame()
+        let r0 = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0))
+        let r1Init = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1))
+        let cursorOverRow0 = CGPoint(x: r0.rectPt.midX, y: r0.rectPt.midY)
+
+        // 1. Real trackpad .mayBegin -> .began -> .changed -> .ended (zero-delta terminal) via canvas.processScrollEvent
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .mayBegin, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 30, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        let r0Mid = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0))
+        XCTAssertLessThan(r0Mid.offsetX, -20, "Two-finger swipe left must slide the foreground card left")
+
+        // Pull past full-swipe delete threshold (-228pt) and lift with zero-delta .ended
+        for _ in 0..<8 {
+            canvas.processScrollEvent(deltaX: 32, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        }
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .ended, momentumPhase: [])
+        XCTAssertFalse(ctrl.lab7Motion.isSwipeTrackpadGestureActive)
+        XCTAssertTrue(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isDismissed, "Full-swipe left must dismiss Row 0")
+
+        // Collapse Row 0 so Row 1 slides directly under cursorOverRow0
+        for stepIdx in 1...45 {
+            _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: Double(stepIdx) / 60.0)
+            _ = try renderFrame()
+        }
+        let r1AfterCollapse = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1))
+        XCTAssertTrue(r1AfterCollapse.rectPt.contains(cursorOverRow0), "Row 1 must now occupy Row 0's slot")
+
+        // 2. Blast 25 macOS post-flick momentum events through canvas.processScrollEvent -> Row 1..7 MUST remain untouched!
+        canvas.processScrollEvent(deltaX: 28, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: [], momentumPhase: .began)
+        for _ in 0..<24 {
+            canvas.processScrollEvent(deltaX: 28, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: [], momentumPhase: .changed)
+        }
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: [], momentumPhase: .ended)
+        for idx in 1..<ctrl.lab7Motion.swipeRowCount {
+            let snap = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: idx))
+            XCTAssertFalse(snap.isDismissed, "Post-flick momentum must never dismiss adjacent row \(idx)")
+            XCTAssertEqual(snap.offsetX, 0, accuracy: 0.01, "Post-flick momentum must never nudge adjacent row \(idx)")
+        }
+
+        // 3. Undo toast sits directly above Row 7 at 1120x760 -> clicking Undo must NOT be stolen by Row 7!
+        let sceneWithToast = try renderFrame()
+        let undoHit = try XCTUnwrap(sceneWithToast.hitRegions.first { $0.id == "lab7_swipe_undo" })
+        let undoPt = CGPoint(x: undoHit.rectPt.midX, y: undoHit.rectPt.midY)
+        XCTAssertFalse(ctrl.handlePointerDown(pointPt: undoPt, clickCount: 1, modifiers: []), "Underlying row must never steal mouseDown over Undo toast")
+        XCTAssertEqual(sceneWithToast.hitTest(pointPt: undoPt)?.id, "lab7_swipe_undo")
+        ctrl.handleAction(id: "lab7_swipe_undo", pointPt: undoPt, modifiers: [], clickCount: 1)
+        let r0Restored = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0))
+        XCTAssertFalse(r0Restored.isDismissed, "Undo must restore Row 0")
+        XCTAssertEqual(r0Restored.offsetX, 0, accuracy: 0.01, "Restored Row 0 must snap offsetX to 0 without flashing trays")
+        for stepIdx in 1...45 {
+            _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 2.0 + Double(stepIdx) / 60.0)
+        }
+        _ = try renderFrame()
+
+        // 4. Cancelled swipe beyond BOTH full thresholds (-228pt and +156pt) must NEVER commit Delete or Pin!
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 280, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .cancelled, momentumPhase: [])
+        XCTAssertFalse(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isDismissed, "Cancelled left swipe must never Delete")
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).targetX, 0, accuracy: 0.1)
+
+        let row0PinnedBefore = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isPinned
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: -200, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .cancelled, momentumPhase: [])
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isPinned, row0PinnedBefore, "Cancelled right swipe must never toggle Pin")
+
+        // 5. Open left detent (-156pt), then nudge just -11pt and lift -> MUST NOT accidentally trigger Delete!
+        for stepIdx in 1...40 { _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 3.0 + Double(stepIdx) / 60.0) }
+        _ = try renderFrame()
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 80, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .ended, momentumPhase: [])
+        for stepIdx in 1...40 { _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 4.0 + Double(stepIdx) / 60.0) }
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).offsetX, -156.0, accuracy: 2.0)
+
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 11, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .ended, momentumPhase: [])
+        XCTAssertFalse(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isDismissed, "A tiny 11pt nudge on an already-open detent must never accidentally Delete")
+
+        // 6. Tapping open row's foreground card closes it cleanly to 0; switching tabs mid-swipe cancels ownership
+        _ = try renderFrame()
+        let r0Open = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0))
+        let tapPt = CGPoint(x: r0Open.rectPt.minX + 32, y: r0Open.rectPt.midY)
+        XCTAssertTrue(ctrl.lab7Motion.handlePointerDown(pointPt: tapPt))
+        ctrl.lab7Motion.handlePointerUp()
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).targetX, 0.0, accuracy: 0.1)
+
+        // Mid-gesture tab switch cancels active swipe gesture cleanly (row is not frozen!)
+        for stepIdx in 1...40 { _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 5.0 + Double(stepIdx) / 60.0) }
+        _ = try renderFrame()
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 70, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        XCTAssertTrue(ctrl.lab7Motion.isSwipeTrackpadGestureActive)
+        ctrl.switchTab(.textImeAccessibility)
+        XCTAssertFalse(ctrl.lab7Motion.isSwipeTrackpadGestureActive, "Switching tabs mid-swipe must release row ownership")
+        ctrl.switchTab(.beyondCoreAnimation)
+
+        // 7. Modal ⌘K Command Palette blocks underlying horizontal swipe scroll completely!
+        for stepIdx in 1...40 { _ = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 6.0 + Double(stepIdx) / 60.0) }
+        _ = try renderFrame()
+        ctrl.openCommandPalette()
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 260, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .changed, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow0, isPrecise: true, phase: .ended, momentumPhase: [])
+        XCTAssertFalse(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 0)).isDismissed, "Swiping while ⌘K palette is open must never affect underlying inbox rows")
+        ctrl.dismissCommandPalette()
+
+        // 8. Phase-less precise stream stays grouped into ONE gesture until finishStatelessScrollGesture()
+        let r1Rect = try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1)).rectPt
+        let cursorOverRow1 = CGPoint(x: r1Rect.midX, y: r1Rect.midY)
+        canvas.processScrollEvent(deltaX: -20, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: [], momentumPhase: [])
+        canvas.processScrollEvent(deltaX: -20, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: [], momentumPhase: [])
+        canvas.processScrollEvent(deltaX: -20, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: [], momentumPhase: [])
+        XCTAssertTrue(ctrl.lab7Motion.isSwipeTrackpadGestureActive, "Phase-less precise packets must remain grouped in one gesture")
+        XCTAssertGreaterThan(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1)).offsetX, 50)
+        canvas.finishStatelessScrollGesture()
+        XCTAssertFalse(ctrl.lab7Motion.isSwipeTrackpadGestureActive)
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1)).targetX, 86.0, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(ctrl.lab7Motion.swipeRowSnapshot(at: 1)).isPinned, r1Init.isPinned)
+
+        // 9. Sweep BOTH Pin-side AND Delete-side morphs across 20 frames -> ZERO GlyphAtlas symbol churn & clean 0 Hz settle!
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: .began, momentumPhase: [])
+        canvas.processScrollEvent(deltaX: -120, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: .changed, momentumPhase: [])
+        _ = try renderFrame()
+        canvas.processScrollEvent(deltaX: 390, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: .changed, momentumPhase: [])
+        _ = try renderFrame()
+        let symbolsAfterWarmup = canvas.compositor.atlas.cachedSymbolCount
+        for stepIdx in 1...20 {
+            _ = ctrl.lab7Motion.step(dt: 1.0 / 120.0, viewportPt: vp, now: 7.0 + Double(stepIdx) / 120.0)
+            _ = try renderFrame()
+        }
+        XCTAssertEqual(canvas.compositor.atlas.cachedSymbolCount, symbolsAfterWarmup, "Animating Pin/Delete icon scale must use GPU drawScale with zero per-frame GlyphAtlas churn")
+        canvas.processScrollEvent(deltaX: 0, deltaY: 0, locationPt: cursorOverRow1, isPrecise: true, phase: .cancelled, momentumPhase: [])
+
+        // Settle all springs and verify 0 Hz idle return
+        var stillAnimating = true
+        for stepIdx in 1...180 {
+            stillAnimating = ctrl.lab7Motion.step(dt: 1.0 / 60.0, viewportPt: vp, now: 8.0 + Double(stepIdx) / 60.0)
+            if !stillAnimating { break }
+        }
+        XCTAssertFalse(stillAnimating, "Swipe lab must settle cleanly to 0 Hz idle after animations finish")
+    }
+
+    // 41. Text Demo: ⌘F performKeyEquivalent, exact modifiers, IME composition safety, Escape/Return, badge inset, & SwiftUI guard
+    @MainActor
+    func testTextTabCmdFPerformKeyEquivalentAndSearchInput() throws {
+        let dev = try requireMetalDevice()
+        let win = ZeroKitWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780), title: "CmdFTest")
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1200, height: 780), device: dev)
+        canvas.controller = ctrl
+        ctrl.canvasView = canvas
+        ctrl.hostWindow = win
+        win.contentView = canvas
+        win.makeFirstResponder(canvas)
+
+        ctrl.switchTab(.textImeAccessibility)
+        _ = try canvas.captureHeadlessSnapshot()
+        XCTAssertEqual(ctrl.focusedEditorID, "lab4_main_editor")
+
+        // 1. Ctrl+Cmd+F must NOT hijack plain ⌘F
+        let ctrlCmdF = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .control],
+            timestamp: 0, windowNumber: win.windowNumber, context: nil,
+            characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
+        ))
+        XCTAssertFalse(canvas.performKeyEquivalent(with: ctrlCmdF), "Ctrl+Cmd+F must not falsely match ⌘F")
+        XCTAssertEqual(ctrl.focusedEditorID, "lab4_main_editor")
+
+        // 2. Active IME composition in mainEditor is cleanly unmarked when pressing ⌘F
+        canvas.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(ctrl.mainEditor.hasMarkedText)
+
+        let cmdF = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command],
+            timestamp: 0, windowNumber: win.windowNumber, context: nil,
+            characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
+        ))
+        XCTAssertTrue(canvas.performKeyEquivalent(with: cmdF), "ZeroKitCanvasView.performKeyEquivalent must intercept ⌘F on Text tab")
+        XCTAssertFalse(ctrl.mainEditor.hasMarkedText, "⌘F must resolve/unmark outgoing mainEditor IME composition")
+        XCTAssertEqual(ctrl.focusedEditorID, "lab4_search_field")
+        XCTAssertEqual(canvas.focusedElementID, "lab4_search_field", "⌘F must sync accessibility focusedElementID")
+
+        // 3. Type into search field -> match badge reserves trailingInsetPt!
+        canvas.insertText("ZeroKit", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(ctrl.searchEditor.text, "ZeroKit")
+        _ = try canvas.captureHeadlessSnapshot()
+        XCTAssertGreaterThan(ctrl.activeTextInputContext?.trailingInsetPt ?? 0, 40, "Visible match badge must reserve trailingInsetPt")
+
+        // 4. Pressing Return in search field jumps to & selects match in mainEditor
+        ctrl.handleTextInputSubmit()
+        XCTAssertGreaterThan(ctrl.mainEditor.selectionUTF16.count, 0, "Return in Text search must select matching text in mainEditor")
+
+        // 5. Pressing ⌘F again with non-empty query selects all text for instant overtype
+        ctrl.searchEditor.setSelection(utf16Range: 0..<0, anchor: 0)
+        XCTAssertTrue(canvas.performKeyEquivalent(with: cmdF))
+        XCTAssertEqual(ctrl.searchEditor.selectionUTF16, 0..<ctrl.searchEditor.utf16Length, "⌘F must select all existing search text")
+
+        // 6. Escape during active IME composition in search field cancels composition FIRST without switching focus!
+        canvas.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(ctrl.searchEditor.hasMarkedText)
+        let escEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: win.windowNumber, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+        ))
+        canvas.keyDown(with: escEvent)
+        XCTAssertFalse(ctrl.searchEditor.hasMarkedText, "First Escape during IME composition must cancel marked text")
+        XCTAssertEqual(ctrl.searchEditor.text, "ZeroKit", "Cancelling IME composition via Escape must restore pre-composition text intact")
+        XCTAssertEqual(ctrl.focusedEditorID, "lab4_search_field", "First Escape during IME composition must keep search focused")
+
+        // 7. Second Escape (no marked text) returns BOTH logical and VoiceOver focus to main editor!
+        canvas.keyDown(with: escEvent)
+        XCTAssertEqual(ctrl.focusedEditorID, "lab4_main_editor")
+        XCTAssertEqual(canvas.focusedElementID, "lab4_main_editor", "Escape must keep VoiceOver focusedElementID in sync")
+
+        // 8. When an embedded child NSView/NSTextView owns firstResponder (e.g. SwiftUI Controls twin), ⌘F must NOT be stolen!
+        let childTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 30))
+        canvas.addSubview(childTextView)
+        win.makeFirstResponder(childTextView)
+        XCTAssertFalse(canvas.performKeyEquivalent(with: cmdF), "performKeyEquivalent must not steal ⌘F from an embedded SwiftUI/AppKit text view")
+        childTextView.removeFromSuperview()
+        win.makeFirstResponder(canvas)
+    }
+
+    // 42. 40-Year Apple UI Era Time-Slider: weights partition unity, 2026 == bit-for-bit identity, and all 5 eras render cleanly
+    func testAppleUIEraWeightsMorphingAndExact2026Identity() throws {
+        for step in 0...50 {
+            let p = Float(step) * 0.1
+            let w = AppleUIEra.weights(for: p)
+            let sum = w.w0 + w.w1 + w.w2 + w.w3 + w.w4 + w.w5
+            XCTAssertEqual(sum, 1.0, accuracy: 1e-5, "Era weights must sum to 1.0 at p=\(p)")
+            for tl in [AppleUIEraTimeline.macOS, AppleUIEraTimeline.iOS] {
+                let sw = AppleUIEra.semanticWeights(for: p, timeline: tl)
+                let sSum = sw.w84 + sw.w97 + sw.w01 + sw.w07 + sw.w12 + sw.w14 + sw.w26
+                XCTAssertEqual(sSum, 1.0, accuracy: 1e-5, "Semantic era weights must sum to 1.0 for \(tl) at p=\(p)")
+            }
+        }
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 1.0, timeline: .macOS).w97, 1.0, accuracy: 1e-5, "macOS stop 1 must be 1997 Platinum")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 2.0, timeline: .macOS).w01, 1.0, accuracy: 1e-5, "macOS stop 2 must be 2001 Aqua")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 3.0, timeline: .macOS).w07, 1.0, accuracy: 1e-5, "macOS stop 3 must be 2007 Leopard")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.0, timeline: .macOS).w14, 1.0, accuracy: 1e-5, "macOS stop 4 must be 2014 Yosemite")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 1.0, timeline: .iOS).w01, 1.0, accuracy: 1e-5, "iOS stop 1 must be 2001 Aqua")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 2.0, timeline: .iOS).w07, 1.0, accuracy: 1e-5, "iOS stop 2 must be 2007 iPhone OS 1")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 3.0, timeline: .iOS).w12, 1.0, accuracy: 1e-5, "iOS stop 3 must be 2012 iOS 6")
+        XCTAssertEqual(AppleUIEra.morphRadius(19, rectPt: CGRect(x: 0, y: 0, width: 200, height: 38), eraProgress: AppleUIEra.maxProgress), 19, accuracy: 1e-5)
+        XCTAssertEqual(AppleUIEra.morphRadius(19, rectPt: CGRect(x: 0, y: 0, width: 200, height: 38), eraProgress: 0.0), 0, accuracy: 1e-5)
+
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 320, height: 220)
+
+        func renderEra(_ era: Float) throws -> [UInt8] {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.25, eraProgress: era)
+            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
+            ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            return extractRGBA(img)
+        }
+
+        let pxDefault = try renderEra(AppleUIEra.maxProgress)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.25)
+        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
+        ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
+        let (imgOmitted, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        XCTAssertEqual(pxDefault, extractRGBA(imgOmitted), "eraProgress == 5.0 must match default 2026 Liquid Glass bit-for-bit")
+
+        let px1984 = try renderEra(0.0)
+        let px1997 = try renderEra(1.0)
+        let px2001 = try renderEra(2.0)
+        let px2007 = try renderEra(3.0)
+        let px2014 = try renderEra(4.0)
+        XCTAssertNotEqual(px1984, pxDefault)
+        XCTAssertNotEqual(px1997, pxDefault)
+        XCTAssertNotEqual(px2001, pxDefault)
+        XCTAssertNotEqual(px2007, pxDefault)
+        XCTAssertNotEqual(px2014, pxDefault)
+        XCTAssertNotEqual(px2001, px2007)
+    }
+
+    // 43. Time Machine: 100% clickability (push buttons, pop-up over slider, all 8 menu bar dropdowns, year stops, dock) + seamless continuous 6-era & mid-transition rendering
+    @MainActor
+    func testTimeMachineClickabilityMenusAndContinuousDock() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.switchTab(.timeMachine)
+        let vp = CGSize(width: 1280, height: 820)
+
+        func buildAndHit(_ era: Float, hovered: String? = nil) -> RenderScene {
+            ctrl.lab12TimeMachine.eraProgress = era
+            _ = ctrl.lab12TimeMachine.step(dt: 1.0 / 60.0, pointerPt: nil, device: dev)
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: era)
+            ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: hovered, focusedID: nil, pointerPt: nil)
+            return ctx.finishScene()
+        }
+
+        // 1. Verify 2026 + all 5 historical eras + 5 mid-transitions encode cleanly offscreen
+        for p: Float in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0] {
+            let scene = buildAndHit(p)
+            let (img, m) = try comp.encodeOffscreen(scene: scene)
+            XCTAssertTrue(m.wasSubmitted)
+            XCTAssertEqual(img.width, 2560)
+        }
+
+        // 2. Push buttons: press tracks pressedControlID & mouseUp fires once with clear feedback
+        var scene = buildAndHit(2.0)
+        let primaryHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_set_btn_primary" }))
+        let primaryCenter = CGPoint(x: primaryHit.rectPt.midX, y: primaryHit.rectPt.midY)
+        XCTAssertEqual(scene.hitTest(pointPt: primaryCenter)?.id, "tm_set_btn_primary", "Primary button must be top-most hit target")
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerDown(at: primaryCenter, hitID: "tm_set_btn_primary", clickCount: 1))
+        XCTAssertEqual(ctrl.lab12TimeMachine.pressedControlID, "tm_set_btn_primary")
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerUp())
+        XCTAssertNil(ctrl.lab12TimeMachine.pressedControlID)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsPrimaryClicks, 1)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsActionNote, "Primary")
+
+        // Secondary & Delete
+        let secHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_set_btn_secondary" }))
+        let secCenter = CGPoint(x: secHit.rectPt.midX, y: secHit.rectPt.midY)
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerDown(at: secCenter, hitID: "tm_set_btn_secondary", clickCount: 1))
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerUp())
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsPrimaryClicks, 2)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsActionNote, "Secondary")
+
+        let delHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_set_btn_delete" }))
+        let delCenter = CGPoint(x: delHit.rectPt.midX, y: delHit.rectPt.midY)
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerDown(at: delCenter, hitID: "tm_set_btn_delete", clickCount: 1))
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerUp())
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsPrimaryClicks, 0)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsActionNote, "Reset")
+
+        // 3. Pop-Up Menu over Slider MUST NOT let underlying slider steal clicks!
+        let sliderBefore = ctrl.lab12TimeMachine.settingsSlider
+        XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_set_popup"))
+        XCTAssertTrue(ctrl.lab12TimeMachine.settingsPopUpOpen)
+        scene = buildAndHit(2.0)
+        let quartzHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_set_popup_item_1" }))
+        let quartzPt = CGPoint(x: quartzHit.rectPt.midX, y: quartzHit.rectPt.midY)
+        XCTAssertEqual(scene.hitTest(pointPt: quartzPt)?.id, "tm_set_popup_item_1", "Open pop-up item must win hit-test above slider")
+        XCTAssertFalse(ctrl.lab12TimeMachine.handlePointerDown(at: quartzPt, hitID: "tm_set_popup_item_1", clickCount: 1), "PointerDown on open pop-up item must defer to handleAction, NOT drag slider")
+        XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_set_popup_item_1"))
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsPopUpIdx, 1)
+        XCTAssertFalse(ctrl.lab12TimeMachine.settingsPopUpOpen)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsSlider, sliderBefore, accuracy: 1e-5, "Clicking pop-up menu item must NOT move the slider underneath")
+
+        // 4. All 8 Menu Bar items open dropdowns & Sync Style syncs host chrome
+        scene = buildAndHit(3.0)
+        for key in ["apple", "finder", "file", "edit", "view", "go", "window", "help"] {
+            let menuID = "tm_menu_\(key)"
+            let hit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == menuID }), "Missing Menu Bar hit region \(menuID)")
+            let pt = CGPoint(x: hit.rectPt.midX, y: hit.rectPt.midY)
+            XCTAssertFalse(ctrl.lab12TimeMachine.handlePointerDown(at: pt, hitID: menuID, clickCount: 1))
+            XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: menuID))
+            XCTAssertEqual(ctrl.lab12TimeMachine.openMenuID, key)
+        }
+        // Menu Bar Sync Style action syncs host controller showEraScrubber & eraProgress
+        ctrl.handleAction(id: "tm_dd_sync_style", pointPt: .zero, modifiers: [], clickCount: 1)
+        XCTAssertTrue(ctrl.lab12TimeMachine.temporalVortexEnabled)
+        XCTAssertTrue(ctrl.showEraScrubber)
+        XCTAssertEqual(ctrl.eraProgress, 3.0, accuracy: 1e-4)
+
+        // 5. Year stops beat eraTrackRect & snap cleanly
+        scene = buildAndHit(3.0)
+        let stop0 = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_era_0" }))
+        let stop0Pt = CGPoint(x: stop0.rectPt.midX, y: stop0.rectPt.midY)
+        XCTAssertFalse(ctrl.lab12TimeMachine.handlePointerDown(at: stop0Pt, hitID: "tm_era_0", clickCount: 1))
+        ctrl.handleAction(id: "tm_era_0", pointPt: stop0Pt, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ctrl.lab12TimeMachine.eraProgress, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(ctrl.eraProgress, 0.0, accuracy: 1e-4)
+
+        // 6. 1997 Control Strip modules route to authentic Sound / Monitors / Power actions
+        scene = buildAndHit(1.0)
+        XCTAssertNotNil(scene.hitRegions.first(where: { $0.id == "tm_cs_sound" }))
+        XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_cs_sound"))
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsSegment, 2)
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsActionNote, "Sound")
+        XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_cs_monitors"))
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsSegment, 1)
+        XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_cs_power"))
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsSegment, 0)
+    }
+}

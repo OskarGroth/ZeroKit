@@ -1,0 +1,1027 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import Metal
+import QuartzCore
+import simd
+
+/// Semantic font roles mapped to native Apple system fonts (SF Pro, SF Mono, New York Serif)
+/// with automatic CoreText cascade fallback for CJK, Arabic RTL, Devanagari, Thai, and Apple Color Emoji.
+public enum FontRole: Int, Hashable, Sendable, CaseIterable {
+    case regular = 0
+    case medium = 1
+    case semibold = 2
+    case bold = 3
+    case heavy = 4
+    case italic = 5
+    case mono = 6
+    case monoMedium = 7
+    case serifMedium = 8
+
+    public var weight: CGFloat {
+        switch self {
+        case .regular, .italic, .mono: return 0.0
+        case .medium, .monoMedium, .serifMedium: return 0.23
+        case .semibold: return 0.30
+        case .bold: return 0.40
+        case .heavy: return 0.56
+        }
+    }
+}
+
+/// Pluggable platform rasterizer for SF Symbols (installed by `ZeroKitMac` or `ZeroKitUIKit`
+/// so `ZeroKitCore` remains 100% AppKit-free and UIKit-free).
+public typealias SymbolRasterizer = (
+    _ name: String,
+    _ pointSize: CGFloat,
+    _ role: FontRole,
+    _ scale: CGFloat
+) -> CGImage?
+
+public enum LineJoinSeparator: Equatable, Sendable {
+    case newline
+    case empty
+    case text(String)
+
+    public static let space: LineJoinSeparator = .text(" ")
+
+    public var separatorString: String {
+        switch self {
+        case .newline: return "\n"
+        case .empty: return ""
+        case .text(let s): return s
+        }
+    }
+}
+
+public struct WrappedLine: Equatable, Sendable {
+    public let text: String
+    public let trailingJoin: LineJoinSeparator
+
+    public init(text: String, trailingJoin: LineJoinSeparator = .newline) {
+        self.text = text
+        self.trailingJoin = trailingJoin
+    }
+}
+
+public struct GlyphEntry: Sendable {
+    public let pageIndex: Int
+    public let u0: Float
+    public let v0: Float
+    public let u1: Float
+    public let v1: Float
+    public let bearingXPt: Float
+    public let bearingYPt: Float
+    public let widthPt: Float
+    public let heightPt: Float
+    public let isColor: Bool
+    public let isR8: Bool
+}
+
+public struct SymbolEntry: Sendable {
+    public let pageIndex: Int
+    public let u0: Float
+    public let v0: Float
+    public let u1: Float
+    public let v1: Float
+    public let widthPt: Float
+    public let heightPt: Float
+}
+
+public struct PositionedGlyph: Sendable {
+    public let entry: GlyphEntry
+    public let xPt: Float
+    public let yPt: Float
+}
+
+public struct ShapedLine: Sendable {
+    public let glyphs: [PositionedGlyph]
+    public let widthPt: Float
+    public let ascentPt: Float
+    public let descentPt: Float
+    public let heightPt: Float
+}
+
+/// Zero-allocation UTF-16-exact string key so canonically equivalent strings with different
+/// UTF-16 code units (e.g. precomposed "é" vs decomposed "e\u{0301}") never alias.
+internal struct UTF16ExactStringKey: Hashable {
+    let text: String
+    let utf16Hash: UInt64
+    let utf16Count: Int
+
+    init(_ text: String) {
+        self.text = text
+        var hash: UInt64 = 0xcbf29ce484222325
+        let prime: UInt64 = 0x100000001b3
+        var count = 0
+        for cu in text.utf16 {
+            hash ^= UInt64(cu)
+            hash &*= prime
+            count += 1
+        }
+        self.utf16Hash = hash
+        self.utf16Count = count
+    }
+
+    static func == (lhs: UTF16ExactStringKey, rhs: UTF16ExactStringKey) -> Bool {
+        guard lhs.utf16Hash == rhs.utf16Hash, lhs.utf16Count == rhs.utf16Count else { return false }
+        return lhs.text.utf16.elementsEqual(rhs.text.utf16)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(utf16Hash)
+        hasher.combine(utf16Count)
+    }
+}
+
+/// Generational multi-page CoreText + SF Symbols + Color Emoji GPU texture atlas.
+///
+/// Highlights:
+/// - Zero `import AppKit` / `import UIKit`.
+/// - Separate `.r8Unorm` (1 B/px) monochrome glyph pages and lazy `.rgba8Unorm` color emoji /
+///   SF Symbol pages (up to 8 pages, `softMaxPages = 4`) with `0.35s` cross-canvas GPU-safe
+///   page retirement (zero mid-frame atlas reset stalls).
+/// - Full multilingual shaping via CoreText (Latin, CJK, Arabic RTL, Devanagari, Thai, Color Emoji).
+/// - O(1) width / wrap / truncate caches with 4pt width bucketing for silky-smooth live resize.
+public final class GlyphAtlas {
+    public let device: MTLDevice
+    public let pageSize: Int
+    public private(set) var pages: [MTLTexture] = []
+    public private(set) var generation: UInt64 = 1
+    public private(set) var resetCount: Int = 0
+    public var systemTextScale: CGFloat = 1.0
+    public var symbolRasterizer: SymbolRasterizer?
+
+    private let padding: Int = 2
+    private let softMaxPages: Int = 4
+    private let hardMaxPages: Int = 8
+    private var pendingRecycle: Bool = false
+
+    private struct RetiredPageBatch {
+        let textures: [MTLTexture]
+        let retiredAt: CFTimeInterval
+    }
+    private var retiredPages: [RetiredPageBatch] = []
+    private let retirementRetentionSeconds: CFTimeInterval = 0.35
+
+    private struct FontKey: Hashable {
+        let role: FontRole
+        let sizeTenths: Int
+    }
+    private struct GlyphKey: Hashable {
+        let fontID: UInt32
+        let sizeTenths: Int
+        let scaleTenths: Int
+        let glyph: CGGlyph
+        let subpixelPhase: UInt8
+    }
+    private struct SymbolKey: Hashable {
+        let name: String
+        let role: FontRole
+        let sizeTenths: Int
+        let scaleTenths: Int
+    }
+    private struct LineKey: Hashable {
+        let text: UTF16ExactStringKey
+        let role: FontRole
+        let sizeTenths: Int
+        let scaleTenths: Int
+        let isRTL: Bool
+    }
+    private struct WidthKey: Hashable {
+        let text: UTF16ExactStringKey
+        let role: FontRole
+        let sizeTenths: Int
+    }
+    private struct WrapKey: Hashable {
+        let text: UTF16ExactStringKey
+        let role: FontRole
+        let sizeTenths: Int
+        let widthBucket: Int
+        let maxLines: Int
+    }
+    private struct TruncateKey: Hashable {
+        let text: UTF16ExactStringKey
+        let role: FontRole
+        let sizeTenths: Int
+        let widthBucket: Int
+    }
+
+    private struct FontMeta {
+        let fontID: UInt32
+        let isColor: Bool
+        let sizeTenths: Int
+        /// Retain the `CTFont` for as long as its `ObjectIdentifier` lives in `fontMetaByObjectID`
+        /// so ARC can never free it and hand the same pointer address to a different font later!
+        let retainedFont: CTFont
+    }
+    private var fontCache: [FontKey: CTFont] = [:]
+    private var fontIDByPostScript: [String: UInt32] = [:]
+    private var fontMetaByObjectID: [ObjectIdentifier: FontMeta] = [:]
+    private var nextFontID: UInt32 = 1
+    private var isMarkedVolatile: Bool = false
+    public private(set) var volatilePurgeRecoveries: Int = 0
+    private struct ShelfCursor {
+        var pageIndex: Int = -1
+        var cursorX: Int = 2
+        var cursorY: Int = 2
+        var rowHeight: Int = 0
+        var clearedY: Int = 0
+        var pageCount: Int = 0
+    }
+    private var monoShelf = ShelfCursor()
+    private var rgbaShelf = ShelfCursor()
+    private var zeroRowScratch: [UInt8] = []
+    private var glyphPixelScratch: [UInt8] = []
+    private var monoUploadScratch: [UInt8] = []
+    private var scratchGlyphs: [CGGlyph] = []
+    private var scratchPositions: [CGPoint] = []
+    private var monoAdvanceCache: [FontKey: CGFloat] = [:]
+    private var glyphCache: [GlyphKey: GlyphEntry] = [:]
+    private var symbolCache: [SymbolKey: SymbolEntry] = [:]
+    private var shapedLineCache: [LineKey: ShapedLine] = [:]
+    private var fullWidthCache: [WidthKey: CGFloat] = [:]
+    private var wrapCache: [WrapKey: [WrappedLine]] = [:]
+    private var truncateCache: [TruncateKey: String] = [:]
+
+    private let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+
+    public var cachedGlyphCount: Int { glyphCache.count }
+    public var cachedSymbolCount: Int { symbolCache.count }
+    public var pageCount: Int { pages.count }
+
+    public init(device: MTLDevice, pageSize: Int = 2048, symbolRasterizer: SymbolRasterizer? = nil) {
+        self.device = device
+        self.pageSize = pageSize
+        self.symbolRasterizer = symbolRasterizer
+        appendNewPage(isR8: true)
+    }
+
+    /// Marks all active atlas pages `.volatile` during extended idle (allowing macOS to reclaim VRAM
+    /// under pressure) and restores `.nonVolatile` on wake. Returns `true` if macOS purged any page
+    /// and the atlas was cleanly reset for on-demand re-rasterization.
+    @discardableResult
+    public func setIdlePurgeable(_ volatile: Bool) -> Bool {
+        if volatile {
+            guard !isMarkedVolatile else { return false }
+            for tex in pages {
+                _ = tex.setPurgeableState(.volatile)
+            }
+            isMarkedVolatile = true
+            return false
+        } else {
+            guard isMarkedVolatile else { return false }
+            isMarkedVolatile = false
+            var anyPurged = false
+            for tex in pages {
+                let prev = tex.setPurgeableState(.nonVolatile)
+                if prev == .empty {
+                    anyPurged = true
+                }
+            }
+            if anyPurged {
+                volatilePurgeRecoveries += 1
+                recycleAllPages(now: CACurrentMediaTime())
+            }
+            return anyPurged
+        }
+    }
+
+    /// Call once per frame before encoding geometry to safely retire old atlas pages
+    /// only after in-flight command buffers across all canvases have completed.
+    public func beginFrame(now: CFTimeInterval = CACurrentMediaTime()) {
+        if isMarkedVolatile {
+            _ = setIdlePurgeable(false)
+        }
+        if !retiredPages.isEmpty {
+            retiredPages.removeAll { (now - $0.retiredAt) >= retirementRetentionSeconds }
+        }
+        if pendingRecycle {
+            recycleAllPages(now: now)
+        }
+    }
+
+    private func appendNewPage(isR8: Bool) {
+        // Monochrome glyphs use 1 B/px `.r8Unorm` (Page 0 = 512x512 = 256 KB; Page 1+ = 2048x2048 = 4 MiB vs 16 MiB!).
+        // Color emoji & SF Symbols lazily allocate `.rgba8Unorm` (Page 0 = 512x512 = 1 MiB) ONLY when used!
+        // Shelf rows are zeroed LAZILY on demand so unused atlas rows never fault into dirty `phys_footprint`.
+        let existingCount = isR8 ? monoShelf.pageCount : rgbaShelf.pageCount
+        let texSize = existingCount == 0 ? min(512, pageSize) : pageSize
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: isR8 ? .r8Unorm : .rgba8Unorm,
+            width: texSize,
+            height: texSize,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: desc) else { return }
+        let idx = pages.count
+        pages.append(tex)
+        if isR8 {
+            monoShelf.pageIndex = idx
+            monoShelf.cursorX = padding
+            monoShelf.cursorY = padding
+            monoShelf.rowHeight = 0
+            monoShelf.clearedY = 0
+            monoShelf.pageCount += 1
+        } else {
+            rgbaShelf.pageIndex = idx
+            rgbaShelf.cursorX = padding
+            rgbaShelf.cursorY = padding
+            rgbaShelf.rowHeight = 0
+            rgbaShelf.clearedY = 0
+            rgbaShelf.pageCount += 1
+        }
+    }
+
+    private func ensureRowsCleared(page: MTLTexture, isR8: Bool, upToY targetY: Int) {
+        let curCleared = isR8 ? monoShelf.clearedY : rgbaShelf.clearedY
+        let limitY = min(page.height, targetY)
+        guard limitY > curCleared else { return }
+        let bpp = isR8 ? 1 : 4
+        let rowBytes = page.width * bpp
+        if zeroRowScratch.count < rowBytes {
+            zeroRowScratch = [UInt8](repeating: 0, count: rowBytes)
+        }
+        zeroRowScratch.withUnsafeBytes { ptr in
+            guard let base = ptr.baseAddress else { return }
+            for y in curCleared..<limitY {
+                page.replace(
+                    region: MTLRegionMake2D(0, y, page.width, 1),
+                    mipmapLevel: 0,
+                    withBytes: base,
+                    bytesPerRow: rowBytes
+                )
+            }
+        }
+        if isR8 {
+            monoShelf.clearedY = limitY
+        } else {
+            rgbaShelf.clearedY = limitY
+        }
+    }
+
+    private func recycleAllPages(now: CFTimeInterval) {
+        if !pages.isEmpty {
+            retiredPages.append(RetiredPageBatch(textures: pages, retiredAt: now))
+        }
+        pages.removeAll(keepingCapacity: true)
+        monoShelf = ShelfCursor()
+        rgbaShelf = ShelfCursor()
+        glyphCache.removeAll(keepingCapacity: true)
+        symbolCache.removeAll(keepingCapacity: true)
+        shapedLineCache.removeAll(keepingCapacity: true)
+        generation &+= 1
+        resetCount += 1
+        pendingRecycle = false
+        appendNewPage(isR8: true)
+    }
+
+    public func font(role: FontRole, sizePt: CGFloat) -> CTFont {
+        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let key = FontKey(role: role, sizeTenths: Int((scaledSize * 10).rounded()))
+        if let cached = fontCache[key] { return cached }
+
+        let created: CTFont
+        switch role {
+        case .mono, .monoMedium:
+            // Genuine fixed-pitch Menlo monospace (0 CoreText warnings, exact O(1) ASCII advance)
+            let menloName = (role == .monoMedium) ? "Menlo-Bold" : "Menlo-Regular"
+            let menlo = CTFontCreateWithName(menloName as CFString, scaledSize, nil)
+            if CTFontGetSymbolicTraits(menlo).contains(.traitMonoSpace) {
+                created = menlo
+            } else {
+                created = CTFontCreateUIFontForLanguage(.userFixedPitch, scaledSize, nil) ?? menlo
+            }
+        case .serifMedium:
+            // Pure CoreText editorial serif (Charter -> Georgia fallback; zero AppKit dependency!)
+            let charter = CTFontCreateWithName("Charter-Roman" as CFString, scaledSize, nil)
+            let charterFamily = CTFontCopyFamilyName(charter) as String
+            if charterFamily.localizedCaseInsensitiveContains("Charter") {
+                created = charter
+            } else {
+                let georgia = CTFontCreateWithName("Georgia" as CFString, scaledSize, nil)
+                created = georgia
+            }
+        case .italic:
+            let base = CTFontCreateUIFontForLanguage(.system, scaledSize, nil)
+                ?? CTFontCreateWithName("HelveticaNeue" as CFString, scaledSize, nil)
+            created = CTFontCreateCopyWithSymbolicTraits(base, scaledSize, nil, .italicTrait, .italicTrait) ?? base
+        default:
+            let base = CTFontCreateUIFontForLanguage(.system, scaledSize, nil)
+                ?? CTFontCreateWithName("HelveticaNeue" as CFString, scaledSize, nil)
+            let desc = CTFontDescriptorCreateWithAttributes([
+                kCTFontFamilyNameAttribute: CTFontCopyFamilyName(base),
+                kCTFontTraitsAttribute: [kCTFontWeightTrait: role.weight]
+            ] as CFDictionary)
+            created = CTFontCreateWithFontDescriptor(desc, scaledSize, nil)
+        }
+
+        fontCache[key] = created
+        return created
+    }
+
+    private func fontID(for ctFont: CTFont) -> UInt32 {
+        let ps = CTFontCopyPostScriptName(ctFont) as String
+        if let id = fontIDByPostScript[ps] { return id }
+        let id = nextFontID
+        nextFontID &+= 1
+        fontIDByPostScript[ps] = id
+        return id
+    }
+
+    public func lineHeight(role: FontRole, sizePt: CGFloat, multiplier: CGFloat = 1.32) -> Float {
+        let ctFont = font(role: role, sizePt: sizePt)
+        let natural = CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont)
+        return Float(max(natural, sizePt * systemTextScale * multiplier).rounded(.up))
+    }
+
+    public func measureWidth(text: String, role: FontRole, sizePt: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let sizeTenths = Int((scaledSize * 10).rounded())
+
+        // O(1) fixed-pitch ASCII fast path for `.mono` / `.monoMedium` (~2 ns vs ~3,000 ns CTLine!)
+        if role == .mono || role == .monoMedium {
+            var isPrintableASCII = true
+            var asciiCount = 0
+            for b in text.utf8 {
+                if b < 0x20 || b > 0x7E { isPrintableASCII = false; break }
+                asciiCount &+= 1
+            }
+            if isPrintableASCII {
+                let fKey = FontKey(role: role, sizeTenths: sizeTenths)
+                let adv: CGFloat
+                if let cachedAdv = monoAdvanceCache[fKey] {
+                    adv = cachedAdv
+                } else {
+                    let ctFont = font(role: role, sizePt: sizePt)
+                    let attr = NSAttributedString(string: "M", attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+                    let line = CTLineCreateWithAttributedString(attr)
+                    adv = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                    monoAdvanceCache[fKey] = adv
+                }
+                return CGFloat(asciiCount) * adv
+            }
+        }
+
+        let key = WidthKey(text: UTF16ExactStringKey(text), role: role, sizeTenths: sizeTenths)
+        if let cached = fullWidthCache[key] { return cached }
+
+        let ctFont = font(role: role, sizePt: sizePt)
+        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        let line = CTLineCreateWithAttributedString(attr)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if fullWidthCache.count > 2400 { fullWidthCache.removeAll(keepingCapacity: true) }
+        fullWidthCache[key] = width
+        return width
+    }
+
+    /// Maps an X offset in points along a single rendered line to a UTF-16 character index.
+    public func characterIndex(in text: String, atXPt xPt: CGFloat, role: FontRole, sizePt: CGFloat) -> Int {
+        guard !text.isEmpty else { return 0 }
+        if xPt <= 0 { return 0 }
+        let ctFont = font(role: role, sizePt: sizePt)
+        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        let line = CTLineCreateWithAttributedString(attr)
+        let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: xPt, y: 0))
+        if idx == kCFNotFound { return (text as NSString).length }
+        return max(0, min((text as NSString).length, idx))
+    }
+
+    /// Maps a UTF-16 character offset in a single line to its horizontal point offset.
+    public func xOffset(in text: String, utf16Index: Int, role: FontRole, sizePt: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let clamped = max(0, min((text as NSString).length, utf16Index))
+        let ctFont = font(role: role, sizePt: sizePt)
+        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        let line = CTLineCreateWithAttributedString(attr)
+        return CTLineGetOffsetForStringIndex(line, clamped, nil)
+    }
+
+    public func truncateSingleLine(text: String, role: FontRole, sizePt: CGFloat, maxWidthPt: CGFloat) -> String {
+        guard !text.isEmpty, maxWidthPt > 4 else { return "" }
+        if measureWidth(text: text, role: role, sizePt: sizePt) <= maxWidthPt { return text }
+
+        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let bucket = max(1, Int((maxWidthPt / 4.0).rounded(.down)))
+        let key = TruncateKey(
+            text: UTF16ExactStringKey(text),
+            role: role,
+            sizeTenths: Int((scaledSize * 10).rounded()),
+            widthBucket: bucket
+        )
+        if let cached = truncateCache[key] { return cached }
+
+        let ellipsis = "…"
+        let ellW = measureWidth(text: ellipsis, role: role, sizePt: sizePt)
+        let avail = max(0, maxWidthPt - ellW)
+        let ctFont = font(role: role, sizePt: sizePt)
+        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+        let count = CTTypesetterSuggestClusterBreak(typesetter, 0, Double(avail))
+        let ns = text as NSString
+        let safeCount = max(0, min(ns.length, count))
+        let result = (safeCount > 0 ? ns.substring(to: safeCount).trimmingCharacters(in: .whitespaces) : "") + ellipsis
+
+        if truncateCache.count > 1600 { truncateCache.removeAll(keepingCapacity: true) }
+        truncateCache[key] = result
+        return result
+    }
+
+    /// Wraps text preserving explicit line breaks and recording join separators for clean copy-paste.
+    public func wrapLines(
+        text: String,
+        role: FontRole,
+        sizePt: CGFloat,
+        maxWidthPt: CGFloat,
+        maxLines: Int = 0
+    ) -> [WrappedLine] {
+        guard !text.isEmpty else { return [WrappedLine(text: "", trailingJoin: .newline)] }
+        let safeMaxW = max(16.0, maxWidthPt)
+        if !text.contains("\n"), measureWidth(text: text, role: role, sizePt: sizePt) <= safeMaxW {
+            return [WrappedLine(text: text, trailingJoin: .newline)]
+        }
+
+        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let bucket = max(1, Int((safeMaxW / 4.0).rounded(.down)))
+        let key = WrapKey(
+            text: UTF16ExactStringKey(text),
+            role: role,
+            sizeTenths: Int((scaledSize * 10).rounded()),
+            widthBucket: bucket,
+            maxLines: maxLines
+        )
+        if let cached = wrapCache[key] { return cached }
+
+        let ctFont = font(role: role, sizePt: sizePt)
+        var out: [WrappedLine] = []
+        let paragraphs = text.split(separator: "\n", omittingEmptySubsequences: false)
+
+        outer: for (pIdx, paraSub) in paragraphs.enumerated() {
+            let para = String(paraSub)
+            if para.isEmpty {
+                out.append(WrappedLine(text: "", trailingJoin: .newline))
+                if maxLines > 0, out.count >= maxLines { break outer }
+                continue
+            }
+            let attr = NSAttributedString(string: para, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+            let typesetter = CTTypesetterCreateWithAttributedString(attr)
+            let ns = para as NSString
+            var start = 0
+            while start < ns.length {
+                if maxLines > 0, out.count == maxLines - 1 {
+                    let rem = ns.substring(from: start)
+                    let fitted = truncateSingleLine(text: rem, role: role, sizePt: sizePt, maxWidthPt: safeMaxW)
+                    out.append(WrappedLine(text: fitted, trailingJoin: .newline))
+                    break outer
+                }
+                var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(safeMaxW))
+                if count <= 0 { count = 1 }
+                let end = min(ns.length, start + count)
+                let raw = ns.substring(with: NSRange(location: start, length: end - start))
+                let isLastInPara = (end >= ns.length)
+                let trimmed = isLastInPara ? raw : raw.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+                let join: LineJoinSeparator = isLastInPara ? .newline : (trimmed.count < raw.count ? .space : .empty)
+                out.append(WrappedLine(text: trimmed, trailingJoin: join))
+                start = end
+            }
+            if pIdx < paragraphs.count - 1, maxLines > 0, out.count >= maxLines { break }
+        }
+
+        if wrapCache.count > 1600 { wrapCache.removeAll(keepingCapacity: true) }
+        wrapCache[key] = out
+        return out
+    }
+
+    /// Exact UTF-16 line-break ranges for a single paragraph (no newline inside `paraText`).
+    /// Preserves exact UTF-16 source indices even across multiple trailing spaces or tabs.
+    public func wrapParagraphRanges(
+        paraText: String,
+        role: FontRole,
+        sizePt: CGFloat,
+        maxWidthPt: CGFloat
+    ) -> [(text: String, localUTF16Range: Range<Int>)] {
+        let ns = paraText as NSString
+        guard ns.length > 0 else { return [("", 0..<0)] }
+        let safeMaxW = max(16.0, maxWidthPt)
+        let ctFont = font(role: role, sizePt: sizePt)
+        let attr = NSAttributedString(string: paraText, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+        var out: [(text: String, localUTF16Range: Range<Int>)] = []
+        var start = 0
+        while start < ns.length {
+            var count = CTTypesetterSuggestLineBreak(typesetter, start, Double(safeMaxW))
+            if count <= 0 { count = 1 }
+            let end = min(ns.length, start + count)
+            let raw = ns.substring(with: NSRange(location: start, length: end - start))
+            out.append((raw, start..<end))
+            start = end
+        }
+        return out
+    }
+
+    /// Shapes a single line into cached atlas glyph quads (Retina 1x/2x, full multilingual + Emoji).
+    public func shapeLine(
+        text: String,
+        role: FontRole,
+        sizePt: CGFloat,
+        scale: Float,
+        isRTL: Bool = false
+    ) -> ShapedLine {
+        guard !text.isEmpty else {
+            return ShapedLine(glyphs: [], widthPt: 0, ascentPt: Float(sizePt * 0.8), descentPt: Float(sizePt * 0.2), heightPt: Float(sizePt * 1.2))
+        }
+        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let safeScale = max(1.0, scale)
+        let key = LineKey(
+            text: UTF16ExactStringKey(text),
+            role: role,
+            sizeTenths: Int((scaledSize * 10).rounded()),
+            scaleTenths: Int((safeScale * 10).rounded()),
+            isRTL: isRTL
+        )
+        if let cached = shapedLineCache[key] { return cached }
+
+        let ctFont = font(role: role, sizePt: sizePt)
+        var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+        if isRTL {
+            var dir: CTWritingDirection = .rightToLeft
+            let setting = withUnsafePointer(to: &dir) { ptr in
+                CTParagraphStyleSetting(
+                    spec: .baseWritingDirection,
+                    valueSize: MemoryLayout<CTWritingDirection>.size,
+                    value: ptr
+                )
+            }
+            let paraStyle = withUnsafePointer(to: setting) { ptr in
+                CTParagraphStyleCreate(ptr, 1)
+            }
+            attrs[NSAttributedString.Key(kCTParagraphStyleAttributeName as String)] = paraStyle
+        }
+        let attr = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attr)
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        var positioned: [PositionedGlyph] = []
+        positioned.reserveCapacity(text.count)
+
+        let phaseSteps: Float = safeScale >= 2.0 ? 2.0 : 4.0
+        let phaseStepScale: UInt8 = safeScale >= 2.0 ? 2 : 1
+        let scaleTenths = Int((safeScale * 10).rounded())
+
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            let runAttrs = CTRunGetAttributes(run) as NSDictionary
+            let runFont = (runAttrs[kCTFontAttributeName as String] as! CTFont?) ?? ctFont
+            let meta = fontMeta(for: runFont)
+
+            let glyphsPtr = CTRunGetGlyphsPtr(run)
+            let posPtr = CTRunGetPositionsPtr(run)
+            if glyphsPtr == nil {
+                if scratchGlyphs.count < count { scratchGlyphs = [CGGlyph](repeating: 0, count: count) }
+                CTRunGetGlyphs(run, CFRange(location: 0, length: count), &scratchGlyphs)
+            }
+            if posPtr == nil {
+                if scratchPositions.count < count { scratchPositions = [CGPoint](repeating: .zero, count: count) }
+                CTRunGetPositions(run, CFRange(location: 0, length: count), &scratchPositions)
+            }
+
+            for i in 0..<count {
+                let g = glyphsPtr != nil ? glyphsPtr![i] : scratchGlyphs[i]
+                let pos = posPtr != nil ? posPtr![i] : scratchPositions[i]
+                // Quantize horizontal position to integer device pixel + 2-phase (Retina, 0.25pt) or 4-phase (1×) subpixel shift
+                let rawPx = Float(pos.x) * safeScale
+                let basePx = floorf(rawPx + 0.002)
+                let frac = max(0, rawPx - basePx)
+                let phase = UInt8(min(Int(phaseSteps) - 1, max(0, Int(floorf(frac * phaseSteps))))) &* phaseStepScale
+                if let entry = rasterizeGlyphIfNeeded(glyph: g, ctFont: runFont, meta: meta, scale: safeScale, scaleTenths: scaleTenths, subpixelPhase: phase) {
+                    positioned.append(PositionedGlyph(
+                        entry: entry,
+                        xPt: basePx / safeScale,
+                        yPt: Float(pos.y)
+                    ))
+                }
+            }
+        }
+
+        let shaped = ShapedLine(
+            glyphs: positioned,
+            widthPt: Float(width),
+            ascentPt: Float(ascent),
+            descentPt: Float(descent),
+            heightPt: Float(ascent + descent + leading)
+        )
+        if shapedLineCache.count > 1600 { shapedLineCache.removeAll(keepingCapacity: true) }
+        shapedLineCache[key] = shaped
+        return shaped
+    }
+
+    private func fontMeta(for ctFont: CTFont) -> FontMeta {
+        let oid = ObjectIdentifier(ctFont)
+        if let cached = fontMetaByObjectID[oid] {
+            return cached
+        }
+        let fid = fontID(for: ctFont)
+        let traits = CTFontGetSymbolicTraits(ctFont)
+        let isColor: Bool
+        if traits.contains(.traitColorGlyphs) {
+            isColor = true
+        } else {
+            let psName = CTFontCopyPostScriptName(ctFont) as String
+            isColor = psName.localizedCaseInsensitiveContains("Emoji")
+        }
+        let meta = FontMeta(
+            fontID: fid,
+            isColor: isColor,
+            sizeTenths: Int((CTFontGetSize(ctFont) * 10).rounded()),
+            retainedFont: ctFont
+        )
+        if fontMetaByObjectID.count >= 512 {
+            // Safe bulk eviction: drops both keys and retained fonts together so no stale ObjectIdentifier can ever survive.
+            fontMetaByObjectID.removeAll(keepingCapacity: true)
+        }
+        fontMetaByObjectID[oid] = meta
+        return meta
+    }
+
+    private func rasterizeGlyphIfNeeded(
+        glyph: CGGlyph,
+        ctFont: CTFont,
+        meta: FontMeta,
+        scale: Float,
+        scaleTenths: Int,
+        subpixelPhase: UInt8
+    ) -> GlyphEntry? {
+        if isMarkedVolatile {
+            _ = setIdlePurgeable(false)
+        }
+        let isColor = meta.isColor
+        let effectivePhase: UInt8 = isColor ? 0 : (subpixelPhase & 3)
+
+        let key = GlyphKey(
+            fontID: meta.fontID,
+            sizeTenths: meta.sizeTenths,
+            scaleTenths: scaleTenths,
+            glyph: glyph,
+            subpixelPhase: effectivePhase
+        )
+        if let cached = glyphCache[key] { return cached }
+
+        var g = glyph
+        var rect = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(ctFont, .default, &g, &rect, 1)
+        guard rect.width > 0.01 && rect.height > 0.01 else { return nil }
+
+        let cgScale = CGFloat(scale)
+        let padPx = 2
+        // Snap glyph bitmap bounds to exact integer device pixels (+1px on maxX for subpixel shift)
+        let minXPx = Int(floor(rect.minX * cgScale)) - padPx
+        let minYPx = Int(floor(rect.minY * cgScale)) - padPx
+        let maxXPx = Int(ceil(rect.maxX * cgScale)) + padPx + (isColor ? 0 : 1)
+        let maxYPx = Int(ceil(rect.maxY * cgScale)) + padPx
+        let pixW = max(2, maxXPx - minXPx)
+        let pixH = max(2, maxYPx - minYPx)
+        guard pixW < pageSize - 8 && pixH < pageSize - 8 else { return nil }
+
+        let bytesPerRow = pixW * 4
+        let byteCount = pixH * bytesPerRow
+        if glyphPixelScratch.count < byteCount {
+            glyphPixelScratch = [UInt8](repeating: 0, count: byteCount)
+        }
+        if isColor {
+            glyphPixelScratch.withUnsafeMutableBytes { ptr in
+                if let base = ptr.baseAddress { memset(base, 0, byteCount) }
+            }
+            let ok = glyphPixelScratch.withUnsafeMutableBytes { ptr -> Bool in
+                guard let cgCtx = CGContext(
+                    data: ptr.baseAddress,
+                    width: pixW,
+                    height: pixH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                cgCtx.setAllowsAntialiasing(true)
+                cgCtx.setShouldAntialias(true)
+                cgCtx.interpolationQuality = .high
+                cgCtx.scaleBy(x: cgScale, y: cgScale)
+                cgCtx.textMatrix = .identity
+                var drawPt = CGPoint(x: -CGFloat(minXPx) / cgScale, y: -CGFloat(minYPx) / cgScale)
+                CTFontDrawGlyphs(ctFont, &g, &drawPt, 1, cgCtx)
+                return true
+            }
+            guard ok else { return nil }
+        } else {
+            // True Apple macOS CoreGraphics optical stem smoothing:
+            // Draw black ink onto an opaque white RGB surface with Font Smoothing + Subpixel Positioning enabled
+            // (CoreGraphics only engages macOS stem smoothing on opaque RGB contexts), then invert luminance to alpha!
+            glyphPixelScratch.withUnsafeMutableBytes { ptr in
+                if let base = ptr.baseAddress { memset(base, 0xFF, byteCount) }
+            }
+            let subpxShiftPt = (CGFloat(effectivePhase) * 0.25) / cgScale
+            let ok = glyphPixelScratch.withUnsafeMutableBytes { ptr -> Bool in
+                guard let cgCtx = CGContext(
+                    data: ptr.baseAddress,
+                    width: pixW,
+                    height: pixH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                cgCtx.setAllowsAntialiasing(true)
+                cgCtx.setShouldAntialias(true)
+                cgCtx.setAllowsFontSmoothing(true)
+                cgCtx.setShouldSmoothFonts(true)
+                cgCtx.setAllowsFontSubpixelPositioning(true)
+                cgCtx.setShouldSubpixelPositionFonts(true)
+                cgCtx.setAllowsFontSubpixelQuantization(false)
+                cgCtx.setShouldSubpixelQuantizeFonts(false)
+                cgCtx.scaleBy(x: cgScale, y: cgScale)
+                cgCtx.textMatrix = .identity
+                cgCtx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+                var drawPt = CGPoint(x: -CGFloat(minXPx) / cgScale + subpxShiftPt, y: -CGFloat(minYPx) / cgScale)
+                CTFontDrawGlyphs(ctFont, &g, &drawPt, 1, cgCtx)
+                return true
+            }
+            guard ok else { return nil }
+            let countPx = pixW * pixH
+            if monoUploadScratch.count < countPx {
+                monoUploadScratch = [UInt8](repeating: 0, count: countPx)
+            }
+            glyphPixelScratch.withUnsafeBufferPointer { srcBuf in
+                monoUploadScratch.withUnsafeMutableBufferPointer { dstBuf in
+                    guard let pBase = srcBuf.baseAddress, let dBase = dstBuf.baseAddress else { return }
+                    for p in 0..<countPx {
+                        let off = p &* 4
+                        let r = UInt32(pBase[off])
+                        let gr = UInt32(pBase[off &+ 1])
+                        let b = UInt32(pBase[off &+ 2])
+                        if r == 255 && gr == 255 && b == 255 {
+                            dBase[p] = 0
+                        } else {
+                            let lum = (77 &* r &+ 150 &* gr &+ 29 &* b) >> 8
+                            dBase[p] = UInt8(255 &- lum)
+                        }
+                    }
+                }
+            }
+        }
+
+        let useR8 = !isColor
+        let slot: AtlasSlot?
+        if useR8 {
+            slot = allocateSlot(widthPx: pixW, heightPx: pixH, pixels: monoUploadScratch, isR8: true)
+        } else {
+            slot = allocateSlot(widthPx: pixW, heightPx: pixH, pixels: glyphPixelScratch, isR8: false)
+        }
+        guard let slot else { return nil }
+        let entry = GlyphEntry(
+            pageIndex: slot.pageIndex,
+            u0: slot.u0,
+            v0: slot.v0,
+            u1: slot.u1,
+            v1: slot.v1,
+            bearingXPt: Float(minXPx) / scale,
+            bearingYPt: Float(minYPx) / scale,
+            widthPt: Float(pixW) / scale,
+            heightPt: Float(pixH) / scale,
+            isColor: isColor,
+            isR8: useR8
+        )
+        glyphCache[key] = entry
+        return entry
+    }
+
+    /// Rasterizes an SF Symbol via the platform-installed `symbolRasterizer` into the same multi-page atlas.
+    public func symbolEntry(name: String, pointSize: CGFloat, role: FontRole = .medium, scale: Float) -> SymbolEntry? {
+        guard let rasterizer = symbolRasterizer else { return nil }
+        let scaledSize = max(6.0, pointSize * systemTextScale)
+        let safeScale = max(1.0, scale)
+        let key = SymbolKey(
+            name: name,
+            role: role,
+            sizeTenths: Int((scaledSize * 10).rounded()),
+            scaleTenths: Int((safeScale * 10).rounded())
+        )
+        if let cached = symbolCache[key] { return cached }
+
+        guard let cgImage = rasterizer(name, scaledSize, role, CGFloat(safeScale)) else { return nil }
+        let pixW = cgImage.width
+        let pixH = cgImage.height
+        guard pixW > 0, pixH > 0, pixW < pageSize - 8, pixH < pageSize - 8 else { return nil }
+
+        let bytesPerRow = pixW * 4
+        var pixels = [UInt8](repeating: 0, count: pixH * bytesPerRow)
+        let drew = pixels.withUnsafeMutableBytes { rawBuf -> Bool in
+            guard let base = rawBuf.baseAddress,
+                  let cgCtx = CGContext(
+                      data: base,
+                      width: pixW,
+                      height: pixH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            let rect = CGRect(x: 0, y: 0, width: pixW, height: pixH)
+            cgCtx.draw(cgImage, in: rect)
+            // Pure-white sourceIn mask guarantees tinting is 100% immune to system Dark/Light shifts
+            cgCtx.setBlendMode(.sourceIn)
+            cgCtx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            cgCtx.fill(rect)
+            return true
+        }
+        guard drew else { return nil }
+
+        guard let slot = allocateSlot(widthPx: pixW, heightPx: pixH, pixels: pixels, isR8: false) else { return nil }
+        let entry = SymbolEntry(
+            pageIndex: slot.pageIndex,
+            u0: slot.u0,
+            v0: slot.v0,
+            u1: slot.u1,
+            v1: slot.v1,
+            widthPt: Float(CGFloat(pixW) / CGFloat(safeScale)),
+            heightPt: Float(CGFloat(pixH) / CGFloat(safeScale))
+        )
+        symbolCache[key] = entry
+        return entry
+    }
+
+    private struct AtlasSlot {
+        let pageIndex: Int
+        let u0: Float
+        let v0: Float
+        let u1: Float
+        let v1: Float
+    }
+
+    private func allocateSlot(widthPx: Int, heightPx: Int, pixels: [UInt8], isR8: Bool) -> AtlasSlot? {
+        let activeIdx = isR8 ? monoShelf.pageIndex : rgbaShelf.pageIndex
+        if activeIdx < 0 || activeIdx >= pages.count {
+            if pages.count >= softMaxPages { pendingRecycle = true }
+            if pages.count >= hardMaxPages { return nil }
+            appendNewPage(isR8: isR8)
+        }
+        var shelf = isR8 ? monoShelf : rgbaShelf
+        guard shelf.pageIndex >= 0 && shelf.pageIndex < pages.count else { return nil }
+        var curSize = pages[shelf.pageIndex].width
+        if shelf.cursorX + widthPx + padding > curSize {
+            shelf.cursorX = padding
+            shelf.cursorY += shelf.rowHeight + padding
+            shelf.rowHeight = 0
+        }
+        if shelf.cursorY + heightPx + padding > curSize || (widthPx + padding * 2 > curSize) {
+            if pages.count >= softMaxPages {
+                pendingRecycle = true
+            }
+            if pages.count >= hardMaxPages {
+                return nil
+            }
+            appendNewPage(isR8: isR8)
+            shelf = isR8 ? monoShelf : rgbaShelf
+            guard shelf.pageIndex >= 0 && shelf.pageIndex < pages.count else { return nil }
+            curSize = pages[shelf.pageIndex].width
+            guard widthPx + padding * 2 <= curSize && heightPx + padding * 2 <= curSize else { return nil }
+        }
+        let page = pages[shelf.pageIndex]
+        if isR8 { monoShelf = shelf } else { rgbaShelf = shelf }
+        ensureRowsCleared(page: page, isR8: isR8, upToY: shelf.cursorY + heightPx + padding)
+        let bpp = isR8 ? 1 : 4
+        page.replace(
+            region: MTLRegionMake2D(shelf.cursorX, shelf.cursorY, widthPx, heightPx),
+            mipmapLevel: 0,
+            withBytes: pixels,
+            bytesPerRow: widthPx * bpp
+        )
+        let inv = 1.0 / Float(page.width)
+        let slot = AtlasSlot(
+            pageIndex: shelf.pageIndex,
+            u0: Float(shelf.cursorX) * inv,
+            v0: Float(shelf.cursorY) * inv,
+            u1: Float(shelf.cursorX + widthPx) * inv,
+            v1: Float(shelf.cursorY + heightPx) * inv
+        )
+        shelf.cursorX += widthPx + padding
+        shelf.rowHeight = max(shelf.rowHeight, heightPx)
+        if isR8 {
+            monoShelf.cursorX = shelf.cursorX
+            monoShelf.cursorY = shelf.cursorY
+            monoShelf.rowHeight = shelf.rowHeight
+        } else {
+            rgbaShelf.cursorX = shelf.cursorX
+            rgbaShelf.cursorY = shelf.cursorY
+            rgbaShelf.rowHeight = shelf.rowHeight
+        }
+        return slot
+    }
+}

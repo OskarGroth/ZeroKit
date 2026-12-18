@@ -1,0 +1,1307 @@
+import CoreGraphics
+import Darwin
+import Foundation
+import Metal
+import QuartzCore
+import simd
+
+/// Zero-allocation 128-frame rolling ring buffer tracking real `CAMetalDrawable.presentedTime`
+/// cadence, `nextDrawable()` wait stalls, CPU encode time, and GPU execution time.
+public struct FrameTimingSample: Sendable {
+    public var cpuMs: Double = 0
+    public var gpuMs: Double = 0
+    public var drawableWaitMs: Double = 0
+    public var presentedIntervalMs: Double = 0
+    public var dropped: Bool = false
+
+    public init(cpuMs: Double = 0, gpuMs: Double = 0, drawableWaitMs: Double = 0, presentedIntervalMs: Double = 0, dropped: Bool = false) {
+        self.cpuMs = cpuMs
+        self.gpuMs = gpuMs
+        self.drawableWaitMs = drawableWaitMs
+        self.presentedIntervalMs = presentedIntervalMs
+        self.dropped = dropped
+    }
+}
+
+public struct FrameTimingSummary: Sendable {
+    public var sampleCount: Int = 0
+    public var p50PresentedMs: Double = 0
+    public var p95PresentedMs: Double = 0
+    public var p99PresentedMs: Double = 0
+    public var maxDrawableWaitMs: Double = 0
+    public var droppedFrames: Int = 0
+
+    public init() {}
+}
+
+public final class FrameTimingRing {
+    private let lock = NSLock()
+    private var samples: [FrameTimingSample]
+    private var writeIndex: Int = 0
+    private var count: Int = 0
+    private var lastPresentedTime: CFTimeInterval = 0
+    private var totalDropped: Int = 0
+
+    public init(capacity: Int = 128) {
+        self.samples = Array(repeating: FrameTimingSample(), count: max(16, capacity))
+    }
+
+    public func recordSubmission(cpuMs: Double, gpuMs: Double, drawableWaitMs: Double) {
+        lock.lock()
+        let idx = writeIndex
+        samples[idx].cpuMs = cpuMs
+        samples[idx].gpuMs = gpuMs
+        samples[idx].drawableWaitMs = drawableWaitMs
+        writeIndex = (writeIndex + 1) % samples.count
+        if count < samples.count { count += 1 }
+        lock.unlock()
+    }
+
+    public func recordPresented(time: CFTimeInterval, expectedVsyncMs: Double = 8.333) {
+        guard time > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if lastPresentedTime > 0 {
+            let deltaMs = (time - lastPresentedTime) * 1000.0
+            if deltaMs > 0.5 && deltaMs < 250.0 {
+                let prevIdx = (writeIndex + samples.count - 1) % samples.count
+                samples[prevIdx].presentedIntervalMs = deltaMs
+                let isDrop = deltaMs > max(18.0, expectedVsyncMs * 1.65)
+                samples[prevIdx].dropped = isDrop
+                if isDrop { totalDropped += 1 }
+            }
+        }
+        lastPresentedTime = time
+    }
+
+    public func resetPresentedBaseline() {
+        lock.lock()
+        lastPresentedTime = 0
+        lock.unlock()
+    }
+
+    public func summary() -> FrameTimingSummary {
+        lock.lock()
+        let n = count
+        let snapshot = Array(samples.prefix(n))
+        let drops = totalDropped
+        lock.unlock()
+
+        var out = FrameTimingSummary()
+        out.sampleCount = n
+        out.droppedFrames = drops
+        guard n > 0 else { return out }
+
+        var intervals: [Double] = []
+        intervals.reserveCapacity(n)
+        var maxWait: Double = 0
+        for s in snapshot {
+            if s.drawableWaitMs > maxWait { maxWait = s.drawableWaitMs }
+            if s.presentedIntervalMs > 0.5 { intervals.append(s.presentedIntervalMs) }
+        }
+        out.maxDrawableWaitMs = maxWait
+        if !intervals.isEmpty {
+            intervals.sort()
+            func pct(_ p: Double) -> Double {
+                let i = min(intervals.count - 1, max(0, Int((Double(intervals.count - 1) * p).rounded())))
+                return intervals[i]
+            }
+            out.p50PresentedMs = pct(0.50)
+            out.p95PresentedMs = pct(0.95)
+            out.p99PresentedMs = pct(0.99)
+        }
+        return out
+    }
+}
+
+public struct PerfMetrics: Sendable {
+    public var cpuEncodeMs: Double = 0
+    public var gpuExecMs: Double = 0
+    public var drawableWaitMs: Double = 0
+    public var gpuTimingValid: Bool = false
+    public var drawCalls: Int = 0
+    public var uiInstances: Int = 0
+    public var cardCount: Int = 0
+    public var glyphQuads: Int = 0
+    public var offscreenTargetAllocations: Int = 0
+    public var ringBufferBytes: Int = 0
+    public var cachedGlyphs: Int = 0
+    public var atlasResets: Int = 0
+    public var wasSubmitted: Bool = false
+    public var psoArchiveLoaded: Bool = false
+    public var idlePurgeCount: Int = 0
+
+    public init(
+        cpuEncodeMs: Double = 0,
+        gpuExecMs: Double = 0,
+        drawableWaitMs: Double = 0,
+        gpuTimingValid: Bool = false,
+        drawCalls: Int = 0,
+        uiInstances: Int = 0,
+        cardCount: Int = 0,
+        glyphQuads: Int = 0,
+        offscreenTargetAllocations: Int = 0,
+        ringBufferBytes: Int = 0,
+        cachedGlyphs: Int = 0,
+        atlasResets: Int = 0,
+        wasSubmitted: Bool = false,
+        psoArchiveLoaded: Bool = false,
+        idlePurgeCount: Int = 0
+    ) {
+        self.cpuEncodeMs = cpuEncodeMs
+        self.gpuExecMs = gpuExecMs
+        self.drawableWaitMs = drawableWaitMs
+        self.gpuTimingValid = gpuTimingValid
+        self.drawCalls = drawCalls
+        self.uiInstances = uiInstances
+        self.cardCount = cardCount
+        self.glyphQuads = glyphQuads
+        self.offscreenTargetAllocations = offscreenTargetAllocations
+        self.ringBufferBytes = ringBufferBytes
+        self.cachedGlyphs = cachedGlyphs
+        self.atlasResets = atlasResets
+        self.wasSubmitted = wasSubmitted
+        self.psoArchiveLoaded = psoArchiveLoaded
+        self.idlePurgeCount = idlePurgeCount
+    }
+}
+
+public enum CompositorError: Error {
+    case failedToCreateCommandQueue
+    case failedToCompileShaders(String)
+    case failedToCreatePipeline(String)
+    case failedToCreateOffscreenTarget
+}
+
+/// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
+/// fallback dummy textures, and the multi-page `GlyphAtlas` across any number of windows/canvases.
+public final class CompositorSharedResources {
+    private static let lock = NSLock()
+    private static var cache: [UInt64: CompositorSharedResources] = [:]
+
+    public let device: MTLDevice
+    public let commandQueue: MTLCommandQueue
+    public let atlas: GlyphAtlas
+    public let fallbackTexture: MTLTexture
+
+    private let library: MTLLibrary
+    private let psoLock = NSLock()
+    private var loadedArchive: MTLBinaryArchive?
+    private let archiveURL: URL?
+    private var archiveSaveScheduled = false
+    private var compiledDescriptors: [String: MTLRenderPipelineDescriptor] = [:]
+
+    private var _backdropPipeline: MTLRenderPipelineState?
+    private var _appleBlurCopyPipeline: MTLRenderPipelineState?
+    private var _appleBlurDownsamplePipeline: MTLRenderPipelineState?
+    private var _blitPipeline: MTLRenderPipelineState?
+    private var _scrollEdgePocketPipeline: MTLRenderPipelineState?
+    private var _cutoutPipeline: MTLRenderPipelineState?
+    private var _cardPipeline: MTLRenderPipelineState?
+    private var _uiPipeline: MTLRenderPipelineState?
+    private var _glyphPipeline: MTLRenderPipelineState?
+    private var _glyphVibrantLighterPipeline: MTLRenderPipelineState?
+    private var _glyphVibrantDarkerPipeline: MTLRenderPipelineState?
+
+    public var backdropPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_backdropPipeline, key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
+    }
+    public var appleBlurCopyPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_appleBlurCopyPipeline, key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
+    }
+    public var appleBlurDownsamplePipeline: MTLRenderPipelineState {
+        lazyPipeline(&_appleBlurDownsamplePipeline, key: "appleBlurDownsample", vertex: "fullscreenVertex", fragment: "appleBlurDownsampleFragment", blending: false, pixelFormat: .rgba16Float)
+    }
+    public var blitPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_blitPipeline, key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false)
+    }
+    public var scrollEdgePocketPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_scrollEdgePocketPipeline, key: "scrollEdgePocket", vertex: "fullscreenVertex", fragment: "scrollEdgePocketFragment", blending: true)
+    }
+    public var cutoutPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_cutoutPipeline, key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true)
+    }
+    public var cardPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_cardPipeline, key: "card", vertex: "cardSurfaceVertex", fragment: "cardSurfaceFragment", blending: true)
+    }
+    public var uiPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_uiPipeline, key: "ui", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true)
+    }
+    public var glyphPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_glyphPipeline, key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
+    }
+    public var glyphVibrantLighterPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_glyphVibrantLighterPipeline, key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
+    }
+    public var glyphVibrantDarkerPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_glyphVibrantDarkerPipeline, key: "glyphVibrantDarker", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusDarker)
+    }
+
+    public let psoArchiveLoadedFromDisk: Bool
+    public let precompiledMetallibLoaded: Bool
+
+    public static func shared(
+        for device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer? = nil
+    ) throws -> CompositorSharedResources {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = cache[device.registryID] {
+            if let r = symbolRasterizer, existing.atlas.symbolRasterizer == nil {
+                existing.atlas.symbolRasterizer = r
+            }
+            return existing
+        }
+        let created = try CompositorSharedResources(device: device, symbolRasterizer: symbolRasterizer)
+        cache[device.registryID] = created
+        return created
+    }
+
+    private init(device: MTLDevice, symbolRasterizer: SymbolRasterizer?) throws {
+        self.device = device
+        guard let queue = device.makeCommandQueue() else {
+            throw CompositorError.failedToCreateCommandQueue
+        }
+        self.commandQueue = queue
+        self.atlas = GlyphAtlas(device: device, pageSize: 2048, symbolRasterizer: symbolRasterizer)
+
+        // 2x2 zeroed fallback texture preventing Metal nil-binding & read/write aliasing hazards
+        let fbDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
+        fbDesc.usage = [.shaderRead]
+        fbDesc.storageMode = .shared
+        guard let fb = device.makeTexture(descriptor: fbDesc) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        let zeros = [UInt8](repeating: 0, count: 16)
+        fb.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0, withBytes: zeros, bytesPerRow: 8)
+        self.fallbackTexture = fb
+
+        // Prefer build-time precompiled `.metallib` (0 runtime MSL compiler heap, ~120ms faster launch!)
+        // Load build-time precompiled Metal AIR library (.metallib) for macOS, iOS device, and iOS Simulator,
+        // verified by exact FNV-1a hash against ZeroKitShaderSource.source; fall back to runtime compile if edited.
+        let srcHash = Self.shaderSourceFNV64()
+        let library: MTLLibrary
+        var usedPrecompiled = false
+        if let precompiled = ZeroKitCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: srcHash),
+           let preLib = try? device.makeLibrary(data: precompiled) {
+            library = preLib
+            usedPrecompiled = true
+        } else {
+            let opts = MTLCompileOptions()
+            opts.fastMathEnabled = true
+            do {
+                library = try device.makeLibrary(source: ZeroKitShaderSource.source, options: opts)
+            } catch {
+                throw CompositorError.failedToCompileShaders("\(error)")
+            }
+        }
+        self.library = library
+        self.precompiledMetallibLoaded = usedPrecompiled
+
+        // Disk-cached MTLBinaryArchive keyed by (shader source hash, GPU registryID, OS version)
+        // skips AGX shader ISA compilation on warm launches; pipelines themselves are created LAZILY on first use!
+        // Note: iOS Simulator Metal devices lack a physical slice ID and assert inside serialize(to:), so disable archive persistence on Simulator.
+        #if targetEnvironment(simulator)
+        self.archiveURL = nil
+        self.loadedArchive = nil
+        self.psoArchiveLoadedFromDisk = false
+        #else
+        let url = Self.psoArchiveURL(for: device, sourceHash: srcHash)
+        self.archiveURL = url
+        var archive: MTLBinaryArchive? = nil
+        if let url, FileManager.default.isReadableFile(atPath: url.path) {
+            let bad = MTLBinaryArchiveDescriptor()
+            bad.url = url
+            archive = try? device.makeBinaryArchive(descriptor: bad)
+        }
+        self.loadedArchive = archive
+        self.psoArchiveLoadedFromDisk = (archive != nil)
+        #endif
+    }
+
+    private func lazyPipeline(
+        _ slot: inout MTLRenderPipelineState?,
+        key: String,
+        vertex: String,
+        fragment: String,
+        blending: Bool,
+        eraseBlend: Bool = false,
+        vibrantBlend: GlyphVibrancy = .none,
+        pixelFormat: MTLPixelFormat = .bgra8Unorm
+    ) -> MTLRenderPipelineState {
+        psoLock.lock()
+        if let existing = slot {
+            psoLock.unlock()
+            return existing
+        }
+        guard let vf = library.makeFunction(name: vertex),
+              let ff = library.makeFunction(name: fragment) else {
+            psoLock.unlock()
+            fatalError("ZeroKit missing Metal shader function \(vertex)/\(fragment)")
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vf
+        desc.fragmentFunction = ff
+        let att = desc.colorAttachments[0]!
+        att.pixelFormat = pixelFormat
+        if eraseBlend {
+            att.isBlendingEnabled = true
+            att.sourceRGBBlendFactor = .zero
+            att.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            att.sourceAlphaBlendFactor = .zero
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        } else if vibrantBlend == .plusLighter {
+            att.isBlendingEnabled = true
+            att.rgbBlendOperation = .add
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .one
+            att.alphaBlendOperation = .add
+            att.sourceAlphaBlendFactor = .zero
+            att.destinationAlphaBlendFactor = .one
+        } else if vibrantBlend == .plusDarker {
+            att.isBlendingEnabled = true
+            att.rgbBlendOperation = .reverseSubtract
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .one
+            att.alphaBlendOperation = .add
+            att.sourceAlphaBlendFactor = .zero
+            att.destinationAlphaBlendFactor = .one
+        } else if blending {
+            att.isBlendingEnabled = true
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            att.sourceAlphaBlendFactor = .one
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        }
+        let pso: MTLRenderPipelineState
+        var missedArchive = false
+        if let arch = loadedArchive {
+            desc.binaryArchives = [arch]
+            if let cached = try? device.makeRenderPipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil) {
+                pso = cached
+            } else {
+                missedArchive = true
+                desc.binaryArchives = nil
+                pso = try! device.makeRenderPipelineState(descriptor: desc)
+            }
+        } else {
+            missedArchive = true
+            pso = try! device.makeRenderPipelineState(descriptor: desc)
+        }
+        slot = pso
+        if let copyDesc = desc.copy() as? MTLRenderPipelineDescriptor {
+            copyDesc.binaryArchives = nil
+            compiledDescriptors[key] = copyDesc
+        }
+        if missedArchive, let dstURL = archiveURL {
+            if !archiveSaveScheduled {
+                archiveSaveScheduled = true
+                let dev = device
+                let existingArchive = loadedArchive
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self else { return }
+                    self.psoLock.lock()
+                    let descs = Array(self.compiledDescriptors.values)
+                    self.archiveSaveScheduled = false
+                    self.psoLock.unlock()
+                    guard !descs.isEmpty else { return }
+                    let arch: MTLBinaryArchive
+                    if let existingArchive {
+                        arch = existingArchive
+                    } else {
+                        let bad = MTLBinaryArchiveDescriptor()
+                        guard let created = try? dev.makeBinaryArchive(descriptor: bad) else { return }
+                        arch = created
+                    }
+                    var addedAny = false
+                    for pd in descs {
+                        pd.binaryArchives = nil
+                        if (try? arch.addRenderPipelineFunctions(descriptor: pd)) != nil {
+                            addedAny = true
+                        }
+                    }
+                    guard addedAny else { return }
+                    let tmpURL = dstURL.appendingPathExtension("tmp.\(getpid())")
+                    do {
+                        try arch.serialize(to: tmpURL)
+                        _ = rename(tmpURL.path, dstURL.path)
+                        self.psoLock.lock()
+                        self.loadedArchive = arch
+                        self.psoLock.unlock()
+                    } catch {
+                        try? FileManager.default.removeItem(at: tmpURL)
+                    }
+                }
+            }
+        }
+        psoLock.unlock()
+        return pso
+    }
+
+    private static func shaderSourceFNV64() -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        let prime: UInt64 = 1099511628211
+        for b in ZeroKitShaderSource.source.utf8 {
+            h ^= UInt64(b)
+            h &*= prime
+        }
+        return h
+    }
+
+    private static func psoArchiveURL(for device: MTLDevice, sourceHash: UInt64) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("ZeroKit", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var h = sourceHash
+        let prime: UInt64 = 1099511628211
+        h ^= device.registryID
+        h &*= prime
+        for b in ProcessInfo.processInfo.operatingSystemVersionString.utf8 {
+            h ^= UInt64(b)
+            h &*= prime
+        }
+        return dir.appendingPathComponent(String(format: "pso-%016llx.metallibcache", h))
+    }
+}
+
+/// Multi-pass 120Hz Metal compositor with:
+/// - 256px-bucketed `.private` offscreen targets (zero VRAM reallocs inside resize buckets)
+/// - Lazy offscreen skip when no Liquid Glass / Sky Smoke is visible
+/// - Triple-buffered dynamically-growing + post-burst hysteresis-shrinking ring buffers
+/// - 6-level 13-tap Gaussian mip pyramid at 0.25× Retina for optical Liquid Glass blur & EdgeBleed
+/// - Headless `encodeOffscreen` for deterministic 10ms agent snapshots & XCTest pixel verification
+public final class Compositor {
+    public let resources: CompositorSharedResources
+    public var device: MTLDevice { resources.device }
+    public var commandQueue: MTLCommandQueue { resources.commandQueue }
+    public var atlas: GlyphAtlas { resources.atlas }
+
+    public private(set) var targetAllocationCount: Int = 0
+    public private(set) var idlePurgeCount: Int = 0
+    public let timingRing = FrameTimingRing(capacity: 128)
+    private let metricsLock = NSLock()
+    private var _lastMetrics = PerfMetrics()
+    public var lastMetrics: PerfMetrics {
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
+        return _lastMetrics
+    }
+    public var onGpuCompleted: ((Double) -> Void)?
+
+    // Triple-buffered ring buffers with post-burst hysteresis shrink
+    private let inflightSemaphore = DispatchSemaphore(value: 3)
+    private var ringSlot: Int = 0
+    private var uiBuffers: [MTLBuffer] = []
+    private var cardBuffers: [MTLBuffer] = []
+    private var glyphBuffers: [MTLBuffer] = []
+    private var uiCaps: [Int] = [128, 128, 128]
+    private var cardCaps: [Int] = [32, 32, 32]
+    private var glyphCaps: [Int] = [512, 512, 512]
+    private var uiLowStreak: [Int] = [0, 0, 0]
+    private var glyphLowStreak: [Int] = [0, 0, 0]
+
+    private let minUICap = 128
+    private let minGlyphCap = 512
+    private let shrinkHysteresisFrames = 16
+    private var offscreenTargetsVolatile: Bool = false
+
+    // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
+    private var bucketSizePx: (Int, Int) = (0, 0)
+    private var sceneTex: MTLTexture?
+    private var glassMipTex: MTLTexture?
+    private var glassMipViews: [MTLTexture] = []
+    private var cachedOffscreenDstTex: MTLTexture?
+
+    private let displayP3 = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+
+    public var totalRingBufferBytes: Int {
+        uiBuffers.reduce(0) { $0 + $1.length }
+            + cardBuffers.reduce(0) { $0 + $1.length }
+            + glyphBuffers.reduce(0) { $0 + $1.length }
+    }
+
+    public init(device: MTLDevice, symbolRasterizer: SymbolRasterizer? = nil) throws {
+        self.resources = try CompositorSharedResources.shared(for: device, symbolRasterizer: symbolRasterizer)
+        for i in 0..<3 {
+            uiBuffers.append(device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!)
+            cardBuffers.append(device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!)
+            glyphBuffers.append(device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!)
+        }
+    }
+
+    public func releaseOffscreenTargets() {
+        sceneTex = nil
+        glassMipTex = nil
+        glassMipViews.removeAll(keepingCapacity: false)
+        cachedOffscreenDstTex = nil
+        bucketSizePx = (0, 0)
+        offscreenTargetsVolatile = false
+    }
+
+    /// Reclaims idle GPU & allocator memory ~1.5s after display-link pause:
+    /// marks transient offscreen blur targets and glyph atlas pages `.volatile` so macOS
+    /// can reclaim VRAM under pressure without losing live state or forcing 17 MiB reallocations
+    /// on brief reading pauses, and nudges `malloc_zone_pressure_relief`.
+    public func enterIdleMemoryReclaim() {
+        if !offscreenTargetsVolatile {
+            _ = sceneTex?.setPurgeableState(.volatile)
+            _ = glassMipTex?.setPurgeableState(.volatile)
+            offscreenTargetsVolatile = true
+        }
+        atlas.setIdlePurgeable(true)
+        idlePurgeCount += 1
+        DispatchQueue.global(qos: .utility).async {
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    /// Restores offscreen targets & atlas pages to `.nonVolatile` before encoding; automatically recovers if purged.
+    @discardableResult
+    public func wakeFromIdleMemoryReclaim() -> Bool {
+        if offscreenTargetsVolatile {
+            offscreenTargetsVolatile = false
+            let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
+            if sPrev == .empty || gPrev == .empty {
+                releaseOffscreenTargets()
+            }
+        }
+        return atlas.setIdlePurgeable(false)
+    }
+
+    public func trimOversizedTargets(currentPxW: Int, currentPxH: Int) {
+        let bW = bucketDimension(currentPxW)
+        let bH = bucketDimension(currentPxH)
+        if bucketSizePx.0 - bW > 512 || bucketSizePx.1 - bH > 512 {
+            releaseOffscreenTargets()
+        }
+    }
+
+    private func bucketDimension(_ px: Int) -> Int {
+        max(256, ((max(1, px) + 255) / 256) * 256)
+    }
+
+    private func ensureOffscreenTargets(pxW: Int, pxH: Int) {
+        if offscreenTargetsVolatile {
+            offscreenTargetsVolatile = false
+            let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
+            if sPrev == .empty || gPrev == .empty {
+                releaseOffscreenTargets()
+            }
+        }
+        let bW = bucketDimension(pxW)
+        let bH = bucketDimension(pxH)
+        if sceneTex != nil && glassMipTex != nil && bucketSizePx.0 >= pxW && bucketSizePx.1 >= pxH &&
+            bucketSizePx.0 - bW <= 512 && bucketSizePx.1 - bH <= 512 {
+            return
+        }
+        let sDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: max(4, bW),
+            height: max(4, bH),
+            mipmapped: false
+        )
+        sDesc.usage = [.renderTarget, .shaderRead]
+        sDesc.storageMode = .private
+        sceneTex = device.makeTexture(descriptor: sDesc)
+
+        // 0.25× Retina mipmapped 16-bit half-float variable-blur pyramid (6 mip levels: Mip 5 sigma ≈ 70.2pt)
+        let mip0W = max(16, bW / 4)
+        let mip0H = max(16, bH / 4)
+        let mDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: mip0W,
+            height: mip0H,
+            mipmapped: true
+        )
+        let maxLevels = Int(floor(log2(Double(max(mip0W, mip0H))))) + 1
+        mDesc.mipmapLevelCount = min(6, max(1, maxLevels))
+        mDesc.usage = [.renderTarget, .shaderRead]
+        mDesc.storageMode = .private
+        let mipTex = device.makeTexture(descriptor: mDesc)
+        glassMipTex = mipTex
+        glassMipViews.removeAll(keepingCapacity: true)
+        if let mipTex {
+            for lvl in 0..<mipTex.mipmapLevelCount {
+                if let view = mipTex.makeTextureView(
+                    pixelFormat: .rgba16Float,
+                    textureType: .type2D,
+                    levels: lvl..<(lvl + 1),
+                    slices: 0..<1
+                ) {
+                    glassMipViews.append(view)
+                }
+            }
+        }
+        bucketSizePx = (bW, bH)
+        targetAllocationCount += 1
+    }
+
+    /// Encodes `scene` directly into a `CAMetalDrawable` (supports synchronous `presentsWithTransaction` resize lock).
+    @discardableResult
+    public func encode(
+        scene: RenderScene,
+        drawable: CAMetalDrawable,
+        presentsWithTransaction: Bool = false,
+        drawableWaitMs: Double = 0,
+        expectedVsyncMs: Double = 8.333
+    ) -> PerfMetrics {
+        let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(20))
+        if waitResult == .timedOut {
+            var skipped = lastMetrics
+            skipped.wasSubmitted = false
+            return skipped
+        }
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
+
+        let t0 = CACurrentMediaTime()
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else {
+            inflightSemaphore.signal()
+            var skipped = lastMetrics
+            skipped.wasSubmitted = false
+            return skipped
+        }
+
+        let dstTex = drawable.texture
+        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+
+        #if !targetEnvironment(simulator)
+        if !presentsWithTransaction {
+            let ring = self.timingRing
+            drawable.addPresentedHandler { presentedDrawable in
+                ring.recordPresented(time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
+            }
+        }
+        #else
+        if !presentsWithTransaction {
+            timingRing.recordPresented(time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
+        }
+        #endif
+
+        let retainedRefs = collectRetainedRefs(scene)
+        let sem = self.inflightSemaphore
+        cmdBuf.addCompletedHandler { [weak self] cb in
+            _ = retainedRefs
+            sem.signal()
+            guard let self else { return }
+            if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
+                let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
+                self.metricsLock.lock()
+                self._lastMetrics.gpuExecMs = gpuMs
+                self._lastMetrics.gpuTimingValid = true
+                self.metricsLock.unlock()
+                self.onGpuCompleted?(gpuMs)
+            } else {
+                self.metricsLock.lock()
+                self._lastMetrics.gpuTimingValid = false
+                self.metricsLock.unlock()
+            }
+        }
+
+        if presentsWithTransaction {
+            cmdBuf.commit()
+            cmdBuf.waitUntilScheduled()
+            drawable.present()
+        } else {
+            cmdBuf.present(drawable)
+            cmdBuf.commit()
+        }
+
+        let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
+        metricsLock.lock()
+        var m = _lastMetrics
+        m.cpuEncodeMs = cpuMs
+        m.drawableWaitMs = drawableWaitMs
+        m.drawCalls = drawCalls
+        m.uiInstances = scene.totalUIInstances
+        m.cardCount = scene.totalCards
+        m.glyphQuads = scene.totalGlyphQuads
+        m.offscreenTargetAllocations = targetAllocationCount
+        m.ringBufferBytes = totalRingBufferBytes
+        m.cachedGlyphs = atlas.cachedGlyphCount
+        m.atlasResets = atlas.resetCount
+        m.wasSubmitted = true
+        m.psoArchiveLoaded = resources.psoArchiveLoadedFromDisk
+        m.idlePurgeCount = idlePurgeCount
+        _lastMetrics = m
+        let lastGpuMs = m.gpuExecMs
+        metricsLock.unlock()
+        timingRing.recordSubmission(cpuMs: cpuMs, gpuMs: lastGpuMs, drawableWaitMs: drawableWaitMs)
+        return m
+    }
+
+    /// Headless deterministic offscreen render returning a 2x Retina Display P3 `CGImage` + exact GPU timing.
+    public func encodeOffscreen(scene: RenderScene) throws -> (image: CGImage, metrics: PerfMetrics) {
+        let pxW = max(4, Int((Float(scene.viewportPt.width) * scene.scale).rounded()))
+        let pxH = max(4, Int((Float(scene.viewportPt.height) * scene.scale).rounded()))
+
+        let dstTex: MTLTexture
+        if let existing = cachedOffscreenDstTex, existing.width == pxW, existing.height == pxH {
+            dstTex = existing
+        } else {
+            cachedOffscreenDstTex = nil
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: pxW,
+                height: pxH,
+                mipmapped: false
+            )
+            desc.usage = [.renderTarget, .shaderRead]
+            desc.storageMode = .shared
+            guard let created = device.makeTexture(descriptor: desc) else {
+                throw CompositorError.failedToCreateOffscreenTarget
+            }
+            cachedOffscreenDstTex = created
+            dstTex = created
+        }
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+
+        // Never advance ringSlot or overwrite shared ring buffers without holding an in-flight permit!
+        let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
+        guard waitResult == .success else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        defer { inflightSemaphore.signal() }
+
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
+        let t0 = CACurrentMediaTime()
+        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        cmdBuf.commit()
+        // Measure CPU submission latency BEFORE blocking on GPU completion
+        let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
+        cmdBuf.waitUntilCompleted()
+
+        let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
+        let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
+
+        let bytesPerRow = pxW * 4
+        var data = Data(count: pxH * bytesPerRow)
+        data.withUnsafeMutableBytes { rawBuf in
+            if let base = rawBuf.baseAddress {
+                dstTex.getBytes(base, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, pxW, pxH), mipmapLevel: 0)
+            }
+        }
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgImage = CGImage(
+                width: pxW,
+                height: pxH,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: displayP3,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+
+        let metrics = PerfMetrics(
+            cpuEncodeMs: cpuSubmitMs,
+            gpuExecMs: gpuMs,
+            gpuTimingValid: validGPU,
+            drawCalls: drawCalls,
+            uiInstances: scene.totalUIInstances,
+            cardCount: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads,
+            offscreenTargetAllocations: targetAllocationCount,
+            ringBufferBytes: totalRingBufferBytes,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            atlasResets: atlas.resetCount,
+            wasSubmitted: true
+        )
+        metricsLock.lock()
+        _lastMetrics = metrics
+        metricsLock.unlock()
+        return (cgImage, metrics)
+    }
+
+    // MARK: - Core Multi-Pass Frame Graph
+
+    private func encodeFrameGraph(
+        scene: RenderScene,
+        dstTex: MTLTexture,
+        cmdBuf: MTLCommandBuffer,
+        slot: Int
+    ) -> Int {
+        let pxW = dstTex.width
+        let pxH = dstTex.height
+        let res = SIMD2<Float>(Float(pxW), Float(pxH))
+        let staging = uploadBuffers(scene: scene, slot: slot)
+        var drawCalls = 0
+
+        if !scene.needsBlurPyramid {
+            // Fast single-pass path (zero offscreen VRAM allocations when no glass is present)
+            let passDesc = makeRenderPass(texture: dstTex, clear: scene.clearColor)
+            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) {
+                enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                drawCalls += encodeBackdrop(enc: enc, backdrop: scene.backdrop, res: res)
+                for layerIdx in 0...2 {
+                    drawCalls += encodeLayer(
+                        enc: enc,
+                        layerIdx: layerIdx,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: SIMD2<Float>(1, 1),
+                        glassMipTex: resources.fallbackTexture,
+                        sceneTex: resources.fallbackTexture
+                    )
+                }
+                for cutout in scene.cutouts {
+                    drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res)
+                }
+                for layerIdx in 3..<RenderLayer.allCases.count {
+                    drawCalls += encodeLayer(
+                        enc: enc,
+                        layerIdx: layerIdx,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: SIMD2<Float>(1, 1),
+                        glassMipTex: resources.fallbackTexture,
+                        sceneTex: resources.fallbackTexture
+                    )
+                }
+                enc.endEncoding()
+            }
+            return drawCalls
+        }
+
+        // Multi-pass optical Liquid Glass path with 256px-bucketed offscreen targets
+        ensureOffscreenTargets(pxW: pxW, pxH: pxH)
+        guard let sTex = sceneTex,
+              let gMip = glassMipTex,
+              glassMipViews.count == gMip.mipmapLevelCount else {
+            return drawCalls
+        }
+
+        let uvScale = SIMD2<Float>(Float(pxW) / Float(sTex.width), Float(pxH) / Float(sTex.height))
+
+        // Pass 0: Backdrop + layers 0..2 into sceneTex
+        let pass0 = makeRenderPass(texture: sTex, clear: scene.clearColor)
+        if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) {
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            drawCalls += encodeBackdrop(enc: enc, backdrop: scene.backdrop, res: res)
+            for layerIdx in 0...2 {
+                drawCalls += encodeLayer(
+                    enc: enc,
+                    layerIdx: layerIdx,
+                    scene: scene,
+                    staging: staging,
+                    res: res,
+                    uvScale: uvScale,
+                    glassMipTex: resources.fallbackTexture,
+                    sceneTex: resources.fallbackTexture
+                )
+            }
+            enc.endEncoding()
+        }
+
+        // Pass 1: Apple QuartzCore variable_blur mip pyramid (0.25x base copy + 13-tap Gaussian downsamples)
+        drawCalls += encodeAppleBlurPyramid(
+            cmdBuf: cmdBuf,
+            sceneTex: sTex,
+            glassMipTex: gMip,
+            mipViews: glassMipViews,
+            maxUV: uvScale,
+            glassBandsPx: scene.glassBandsPx,
+            viewportPx: SIMD2<Int>(pxW, pxH)
+        )
+
+        // Pass 2: Blit crisp sceneTex -> dstTex + composite glassChrome / promotedCard / overlay
+        let pass2 = makeRenderPass(texture: dstTex, clear: nil)
+        if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2) {
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            enc.setRenderPipelineState(resources.blitPipeline)
+            var blitU = BlitUniformsGPU(uvScale: uvScale)
+            enc.setFragmentBytes(&blitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
+            enc.setFragmentTexture(sTex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            drawCalls += 1
+
+            for cutout in scene.cutouts {
+                drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res)
+            }
+
+            // macOS 26/27 AppKit NSScrollPocket soft top scroll-edge blur (scissored strictly to top band,
+            // rendered BEFORE .glassChrome so floating Liquid Glass toolbar capsules sit crisply above the pocket!)
+            if let pocket = scene.scrollEdgePocket, pocket.intensity > 0.002 {
+                let s = scene.scale
+                let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
+                let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s))))
+                let bandHPx = max(0, min(pxH, Int(ceilf(pocket.pocketExtentPt * s))))
+                if maxXPx > minXPx && bandHPx > 0 {
+                    enc.setScissorRect(MTLScissorRect(x: minXPx, y: 0, width: maxXPx - minXPx, height: bandHPx))
+                    var edgeU = ScrollEdgePocketUniformsGPU(
+                        resolution: res,
+                        uvScale: uvScale,
+                        boundsX: SIMD2<Float>(Float(minXPx), Float(maxXPx)),
+                        cutoffPt: pocket.barHeightPt * 0.72,
+                        maskSigmaPt: pocket.maskSigmaPt,
+                        backingScale: s,
+                        intensity: pocket.intensity,
+                        isLightMode: scene.isLightMode ? 1.0 : 0.0,
+                        tintColor: pocket.tintColor
+                    )
+                    enc.setRenderPipelineState(resources.scrollEdgePocketPipeline)
+                    enc.setFragmentTexture(gMip, index: 0)
+                    enc.setFragmentTexture(sTex, index: 1)
+                    enc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                    enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: pxW, height: pxH))
+                    drawCalls += 1
+                }
+            }
+
+            for layerIdx in 3..<RenderLayer.allCases.count {
+                drawCalls += encodeLayer(
+                    enc: enc,
+                    layerIdx: layerIdx,
+                    scene: scene,
+                    staging: staging,
+                    res: res,
+                    uvScale: uvScale,
+                    glassMipTex: gMip,
+                    sceneTex: sTex
+                )
+            }
+            enc.endEncoding()
+        }
+
+        return drawCalls
+    }
+
+    private func encodeBackdrop(enc: MTLRenderCommandEncoder, backdrop: BackdropUniformsGPU, res: SIMD2<Float>) -> Int {
+        var u = backdrop
+        u.resolution = res
+        enc.setRenderPipelineState(resources.backdropPipeline)
+        enc.setFragmentBytes(&u, length: MemoryLayout<BackdropUniformsGPU>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        return 1
+    }
+
+    private func encodeCutout(enc: MTLRenderCommandEncoder, cutout: BehindWindowCutout, res: SIMD2<Float>) -> Int {
+        var u = CutoutUniformsGPU(rect: cutout.rectPx, resolution: res, radiusPx: cutout.radiusPx, opacity: cutout.opacity)
+        enc.setRenderPipelineState(resources.cutoutPipeline)
+        enc.setFragmentBytes(&u, length: MemoryLayout<CutoutUniformsGPU>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        return 1
+    }
+
+    private func encodeAppleBlurPyramid(
+        cmdBuf: MTLCommandBuffer,
+        sceneTex: MTLTexture,
+        glassMipTex: MTLTexture,
+        mipViews: [MTLTexture],
+        maxUV: SIMD2<Float>,
+        glassBandsPx: [SIMD4<Float>],
+        viewportPx: SIMD2<Int>
+    ) -> Int {
+        var draws = 0
+        let mipCount = glassMipTex.mipmapLevelCount
+        guard mipCount >= 1, mipViews.count == mipCount else { return 0 }
+        _ = glassBandsPx
+        _ = viewportPx
+
+        // Mip 0: 4x4 box-averaged 0.25x capture from full-res sceneTex (clamping bucket border!)
+        // Always fill 100% of every mip level (no scissor with `.dontCare`) so uninitialized rgba16Float texels
+        // can NEVER poison downstream 13-tap Gaussian mips 1..5 with NaN!
+        do {
+            let desc = MTLRenderPassDescriptor()
+            desc.colorAttachments[0].texture = mipViews[0]
+            desc.colorAttachments[0].loadAction = .dontCare
+            desc.colorAttachments[0].storeAction = .store
+            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) {
+                enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(glassMipTex.width), height: Double(glassMipTex.height), znear: 0, zfar: 1))
+                enc.setRenderPipelineState(resources.appleBlurCopyPipeline)
+                var u = BlurUniformsGPU(
+                    texelSize: SIMD2<Float>(1.0 / Float(sceneTex.width), 1.0 / Float(sceneTex.height)),
+                    maxUV: maxUV,
+                    offset: 1.0
+                )
+                enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+                enc.setFragmentTexture(sceneTex, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                enc.endEncoding()
+                draws += 1
+            }
+        }
+
+        // Mips 1..<mipCount: 13-tap Gaussian mipmap downsample pyramid
+        for dstMip in 1..<mipCount {
+            let srcW = max(1, glassMipTex.width >> (dstMip - 1))
+            let srcH = max(1, glassMipTex.height >> (dstMip - 1))
+            let dstW = max(1, glassMipTex.width >> dstMip)
+            let dstH = max(1, glassMipTex.height >> dstMip)
+            let desc = MTLRenderPassDescriptor()
+            desc.colorAttachments[0].texture = mipViews[dstMip]
+            desc.colorAttachments[0].loadAction = .dontCare
+            desc.colorAttachments[0].storeAction = .store
+            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) {
+                enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(dstW), height: Double(dstH), znear: 0, zfar: 1))
+                enc.setRenderPipelineState(resources.appleBlurDownsamplePipeline)
+                var u = BlurUniformsGPU(
+                    texelSize: SIMD2<Float>(1.0 / Float(srcW), 1.0 / Float(srcH)),
+                    maxUV: maxUV,
+                    offset: 1.0
+                )
+                enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+                enc.setFragmentTexture(mipViews[dstMip - 1], index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                enc.endEncoding()
+                draws += 1
+            }
+        }
+
+        return draws
+    }
+
+    private func encodeLayer(
+        enc: MTLRenderCommandEncoder,
+        layerIdx: Int,
+        scene: RenderScene,
+        staging: StagingLayout,
+        res: SIMD2<Float>,
+        uvScale: SIMD2<Float>,
+        glassMipTex: MTLTexture,
+        sceneTex: MTLTexture
+    ) -> Int {
+        var draws = 0
+
+        // 1. UI Surfaces (1 instanced draw call for entire layer)
+        let uiRange = staging.uiRanges[layerIdx]
+        if uiRange.count > 0 {
+            enc.setRenderPipelineState(resources.uiPipeline)
+            let byteOffset = uiRange.start * MemoryLayout<UIInstanceGPU>.stride
+            enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)
+            var frameU = UIFrameUniformsGPU(
+                resolution: res,
+                uvScale: uvScale,
+                aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue)
+            )
+            enc.setVertexBytes(&frameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            enc.setFragmentTexture(glassMipTex, index: 0)
+            enc.setFragmentTexture(sceneTex, index: 1)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: uiRange.count)
+            draws += 1
+        }
+
+        // 2. 3D Media Cards (batched when consecutive cards share textures)
+        let cards = scene.layerCards[layerIdx]
+        if !cards.isEmpty {
+            enc.setRenderPipelineState(resources.cardPipeline)
+            var cardFrameU = UIFrameUniformsGPU(
+                resolution: res,
+                uvScale: uvScale,
+                aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue)
+            )
+            enc.setVertexBytes(&cardFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            let baseIdx = staging.cardStarts[layerIdx]
+            var i = 0
+            while i < cards.count {
+                let first = cards[i]
+                var j = i + 1
+                while j < cards.count &&
+                        cards[j].rgbaTexture === first.rgbaTexture &&
+                        cards[j].videoYTexture === first.videoYTexture &&
+                        cards[j].videoCbCrTexture === first.videoCbCrTexture {
+                    j += 1
+                }
+                let byteOffset = (baseIdx + i) * MemoryLayout<CardInstanceGPU>.stride
+                enc.setVertexBuffer(staging.cardBuffer, offset: byteOffset, index: 0)
+                enc.setFragmentTexture(first.rgbaTexture ?? resources.fallbackTexture, index: 0)
+                enc.setFragmentTexture(first.videoYTexture ?? resources.fallbackTexture, index: 1)
+                enc.setFragmentTexture(first.videoCbCrTexture ?? resources.fallbackTexture, index: 2)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)
+                draws += 1
+                i = j
+            }
+        }
+
+        // 3. Retina Glyphs & SF Symbols (1 instanced draw call per active atlas page + vibrancy blend mode)
+        let pageBatches = staging.glyphRanges[layerIdx]
+        if !pageBatches.isEmpty {
+            var activeVibrancy: GlyphVibrancy? = nil
+            var resCopy = res
+            enc.setVertexBytes(&resCopy, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+            for batch in pageBatches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                if activeVibrancy != batch.vibrancy {
+                    switch batch.vibrancy {
+                    case .none:
+                        enc.setRenderPipelineState(resources.glyphPipeline)
+                    case .plusLighter:
+                        enc.setRenderPipelineState(resources.glyphVibrantLighterPipeline)
+                    case .plusDarker:
+                        enc.setRenderPipelineState(resources.glyphVibrantDarkerPipeline)
+                    }
+                    activeVibrancy = batch.vibrancy
+                }
+                let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                draws += 1
+            }
+        }
+
+        return draws
+    }
+
+    private func makeRenderPass(texture: MTLTexture, clear: SIMD4<Float>?) -> MTLRenderPassDescriptor {
+        let d = MTLRenderPassDescriptor()
+        d.colorAttachments[0].texture = texture
+        if let c = clear {
+            d.colorAttachments[0].loadAction = .clear
+            d.colorAttachments[0].clearColor = MTLClearColor(red: Double(c.x), green: Double(c.y), blue: Double(c.z), alpha: Double(c.w))
+        } else {
+            d.colorAttachments[0].loadAction = .dontCare
+        }
+        d.colorAttachments[0].storeAction = .store
+        return d
+    }
+
+    // MARK: - Dynamically-Growing + Post-Burst Shrinking Ring Buffer Upload
+
+    private struct StagingRange {
+        let start: Int
+        let count: Int
+    }
+    private struct GlyphBatchRange {
+        let pageIndex: Int
+        let start: Int
+        let count: Int
+        let vibrancy: GlyphVibrancy
+    }
+    private struct StagingLayout {
+        let uiBuffer: MTLBuffer
+        let cardBuffer: MTLBuffer
+        let glyphBuffer: MTLBuffer
+        let uiRanges: [StagingRange]
+        let cardStarts: [Int]
+        let glyphRanges: [[GlyphBatchRange]]
+    }
+
+    private func uploadBuffers(scene: RenderScene, slot: Int) -> StagingLayout {
+        let totalUI = scene.totalUIInstances
+        let totalCards = scene.totalCards
+        let totalGlyphInstances = scene.totalGlyphQuads
+
+        // Dynamic grow + post-burst hysteresis shrink
+        if totalUI > uiCaps[slot] {
+            var newCap = uiCaps[slot]
+            while newCap < totalUI { newCap *= 2 }
+            uiCaps[slot] = newCap
+            uiBuffers[slot] = device.makeBuffer(length: newCap * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!
+            uiLowStreak[slot] = 0
+        } else if uiCaps[slot] > minUICap && totalUI < uiCaps[slot] / 4 {
+            uiLowStreak[slot] += 1
+            if uiLowStreak[slot] >= shrinkHysteresisFrames {
+                let newCap = max(minUICap, uiCaps[slot] / 2)
+                uiCaps[slot] = newCap
+                uiBuffers[slot] = device.makeBuffer(length: newCap * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!
+                uiLowStreak[slot] = 0
+            }
+        } else {
+            uiLowStreak[slot] = 0
+        }
+
+        if totalCards > cardCaps[slot] {
+            var newCap = cardCaps[slot]
+            while newCap < totalCards { newCap *= 2 }
+            cardCaps[slot] = newCap
+            cardBuffers[slot] = device.makeBuffer(length: newCap * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!
+        }
+
+        if totalGlyphInstances > glyphCaps[slot] {
+            var newCap = glyphCaps[slot]
+            while newCap < totalGlyphInstances { newCap *= 2 }
+            glyphCaps[slot] = newCap
+            glyphBuffers[slot] = device.makeBuffer(length: newCap * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!
+            glyphLowStreak[slot] = 0
+        } else if glyphCaps[slot] > minGlyphCap && totalGlyphInstances < glyphCaps[slot] / 4 {
+            glyphLowStreak[slot] += 1
+            if glyphLowStreak[slot] >= shrinkHysteresisFrames {
+                let newCap = max(minGlyphCap, glyphCaps[slot] / 2)
+                glyphCaps[slot] = newCap
+                glyphBuffers[slot] = device.makeBuffer(length: newCap * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!
+                glyphLowStreak[slot] = 0
+            }
+        } else {
+            glyphLowStreak[slot] = 0
+        }
+
+        let uiPtr = uiBuffers[slot].contents().assumingMemoryBound(to: UIInstanceGPU.self)
+        var uiCursor = 0
+        var uiRanges: [StagingRange] = []
+        for layer in scene.layerUI {
+            uiRanges.append(StagingRange(start: uiCursor, count: layer.count))
+            if !layer.isEmpty {
+                layer.withUnsafeBufferPointer { src in
+                    uiPtr.advanced(by: uiCursor).update(from: src.baseAddress!, count: src.count)
+                }
+                uiCursor += layer.count
+            }
+        }
+
+        let cardPtr = cardBuffers[slot].contents().assumingMemoryBound(to: CardInstanceGPU.self)
+        var cardCursor = 0
+        var cardStarts: [Int] = []
+        for layer in scene.layerCards {
+            cardStarts.append(cardCursor)
+            for cmd in layer {
+                cardPtr[cardCursor] = cmd.instance
+                cardCursor += 1
+            }
+        }
+
+        let glyphPtr = glyphBuffers[slot].contents().assumingMemoryBound(to: GlyphInstanceGPU.self)
+        var glyphCursor = 0
+        var glyphRanges: [[GlyphBatchRange]] = []
+        let layerCount = scene.layerGlyphs.count
+        for layerIdx in 0..<layerCount {
+            var batches: [GlyphBatchRange] = []
+            func appendPages(_ pageList: [[GlyphInstanceGPU]], vibrancy: GlyphVibrancy) {
+                for (pageIdx, instances) in pageList.enumerated() where !instances.isEmpty {
+                    batches.append(GlyphBatchRange(pageIndex: pageIdx, start: glyphCursor, count: instances.count, vibrancy: vibrancy))
+                    instances.withUnsafeBufferPointer { src in
+                        glyphPtr.advanced(by: glyphCursor).update(from: src.baseAddress!, count: src.count)
+                    }
+                    glyphCursor += instances.count
+                }
+            }
+            appendPages(scene.layerGlyphs[layerIdx], vibrancy: .none)
+            appendPages(scene.layerVibrantLighterGlyphs[layerIdx], vibrancy: .plusLighter)
+            appendPages(scene.layerVibrantDarkerGlyphs[layerIdx], vibrancy: .plusDarker)
+            glyphRanges.append(batches)
+        }
+
+        return StagingLayout(
+            uiBuffer: uiBuffers[slot],
+            cardBuffer: cardBuffers[slot],
+            glyphBuffer: glyphBuffers[slot],
+            uiRanges: uiRanges,
+            cardStarts: cardStarts,
+            glyphRanges: glyphRanges
+        )
+    }
+
+    private func collectRetainedRefs(_ scene: RenderScene) -> [AnyObject] {
+        var refs: [AnyObject] = []
+        for layer in scene.layerCards {
+            for cmd in layer where !cmd.retainedRefs.isEmpty {
+                refs.append(contentsOf: cmd.retainedRefs)
+            }
+        }
+        return refs
+    }
+}

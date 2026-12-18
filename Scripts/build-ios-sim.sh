@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+OUT_DIR="$ROOT/.build/ios-sim"
+APP="$OUT_DIR/ZeroKitIOSShowcase.app"
+TARGET="arm64-apple-ios17.0-simulator"
+
+mkdir -p "$OUT_DIR"
+
+echo "=== 0. Precompiling multi-platform ZeroKit.metallib (macOS + iOS + iOS Simulator) ==="
+"$ROOT/Scripts/compile-metallib.sh"
+
+echo "=== 1. Compiling ZeroKitCore module for iOS Simulator ($TARGET) ==="
+swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" \
+    -module-name ZeroKitCore -emit-module -emit-module-path "$OUT_DIR/ZeroKitCore.swiftmodule" \
+    -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitCore.o" \
+    $(find "$ROOT/Sources/ZeroKitCore" -name '*.swift' | sort)
+
+echo "=== 2. Compiling ZeroKitIOS module for iOS Simulator ==="
+swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
+    -module-name ZeroKitIOS -emit-module -emit-module-path "$OUT_DIR/ZeroKitIOS.swiftmodule" \
+    -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitIOS.o" \
+    $(find "$ROOT/Sources/ZeroKitIOS" -name '*.swift' | sort)
+
+echo "=== 3. Compiling & linking ZeroKitIOSShowcase.app ==="
+rm -rf "$APP"
+mkdir -p "$APP/Photos"
+SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
+    -parse-as-library \
+    "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
+    "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" \
+    -framework UIKit -framework Metal -framework QuartzCore -framework CoreText \
+    -framework CoreGraphics -framework ImageIO -framework CoreVideo -framework AVFoundation -framework IOSurface -framework SwiftUI \
+    -o "$APP/ZeroKitIOSShowcase"
+
+cp -R "$ROOT/Sources/ZeroKitShowcase/Resources/Photos/"* "$APP/Photos/"
+
+cat > "$APP/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>ZeroKitIOSShowcase</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.zerokit.ios.showcase</string>
+    <key>CFBundleName</key>
+    <string>ZeroKit iOS</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+    </dict>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array><string>arm64</string></array>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - "$APP"
+echo "Built: $APP"
+
+if [[ "${1:-}" != "--no-launch" ]] && xcrun simctl list devices booted | grep -q "(Booted)"; then
+    echo "=== 4. Installing & launching on booted iOS Simulator ==="
+    xcrun simctl terminate booted dev.zerokit.ios.showcase 2>/dev/null || true
+    xcrun simctl install booted "$APP"
+    xcrun simctl launch booted dev.zerokit.ios.showcase
+fi

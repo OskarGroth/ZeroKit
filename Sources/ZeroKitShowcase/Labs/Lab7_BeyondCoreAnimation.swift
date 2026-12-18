@@ -1,0 +1,1250 @@
+import AppKit
+import Foundation
+import Metal
+import ZeroKitCore
+import ZeroKitMac
+import simd
+
+/// Lab 7 — Beyond Core Animation: Living SDF Liquid Glass Metaballs, 64-Card 3D Spring Ribbon & Shard Dissolve
+///
+/// Showcases 3 GPU-native animation regimes Core Animation structurally cannot do:
+/// 1. Real-time `smin` SDF Liquid Glass Metaball fusion & meniscus refraction at 120Hz (drag the orb!).
+/// 2. 64-card velocity-preserving 3D spring formation morph (Grid ↔ 3D Fan ↔ DNA Helix ↔ Stacked Deck)
+///    that reverses cleanly mid-flight with zero momentum loss.
+/// 3. Interactive 144-shard physics disintegration & cursor-repulsion swirl that snaps cleanly back into a card.
+@MainActor
+public final class BeyondCoreAnimationLab {
+    public enum Mode: String, CaseIterable, Sendable {
+        case metaballs = "Liquid"
+        case reflow = "Reflow"
+        case springChoreography = "Swipe"
+        case shardDissolve = "Shatter"
+    }
+
+    public enum Formation: Int, CaseIterable, Sendable {
+        case fan = 0
+        case helix = 1
+        case grid = 2
+        case deck = 3
+
+        public var title: String {
+            switch self {
+            case .fan: return "3D Fan"
+            case .helix: return "Helix"
+            case .grid: return "8×8 Grid"
+            case .deck: return "Wallet Deck"
+            }
+        }
+    }
+
+    private struct CardNode {
+        var x: Spring1D
+        var y: Spring1D
+        var w: Spring1D
+        var h: Spring1D
+        var tiltX: Spring1D
+        var tiltY: Spring1D
+    }
+
+    private struct Shard {
+        let row: Int
+        let col: Int
+        var x: Float
+        var y: Float
+        var vx: Float
+        var vy: Float
+        let seed: Float
+    }
+
+    public var mode: Mode = .metaballs
+    public var reduceMotion: Bool = false
+
+    // Sub-mode 1: SDF Liquid Glass Metaballs with throw velocity
+    public var autoOrbit: Bool = true
+    public var orbPos = SIMD2<Float>(0, 0) // offset from stage center
+    public var orbVel = SIMD2<Float>(0, 0)
+    public var smoothK: Float = 44.0
+    public var liquidFrost: Float = 1.0 // 0 = crystal clear lens .. 1 = 1:1 Apple Regular Liquid Glass
+    private var frostSliderRect: CGRect = .zero
+    private var isDraggingFrostSlider: Bool = false
+    private var isDraggingOrb: Bool = false
+    private var lastDragPt: CGPoint = .zero
+    private var lastDragTime: CFTimeInterval = 0
+    public private(set) var lastBarRectPt: CGRect = .zero
+    public private(set) var stageRectPt: CGRect = .zero
+    private var orbitTime: Float = 0
+
+    private struct SwipeRowItem {
+        let id: String
+        let sender: String
+        let initials: String
+        let avatarColor: SIMD4<Float>
+        let subject: String
+        let preview: String
+        let time: String
+        var isUnread: Bool
+        var isPinned: Bool
+        var isDismissed: Bool = false
+        var dismissKind: String = ""
+        var offsetX: Spring1D
+        var heightScale: Spring1D
+        var fullSwipeMorph: Spring1D
+        var lastRectPt: CGRect = .zero
+    }
+
+    // Sub-mode 2: Tactile iOS/macOS Swipe Actions & Force Touch Haptics (100% off-kit Metal!)
+    public var formation: Formation = .fan
+    private var swipeRows: [SwipeRowItem] = []
+    private var draggingSwipeRowIndex: Int? = nil
+    private var swipeDragStartX: CGFloat = 0
+    private var swipeDragStartOffset: Float = 0
+    private var swipeDragRestoreTarget: Float = 0
+    private var swipeDragDidMove: Bool = false
+    private var swipeCrossedFullThreshold: Bool = false
+    private var swipeTrackpadRowIndex: Int? = nil
+    private var swipeTrackpadStartOffset: Float = 0
+    private var swipeTrackpadRestoreTarget: Float = 0
+    private var swipeTrackpadRawOffset: Float = 0
+    private var swipeGestureTravelX: Float = 0
+    private var swipeMoveSampleCount: Int = 0
+    private var swipeVelocityX: Float = 0
+    private var swipeLastMoveTime: CFTimeInterval = 0
+    private var swipeLastActionToast: String? = nil
+    private var swipeLastDismissedIndex: Int? = nil
+    private var swipeToastAlpha: Float = 0.0
+    private var swipeToastRectPt: CGRect = .zero
+    private var swipeScroll = ScrollAxisState()
+    private var swipeListClip: CGRect = .zero
+    private let swipeDetentRight: Float = 86.0
+    private let swipeFullThresholdRight: Float = 156.0
+    private let swipeDetentLeft: Float = -156.0
+    private let swipeFullThresholdLeft: Float = -228.0
+
+    public var swipeRowCount: Int { swipeRows.count }
+    public var isSwipeTrackpadGestureActive: Bool { swipeTrackpadRowIndex != nil }
+    public func swipeRowSnapshot(at index: Int) -> (offsetX: Float, targetX: Float, heightScale: Float, morph: Float, isPinned: Bool, isDismissed: Bool, rectPt: CGRect)? {
+        guard index >= 0 && index < swipeRows.count else { return nil }
+        let r = swipeRows[index]
+        return (r.offsetX.position, r.offsetX.target, r.heightScale.position, r.fullSwipeMorph.position, r.isPinned, r.isDismissed, r.lastRectPt)
+    }
+
+    // Sub-mode 3: 144-Shard Physics Dissolve & Cursor Repulsion
+    public var isDisintegrated: Bool = false
+    private var shards: [Shard] = []
+    private var shardCardRect = CGRect.zero
+    private var latestPointerPt: CGPoint?
+    private var lastRepulsionPointerPt: CGPoint?
+    private var lastPointerMoveTime: CFTimeInterval = -10.0
+
+    public init() {
+        resetSwipeInbox(animated: false)
+        for r in 0..<9 {
+            for c in 0..<16 {
+                shards.append(Shard(row: r, col: c, x: 0, y: 0, vx: 0, vy: 0, seed: Float(r * 16 + c) * 0.21))
+            }
+        }
+    }
+
+    public func resetSwipeInbox(animated: Bool = true) {
+        cancelActiveSwipeGesture()
+        swipeScroll.snapTo(0)
+        let seeds: [(String, String, SIMD4<Float>, String, String, String, Bool, Bool)] = [
+            ("Nils Lindholm", "NL", SIMD4<Float>(0.20, 0.48, 0.96, 1), "Swipe actions without UICollectionView?", "Try dragging or two-finger swiping any row left or right — full Force Touch haptics + spring collapse.", "Just now", true, true),
+            ("Maja Lindqvist", "ML", SIMD4<Float>(0.18, 0.72, 0.62, 1), "Lofoten Twilight Selects", "Uploaded the 16-bit Display P3 plates from Reinefjord — shadow rolloff holds cleanly on retina.", "8m ago", true, false),
+            ("Erik Solberg", "ES", SIMD4<Float>(0.95, 0.52, 0.20, 1), "120 Hz Metal Reflow Benchmarks", "Chunked O(N/256) reflow hit 0.40 ms across 543k blocks during simultaneous resize + scrub.", "24m ago", true, false),
+            ("Sora Takahashi", "ST", SIMD4<Float>(0.88, 0.32, 0.56, 1), "Liquid Glass Meniscus Calibration", "Measured 0.31/255 avg MAE across 6 scenes using 8 O(1) passes (~10x fewer passes at 10 cards).", "1h ago", false, false),
+            ("Jonas Berg", "JB", SIMD4<Float>(0.58, 0.38, 0.95, 1), "Copenhagen Print Proof", "Uncoated paper proofs arrive Thursday morning; swipe left to snooze or pull past threshold to delete.", "2h ago", false, false),
+            ("Klara Holm", "KH", SIMD4<Float>(0.22, 0.74, 0.38, 1), "Gothenburg Greenhouse Shoot", "Micro-droplet macro shots look crisp behind dark and light frosted glass cards.", "4h ago", false, false),
+            ("Amara Osei", "AO", SIMD4<Float>(0.94, 0.66, 0.14, 1), "Zero-Hz Idle Power Audit", "Verified CADisplayLink pauses completely at rest and volatile surfaces reclaim GPU memory.", "Yesterday", false, false),
+            ("Theo Martin", "TM", SIMD4<Float>(0.26, 0.66, 0.94, 1), "VoiceOver & IME Verification", "Every row exposes native NSAccessibility labels and actions straight off the single host NSView.", "Yesterday", false, false)
+        ]
+        if animated && swipeRows.count == seeds.count {
+            for i in 0..<swipeRows.count {
+                let wasDismissed = swipeRows[i].isDismissed
+                swipeRows[i].isDismissed = false
+                swipeRows[i].dismissKind = ""
+                swipeRows[i].isPinned = seeds[i].7
+                swipeRows[i].isUnread = seeds[i].6
+                if reduceMotion {
+                    swipeRows[i].offsetX.snap(to: 0)
+                    swipeRows[i].heightScale.snap(to: 1)
+                    swipeRows[i].fullSwipeMorph.snap(to: 0)
+                } else {
+                    // Snap dismissed rows' horizontal offset to 0 so restoring them smoothly grows height without flashing action trays
+                    if wasDismissed {
+                        swipeRows[i].offsetX.snap(to: 0)
+                        swipeRows[i].fullSwipeMorph.snap(to: 0)
+                    } else {
+                        swipeRows[i].offsetX.animate(to: 0)
+                        swipeRows[i].fullSwipeMorph.animate(to: 0)
+                    }
+                    swipeRows[i].heightScale.animate(to: 1)
+                }
+            }
+            swipeLastActionToast = nil
+            swipeLastDismissedIndex = nil
+            swipeToastAlpha = 0
+            swipeToastRectPt = .zero
+            return
+        }
+        swipeRows = seeds.enumerated().map { idx, s in
+            SwipeRowItem(
+                id: "lab7_swipe_row_\(idx)",
+                sender: s.0,
+                initials: s.1,
+                avatarColor: s.2,
+                subject: s.3,
+                preview: s.4,
+                time: s.5,
+                isUnread: s.6,
+                isPinned: s.7,
+                offsetX: Spring1D.apple(response: 0.32, dampingFraction: 0.82, initial: 0),
+                heightScale: Spring1D.apple(response: 0.34, dampingFraction: 0.86, initial: 1),
+                fullSwipeMorph: Spring1D.apple(response: 0.19, dampingFraction: 0.85, initial: 0)
+            )
+        }
+        swipeLastActionToast = nil
+        swipeLastDismissedIndex = nil
+        swipeToastAlpha = 0
+    }
+
+    public func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+        var active = false
+        switch mode {
+        case .metaballs:
+            if autoOrbit && !isDraggingOrb {
+                orbitTime += dt
+                orbPos.x = cosf(orbitTime * 1.35) * 145.0
+                orbPos.y = sinf(orbitTime * 2.05) * 58.0
+                active = true
+            } else if !isDraggingOrb {
+                if length(orbVel) > 4.0 {
+                    orbPos += orbVel * dt
+                    orbVel *= expf(-3.2 * dt)
+                    let maxX = max(120, Float(stageRectPt.width) * 0.42)
+                    let maxY = max(80, Float(stageRectPt.height) * 0.38)
+                    if orbPos.x < -maxX { orbPos.x = -maxX; orbVel.x = abs(orbVel.x) * 0.78 }
+                    if orbPos.x >  maxX { orbPos.x =  maxX; orbVel.x = -abs(orbVel.x) * 0.78 }
+                    if orbPos.y < -maxY { orbPos.y = -maxY; orbVel.y = abs(orbVel.y) * 0.78 }
+                    if orbPos.y >  maxY { orbPos.y =  maxY; orbVel.y = -abs(orbVel.y) * 0.78 }
+                    active = true
+                }
+            }
+        case .reflow:
+            break
+        case .springChoreography:
+            if swipeScroll.step(dt: dt) { active = true }
+            for i in 0..<swipeRows.count {
+                if draggingSwipeRowIndex != i && swipeTrackpadRowIndex != i {
+                    if swipeRows[i].offsetX.step(dt: dt) { active = true }
+                }
+                if swipeRows[i].heightScale.step(dt: dt) { active = true }
+                if swipeRows[i].fullSwipeMorph.step(dt: dt) { active = true }
+            }
+            if swipeLastActionToast != nil && swipeToastAlpha < 0.99 {
+                swipeToastAlpha = min(1.0, swipeToastAlpha + dt * 6.0)
+                active = true
+            }
+        case .shardDissolve:
+            guard shardCardRect.width > 10 else { break }
+            let cardW = Float(max(240, shardCardRect.width))
+            let cardH = Float(max(140, shardCardRect.height))
+            let cellW = cardW / 16.0
+            let cellH = cardH / 9.0
+            let originX = Float(shardCardRect.minX)
+            let originY = Float(shardCardRect.minY)
+            let pointerMovedRecently: Bool
+            if let pt = latestPointerPt {
+                if let prev = lastRepulsionPointerPt {
+                    if hypot(pt.x - prev.x, pt.y - prev.y) > 1.5 {
+                        lastRepulsionPointerPt = pt
+                        lastPointerMoveTime = now
+                    }
+                } else {
+                    lastRepulsionPointerPt = pt
+                    lastPointerMoveTime = now
+                }
+                pointerMovedRecently = (now - lastPointerMoveTime) < 0.65
+            } else {
+                lastRepulsionPointerPt = nil
+                pointerMovedRecently = false
+            }
+            for i in 0..<shards.count {
+                let homeX = originX + Float(shards[i].col) * cellW
+                let homeY = originY + Float(shards[i].row) * cellH
+                if isDisintegrated {
+                    // Swirling cursor repulsion while pointer is moving (stationary pointer lets floor-settled shards sleep to 0 Hz!)
+                    let floorY = Float(stageRectPt.maxY) - cellH - 12
+                    var pushedByCursor = false
+                    if pointerMovedRecently, let pt = latestPointerPt {
+                        let dx = (shards[i].x + cellW * 0.5) - Float(pt.x)
+                        let dy = (shards[i].y + cellH * 0.5) - Float(pt.y)
+                        let dist2 = dx * dx + dy * dy + 220.0
+                        if dist2 < 26000 {
+                            let force = 160000.0 / dist2
+                            shards[i].vx += (dx / sqrtf(dist2)) * force * dt
+                            shards[i].vy += (dy / sqrtf(dist2)) * force * dt
+                            pushedByCursor = true
+                        }
+                    }
+                    let onFloor = shards[i].y >= floorY - 0.5
+                    let speed = hypotf(shards[i].vx, shards[i].vy)
+                    if onFloor && !pushedByCursor && speed < 8.0 {
+                        // Cleanly settle on floor so display link can drop to 0 Hz at rest!
+                        shards[i].y = floorY
+                        shards[i].vx = 0
+                        shards[i].vy = 0
+                    } else {
+                        // Soft gravity + boundary bounce
+                        shards[i].vy += 90.0 * dt
+                        shards[i].vx *= expf(-1.2 * dt)
+                        shards[i].vy *= expf(-1.2 * dt)
+                        shards[i].x += shards[i].vx * dt
+                        shards[i].y += shards[i].vy * dt
+                        if shards[i].y < Float(stageRectPt.minY) + 8 {
+                            shards[i].y = Float(stageRectPt.minY) + 8
+                            shards[i].vy = abs(shards[i].vy) * 0.45
+                        } else if shards[i].y > floorY {
+                            shards[i].y = floorY
+                            shards[i].vy = abs(shards[i].vy) < 12.0 ? 0 : -abs(shards[i].vy) * 0.58
+                            shards[i].vx *= 0.88
+                        }
+                        if shards[i].x < Float(stageRectPt.minX) + 8 {
+                            shards[i].x = Float(stageRectPt.minX) + 8
+                            shards[i].vx = abs(shards[i].vx) * 0.7
+                        } else if shards[i].x > Float(stageRectPt.maxX) - cellW - 8 {
+                            shards[i].x = Float(stageRectPt.maxX) - cellW - 8
+                            shards[i].vx = -abs(shards[i].vx) * 0.7
+                        }
+                        active = true
+                    }
+                } else {
+                    // Spring back tightly into the solid card
+                    let dx = homeX - shards[i].x
+                    let dy = homeY - shards[i].y
+                    shards[i].vx = (shards[i].vx + dx * 220.0 * dt) * expf(-14.0 * dt)
+                    shards[i].vy = (shards[i].vy + dy * 220.0 * dt) * expf(-14.0 * dt)
+                    shards[i].x += shards[i].vx * dt
+                    shards[i].y += shards[i].vy * dt
+                    if abs(dx) > 0.35 || abs(dy) > 0.35 || abs(shards[i].vx) > 2 || abs(shards[i].vy) > 2 {
+                        active = true
+                    } else {
+                        shards[i].x = homeX
+                        shards[i].y = homeY
+                        shards[i].vx = 0
+                        shards[i].vy = 0
+                    }
+                }
+            }
+        }
+        return active
+    }
+
+    public func buildScene(ctx: RenderContext, rect: CGRect, hoveredID: String?, pointerPt: CGPoint?, device: MTLDevice? = nil) {
+        latestPointerPt = pointerPt
+        // Calm obsidian/studio backdrop (zero graph-paper grid distracting from motion physics!)
+        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.backdrop.intensity = 0.55
+
+        let pad: CGFloat = 18
+        let bar = CGRect(x: rect.minX + pad, y: rect.minY + 4, width: rect.width - pad * 2, height: 38)
+        lastBarRectPt = bar
+        stageRectPt = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(200, rect.maxY - bar.maxY - 18))
+        ctx.recordNamedRect("lab7_stage", rectPt: stageRectPt)
+
+        // Sub-mode switcher pills: guaranteed non-overlapping against all 4 formation buttons even at 820pt minimum width!
+        let modeGap: CGFloat = bar.width < 880 ? 5.0 : 6.0
+        let modePillW: CGFloat = bar.width < 880 ? 74.0 : min(96.0, max(76.0, (bar.width - 420.0) / 4.0))
+        var cx = bar.minX
+        for m in Mode.allCases {
+            let id = "lab7_mode_\(m.rawValue)"
+            ctx.button(id: id, rect: CGRect(x: cx, y: bar.minY + 4, width: modePillW, height: 30), label: m.rawValue, style: mode == m ? .primary : .glass, isSelected: mode == m, isHovered: hoveredID == id, role: .tab, fontSizePt: bar.width < 880 ? 11.0 : 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            cx += modePillW + modeGap
+        }
+        let rightControlsMinX = cx + 10.0
+
+        switch mode {
+        case .metaballs:
+            buildMetaballs(ctx: ctx, bar: bar, stage: stageRectPt, rightControlsMinX: rightControlsMinX, hoveredID: hoveredID, device: device)
+        case .reflow:
+            break // Rendered cleanly via LivingTextAndXRayLab.buildEmbeddedLivingText inside Motion!
+        case .springChoreography:
+            buildSpringChoreography(ctx: ctx, bar: bar, stage: stageRectPt, rightControlsMinX: rightControlsMinX, hoveredID: hoveredID, device: device)
+        case .shardDissolve:
+            buildShardDissolve(ctx: ctx, bar: bar, stage: stageRectPt, hoveredID: hoveredID, device: device)
+        }
+    }
+
+    private func buildMetaballs(ctx: RenderContext, bar: CGRect, stage: CGRect, rightControlsMinX: CGFloat, hoveredID: String?, device: MTLDevice?) {
+        let orbitBtn = CGRect(x: bar.maxX - 124, y: bar.minY + 4, width: 124, height: 30)
+        ctx.button(id: "lab7_toggle_orbit", rect: orbitBtn, label: autoOrbit ? "Auto-Orbit" : "Free Drag", symbol: autoOrbit ? "sparkles" : "hand.draw", style: autoOrbit ? .accent : .glass, isSelected: autoOrbit, isHovered: hoveredID == "lab7_toggle_orbit", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+
+        // Interactive Liquid Glass Frost / Opacity slider right beside Auto-Orbit!
+        let sliderW = min(190.0, max(0.0, orbitBtn.minX - rightControlsMinX - 16.0))
+        if sliderW >= 120 {
+            let sliderBox = CGRect(x: orbitBtn.minX - sliderW - 10, y: bar.minY + 4, width: sliderW, height: 30)
+            ctx.addLiquidGlass(sliderBox, radiusPt: 15, layer: .glassChrome)
+            let frostLbl = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+            ctx.drawText("Frost", xPt: Float(sliderBox.minX + 12), yPt: Float(sliderBox.minY + 8), role: .semibold, sizePt: 10.5, color: frostLbl.color, layer: .glassChrome, vibrancy: frostLbl.vibrancy)
+            let trackR = CGRect(x: sliderBox.minX + 48, y: sliderBox.midY - 2, width: sliderBox.width - 62, height: 4)
+            frostSliderRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
+            ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
+            let fillW = trackR.width * CGFloat(max(0, min(1, liquidFrost)))
+            ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
+            let knobX = trackR.minX + fillW
+            ctx.addRect(CGRect(x: knobX - 6.5, y: sliderBox.midY - 6.5, width: 13, height: 13), radiusPt: 6.5, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "lab7_frost_slider", rectPt: frostSliderRect, zOrder: 62, role: .button, label: "Glass Frost Opacity"))
+        } else {
+            frostSliderRect = .zero
+        }
+
+        // Full-bleed high-frequency Greenhouse Dew macro photography so crystal meniscus refraction & magnification shine!
+        let posterRect = stage
+        let photoTex = ShowcasePhotoLibrary.shared.texture(named: "04_botanical_macro.jpg", device: device)
+        ctx.addCard(
+            posterRect,
+            radiusPt: 22,
+            border: ctx.palette.borderStrong,
+            borderWidthPt: 0.75,
+            shadowStrength: 0.55,
+            rgbaTexture: photoTex,
+            proceduralSeed: photoTex == nil ? (0.35 / 13.7) : nil,
+            opacity: 1.0,
+            clipPt: stage,
+            layer: .cards
+        )
+
+        // Two crystal-clear Liquid Glass vessels fusing with smooth polynomial smin meniscus over real lanterns & reflections!
+        let centerPill = CGRect(x: stage.midX - 170, y: stage.midY - 62, width: 280, height: 124)
+        let movingOrb = CGRect(
+            x: stage.midX + CGFloat(orbPos.x) - 66,
+            y: stage.midY + CGFloat(orbPos.y) - 66,
+            width: 132,
+            height: 132
+        )
+        ctx.recordNamedRect("lab7_metaball_orb", rectPt: movingOrb)
+
+        ctx.addSoftShadow(centerPill, radiusPt: 62, sigmaPt: 24, offsetYPt: 12, color: SIMD4<Float>(0, 0, 0, 0.34), layer: .baseChrome)
+        ctx.addSoftShadow(movingOrb, radiusPt: 66, sigmaPt: 24, offsetYPt: 12, color: SIMD4<Float>(0, 0, 0, 0.34), layer: .baseChrome)
+
+        ctx.addLiquidMetaball(
+            rectA: centerPill,
+            radiusAPt: 62,
+            rectB: movingOrb,
+            radiusBPt: 66,
+            smoothKPt: 58.0,
+            tint: ctx.palette.isLight
+                ? SIMD4<Float>(0.96, 0.97, 0.99, liquidFrost)
+                : SIMD4<Float>(0.30, 0.33, 0.38, liquidFrost),
+            strength: 1.0,
+            layer: .glassChrome
+        )
+
+        let orbPrimary = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+        let orbSecondary = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+        ctx.drawSymbol("hand.draw.fill", centerXPt: Float(movingOrb.midX), centerYPt: Float(movingOrb.midY - 7), pointSize: 17, role: .semibold, color: orbPrimary.color, layer: .glassChrome, vibrancy: orbPrimary.vibrancy)
+        let dragLbl = "DRAG"
+        let dw = Float(ctx.atlas.measureWidth(text: dragLbl, role: .bold, sizePt: 10))
+        ctx.drawText(dragLbl, xPt: Float(movingOrb.midX) - dw * 0.5, yPt: Float(movingOrb.midY + 12), role: .bold, sizePt: 10, color: orbSecondary.color, layer: .glassChrome, vibrancy: orbSecondary.vibrancy)
+    }
+
+    private func fireSwipeHaptic() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    private func rubberBandSwipe(_ raw: Float, limit: Float) -> Float {
+        if abs(raw) <= limit { return raw }
+        let sign: Float = raw >= 0 ? 1 : -1
+        let over = abs(raw) - limit
+        return sign * (limit + over * 0.36)
+    }
+
+    private func triggerSwipeDismiss(index: Int, kind: String, direction: Float) {
+        guard index >= 0 && index < swipeRows.count, !swipeRows[index].isDismissed else { return }
+        swipeRows[index].isDismissed = true
+        swipeRows[index].dismissKind = kind
+        swipeLastDismissedIndex = index
+        swipeLastActionToast = "\(kind) “\(swipeRows[index].subject)”"
+        swipeToastAlpha = 0.05
+        let collapseMorph: Float = (kind == "Deleted") ? 1.0 : 0.0
+        if reduceMotion {
+            swipeRows[index].offsetX.snap(to: direction * 680)
+            swipeRows[index].heightScale.snap(to: 0)
+            swipeRows[index].fullSwipeMorph.snap(to: collapseMorph)
+        } else {
+            swipeRows[index].offsetX.animate(to: direction * 680)
+            swipeRows[index].heightScale.animate(to: 0)
+            // Keep Deleted solid-red during collapse (never resurrects orange Snooze mid-collapse!)
+            swipeRows[index].fullSwipeMorph.snap(to: collapseMorph)
+        }
+    }
+
+    private func triggerSwipePinToggle(index: Int) {
+        guard index >= 0 && index < swipeRows.count, !swipeRows[index].isDismissed else { return }
+        swipeRows[index].isPinned.toggle()
+        swipeRows[index].isUnread = false
+        swipeLastDismissedIndex = nil
+        swipeLastActionToast = swipeRows[index].isPinned ? "Pinned “\(swipeRows[index].subject)”" : "Unpinned “\(swipeRows[index].subject)”"
+        swipeToastAlpha = 0.05
+        if reduceMotion {
+            swipeRows[index].offsetX.snap(to: 0)
+            swipeRows[index].fullSwipeMorph.snap(to: 0)
+        } else {
+            swipeRows[index].offsetX.animate(to: 0)
+            swipeRows[index].fullSwipeMorph.animate(to: 0)
+        }
+    }
+
+    private func restoreSwipeRow(_ idx: Int, to targetOffset: Float) {
+        guard idx >= 0 && idx < swipeRows.count, !swipeRows[idx].isDismissed else { return }
+        let settled: Float
+        if targetOffset <= -56 { settled = swipeDetentLeft }
+        else if targetOffset >= 42 { settled = swipeDetentRight }
+        else { settled = 0 }
+        if reduceMotion {
+            swipeRows[idx].offsetX.snap(to: settled)
+            swipeRows[idx].fullSwipeMorph.snap(to: 0)
+        } else {
+            swipeRows[idx].offsetX.animate(to: settled)
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        }
+    }
+
+    /// Cleanly cancels any in-flight trackpad or pointer swipe without committing destructive actions.
+    public func cancelActiveSwipeGesture() {
+        if let idx = swipeTrackpadRowIndex {
+            restoreSwipeRow(idx, to: swipeTrackpadRestoreTarget)
+            swipeTrackpadRowIndex = nil
+        }
+        if let idx = draggingSwipeRowIndex {
+            restoreSwipeRow(idx, to: swipeDragRestoreTarget)
+            draggingSwipeRowIndex = nil
+        }
+        swipeVelocityX = 0
+        swipeGestureTravelX = 0
+        swipeMoveSampleCount = 0
+        swipeCrossedFullThreshold = false
+    }
+
+    private func closeOtherSwipeRows(except keepIndex: Int?) {
+        for i in 0..<swipeRows.count where i != keepIndex && !swipeRows[i].isDismissed {
+            if abs(swipeRows[i].offsetX.target) > 1 || abs(swipeRows[i].offsetX.position) > 1 {
+                if reduceMotion {
+                    swipeRows[i].offsetX.snap(to: 0)
+                    swipeRows[i].fullSwipeMorph.snap(to: 0)
+                } else {
+                    swipeRows[i].offsetX.animate(to: 0)
+                    swipeRows[i].fullSwipeMorph.animate(to: 0)
+                }
+            }
+        }
+    }
+
+    public func handleSwipeVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool) {
+        guard mode == .springChoreography else { return }
+        if abs(deltaY) > 0.5 {
+            closeOtherSwipeRows(except: nil)
+        }
+        swipeScroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+    }
+
+    public func handleSwipeHorizontalScroll(deltaX: Float, began: Bool, ended: Bool, isMomentum: Bool = false, cancelled: Bool = false, pointerPt: CGPoint?) -> Bool {
+        guard mode == .springChoreography else { return false }
+        // CRITICAL: Never let macOS post-flick trackpad momentum re-acquire or continue swiping rows
+        // after the user lifts their fingers — one swipe gesture affects strictly one row!
+        if isMomentum {
+            return true
+        }
+        let now = CACurrentMediaTime()
+        if began {
+            // Cancel any in-flight pointer drag cleanly before acquiring trackpad ownership
+            if let dragIdx = draggingSwipeRowIndex {
+                restoreSwipeRow(dragIdx, to: swipeDragRestoreTarget)
+                draggingSwipeRowIndex = nil
+            }
+            swipeTrackpadRowIndex = nil
+            swipeVelocityX = 0
+            swipeGestureTravelX = 0
+            swipeMoveSampleCount = 0
+            swipeLastMoveTime = now
+            if let pt = pointerPt,
+               !swipeToastRectPt.contains(pt),
+               let idx = swipeRows.firstIndex(where: { !$0.isDismissed && $0.lastRectPt.contains(pt) }) {
+                swipeTrackpadRowIndex = idx
+                swipeTrackpadStartOffset = swipeRows[idx].offsetX.position
+                swipeTrackpadRestoreTarget = swipeRows[idx].offsetX.target
+                swipeTrackpadRawOffset = swipeTrackpadStartOffset
+                closeOtherSwipeRows(except: idx)
+                swipeCrossedFullThreshold = (swipeTrackpadStartOffset >= swipeFullThresholdRight) || (swipeTrackpadStartOffset <= swipeFullThresholdLeft)
+            }
+        }
+        guard let idx = swipeTrackpadRowIndex, idx < swipeRows.count, !swipeRows[idx].isDismissed else {
+            if ended || cancelled {
+                swipeTrackpadRowIndex = nil
+                swipeVelocityX = 0
+                swipeGestureTravelX = 0
+                swipeMoveSampleCount = 0
+            }
+            return false
+        }
+        if cancelled {
+            restoreSwipeRow(idx, to: swipeTrackpadRestoreTarget)
+            swipeTrackpadRowIndex = nil
+            swipeVelocityX = 0
+            swipeGestureTravelX = 0
+            swipeMoveSampleCount = 0
+            swipeCrossedFullThreshold = false
+            return true
+        }
+        if !ended {
+            // ZeroKitCanvasView passes deltaX in scroll-offset space (-scrollingDeltaX); negating restores
+            // AppKit's content-translation direction (matching NSScrollView / NSTableView row swipe behavior).
+            let contentDeltaX = -deltaX
+            if abs(contentDeltaX) > 0.1 {
+                if swipeMoveSampleCount > 0 {
+                    let dt = Float(max(0.004, min(0.05, now - swipeLastMoveTime)))
+                    let instVel = contentDeltaX / dt
+                    swipeVelocityX = (swipeMoveSampleCount == 1) ? instVel : (swipeVelocityX * 0.55 + instVel * 0.45)
+                }
+                swipeMoveSampleCount += 1
+                swipeLastMoveTime = now
+                swipeGestureTravelX += contentDeltaX
+            }
+
+            swipeTrackpadRawOffset += contentDeltaX
+            let clamped = max(-380, min(290, rubberBandSwipe(swipeTrackpadRawOffset, limit: 260)))
+            swipeRows[idx].offsetX.snap(to: clamped)
+            let isFull = (clamped >= swipeFullThresholdRight) || (clamped <= swipeFullThresholdLeft)
+            if isFull != swipeCrossedFullThreshold {
+                swipeCrossedFullThreshold = isFull
+                fireSwipeHaptic()
+            }
+            swipeRows[idx].fullSwipeMorph.animate(to: isFull ? 1.0 : 0.0)
+            return true
+        } else {
+            // If fingers paused briefly before lifting, decay stale velocity so a gentle pause doesn't false-trigger a flick
+            let idleDt = now - swipeLastMoveTime
+            let releaseVel = (idleDt > 0.08 || swipeMoveSampleCount < 2) ? 0.0 : swipeVelocityX
+            finishSwipeGesture(
+                for: idx,
+                startOffset: swipeTrackpadStartOffset,
+                gestureTravelX: swipeGestureTravelX,
+                velocityX: releaseVel,
+                wasTap: false
+            )
+            swipeTrackpadRowIndex = nil
+            swipeVelocityX = 0
+            swipeGestureTravelX = 0
+            swipeMoveSampleCount = 0
+            return true
+        }
+    }
+
+    private func finishSwipeGesture(for idx: Int, startOffset: Float, gestureTravelX: Float, velocityX: Float, wasTap: Bool) {
+        guard idx >= 0 && idx < swipeRows.count, !swipeRows[idx].isDismissed else { return }
+        if wasTap && abs(startOffset) > 8 {
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: 0) } else { swipeRows[idx].offsetX.animate(to: 0) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+            swipeCrossedFullThreshold = false
+            return
+        }
+        let x = swipeRows[idx].offsetX.position
+        // Require meaningful displacement in THIS gesture (>= 48pt) so nudging an open detent 10pt never triggers Delete/Pin!
+        let fastLeftDismiss = (startOffset <= 10) && (gestureTravelX <= -48) && (x <= -112 && velocityX <= -650)
+        let fastRightPin = (startOffset >= -10) && (gestureTravelX >= 48) && (x >= 88 && velocityX >= 600)
+
+        if x <= swipeFullThresholdLeft || fastLeftDismiss {
+            if !swipeCrossedFullThreshold { fireSwipeHaptic() }
+            triggerSwipeDismiss(index: idx, kind: "Deleted", direction: -1)
+        } else if x >= swipeFullThresholdRight || fastRightPin {
+            if !swipeCrossedFullThreshold { fireSwipeHaptic() }
+            triggerSwipePinToggle(index: idx)
+        } else if startOffset > 20 && (x < startOffset - 22 || velocityX < -220) && x > -56 {
+            // Clean close from open Pin tray (unless user intentionally dragged past the left detent threshold!)
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: 0) } else { swipeRows[idx].offsetX.animate(to: 0) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        } else if startOffset < -20 && (x > startOffset + 22 || velocityX > 220) && x < 42 {
+            // Clean close from open Snooze/Delete tray (unless user intentionally dragged past the right detent threshold!)
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: 0) } else { swipeRows[idx].offsetX.animate(to: 0) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        } else if x <= -56 || (startOffset <= 10 && x <= -24 && velocityX <= -280) {
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: swipeDetentLeft) } else { swipeRows[idx].offsetX.animate(to: swipeDetentLeft) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        } else if x >= 42 || (startOffset >= -10 && x >= 18 && velocityX >= 260) {
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: swipeDetentRight) } else { swipeRows[idx].offsetX.animate(to: swipeDetentRight) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        } else {
+            if reduceMotion { swipeRows[idx].offsetX.snap(to: 0) } else { swipeRows[idx].offsetX.animate(to: 0) }
+            swipeRows[idx].fullSwipeMorph.animate(to: 0)
+        }
+        swipeCrossedFullThreshold = false
+    }
+
+    private func buildSpringChoreography(ctx: RenderContext, bar: CGRect, stage: CGRect, rightControlsMinX: CGFloat, hoveredID: String?, device: MTLDevice?) {
+        _ = device
+        // Right toolbar: Reset Inbox button (zero overlap at 820pt!)
+        let dismissedCount = swipeRows.filter(\.isDismissed).count
+        let resetLabel = dismissedCount > 0 ? "Reset Inbox (\(dismissedCount))" : "Reset Inbox"
+        let resetW = min(max(118, ceil(CGFloat(ctx.atlas.measureWidth(text: resetLabel, role: .semibold, sizePt: 11.5))) + 46), max(118, bar.maxX - rightControlsMinX))
+        let resetBtn = CGRect(x: bar.maxX - resetW, y: bar.minY + 4, width: resetW, height: 30)
+        ctx.button(
+            id: "lab7_swipe_reset",
+            rect: resetBtn,
+            label: resetLabel,
+            symbol: "arrow.counterclockwise",
+            style: dismissedCount > 0 ? .accent : .glass,
+            isHovered: hoveredID == "lab7_swipe_reset",
+            fontSizePt: 11.5,
+            radiusPt: 15,
+            layer: .glassChrome,
+            zOrder: 60
+        )
+
+        // Centered tactile Inbox container matching macOS / iOS grouped inset list craft
+        let colW = min(680.0, max(320.0, stage.width - 36))
+        let colX = floor(stage.midX - colW * 0.5)
+        let headerY = stage.minY + 6
+        ctx.drawText("Swipe or drag any row left (Snooze / Delete) or right (Pin) — pull past threshold for haptic full-swipe.", xPt: Float(colX + 4), yPt: Float(headerY), role: .regular, sizePt: 12.0, color: ctx.palette.textSecondary, maxWidthPt: colW - 8, clipPt: stage)
+
+        let listTop = headerY + 26
+        let listClip = CGRect(x: colX, y: listTop, width: colW, height: max(160, stage.maxY - listTop - 10))
+        swipeListClip = listClip
+        ctx.registerScrollZone(id: "lab7_swipe_scroll", rectPt: listClip, isHorizontal: false)
+        ctx.registerScrollZone(id: "lab7_swipe_hscroll", rectPt: listClip, isHorizontal: true)
+
+        let baseRowH: CGFloat = 74.0
+        let rowGap: CGFloat = 8.0
+        var totalH: Float = 8
+        for r in swipeRows {
+            let hs = max(0, r.heightScale.position)
+            if hs > 0.004 {
+                totalH += Float((baseRowH + rowGap) * CGFloat(hs))
+            }
+        }
+        swipeScroll.updateExtents(content: totalH + 40, viewport: Float(listClip.height))
+
+        let rowCardFill = ctx.palette.isLight
+            ? SIMD4<Float>(1.0, 1.0, 1.0, 0.96)
+            : SIMD4<Float>(0.155, 0.158, 0.168, 0.98)
+        let rowCardBorder = ctx.palette.isLight
+            ? SIMD4<Float>(0, 0, 0, 0.08)
+            : SIMD4<Float>(1, 1, 1, 0.08)
+        let blueAction = SIMD4<Float>(0.05, 0.48, 0.98, 1.0)
+        let orangeAction = SIMD4<Float>(0.96, 0.56, 0.10, 1.0)
+        let redAction = SIMD4<Float>(0.92, 0.28, 0.25, 1.0)
+
+        var y = listTop + 4 - CGFloat(swipeScroll.offset)
+        for i in 0..<swipeRows.count {
+            let hs = max(0, min(1, swipeRows[i].heightScale.position))
+            guard hs > 0.005 else {
+                swipeRows[i].lastRectPt = .zero
+                continue
+            }
+            let h = baseRowH * CGFloat(hs)
+            let slotRect = CGRect(x: colX, y: y, width: colW, height: h)
+            swipeRows[i].lastRectPt = slotRect
+            y += h + rowGap * CGFloat(hs)
+
+            if slotRect.maxY < listClip.minY - 20 || slotRect.minY > listClip.maxY + 20 { continue }
+
+            let rowClip = slotRect.intersection(listClip)
+            guard !rowClip.isEmpty else { continue }
+
+            let dx = CGFloat(swipeRows[i].offsetX.position)
+            let morph = CGFloat(max(0, min(1, swipeRows[i].fullSwipeMorph.position)))
+            let rowAlpha = Float(min(1.0, hs * 1.35))
+
+            // 1. Underlying action trays (zero dead-zone, continuous morph interpolation, GPU-only symbol scale!)
+            let isRowDismissed = swipeRows[i].isDismissed
+            if dx > 0.5 {
+                let dynGap = min(6.0, dx * 0.35)
+                let revealW = max(0, min(colW, dx - dynGap))
+                if revealW > 1.0 {
+                    let pillRect = CGRect(x: slotRect.minX, y: slotRect.minY, width: revealW, height: h)
+                    let cornerR = Float(min(13.0, min(revealW, h) * 0.5))
+                    let trayAlpha = rowAlpha * Float(min(1.0, revealW / 12.0))
+                    ctx.addRect(pillRect, radiusPt: cornerR, fill: blueAction, opacity: trayAlpha, continuous: true, clipPt: rowClip, layer: .baseChrome)
+                    let sym = swipeRows[i].isPinned ? "pin.slash.fill" : "pin.fill"
+                    let lbl = swipeRows[i].isPinned ? "Unpin" : "Pin"
+                    // Continuous 120Hz spring lerp clamped strictly inside pillRect (zero clipping on rapid reversal!)
+                    let restX = pillRect.midX
+                    let fullX = max(pillRect.midX, pillRect.maxX - 38)
+                    let centerX = restX + (fullX - restX) * morph
+                    let labelVis = Float(max(0, min(1, (revealW - 42.0) / 22.0)))
+                    let iconY = pillRect.midY - CGFloat(labelVis) * 8.0
+                    let symScale = Float(min(1.0, max(0.55, revealW / 40.0))) * Float(1.0 + morph * 0.16)
+                    let pillClip = pillRect.intersection(rowClip)
+                    ctx.drawSymbol(sym, centerXPt: Float(centerX), centerYPt: Float(iconY), pointSize: 15.0, drawScale: symScale, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.98 * trayAlpha), clipPt: pillClip, layer: .baseChrome)
+                    if labelVis > 0.01 {
+                        let tw = Float(ctx.atlas.measureWidth(text: lbl, role: .semibold, sizePt: 11))
+                        ctx.drawText(lbl, xPt: Float(centerX) - tw * 0.5, yPt: Float(pillRect.midY + 6), role: .semibold, sizePt: 11, color: SIMD4<Float>(1, 1, 1, 0.96 * trayAlpha * labelVis), clipPt: pillClip, layer: .baseChrome)
+                    }
+                    if !isRowDismissed {
+                        ctx.registerHit(HitRegion(id: "lab7_swipe_pin_\(i)", rectPt: pillRect, clipRectPt: rowClip, zOrder: 30, role: .button, label: "\(lbl) \(swipeRows[i].subject)"))
+                    }
+                }
+            } else if dx < -0.5 {
+                let dynGap = min(6.0, (-dx) * 0.35)
+                let totalReveal = max(0, min(colW, -dx - dynGap))
+                if totalReveal > 1.0 {
+                    let trayAlpha = rowAlpha * Float(min(1.0, totalReveal / 12.0))
+                    if isRowDismissed && swipeRows[i].dismissKind == "Snoozed" {
+                        // Clean single orange Snooze tray while collapsing (no red Delete flash!)
+                        let snRect = CGRect(x: slotRect.maxX - totalReveal, y: slotRect.minY, width: totalReveal, height: h)
+                        let snCornerR = Float(min(13.0, min(totalReveal, h) * 0.5))
+                        let snClip = snRect.intersection(rowClip)
+                        ctx.addRect(snRect, radiusPt: snCornerR, fill: orangeAction, opacity: trayAlpha, continuous: true, clipPt: rowClip, layer: .baseChrome)
+                        let centerX = min(snRect.midX, snRect.minX + 38)
+                        let labelVis = Float(max(0, min(1, (totalReveal - 42.0) / 22.0)))
+                        ctx.drawSymbol("clock.fill", centerXPt: Float(centerX), centerYPt: Float(snRect.midY - CGFloat(labelVis) * 8.0), pointSize: 15.0, drawScale: 1.0, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.98 * trayAlpha), clipPt: snClip, layer: .baseChrome)
+                    } else {
+                        let snoozeShare = max(0.0, 1.0 - morph)
+                        // Continuous gap ramp from 0pt (zero geometric discontinuity at 8pt!)
+                        let gapBetween: CGFloat = min(6.0, totalReveal * 0.18) * snoozeShare
+                        let snoozeW = max(0, (totalReveal - gapBetween) * 0.48 * snoozeShare)
+                        let deleteW = max(0, totalReveal - snoozeW - gapBetween)
+
+                        if snoozeW > 1.0 && snoozeShare > 0.01 {
+                            let snRect = CGRect(x: slotRect.maxX - totalReveal, y: slotRect.minY, width: snoozeW, height: h)
+                            let snCornerR = Float(min(13.0, min(snoozeW, h) * 0.5))
+                            let snAlpha = trayAlpha * Float(snoozeShare)
+                            let snClip = snRect.intersection(rowClip)
+                            ctx.addRect(snRect, radiusPt: snCornerR, fill: orangeAction, opacity: snAlpha, continuous: true, clipPt: rowClip, layer: .baseChrome)
+                            let labelVis = Float(max(0, min(1, (snoozeW - 42.0) / 22.0)))
+                            let iconY = snRect.midY - CGFloat(labelVis) * 8.0
+                            let symScale = Float(min(1.0, max(0.55, snoozeW / 40.0)))
+                            ctx.drawSymbol("clock.fill", centerXPt: Float(snRect.midX), centerYPt: Float(iconY), pointSize: 15.0, drawScale: symScale, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.98 * snAlpha), clipPt: snClip, layer: .baseChrome)
+                            if labelVis > 0.01 {
+                                let tw = Float(ctx.atlas.measureWidth(text: "Snooze", role: .semibold, sizePt: 11))
+                                ctx.drawText("Snooze", xPt: Float(snRect.midX) - tw * 0.5, yPt: Float(snRect.midY + 6), role: .semibold, sizePt: 11, color: SIMD4<Float>(1, 1, 1, 0.96 * snAlpha * labelVis), clipPt: snClip, layer: .baseChrome)
+                            }
+                            if !isRowDismissed {
+                                ctx.registerHit(HitRegion(id: "lab7_swipe_snooze_\(i)", rectPt: snRect, clipRectPt: rowClip, zOrder: 30, role: .button, label: "Snooze \(swipeRows[i].subject)"))
+                            }
+                        }
+
+                        if deleteW > 1.0 {
+                            let delRect = CGRect(x: slotRect.maxX - deleteW, y: slotRect.minY, width: deleteW, height: h)
+                            let delCornerR = Float(min(13.0, min(deleteW, h) * 0.5))
+                            let delClip = delRect.intersection(rowClip)
+                            ctx.addRect(delRect, radiusPt: delCornerR, fill: redAction, opacity: trayAlpha, continuous: true, clipPt: rowClip, layer: .baseChrome)
+                            let restX = delRect.midX
+                            let fullX = min(delRect.midX, delRect.minX + 38)
+                            let centerX = restX + (fullX - restX) * morph
+                            let labelVis = Float(max(0, min(1, (deleteW - 42.0) / 22.0)))
+                            let iconY = delRect.midY - CGFloat(labelVis) * 8.0
+                            let symScale = Float(min(1.0, max(0.55, deleteW / 40.0))) * Float(1.0 + morph * 0.16)
+                            ctx.drawSymbol("trash.fill", centerXPt: Float(centerX), centerYPt: Float(iconY), pointSize: 15.0, drawScale: symScale, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.98 * trayAlpha), clipPt: delClip, layer: .baseChrome)
+                            if labelVis > 0.01 {
+                                let tw = Float(ctx.atlas.measureWidth(text: "Delete", role: .semibold, sizePt: 11))
+                                ctx.drawText("Delete", xPt: Float(centerX) - tw * 0.5, yPt: Float(delRect.midY + 6), role: .semibold, sizePt: 11, color: SIMD4<Float>(1, 1, 1, 0.96 * trayAlpha * labelVis), clipPt: delClip, layer: .baseChrome)
+                            }
+                            if !isRowDismissed {
+                                ctx.registerHit(HitRegion(id: "lab7_swipe_delete_\(i)", rectPt: delRect, clipRectPt: rowClip, zOrder: 30, role: .button, label: "Delete \(swipeRows[i].subject)"))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Sliding foreground message card (crisp 13pt continuous squircle)
+            let fgRect = slotRect.offsetBy(dx: dx, dy: 0)
+            let fgClip = fgRect.intersection(listClip)
+            if !fgClip.isEmpty {
+                if abs(dx) > 1 {
+                    ctx.addSoftShadow(fgRect, radiusPt: 13, sigmaPt: 8, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.10 : 0.30) * rowAlpha), clipPt: listClip, layer: .baseChrome)
+                }
+                ctx.addRect(fgRect, radiusPt: 13, fill: rowCardFill, border: rowCardBorder, borderWidthPt: 0.75, opacity: rowAlpha, continuous: true, clipPt: listClip, layer: .baseChrome)
+
+                // Unread dot + Avatar
+                if swipeRows[i].isUnread {
+                    ctx.addRect(CGRect(x: fgRect.minX + 9, y: fgRect.midY - 3.5, width: 7, height: 7), radiusPt: 3.5, fill: ctx.palette.accent, opacity: rowAlpha, clipPt: fgClip, layer: .baseChrome)
+                }
+                let avRect = CGRect(x: fgRect.minX + 22, y: fgRect.midY - 18, width: 36, height: 36)
+                let avBg = SIMD4<Float>(swipeRows[i].avatarColor.x, swipeRows[i].avatarColor.y, swipeRows[i].avatarColor.z, ctx.palette.isLight ? 0.16 : 0.24)
+                ctx.addRect(avRect, radiusPt: 18, fill: avBg, opacity: rowAlpha, clipPt: fgClip, layer: .baseChrome)
+                let iw = Float(ctx.atlas.measureWidth(text: swipeRows[i].initials, role: .semibold, sizePt: 12.5))
+                ctx.drawText(swipeRows[i].initials, xPt: Float(avRect.midX) - iw * 0.5, yPt: Float(avRect.midY - 7.5), role: .semibold, sizePt: 12.5, color: swipeRows[i].avatarColor, opacity: rowAlpha, clipPt: fgClip, layer: .baseChrome)
+
+                // Sender, Time, Pin badge, Subject, Preview
+                let textX = fgRect.minX + 68
+                let textW = max(80, fgRect.maxX - textX - 16)
+                let timeW = CGFloat(ctx.atlas.measureWidth(text: swipeRows[i].time, role: .regular, sizePt: 11))
+                ctx.drawText(swipeRows[i].sender, xPt: Float(textX), yPt: Float(fgRect.minY + 11), role: .semibold, sizePt: 13, color: ctx.palette.textPrimary, opacity: rowAlpha, maxWidthPt: max(60, textW - timeW - 26), clipPt: fgClip, layer: .baseChrome)
+                if swipeRows[i].isPinned {
+                    ctx.drawSymbol("pin.fill", centerXPt: Float(fgRect.maxX - timeW - 24), centerYPt: Float(fgRect.minY + 18), pointSize: 10.5, role: .semibold, color: ctx.palette.accent, opacity: rowAlpha, clipPt: fgClip, layer: .baseChrome)
+                }
+                ctx.drawText(swipeRows[i].time, xPt: Float(fgRect.maxX - timeW - 14), yPt: Float(fgRect.minY + 12), role: .regular, sizePt: 11, color: ctx.palette.textMuted, opacity: rowAlpha, clipPt: fgClip, layer: .baseChrome)
+                ctx.drawText(swipeRows[i].subject, xPt: Float(textX), yPt: Float(fgRect.minY + 29), role: .medium, sizePt: 12.5, color: ctx.palette.textPrimary, opacity: rowAlpha * 0.92, maxWidthPt: textW, clipPt: fgClip, layer: .baseChrome)
+                ctx.drawText(swipeRows[i].preview, xPt: Float(textX), yPt: Float(fgRect.minY + 47), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, opacity: rowAlpha, maxWidthPt: textW, clipPt: fgClip, layer: .baseChrome)
+
+                ctx.registerHit(HitRegion(
+                    id: swipeRows[i].id,
+                    rectPt: fgRect,
+                    clipRectPt: listClip,
+                    zOrder: 20,
+                    role: .row,
+                    label: "\(swipeRows[i].sender): \(swipeRows[i].subject)",
+                    value: swipeRows[i].isPinned ? "Pinned" : (swipeRows[i].isUnread ? "Unread" : "Read")
+                ))
+            }
+        }
+
+        // Empty-inbox celebration state if user dismissed every single row!
+        if swipeRows.allSatisfy(\.isDismissed) {
+            let emptyY = listTop + listClip.height * 0.36
+            ctx.drawSymbol("checkmark.circle.fill", centerXPt: Float(stage.midX), centerYPt: Float(emptyY), pointSize: 28, role: .medium, color: ctx.palette.good)
+            let title = "Inbox Zero"
+            let tw = Float(ctx.atlas.measureWidth(text: title, role: .semibold, sizePt: 16))
+            ctx.drawText(title, xPt: Float(stage.midX) - tw * 0.5, yPt: Float(emptyY + 22), role: .semibold, sizePt: 16, color: ctx.palette.textPrimary)
+            let sub = "Click Reset Inbox above to spring all 8 rows back in."
+            let sw = Float(ctx.atlas.measureWidth(text: sub, role: .regular, sizePt: 12.5))
+            ctx.drawText(sub, xPt: Float(stage.midX) - sw * 0.5, yPt: Float(emptyY + 46), role: .regular, sizePt: 12.5, color: ctx.palette.textSecondary)
+        }
+
+        // Floating Liquid Glass Undo Toast at bottom of stage (recorded for pointer priority above underlying rows!)
+        if let toast = swipeLastActionToast, swipeToastAlpha > 0.02 {
+            let hasUndo = swipeLastDismissedIndex != nil
+            let tw = CGFloat(ctx.atlas.measureWidth(text: toast, role: .medium, sizePt: 12))
+            let undoW: CGFloat = hasUndo ? 58 : 0
+            let toastW = min(colW, tw + undoW + 34)
+            let toastR = CGRect(x: stage.midX - toastW * 0.5, y: stage.maxY - 46, width: toastW, height: 34)
+            swipeToastRectPt = toastR
+            ctx.addSoftShadow(toastR, radiusPt: 17, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.38) * swipeToastAlpha), layer: .glassChrome)
+            ctx.addLiquidGlass(toastR, radiusPt: 17, opacity: swipeToastAlpha, layer: .glassChrome)
+            ctx.drawText(toast, xPt: Float(toastR.minX + 16), yPt: Float(toastR.midY - 7.5), role: .medium, sizePt: 12, color: ctx.palette.textPrimary, opacity: swipeToastAlpha, maxWidthPt: toastW - undoW - 28, layer: .glassChrome)
+            if hasUndo {
+                let uRect = CGRect(x: toastR.maxX - undoW - 5, y: toastR.minY + 4, width: undoW, height: 26)
+                ctx.button(id: "lab7_swipe_undo", rect: uRect, label: "Undo", style: .accent, isHovered: hoveredID == "lab7_swipe_undo", fontSizePt: 11, radiusPt: 13, layer: .glassChrome, zOrder: 80)
+            }
+        } else {
+            swipeToastRectPt = .zero
+        }
+    }
+
+    private func buildShardDissolve(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, device: MTLDevice?) {
+        let actBtn = CGRect(x: bar.maxX - 186, y: bar.minY + 4, width: 186, height: 30)
+        ctx.button(
+            id: "lab7_toggle_shatter",
+            rect: actBtn,
+            label: isDisintegrated ? "Reform Photo" : "Shatter Photo",
+            symbol: isDisintegrated ? "arrow.triangle.merge" : "sparkles.rectangle.stack",
+            style: .accent,
+            isHovered: hoveredID == "lab7_toggle_shatter",
+            fontSizePt: 11.5,
+            radiusPt: 15,
+            layer: .glassChrome,
+            zOrder: 60
+        )
+
+        let cardW = min(640, stage.width - 72)
+        let cardH = min(384, cardW * 0.62)
+        let newRect = CGRect(x: stage.midX - cardW * 0.5, y: stage.midY - cardH * 0.5 - 12, width: cardW, height: cardH)
+        let prevRect = shardCardRect
+        if shardCardRect.width < 10 {
+            shardCardRect = newRect
+            let cw = Float(newRect.width) / 16.0
+            let ch = Float(newRect.height) / 9.0
+            for i in 0..<shards.count {
+                shards[i].x = Float(newRect.minX) + Float(shards[i].col) * cw
+                shards[i].y = Float(newRect.minY) + Float(shards[i].row) * ch
+                shards[i].vx = 0
+                shards[i].vy = 0
+            }
+        } else {
+            shardCardRect = newRect
+            if !isDisintegrated && prevRect != newRect {
+                let cw = Float(newRect.width) / 16.0
+                let ch = Float(newRect.height) / 9.0
+                for i in 0..<shards.count {
+                    shards[i].x = Float(newRect.minX) + Float(shards[i].col) * cw
+                    shards[i].y = Float(newRect.minY) + Float(shards[i].row) * ch
+                    shards[i].vx = 0
+                    shards[i].vy = 0
+                }
+            }
+        }
+
+        let photoTex = ShowcasePhotoLibrary.shared.texture(named: "02_alpine_dusk.jpg", device: device)
+        let fullUV: SIMD4<Float> = if let tex = photoTex {
+            RenderContext.aspectFillUV(mediaW: Float(tex.width), mediaH: Float(tex.height), targetW: Float(shardCardRect.width), targetH: Float(shardCardRect.height))
+        } else {
+            SIMD4<Float>(0, 0, 1, 1)
+        }
+
+        let cellW = Float(shardCardRect.width) / 16.0
+        let cellH = Float(shardCardRect.height) / 9.0
+        let du = (fullUV.z - fullUV.x) / 16.0
+        let dv = (fullUV.w - fullUV.y) / 9.0
+
+        // When settled & intact, render ONE continuous card with zero internal shard seams (pixel-identical to a single photo!).
+        // The instant Shatter is triggered (or while shards are mid-flight reforming), render all 144 exact UV-mapped shards.
+        let shardsSettled: Bool = {
+            guard !isDisintegrated else { return false }
+            for s in shards {
+                let hx = Float(shardCardRect.minX) + Float(s.col) * cellW
+                let hy = Float(shardCardRect.minY) + Float(s.row) * cellH
+                if abs(s.x - hx) > 0.5 || abs(s.y - hy) > 0.5 || abs(s.vx) > 1.0 || abs(s.vy) > 1.0 {
+                    return false
+                }
+            }
+            return true
+        }()
+
+        if shardsSettled, let tex = photoTex {
+            ctx.addCard(
+                shardCardRect,
+                radiusPt: 14,
+                border: SIMD4<Float>(1, 1, 1, 0.16),
+                borderWidthPt: 0.75,
+                shadowStrength: 0.65,
+                rgbaTexture: tex,
+                uvRectOverride: fullUV,
+                clipPt: stage,
+                layer: .cards
+            )
+        } else {
+            for s in shards {
+                let inset: Float = isDisintegrated ? 2.0 : 0.0
+                let r = CGRect(x: CGFloat(s.x), y: CGFloat(s.y), width: CGFloat(max(4, cellW - inset)), height: CGFloat(max(4, cellH - inset)))
+                if let tex = photoTex {
+                    let u0 = fullUV.x + Float(s.col) * du
+                    let v0 = fullUV.y + Float(s.row) * dv
+                    ctx.addCard(
+                        r,
+                        radiusPt: isDisintegrated ? 5 : 0,
+                        border: SIMD4<Float>(1, 1, 1, isDisintegrated ? 0.28 : 0.0),
+                        borderWidthPt: isDisintegrated ? 0.65 : 0.0,
+                        shadowStrength: isDisintegrated ? 0.45 : 0.0,
+                        rgbaTexture: tex,
+                        uvRectOverride: SIMD4<Float>(u0, v0, u0 + du, v0 + dv),
+                        clipPt: stage,
+                        layer: .cards
+                    )
+                } else {
+                    let hueT = Float(s.col) / 16.0
+                    let rowT = Float(s.row) / 9.0
+                    let col = SIMD4<Float>(0.28 + 0.58 * hueT, 0.24 + 0.56 * (1.0 - rowT), 0.76 - 0.38 * hueT + 0.2 * rowT, 0.94)
+                    ctx.addRect(r, radiusPt: isDisintegrated ? 5 : 2, fill: col, border: SIMD4<Float>(1, 1, 1, isDisintegrated ? 0.35 : 0.08), borderWidthPt: 0.6, clipPt: stage, layer: .cards)
+                }
+            }
+        }
+
+        let caption = isDisintegrated
+            ? "Sweep your cursor across the 144 shattered shards to swirl them in real time."
+            : "Click Shatter Photo to explode this photograph into 144 interactive physics shards."
+        let capW = Float(ctx.atlas.measureWidth(text: caption, role: .medium, sizePt: 12))
+        ctx.drawText(caption, xPt: Float(stage.midX) - capW * 0.5, yPt: Float(stage.maxY - 26), role: .medium, sizePt: 12, color: ctx.palette.textSecondary, layer: .cardOverlays)
+    }
+
+    public func handleAction(id: String) -> Bool {
+        if id.hasPrefix("lab7_mode_") {
+            let raw = String(id.dropFirst("lab7_mode_".count))
+            if let m = Mode(rawValue: raw) {
+                if mode == .springChoreography && m != .springChoreography {
+                    cancelActiveSwipeGesture()
+                }
+                mode = m
+                return true
+            }
+        }
+        if id == "lab7_swipe_reset" {
+            resetSwipeInbox(animated: true)
+            return true
+        }
+        if id == "lab7_swipe_undo", let idx = swipeLastDismissedIndex, idx < swipeRows.count {
+            cancelActiveSwipeGesture()
+            swipeRows[idx].isDismissed = false
+            swipeRows[idx].dismissKind = ""
+            swipeRows[idx].offsetX.snap(to: 0)
+            swipeRows[idx].fullSwipeMorph.snap(to: 0)
+            if reduceMotion {
+                swipeRows[idx].heightScale.snap(to: 1)
+            } else {
+                swipeRows[idx].heightScale.animate(to: 1)
+            }
+            swipeLastDismissedIndex = nil
+            swipeLastActionToast = nil
+            swipeToastAlpha = 0
+            swipeToastRectPt = .zero
+            return true
+        }
+        if id.hasPrefix("lab7_swipe_pin_"), let idx = Int(id.dropFirst("lab7_swipe_pin_".count)) {
+            fireSwipeHaptic()
+            triggerSwipePinToggle(index: idx)
+            return true
+        }
+        if id.hasPrefix("lab7_swipe_snooze_"), let idx = Int(id.dropFirst("lab7_swipe_snooze_".count)) {
+            fireSwipeHaptic()
+            triggerSwipeDismiss(index: idx, kind: "Snoozed", direction: -1)
+            return true
+        }
+        if id.hasPrefix("lab7_swipe_delete_"), let idx = Int(id.dropFirst("lab7_swipe_delete_".count)) {
+            fireSwipeHaptic()
+            triggerSwipeDismiss(index: idx, kind: "Deleted", direction: -1)
+            return true
+        }
+        switch id {
+        case "lab7_toggle_orbit":
+            autoOrbit.toggle()
+            return true
+        case "lab7_cycle_k":
+            smoothK = smoothK >= 70 ? 22 : smoothK + 16
+            return true
+        case "lab7_toggle_shatter":
+            isDisintegrated.toggle()
+            if isDisintegrated {
+                for i in 0..<shards.count {
+                    let angle = Float(i) * 2.39996
+                    let spd: Float = 160 + Float(i % 7) * 42
+                    shards[i].vx = cosf(angle) * spd
+                    shards[i].vy = sinf(angle) * spd - 140
+                }
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    public func handleHover(pointerPt: CGPoint?) {
+        latestPointerPt = pointerPt
+    }
+
+    public func isNearOrb(pointPt: CGPoint) -> Bool {
+        guard mode == .metaballs, stageRectPt.contains(pointPt) else { return false }
+        let orbCenter = CGPoint(x: stageRectPt.midX + CGFloat(orbPos.x), y: stageRectPt.midY + CGFloat(orbPos.y))
+        return hypot(pointPt.x - orbCenter.x, pointPt.y - orbCenter.y) <= 72
+    }
+
+    public func handlePointerDown(pointPt: CGPoint) -> Bool {
+        if mode == .metaballs && frostSliderRect.width > 10 && frostSliderRect.contains(pointPt) {
+            isDraggingFrostSlider = true
+            let frac = Float(max(0, min(1, (pointPt.x - frostSliderRect.minX - 8) / max(1, frostSliderRect.width - 16))))
+            liquidFrost = frac
+            return true
+        }
+        if mode == .metaballs && stageRectPt.contains(pointPt) {
+            autoOrbit = false
+            isDraggingOrb = true
+            orbVel = .zero
+            if !isNearOrb(pointPt: pointPt) {
+                orbPos = SIMD2<Float>(Float(pointPt.x - stageRectPt.midX), Float(pointPt.y - stageRectPt.midY))
+            }
+            lastDragPt = pointPt
+            lastDragTime = CACurrentMediaTime()
+            return true
+        }
+        if mode == .springChoreography && swipeListClip.contains(pointPt) {
+            // Leave the floating Liquid Glass Undo toast (zOrder 80) clickable above underlying rows!
+            if !swipeToastRectPt.isEmpty && swipeToastRectPt.contains(pointPt) {
+                return false
+            }
+            if let idx = swipeRows.firstIndex(where: { !$0.isDismissed && $0.lastRectPt.contains(pointPt) }) {
+                let fgRect = swipeRows[idx].lastRectPt.offsetBy(dx: CGFloat(swipeRows[idx].offsetX.position), dy: 0)
+                // Only grab the row if click landed on the sliding foreground card (leave revealed action buttons clickable!)
+                if fgRect.contains(pointPt) {
+                    if let tpIdx = swipeTrackpadRowIndex {
+                        restoreSwipeRow(tpIdx, to: swipeTrackpadRestoreTarget)
+                        swipeTrackpadRowIndex = nil
+                    }
+                    closeOtherSwipeRows(except: idx)
+                    draggingSwipeRowIndex = idx
+                    swipeDragStartX = pointPt.x
+                    swipeDragStartOffset = swipeRows[idx].offsetX.position
+                    swipeDragRestoreTarget = swipeRows[idx].offsetX.target
+                    swipeDragDidMove = false
+                    swipeGestureTravelX = 0
+                    swipeMoveSampleCount = 0
+                    swipeVelocityX = 0
+                    lastDragPt = pointPt
+                    swipeLastMoveTime = CACurrentMediaTime()
+                    swipeCrossedFullThreshold = (swipeDragStartOffset >= swipeFullThresholdRight) || (swipeDragStartOffset <= swipeFullThresholdLeft)
+                    return true
+                }
+            }
+        }
+        if mode == .shardDissolve && stageRectPt.contains(pointPt) {
+            // Clicking directly on the photograph shatters it radially from the exact click point (or reforms it)!
+            isDisintegrated.toggle()
+            if isDisintegrated {
+                for i in 0..<shards.count {
+                    let dx = shards[i].x - Float(pointPt.x)
+                    let dy = shards[i].y - Float(pointPt.y)
+                    let len = max(12.0, hypotf(dx, dy))
+                    let spd: Float = 220 + Float(i % 7) * 44
+                    shards[i].vx = (dx / len) * spd
+                    shards[i].vy = (dy / len) * spd - 120
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    public func handlePointerDrag(pointPt: CGPoint) {
+        latestPointerPt = pointPt
+        if isDraggingFrostSlider && frostSliderRect.width > 10 {
+            liquidFrost = Float(max(0, min(1, (pointPt.x - frostSliderRect.minX - 8) / max(1, frostSliderRect.width - 16))))
+            return
+        }
+        if let idx = draggingSwipeRowIndex, idx < swipeRows.count {
+            let now = CACurrentMediaTime()
+            let stepDx = Float(pointPt.x - lastDragPt.x)
+            if abs(stepDx) > 0.1 {
+                if swipeMoveSampleCount > 0 {
+                    let dt = Float(max(0.004, min(0.05, now - swipeLastMoveTime)))
+                    let instVel = stepDx / dt
+                    swipeVelocityX = (swipeMoveSampleCount == 1) ? instVel : (swipeVelocityX * 0.55 + instVel * 0.45)
+                }
+                swipeMoveSampleCount += 1
+                swipeLastMoveTime = now
+            }
+            lastDragPt = pointPt
+
+            let delta = Float(pointPt.x - swipeDragStartX)
+            swipeGestureTravelX = delta
+            if abs(delta) > 3.5 { swipeDragDidMove = true }
+            let raw = swipeDragStartOffset + delta
+            let clamped = max(-380, min(290, rubberBandSwipe(raw, limit: 260)))
+            swipeRows[idx].offsetX.snap(to: clamped)
+            let isFull = (clamped >= swipeFullThresholdRight) || (clamped <= swipeFullThresholdLeft)
+            if isFull != swipeCrossedFullThreshold {
+                swipeCrossedFullThreshold = isFull
+                fireSwipeHaptic()
+            }
+            swipeRows[idx].fullSwipeMorph.animate(to: isFull ? 1.0 : 0.0)
+            return
+        }
+        guard isDraggingOrb else { return }
+        let now = CACurrentMediaTime()
+        let dt = Float(max(0.004, now - lastDragTime))
+        let dx = Float(pointPt.x - lastDragPt.x)
+        let dy = Float(pointPt.y - lastDragPt.y)
+        orbPos.x += dx
+        orbPos.y += dy
+        orbVel = orbVel * 0.4 + SIMD2<Float>(dx / dt, dy / dt) * 0.6
+        lastDragPt = pointPt
+        lastDragTime = now
+    }
+
+    public func handlePointerUp() {
+        isDraggingOrb = false
+        isDraggingFrostSlider = false
+        if let idx = draggingSwipeRowIndex {
+            draggingSwipeRowIndex = nil
+            let idleDt = CACurrentMediaTime() - swipeLastMoveTime
+            let releaseVel = (idleDt > 0.08 || swipeMoveSampleCount < 2) ? 0.0 : swipeVelocityX
+            finishSwipeGesture(
+                for: idx,
+                startOffset: swipeDragStartOffset,
+                gestureTravelX: swipeGestureTravelX,
+                velocityX: releaseVel,
+                wasTap: !swipeDragDidMove
+            )
+            swipeVelocityX = 0
+            swipeGestureTravelX = 0
+            swipeMoveSampleCount = 0
+        }
+    }
+}

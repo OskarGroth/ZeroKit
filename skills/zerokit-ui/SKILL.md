@@ -1,0 +1,90 @@
+---
+name: zerokit-ui
+description: Build native macOS & Apple Silicon Metal UIs directly on a 1-NSView Metal canvas (ZeroKitCore + ZeroKitMac) without AppKit/SwiftUI view hierarchies. Use when building GPU-rendered interfaces, Liquid Glass, virtualized 100k/100MB lists, 120Hz live resize, custom controls, or swipe/physics choreography.
+---
+
+# ZeroKit UI — Metal-First macOS UI Skill
+
+## Philosophy
+ZeroKit is **not** a third-party widget library to lock into. It is a **copy-and-own Metal UI substrate** (like shadcn, for native Metal) proving that with frontier coding agents, owning your own UI domain beats waiting on legacy UI frameworks.
+
+**Source of truth:** When ZeroKit is present in the workspace, **read the canonical source files directly** instead of relying on prose summaries:
+- Host view, resize lock, events, IME, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
+- Accessibility bridge: `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
+- Behind-window glass / `CABackdropLayer`: `Sources/ZeroKitMac/ZeroKitBehindWindowBackdrop.swift`
+- Frame graph, draw calls, `HitRegion`, `GlyphVibrancy`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
+- Multi-pass Metal compositor & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
+- All MSL shaders (Liquid Glass, SDF shapes, metaballs, shadows, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
+- CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
+- Springs & scroll rubber-banding: `Sources/ZeroKitCore/Physics/SpringPhysics.swift`
+- Reference macOS 27 controls & Liquid Glass recipes: `Sources/ZeroKitCore/Primitives/MacOSControls.swift`
+
+If this skill is installed standalone without the ZeroKit repo cloned, read `references/metal-invariants.md` for the critical implementation formulas.
+
+---
+
+## Minimal Compiling Controller
+
+```swift
+import CoreGraphics
+import ZeroKitCore
+import ZeroKitMac
+import simd
+
+@MainActor
+final class MyController: ZeroKitPageController {
+    var count = 0
+    var scroll = ScrollAxisState()
+
+    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+        scroll.step(dt: dt)
+    }
+
+    func buildScene(
+        ctx: RenderContext,
+        viewportPt: CGSize,
+        scale: Float,
+        isLightMode: Bool,
+        hoveredID: String?,
+        focusedID: String?,
+        pointerPt: CGPoint?
+    ) {
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        let card = CGRect(x: 40, y: 40, width: 320, height: 140)
+        ctx.addSoftShadow(card, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28))
+        ctx.addLiquidGlass(card, radiusPt: 18, layer: .glassChrome)
+
+        let labelStyle = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
+        ctx.drawText("Clicks: \(count)", xPt: 60, yPt: 64, role: .semibold, sizePt: 15, color: labelStyle.color, layer: .glassChrome, vibrancy: labelStyle.vibrancy)
+
+        let btn = CGRect(x: 60, y: 112, width: 140, height: 34)
+        _ = ctx.button(id: "inc", rect: btn, label: "Increment", style: .accent, isHovered: hoveredID == "inc", isFocused: focusedID == "inc", layer: .glassChrome)
+    }
+
+    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        if id == "inc" { count += 1 }
+    }
+}
+```
+
+---
+
+## The 14 Non-Negotiable macOS / Metal Invariants
+
+Violating any of these causes frame drops, resize jitter, memory leaks, or broken macOS integration:
+
+1. **Zero AppKit/SwiftUI in your core module:** Keep layout, physics, text state, shaders, and rendering pure Swift + Metal + CoreText (`ZeroKitCore`). Isolate `NSWindow`/`NSView`/`NSEvent`/`NSTextInputClient`/`NSAccessibility`/`NSHapticFeedbackManager` in the thin host layer (`ZeroKitMac`).
+2. **Synchronous live resize (`presentsWithTransaction`):** During `inLiveResize`, latch `metalLayer.presentsWithTransaction = true`, step animations at real wall-clock `dt`, and submit inside `CATransaction` (`ZeroKitCanvasView.presentAtomically`). Never swap to async presentation during drag-resize or edges will rubber-band/tear.
+3. **256 px bucketed offscreen targets:** Round `sceneTex` and `glassMipTex` up to 256 px buckets (`Compositor.swift`) so dragging a window edge allocates zero new Metal textures per frame.
+4. **True `0 Hz` idle & the ~193 MB AGX caret trap:** Pause `CADisplayLink` whenever `!isDirty && !ctrlAnimating && !scene.isAnimating`. Settle blinking text carets after ~10.6 s of inactivity and mark offscreen/atlas textures `MTLPurgeableState.volatile` (`Compositor.enterIdleMemoryReclaim`) so macOS reclaims GPU driver heap. Reset `lastPhysicsStepTime` on cold wake to avoid a 50 ms first-frame jump.
+5. **Never allocate per-frame glyph or symbol entries during animation:** Keep `pointSize` fixed for animated SF Symbols and animate size purely on the GPU via `drawSymbol(..., drawScale:)`. Retain every `CTFont` keyed by `ObjectIdentifier` in `GlyphAtlas` so freed fallback fonts cannot alias new addresses.
+6. **`.rgba16Float` NaN mip trap:** Sanitize RGB with `isfinite` before writing to `.rgba16Float` targets — a single NaN poisons the entire 6-mip 13-tap Gaussian blur pyramid into a permanent black box.
+7. **Shared `O(1)` Liquid Glass pyramid:** Build one shared `0.25×` 6-mip `.rgba16Float` pyramid per frame (4×4 box downsample + 13-tap Kawase/Gaussian chain) and draw all glass surfaces in one instanced pass rather than per-view blur passes.
+8. **Hardware vibrant text over glass:** Match Apple's `CAFilter(type: "vibrantColorMatrix")` with `MTLBlendOperation.add` in Dark mode (`+0.95 / +0.30`) and `reverseSubtract` in Light mode (`-1.00 / -0.40`) via `GlyphVibrancy.glassPrimary/glassSecondary`.
+9. **Porter-Duff straight-alpha borders:** When drawing border-only rects (`fill.a == 0`), composite border over fill with exact Porter-Duff straight alpha (`ZeroKitShaders.swift`), never `mix(rgb, border.rgb, bA)` with `max(alpha, bA)` (which squares border alpha).
+10. **Precompiled `.metallib` + lazy PSOs + `MTLBinaryArchive`:** Precompile MSL at build time (`Scripts/compile-metallib.sh` → `ZeroKitCompiledShaders.swift`) and build `MTLRenderPipelineState` lazily backed by an on-disk `MTLBinaryArchive`. Never compile MSL from source on the main thread during cold launch.
+11. **O(N/256) virtualization for huge documents:** Partition variable-height lists/Markdown into 256-block summary chunks (`Lab3_Markdown100MB.swift`) so column reflow runs in sub-millisecond time and `0% ↔ 100%` teleports render visible blocks synchronously in the same command buffer.
+12. **Trackpad gesture isolation:** Preserve `scrollAxisLock` across `phase == .ended → momentumPhase`, ignore post-flick `momentumPhase` for discrete row swipe actions, propagate `.cancelled` without committing destructive actions, and never synthesize a zero-delta movement sample on terminal `.ended`.
+13. **macOS `Command` shortcuts & IME hygiene:** Route `⌘` shortcuts in `performKeyEquivalent(with:)` (AppKit does not deliver `⌘` keys to `keyDown`), guard embedded SwiftUI/AppKit text responders, return a valid `NSRange` (never `NSNotFound`) from `selectedRange()` for CJK IMEs, cancel marked text via `setMarkedText("", selectedRangeRelative: 0..<0)` on Escape, and unmark outgoing editors before switching focus.
+14. **Lazy, non-mutating `NSAccessibility`:** Build `ZeroKitAXElement` trees strictly on demand when VoiceOver queries `accessibilityChildren()`, cache per `sceneGeneration`, and ALWAYS call `super.setAccessibilityValue(...)` during internal sync (never the mutating override).

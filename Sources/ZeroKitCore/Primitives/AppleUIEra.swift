@@ -1,0 +1,566 @@
+import CoreGraphics
+import Foundation
+import simd
+
+/// Selects the platform-authentic 40-year Apple UI timeline:
+/// - `.macOS`: **1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2007 OS X Leopard → 2014 OS X Yosemite → 2026 Liquid Glass**
+/// - `.iOS`:   **1984 System 1 → 2001 OS X Aqua → 2007 iPhone OS 1 → 2012 iOS 6 → 2014 iOS 7 → 2026 Liquid Glass**
+public enum AppleUIEraTimeline: Float, Sendable {
+    case iOS = 0.0
+    case macOS = 1.0
+
+    public static var platformDefault: AppleUIEraTimeline {
+        #if os(macOS)
+        return .macOS
+        #else
+        return .iOS
+        #endif
+    }
+}
+
+/// 40 Years of Apple UI Design — continuous GPU-interpolable 6-era model (`0.0 ... 5.0`).
+/// Exact bit-for-bit identity with calibrated 2026 Liquid Glass at `eraProgress == 5.0`.
+public enum AppleUIEra: Int, CaseIterable, Sendable {
+    case era0 = 0 // 1984 System 1 (both)
+    case era1 = 1 // 1997 Mac OS 8 Platinum (macOS) / 2001 OS X Aqua (iOS)
+    case era2 = 2 // 2001 OS X Aqua (macOS) / 2007 iPhone OS 1 (iOS)
+    case era3 = 3 // 2007 OS X Leopard (macOS) / 2012 iOS 6 (iOS)
+    case era4 = 4 // 2014 OS X Yosemite (macOS) / 2014 iOS 7 (iOS)
+    case era5 = 5 // 2026 Liquid Glass (both)
+
+    public static let maxProgress: Float = 5.0
+    public static let identityThreshold: Float = 4.999
+
+    public var progress: Float { Float(rawValue) }
+
+    public func yearLabel(for timeline: AppleUIEraTimeline = .platformDefault) -> String {
+        switch (timeline, self) {
+        case (_, .era0): return "1984"
+        case (.macOS, .era1): return "1997"
+        case (.iOS, .era1): return "2001"
+        case (.macOS, .era2): return "2001"
+        case (.iOS, .era2): return "2007"
+        case (.macOS, .era3): return "2007"
+        case (.iOS, .era3): return "2012"
+        case (_, .era4): return "2014"
+        case (_, .era5): return "2026"
+        }
+    }
+
+    public func shortName(for timeline: AppleUIEraTimeline = .platformDefault) -> String {
+        switch (timeline, self) {
+        case (_, .era0): return "System 1"
+        case (.macOS, .era1): return "Mac OS 8"
+        case (.iOS, .era1): return "OS X Aqua"
+        case (.macOS, .era2): return "OS X Aqua"
+        case (.iOS, .era2): return "iPhone OS 1"
+        case (.macOS, .era3): return "Leopard"
+        case (.iOS, .era3): return "iOS 6"
+        case (.macOS, .era4): return "Yosemite"
+        case (.iOS, .era4): return "iOS 7"
+        case (_, .era5): return "Liquid Glass"
+        }
+    }
+
+    public func fullLabel(for timeline: AppleUIEraTimeline = .platformDefault) -> String {
+        "\(yearLabel(for: timeline)) · \(shortName(for: timeline))"
+    }
+
+    public var yearLabel: String { yearLabel(for: .platformDefault) }
+    public var shortName: String { shortName(for: .platformDefault) }
+    public var fullLabel: String { fullLabel(for: .platformDefault) }
+
+    public static func nearest(to progress: Float) -> AppleUIEra {
+        let idx = max(0, min(5, Int(progress.rounded())))
+        return AppleUIEra(rawValue: idx) ?? .era5
+    }
+
+    /// Magnetic detent snap for interactive era scrubbers: locks cleanly onto the closest era stop
+    /// when within `snapThreshold` (default 10% of an era interval) while keeping the transition
+    /// out of the detent 100% continuous with zero discontinuity.
+    @inline(__always)
+    public static func snappedProgress(_ raw: Float, snapThreshold: Float = 0.10) -> Float {
+        let clamped = max(0.0, min(maxProgress, raw))
+        if clamped >= maxProgress { return maxProgress }
+        let base = floorf(clamped)
+        let f = clamped - base
+        let t = max(0.0, min(0.45, snapThreshold))
+        if f <= t { return base }
+        if f >= 1.0 - t { return min(maxProgress, base + 1.0) }
+        return base + (f - t) / (1.0 - 2.0 * t)
+    }
+
+    public static func parseCLI(_ raw: String, timeline: AppleUIEraTimeline = .platformDefault) -> Float? {
+        switch raw.lowercased() {
+        case "1984", "system1", "classic", "mac128": return 0.0
+        case "1997", "os8", "macos8", "platinum": return 1.0
+        case "2001", "aqua", "osx", "cheetah": return timeline == .macOS ? 2.0 : 1.0
+        case "2007", "leopard", "iphoneos", "iphoneos1", "mavericks": return timeline == .macOS ? 3.0 : 2.0
+        case "2012", "ios6", "skeuo", "skeuomorphic": return 3.0
+        case "2014", "yosemite", "ios7", "flat": return 4.0
+        case "2026", "2027", "glass", "liquid", "liquidglass": return 5.0
+        default:
+            if let v = Float(raw) { return max(0, min(maxProgress, v)) }
+            return nil
+        }
+    }
+
+    /// Smooth piecewise weights `(w0, w1, w2, w3, w4, w5)` summing to `1.0`.
+    @inline(__always)
+    public static func weights(for progress: Float) -> (w0: Float, w1: Float, w2: Float, w3: Float, w4: Float, w5: Float) {
+        let p = max(0.0, min(5.0, progress))
+        @inline(__always)
+        func smooth(_ x: Float) -> Float {
+            let t = max(0, min(1, x))
+            return t * t * (3.0 - 2.0 * t)
+        }
+        if p <= 1.0 {
+            let t = smooth(p)
+            return (1.0 - t, t, 0, 0, 0, 0)
+        } else if p <= 2.0 {
+            let t = smooth(p - 1.0)
+            return (0, 1.0 - t, t, 0, 0, 0)
+        } else if p <= 3.0 {
+            let t = smooth(p - 2.0)
+            return (0, 0, 1.0 - t, t, 0, 0)
+        } else if p <= 4.0 {
+            let t = smooth(p - 3.0)
+            return (0, 0, 0, 1.0 - t, t, 0)
+        } else {
+            let t = smooth(p - 4.0)
+            return (0, 0, 0, 0, 1.0 - t, t)
+        }
+    }
+
+    /// Convenience named weights mapped by timeline (`w84, w97, w01, w07, w12, w14, w26`).
+    @inline(__always)
+    public static func semanticWeights(
+        for progress: Float,
+        timeline: AppleUIEraTimeline = .platformDefault
+    ) -> (w84: Float, w97: Float, w01: Float, w07: Float, w12: Float, w14: Float, w26: Float) {
+        let w = weights(for: progress)
+        if timeline == .macOS {
+            return (w84: w.w0, w97: w.w1, w01: w.w2, w07: w.w3, w12: 0, w14: w.w4, w26: w.w5)
+        } else {
+            return (w84: w.w0, w97: 0, w01: w.w1, w07: w.w2, w12: w.w3, w14: w.w4, w26: w.w5)
+        }
+    }
+
+    @inline(__always)
+    private static func mix4(_ a: SIMD4<Float>, _ b: SIMD4<Float>, _ t: Float) -> SIMD4<Float> {
+        a + (b - a) * t
+    }
+
+    @inline(__always)
+    private static func blend6(
+        _ c0: SIMD4<Float>,
+        _ c1: SIMD4<Float>,
+        _ c2: SIMD4<Float>,
+        _ c3: SIMD4<Float>,
+        _ c4: SIMD4<Float>,
+        _ c5: SIMD4<Float>,
+        w: (w0: Float, w1: Float, w2: Float, w3: Float, w4: Float, w5: Float)
+    ) -> SIMD4<Float> {
+        c0 * w.w0 + c1 * w.w1 + c2 * w.w2 + c3 * w.w3 + c4 * w.w4 + c5 * w.w5
+    }
+
+    /// Smoothly morphs corner radii across 40 years of Apple design language.
+    /// Exact identity when `eraProgress >= identityThreshold`.
+    public static func morphRadius(
+        _ radiusPt: Float,
+        rectPt: CGRect,
+        eraProgress: Float,
+        timeline: AppleUIEraTimeline = .platformDefault
+    ) -> Float {
+        guard eraProgress < identityThreshold, radiusPt > 0.25 else { return radiusPt }
+        let sw = semanticWeights(for: eraProgress, timeline: timeline)
+        let minSide = Float(min(rectPt.width, rectPt.height))
+        let maxSide = Float(max(rectPt.width, rectPt.height))
+        let isTinyDot = maxSide <= 24 && abs(maxSide - minSide) <= 4
+        let isPerfectCircle = minSide >= 44.0 && abs(maxSide - minSide) <= 2.0 && radiusPt >= minSide * 0.48
+        let isPill = radiusPt >= minSide * 0.40
+
+        let r84: Float = isPerfectCircle ? radiusPt : (isTinyDot ? min(radiusPt, 2.0) : 0.0)
+        let r97: Float = isPerfectCircle ? radiusPt : (isTinyDot ? min(radiusPt, 4.0) : min(radiusPt, 2.0))
+        let r01: Float = isPerfectCircle ? radiusPt : (isPill ? (minSide * 0.5) : min(radiusPt, 6.0))
+        let r07: Float = isPerfectCircle ? radiusPt : (timeline == .macOS ? (isPill ? min(radiusPt, 5.0) : min(radiusPt, 5.0)) : (isTinyDot ? radiusPt : min(radiusPt, 8.0)))
+        let r12: Float = isPerfectCircle ? radiusPt : (isTinyDot ? radiusPt : (isPill ? min(radiusPt, 9.0) : min(radiusPt, 10.0)))
+        let r14: Float = isPerfectCircle ? radiusPt : (timeline == .macOS ? (isPill ? min(radiusPt, 5.0) : min(radiusPt, 4.5)) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
+        let r26: Float = radiusPt
+        return r84 * sw.w84 + r97 * sw.w97 + r01 * sw.w01 + r07 * sw.w07 + r12 * sw.w12 + r14 * sw.w14 + r26 * sw.w26
+    }
+
+    /// Morphs arbitrary fill colors cleanly across eras (exact identity at `eraProgress >= identityThreshold`).
+    public static func morphFill(
+        _ color: SIMD4<Float>,
+        eraProgress: Float,
+        isLightMode: Bool,
+        timeline: AppleUIEraTimeline = .platformDefault
+    ) -> SIMD4<Float> {
+        guard eraProgress < identityThreshold else { return color }
+        let sw = semanticWeights(for: eraProgress, timeline: timeline)
+        var out = color
+        let chroma = max(color.x, max(color.y, color.z)) - min(color.x, min(color.y, color.z))
+        let lum = color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
+
+        // Primary-pill detector: only genuine dark-ink primary buttons (`lum < 0.095` from `UIPrimitives.button(.primary)`
+        // or Light Mode dark buttons) should invert to black/charcoal/Aqua-blue/Leopard-graphite.
+        // Dark Mode card/panel/code surfaces (`0.10 <= lum <= 0.25`) must ALWAYS map to crisp light era paper!
+        let isInvertedPrimaryPill = (chroma < 0.12 && color.w > 0.88 && (lum < 0.105 || (isLightMode && lum < 0.22)))
+
+        // 1997 Mac OS 8 Platinum: Always crisp Platinum cool gray + depressed charcoal active pills + lavender-indigo accents!
+        if sw.w97 > 0.001 {
+            let target97: SIMD4<Float>
+            if chroma > 0.22 && color.w > 0.55 {
+                target97 = SIMD4<Float>(0.36, 0.36, 0.76, color.w)
+            } else if isInvertedPrimaryPill {
+                target97 = SIMD4<Float>(0.36, 0.36, 0.40, color.w)
+            } else if color.w >= 0.25 && color.w <= 0.68 && lum < 0.15 {
+                target97 = color
+            } else if color.w > 0.72 {
+                target97 = SIMD4<Float>(0.915, 0.915, 0.922, max(color.w, 0.98))
+            } else {
+                target97 = SIMD4<Float>(0.80, 0.80, 0.82, color.w)
+            }
+            out = mix4(out, target97, sw.w97)
+        }
+
+        // 2001 OS X Aqua: Always authentic classic bright Aqua pinstripes + Cobalt Blue primary pills!
+        if sw.w01 > 0.001 {
+            if isInvertedPrimaryPill {
+                out = mix4(out, SIMD4<Float>(0.08, 0.44, 0.92, color.w), sw.w01)
+            } else if chroma < 0.12 && color.w > 0.72 {
+                let aquaNeutral = SIMD4<Float>(0.975, 0.980, 0.992, max(color.w, 0.95))
+                out = mix4(out, aquaNeutral, sw.w01 * 0.88)
+            }
+        }
+
+        // 2007 OS X Leopard (Brushed Aluminum + Graphite/Sapphire) / 2007 iPhone OS 1 (Steel Blue)
+        if sw.w07 > 0.001 {
+            if isInvertedPrimaryPill {
+                let target07 = (timeline == .macOS)
+                    ? SIMD4<Float>(0.24, 0.27, 0.32, color.w) // Leopard recessed dark-graphite active tab!
+                    : SIMD4<Float>(0.22, 0.36, 0.56, color.w) // iPhone OS 1 glossy steel-blue active button!
+                out = mix4(out, target07, sw.w07)
+            } else if chroma < 0.12 && color.w > 0.72 {
+                let neutral07 = (timeline == .macOS)
+                    ? SIMD4<Float>(0.94, 0.945, 0.952, max(color.w, 0.96))
+                    : SIMD4<Float>(0.97, 0.975, 0.985, max(color.w, 0.96))
+                out = mix4(out, neutral07, sw.w07 * 0.88)
+            }
+        }
+
+        // 2012 iOS 6: Glossy sapphire primary pills + warm linen cards
+        if sw.w12 > 0.001 {
+            if isLightMode && chroma < 0.10 && lum < 0.22 && color.w > 0.82 {
+                out = mix4(out, SIMD4<Float>(0.14, 0.44, 0.86, color.w), sw.w12)
+            } else if chroma < 0.12 && color.w > 0.72 {
+                let ios6Card = isLightMode
+                    ? SIMD4<Float>(0.985, 0.985, 0.98, max(color.w, 0.96))
+                    : SIMD4<Float>(0.16, 0.175, 0.205, max(color.w, 0.96))
+                out = mix4(out, ios6Card, sw.w12 * 0.72)
+            }
+        }
+
+        // 2014 OS X Yosemite: ALWAYS authentic Light Mode chrome & cards on macOS!
+        if sw.w14 > 0.001 && timeline == .macOS {
+            if isInvertedPrimaryPill {
+                out = mix4(out, SIMD4<Float>(0.0, 0.478, 1.0, color.w), sw.w14)
+            } else if chroma < 0.12 && color.w > 0.72 {
+                let yosCard = SIMD4<Float>(0.975, 0.975, 0.980, max(color.w, 0.96))
+                out = mix4(out, yosCard, sw.w14 * 0.90)
+            } else if chroma < 0.12 && color.w > 0.18 && lum < 0.25 {
+                out = mix4(out, SIMD4<Float>(0.92, 0.925, 0.94, max(color.w, 0.82)), sw.w14 * 0.85)
+            }
+        }
+
+        // 1984 System 1: Stark 1-bit paper & ink!
+        if sw.w84 > 0.001 {
+            let target84: SIMD4<Float>
+            if chroma > 0.22 && color.w > 0.55 {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w)
+            } else if color.w >= 0.25 && color.w <= 0.68 && lum < 0.15 {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, 0.86)
+            } else if color.w < 0.20 {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w * 0.85)
+            } else if isInvertedPrimaryPill {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w)
+            } else {
+                target84 = SIMD4<Float>(1.0, 1.0, 1.0, max(color.w, 0.98))
+            }
+            out = mix4(out, target84, sw.w84)
+        }
+        return out
+    }
+
+    /// Ensures text & SF symbols remain razor-sharp across all 6 eras.
+    public static func morphGlyph(
+        color: SIMD4<Float>,
+        vibrancy: GlyphVibrancy,
+        eraProgress: Float,
+        isLightMode: Bool,
+        timeline: AppleUIEraTimeline = .platformDefault
+    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
+        guard eraProgress < identityThreshold else { return (color, vibrancy) }
+        let sw = semanticWeights(for: eraProgress, timeline: timeline)
+
+        var outColor = color
+        var outVib = vibrancy
+        let forceLightChrome = max(sw.w84, max(sw.w97, max(sw.w01, max(sw.w07, timeline == .macOS ? sw.w14 : 0))))
+        if vibrancy != .none && eraProgress < 4.55 {
+            outVib = .none
+            let isSecondary = (color.x < 0.65)
+            let darkInk = isSecondary ? SIMD4<Float>(0.24, 0.26, 0.30, 0.92) : SIMD4<Float>(0.06, 0.07, 0.09, 0.96)
+            let lightInk = isSecondary ? SIMD4<Float>(0.80, 0.83, 0.88, 0.90) : SIMD4<Float>(0.97, 0.98, 1.0, 0.98)
+            let eraInk = (isLightMode || (timeline == .macOS && sw.w14 > 0.35)) ? darkInk : lightInk
+            outColor = mix4(eraInk, SIMD4<Float>(0, 0, 0, isSecondary ? 0.82 : 1.0), forceLightChrome)
+        }
+
+        if sw.w84 > 0.001 {
+            let chroma = max(outColor.x, max(outColor.y, outColor.z)) - min(outColor.x, min(outColor.y, outColor.z))
+            let lum = outColor.x * 0.2126 + outColor.y * 0.7152 + outColor.z * 0.0722
+            let target84: SIMD4<Float>
+            if lum > 0.88 && chroma < 0.10 {
+                target84 = SIMD4<Float>(1.0, 1.0, 1.0, outColor.w)
+            } else if chroma > 0.22 {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, outColor.w)
+            } else {
+                target84 = SIMD4<Float>(0.0, 0.0, 0.0, max(0.65, outColor.w))
+            }
+            outColor = mix4(outColor, target84, sw.w84)
+        }
+        return (outColor, outVib)
+    }
+
+    /// Resolves a smoothly blended `ZeroKitPalette` for `eraProgress` and `timeline`.
+    /// Exact identity with `ZeroKitPalette.resolved(...)` when `eraProgress >= identityThreshold`.
+    public static func palette(
+        isLight: Bool,
+        eraProgress: Float,
+        timeline: AppleUIEraTimeline = .platformDefault,
+        reduceTransparency: Bool = false,
+        increaseContrast: Bool = false
+    ) -> ZeroKitPalette {
+        let p26 = ZeroKitPalette.resolved(
+            isLight: isLight,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        )
+        guard eraProgress < identityThreshold else { return p26 }
+        let w = weights(for: eraProgress)
+
+        // 1984 System 1 (Always crisp Macintosh 128K paper + pure black ink)
+        let p84 = ZeroKitPalette(
+            isLight: true,
+            light: 1.0,
+            canvasBg: SIMD4<Float>(0.90, 0.90, 0.89, 1.0),
+            surface: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            surfaceSubtle: SIMD4<Float>(0.0, 0.0, 0.0, 0.08),
+            border: SIMD4<Float>(0.0, 0.0, 0.0, 0.92),
+            borderStrong: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            textPrimary: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            textSecondary: SIMD4<Float>(0.0, 0.0, 0.0, 0.78),
+            textMuted: SIMD4<Float>(0.0, 0.0, 0.0, 0.56),
+            accent: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            accentSoft: SIMD4<Float>(0.0, 0.0, 0.0, 0.14),
+            good: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            warn: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            danger: SIMD4<Float>(0.0, 0.0, 0.0, 1.0),
+            glassTint: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            glassBorder: SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+        )
+
+        // 1997 Mac OS 8 Platinum (Iconic #DDDDDD chiseled gray + #6666CC Lavender-Indigo highlight)
+        let p97 = ZeroKitPalette(
+            isLight: true,
+            light: 1.0,
+            canvasBg: SIMD4<Float>(0.867, 0.867, 0.867, 1.0),
+            surface: SIMD4<Float>(0.867, 0.867, 0.867, 1.0),
+            surfaceElevated: SIMD4<Float>(0.910, 0.910, 0.910, 1.0),
+            surfaceSubtle: SIMD4<Float>(0.0, 0.0, 0.0, 0.08),
+            border: SIMD4<Float>(0.45, 0.45, 0.45, 0.85),
+            borderStrong: SIMD4<Float>(0.15, 0.15, 0.15, 1.0),
+            textPrimary: SIMD4<Float>(0.0, 0.0, 0.0, 0.98),
+            textSecondary: SIMD4<Float>(0.18, 0.18, 0.20, 0.88),
+            textMuted: SIMD4<Float>(0.34, 0.34, 0.36, 0.72),
+            accent: SIMD4<Float>(0.36, 0.36, 0.78, 1.0),
+            accentSoft: SIMD4<Float>(0.40, 0.40, 0.82, 0.22),
+            good: SIMD4<Float>(0.12, 0.52, 0.18, 1.0),
+            warn: SIMD4<Float>(0.80, 0.46, 0.05, 1.0),
+            danger: SIMD4<Float>(0.76, 0.12, 0.12, 1.0),
+            glassTint: SIMD4<Float>(0.867, 0.867, 0.867, 1.0),
+            glassBorder: SIMD4<Float>(0.20, 0.20, 0.20, 1.0)
+        )
+
+        // 2001 Mac OS X Aqua (Always authentic bright Cheetah white pinstripes + lickable Cobalt Aqua blue!)
+        let p01 = ZeroKitPalette(
+            isLight: true,
+            light: 1.0,
+            canvasBg: SIMD4<Float>(0.935, 0.945, 0.962, 1.0),
+            surface: SIMD4<Float>(0.985, 0.990, 1.0, 1.0),
+            surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            surfaceSubtle: SIMD4<Float>(0.10, 0.30, 0.65, 0.08),
+            border: SIMD4<Float>(0.42, 0.48, 0.56, 0.42),
+            borderStrong: SIMD4<Float>(0.30, 0.38, 0.50, 0.65),
+            textPrimary: SIMD4<Float>(0.05, 0.07, 0.11, 0.96),
+            textSecondary: SIMD4<Float>(0.20, 0.25, 0.33, 0.82),
+            textMuted: SIMD4<Float>(0.35, 0.40, 0.48, 0.62),
+            accent: SIMD4<Float>(0.08, 0.47, 0.96, 1.0),
+            accentSoft: SIMD4<Float>(0.08, 0.47, 0.96, 0.18),
+            good: SIMD4<Float>(0.12, 0.68, 0.24, 1.0),
+            warn: SIMD4<Float>(0.95, 0.58, 0.05, 1.0),
+            danger: SIMD4<Float>(0.90, 0.16, 0.16, 1.0),
+            glassTint: SIMD4<Float>(0.88, 0.92, 0.98, 0.82),
+            glassBorder: SIMD4<Float>(0.48, 0.56, 0.68, 0.75)
+        )
+
+        // 2012 iOS 6 (Woven slate linen, rich steel-blue chrome, classic sapphire & glossy highlights)
+        let p12 = ZeroKitPalette(
+            isLight: isLight,
+            light: isLight ? 1.0 : 0.0,
+            canvasBg: isLight ? SIMD4<Float>(0.81, 0.84, 0.88, 1.0) : SIMD4<Float>(0.125, 0.138, 0.162, 1.0),
+            surface: isLight ? SIMD4<Float>(0.97, 0.97, 0.96, 1.0) : SIMD4<Float>(0.175, 0.192, 0.222, 1.0),
+            surfaceElevated: isLight ? SIMD4<Float>(1.0, 1.0, 0.99, 1.0) : SIMD4<Float>(0.215, 0.235, 0.270, 1.0),
+            surfaceSubtle: isLight ? SIMD4<Float>(0.15, 0.24, 0.38, 0.09) : SIMD4<Float>(1.0, 1.0, 1.0, 0.09),
+            border: isLight ? SIMD4<Float>(0.36, 0.40, 0.46, 0.52) : SIMD4<Float>(0.0, 0.0, 0.0, 0.58),
+            borderStrong: isLight ? SIMD4<Float>(0.26, 0.30, 0.38, 0.74) : SIMD4<Float>(0.80, 0.86, 0.96, 0.28),
+            textPrimary: isLight ? SIMD4<Float>(0.09, 0.11, 0.15, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96),
+            textSecondary: isLight ? SIMD4<Float>(0.26, 0.30, 0.38, 0.84) : SIMD4<Float>(0.72, 0.76, 0.84, 0.82),
+            textMuted: isLight ? SIMD4<Float>(0.40, 0.44, 0.50, 0.65) : SIMD4<Float>(0.55, 0.60, 0.68, 0.62),
+            accent: SIMD4<Float>(0.12, 0.42, 0.86, 1.0),
+            accentSoft: SIMD4<Float>(0.12, 0.42, 0.86, 0.18),
+            good: SIMD4<Float>(0.24, 0.72, 0.26, 1.0),
+            warn: SIMD4<Float>(0.92, 0.54, 0.06, 1.0),
+            danger: SIMD4<Float>(0.82, 0.15, 0.17, 1.0),
+            glassTint: isLight ? SIMD4<Float>(0.76, 0.81, 0.87, 0.92) : SIMD4<Float>(0.18, 0.20, 0.24, 0.92),
+            glassBorder: isLight ? SIMD4<Float>(0.34, 0.40, 0.50, 0.80) : SIMD4<Float>(0.75, 0.82, 0.92, 0.35)
+        )
+
+        // 2014 OS X Yosemite / iOS 7 (Ultra-clean flat hairline frosted surfaces, vivid #007AFF blue)
+        // Historically, OS X 10.10 Yosemite app windows were ALWAYS Light Mode (macOS Dark Mode for windows arrived in 10.14 Mojave!).
+        let yosLight = (timeline == .macOS) ? true : isLight
+        let p14 = ZeroKitPalette(
+            isLight: yosLight,
+            light: yosLight ? 1.0 : 0.0,
+            canvasBg: timeline == .macOS
+                ? (yosLight ? SIMD4<Float>(0.925, 0.925, 0.925, 1.0) : SIMD4<Float>(0.145, 0.148, 0.156, 1.0))
+                : (yosLight ? SIMD4<Float>(0.950, 0.950, 0.968, 1.0) : SIMD4<Float>(0.068, 0.072, 0.086, 1.0)),
+            surface: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.195, 0.198, 0.210, 1.0),
+            surfaceElevated: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.235, 0.238, 0.252, 1.0),
+            surfaceSubtle: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(1.0, 1.0, 1.0, 0.06),
+            border: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14) : SIMD4<Float>(1.0, 1.0, 1.0, 0.14),
+            borderStrong: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(1.0, 1.0, 1.0, 0.22),
+            textPrimary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(0.97, 0.97, 0.99, 0.95),
+            textSecondary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.64) : SIMD4<Float>(0.92, 0.93, 0.98, 0.62),
+            textMuted: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.52) : SIMD4<Float>(0.92, 0.93, 0.98, 0.42),
+            accent: SIMD4<Float>(0.0, 0.478, 1.0, 1.0),
+            accentSoft: SIMD4<Float>(0.0, 0.478, 1.0, 0.14),
+            good: SIMD4<Float>(0.298, 0.851, 0.392, 1.0),
+            warn: SIMD4<Float>(1.0, 0.584, 0.0, 1.0),
+            danger: SIMD4<Float>(1.0, 0.231, 0.188, 1.0),
+            glassTint: yosLight ? SIMD4<Float>(0.96, 0.96, 0.97, 0.74) : SIMD4<Float>(0.15, 0.155, 0.17, 0.74),
+            glassBorder: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
+        )
+
+        // 2007 OS X Leopard (Unified Brushed Aluminum chrome + solid #EDEDED canvas + deep refined Sapphire Aqua)
+        // / 2007 iPhone OS 1 (Classic steel-blue glossy chrome + pinstripe slate)
+        let p07 = ZeroKitPalette(
+            isLight: true,
+            light: 1.0,
+            canvasBg: timeline == .macOS ? SIMD4<Float>(0.929, 0.929, 0.929, 1.0) : SIMD4<Float>(0.773, 0.800, 0.831, 1.0),
+            surface: SIMD4<Float>(0.985, 0.985, 0.988, 1.0),
+            surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            surfaceSubtle: SIMD4<Float>(0.0, 0.0, 0.0, 0.065),
+            border: SIMD4<Float>(0.44, 0.44, 0.46, 0.55),
+            borderStrong: SIMD4<Float>(0.32, 0.32, 0.35, 0.78),
+            textPrimary: SIMD4<Float>(0.06, 0.06, 0.08, 0.96),
+            textSecondary: SIMD4<Float>(0.24, 0.24, 0.27, 0.85),
+            textMuted: SIMD4<Float>(0.42, 0.42, 0.45, 0.66),
+            accent: timeline == .macOS ? SIMD4<Float>(0.11, 0.43, 0.89, 1.0) : SIMD4<Float>(0.20, 0.39, 0.67, 1.0),
+            accentSoft: SIMD4<Float>(0.11, 0.43, 0.89, 0.18),
+            good: SIMD4<Float>(0.16, 0.65, 0.24, 1.0),
+            warn: SIMD4<Float>(0.92, 0.56, 0.05, 1.0),
+            danger: SIMD4<Float>(0.84, 0.15, 0.15, 1.0),
+            glassTint: timeline == .macOS ? SIMD4<Float>(0.78, 0.78, 0.79, 0.96) : SIMD4<Float>(0.44, 0.53, 0.64, 0.96),
+            glassBorder: SIMD4<Float>(0.34, 0.34, 0.37, 0.85)
+        )
+
+        let p1 = (timeline == .macOS) ? p97 : p01
+        let p2 = (timeline == .macOS) ? p01 : p07
+        let p3 = (timeline == .macOS) ? p07 : p12
+
+        let lightVal = p84.light * w.w0 + p1.light * w.w1 + p2.light * w.w2 + p3.light * w.w3 + p14.light * w.w4 + p26.light * w.w5
+        return ZeroKitPalette(
+            isLight: lightVal >= 0.5,
+            light: lightVal,
+            canvasBg: blend6(p84.canvasBg, p1.canvasBg, p2.canvasBg, p3.canvasBg, p14.canvasBg, p26.canvasBg, w: w),
+            surface: blend6(p84.surface, p1.surface, p2.surface, p3.surface, p14.surface, p26.surface, w: w),
+            surfaceElevated: blend6(p84.surfaceElevated, p1.surfaceElevated, p2.surfaceElevated, p3.surfaceElevated, p14.surfaceElevated, p26.surfaceElevated, w: w),
+            surfaceSubtle: blend6(p84.surfaceSubtle, p1.surfaceSubtle, p2.surfaceSubtle, p3.surfaceSubtle, p14.surfaceSubtle, p26.surfaceSubtle, w: w),
+            border: blend6(p84.border, p1.border, p2.border, p3.border, p14.border, p26.border, w: w),
+            borderStrong: blend6(p84.borderStrong, p1.borderStrong, p2.borderStrong, p3.borderStrong, p14.borderStrong, p26.borderStrong, w: w),
+            textPrimary: blend6(p84.textPrimary, p1.textPrimary, p2.textPrimary, p3.textPrimary, p14.textPrimary, p26.textPrimary, w: w),
+            textSecondary: blend6(p84.textSecondary, p1.textSecondary, p2.textSecondary, p3.textSecondary, p14.textSecondary, p26.textSecondary, w: w),
+            textMuted: blend6(p84.textMuted, p1.textMuted, p2.textMuted, p3.textMuted, p14.textMuted, p26.textMuted, w: w),
+            accent: blend6(p84.accent, p1.accent, p2.accent, p3.accent, p14.accent, p26.accent, w: w),
+            accentSoft: blend6(p84.accentSoft, p1.accentSoft, p2.accentSoft, p3.accentSoft, p14.accentSoft, p26.accentSoft, w: w),
+            good: blend6(p84.good, p1.good, p2.good, p3.good, p14.good, p26.good, w: w),
+            warn: blend6(p84.warn, p1.warn, p2.warn, p3.warn, p14.warn, p26.warn, w: w),
+            danger: blend6(p84.danger, p1.danger, p2.danger, p3.danger, p14.danger, p26.danger, w: w),
+            glassTint: blend6(p84.glassTint, p1.glassTint, p2.glassTint, p3.glassTint, p14.glassTint, p26.glassTint, w: w),
+            glassBorder: blend6(p84.glassBorder, p1.glassBorder, p2.glassBorder, p3.glassBorder, p14.glassBorder, p26.glassBorder, w: w)
+        )
+    }
+}
+
+/// Smooth cinematic 120 Hz auto-sweep controller across 40 years of Apple UI history (`2026 -> 1984 -> 2026`).
+public struct AppleUIEraTour: Sendable {
+    public var isRunning: Bool = false
+    public var phase: Float = 0
+
+    private static let stops: [(dwell: Float, travel: Float, era: Float)] = [
+        (0.45, 0.75, 4.0),
+        (0.60, 0.75, 3.0),
+        (0.60, 0.75, 2.0),
+        (0.60, 0.75, 1.0),
+        (0.65, 0.80, 0.0),
+        (0.85, 1.50, 5.0)
+    ]
+
+    public init() {}
+
+    public mutating func toggle(currentEra: Float) {
+        if isRunning {
+            isRunning = false
+        } else {
+            isRunning = true
+            phase = (currentEra < 0.5) ? 6.7 : 0
+        }
+    }
+
+    public mutating func step(dt: Float, eraProgress: inout Float) -> Bool {
+        guard isRunning else { return false }
+        let total = Self.stops.reduce(Float(0)) { $0 + $1.dwell + $1.travel }
+        phase = (phase + dt).truncatingRemainder(dividingBy: total)
+        var t = phase
+        var prevEra: Float = AppleUIEra.maxProgress
+        for s in Self.stops {
+            if t < s.dwell {
+                eraProgress = prevEra
+                return true
+            }
+            t -= s.dwell
+            if t < s.travel {
+                let u = max(0, min(1, t / s.travel))
+                let smooth = u * u * (3 - 2 * u)
+                eraProgress = prevEra + (s.era - prevEra) * smooth
+                return true
+            }
+            t -= s.travel
+            prevEra = s.era
+        }
+        eraProgress = AppleUIEra.maxProgress
+        return true
+    }
+}

@@ -1,0 +1,487 @@
+import CoreGraphics
+import Foundation
+import Metal
+import QuartzCore
+import simd
+import ZeroKitCore
+
+extension Lab12TimeMachineDesktop {
+    // MARK: - Shared Era-Authentic Window Frame & Titlebar (100% Continuous Weight-Driven Morphing)
+
+    @inline(__always)
+    private func tmHex(_ hex: UInt32, _ a: Float = 1) -> SIMD4<Float> {
+        SIMD4<Float>(
+            Float((hex >> 16) & 0xFF) / 255.0,
+            Float((hex >> 8) & 0xFF) / 255.0,
+            Float(hex & 0xFF) / 255.0,
+            a
+        )
+    }
+
+    @inline(__always)
+    private func tmWithAlpha(_ c: SIMD4<Float>, _ mul: Float) -> SIMD4<Float> {
+        SIMD4<Float>(c.x, c.y, c.z, c.w * max(0, min(1, mul)))
+    }
+
+    func drawEraWindowFrame(
+        ctx: RenderContext,
+        rect: CGRect,
+        deskClip: CGRect,
+        title: String,
+        titlebarHitID: String,
+        closeID: String,
+        minID: String,
+        zoomID: String,
+        sw: (w84: Float, w97: Float, w01: Float, w07: Float, w12: Float, w14: Float, w26: Float),
+        isActive: Bool,
+        isUtilityDialog: Bool = false,
+        sidebarWidth: CGFloat = 0,
+        layer: RenderLayer,
+        zBase: Int
+    ) -> CGRect {
+        let w84 = sw.w84
+        let w97 = sw.w97
+        let w01 = sw.w01
+        let w07 = sw.w07 + sw.w12
+        let w14 = sw.w14
+        let w26 = sw.w26
+        let wClassic = w84 + w97
+        let wModern = w01 + w07 + w14 + w26
+        let wOpaque = w84 + w97 + w01 + w07 + w14
+
+        // Authentic per-era window corner radii, proportionally scaled by virtual desktop uiScale:
+        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt top / 0pt bottom · 2007: 5pt top / 0pt bottom
+        // 2014: 5.5pt all 4 corners · 2026: 16pt continuous all 4 corners (live macOS 27.2 NSWindow._cornerRadius)
+        let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
+        let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14 + 16.0 * w26) * uiScale
+        let botR: Float = (5.5 * w14 + 16.0 * w26) * uiScale
+        let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 24.0 * w01 + 24.0 * w07 + 24.0 * w14 + 34.0 * w26)
+
+        let black = SIMD4<Float>(0, 0, 0, 1)
+        let white = SIMD4<Float>(1, 1, 1, 1)
+        let platinum = isActive ? tmHex(0xCCCCCC) : tmHex(0xEBEBED)
+        let shade97 = isActive ? tmHex(0x88888E) : tmHex(0xB4B4B8)
+
+        // MARK: 1. Continuous Drop Shadow
+        let hardShadowA = 1.0 * w84 + 0.55 * w97
+        if hardShadowA > 0.005 {
+            let hsCol = SIMD4<Float>(0, 0, 0, hardShadowA)
+            ctx.addRect(CGRect(x: rect.maxX, y: rect.minY + 1.5, width: 1.5, height: rect.height), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: rect.minX + 1.5, y: rect.maxY, width: rect.width - (w97 > 0.01 ? 1.5 * CGFloat(w97) : 0), height: 1.5), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+        }
+        if wModern > 0.005 {
+            let invM = 1.0 / wModern
+            let m01 = w01 * invM, m07 = w07 * invM, m14 = w14 * invM, m26 = w26 * invM
+            let s1: Float = isActive
+                ? (22.0 * m01 + 26.0 * m07 + 24.0 * m14 + 26.0 * m26)
+                : (12.0 * m01 + 13.0 * m07 + 14.0 * m14 + 14.0 * m26)
+            let oy1: Float = isActive
+                ? (11.0 * m01 + 14.0 * m07 + 12.0 * m14 + 12.0 * m26)
+                : (5.0 * m01 + 6.0 * m07 + 6.0 * m14 + 6.0 * m26)
+            let a26Primary: Float = isActive ? (ctx.isLightMode ? 0.26 : 0.48) : (ctx.isLightMode ? 0.14 : 0.30)
+            let a1: Float = (isActive
+                ? (0.44 * m01 + 0.56 * m07 + 0.34 * m14 + a26Primary * m26)
+                : (0.24 * m01 + 0.30 * m07 + 0.18 * m14 + a26Primary * m26)) * wModern
+            ctx.addSoftShadow(rect, radiusPt: topR, sigmaPt: s1, offsetYPt: oy1, color: SIMD4(0, 0, 0, a1), clipPt: deskClip, layer: layer)
+
+            let wSec = w01 + w07 + w14
+            if wSec > 0.005 {
+                let invS = 1.0 / wSec
+                let k01 = w01 * invS, k07 = w07 * invS, k14 = w14 * invS
+                let s2: Float = (isActive ? 6.0 : 3.0) * k01 + 3.0 * k07 + 1.5 * k14
+                let oy2: Float = (isActive ? 3.0 : 1.5) * k01 + 1.5 * k07 + 0.5 * k14
+                let a2: Float = ((isActive ? 0.28 : 0.14) * k01 + (isActive ? 0.30 : 0.16) * k07 + 0.18 * k14) * wSec
+                ctx.addSoftShadow(rect, radiusPt: topR, sigmaPt: s2, offsetYPt: oy2, color: SIMD4(0, 0, 0, a2), clipPt: deskClip, layer: layer)
+            }
+        }
+
+        let tbR = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: titleH)
+        let tbClip = tbR.intersection(deskClip)
+        let insetW: CGFloat = CGFloat(4.5 * w97)
+        let contentR = CGRect(
+            x: rect.minX + insetW,
+            y: tbR.maxY,
+            width: max(40, rect.width - insetW * 2),
+            height: max(40, rect.maxY - insetW - tbR.maxY)
+        )
+
+        // MARK: 2. Continuous Window Body + Titlebar Backgrounds
+        let bodyIsDark26 = !ctx.isLightMode && w14 < 0.50
+
+        if w26 > 0.005 {
+            // 2014 -> 2026 continuous morph: topR == botR across [4.0, 5.0], so Mode 8 smoothly blends
+            // Yosemite #F6F6F6 (via tint = w14) into live-reversed macOS 27.2 CUIWindowFrameLayer (#1E1E1E + 10% CAChameleon)!
+            let blend14: Float = w14 / max(0.001, w14 + w26)
+            let blendTint: SIMD4<Float>? = blend14 > 0.005 ? tmHex(0xF6F6F6, blend14) : nil
+            let rim14 = SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
+            let rim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.14)
+            let outerRim = lerpColor(rim26, rim14, blend14)
+            ctx.addAppleWindowMaterial(
+                rect,
+                radiusPt: topR,
+                variant: .windowBackground,
+                tint: blendTint,
+                border: outerRim,
+                borderWidthPt: 0.75,
+                continuous: true,
+                clipPt: deskClip,
+                layer: layer
+            )
+        } else if wOpaque > 0.005 {
+            // 1984 -> 2014 continuous opaque window body with smoothly morphing topR / botR!
+            let invO = 1.0 / wOpaque
+            let o84 = w84 * invO, o97 = w97 * invO, o01 = w01 * invO, o07 = w07 * invO, o14 = w14 * invO
+
+            let bodyBg = white * o84
+                + platinum * o97
+                + tmHex(0xF4F5F9) * o01
+                + tmHex(0xE8E8E8) * o07
+                + tmHex(0xF6F6F6) * o14
+            let rimCol = black * o84
+                + black * o97
+                + SIMD4<Float>(0.32, 0.36, 0.44, 0.55) * o01
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.45 : 0.28) * o07
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
+            let rimW: Float = 1.25 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.65 * o14
+
+            let lowerClip = CGRect(x: rect.minX, y: tbR.maxY - 1, width: rect.width, height: max(0, rect.maxY - tbR.maxY + 1)).intersection(deskClip)
+            if !lowerClip.isNull && lowerClip.height > 0 {
+                let lowerShape = CGRect(
+                    x: rect.minX,
+                    y: tbR.maxY - CGFloat(botR) * 2 - 4,
+                    width: rect.width,
+                    height: max(10, rect.maxY - tbR.maxY + CGFloat(botR) * 2 + 4)
+                )
+                ctx.addRect(lowerShape, radiusPt: botR, fill: bodyBg, border: rimCol, borderWidthPt: rimW, clipPt: lowerClip, layer: layer, bypassEraMorph: true)
+            }
+
+            // 1997 Mac OS 8 Platinum 3D frame bevels & recessed content well (fades & scales smoothly on w97)
+            if w97 > 0.01 {
+                let inner = rect.insetBy(dx: 1, dy: 1)
+                let hi97 = tmWithAlpha(white, w97)
+                let sh97 = tmWithAlpha(shade97, w97)
+                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: inner.width - 1, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: 1, height: inner.height - 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.minX + 1, y: inner.maxY - 1, width: inner.width - 1, height: 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.maxX - 1, y: inner.minY + 1, width: 1, height: inner.height - 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+
+                ctx.addRect(contentR, fill: tmHex(0xDDDDDD, w97), clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                let wellDark = tmWithAlpha(isActive ? tmHex(0x555559) : shade97, w97)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: contentR.width + 1, height: 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: 1, height: contentR.height + 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.maxY, width: contentR.width + 2, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.maxX, y: contentR.minY - 1, width: 1, height: contentR.height + 2), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+            }
+        }
+
+        // MARK: 3. Continuous Titlebar Material (1984 -> 1997 -> 2001 -> 2007 Leopard Aluminum -> 2014 Yosemite -> fades into 2026)
+        if wOpaque > 0.005 {
+            let invO = 1.0 / wOpaque
+            let o84 = w84 * invO, o97 = w97 * invO, o01 = w01 * invO, o07 = w07 * invO, o14 = w14 * invO
+
+            let top07 = isActive ? tmHex(0xD4D4D7) : tmHex(0xEAEAEF)
+            let bot07 = isActive ? tmHex(0xA6A6AA) : tmHex(0xD2D2D6)
+            let top14 = isActive ? tmHex(0xECECEE) : tmHex(0xF5F5F7)
+            let bot14 = isActive ? tmHex(0xDCDCE0) : tmHex(0xF5F5F7)
+
+            let tbTop = white * o84 + platinum * o97 + tmHex(0xF8FAFE) * o01 + top07 * o07 + top14 * o14
+            let tbBot = white * o84 + platinum * o97 + tmHex(0xF8FAFE) * o01 + bot07 * o07 + bot14 * o14
+            let tbRim = black * o84 + black * o97 + SIMD4<Float>(0.32, 0.36, 0.44, 0.55) * o01
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.45 : 0.28) * o07
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
+            let tbRimW: Float = 1.25 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.60 * o14
+
+            let tbShape = CGRect(x: tbR.minX, y: tbR.minY, width: tbR.width, height: tbR.height + CGFloat(topR) * 2 + 2)
+            // Top rounded cap (clipped to tbClip) + exact full-titleH gradient interior so Leopard & Yosemite gradients never clip early
+            ctx.addRect(tbShape, radiusPt: topR, fill: tbTop, fillBottom: tbBot, border: tbRim, borderWidthPt: tbRimW, opacity: wOpaque, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            if (w07 + w14) > 0.01 {
+                let inset: CGFloat = CGFloat(tbRimW)
+                let gradStartY = tbR.minY + CGFloat(topR)
+                if tbR.maxY > gradStartY {
+                    let frac = Float(CGFloat(topR) / max(1, titleH))
+                    ctx.addRect(
+                        CGRect(x: tbR.minX + inset, y: gradStartY, width: max(0, tbR.width - inset * 2), height: tbR.maxY - gradStartY),
+                        fill: lerpColor(tbTop, tbBot, frac),
+                        fillBottom: tbBot,
+                        opacity: wOpaque,
+                        clipPt: tbClip,
+                        layer: layer,
+                        bypassEraMorph: true
+                    )
+                }
+            }
+
+            // 1984 System 1 horizontal black titlebar stripes (smoothly fade on w84)
+            if w84 > 0.01 && isActive {
+                let stripeBlock: CGFloat = 11.0
+                let sy0 = (tbR.minY + 1.25 + (titleH - 2.5 - stripeBlock) * 0.5).rounded()
+                let sCol = SIMD4<Float>(0, 0, 0, w84)
+                for s in 0..<6 {
+                    ctx.addRect(CGRect(x: tbR.minX + 5.25, y: sy0 + CGFloat(s) * 2.0, width: tbR.width - 10.5, height: 1.0), fill: sCol, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                }
+            }
+
+            // 1997 Platinum alternating 6 grooves (smoothly fade on w97)
+            if w97 > 0.01 && isActive {
+                let grooveBlock: CGFloat = 12.0
+                let gy0 = (tbR.minY + 1 + (titleH - 2 - grooveBlock) * 0.5).rounded()
+                let gDark = tmHex(0x8A8A8F, w97)
+                let gLight = SIMD4<Float>(1, 1, 1, w97)
+                for s in 0..<6 {
+                    let gy = gy0 + CGFloat(s) * 2.0
+                    ctx.addRect(CGRect(x: tbR.minX + insetW, y: gy, width: tbR.width - insetW * 2, height: 1.0), fill: gDark, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: tbR.minX + insetW, y: gy + 1.0, width: tbR.width - insetW * 2, height: 1.0), fill: gLight, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                }
+            }
+
+            // 2001 Aqua titlebar pinstripes (smoothly fade on w01)
+            if w01 > 0.01 {
+                let stripeClip = tbR.insetBy(dx: 0.75, dy: 0).intersection(deskClip)
+                let pCol = tmWithAlpha(isActive ? tmHex(0xDDE3EE) : tmHex(0xE8ECF3), w01)
+                var py = tbR.minY + 2.0
+                while py < tbR.maxY - 1.0 {
+                    ctx.addRect(CGRect(x: tbR.minX + 0.75, y: py, width: tbR.width - 1.5, height: 1.0), fill: pCol, clipPt: stripeClip, layer: layer, bypassEraMorph: true)
+                    py += 3.0
+                }
+            }
+
+            // Soft white top specular catch-light (2001 Aqua + 2007 Leopard + 2014 Yosemite)
+            let topGlossA = 0.90 * w01 + 0.65 * w07 + 0.75 * w14
+            if topGlossA > 0.01 {
+                ctx.addRect(CGRect(x: tbR.minX + 3, y: tbR.minY + 0.75, width: tbR.width - 6, height: 1.0), fill: SIMD4(1, 1, 1, topGlossA), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            }
+
+            // Titlebar bottom separator line (continuous color & thickness across 1984..2014, fades out as w26 -> 1!)
+            let sepColor = black * o84
+                + tmHex(0x88888E) * o97
+                + tmHex(0x7A8292) * o01
+                + (isActive ? tmHex(0x525256) : tmHex(0x9A9AA0)) * o07
+                + tmHex(0xB8B8BE) * o14
+            let sepH = CGFloat(1.25 * o84 + 0.0 * o97 + 0.75 * o01 + 1.0 * o07 + 0.75 * o14)
+            if sepH > 0.05 {
+                ctx.addRect(CGRect(x: tbR.minX, y: tbR.maxY - sepH, width: tbR.width, height: sepH), fill: tmWithAlpha(sepColor, wOpaque), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            }
+
+            // Right-side Toolbar Collapse Lozenge Pill (2001 Aqua glossy white pill <-> 2007 Leopard brushed silver pill; smoothly fades out into 1997 & 2014!)
+            if !isUtilityDialog {
+                if w01 > 0.01 {
+                    let pillR = CGRect(x: tbR.maxX - 32, y: (tbR.midY - 5).rounded(), width: 22, height: 10)
+                    ctx.addRect(pillR, radiusPt: 5, fill: tmHex(0xFFFFFF), fillBottom: tmHex(0xC4CAD6), border: tmHex(0x6E7686, 0.9), borderWidthPt: 0.75, opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: pillR.minX + 3, y: pillR.minY + 1.0, width: pillR.width - 6, height: 3.6), radiusPt: 1.8, fill: SIMD4(1, 1, 1, 0.95), fillBottom: SIMD4(1, 1, 1, 0.25), opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: pillR.minX + 4, y: pillR.maxY - 2.6, width: pillR.width - 8, height: 1.4), radiusPt: 0.7, fill: SIMD4(1, 1, 1, 0.55), opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                }
+                if sw.w07 > 0.01 {
+                    let pillR = CGRect(x: tbR.maxX - 31, y: (tbR.midY - 4.5).rounded(), width: 20, height: 9)
+                    ctx.addRect(pillR.offsetBy(dx: 0, dy: 0.75), radiusPt: 4.5, fill: SIMD4(1, 1, 1, 0.45), opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR, radiusPt: 4.5, fill: isActive ? tmHex(0xA4A4A8) : tmHex(0xCBCBCF), fillBottom: isActive ? tmHex(0xD6D6D9) : tmHex(0xE2E2E6), border: isActive ? tmHex(0x4E4E54, 0.85) : tmHex(0x8E8E94, 0.7), borderWidthPt: 0.75, opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                }
+            }
+        }
+
+        // MARK: 4. 2026 Full-Height NSGlassEffectView Sidebar (smoothly rises up behind traffic lights from 2014 -> 2026!)
+        if w26 > 0.005 {
+            let outerRim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.14)
+            if sidebarWidth > 10 {
+                // Sidebar rises smoothly from below the Yosemite titlebar (tbR.maxY) up to full window height (rect.minY)!
+                let sbTopY = rect.minY + (tbR.maxY - rect.minY) * CGFloat(1.0 - w26)
+                let sbFullClip = CGRect(x: rect.minX, y: sbTopY, width: sidebarWidth, height: max(0, rect.maxY - sbTopY)).intersection(deskClip)
+                let blend14: Float = w14 / max(0.001, w14 + w26)
+                let sbTint: SIMD4<Float>? = blend14 > 0.005 ? SIMD4<Float>(0.918, 0.925, 0.937, blend14 * 0.92) : nil
+                ctx.addAppleWindowMaterial(
+                    rect,
+                    radiusPt: topR,
+                    variant: .sidebarGlass,
+                    tint: sbTint,
+                    border: outerRim26,
+                    borderWidthPt: 0.75,
+                    continuous: true,
+                    opacity: w26,
+                    clipPt: sbFullClip,
+                    layer: layer
+                )
+                let sepCol = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.098 * w26) : SIMD4<Float>(0, 0, 0, 0.098 * w26)
+                ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+
+                // Circular frosted sidebar-toggle glyph fades in cleanly once the rising sidebar reaches the titlebar
+                let togA = max(0, min(1, (w26 - 0.45) / 0.40))
+                if togA > 0.01 {
+                    let togR = CGRect(x: rect.minX + sidebarWidth - 30, y: tbR.midY - 11, width: 22, height: 22)
+                    ctx.addRect(togR, radiusPt: 11, fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.08 * togA) : SIMD4(0, 0, 0, 0.05 * togA), border: bodyIsDark26 ? SIMD4(1, 1, 1, 0.14 * togA) : SIMD4(0, 0, 0, 0.10 * togA), borderWidthPt: 0.6, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                    ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 10.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.78 * togA) : SIMD4(0, 0, 0, 0.68 * togA), clipPt: deskClip, layer: layer)
+                }
+            } else {
+                // Non-split utility/Settings window subtle header hairline
+                ctx.addRect(CGRect(x: tbR.minX + 1, y: tbR.maxY - 0.5, width: tbR.width - 2, height: 0.5), fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.07 * w26) : SIMD4(0, 0, 0, 0.08 * w26), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            }
+        }
+
+        // MARK: 5. Continuous Window Controls (1984 Box <-> 1997 Platinum Boxes <-> 2001/2007 Glossy Marbles <-> 2014/2026 Flat Dots)
+        if w84 > 0.01 && isActive {
+            let closeBox = CGRect(x: tbR.minX + 8, y: (tbR.midY - 0.6 - 5.5).rounded(), width: 11, height: 11)
+            ctx.addRect(closeBox.insetBy(dx: -2.0, dy: -2.0), fill: white, opacity: w84, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(closeBox, fill: white, border: black, borderWidthPt: 1.0, opacity: w84, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            if wClassic >= wModern {
+                ctx.registerHit(HitRegion(id: closeID, rectPt: closeBox.insetBy(dx: -4, dy: -4), clipRectPt: deskClip, zOrder: zBase + 15, role: .button, label: "Close"))
+            }
+        }
+
+        if w97 > 0.01 && isActive {
+            let boxY = (tbR.midY - 5.5).rounded()
+            let drawBevelBox: (CGRect) -> Void = { b in
+                ctx.addRect(b.insetBy(dx: -2, dy: -2), fill: self.tmHex(0xCCCCCC), opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: b.minX, y: b.minY, width: b.width, height: 1), fill: self.tmHex(0x88888E), opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: b.minX, y: b.minY, width: 1, height: b.height), fill: self.tmHex(0x88888E), opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: b.minX, y: b.maxY - 1, width: b.width, height: 1), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: b.maxX - 1, y: b.minY, width: 1, height: b.height), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                let face = b.insetBy(dx: 1, dy: 1)
+                ctx.addRect(face, fill: self.tmHex(0xE4E4E6), fillBottom: self.tmHex(0xAEAEB3), border: black, borderWidthPt: 1.0, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: face.minX + 1, y: face.minY + 1, width: face.width - 3, height: 1), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: face.minX + 1, y: face.minY + 1, width: 1, height: face.height - 3), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            }
+            let closeBox = CGRect(x: tbR.minX + 8, y: boxY, width: 11, height: 11)
+            drawBevelBox(closeBox)
+            if wClassic >= wModern {
+                ctx.registerHit(HitRegion(id: closeID, rectPt: closeBox.insetBy(dx: -4, dy: -4), clipRectPt: deskClip, zOrder: zBase + 15, role: .button, label: "Close"))
+            }
+            if !isUtilityDialog {
+                let shadeBox = CGRect(x: tbR.maxX - 19, y: boxY, width: 11, height: 11)
+                drawBevelBox(shadeBox)
+                ctx.addRect(CGRect(x: shadeBox.minX + 2, y: shadeBox.midY - 1, width: shadeBox.width - 4, height: 1), fill: black, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: shadeBox.minX + 2, y: shadeBox.midY + 1, width: shadeBox.width - 4, height: 1), fill: black, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+
+                let zoomBox = CGRect(x: tbR.maxX - 34, y: boxY, width: 11, height: 11)
+                drawBevelBox(zoomBox)
+                ctx.addRect(CGRect(x: zoomBox.minX + 1, y: zoomBox.minY + 1, width: 6, height: 6), fill: .zero, border: black, borderWidthPt: 1.0, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                if wClassic >= wModern {
+                    ctx.registerHit(HitRegion(id: zoomID, rectPt: zoomBox.insetBy(dx: -4, dy: -4), clipRectPt: deskClip, zOrder: zBase + 15, role: .button, label: "Zoom"))
+                }
+            }
+        }
+
+        if wModern > 0.01 {
+            let invM = 1.0 / wModern
+            let m01 = w01 * invM, m07 = w07 * invM, m14 = w14 * invM, m26 = w26 * invM
+            let glossW = m01 + m07
+            let flatW = m14 + m26
+            let dotSz: CGFloat = CGFloat(13.0 * m01 + 12.5 * m07 + 12.0 * flatW)
+            let spacing: CGFloat = CGFloat(21.0 * m01 + 20.0 * (m07 + flatW))
+            let startX: CGFloat = CGFloat(9.0 * (m01 + m07 + m14) + 14.0 * m26)
+            let canMinZoom = isActive && !isUtilityDialog
+
+            struct Dot { let id: String; let enabled: Bool; let label: String; let top: SIMD4<Float>; let bot: SIMD4<Float>; let rim: SIMD4<Float>; let flat: SIMD4<Float>; let flatRim: SIMD4<Float> }
+            let dots: [Dot] = [
+                Dot(id: closeID, enabled: isActive, label: "Close",
+                    top: tmHex(0xFF6A5E), bot: tmHex(0xB5120C), rim: tmHex(0x7A0B06, 0.85),
+                    flat: tmHex(0xFF5F56), flatRim: tmHex(0xE0443E)),
+                Dot(id: minID, enabled: canMinZoom, label: "Minimize",
+                    top: tmHex(0xFFD45C), bot: tmHex(0xC77A00), rim: tmHex(0x8A5400, 0.85),
+                    flat: tmHex(0xFFBD2E), flatRim: tmHex(0xDEA123)),
+                Dot(id: zoomID, enabled: canMinZoom, label: "Zoom",
+                    top: tmHex(0x7EE070), bot: tmHex(0x1E8A1E), rim: tmHex(0x0F5A12, 0.85),
+                    flat: tmHex(0x27C93F), flatRim: tmHex(0x1AAB29))
+            ]
+
+            let offLight = tmHex(0xD8D8DA), offLightRim = tmHex(0xC4C4C8)
+            let offDark = tmHex(0x4A4A50), offDarkRim = tmHex(0x3A3A3F)
+            let darkFrac26: Float = ctx.isLightMode ? 0.0 : m26
+            let flatOff = lerpColor(offLight, offDark, darkFrac26)
+            let flatOffRim = lerpColor(offLightRim, offDarkRim, darkFrac26)
+
+            for (i, d) in dots.enumerated() {
+                let dr = CGRect(x: tbR.minX + startX + CGFloat(i) * spacing, y: tbR.midY - dotSz * 0.5, width: dotSz, height: dotSz)
+                let rad = Float(dotSz * 0.5)
+
+                // Subtle Leopard recessed socket rim fades in/out smoothly on w07!
+                if w07 > 0.01 {
+                    let sTop = d.enabled ? SIMD4<Float>(0, 0, 0, 0.22) : SIMD4<Float>(0, 0, 0, 0.12)
+                    let sBot = d.enabled ? SIMD4<Float>(1, 1, 1, 0.45) : SIMD4<Float>(1, 1, 1, 0.35)
+                    ctx.addRect(dr.insetBy(dx: -0.75, dy: -0.75), radiusPt: rad + 0.75, fill: sTop, fillBottom: sBot, opacity: w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                }
+
+                if d.enabled {
+                    let fTop = lerpColor(d.flat, d.bot, glossW)
+                    let fBot = lerpColor(d.flat, d.top, glossW)
+                    let fRim = lerpColor(d.flatRim, d.rim, glossW)
+                    let fRimW: Float = 0.50 * flatW + 0.75 * glossW
+                    ctx.addRect(dr, radiusPt: rad, fill: fTop, fillBottom: fBot, border: fRim, borderWidthPt: fRimW, opacity: wModern, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+
+                    let causticA = 0.55 * w01 + 0.38 * w07
+                    if causticA > 0.01 {
+                        let caustic = CGRect(x: dr.minX + dotSz * 0.18, y: dr.minY + dotSz * 0.52, width: dotSz * 0.64, height: dotSz * 0.40)
+                        ctx.addRect(caustic, radiusPt: Float(caustic.height * 0.5), fill: SIMD4(d.top.x, d.top.y, d.top.z, 0.0), fillBottom: SIMD4(1, 1, 0.92, causticA), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    }
+                    let glintA = 0.92 * (w01 + w07)
+                    if glintA > 0.01 {
+                        let glint = CGRect(x: dr.minX + dotSz * 0.22, y: dr.minY + dotSz * 0.08, width: dotSz * 0.56, height: dotSz * 0.38)
+                        ctx.addRect(glint, radiusPt: Float(glint.height * 0.5), fill: SIMD4(1, 1, 1, glintA), fillBottom: SIMD4(1, 1, 1, 0.12 * (w01 + w07)), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    }
+                } else {
+                    let gTop = SIMD4<Float>(0.62, 0.64, 0.68, 0.55)
+                    let gBot = SIMD4<Float>(0.90, 0.91, 0.94, 0.75)
+                    let gRim = SIMD4<Float>(0.42, 0.44, 0.48, 0.55)
+                    let fTop = lerpColor(flatOff, gTop, glossW)
+                    let fBot = lerpColor(flatOff, gBot, glossW)
+                    let fRim = lerpColor(flatOffRim, gRim, glossW)
+                    let fRimW: Float = 0.50 * flatW + 0.75 * glossW
+                    ctx.addRect(dr, radiusPt: rad, fill: fTop, fillBottom: fBot, border: fRim, borderWidthPt: fRimW, opacity: wModern, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+
+                    let glintA = 0.80 * (w01 + w07)
+                    if glintA > 0.01 {
+                        let glint = CGRect(x: dr.minX + dotSz * 0.22, y: dr.minY + dotSz * 0.08, width: dotSz * 0.56, height: dotSz * 0.36)
+                        ctx.addRect(glint, radiusPt: Float(glint.height * 0.5), fill: SIMD4(1, 1, 1, glintA), fillBottom: SIMD4(1, 1, 1, 0.08 * (w01 + w07)), clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    }
+                }
+
+                if wModern > wClassic && (i == 0 || !isUtilityDialog) {
+                    ctx.registerHit(HitRegion(id: d.id, rectPt: dr.insetBy(dx: -3, dy: -3), clipRectPt: deskClip, zOrder: zBase + 15, role: .button, label: d.label))
+                }
+            }
+        }
+
+        // MARK: 6. Continuous Window Title (Centered -> smoothly glides right of full-height 2026 sidebar!)
+        let titleRole: FontRole = (wClassic >= 0.5) ? .bold : (w26 >= 0.5 ? .semibold : .regular)
+        let titleSz: CGFloat = CGFloat(12.0 * wClassic + 13.0 * wModern)
+        let tw = Float(ctx.atlas.measureWidth(text: title, role: titleRole, sizePt: titleSz))
+        if wClassic > 0.01 && isActive {
+            // Crisp title plate interrupting the 1984 stripes / 1997 Platinum grooves
+            let invC = 1.0 / wClassic
+            let plateH: CGFloat = CGFloat(13.0 * (w84 * invC) + 14.0 * (w97 * invC))
+            let plateCol = white * (w84 * invC) + tmHex(0xCCCCCC) * (w97 * invC)
+            let plate = CGRect(
+                x: (tbR.midX - CGFloat(tw) * 0.5 - 7).rounded(),
+                y: (tbR.midY - CGFloat(0.6 * w84) - plateH * 0.5).rounded(),
+                width: (CGFloat(tw) + 14).rounded(),
+                height: plateH
+            )
+            ctx.addRect(plate, fill: plateCol, opacity: wClassic, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+        }
+
+        let col26 = ctx.isLightMode
+            ? (isActive ? tmHex(0x1E1E22) : tmHex(0x6C6C72))
+            : (isActive ? SIMD4<Float>(0.96, 0.97, 0.99, 0.96) : SIMD4<Float>(0.72, 0.74, 0.78, 0.85))
+        let lightTitle = (black * w84
+            + (isActive ? black : tmHex(0x6E6E74)) * w97
+            + (isActive ? tmHex(0x101218) : tmHex(0x8A8E98)) * w01
+            + (isActive ? tmHex(0x1C1C1E) : tmHex(0x6E6E74)) * w07
+            + (isActive ? tmHex(0x222226) : tmHex(0x76767C)) * w14) / max(0.001, 1.0 - w26)
+        let titleDarkCross = max(0, min(1, (w26 - 0.42) / 0.20))
+        let titleCol = lerpColor(lightTitle, col26, titleDarkCross)
+        let titleMid = tbR.midY - CGFloat(0.6 * w84)
+        let centeredX = Float(tbR.midX) - tw * 0.5
+        let detailX = Float(tbR.minX + sidebarWidth + 14.0)
+        let titleX: Float = (sidebarWidth > 10)
+            ? (centeredX + (detailX - centeredX) * w26)
+            : centeredX
+        ctx.drawText(title, xPt: titleX, yPt: Float(titleMid - titleSz * 0.6), role: titleRole, sizePt: titleSz, color: titleCol, clipPt: tbClip, layer: layer)
+
+        ctx.registerHit(HitRegion(id: titlebarHitID, rectPt: CGRect(x: tbR.minX + 66, y: tbR.minY, width: max(40, tbR.width - 130), height: tbR.height), clipRectPt: deskClip, zOrder: zBase + 10, role: .group, label: "\(title) Titlebar"))
+        ctx.registerHit(HitRegion(id: "\(titlebarHitID)_body", rectPt: rect, clipRectPt: deskClip, zOrder: zBase, role: .group, label: title))
+
+        return contentR
+    }
+
+    @inline(__always)
+    private func lerpColor(_ a: SIMD4<Float>, _ b: SIMD4<Float>, _ t: Float) -> SIMD4<Float> {
+        a + (b - a) * max(0, min(1, t))
+    }
+}

@@ -1,0 +1,986 @@
+import CoreGraphics
+import Foundation
+import simd
+
+/// Pixel-calibrated macOS 27 (Dark Aqua & Light Aqua) native control primitives rendered
+/// 100% on GPU inside Metal (zero AppKit / SwiftUI imports).
+/// All geometry, continuous squircle curves, tracks, thumbs, LiftLayer Liquid Glass lenses,
+/// dividers, pressed highlights, inactive-window graphite, and High-Contrast borders are
+/// calibrated directly against live macOS 27.2 `NSWindow` / `CALayer` captures.
+public struct MacOSControlMetrics: Sendable {
+    public let isLight: Bool
+    public let isWindowActive: Bool
+    public let increaseContrast: Bool
+
+    public init(isLight: Bool, isWindowActive: Bool = true, increaseContrast: Bool = false) {
+        self.isLight = isLight
+        self.isWindowActive = isWindowActive
+        self.increaseContrast = increaseContrast
+    }
+
+    // Exact macOS 27 accent & control colors (active key-window blue vs inactive-window graphite)
+    // Note: macOS 27 Dark Aqua brightens (mixes toward white) on mouseDown; Light Aqua darkens (mixes toward black).
+    public var accentBlue: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(189.0 / 255.0, 189.0 / 255.0, 191.0 / 255.0, 1.0)
+                : SIMD4<Float>(81.0 / 255.0, 81.0 / 255.0, 82.0 / 255.0, 1.0)
+        }
+        if increaseContrast {
+            return isLight
+                ? SIMD4<Float>(0.0 / 255.0, 88.0 / 255.0, 208.0 / 255.0, 1.0)
+                : SIMD4<Float>(64.0 / 255.0, 156.0 / 255.0, 255.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 1.0)
+            : SIMD4<Float>(52.0 / 255.0, 120.0 / 255.0, 246.0 / 255.0, 1.0)
+    }
+
+    public var accentBluePressed: SIMD4<Float> {
+        if increaseContrast {
+            return isLight
+                ? SIMD4<Float>(0.0 / 255.0, 68.0 / 255.0, 176.0 / 255.0, 1.0)
+                : SIMD4<Float>(94.0 / 255.0, 174.0 / 255.0, 255.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(47.0 / 255.0, 108.0 / 255.0, 222.0 / 255.0, 1.0)
+            : SIMD4<Float>(72.0 / 255.0, 133.0 / 255.0, 247.0 / 255.0, 1.0)
+    }
+
+    public var accentBlueDisabled: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(218.0 / 255.0, 218.0 / 255.0, 221.0 / 255.0, 1.0)
+                : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 60.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(108.0 / 255.0, 153.0 / 255.0, 239.0 / 255.0, 1.0)
+            : SIMD4<Float>(52.0 / 255.0, 98.0 / 255.0, 182.0 / 255.0, 1.0)
+    }
+
+    public var checkboxOnFill: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(211.0 / 255.0, 211.0 / 255.0, 213.0 / 255.0, 1.0)
+                : SIMD4<Float>(62.0 / 255.0, 62.0 / 255.0, 63.0 / 255.0, 1.0)
+        }
+        if increaseContrast { return accentBlue }
+        return isLight
+            ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 1.0)
+            : SIMD4<Float>(57.0 / 255.0, 123.0 / 255.0, 247.0 / 255.0, 1.0)
+    }
+
+    public var checkboxOnPressed: SIMD4<Float> {
+        if increaseContrast { return accentBluePressed }
+        return isLight
+            ? SIMD4<Float>(46.0 / 255.0, 106.0 / 255.0, 217.0 / 255.0, 1.0)
+            : SIMD4<Float>(76.0 / 255.0, 136.0 / 255.0, 248.0 / 255.0, 1.0)
+    }
+
+    public var destructiveRed: SIMD4<Float> {
+        if !isWindowActive { return controlFill }
+        if increaseContrast {
+            return isLight
+                ? SIMD4<Float>(215.0 / 255.0, 0.0 / 255.0, 21.0 / 255.0, 1.0)
+                : SIMD4<Float>(255.0 / 255.0, 105.0 / 255.0, 97.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(235.0 / 255.0, 76.0 / 255.0, 70.0 / 255.0, 1.0)
+            : SIMD4<Float>(235.0 / 255.0, 83.0 / 255.0, 78.0 / 255.0, 1.0)
+    }
+
+    public var destructiveRedPressed: SIMD4<Float> {
+        if increaseContrast {
+            return isLight
+                ? SIMD4<Float>(182.0 / 255.0, 0.0 / 255.0, 18.0 / 255.0, 1.0)
+                : SIMD4<Float>(255.0 / 255.0, 130.0 / 255.0, 122.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(212.0 / 255.0, 69.0 / 255.0, 63.0 / 255.0, 1.0)
+            : SIMD4<Float>(237.0 / 255.0, 100.0 / 255.0, 95.0 / 255.0, 1.0)
+    }
+
+    public var controlFill: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(227.0 / 255.0, 227.0 / 255.0, 229.0 / 255.0, 1.0)
+            : SIMD4<Float>(47.0 / 255.0, 47.0 / 255.0, 48.0 / 255.0, 1.0)
+    }
+
+    public var controlFillPressed: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(205.0 / 255.0, 205.0 / 255.0, 207.0 / 255.0, 1.0)
+            : SIMD4<Float>(67.0 / 255.0, 67.0 / 255.0, 68.0 / 255.0, 1.0)
+    }
+
+    public var controlFillDisabled: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(235.0 / 255.0, 235.0 / 255.0, 237.0 / 255.0, 1.0)
+            : SIMD4<Float>(38.0 / 255.0, 38.0 / 255.0, 39.0 / 255.0, 1.0)
+    }
+
+    public var trackOff: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
+            : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
+    }
+
+    public var trackOffPressed: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 202.0 / 255.0, 1.0)
+            : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 73.0 / 255.0, 1.0)
+    }
+
+    public var switchTrackOn: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(209.0 / 255.0, 209.0 / 255.0, 211.0 / 255.0, 1.0)
+                : SIMD4<Float>(61.0 / 255.0, 61.0 / 255.0, 62.0 / 255.0, 1.0)
+        }
+        if increaseContrast { return accentBlue }
+        return isLight
+            ? SIMD4<Float>(51.0 / 255.0, 116.0 / 255.0, 238.0 / 255.0, 1.0)
+            : SIMD4<Float>(56.0 / 255.0, 122.0 / 255.0, 244.0 / 255.0, 1.0)
+    }
+
+    public var switchTrackOnPressed: SIMD4<Float> {
+        if !isWindowActive { return switchTrackOn }
+        if increaseContrast { return accentBluePressed }
+        return isLight
+            ? SIMD4<Float>(46.0 / 255.0, 105.0 / 255.0, 215.0 / 255.0, 1.0)
+            : SIMD4<Float>(75.0 / 255.0, 135.0 / 255.0, 246.0 / 255.0, 1.0)
+    }
+
+    public var switchTrackOff: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
+            : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
+    }
+
+    public var switchTrackOffPressed: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(197.0 / 255.0, 197.0 / 255.0, 199.0 / 255.0, 1.0)
+            : SIMD4<Float>(71.0 / 255.0, 71.0 / 255.0, 72.0 / 255.0, 1.0)
+    }
+
+    public var progressFill: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(170.0 / 255.0, 170.0 / 255.0, 170.0 / 255.0, 1.0)
+                : SIMD4<Float>(168.0 / 255.0, 168.0 / 255.0, 170.0 / 255.0, 1.0)
+        }
+        return accentBlue
+    }
+
+    public var labelPrimary: SIMD4<Float> {
+        if increaseContrast {
+            return isLight ? SIMD4<Float>(0, 0, 0, 1.0) : SIMD4<Float>(1, 1, 1, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.85)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.88)
+    }
+
+    public var labelSecondary: SIMD4<Float> {
+        if increaseContrast {
+            return isLight ? SIMD4<Float>(0, 0, 0, 0.78) : SIMD4<Float>(1, 1, 1, 0.78)
+        }
+        return isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.50)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.55)
+    }
+
+    public var labelDisabled: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.30)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
+    }
+
+    public var fieldBg: SIMD4<Float> {
+        isLight
+            ? SIMD4<Float>(254.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0, 1.0)
+            : SIMD4<Float>(23.0 / 255.0, 23.0 / 255.0, 24.0 / 255.0, 1.0)
+    }
+
+    public var fieldBorder: SIMD4<Float> {
+        if increaseContrast {
+            return isLight ? SIMD4<Float>(0, 0, 0, 0.58) : SIMD4<Float>(1, 1, 1, 0.58)
+        }
+        return isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.08)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.05)
+    }
+
+    public var selectionBg: SIMD4<Float> {
+        if !isWindowActive {
+            return isLight
+                ? SIMD4<Float>(212.0 / 255.0, 212.0 / 255.0, 214.0 / 255.0, 1.0)
+                : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 76.0 / 255.0, 1.0)
+        }
+        return isLight
+            ? SIMD4<Float>(186.0 / 255.0, 214.0 / 255.0, 251.0 / 255.0, 1.0)
+            : SIMD4<Float>(63.0 / 255.0, 99.0 / 255.0, 139.0 / 255.0, 1.0)
+    }
+
+    public var focusRing: SIMD4<Float> {
+        if increaseContrast {
+            return SIMD4<Float>(accentBlue.x, accentBlue.y, accentBlue.z, 0.90)
+        }
+        return isLight
+            ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 0.52)
+            : SIMD4<Float>(76.0 / 255.0, 148.0 / 255.0, 220.0 / 255.0, 0.56)
+    }
+
+    public var divider: SIMD4<Float> {
+        if increaseContrast {
+            return isLight ? SIMD4<Float>(0, 0, 0, 0.42) : SIMD4<Float>(1, 1, 1, 0.42)
+        }
+        return isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
+    }
+
+    /// High-contrast outline drawn around every control bezel when Increase Contrast is enabled.
+    public var highContrastBorder: SIMD4<Float> {
+        guard increaseContrast else { return .zero }
+        return isLight
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.46)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.50)
+    }
+
+    public var highContrastBorderWidth: Float {
+        increaseContrast ? 1.0 : 0.0
+    }
+}
+
+public enum MacPushButtonStyle: Sendable {
+    case borderedProminent
+    case bordered
+    case destructiveProminent
+}
+
+public enum MacCheckboxState: Int, Sendable {
+    case off = 0
+    case on = 1
+    case mixed = 2
+}
+
+public extension RenderContext {
+
+    /// Emits a native macOS 8-spoke indeterminate `NSProgressIndicator` spinner (mode 6 GPU SDF).
+    func addMacSpinner(
+        _ rectPt: CGRect,
+        phaseSeconds: Float,
+        color: SIMD4<Float>? = nil,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome
+    ) {
+        let col = color ?? (isLightMode
+            ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
+            : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
+        let inst = UIInstanceGPU(
+            rect: toPx(rectPt),
+            clipRect: toClipPx(clipPt),
+            fillColor: col,
+            params0: SIMD4<Float>(0, 0, 6.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, phaseSeconds, scale)
+        )
+        appendUIInstance(inst, layer: layer)
+    }
+
+    /// Native macOS 27 push button (24pt height, 6pt continuous squircle, exact Dark/Light Aqua fills,
+    /// authentic press-only highlight—lighter in Dark Aqua, darker in Light Aqua—and High-Contrast border).
+    @discardableResult
+    func macPushButton(
+        id: String,
+        rect: CGRect,
+        title: String,
+        symbol: String? = nil,
+        style: MacPushButtonStyle = .bordered,
+        isHovered: Bool = false,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalPushButton(id: id, rect: rect, title: title, symbol: symbol, style: style, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let r: Float = 6.0
+
+        if isFocused && isEnabled && isWindowActive {
+            addRect(rect.insetBy(dx: -3.0, dy: -3.0), radiusPt: r + 3.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        let fill: SIMD4<Float>
+        let textCol: SIMD4<Float>
+        let fontRole: FontRole
+        let borderCol: SIMD4<Float>
+        switch style {
+        case .borderedProminent:
+            if !isWindowActive {
+                fill = m.controlFill
+                textCol = isEnabled ? m.labelPrimary : m.labelDisabled
+                fontRole = .regular
+                borderCol = m.highContrastBorder
+            } else {
+                fill = !isEnabled ? m.accentBlueDisabled : (isPressed ? m.accentBluePressed : m.accentBlue)
+                textCol = SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.65)
+                fontRole = .medium
+                borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+            }
+        case .destructiveProminent:
+            if !isWindowActive {
+                fill = m.controlFill
+                textCol = isEnabled ? m.labelPrimary : m.labelDisabled
+                fontRole = .regular
+                borderCol = m.highContrastBorder
+            } else {
+                fill = !isEnabled ? m.controlFillDisabled : (isPressed ? m.destructiveRedPressed : m.destructiveRed)
+                textCol = isEnabled ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelDisabled
+                fontRole = .medium
+                borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+            }
+        case .bordered:
+            // macOS 27 native NSButton does NOT change fill on passive hover — ONLY on mouseDown press!
+            fill = !isEnabled ? m.controlFillDisabled : (isPressed ? m.controlFillPressed : m.controlFill)
+            textCol = isEnabled ? m.labelPrimary : m.labelDisabled
+            fontRole = .regular
+            borderCol = m.highContrastBorder
+        }
+        _ = isHovered
+
+        addRect(rect, radiusPt: r, fill: fill, border: borderCol, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+
+        let fontSize: CGFloat = 13.0
+        let iconW: Float = symbol != nil ? 14.0 : 0.0
+        let iconGap: Float = (symbol != nil && !title.isEmpty) ? 4.5 : 0.0
+        let textW = title.isEmpty ? 0 : Float(atlas.measureWidth(text: title, role: fontRole, sizePt: fontSize))
+        let totalW = iconW + iconGap + textW
+        let startX = Float(rect.minX) + (Float(rect.width) - totalW) * 0.5
+        let midY = Float(rect.midY)
+
+        if let sym = symbol {
+            drawSymbol(sym, centerXPt: startX + iconW * 0.5, centerYPt: midY, pointSize: 12, role: .medium, color: textCol, clipPt: clipPt, layer: layer)
+        }
+        if !title.isEmpty {
+            drawText(title, xPt: startX + iconW + iconGap, yPt: midY - 8.0, role: fontRole, sizePt: fontSize, color: textCol, clipPt: clipPt, layer: layer)
+        }
+
+        registerHit(HitRegion(
+            id: id,
+            rectPt: rect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .button,
+            label: title.isEmpty ? (symbol ?? id) : title,
+            isEnabled: isEnabled
+        ))
+        return rect
+    }
+
+    /// Native macOS 27 Toggle Switch (54x24pt continuous pill track, 32x20pt opaque white thumb at rest,
+    /// morphing into Apple's 50x31pt cr=15.5 Liquid Glass `LiftLayer` magnifying lens while pressed/dragged!).
+    @discardableResult
+    func macSwitch(
+        id: String,
+        origin: CGPoint,
+        label: String? = nil,
+        progress: Float, // 0 = off .. 1 = on
+        liftProgress: Float = 0, // 0 = opaque thumb .. 1 = lifted 50x31 Liquid Glass lens
+        isOn: Bool,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool = true,
+        differentiateWithoutColor: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalSwitch(id: id, origin: origin, label: label, progress: progress, isOn: isOn, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        var x = origin.x
+        let switchH: CGFloat = 24.0
+        let switchW: CGFloat = 54.0
+
+        if let lbl = label, !lbl.isEmpty {
+            let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
+            drawText(lbl, xPt: Float(x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+            x += lblW + 8.0
+        }
+
+        let trackRect = CGRect(x: x, y: origin.y, width: switchW, height: switchH)
+        let p = max(0, min(1, progress))
+        let lift = isEnabled ? max(0, min(1, liftProgress)) : 0
+
+        if isFocused && isEnabled && isWindowActive {
+            addRect(trackRect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 15.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        let onTrackCol = isEnabled ? (isPressed ? m.switchTrackOnPressed : m.switchTrackOn) : m.accentBlueDisabled
+        let offTrackCol = isEnabled ? (isPressed ? m.switchTrackOffPressed : m.switchTrackOff) : m.controlFillDisabled
+        let trackCol = onTrackCol * p + offTrackCol * (1.0 - p)
+        addRect(trackRect, radiusPt: 12.0, fill: trackCol, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+
+        // Differentiate Without Color / macOS On-Off Labels (`|` inside left when ON, `○` inside right when OFF)
+        if differentiateWithoutColor {
+            if p > 0.35 {
+                let barCol = SIMD4<Float>(1, 1, 1, (isEnabled ? 0.92 : 0.45) * min(1, (p - 0.35) / 0.35))
+                addRect(CGRect(x: trackRect.minX + 9.5, y: trackRect.midY - 4.5, width: 1.5, height: 9.0), radiusPt: 0.75, fill: barCol, clipPt: clipPt, layer: layer)
+            }
+            if p < 0.65 {
+                let ringA = (isEnabled ? 0.72 : 0.35) * min(1, (0.65 - p) / 0.35)
+                let ringCol = isLightMode ? SIMD4<Float>(0, 0, 0, ringA) : SIMD4<Float>(1, 1, 1, ringA)
+                addRect(CGRect(x: trackRect.maxX - 15.0, y: trackRect.midY - 4.5, width: 9.0, height: 9.0), radiusPt: 4.5, fill: .zero, border: ringCol, borderWidthPt: 1.35, clipPt: clipPt, layer: layer)
+            }
+        }
+
+        // Rest thumb geometry: 32x20pt (inset 2pt)
+        let inset: CGFloat = 2.0
+        let restW: CGFloat = 32.0
+        let restH: CGFloat = 20.0
+        let restTravel = switchW - inset * 2.0 - restW
+        let restX = trackRect.minX + inset + restTravel * CGFloat(p)
+        let restRect = CGRect(x: restX, y: trackRect.minY + inset, width: restW, height: restH)
+
+        // Apple macOS 27 `LiftLayer` glass lens geometry: 50x31pt cr=15.5, overflowing track (-3.5pt Y, -7..+11pt X)!
+        let liftW: CGFloat = 50.0
+        let liftH: CGFloat = 31.0
+        let liftMinX = trackRect.minX - 7.0
+        let liftMaxX = trackRect.minX + 11.0
+        let liftX = liftMinX + (liftMaxX - liftMinX) * CGFloat(p)
+        let liftRect = CGRect(x: liftX, y: trackRect.minY - 3.5, width: liftW, height: liftH)
+
+        // Interpolate capsule frame smoothly between rest and lifted states
+        let l = CGFloat(lift)
+        let curRect = CGRect(
+            x: restRect.minX + (liftRect.minX - restRect.minX) * l,
+            y: restRect.minY + (liftRect.minY - restRect.minY) * l,
+            width: restRect.width + (liftRect.width - restRect.width) * l,
+            height: restRect.height + (liftRect.height - restRect.height) * l
+        )
+        let curR = Float(curRect.height * 0.5)
+
+        // 1. Opaque white thumb fades OUT on `.baseChrome` as lift rises (so sceneTex shows clean uninterrupted track!)
+        let opaqueAlpha = 1.0 - lift
+        if opaqueAlpha > 0.01 {
+            addSoftShadow(
+                curRect,
+                radiusPt: curR,
+                sigmaPt: isLightMode ? 2.6 : 2.2,
+                offsetYPt: 1.0,
+                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.28) * opaqueAlpha),
+                clipPt: clipPt,
+                layer: layer
+            )
+            let thumbCol: SIMD4<Float>
+            if isLightMode {
+                thumbCol = SIMD4<Float>(1, 1, 1, isEnabled ? 1.0 : 0.92)
+            } else if !isWindowActive {
+                thumbCol = SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+            } else {
+                let offThumb = SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+                let onThumb = SIMD4<Float>(228.0 / 255.0, 236.0 / 255.0, 252.0 / 255.0, 1.0)
+                thumbCol = onThumb * p + offThumb * (1.0 - p)
+            }
+            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.32 : 0.45) : .zero
+            addRect(curRect, radiusPt: curR, fill: thumbCol, border: thumbBorder, borderWidthPt: increaseContrast ? 0.75 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        // 2. Lifted clear refractive Liquid Glass `LiftLayer` lens fades IN on `.glassChrome` (post-sceneTex)!
+        if lift > 0.01 {
+            addSoftShadow(
+                curRect,
+                radiusPt: curR,
+                sigmaPt: isLightMode ? 5.5 : 5.0,
+                offsetYPt: 2.0,
+                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
+                clipPt: clipPt,
+                layer: .glassChrome
+            )
+            addClearGlassLens(
+                curRect,
+                radiusPt: curR,
+                strength: 1.0,
+                opacity: lift,
+                clipPt: clipPt,
+                layer: .glassChrome
+            )
+        }
+
+        let fullRect = CGRect(x: origin.x, y: origin.y, width: trackRect.maxX - origin.x, height: switchH)
+        registerHit(HitRegion(
+            id: id,
+            rectPt: fullRect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .toggle,
+            label: label ?? id,
+            value: isOn ? "1" : "0",
+            isSelected: isOn,
+            isEnabled: isEnabled
+        ))
+        return fullRect
+    }
+
+    /// Native macOS 27 Checkbox (16x16pt, 5.5pt continuous squircle, on/off/mixed states, crisp checkmark/dash).
+    @discardableResult
+    func macCheckbox(
+        id: String,
+        origin: CGPoint,
+        label: String,
+        state: MacCheckboxState,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalCheckbox(id: id, origin: origin, label: label, state: state, isPressed: isPressed, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let boxRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
+
+        if isFocused && isEnabled && isWindowActive {
+            addRect(boxRect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 8.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        let isFilled = state != .off
+        let boxFill: SIMD4<Float>
+        if !isEnabled {
+            boxFill = m.controlFillDisabled
+        } else if isFilled {
+            boxFill = !isWindowActive ? m.checkboxOnFill : (isPressed ? m.checkboxOnPressed : m.checkboxOnFill)
+        } else {
+            boxFill = isPressed ? m.trackOffPressed : m.trackOff
+        }
+        let boxBorder = increaseContrast ? m.highContrastBorder : ((!isFilled && !isLightMode) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
+        let boxBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isFilled && !isLightMode) ? 0.75 : 0.0)
+        addRect(boxRect, radiusPt: 5.5, fill: boxFill, border: boxBorder, borderWidthPt: boxBorderW, continuous: true, clipPt: clipPt, layer: layer)
+
+        let activeSymCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(1, 1, 1, 0.98)
+        if state == .on {
+            let symCol = isEnabled ? activeSymCol : m.labelDisabled
+            drawSymbol("checkmark", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY + 0.25), pointSize: 10.0, role: .bold, color: symCol, clipPt: clipPt, layer: layer)
+        } else if state == .mixed {
+            let symCol = isEnabled ? activeSymCol : m.labelDisabled
+            drawSymbol("minus", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY), pointSize: 10.0, role: .bold, color: symCol, clipPt: clipPt, layer: layer)
+        }
+
+        let lblX = boxRect.maxX + 6.0
+        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
+        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+
+        let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
+        registerHit(HitRegion(
+            id: id,
+            rectPt: fullRect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .toggle,
+            label: label,
+            value: state == .on ? "1" : (state == .mixed ? "2" : "0"),
+            isSelected: state == .on,
+            isEnabled: isEnabled
+        ))
+        return fullRect
+    }
+
+    /// Native macOS 27 Radio Button (16x16pt circle, 5x5pt white center dot on accent fill).
+    @discardableResult
+    func macRadioButton(
+        id: String,
+        origin: CGPoint,
+        label: String,
+        isSelected: Bool,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool = true,
+        groupID: String? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalRadioButton(id: id, origin: origin, label: label, isSelected: isSelected, isEnabled: isEnabled, isWindowActive: isWindowActive, groupID: groupID, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let circleRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
+
+        if isFocused && isEnabled && isWindowActive {
+            addRect(circleRect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 11.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, clipPt: clipPt, layer: layer)
+        }
+
+        let fill: SIMD4<Float>
+        if !isEnabled {
+            fill = m.controlFillDisabled
+        } else if isSelected {
+            fill = !isWindowActive ? m.checkboxOnFill : (isPressed ? m.checkboxOnPressed : m.checkboxOnFill)
+        } else {
+            fill = isPressed ? m.trackOffPressed : m.trackOff
+        }
+        let radBorder = increaseContrast ? m.highContrastBorder : ((!isSelected && !isLightMode) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
+        let radBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isSelected && !isLightMode) ? 0.75 : 0.0)
+        addRect(circleRect, radiusPt: 8.0, fill: fill, border: radBorder, borderWidthPt: radBorderW, clipPt: clipPt, layer: layer)
+
+        if isSelected {
+            let dotRect = CGRect(x: circleRect.midX - 2.5, y: circleRect.midY - 2.5, width: 5.0, height: 5.0)
+            let dotCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(1, 1, 1, isEnabled ? 1.0 : 0.6)
+            addRect(dotRect, radiusPt: 2.5, fill: dotCol, clipPt: clipPt, layer: layer)
+        }
+
+        let lblX = circleRect.maxX + 6.0
+        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
+        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+
+        let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
+        registerHit(HitRegion(
+            id: id,
+            rectPt: fullRect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .toggle,
+            label: label,
+            value: isSelected ? "selected" : nil,
+            groupID: groupID,
+            isSelected: isSelected,
+            isEnabled: isEnabled
+        ))
+        return fullRect
+    }
+
+    /// Native macOS 27 Segmented Control (24pt height, 6pt continuous squircle, proportional label widths,
+    /// 1x14pt dividers hidden adjacent to selected segment, instant AppKit mouseUp commit + mouseDown press highlight).
+    @discardableResult
+    func macSegmentedControl(
+        idPrefix: String,
+        rect: CGRect,
+        segments: [String],
+        selectedIndex: Int,
+        animatedIndex: Float = -1, // retained for API compatibility; macOS 27 NSSegmentedControl switches directly
+        hoveredIndex: Int? = nil,
+        pressedIndex: Int? = nil,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        guard !segments.isEmpty else { return rect }
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        _ = animatedIndex
+        _ = hoveredIndex
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let n = segments.count
+
+        // Compute proportional macOS NSSegmentedControl widths (each segment = textWidth + symmetric padding)
+        let rawWidths: [CGFloat] = segments.map { title in
+            CGFloat(atlas.measureWidth(text: title, role: .medium, sizePt: 13.0)) + 28.0
+        }
+        let naturalSum = rawWidths.reduce(0, +)
+        let scaleF = rect.width > 10 ? (rect.width / max(1, naturalSum)) : 1.0
+        let segWidths = rawWidths.map { $0 * scaleF }
+        var segOffsets: [CGFloat] = []
+        var curX = rect.minX
+        for w in segWidths {
+            segOffsets.append(curX)
+            curX += w
+        }
+
+        addRect(rect, radiusPt: 6.0, fill: m.controlFill, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+
+        // Subtle 1x14pt vertical dividers ONLY between two unselected segments (exact NSSegmentedControl rule!)
+        for i in 1..<n {
+            let touchesSelected = (i == selectedIndex || i - 1 == selectedIndex)
+            if !touchesSelected {
+                let divX = round(segOffsets[i])
+                addRect(CGRect(x: divX, y: rect.minY + 5.0, width: 1.0, height: 14.0), radiusPt: 0.5, fill: m.divider, clipPt: clipPt, layer: layer)
+            }
+        }
+
+        // Pressed highlight on unselected segment during mouseDown tracking
+        if let pIdx = pressedIndex, pIdx >= 0 && pIdx < n && pIdx != selectedIndex {
+            let pRect = CGRect(x: segOffsets[pIdx], y: rect.minY, width: segWidths[pIdx], height: rect.height)
+            addRect(pRect, radiusPt: 6.0, fill: m.controlFillPressed, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        // Selected segment capsule (macOS 27 switches instantaneously on mouseUp, brightens/darkens on press)
+        let clampedSel = max(0, min(n - 1, selectedIndex))
+        let selRect = CGRect(x: segOffsets[clampedSel], y: rect.minY, width: segWidths[clampedSel], height: rect.height)
+        let isSelPressed = (pressedIndex == clampedSel)
+        let selFill: SIMD4<Float>
+        if isWindowActive {
+            selFill = isSelPressed ? m.accentBluePressed : m.accentBlue
+        } else {
+            selFill = isLightMode
+                ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 203.0 / 255.0, 1.0)
+                : SIMD4<Float>(74.0 / 255.0, 74.0 / 255.0, 77.0 / 255.0, 1.0)
+        }
+        let selBorder = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+        addRect(selRect, radiusPt: 6.0, fill: selFill, border: selBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+
+        for (i, title) in segments.enumerated() {
+            let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
+            let isSel = (i == clampedSel)
+            let role: FontRole = (isSel && isWindowActive) ? .medium : .regular
+            let textW = Float(atlas.measureWidth(text: title, role: role, sizePt: 13.0))
+            let col = (isSel && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelPrimary
+            drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
+
+            registerHit(HitRegion(
+                id: "\(idPrefix)_\(i)",
+                rectPt: segRect,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: .tab,
+                label: title,
+                groupID: idPrefix,
+                isSelected: isSel
+            ))
+        }
+        return rect
+    }
+
+    /// Native macOS 27 Slider (6pt continuous track, 20x16pt capsule thumb at rest, morphing into Apple's
+    /// 25x20pt cr=10.0 Liquid Glass `LiftLayer` lens while dragging, with optional 2x2pt discrete tick dots).
+    @discardableResult
+    func macSlider(
+        id: String,
+        rect: CGRect,
+        value: Float, // 0..1
+        tickCount: Int = 0,
+        isDragging: Bool = false,
+        liftProgress: Float = -1, // < 0 defaults to isDragging ? 1 : 0
+        isFocused: Bool = false,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalSlider(id: id, rect: rect, value: value, tickCount: tickCount, isDragging: isDragging, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let v = max(0, min(1, value))
+        let thumbW: CGFloat = 20.0
+        let thumbH: CGFloat = 16.0
+        let trackH: CGFloat = 6.0
+        let trackY = rect.minY + (thumbH - trackH) * 0.5
+        let trackRect = CGRect(x: rect.minX, y: trackY, width: rect.width, height: trackH)
+
+        // Full unfilled 6pt continuous track
+        addRect(trackRect, radiusPt: 3.0, fill: m.trackOff, border: m.highContrastBorder, borderWidthPt: increaseContrast ? 0.75 : 0, continuous: true, clipPt: clipPt, layer: layer)
+
+        // Accent filled left track up to thumb center
+        let travel = max(1.0, rect.width - thumbW)
+        let thumbX = rect.minX + travel * CGFloat(v)
+        let fillW = max(trackH, (thumbX + thumbW * 0.5) - rect.minX)
+        let fillCol = isWindowActive ? (isDragging ? m.accentBluePressed : m.accentBlue) : m.accentBlue
+        addRect(CGRect(x: rect.minX, y: trackY, width: min(rect.width, fillW), height: trackH), radiusPt: 3.0, fill: fillCol, continuous: true, clipPt: clipPt, layer: layer)
+
+        // Optional discrete macOS 27 2x2pt tick dots directly beneath the 6pt track
+        if tickCount >= 2 {
+            let tickA: Float = increaseContrast ? 0.65 : (isLightMode ? 0.25 : 0.42)
+            let tickCol = isLightMode ? SIMD4<Float>(0, 0, 0, tickA) : SIMD4<Float>(1, 1, 1, tickA)
+            let tickY = trackRect.maxY + 3.0
+            for i in 0..<tickCount {
+                let frac = CGFloat(i) / CGFloat(tickCount - 1)
+                let tx = rect.minX + thumbW * 0.5 + travel * frac
+                addRect(CGRect(x: tx - 1.0, y: tickY, width: 2.0, height: 2.0), radiusPt: 1.0, fill: tickCol, clipPt: clipPt, layer: layer)
+            }
+        }
+
+        // Rest 20x16pt capsule thumb vs macOS 27 lifted 26x21pt cr=10.5 Liquid Glass `LiftLayer` lens!
+        let restThumb = CGRect(x: thumbX, y: rect.minY, width: thumbW, height: thumbH)
+        let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5) // exact 26x21pt measured from live AppKit LiftLayer!
+        let lift = max(0, min(1, liftProgress >= 0 ? liftProgress : (isDragging ? 1.0 : 0.0)))
+        let l = CGFloat(lift)
+        let curThumb = CGRect(
+            x: restThumb.minX + (liftThumb.minX - restThumb.minX) * l,
+            y: restThumb.minY + (liftThumb.minY - restThumb.minY) * l,
+            width: restThumb.width + (liftThumb.width - restThumb.width) * l,
+            height: restThumb.height + (liftThumb.height - restThumb.height) * l
+        )
+        let curR = Float(curThumb.height * 0.5)
+
+        if isFocused && isWindowActive {
+            addRect(curThumb.insetBy(dx: -3.0, dy: -3.0), radiusPt: curR + 3.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        // Opaque white thumb fades OUT on `.baseChrome` as lift rises so sceneTex reveals the crisp 6pt track!
+        let opaqueAlpha = 1.0 - lift
+        if opaqueAlpha > 0.01 {
+            addSoftShadow(
+                curThumb,
+                radiusPt: curR,
+                sigmaPt: isLightMode ? 3.0 : 2.6,
+                offsetYPt: 1.25,
+                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.20 : 0.34) * opaqueAlpha),
+                clipPt: clipPt,
+                layer: layer
+            )
+            let thumbFill = isLightMode
+                ? SIMD4<Float>(1, 1, 1, 1)
+                : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.36 : 0.48) : .zero
+            addRect(curThumb, radiusPt: curR, fill: thumbFill, border: thumbBorder, borderWidthPt: increaseContrast ? 0.85 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
+        }
+
+        // Lifted 25x20pt clear refractive Liquid Glass lens fades IN on `.glassChrome`!
+        if lift > 0.01 {
+            addSoftShadow(
+                curThumb,
+                radiusPt: curR,
+                sigmaPt: isLightMode ? 4.5 : 4.2,
+                offsetYPt: 1.8,
+                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
+                clipPt: clipPt,
+                layer: .glassChrome
+            )
+            addClearGlassLens(
+                curThumb,
+                radiusPt: curR,
+                strength: 1.0,
+                opacity: lift,
+                clipPt: clipPt,
+                layer: .glassChrome
+            )
+        }
+
+        let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: thumbH + (tickCount >= 2 ? 12 : 8))
+        registerHit(HitRegion(
+            id: id,
+            rectPt: hitRect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .button,
+            label: id,
+            value: String(format: "%.0f%%", v * 100)
+        ))
+        return hitRect
+    }
+
+    /// Native macOS 27 Pop-Up Button (24pt height, 6pt continuous squircle, left label + monochrome chevron).
+    @discardableResult
+    func macPopUpButton(
+        id: String,
+        rect: CGRect,
+        selectedTitle: String,
+        isHovered: Bool = false,
+        isOpen: Bool = false,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        _ = isHovered
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalPopUpButton(id: id, rect: rect, selectedTitle: selectedTitle, isOpen: isOpen, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let fill: SIMD4<Float>
+        if isLightMode {
+            fill = isOpen ? m.controlFillPressed : m.controlFill
+        } else {
+            fill = isOpen
+                ? SIMD4<Float>(76.0 / 255.0, 76.0 / 255.0, 79.0 / 255.0, 1.0)
+                : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 61.0 / 255.0, 1.0)
+        }
+        let rim = increaseContrast
+            ? m.highContrastBorder
+            : (isLightMode ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.18))
+        let rimW: Float = increaseContrast ? m.highContrastBorderWidth : 0.65
+        addRect(rect, radiusPt: 6.0, fill: fill, border: rim, borderWidthPt: rimW, continuous: true, clipPt: clipPt, layer: layer)
+        drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: m.labelPrimary, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
+        drawSymbol("chevron.up.chevron.down", centerXPt: Float(rect.maxX - 13.5), centerYPt: Float(rect.midY), pointSize: 10.0, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+        registerHit(HitRegion(
+            id: id,
+            rectPt: rect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .button,
+            label: "Pop-Up \(selectedTitle)",
+            value: selectedTitle
+        ))
+        return rect
+    }
+
+    /// Native macOS 27 Stepper (20x24pt vertical continuous pill with 14x1pt center divider & independent top/bottom halves).
+    @discardableResult
+    func macStepper(
+        idPrefix: String,
+        origin: CGPoint,
+        label: String,
+        pressedHalf: Int? = nil, // 1 = up, -1 = down
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            return drawHistoricalStepper(idPrefix: idPrefix, origin: origin, label: label, pressedHalf: pressedHalf, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
+        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+
+        let boxRect = CGRect(x: origin.x + lblW + 8.0, y: origin.y, width: 20.0, height: 24.0)
+        // Exact macOS 27 vertical pill geometry (cr = 10pt continuous!)
+        addRect(boxRect, radiusPt: 10.0, fill: m.controlFill, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+
+        let topHalf = CGRect(x: boxRect.minX, y: boxRect.minY, width: boxRect.width, height: 12.0)
+        let botHalf = CGRect(x: boxRect.minX, y: boxRect.minY + 12.0, width: boxRect.width, height: 12.0)
+        if pressedHalf == 1 {
+            addRect(boxRect, radiusPt: 10.0, fill: m.controlFillPressed, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: topHalf.intersection(clipPt ?? topHalf), layer: layer)
+        } else if pressedHalf == -1 {
+            addRect(boxRect, radiusPt: 10.0, fill: m.controlFillPressed, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: botHalf.intersection(clipPt ?? botHalf), layer: layer)
+        }
+
+        // Exact 14x1pt horizontal center divider from macOS 27 NSStepper layer tree
+        addRect(CGRect(x: boxRect.minX + 3.0, y: boxRect.minY + 11.5, width: 14.0, height: 1.0), radiusPt: 0.5, fill: m.divider, clipPt: clipPt, layer: layer)
+
+        drawSymbol("chevron.up", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.minY + 6.0), pointSize: 9.5, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+        drawSymbol("chevron.down", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.maxY - 6.0), pointSize: 9.5, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+
+        registerHit(HitRegion(id: "\(idPrefix)_inc", rectPt: topHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Increment \(label)"))
+        registerHit(HitRegion(id: "\(idPrefix)_dec", rectPt: botHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Decrement \(label)"))
+        return CGRect(x: origin.x, y: origin.y, width: boxRect.maxX - origin.x, height: 24.0)
+    }
+
+    /// Native macOS 27 Linear Determinate Progress Bar (8pt height, 4pt radius, subtle 0.5pt border).
+    func macProgressBar(
+        rect: CGRect,
+        progress: Float,
+        isWindowActive: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome
+    ) {
+        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+            drawHistoricalProgressBar(rect: rect, progress: progress, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer)
+            return
+        }
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let p = max(0, min(1, progress))
+        let h: CGFloat = 8.0
+        let barRect = CGRect(x: rect.minX, y: rect.midY - h * 0.5, width: rect.width, height: h)
+        let trackBorder = increaseContrast ? m.highContrastBorder : (isLightMode ? SIMD4<Float>(0, 0, 0, 0.06) : SIMD4<Float>(1, 1, 1, 0.04))
+        let trackFill = (!isWindowActive && isLightMode) ? SIMD4<Float>(230.0 / 255.0, 230.0 / 255.0, 232.0 / 255.0, 1.0) : m.trackOff
+        addRect(barRect, radiusPt: 4.0, fill: trackFill, border: trackBorder, borderWidthPt: increaseContrast ? 1.0 : 0.5, clipPt: clipPt, layer: layer)
+        if p > 0.005 {
+            let fillW = max(h, barRect.width * CGFloat(p))
+            addRect(CGRect(x: barRect.minX, y: barRect.minY, width: min(barRect.width, fillW), height: h), radiusPt: 4.0, fill: m.progressFill, clipPt: clipPt, layer: layer)
+        }
+    }
+}

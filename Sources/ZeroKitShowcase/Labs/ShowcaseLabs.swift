@@ -1,0 +1,3355 @@
+import AppKit
+import AVFoundation
+import CoreVideo
+import Foundation
+import Metal
+import ZeroKitCore
+import ZeroKitMac
+import simd
+
+public enum ShowcaseTab: Int, CaseIterable, Sendable {
+    case resizeDuel = 0
+    case liquidGlassMedia = 1
+    case virtualFeedPinch = 2
+    case textImeAccessibility = 3
+    case idleAndAgent = 4
+    case collectionGrid = 5
+    case beyondCoreAnimation = 6
+    case millionCellSheet = 7
+    case zipperDiff = 8
+    case livingTextXRay = 9
+    case macOSControls = 10
+    case timeMachine = 11
+
+    public static let primaryTabs: [ShowcaseTab] = [
+        .collectionGrid,
+        .virtualFeedPinch,
+        .liquidGlassMedia,
+        .beyondCoreAnimation,
+        .macOSControls,
+        .textImeAccessibility,
+        .timeMachine
+    ]
+
+    public var title: String {
+        switch self {
+        case .resizeDuel: return "Resize"
+        case .virtualFeedPinch: return "Lists"
+        case .collectionGrid: return "Grid"
+        case .liquidGlassMedia: return "Glass"
+        case .beyondCoreAnimation: return "Motion"
+        case .macOSControls: return "Controls"
+        case .textImeAccessibility: return "Text"
+        case .idleAndAgent: return "Agent"
+        case .millionCellSheet: return "Cells"
+        case .zipperDiff: return "Zipper"
+        case .livingTextXRay: return "X-Ray"
+        case .timeMachine: return "Time Machine"
+        }
+    }
+
+    public var shortID: String {
+        switch self {
+        case .resizeDuel: return "tab_resize"
+        case .liquidGlassMedia: return "tab_glass"
+        case .virtualFeedPinch: return "tab_feed"
+        case .textImeAccessibility: return "tab_text"
+        case .idleAndAgent: return "tab_agent"
+        case .collectionGrid: return "tab_grid"
+        case .beyondCoreAnimation: return "tab_motion"
+        case .millionCellSheet: return "tab_sheet"
+        case .zipperDiff: return "tab_zipper"
+        case .livingTextXRay: return "tab_living"
+        case .macOSControls: return "tab_controls"
+        case .timeMachine: return "tab_timemachine"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .resizeDuel: return "arrow.up.left.and.arrow.down.right"
+        case .liquidGlassMedia: return "sparkles"
+        case .virtualFeedPinch: return "list.bullet.rectangle"
+        case .textImeAccessibility: return "character.cursor.ibeam"
+        case .idleAndAgent: return "bolt.batteryblock"
+        case .collectionGrid: return "square.grid.3x2"
+        case .beyondCoreAnimation: return "drop.fill"
+        case .millionCellSheet: return "tablecells"
+        case .zipperDiff: return "rectangle.compress.vertical"
+        case .livingTextXRay: return "square.3.layers.3d"
+        case .macOSControls: return "switch.2"
+        case .timeMachine: return "clock.arrow.circlepath"
+        }
+    }
+}
+
+/// Shared data model for Lab 3's 10,000-row virtualized feed.
+public struct FeedItem: Sendable {
+    public let index: Int
+    public let title: String
+    public let tag: String
+    public let body: String
+    public let codeSnippet: String?
+    public let timestamp: String
+    public let isHighlighted: Bool
+}
+
+/// Generates 10,000 deterministic mixed-height items in < 4ms for Lab 3.
+public enum ShowcaseFixtures {
+    public static func make10kFeed() -> [FeedItem] {
+        let tags = ["metal.encode", "kawase.blur", "flex.solve", "coretext.atlas", "spring.120hz", "ax.lazy"]
+        let snippets = [
+            "out.position = float4(ndc * clipW, 0.0, clipW);",
+            "let range = virtualList.visibleRange(scrollOffsetY: y, viewportHeight: h)",
+            "metalLayer.presentsWithTransaction = true; cmdBuf.waitUntilScheduled()",
+            "if !needsFrame && idle >= 1.2 { displayLink.isPaused = true }"
+        ]
+        var items: [FeedItem] = []
+        items.reserveCapacity(10_000)
+        for i in 0..<10_000 {
+            let hasCode = (i % 4 == 0)
+            let tag = tags[i % tags.count]
+            let body = hasCode
+                ? "Row #\(i + 1): Zero-diffing O(log N) prefix-sum virtualization renders only visible rows at 120Hz with 0 AppKit views and 0 glyph atlas resets."
+                : "Row #\(i + 1): Pure-Metal unidirectional scene graph — sub-millisecond GPU encode, Display P3 output, and deterministic headless verification."
+            items.append(FeedItem(
+                index: i,
+                title: "Frame Graph Telemetry Event #\(i + 1)",
+                tag: tag,
+                body: body,
+                codeSnippet: hasCode ? snippets[(i / 4) % snippets.count] : nil,
+                timestamp: String(format: "%02d:%02d.%03d", (i / 60) % 24, i % 60, (i * 37) % 1000),
+                isHighlighted: (i % 11 == 0)
+            ))
+        }
+        return items
+    }
+
+    public static let multilingualSampleText: String = """
+ZeroKit — One Metal canvas. Zero NSTextViews.
+
+• Swedish & dead keys: Ångström, Örebro, Älvsjö (try Option+A / Option+U!)
+• Japanese IME: 日本語のテキスト入力とリアルタイム変換をMetalだけで描画します。
+• Chinese IME: 直接使用 Metal 渲染，零 AppKit 控件，流畅实时排版。
+• Korean Hangul: 애플 실리콘에서 네이티브 메탈로 렌더링되는 한글 텍스트 엔진.
+• Arabic RTL: واجهة مستخدم سريعة بالـ Metal بدون NSTextView
+• Greek & Math: α + β → ∑ ∫ ≠ ∞ — crisp 2x Retina CoreText shaping.
+• Color Emoji: 🚀 ✨ 🎨 ⚡️ 🇸🇪 — native Apple Color Emoji & SF Symbols.
+"""
+}
+
+/// Complete 10-lab renderer + interaction state for `ZeroKitShowcase`.
+@MainActor
+public final class ShowcaseController: ZeroKitPageController {
+    public weak var canvasView: ZeroKitCanvasView?
+    public weak var hostWindow: NSWindow?
+    public let swiftUIModel: SwiftUIComparisonModel
+    public var onSwiftUIModeChanged: ((SwiftUIComparisonModel.Mode) -> Void)?
+
+    public var activeTab: ShowcaseTab = .collectionGrid
+    public var showTelemetryHUD: Bool = true
+    public var showTelemetryPopover: Bool = false
+    private var cachedMemUsage: (rssMB: Double, footprintMB: Double) = (0, 0)
+    private var lastMemSampleTime: CFTimeInterval = 0
+    public var showCommandPalette: Bool = false
+    private var commandPaletteSelectedIndex: Int = 0
+    private var activeScrollbarDrag: (id: String, grabOffset: CGFloat, geom: ScrollbarGeometry)?
+
+    // 40-Year Apple UI Era Time-Slider (0.0=1984 System 1 ... 5.0=2026 Liquid Glass)
+    public var eraProgress: Float = AppleUIEra.maxProgress
+    public var showEraScrubber: Bool = false
+    private var eraTour = AppleUIEraTour()
+    private var isDraggingEraScrubber: Bool = false
+    private var eraTrackRect: CGRect = .zero
+    public let lab12TimeMachine = Lab12TimeMachineDesktop()
+    private var lastPointerPt: CGPoint? = nil
+
+    // Lab 1: Resize Duel (defaults to live side-by-side SwiftUI comparison when hostWindow != nil)
+    public var duelScroll = ScrollAxisState()
+    public var duelHover = HoverAnimator()
+    private var duelCardRects: [String: CGRect] = [:]
+    public var showSwiftUIDuel: Bool = true
+    public var isResizeTortureRunning: Bool = false
+    private var resizeTortureStart: CFTimeInterval = 0
+    private var resizeTortureStartFrames: Int = 0
+    private var resizeTortureGpuSumMs: Double = 0
+    private var resizeTortureGpuSamples: Int = 0
+    private let resizeTortureDuration: CFTimeInterval = 5.0
+    public private(set) var lastResizeAvgFPS: Double?
+    public private(set) var lastResizeAvgGpuMs: Double?
+    public private(set) var lastResizeDurationSec: Double?
+    public private(set) var lastResizeTestSummary: String?
+    public private(set) var lastResizeTab: ShowcaseTab?
+
+    // Timed 5.0s Benchmarks for Lists & Grid (tick Scroll + Resize simultaneously!)
+    public var listsTestScrollEnabled: Bool = true
+    public var listsTestResizeEnabled: Bool = false
+    public var gridTestScrollEnabled: Bool = true
+    public var gridTestResizeEnabled: Bool = false
+    public var isListsScrollTestRunning: Bool = false
+    private var listsScrollTestStart: CFTimeInterval = 0
+    private var listsScrollTestStartFrames: Int = 0
+    private var listsScrollTestGpuSumMs: Double = 0
+    private var listsScrollTestGpuSamples: Int = 0
+    public private(set) var lastListsAvgFPS: Double?
+    public private(set) var lastListsAvgGpuMs: Double?
+
+    public var showSwiftUIGridTwin: Bool = true
+    public var isGridScrollTestRunning: Bool = false
+    private var gridScrollTestStart: CFTimeInterval = 0
+    private var gridScrollTestStartFrames: Int = 0
+    private var gridScrollTestGpuSumMs: Double = 0
+    private var gridScrollTestGpuSamples: Int = 0
+    public private(set) var lastGridAvgFPS: Double?
+    public private(set) var lastGridAvgGpuMs: Double?
+    private let scrollTestDuration: CFTimeInterval = 5.0
+    private var resizeOriginFrame: NSRect = .zero
+    private var resizeScreenVisible: NSRect = .zero
+    private var resizeTortureHadShadow: Bool = true
+
+    // Lab 2: Liquid Glass (full-bleed real photography + default side-by-side macOS Glass A/B + randomized Blind Test)
+    public var glassBackdropStyle: BackdropStyle = .vividPrism
+    public var glassSceneIndex: Int = 0 // 0: Reinefjord Twilight, 1: Optical Caustics, 2: Greenhouse Dew, 3: Yanaka Rain, 4: Live Motion
+    public var glassBlindTest: Bool = false
+    public var glassBlindSwapped: Bool = false
+    public var glassBlindRevealed: Bool = false
+    public var glassBlindOutcomeText: String?
+    public var glassCardOffset = CGPoint.zero
+    private var isDraggingGlassCard: Bool = false
+    private var glassCardDragStartPt: CGPoint = .zero
+    private var glassCardDragStartOffset: CGPoint = .zero
+    private var lastGlassCardRect: CGRect = .zero
+    private var lastGlassStageRect: CGRect = .zero
+    private var lastGlassBaseCardRect: CGRect = .zero
+    private var lastGlassCardIsLiveAB: Bool = false
+    public var glassHover = HoverAnimator()
+    private var glassCardRects: [String: CGRect] = [:]
+    public var showNativeGlassAB: Bool = true
+    public var videoProvider: VideoTextureProvider?
+    private var cachedVideoFrame: VideoTextureProvider.VideoFrameTextures?
+    private var videoPhase: Float = 0
+    private var lastVideoUpdate: CFTimeInterval = 0
+    private var videoFrameCounter: Int = 0
+    public var glassStrength: Float = 1.0
+    public var isVideoPlaying: Bool = true
+    public var desktopBackdropPreset: Int = 0 // 0 = Opaque, 1 = Public Desktop Glass, 2 = Private CABackdropLayer
+    public var caBackdropBlurRadius: CGFloat = 26.0
+    public var caBackdropSaturation: CGFloat = 1.75
+
+    // Lab 3: Lists — defaults to lean 100k Variable-Height Activity Feed + 10 MB / 100 MB Rich Markdown
+    public let lab3Markdown = Markdown100MBLab(initialPreset: .mb10, startInFeed: true)
+    public var showSwiftUIFeedTwin: Bool = false
+
+    // Lab 4: Native Text, IME, RTL & Live Accessibility
+    public var mainEditor = TextEditorState(text: ShowcaseFixtures.multilingualSampleText)
+    public var searchEditor = TextEditorState(text: "")
+    public var commandEditor = TextEditorState(text: "")
+    public var focusedEditorID: String? = "lab4_main_editor"
+    private var savedEditorIDBeforePalette: String?
+    private var editorContexts: [String: ActiveTextInputContext] = [:]
+    private var draggingEditorID: String?
+    public var selectableProse = NativeTextSelection()
+
+    // Lab 5: 0Hz Idle & Agent Headless Verification
+    public var lastAgentSnapshotJSON: String = ""
+    public var lastAgentSnapshotMs: Double = 0
+    public var lastAgentSnapshotGpuMs: Double = 0
+    public var lastAgentSnapshotSize: String = ""
+    public var agentSnapshotCount: Int = 0
+    public var agentJsonScroll = ScrollAxisState()
+
+    // Labs 6–11: Council Viral Winners + 1:1 macOS 27 Controls Showcase
+    public let lab6Grid = CollectionGridLab()
+    public let lab7Motion = BeyondCoreAnimationLab()
+    public let lab8Sheet = MillionCellSheetLab()
+    public let lab9Zipper = ZipperDiffLab()
+    public let lab10Living = LivingTextAndXRayLab()
+    public let lab11Controls = MacOSControlsLab()
+
+    public init(swiftUIModel: SwiftUIComparisonModel) {
+        self.swiftUIModel = swiftUIModel
+        swiftUIModel.markdownLab = lab3Markdown
+        lab3Markdown.onRequestRender = { [weak self] in
+            self?.canvasView?.requestRender()
+        }
+        lab11Controls.onSyncToSwiftUI = { [weak self] in
+            guard let self else { return }
+            self.lab11Controls.pushToSwiftUI(model: self.swiftUIModel)
+        }
+        swiftUIModel.onControlsChangedFromSwiftUI = { [weak self] in
+            guard let self else { return }
+            self.lab11Controls.syncFromSwiftUI(model: self.swiftUIModel)
+            self.canvasView?.requestRender()
+        }
+    }
+
+    private var isMillionCellsActive: Bool {
+        activeTab == .millionCellSheet || (activeTab == .collectionGrid && lab6Grid.viewMode == .millionCells)
+    }
+
+    private var isEmbeddedReflowActive: Bool {
+        activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow
+    }
+
+    public var hasActiveVideo: Bool {
+        switch activeTab {
+        case .liquidGlassMedia: return isVideoPlaying && glassSceneIndex == 4
+        case .collectionGrid: return lab6Grid.viewMode == .gallery && lab6Grid.hasActiveVideo
+        case .beyondCoreAnimation: return lab7Motion.mode == .reflow && lab10Living.hasActiveVideo
+        case .livingTextXRay: return lab10Living.hasActiveVideo
+        default: return false
+        }
+    }
+
+    // MARK: - 120Hz Physics & Torture Test Step
+
+    public func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+        var active = false
+        if eraTour.step(dt: dt, eraProgress: &eraProgress) { active = true }
+
+        switch activeTab {
+        case .resizeDuel:
+            if duelScroll.step(dt: dt) { active = true }
+            if duelHover.step(dt: dt) { active = true }
+        case .liquidGlassMedia:
+            if glassHover.step(dt: dt) { active = true }
+            if isVideoPlaying && glassSceneIndex == 4 && (now - lastVideoUpdate) >= (1.0 / 32.0) {
+                lastVideoUpdate = now
+                videoPhase += 0.055
+                updateProceduralVideoFrame()
+            }
+        case .virtualFeedPinch:
+            if isListsScrollTestRunning {
+                let elapsed = now - listsScrollTestStart
+                if elapsed >= scrollTestDuration {
+                    stopListsScrollTest()
+                } else {
+                    let frac = Float(0.5 - 0.5 * cos(elapsed * 2.1))
+                    lab3Markdown.scroll.snapTo(lab3Markdown.scroll.maxOffset * frac)
+                    if showSwiftUIFeedTwin {
+                        let maxTarget = (lab3Markdown.listMode == .feed100k)
+                            ? 2400
+                            : min(max(0, lab3Markdown.blocks.count - 1), 2400)
+                        swiftUIModel.listsScrollTargetRow = Int(frac * Float(maxTarget))
+                    }
+                    active = true
+                }
+            }
+            if lab3Markdown.step(dt: dt) { active = true }
+        case .textImeAccessibility:
+            break
+        case .idleAndAgent:
+            if agentJsonScroll.step(dt: dt) { active = true }
+        case .collectionGrid:
+            if lab6Grid.viewMode == .millionCells {
+                if lab8Sheet.step(dt: dt) { active = true }
+            } else {
+                if isGridScrollTestRunning {
+                    let elapsed = now - gridScrollTestStart
+                    if elapsed >= scrollTestDuration {
+                        stopGridScrollTest()
+                    } else {
+                        let frac = Float(0.5 - 0.5 * cos(elapsed * 2.2))
+                        lab6Grid.scroll.snapTo(lab6Grid.scroll.maxOffset * frac)
+                        if showSwiftUIGridTwin {
+                            swiftUIModel.gridScrollTargetItem = Int(frac * 1999.0)
+                        }
+                        active = true
+                    }
+                }
+                if lab6Grid.step(dt: dt, now: now, device: canvasView?.compositor.device) { active = true }
+            }
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .reflow {
+                lab10Living.subMode = .livingText
+                if lab10Living.step(dt: dt, now: now, device: canvasView?.compositor.device) { active = true }
+            } else {
+                if lab7Motion.step(dt: dt, viewportPt: viewportPt, now: now) { active = true }
+            }
+        case .millionCellSheet:
+            if lab8Sheet.step(dt: dt) { active = true }
+        case .zipperDiff:
+            if lab9Zipper.step(dt: dt) { active = true }
+        case .livingTextXRay:
+            if lab10Living.step(dt: dt, now: now, device: canvasView?.compositor.device) { active = true }
+        case .macOSControls:
+            if lab11Controls.step(dt: dt) { active = true }
+            // Animate 2001 OS X Aqua pulsing blue default button & Barber-Pole progress bar smoothly (unless Reduce Motion)
+            if AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS).w01 > 0.25 && !lab11Controls.effectiveReduceMotion {
+                active = true
+            }
+        case .timeMachine:
+            if lab12TimeMachine.step(dt: dt, pointerPt: lastPointerPt, device: canvasView?.compositor.device) { active = true }
+            if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
+                eraProgress = lab12TimeMachine.eraProgress
+            }
+        }
+
+        return active
+    }
+
+    private func updateProceduralVideoFrame() {
+        guard let dev = canvasView?.compositor.device else { return }
+        if videoProvider == nil {
+            videoProvider = VideoTextureProvider(device: dev)
+        }
+        videoFrameCounter += 1
+        if videoFrameCounter % 60 == 0 {
+            videoProvider?.flushCache()
+        }
+        if let pb = VideoTextureProvider.makeProcedural420vBuffer(width: 320, height: 180, phase: videoPhase),
+           let frame = videoProvider?.textures(from: pb) {
+            cachedVideoFrame = frame
+        }
+    }
+
+    // MARK: - Pure Frame Scene Construction
+
+    public func buildScene(
+        ctx: RenderContext,
+        viewportPt: CGSize,
+        scale: Float,
+        isLightMode: Bool,
+        hoveredID: String?,
+        focusedID: String?,
+        pointerPt: CGPoint?
+    ) {
+        editorContexts.removeAll(keepingCapacity: true)
+        selectableProse.beginFrame()
+        lastPointerPt = pointerPt
+        let activeEra = (activeTab == .timeMachine) ? lab12TimeMachine.eraProgress : eraProgress
+        ctx.setEraProgress(activeEra)
+        // On Time Machine tab, keep outer ZeroKit window backdrop pure 2026 Dark/Light unless Temporal Vortex
+        // is leaking into the app window (or the user explicitly scrubbed global ⌘E!).
+        let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
+        if lockOuterTimeMachineChrome {
+            let modernBg = ZeroKitPalette.resolved(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
+            ctx.backdrop.pad0 = AppleUIEra.maxProgress
+            ctx.backdrop.baseColor = modernBg
+            ctx.clearColor = modernBg
+        }
+
+        // Configure calm, restrained macOS backdrop per lab (zero purple aurora behind reading/list views!)
+        switch activeTab {
+        case .virtualFeedPinch, .macOSControls, .timeMachine:
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.intensity = 0.0
+        case .collectionGrid:
+            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.backdrop.intensity = 0.22
+        case .resizeDuel, .textImeAccessibility, .idleAndAgent, .millionCellSheet, .zipperDiff, .livingTextXRay, .beyondCoreAnimation, .liquidGlassMedia:
+            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.backdrop.intensity = 0.35
+        }
+
+        // Keep the Metal canvas opaque even in Desktop Glass mode so ONLY the SDF cutout punches cleanly
+        // through to macOS behind-window vibrancy/glass (visible contrast against solid Metal chrome).
+
+        let bounds = CGRect(origin: .zero, size: viewportPt)
+        let topBarH: Float = 54
+        let footerBarH: CGFloat = 40
+        let contentTop = CGFloat(topBarH + 8)
+        let contentRect = CGRect(x: 0, y: contentTop, width: bounds.width, height: max(100, bounds.height - contentTop - footerBarH))
+        ctx.recordNamedRect("content", rectPt: contentRect)
+
+        // Render active lab content (layers 0..2 so top Liquid Glass bar refracts live scrolled content!)
+        switch activeTab {
+        case .resizeDuel:
+            buildResizeDuelLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
+        case .liquidGlassMedia:
+            buildLiquidGlassLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
+        case .virtualFeedPinch:
+            lab3Markdown.hostWindow = hostWindow
+            lab3Markdown.buildScene(
+                ctx: ctx,
+                rect: contentRect,
+                hoveredID: hoveredID,
+                showSwiftUITwin: showSwiftUIFeedTwin && hostWindow != nil && lab3Markdown.listMode != .benchmark,
+                isIdleSuspended: canvasView?.isIdleSuspended ?? false,
+                showCaret: canvasView?.isCaretBlinkVisible ?? true,
+                isScrollTestRunning: isListsScrollTestRunning,
+                isResizeTestRunning: isResizeTortureRunning,
+                testScrollEnabled: listsTestScrollEnabled,
+                testResizeEnabled: listsTestResizeEnabled,
+                device: canvasView?.compositor.device
+            )
+        case .textImeAccessibility:
+            buildTextAndAXLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .idleAndAgent:
+            buildIdleAndAgentLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .collectionGrid:
+            let gridSplit = showSwiftUIGridTwin && hostWindow != nil && lab6Grid.viewMode == .gallery
+            lab6Grid.buildScene(
+                ctx: ctx,
+                rect: contentRect,
+                hoveredID: hoveredID,
+                focusedID: focusedID,
+                pointerPt: pointerPt,
+                showSwiftUITwin: gridSplit,
+                isScrollTestRunning: isGridScrollTestRunning,
+                isResizeTestRunning: isResizeTortureRunning,
+                testScrollEnabled: gridTestScrollEnabled,
+                testResizeEnabled: gridTestResizeEnabled,
+                device: canvasView?.compositor.device
+            )
+            if gridSplit {
+                let splitX = floor(contentRect.width * 0.5) - 1
+                ctx.addRect(CGRect(x: splitX, y: contentRect.minY, width: 1, height: contentRect.height), fill: ctx.palette.borderStrong, layer: .overlay)
+            }
+            if lab6Grid.viewMode == .millionCells {
+                let sheetRect = CGRect(x: contentRect.minX, y: contentRect.minY + 46, width: contentRect.width, height: max(180, contentRect.height - 46))
+                lab8Sheet.buildScene(ctx: ctx, rect: sheetRect, hoveredID: hoveredID, pointerPt: pointerPt, showCaret: canvasView?.isCaretBlinkVisible ?? true, device: canvasView?.compositor.device)
+            }
+        case .beyondCoreAnimation:
+            lab7Motion.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
+            if lab7Motion.mode == .reflow {
+                lab10Living.subMode = .livingText
+                lab10Living.buildEmbeddedLivingText(ctx: ctx, bar: lab7Motion.lastBarRectPt, stage: lab7Motion.stageRectPt, hoveredID: hoveredID, isResizeTestRunning: isResizeTortureRunning, showCaret: canvasView?.isCaretBlinkVisible ?? true)
+            }
+        case .millionCellSheet:
+            lab8Sheet.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, showCaret: canvasView?.isCaretBlinkVisible ?? true, device: canvasView?.compositor.device)
+        case .zipperDiff:
+            lab9Zipper.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID)
+        case .livingTextXRay:
+            lab10Living.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, showCaret: canvasView?.isCaretBlinkVisible ?? true)
+        case .macOSControls:
+            let isKey = hostWindow?.isKeyWindow ?? true
+            lab11Controls.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, showCaret: canvasView?.isCaretBlinkVisible ?? true, isWindowActive: isKey, isSplitWithSwiftUI: hostWindow != nil)
+        case .timeMachine:
+            lab12TimeMachine.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
+        }
+
+        // Top Floating Apple Liquid Glass Navigation Bar + Footer + Overlays
+        // On Time Machine tab, keep outer ZeroKit chrome pure 2026 Liquid Glass unless Temporal Vortex / top-right 🕒 is ON
+        // (or user also scrubbed global ⌘E!).
+        let drawChrome = {
+            self.buildTopGlassBar(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID, focusedID: focusedID)
+            if self.showTelemetryHUD {
+                self.buildTelemetryPill(ctx: ctx, viewportPt: viewportPt)
+            }
+            if self.showEraScrubber && self.activeTab != .timeMachine {
+                self.buildEraScrubberBar(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID)
+            } else {
+                self.eraTrackRect = .zero
+            }
+            if self.showCommandPalette {
+                self.buildCommandPalette(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID)
+            }
+        }
+        if lockOuterTimeMachineChrome {
+            ctx.withLockedModernChrome(drawChrome)
+        } else if activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled {
+            let savedEra = ctx.eraProgress
+            ctx.setEraProgress(eraProgress)
+            drawChrome()
+            ctx.setEraProgress(savedEra)
+        } else {
+            drawChrome()
+        }
+    }
+
+    // MARK: - macOS 26/27 Grouped Floating Liquid Glass Toolbar (0 NSToolbar!)
+
+    private func buildTopGlassBar(ctx: RenderContext, viewportPt: CGSize, hoveredID: String?, focusedID: String?) {
+        let barY: CGFloat = 11
+        let barH: CGFloat = 38
+        let gap: CGFloat = 10
+
+        // 1. Left Brand Capsule (floating Liquid Glass pill right of traffic lights; compacts to icon-only < 680pt)
+        let compactTop = viewportPt.width < 680
+        let brandW: CGFloat = compactTop ? 38 : 92
+        let brandRect = CGRect(x: 78, y: barY, width: brandW, height: barH)
+        ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
+        ctx.addSoftShadow(brandRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+        ctx.addLiquidGlass(brandRect, radiusPt: 19, layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
+        ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
+        if !compactTop {
+            ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 31), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
+        }
+
+        // 2. Right Utility Cluster Capsule (⌘K Palette + ⌘E 40-Year Era Scrubber + Theme + Telemetry)
+        let utilW: CGFloat = 139
+        let utilRect = CGRect(x: viewportPt.width - utilW - 18, y: barY, width: utilW, height: barH)
+        ctx.recordNamedRect("toolbar_utility_capsule", rectPt: utilRect)
+        ctx.addSoftShadow(utilRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+        ctx.addLiquidGlass(utilRect, radiusPt: 19, layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
+
+        let btnY = utilRect.minY + 4
+        let cmdRect = CGRect(x: utilRect.minX + 5, y: btnY, width: 30, height: 30)
+        let eraRect = CGRect(x: utilRect.minX + 38, y: btnY, width: 30, height: 30)
+        let themeRect = CGRect(x: utilRect.minX + 71, y: btnY, width: 30, height: 30)
+        let hudRect = CGRect(x: utilRect.minX + 104, y: btnY, width: 30, height: 30)
+
+        ctx.button(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+        let eraSyncActive = showEraScrubber || lab12TimeMachine.temporalVortexEnabled || eraProgress < AppleUIEra.identityThreshold
+        ctx.button(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+        ctx.button(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+        ctx.button(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+
+        // 3. Center Navigation Tabs Capsule — 7 clean flagship tabs with proportional widths!
+        let tabs = ShowcaseTab.primaryTabs
+        let maxCenterW = max(300, utilRect.minX - brandRect.maxX - gap * 2)
+        let tabGap: CGFloat = 4
+        let innerPad: CGFloat = 5
+        let naturalWidths: [CGFloat] = tabs.map { max(66, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: .medium, sizePt: 12.0))) + 24) }
+        let rawSum = naturalWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap + innerPad * 2
+        let scaleDown = rawSum > maxCenterW ? max(0.72, (maxCenterW - innerPad * 2 - CGFloat(tabs.count - 1) * tabGap) / max(1, naturalWidths.reduce(0, +))) : 1.0
+        let tabWidths = naturalWidths.map { floor($0 * scaleDown) }
+        let navW = innerPad * 2 + tabWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap
+        let navX = brandRect.maxX + gap + max(0, (maxCenterW - navW) * 0.5)
+        let navRect = CGRect(x: navX, y: barY, width: navW, height: barH)
+        ctx.recordNamedRect("top_glass_bar", rectPt: navRect)
+
+        ctx.addSoftShadow(navRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+        ctx.addLiquidGlass(navRect, radiusPt: 19, layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
+
+        var curTabX = navRect.minX + innerPad
+        for (i, tab) in tabs.enumerated() {
+            let tw = tabWidths[i]
+            let r = CGRect(x: curTabX, y: navRect.minY + 4, width: tw, height: 30)
+            curTabX += tw + tabGap
+            let isSelected = (activeTab == tab) || (tab == .collectionGrid && activeTab == .millionCellSheet)
+            ctx.button(
+                id: tab.shortID,
+                rect: r,
+                label: tab.title,
+                style: isSelected ? .primary : .subtle,
+                isSelected: isSelected,
+                isHovered: hoveredID == tab.shortID,
+                isFocused: focusedID == tab.shortID,
+                role: .tab,
+                groupID: "nav_tabs",
+                fontSizePt: 12,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 100
+            )
+        }
+    }
+
+    // MARK: - Tab 1: Resize & Throughput (ZeroKit vs. SwiftUI)
+
+    private static let duelTitles = [
+        "Alpine Twilight", "Bauhaus Study", "Corona Eclipse", "Glass Facade",
+        "Kyoto Contours", "Emerald Bokeh", "Nordic Fjord", "Sandstone Arch",
+        "Stockholm Dusk", "Swiss Poster", "Solar Halo", "Sunset Louvers",
+        "Hakone Ridges", "Forest Light", "Boreal Ribbon", "Travertine Wall"
+    ]
+    private static let duelStudios = [
+        "Oslo Studio", "Atelier 04", "Nordic Archive", "Studio Koto", "Lofoten Press", "Vespera"
+    ]
+
+    private func buildResizeDuelLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        // Split cleanly when live hostWindow mounts SwiftUI; full-bleed in headless offscreen capture (zero empty half!)
+        let isSplit = showSwiftUIDuel && hostWindow != nil
+        let metalHalfW = isSplit ? floor(rect.width * 0.5) - 1 : rect.width
+        let panelRect = CGRect(x: rect.minX, y: rect.minY, width: metalHalfW, height: rect.height)
+        ctx.recordNamedRect("lab1_metal_panel", rectPt: panelRect)
+
+        // Matched frosted capsule header mirroring SwiftUI's right header for symmetrical split-screen visual craft!
+        let stripRect = CGRect(x: panelRect.minX + 16, y: panelRect.minY + 6, width: panelRect.width - 32, height: 36)
+        ctx.addLiquidGlass(stripRect, radiusPt: 18, layer: .glassChrome)
+
+        let gridClip = CGRect(x: panelRect.minX + 12, y: 0, width: panelRect.width - 24, height: max(120, panelRect.maxY - 6))
+        let cols = max(2, Int((gridClip.width) / 168))
+
+        let isCompact = stripRect.width < 560
+        let tortureW: CGFloat = isCompact ? 114 : 138
+        let duelBtnW: CGFloat = isCompact ? 82 : (isSplit ? 114 : 134)
+        let duelToggleRect = CGRect(x: stripRect.maxX - duelBtnW - 4, y: stripRect.minY + 4, width: duelBtnW, height: 28)
+        let tortureRect = CGRect(x: duelToggleRect.minX - tortureW - 6, y: stripRect.minY + 4, width: tortureW, height: 28)
+
+        let titleMaxW = max(72, tortureRect.minX - stripRect.minX - 18)
+        ctx.drawSymbol("bolt.fill", centerXPt: Float(stripRect.minX + 16), centerYPt: Float(stripRect.midY), pointSize: 11.5, role: .semibold, color: ctx.palette.accent, layer: .glassChrome)
+        ctx.drawText("ZeroKit", xPt: Float(stripRect.minX + 26), yPt: Float(stripRect.minY + 10), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary, layer: .glassChrome)
+        let zkW = Float(ctx.atlas.measureWidth(text: "ZeroKit", role: .semibold, sizePt: 13.5))
+        let metaText = lastResizeTestSummary ?? "120 cards  ·  \(cols) cols"
+        if titleMaxW > CGFloat(zkW + 80) {
+            ctx.drawText("·  \(metaText)", xPt: Float(stripRect.minX + 26) + zkW + 7, yPt: Float(stripRect.minY + 11.5), role: .regular, sizePt: 11.5, color: lastResizeTestSummary != nil ? ctx.palette.good : ctx.palette.textSecondary, maxWidthPt: titleMaxW - CGFloat(zkW + 18), layer: .glassChrome)
+        }
+
+        ctx.button(
+            id: "btn_resize_torture",
+            rect: tortureRect,
+            label: isResizeTortureRunning ? "Resizing…" : (isCompact ? "Resize Test" : "Run Resize Test"),
+            symbol: "arrow.up.left.and.arrow.down.right",
+            style: isResizeTortureRunning ? .accent : .primary,
+            isHovered: hoveredID == "btn_resize_torture",
+            fontSizePt: isCompact ? 10.5 : 11.5,
+            radiusPt: 14,
+            layer: .glassChrome,
+            zOrder: 60
+        )
+        ctx.button(
+            id: "btn_toggle_swiftui_duel",
+            rect: duelToggleRect,
+            label: isSplit ? (isCompact ? "Single" : "Single View") : (isCompact ? "SwiftUI" : "Compare SwiftUI"),
+            symbol: isCompact ? nil : (isSplit ? "rectangle" : "rectangle.split.2x1"),
+            style: isSplit ? .subtle : .glass,
+            isSelected: isSplit,
+            isHovered: hoveredID == "btn_toggle_swiftui_duel",
+            role: .toggle,
+            fontSizePt: isCompact ? 10.5 : 11.5,
+            radiusPt: 14,
+            layer: .glassChrome,
+            zOrder: 60
+        )
+
+        // Full-bleed 120-card Metal media grid using the EXACT SAME `ShowcasePhotoLibrary` photographs as SwiftUI!
+        let topInset = Float(stripRect.maxY + 10)
+        let itemH: Float = 136
+        let gap: Float = 10
+        let rows = (120 + cols - 1) / cols
+        let contentH = topInset + Float(rows) * (itemH + gap) + 48
+        duelScroll.updateExtents(content: contentH, viewport: Float(gridClip.height))
+
+        let pocketIntensity = min(1.0, max(0.0, duelScroll.offset / 28.0))
+        if pocketIntensity > 0.002 {
+            ctx.setScrollEdgePocket(
+                barHeightPt: topInset - 4,
+                pocketExtentPt: topInset + 56,
+                trailingInsetPt: isSplit ? Float(rect.width - metalHalfW) : 0,
+                intensity: pocketIntensity
+            )
+        }
+
+        let allRects = FlexLayout.computeGrid(
+            itemCount: 120,
+            columns: cols,
+            gapX: gap,
+            gapY: gap,
+            itemHeight: itemH,
+            in: CGRect(x: gridClip.minX + 2, y: CGFloat(topInset - duelScroll.offset), width: gridClip.width - 4, height: CGFloat(contentH))
+        )
+
+        let dev = canvasView?.compositor.device
+        duelCardRects.removeAll(keepingCapacity: true)
+        for (i, cardRect) in allRects.enumerated() {
+            if cardRect.maxY < gridClip.minY - 40 || cardRect.minY > gridClip.maxY + 40 { continue }
+            let cid = "duel_card_\(i)"
+            duelCardRects[cid] = cardRect
+            let hoverAmt = duelHover.hoverAmount(for: cid)
+            let tilt = duelHover.tiltNorm(for: cid)
+            let isPromoted = hoverAmt > 0.05
+            let layer: RenderLayer = isPromoted ? .promotedCard : .cards
+
+            let cardBg = ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 0.88) : SIMD4<Float>(1, 1, 1, 0.065)
+            ctx.addSoftShadow(cardRect, radiusPt: 13, sigmaPt: 6 + hoverAmt * 8, offsetYPt: 3 + hoverAmt * 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.26), clipPt: gridClip, layer: layer)
+            ctx.addRect(cardRect, radiusPt: 13, fill: cardBg, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: gridClip, layer: layer)
+
+            let asset = ShowcasePhotoLibrary.shared.asset(at: i)
+            let photoTex = asset.flatMap { ShowcasePhotoLibrary.shared.texture(for: $0, device: dev) }
+            let styleTarget = Float(i % 8)
+            let seed = (styleTarget + 0.35 + Float((i / 8) % 6) * 0.06) / 13.7 + Float(i / 8) * (8.0 / 13.7)
+            let artRect = CGRect(x: cardRect.minX + 8, y: cardRect.minY + 8, width: cardRect.width - 16, height: 74)
+            ctx.addCard(
+                artRect,
+                radiusPt: 9,
+                border: SIMD4<Float>(1, 1, 1, 0.14),
+                borderWidthPt: 0.5,
+                hoverAmount: hoverAmt,
+                tiltNorm: tilt,
+                maxTiltRad: 0.11,
+                liftScale: 1.0 + hoverAmt * 0.03,
+                shadowStrength: 0.0,
+                rgbaTexture: photoTex,
+                proceduralSeed: photoTex == nil ? seed : nil,
+                captionBlurHeightPt: 0,
+                clipPt: gridClip,
+                layer: layer
+            )
+
+            // Crisp translucent dark circle behind top-right photo badge (matches SwiftUIDuelCard & stays legible on light photos!)
+            let iconCircle = CGRect(x: artRect.maxX - 24, y: artRect.minY + 5, width: 19, height: 19)
+            ctx.addRect(iconCircle, radiusPt: 9.5, fill: SIMD4<Float>(0, 0, 0, 0.42), clipPt: gridClip, layer: isPromoted ? .promotedCard : .cardOverlays)
+            ctx.drawSymbol(
+                i % 3 == 0 ? "camera.aperture" : "photo",
+                centerXPt: Float(iconCircle.midX),
+                centerYPt: Float(iconCircle.midY),
+                pointSize: 9.5,
+                role: .semibold,
+                color: SIMD4<Float>(1, 1, 1, 0.94),
+                clipPt: gridClip,
+                layer: isPromoted ? .promotedCard : .cardOverlays
+            )
+
+            let title = asset?.title ?? Self.duelTitles[i % Self.duelTitles.count]
+            let subtitle = asset.map { "\($0.photographer) · \($0.location)" } ?? Self.duelStudios[i % Self.duelStudios.count]
+            ctx.drawText(title, xPt: Float(cardRect.minX + 10), yPt: Float(artRect.maxY + 8), role: .semibold, sizePt: 12, color: ctx.palette.textPrimary, maxWidthPt: cardRect.width - 20, clipPt: gridClip, layer: layer)
+            ctx.drawText(subtitle, xPt: Float(cardRect.minX + 10), yPt: Float(artRect.maxY + 26), role: .regular, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: cardRect.width - 20, clipPt: gridClip, layer: layer)
+
+            ctx.registerHit(HitRegion(id: cid, rectPt: cardRect, clipRectPt: gridClip, zOrder: isPromoted ? 25 : 5, role: .card, label: title, groupID: "duel_grid"))
+        }
+
+        ctx.scrollbar(
+            id: "sb_lab1_duel",
+            trackRect: CGRect(x: gridClip.maxX - 9, y: stripRect.maxY + 6, width: 7, height: max(24, panelRect.maxY - stripRect.maxY - 56)),
+            contentExtent: contentH,
+            viewportExtent: Float(gridClip.height),
+            scrollOffset: duelScroll.offset,
+            isHovered: hoveredID == "sb_lab1_duel",
+            isDragging: activeScrollbarDrag?.id == "sb_lab1_duel",
+            layer: .overlay
+        )
+
+        if isSplit {
+            ctx.addRect(CGRect(x: metalHalfW, y: rect.minY, width: 1, height: rect.height), fill: ctx.palette.borderStrong, layer: .overlay)
+        }
+    }
+
+    // MARK: - Tab 4: Liquid Glass — Full-Bleed Photography + Side-by-Side macOS Glass Parity & True Randomized Blind Test
+
+    private func buildLiquidGlassLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        if glassSceneIndex == 4 && cachedVideoFrame == nil {
+            updateProceduralVideoFrame()
+        }
+
+        let pad: CGFloat = 18
+        let topControls = CGRect(x: rect.minX + pad, y: rect.minY + 4, width: rect.width - pad * 2, height: 34)
+
+        // Left: Curated high-frequency photography scenes + Live Motion
+        let sceneSpec: [(title: String, file: String?)] = [
+            ("Reinefjord Twilight", "02_alpine_dusk.jpg"),
+            ("Optical Caustics", "07_color_prism.jpg"),
+            ("Greenhouse Dew", "04_botanical_macro.jpg"),
+            ("Yanaka Rain", "01_tokyo_rain.jpg"),
+            ("Live Motion", nil)
+        ]
+        let curScene = sceneSpec[glassSceneIndex % sceneSpec.count]
+        let sceneBtnW: CGFloat = 152
+        ctx.button(id: "glass_cycle_scene", rect: CGRect(x: topControls.minX, y: topControls.minY + 2, width: sceneBtnW, height: 30), label: curScene.title, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "glass_cycle_scene", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+
+        var cx = topControls.minX + sceneBtnW + 8
+        if glassSceneIndex == 4 {
+            let playW: CGFloat = 86
+            ctx.button(id: "btn_toggle_video", rect: CGRect(x: cx, y: topControls.minY + 2, width: playW, height: 30), label: isVideoPlaying ? "Pause" : "Play", symbol: isVideoPlaying ? "pause.fill" : "play.fill", style: .glass, isSelected: isVideoPlaying, isHovered: hoveredID == "btn_toggle_video", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            cx += playW + 8
+        }
+
+        // Right: Desktop Glass (+ optional CA blur) + True Randomized Blind Test (when native glass is available & Desktop Glass off)
+        let desktopLabel: String = switch desktopBackdropPreset {
+        case 1: "Desktop: Public"
+        case 2: "CABackdrop (\(Int(caBackdropBlurRadius))pt)"
+        default: "Desktop Glass"
+        }
+        let deskW: CGFloat = desktopBackdropPreset == 2 ? 156 : 128
+        let deskRect = CGRect(x: topControls.maxX - deskW, y: topControls.minY + 2, width: deskW, height: 30)
+        ctx.button(id: "btn_cycle_desktop_glass", rect: deskRect, label: desktopLabel, symbol: desktopBackdropPreset == 0 ? "macwindow" : "macwindow.on.rectangle", style: desktopBackdropPreset == 0 ? .glass : .accent, isSelected: desktopBackdropPreset != 0, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+
+        var rightX = deskRect.minX - 8
+        if desktopBackdropPreset == 2 {
+            let blurW: CGFloat = 86
+            let blurRect = CGRect(x: rightX - blurW, y: topControls.minY + 2, width: blurW, height: 30)
+            ctx.button(id: "btn_cycle_ca_blur", rect: blurRect, label: "Blur \(Int(caBackdropBlurRadius))pt", style: .glass, isHovered: hoveredID == "btn_cycle_ca_blur", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            rightX = blurRect.minX - 8
+        }
+
+        let hasNativeLiquidGlass: Bool = {
+            if #available(macOS 26.0, *) { return true }
+            return false
+        }()
+        let canRunBlindTest = (desktopBackdropPreset == 0) && hasNativeLiquidGlass
+        if canRunBlindTest {
+            let blindW: CGFloat = 122
+            let blindRect = CGRect(x: rightX - blindW, y: topControls.minY + 2, width: blindW, height: 30)
+            ctx.button(id: "btn_toggle_glass_blind", rect: blindRect, label: glassBlindTest ? (glassBlindRevealed ? "New Blind Test" : "Reveal Labels") : "Blind Test", symbol: glassBlindTest ? "eye" : "eye.slash", style: glassBlindTest ? .accent : .glass, isSelected: glassBlindTest, isHovered: hoveredID == "btn_toggle_glass_blind", role: .toggle, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            rightX = blindRect.minX - 10
+        }
+
+        // Concise 1-line instruction in the toolbar (zero buried headlines, zero shader jargon!)
+        let instAvail = rightX - cx - 8
+        if instAvail > 160 {
+            let inst: String
+            if desktopBackdropPreset != 0 {
+                inst = "Drag the cutout card or move the window over other apps to look through to live macOS desktop glass."
+            } else if glassBlindTest {
+                inst = glassBlindOutcomeText ?? "Which card is Apple's native Liquid Glass? Pick Surface A or B."
+            } else {
+                inst = "Drag the ZeroKit glass card across the photograph."
+            }
+            let instCol = (glassBlindTest && glassBlindRevealed) ? ctx.palette.good : ctx.palette.textSecondary
+            ctx.drawText(inst, xPt: Float(cx + 4), yPt: Float(topControls.minY + 11), role: (glassBlindTest && glassBlindRevealed) ? .semibold : .regular, sizePt: 11.5, color: instCol, maxWidthPt: instAvail, layer: .glassChrome)
+        }
+
+        // Full-bleed edge-to-edge high-frequency real photography stage!
+        let stage = CGRect(x: rect.minX + pad, y: topControls.maxY + 10, width: rect.width - pad * 2, height: max(260, rect.maxY - topControls.maxY - 12))
+        lastGlassStageRect = stage
+        ctx.recordNamedRect("lab2_glass_stage", rectPt: stage)
+
+        let dev = canvasView?.compositor.device
+        if desktopBackdropPreset == 0 {
+            let photoTex = curScene.file.flatMap { ShowcasePhotoLibrary.shared.texture(named: $0, device: dev) }
+            ctx.addCard(
+                stage,
+                radiusPt: 22,
+                border: ctx.palette.borderStrong,
+                borderWidthPt: 0.75,
+                shadowStrength: 0.45,
+                rgbaTexture: photoTex,
+                videoFrame: curScene.file == nil ? cachedVideoFrame : nil,
+                proceduralSeed: (photoTex == nil && curScene.file != nil) ? (0.35 / 13.7) : nil,
+                clipPt: stage,
+                layer: .cards
+            )
+        } else {
+            // Solid opaque Metal surface with subtle architectural dot grid so the punched SDF cutout
+            // starkly reveals real behind-window macOS desktop glass strictly inside the draggable card!
+            let stageFill = ctx.palette.isLight
+                ? SIMD4<Float>(0.915, 0.922, 0.940, 1.0)
+                : SIMD4<Float>(0.082, 0.088, 0.102, 1.0)
+            ctx.addRect(stage, radiusPt: 22, fill: stageFill, border: ctx.palette.borderStrong, borderWidthPt: 0.9, clipPt: stage, layer: .baseChrome)
+            let dotCol = ctx.palette.isLight
+                ? SIMD4<Float>(0.0, 0.0, 0.0, 0.10)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.085)
+            let stepPt: CGFloat = 28
+            var gy = stage.minY + 24
+            while gy < stage.maxY - 16 {
+                var gx = stage.minX + 24
+                while gx < stage.maxX - 16 {
+                    ctx.addRect(CGRect(x: gx, y: gy, width: 2, height: 2), radiusPt: 1, fill: dotCol, clipPt: stage, layer: .baseChrome)
+                    gx += stepPt
+                }
+                gy += stepPt
+            }
+            let hint = "Opaque Metal canvas · drag the card below to punch a live window into your macOS desktop"
+            let hw = Float(ctx.atlas.measureWidth(text: hint, role: .medium, sizePt: 12))
+            ctx.drawText(hint, xPt: Float(stage.midX) - hw * 0.5, yPt: Float(stage.minY + 22), role: .medium, sizePt: 12, color: ctx.palette.textSecondary, layer: .baseChrome)
+        }
+
+        // Side-by-side Liquid Glass comparison floating cleanly over the photograph!
+        // Exact unrounded formula matches SwiftUI Auto Layout (0.48*W - 44.16 capped at 440, centerY + 34).
+        let isLiveAB = showNativeGlassAB && hostWindow != nil && desktopBackdropPreset == 0
+        lastGlassCardIsLiveAB = isLiveAB
+        let isBlindActive = glassBlindTest && !glassBlindRevealed && desktopBackdropPreset == 0 && hasNativeLiquidGlass
+        let cardW = min(440, (stage.width - 56) * 0.48)
+        let cardH: CGFloat = 196
+        let baseY = stage.midY - cardH * 0.5
+
+        // When Command Palette is open during an unrevealed Blind Test, SwiftUI hides Apple's substrate;
+        // suppress ZeroKit's Metal glass substrate symmetrically so ⌘K NEVER leaks which side is which!
+        if showCommandPalette && isBlindActive {
+            lastGlassCardRect = .zero
+            return
+        }
+
+        let baseLeftX: CGFloat
+        if isLiveAB {
+            // In randomized Blind Test, ZeroKit can sit on LEFT (!glassBlindSwapped) OR RIGHT (glassBlindSwapped)!
+            baseLeftX = (glassBlindTest && glassBlindSwapped) ? (stage.midX + 14) : (stage.midX - cardW - 14)
+        } else if hostWindow == nil && desktopBackdropPreset == 0 {
+            baseLeftX = stage.midX - cardW - 14
+        } else {
+            baseLeftX = stage.midX - cardW * 0.5
+        }
+        let baseCardRect = CGRect(x: baseLeftX, y: baseY, width: cardW, height: cardH)
+        lastGlassBaseCardRect = baseCardRect
+
+        // Clamp drag strictly inside the card's valid bounds (never leaves stage, never overlaps Apple's card!)
+        let dragAllowed = !isBlindActive
+        let effectiveOff: CGPoint
+        if dragAllowed {
+            let minXBound: CGFloat = (isLiveAB && glassBlindTest && glassBlindSwapped) ? (stage.midX + 10) : (stage.minX + 14)
+            let maxXBound: CGFloat = (isLiveAB && !(glassBlindTest && glassBlindSwapped)) ? (stage.midX - cardW - 10) : (stage.maxX - cardW - 14)
+            let minYBound = stage.minY + 14
+            let maxYBound = stage.maxY - cardH - 14
+            let clampedX = min(maxXBound, max(minXBound, baseCardRect.minX + glassCardOffset.x))
+            let clampedY = min(maxYBound, max(minYBound, baseCardRect.minY + glassCardOffset.y))
+            effectiveOff = CGPoint(x: clampedX - baseCardRect.minX, y: clampedY - baseCardRect.minY)
+            glassCardOffset = effectiveOff
+        } else {
+            effectiveOff = .zero
+            glassCardOffset = .zero
+        }
+
+        let deckRect = baseCardRect.offsetBy(dx: effectiveOff.x, dy: effectiveOff.y)
+        lastGlassCardRect = deckRect
+        ctx.recordNamedRect("lab2_liquid_glass_deck", rectPt: deckRect)
+
+        ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.22), layer: desktopBackdropPreset != 0 ? .cardOverlays : .glassChrome)
+        if desktopBackdropPreset != 0 {
+            ctx.addBehindWindowCutout(deckRect, radiusPt: 24, opacity: 1.0)
+            // Outer subtle bevel + crisp luminous glass rim with ZERO opaque interior fill so 100% of
+            // macOS's real behind-window NSGlassEffectView / CABackdropLayer shines cleanly through!
+            ctx.addRect(
+                deckRect.insetBy(dx: -0.5, dy: -0.5),
+                radiusPt: 24.5,
+                fill: .zero,
+                border: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.42),
+                borderWidthPt: 1.0,
+                layer: .glassChrome
+            )
+            ctx.addRect(
+                deckRect,
+                radiusPt: 24,
+                fill: .zero,
+                border: ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.78) : SIMD4<Float>(1, 1, 1, 0.34),
+                borderWidthPt: 1.0,
+                layer: .glassChrome
+            )
+        } else {
+            ctx.addLiquidGlass(deckRect, radiusPt: 24, strength: glassStrength, layer: .glassChrome)
+        }
+
+        let surfaceLetter = (glassBlindTest && glassBlindSwapped) ? "B" : "A"
+        let deckTitle: String
+        if desktopBackdropPreset == 1 {
+            deckTitle = "Desktop Glass (Public API)"
+        } else if desktopBackdropPreset == 2 {
+            deckTitle = "Desktop CABackdrop (\(Int(caBackdropBlurRadius))pt)"
+        } else if isBlindActive {
+            deckTitle = "Surface \(surfaceLetter)"
+        } else {
+            deckTitle = "ZeroKit Liquid Glass"
+        }
+
+        let badgeTxt: String
+        if desktopBackdropPreset == 1 {
+            badgeTxt = "PUBLIC API"
+        } else if desktopBackdropPreset == 2 {
+            badgeTxt = "1 NSVIEW · CA"
+        } else if isBlindActive {
+            badgeTxt = "BLIND TEST"
+        } else {
+            badgeTxt = "ZEROKIT · METAL"
+        }
+        let badgeCol = isBlindActive ? ctx.palette.textSecondary : ctx.palette.good
+        let deckDesc: String
+        if isBlindActive {
+            deckDesc = "Compare refraction, edge catchlights, and blur clarity over the photograph beneath. Pick which card you think is Apple's native system glass."
+        } else if desktopBackdropPreset == 1 {
+            deckDesc = "GPU SDF cutout punches a transparent hole through this opaque Metal canvas directly to Apple's behind-window NSGlassEffectView."
+        } else if desktopBackdropPreset == 2 {
+            deckDesc = "GPU SDF cutout punches through to a private QuartzCore CABackdropLayer — live behind-window blur while keeping strictly 1 NSView."
+        } else {
+            deckDesc = "Custom Metal Liquid Glass shader — zero AppKit or SwiftUI views. Drag this card across the photograph to inspect lens refraction."
+        }
+
+        // When live Blind Test is active, the shared SwiftUI foreground overlay draws IDENTICAL typography,
+        // badge, and Pick button over BOTH glass substrates so ZERO foreground tells exist!
+        if !(isBlindActive && isLiveAB) {
+            let isCutout = (desktopBackdropPreset != 0)
+            let glassPrimary = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+            let glassSecondary = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let primaryCol = isCutout ? ctx.palette.textPrimary : glassPrimary.color
+            let primaryVib: GlyphVibrancy = isCutout ? .none : glassPrimary.vibrancy
+            let secondaryCol = isCutout ? ctx.palette.textSecondary : glassSecondary.color
+            let secondaryVib: GlyphVibrancy = isCutout ? .none : glassSecondary.vibrancy
+
+            ctx.drawSymbol("sparkles", centerXPt: Float(deckRect.minX + 26), centerYPt: Float(deckRect.minY + 29), pointSize: 15, role: .semibold, color: primaryCol, layer: .glassChrome, vibrancy: primaryVib)
+            ctx.drawText(deckTitle, xPt: Float(deckRect.minX + 42), yPt: Float(deckRect.minY + 20), role: .semibold, sizePt: 15, color: primaryCol, maxWidthPt: deckRect.width - 175, layer: .glassChrome, vibrancy: primaryVib)
+            let badgeW = Float(ctx.atlas.measureWidth(text: badgeTxt, role: .semibold, sizePt: 10)) + 16
+            ctx.badge(text: badgeTxt, xPt: Float(deckRect.maxX) - badgeW - 18, yPt: Float(deckRect.minY + 18), color: badgeCol, fontSizePt: 10, layer: .glassChrome)
+
+            let descLines = ctx.atlas.wrapLines(text: deckDesc, role: .regular, sizePt: 12, maxWidthPt: deckRect.width - 40, maxLines: 3)
+            for (li, wline) in descLines.enumerated() {
+                ctx.drawText(wline.text, xPt: Float(deckRect.minX + 20), yPt: Float(deckRect.minY + 52) + Float(li) * 18.0, role: .regular, sizePt: 12, color: secondaryCol, layer: .glassChrome, vibrancy: secondaryVib)
+            }
+
+            // Integer-point-snap pill coordinates so the 1pt specular rim lands crisply on 2x pixel boundaries
+            let pY = round(deckRect.maxY - 54)
+            let pX1 = round(deckRect.minX + 20)
+            let pX2 = round(deckRect.minX + 162)
+            if isBlindActive {
+                ctx.button(id: "glass_blind_pick_zerokit", rect: CGRect(x: pX1, y: pY, width: 146, height: 34), label: "Pick Surface \(surfaceLetter)", symbol: "checkmark.circle", style: .glass, isHovered: hoveredID == "glass_blind_pick_zerokit", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+            } else if isCutout {
+                let switchLbl = desktopBackdropPreset == 1 ? "Use CABackdrop" : "Back to Photo"
+                ctx.button(id: "btn_cycle_desktop_glass", rect: CGRect(x: pX1, y: pY, width: 144, height: 34), label: switchLbl, symbol: "macwindow.on.rectangle", style: .subtle, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+                ctx.button(id: "glass_pill_reset", rect: CGRect(x: pX1 + 154, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .subtle, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+            } else {
+                ctx.button(id: "glass_pill_strength", rect: CGRect(x: pX1, y: pY, width: 132, height: 34), label: glassStrength > 0.5 ? "Lens: Full" : "Lens: Subtle", symbol: "sparkles", style: .glass, isHovered: hoveredID == "glass_pill_strength", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+                ctx.button(id: "glass_pill_reset", rect: CGRect(x: pX2, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .glass, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+            }
+        }
+
+        // In headless capture (where NSHostingView isn't composited), show a Frosted Sheet card on the right
+        if hostWindow == nil && desktopBackdropPreset == 0 {
+            let pY = deckRect.maxY - 54
+            let rightRect = CGRect(x: stage.midX + 14, y: baseY, width: cardW, height: cardH)
+            let frostTint = ctx.isLightMode
+                ? SIMD4<Float>(0.97, 0.98, 0.995, 0.72)
+                : SIMD4<Float>(0.08, 0.09, 0.12, 0.74)
+            ctx.addSoftShadow(rightRect, radiusPt: 24, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.36), layer: .glassChrome)
+            ctx.addLiquidGlass(rightRect, radiusPt: 24, tint: frostTint, border: ctx.palette.glassBorder, borderWidthPt: 0.9, strength: 1.0, layer: .glassChrome)
+            ctx.drawSymbol("square.stack.3d.up.fill", centerXPt: Float(rightRect.minX + 26), centerYPt: Float(rightRect.minY + 29), pointSize: 14, role: .semibold, color: ctx.palette.textPrimary, layer: .glassChrome)
+            ctx.drawText("Frosted Sheet", xPt: Float(rightRect.minX + 42), yPt: Float(rightRect.minY + 20), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary, maxWidthPt: rightRect.width - 170, layer: .glassChrome)
+            let rb = "FROSTED GLASS"
+            let rbw = Float(ctx.atlas.measureWidth(text: rb, role: .semibold, sizePt: 10)) + 16
+            ctx.badge(text: rb, xPt: Float(rightRect.maxX) - rbw - 18, yPt: Float(rightRect.minY + 18), color: ctx.palette.accent, fontSizePt: 10, layer: .glassChrome)
+            let rDesc = "Same Metal surface with an elevated legibility veil for readable modals, popovers, and Spotlight-style palettes in Dark and Light mode."
+            let rLines = ctx.atlas.wrapLines(text: rDesc, role: .regular, sizePt: 12, maxWidthPt: rightRect.width - 40, maxLines: 3)
+            for (li, wline) in rLines.enumerated() {
+                ctx.drawText(wline.text, xPt: Float(rightRect.minX + 20), yPt: Float(rightRect.minY + 52) + Float(li) * 18.0, role: .regular, sizePt: 12, color: ctx.palette.textSecondary, layer: .glassChrome)
+            }
+            ctx.button(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.isLightMode ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+        }
+    }
+
+    // MARK: - Tab 6: Native Text Engine (Multilingual IME, RTL, Right-Click Menus & VoiceOver)
+
+    private func buildTextAndAXLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?) {
+        let rootBox = LayoutBox(
+            id: "lab4_root",
+            axis: .horizontal,
+            gap: 16,
+            padding: EdgeInsets(top: 10, right: 20, bottom: 52, left: 20),
+            children: [
+                LayoutBox(id: "lab4_editor_col", axis: .vertical, gap: 10, flexGrow: 2.3),
+                LayoutBox(id: "lab4_ax_col", axis: .vertical, gap: 10, width: 320, minWidth: 270, flexGrow: 0.7)
+            ]
+        )
+        let resolved = FlexLayout.compute(rootBox, in: rect)
+        let leftCol = resolved.rect("lab4_editor_col") ?? rect
+        let rightCol = resolved.rect("lab4_ax_col") ?? rect
+        ctx.recordNamedRect("lab4_editor_col", rectPt: leftCol)
+        ctx.recordNamedRect("lab4_ax_col", rectPt: rightCol)
+
+        // Left: Clean plain-English header + quick multilingual insert toolbar + Search + Editor
+        let is1984Text = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
+        if is1984Text {
+            let hdrPlate = CGRect(x: leftCol.minX, y: leftCol.minY - 2, width: leftCol.width, height: 40)
+            ctx.addRect(hdrPlate, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, bypassEraMorph: true)
+            ctx.drawText("Native Text Engine", xPt: Float(leftCol.minX + 8), yPt: Float(leftCol.minY + 1), role: .semibold, sizePt: 14.5, color: SIMD4<Float>(0, 0, 0, 1))
+            ctx.drawText("Full macOS IME, dead keys, Arabic RTL, Color Emoji, undo/redo, and right-click menus — zero NSTextView.", xPt: Float(leftCol.minX + 8), yPt: Float(leftCol.minY + 20), role: .regular, sizePt: 11.0, color: SIMD4<Float>(0, 0, 0, 1), maxWidthPt: leftCol.width - 16)
+        } else {
+            ctx.drawText("Native Text Engine", xPt: Float(leftCol.minX), yPt: Float(leftCol.minY), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary)
+            ctx.drawText("Full macOS IME, dead keys, Arabic RTL, Color Emoji, undo/redo, and right-click menus — zero NSTextView.", xPt: Float(leftCol.minX), yPt: Float(leftCol.minY + 21), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: leftCol.width)
+        }
+
+        let toolY = leftCol.minY + 44
+        let tools: [(String, String)] = [
+            ("btn_insert_cjk", "+ 日本語"),
+            ("btn_insert_arabic", "+ العربية"),
+            ("btn_insert_emoji", "+ 🚀✨"),
+            ("btn_editor_undo", "Undo"),
+            ("btn_editor_redo", "Redo")
+        ]
+        var tx = leftCol.minX
+        for (id, lbl) in tools {
+            let w: CGFloat = 78
+            ctx.button(id: id, rect: CGRect(x: tx, y: toolY, width: w, height: 28), label: lbl, style: .subtle, isHovered: hoveredID == id, groupID: "editor_tools", fontSizePt: 11.5, radiusPt: 14, zOrder: 25)
+            tx += w + 8
+        }
+
+        // Pure-Metal Search Input (live-highlights matches inside lab4_main_editor!)
+        let caretVisible = canvasView?.isCaretBlinkVisible ?? true
+        let searchQuery = searchEditor.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchCount: Int = {
+            guard !searchQuery.isEmpty else { return 0 }
+            let ns = mainEditor.text as NSString
+            var count = 0
+            var loc = 0
+            while loc < ns.length {
+                let r = ns.range(of: searchQuery, options: [.caseInsensitive], range: NSRange(location: loc, length: ns.length - loc))
+                if r.location == NSNotFound || r.length == 0 { break }
+                count += 1
+                loc = r.location + r.length
+            }
+            return count
+        }()
+
+        let searchRect = CGRect(x: leftCol.minX, y: toolY + 38, width: leftCol.width, height: 36)
+        let badgeText = searchQuery.isEmpty ? "" : (matchCount == 1 ? "1 match" : "\(matchCount) matches")
+        let badgeW: CGFloat = searchQuery.isEmpty ? 0 : CGFloat(Float(ctx.atlas.measureWidth(text: badgeText, role: .semibold, sizePt: 10.5)) + 16)
+        let trailingReserve: CGFloat = searchQuery.isEmpty ? 0 : (badgeW + 12)
+        let searchLayout = ctx.textEditor(
+            id: "lab4_search_field",
+            rect: searchRect,
+            state: searchEditor,
+            placeholder: "⌘F Highlight matches in editor…",
+            role: .regular,
+            fontSizePt: 12.5,
+            multiline: false,
+            isFocused: focusedEditorID == "lab4_search_field",
+            useGlass: false,
+            axRole: .searchField,
+            groupID: "lab4_inputs",
+            showSolidCaret: caretVisible,
+            trailingInsetPt: trailingReserve,
+            zOrder: 25
+        )
+        editorContexts["lab4_search_field"] = ActiveTextInputContext(id: "lab4_search_field", rectPt: searchRect, layout: searchLayout, multiline: false, trailingInsetPt: trailingReserve)
+        if !searchQuery.isEmpty {
+            let mCol = matchCount > 0 ? ctx.palette.good : ctx.palette.danger
+            ctx.badge(text: badgeText, xPt: Float(searchRect.maxX - badgeW) - 8, yPt: Float(searchRect.minY + 8), color: mCol, fontSizePt: 10.5, layer: .cardOverlays)
+        }
+
+        // Main Multiline Pure-Metal Editor
+        let editorRect = CGRect(x: leftCol.minX, y: searchRect.maxY + 12, width: leftCol.width, height: max(180, leftCol.maxY - searchRect.maxY - 12))
+        let mainLayout = ctx.textEditor(
+            id: "lab4_main_editor",
+            rect: editorRect,
+            state: mainEditor,
+            placeholder: "Type anything — English, Svenska, 日本語, العربية, Emoji…",
+            role: .regular,
+            fontSizePt: 14.0,
+            multiline: true,
+            isFocused: focusedEditorID == "lab4_main_editor",
+            useGlass: false,
+            axRole: .textArea,
+            groupID: "lab4_inputs",
+            searchHighlightQuery: searchQuery.isEmpty ? nil : searchQuery,
+            showSolidCaret: caretVisible,
+            zOrder: 25
+        )
+        editorContexts["lab4_main_editor"] = ActiveTextInputContext(id: "lab4_main_editor", rectPt: editorRect, layout: mainLayout, multiline: true)
+
+        // Right: Live VoiceOver & IME Input Status Card (fills space cleanly with genuinely helpful live state!)
+        ctx.addSoftShadow(rightCol, radiusPt: 16, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.25))
+        ctx.addRect(rightCol, radiusPt: 16, fill: ctx.palette.surface, border: ctx.palette.borderStrong, borderWidthPt: 0.75)
+
+        ctx.drawSymbol("accessibility", centerXPt: Float(rightCol.minX + 22), centerYPt: Float(rightCol.minY + 24), pointSize: 15, role: .semibold, color: ctx.palette.accent)
+        ctx.drawText("VoiceOver & IME", xPt: Float(rightCol.minX + 38), yPt: Float(rightCol.minY + 15), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary)
+
+        let nsViewCount = canvasView?.totalWindowNSViewCount() ?? 1
+        let axBuilds = canvasView?.axBridge.axBuildCount ?? 0
+        let voStatus = axBuilds > 0 ? "AX Tree Synced (\(axBuilds))" : "AX Tree: On-Demand"
+        ctx.badge(text: voStatus, xPt: Float(rightCol.minX + 14), yPt: Float(rightCol.minY + 42), color: ctx.palette.good, fontSizePt: 10.5)
+
+        // Live IME / Selection readout tiles (consistent Swift character units!)
+        let activeEd = (focusedEditorID == "lab4_search_field") ? searchEditor : mainEditor
+        let focusedName = (focusedEditorID == "lab4_search_field") ? "AXSearchField" : "AXTextArea"
+        let selRange = activeEd.selectionUTF16
+        let caretCharIdx: Int = {
+            let utf16 = activeEd.text.utf16
+            let clamped = min(utf16.count, max(0, activeEd.caretUTF16))
+            let idx = utf16.index(utf16.startIndex, offsetBy: clamped)
+            return activeEd.text.distance(from: activeEd.text.startIndex, to: idx)
+        }()
+        let selStr = selRange.isEmpty ? "Caret \(caretCharIdx) / \(activeEd.text.count)" : "UTF-16 \(selRange.lowerBound)..\(selRange.upperBound)"
+        let markedStr = activeEd.markedRangeUTF16.map { "\($0.count) composing" } ?? "None"
+        let lineCount = max(1, mainEditor.text.split(separator: "\n", omittingEmptySubsequences: false).count)
+
+        let kvRows: [(String, String)] = [
+            ("Focused Role", focusedName),
+            ("Selection", selStr),
+            ("Document", "\(mainEditor.text.count) chars · \(lineCount) lines"),
+            ("IME Marked Text", markedStr),
+            ("Window NSViews", "\(nsViewCount) (0 NSTextView)")
+        ]
+        var ky = Float(rightCol.minY + 76)
+        for (k, v) in kvRows {
+            let r = CGRect(x: rightCol.minX + 14, y: CGFloat(ky), width: rightCol.width - 28, height: 26)
+            if is1984Text {
+                ctx.addRect(CGRect(x: r.minX, y: r.maxY - 1, width: r.width, height: 1.0), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), bypassEraMorph: true)
+            } else {
+                ctx.addRect(r, radiusPt: 7, fill: ctx.palette.surfaceSubtle)
+            }
+            ctx.drawText(k, xPt: Float(r.minX + 10), yPt: ky + 5.5, role: .medium, sizePt: 11, color: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.textSecondary)
+            let vw = Float(ctx.atlas.measureWidth(text: v, role: .monoMedium, sizePt: 10.5))
+            ctx.drawText(v, xPt: Float(r.maxX) - min(vw, Float(r.width * 0.56)) - 10, yPt: ky + 5.5, role: .monoMedium, sizePt: 10.5, color: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.textPrimary, maxWidthPt: r.width * 0.56)
+            ky += 31
+        }
+
+        // Exposed Accessibility Elements section
+        let sepY = CGFloat(ky + 6)
+        ctx.addRect(CGRect(x: rightCol.minX + 14, y: sepY, width: rightCol.width - 28, height: is1984Text ? 1.25 : 0.75), fill: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.border, bypassEraMorph: is1984Text)
+        ctx.drawText("Projected AX Elements", xPt: Float(rightCol.minX + 14), yPt: Float(sepY + 10), role: .semibold, sizePt: 11.5, color: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.textSecondary)
+
+        let rowsClip = CGRect(x: rightCol.minX + 14, y: sepY + 30, width: rightCol.width - 28, height: max(40, rightCol.maxY - sepY - 40))
+        let liveRegions = ctx.currentHitRegions
+        var ry = Float(rowsClip.minY)
+        for region in liveRegions.prefix(16) {
+            if ry + 24 > Float(rowsClip.maxY) { break }
+            let rowR = CGRect(x: rowsClip.minX, y: CGFloat(ry), width: rowsClip.width, height: 22)
+            if is1984Text {
+                ctx.addRect(CGRect(x: rowR.minX, y: rowR.maxY - 1, width: rowR.width, height: 0.9), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), clipPt: rowsClip, bypassEraMorph: true)
+            } else {
+                ctx.addRect(rowR, radiusPt: 5, fill: ctx.palette.surfaceSubtle, clipPt: rowsClip)
+            }
+            let exportedRole = ZeroKitAXElement.exportedRoleName(for: region.role)
+            ctx.drawText(exportedRole, xPt: Float(rowR.minX + 8), yPt: ry + 4, role: .monoMedium, sizePt: 9.5, color: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.accent, maxWidthPt: 96, clipPt: rowsClip)
+            ctx.drawText(region.label, xPt: Float(rowR.minX + 108), yPt: ry + 4, role: .regular, sizePt: 10.5, color: is1984Text ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.textPrimary, maxWidthPt: rowR.width - 114, clipPt: rowsClip)
+            ry += 25
+        }
+    }
+
+    // MARK: - Lab 5: 0 Hz Idle Energy & Agent Headless Verification Loop
+
+    private func buildIdleAndAgentLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?) {
+        let root = LayoutBox(
+            id: "lab5_root",
+            axis: .horizontal,
+            gap: 18,
+            padding: EdgeInsets(top: 12, right: 20, bottom: 56, left: 20),
+            children: [
+                LayoutBox(id: "lab5_power_col", axis: .vertical, gap: 12, width: 380, minWidth: 300, flexGrow: 0.7),
+                LayoutBox(id: "lab5_agent_col", axis: .vertical, gap: 12, flexGrow: 1.3)
+            ]
+        )
+        let resolved = FlexLayout.compute(root, in: rect)
+        let left = resolved.rect("lab5_power_col") ?? rect
+        let right = resolved.rect("lab5_agent_col") ?? rect
+        ctx.recordNamedRect("lab5_power_col", rectPt: left)
+        ctx.recordNamedRect("lab5_agent_col", rectPt: right)
+
+        // Left: 0 Hz Idle Energy Card + Live Frame-Interval Sparkline
+        ctx.addSoftShadow(left, radiusPt: 18, sigmaPt: 16, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.28))
+        ctx.addRect(left, radiusPt: 18, fill: ctx.palette.surface, border: ctx.palette.borderStrong, borderWidthPt: 0.75)
+
+        let fps = canvasView?.liveFPS ?? 0
+        let hasLiveWindow = hostWindow != nil
+        let paused = hasLiveWindow ? (canvasView?.isDisplayLinkPaused ?? true) : true
+        let suspCount = canvasView?.idleSuspensionCount ?? 0
+        let mem = ProcessTelemetry.memoryUsageMB()
+        let m = canvasView?.compositor.lastMetrics ?? PerfMetrics()
+
+        ctx.drawSymbol("bolt.batteryblock.fill", centerXPt: Float(left.minX + 24), centerYPt: Float(left.minY + 26), pointSize: 16, role: .semibold, color: ctx.palette.good)
+        ctx.drawText("0 Hz DisplayLink Suspension", xPt: Float(left.minX + 42), yPt: Float(left.minY + 17), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary)
+        ctx.drawText("Stop moving the mouse for 1.2s. CADisplayLink pauses completely -> 0 ZeroKit draws/sec until the next input event.", xPt: Float(left.minX + 18), yPt: Float(left.minY + 42), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: left.width - 36)
+
+        // Big live Hz readout (honest in both live window & headless mode!)
+        let hzText = !hasLiveWindow ? "Headless Offscreen" : (paused ? "0 Hz (Idle)" : String(format: "%.0f Hz (Active)", fps))
+        let hzCol = paused ? ctx.palette.good : ctx.palette.accent
+        ctx.drawText(hzText, xPt: Float(left.minX + 18), yPt: Float(left.minY + 80), role: .bold, sizePt: 24, color: hzCol)
+
+        // Metric tiles
+        let suspLabel = !hasLiveWindow ? "Ready (auto-pauses at 1.2s)" : "\(suspCount) verified 0 Hz rests"
+        let stats: [(String, String)] = [
+            ("GPU Exec Time", m.gpuTimingValid ? String(format: "%.2f ms  (budget 8.33 ms)", m.gpuExecMs) : "pending GPU sample"),
+            ("CPU Submit Time", String(format: "%.2f ms", m.cpuEncodeMs)),
+            ("Idle Suspensions", suspLabel),
+            ("Process RSS / Footprint", String(format: "%.1f MB / %.1f MB", mem.rssMB, mem.footprintMB)),
+            ("Atlas Glyphs / Resets", "\(m.cachedGlyphs) glyphs · \(m.atlasResets) resets"),
+            ("Blur Bucket Rebuilds", "\(m.offscreenTargetAllocations) (256px buckets)"),
+            ("Synchronous Live Resizes", "\(canvasView?.synchronousResizeFrames ?? 0) atomic presents")
+        ]
+        var sy = Float(left.minY + 128)
+        for (k, v) in stats {
+            let rowR = CGRect(x: left.minX + 16, y: CGFloat(sy), width: left.width - 32, height: 28)
+            ctx.addRect(rowR, radiusPt: 7, fill: ctx.palette.surfaceSubtle)
+            ctx.drawText(k, xPt: Float(rowR.minX + 10), yPt: sy + 6, role: .medium, sizePt: 11.5, color: ctx.palette.textSecondary)
+            ctx.drawText(v, xPt: Float(rowR.minX + 165), yPt: sy + 6, role: .monoMedium, sizePt: 11.5, color: ctx.palette.textPrimary, maxWidthPt: rowR.width - 175)
+            sy += 34
+        }
+
+        // Frame interval sparkline
+        let sparkRect = CGRect(x: left.minX + 16, y: CGFloat(sy + 8), width: left.width - 32, height: max(60, left.maxY - CGFloat(sy + 24)))
+        ctx.sparkline(rect: sparkRect, samplesMs: canvasView?.frameIntervalHistoryMs ?? [], budgetMs: 8.33, maxScaleMs: 24.0, accent: ctx.palette.accent)
+        ctx.drawText("Frame Interval History (green line = 8.33ms / 120Hz)", xPt: Float(sparkRect.minX + 10), yPt: Float(sparkRect.minY + 6), role: .medium, sizePt: 10.5, color: ctx.palette.textMuted)
+
+        // Right: Agent Headless Introspection Card
+        ctx.addSoftShadow(right, radiusPt: 18, sigmaPt: 16, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.28))
+        ctx.addRect(right, radiusPt: 18, fill: ctx.palette.surface, border: ctx.palette.borderStrong, borderWidthPt: 0.75)
+
+        ctx.drawSymbol("cpu", centerXPt: Float(right.minX + 24), centerYPt: Float(right.minY + 26), pointSize: 16, role: .semibold, color: ctx.palette.accent)
+        ctx.drawText("Agent-Native Headless Verification Loop", xPt: Float(right.minX + 42), yPt: Float(right.minY + 17), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary)
+        ctx.drawText("Coding agents verify UI in ~10ms without WindowServer: encodeOffscreen() -> 2x Retina PNG + deterministic JSON scene/AX tree.", xPt: Float(right.minX + 18), yPt: Float(right.minY + 42), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: right.width - 210)
+
+        let snapBtn = CGRect(x: right.maxX - 186, y: right.minY + 18, width: 170, height: 34)
+        ctx.button(id: "btn_agent_snapshot", rect: snapBtn, label: "Run Agent Snapshot", symbol: "camera.metering.matrix", style: .accent, isHovered: hoveredID == "btn_agent_snapshot", fontSizePt: 12, radiusPt: 17, zOrder: 30)
+
+        if agentSnapshotCount > 0 {
+            ctx.badge(text: "Snapshot #\(agentSnapshotCount)", xPt: Float(right.minX + 18), yPt: Float(right.minY + 76), color: ctx.palette.good, fontSizePt: 11)
+            ctx.badge(text: String(format: "Total %.1f ms · GPU %.2f ms", lastAgentSnapshotMs, lastAgentSnapshotGpuMs), xPt: Float(right.minX + 124), yPt: Float(right.minY + 76), color: ctx.palette.accent, fontSizePt: 11)
+            ctx.badge(text: lastAgentSnapshotSize, xPt: Float(right.minX + 332), yPt: Float(right.minY + 76), color: ctx.palette.textSecondary, fontSizePt: 11)
+        }
+
+        let jsonBox = CGRect(x: right.minX + 16, y: right.minY + 108, width: right.width - 32, height: max(80, right.maxY - right.minY - 124))
+        ctx.addRect(jsonBox, radiusPt: 12, fill: SIMD4<Float>(0.02, 0.025, 0.036, ctx.palette.isLight ? 0.06 : 0.70), border: ctx.palette.border, borderWidthPt: 0.75)
+
+        let jsonStr = lastAgentSnapshotJSON.isEmpty
+            ? "Click 'Run Agent Snapshot' above (or run `ZeroKitShowcase --benchmark`) to execute a real headless offscreen GPU pass and inspect the deterministic layout + AX JSON emitted by RenderScene.dumpSceneJSON()."
+            : lastAgentSnapshotJSON
+        let jsonLines = jsonStr.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lh: Float = 16.5
+        agentJsonScroll.updateExtents(content: Float(jsonLines.count) * lh + 24, viewport: Float(jsonBox.height - 16))
+        let jsonClip = jsonBox.insetBy(dx: 10, dy: 8)
+        for (i, line) in jsonLines.enumerated() {
+            let y = Float(jsonClip.minY) + Float(i) * lh - agentJsonScroll.offset
+            if y + lh < Float(jsonClip.minY) || y > Float(jsonClip.maxY) { continue }
+            ctx.drawText(line, xPt: Float(jsonClip.minX), yPt: y, role: .mono, sizePt: 11, color: ctx.palette.textPrimary, maxWidthPt: jsonClip.width, clipPt: jsonClip)
+        }
+        ctx.scrollbar(
+            id: "sb_lab5_json",
+            trackRect: CGRect(x: jsonBox.maxX - 11, y: jsonBox.minY + 6, width: 7, height: max(24, jsonBox.height - 12)),
+            contentExtent: Float(jsonLines.count) * lh + 24,
+            viewportExtent: Float(jsonBox.height - 16),
+            scrollOffset: agentJsonScroll.offset,
+            isHovered: hoveredID == "sb_lab5_json",
+            isDragging: activeScrollbarDrag?.id == "sb_lab5_json",
+            layer: .overlay
+        )
+    }
+
+    // MARK: - Sleek Compact 28pt Bottom-Right Telemetry Pill + Clickable Performance Popover (100% Truthful!)
+
+    private func buildTelemetryPill(ctx: RenderContext, viewportPt: CGSize) {
+        let m = canvasView?.compositor.lastMetrics ?? PerfMetrics()
+        let isHeadless = (hostWindow == nil)
+        let paused = !isHeadless && (canvasView?.isDisplayLinkPaused ?? false)
+        let fps: Double = isHeadless ? 0.0 : (canvasView?.liveFPS ?? 0)
+
+        if m.gpuTimingValid && m.gpuExecMs > 0 {
+            if isResizeTortureRunning {
+                resizeTortureGpuSumMs += m.gpuExecMs
+                resizeTortureGpuSamples += 1
+            }
+            if isListsScrollTestRunning {
+                listsScrollTestGpuSumMs += m.gpuExecMs
+                listsScrollTestGpuSamples += 1
+            }
+            if isGridScrollTestRunning {
+                gridScrollTestGpuSumMs += m.gpuExecMs
+                gridScrollTestGpuSamples += 1
+            }
+        }
+
+        let nowWall = CACurrentMediaTime()
+        if (nowWall - lastMemSampleTime) >= 0.5 || cachedMemUsage.rssMB <= 0 {
+            cachedMemUsage = ProcessTelemetry.memoryUsageMB()
+            lastMemSampleTime = nowWall
+        }
+        let mem = cachedMemUsage
+        let totalNSViews = canvasView?.totalWindowNSViewCount() ?? 1
+        let swiftUINSViews = max(0, totalNSViews - 1)
+
+        let barH: CGFloat = 40
+        let barRect = CGRect(x: 0, y: viewportPt.height - barH, width: viewportPt.width, height: barH)
+        let barFill = ctx.palette.isLight
+            ? SIMD4<Float>(0.953, 0.953, 0.961, 0.98)
+            : SIMD4<Float>(0.137, 0.137, 0.145, 0.98)
+        ctx.addRect(barRect, radiusPt: 0, fill: barFill, layer: .glassChrome)
+        ctx.addRect(CGRect(x: 0, y: barRect.minY, width: barRect.width, height: 0.5), fill: ctx.palette.border, layer: .glassChrome)
+
+        let fontSize: CGFloat = 13.0
+        let badgeFont: CGFloat = 12.0
+        let textY = Float(barRect.midY) - Float(fontSize * 0.60)
+        let isSplitSideBySide = (hostWindow != nil) && (
+            (activeTab == .resizeDuel && showSwiftUIDuel)
+            || (activeTab == .virtualFeedPinch && showSwiftUIFeedTwin)
+            || (activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin)
+            || (activeTab == .macOSControls)
+        )
+
+        let stateLabel: String
+        let stateCol: SIMD4<Float>
+        if isResizeTortureRunning && (isListsScrollTestRunning || isGridScrollTestRunning) {
+            let elapsed = min(resizeTortureDuration, max(0, nowWall - resizeTortureStart))
+            stateLabel = String(format: "Resize + Scroll %.1f/%.1fs · %.0f FPS", elapsed, resizeTortureDuration, fps)
+            stateCol = ctx.palette.accent
+        } else if isResizeTortureRunning {
+            let elapsed = min(resizeTortureDuration, max(0, nowWall - resizeTortureStart))
+            stateLabel = String(format: "Resizing %.1f/%.1fs · %.0f FPS", elapsed, resizeTortureDuration, fps)
+            stateCol = ctx.palette.accent
+        } else if isListsScrollTestRunning {
+            let elapsed = min(scrollTestDuration, max(0, nowWall - listsScrollTestStart))
+            stateLabel = String(format: "Scrolling %.1f/%.1fs · %.0f FPS", elapsed, scrollTestDuration, fps)
+            stateCol = ctx.palette.accent
+        } else if isGridScrollTestRunning {
+            let elapsed = min(scrollTestDuration, max(0, nowWall - gridScrollTestStart))
+            stateLabel = String(format: "Scrolling %.1f/%.1fs · %.0f FPS", elapsed, scrollTestDuration, fps)
+            stateCol = ctx.palette.accent
+        } else if isHeadless {
+            stateLabel = "Offscreen"
+            stateCol = ctx.palette.textSecondary
+        } else if paused {
+            stateLabel = "Idle · 0 Hz"
+            stateCol = ctx.palette.good
+        } else if fps < 5.0 {
+            stateLabel = "On-Demand"
+            stateCol = ctx.palette.good
+        } else {
+            stateLabel = String(format: "%.0f FPS", fps)
+            stateCol = ctx.palette.accent
+        }
+
+        let timingLabel: String
+        if m.gpuTimingValid && m.gpuExecMs > 0 {
+            timingLabel = String(format: "GPU %.1f ms", m.gpuExecMs)
+        } else if m.cpuEncodeMs > 0 {
+            timingLabel = String(format: "CPU %.1f ms", m.cpuEncodeMs)
+        } else {
+            timingLabel = "GPU —"
+        }
+
+        // Compute post-test average result badge for the active benchmark lab!
+        let avgBadgeText: String? = {
+            if !isResizeTortureRunning, lastResizeTab == activeTab, let avgFPS = lastResizeAvgFPS, let dur = lastResizeDurationSec {
+                if let g = lastResizeAvgGpuMs { return String(format: "Resize Avg %.0f FPS · %.1f ms GPU (%.1fs)", avgFPS, g, dur) }
+                return String(format: "Resize Avg %.0f FPS (%.1fs)", avgFPS, dur)
+            }
+            if activeTab == .virtualFeedPinch, !isListsScrollTestRunning, let avgFPS = lastListsAvgFPS {
+                let blanks = lab3Markdown.blankFrameCount
+                if let g = lastListsAvgGpuMs { return String(format: "Scroll Avg %.0f FPS · %.1f ms GPU · %d blanks", avgFPS, g, blanks) }
+                return String(format: "Scroll Avg %.0f FPS · %d blanks", avgFPS, blanks)
+            }
+            if activeTab == .collectionGrid, lab6Grid.viewMode == .gallery, !isGridScrollTestRunning, let avgFPS = lastGridAvgFPS {
+                if let g = lastGridAvgGpuMs { return String(format: "Scroll Avg %.0f FPS · %.1f ms GPU", avgFPS, g) }
+                return String(format: "Scroll Avg %.0f FPS", avgFPS)
+            }
+            return nil
+        }()
+
+        let dotCol = isHeadless ? ctx.palette.accent : ((paused || fps < 5.0) ? ctx.palette.good : ctx.palette.accent)
+        let is1984Footer = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
+
+        func drawStatChip(_ text: String, xPt: Float, color: SIMD4<Float>, clip: CGRect) -> Float {
+            let tw = Float(ctx.atlas.measureWidth(text: text, role: .monoMedium, sizePt: badgeFont))
+            let cw = tw + 22
+            let ch: CGFloat = 22
+            let r = CGRect(x: CGFloat(xPt), y: barRect.midY - ch * 0.5, width: CGFloat(cw), height: ch)
+            if is1984Footer {
+                ctx.addRect(r, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, clipPt: clip, layer: .glassChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: r.minX + 7, y: r.midY - 3, width: 6, height: 6), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), clipPt: clip, layer: .glassChrome, bypassEraMorph: true)
+                ctx.drawText(text, xPt: xPt + 17, yPt: Float(r.midY) - Float(badgeFont * 0.60), role: .monoMedium, sizePt: badgeFont, color: SIMD4<Float>(0, 0, 0, 1), clipPt: clip, layer: .glassChrome)
+            } else {
+                ctx.addRect(
+                    r,
+                    radiusPt: 6,
+                    fill: ctx.palette.surfaceSubtle,
+                    border: ctx.palette.border,
+                    borderWidthPt: 0.5,
+                    clipPt: clip,
+                    layer: .glassChrome
+                )
+                ctx.addRect(CGRect(x: r.minX + 7, y: r.midY - 3, width: 6, height: 6), radiusPt: 3, fill: color, clipPt: clip, layer: .glassChrome)
+                ctx.drawText(text, xPt: xPt + 17, yPt: Float(r.midY) - Float(badgeFont * 0.60), role: .monoMedium, sizePt: badgeFont, color: ctx.palette.textSecondary, clipPt: clip, layer: .glassChrome)
+            }
+            return cw
+        }
+
+        let detailsW: CGFloat = 84
+        let detailsRect = CGRect(x: barRect.maxX - detailsW - 14, y: barRect.midY - 12, width: detailsW, height: 24)
+        ctx.button(
+            id: "btn_telemetry_pill",
+            rect: detailsRect,
+            label: "Details",
+            symbol: "gauge.with.dots.needle.67percent",
+            style: showTelemetryPopover ? .accent : .subtle,
+            isSelected: showTelemetryPopover,
+            fontSizePt: 11.5,
+            radiusPt: 6,
+            layer: .glassChrome,
+            zOrder: 110
+        )
+
+        if isSplitSideBySide {
+            let splitX = floor(viewportPt.width * 0.5)
+            let leftClip = CGRect(x: 0, y: barRect.minY, width: splitX - 8, height: barH)
+            let rightClip = CGRect(x: splitX + 1, y: barRect.minY, width: max(60, detailsRect.minX - splitX - 10), height: barH)
+
+            ctx.addRect(CGRect(x: splitX, y: barRect.minY + 6, width: 1.0, height: barH - 12), fill: ctx.palette.borderStrong, layer: .glassChrome)
+
+            // LEFT HALF: ZeroKit Metal live stats + post-test average results
+            var lx: Float = 16
+            if !is1984Footer {
+                ctx.addRect(CGRect(x: CGFloat(lx), y: barRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: dotCol, clipPt: leftClip, layer: .glassChrome)
+                lx += 14
+            }
+
+            let zkBadgeW = drawStatChip("ZeroKit: 1 NSView", xPt: lx, color: ctx.palette.good, clip: leftClip)
+            lx += zkBadgeW + 10
+
+            ctx.drawText(stateLabel, xPt: lx, yPt: textY, role: .monoMedium, sizePt: fontSize, color: stateCol, clipPt: leftClip, layer: .glassChrome)
+            lx += Float(ctx.atlas.measureWidth(text: stateLabel, role: .monoMedium, sizePt: fontSize)) + 10
+
+            if let avg = avgBadgeText {
+                _ = drawStatChip(avg, xPt: lx, color: ctx.palette.accent, clip: leftClip)
+            } else {
+                ctx.drawText("·  \(timingLabel)", xPt: lx, yPt: textY, role: .monoMedium, sizePt: fontSize, color: ctx.palette.textPrimary, clipPt: leftClip, layer: .glassChrome)
+            }
+
+            // RIGHT HALF: SwiftUI AppKit NSView count + twin status
+            var rx = Float(splitX + 14)
+            let swLabel = swiftUINSViews > 0 ? "SwiftUI: \(swiftUINSViews) NSViews" : "SwiftUI Host"
+            let swBadgeW = drawStatChip(swLabel, xPt: rx, color: swiftUINSViews > 10 ? ctx.palette.warn : ctx.palette.textSecondary, clip: rightClip)
+            rx += swBadgeW + 12
+
+            let rightNote: String
+            switch activeTab {
+            case .resizeDuel:
+                rightNote = isResizeTortureRunning ? "Resizing SwiftUI LazyVGrid…" : "SwiftUI ScrollView + LazyVGrid"
+            case .virtualFeedPinch:
+                rightNote = isListsScrollTestRunning ? "Scrolling SwiftUI LazyVStack…" : "SwiftUI LazyVStack"
+            case .collectionGrid:
+                rightNote = isGridScrollTestRunning ? "Scrolling SwiftUI LazyVGrid…" : "SwiftUI ScrollView + LazyVGrid"
+            case .macOSControls:
+                rightNote = "Native SwiftUI + AppKit Controls"
+            default:
+                rightNote = "NSHostingView (AppKit)"
+            }
+            ctx.drawText(rightNote, xPt: rx, yPt: textY, role: .regular, sizePt: 12.5, color: ctx.palette.textSecondary, maxWidthPt: max(40, rightClip.maxX - CGFloat(rx)), clipPt: rightClip, layer: .glassChrome)
+        } else {
+            let fullClip = CGRect(x: 0, y: barRect.minY, width: max(80, detailsRect.minX - 10), height: barH)
+            var x: Float = 16
+            if !is1984Footer {
+                ctx.addRect(CGRect(x: CGFloat(x), y: barRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: dotCol, clipPt: fullClip, layer: .glassChrome)
+                x += 14
+            }
+
+            let zkText = totalNSViews == 1 ? "ZeroKit: 1 NSView" : "Window: \(totalNSViews) NSViews"
+            let zkW = drawStatChip(zkText, xPt: x, color: totalNSViews == 1 ? ctx.palette.good : ctx.palette.warn, clip: fullClip)
+            x += zkW + 14
+
+            ctx.drawText(stateLabel, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: stateCol, clipPt: fullClip, layer: .glassChrome)
+            x += Float(ctx.atlas.measureWidth(text: stateLabel, role: .monoMedium, sizePt: fontSize)) + 14
+
+            let metricsStr = "·   \(timingLabel)   ·   \(m.drawCalls) Draws   ·   \(String(format: "%.0f MB RSS", mem.rssMB))"
+            ctx.drawText(metricsStr, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: ctx.palette.textPrimary, clipPt: fullClip, layer: .glassChrome)
+            x += Float(ctx.atlas.measureWidth(text: metricsStr, role: .monoMedium, sizePt: fontSize)) + 14
+
+            if let avg = avgBadgeText {
+                _ = drawStatChip(avg, xPt: x, color: ctx.palette.accent, clip: fullClip)
+            }
+        }
+
+        if showTelemetryPopover {
+            let popW: CGFloat = 316
+            let popH: CGFloat = 216
+            let popX = max(14, min(viewportPt.width - popW - 16, detailsRect.maxX - popW))
+            let popR = CGRect(x: popX, y: barRect.minY - popH - 10, width: popW, height: popH)
+            let popTint = ctx.isLightMode
+                ? SIMD4<Float>(0.98, 0.98, 0.985, 0.88)
+                : SIMD4<Float>(0.145, 0.145, 0.153, 0.88)
+            ctx.addSoftShadow(popR, radiusPt: 16, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.18 : 0.48), layer: .overlay)
+            ctx.addLiquidGlass(popR, radiusPt: 16, tint: popTint, border: ctx.palette.glassBorder, borderWidthPt: 1.0, layer: .overlay)
+
+            ctx.drawText("Performance & Power", xPt: Float(popR.minX + 14), yPt: Float(popR.minY + 12), role: .semibold, sizePt: 12.5, color: ctx.palette.textPrimary, layer: .overlay)
+            let stateBadge = isHeadless ? "OFFSCREEN" : (paused ? "0 Hz IDLE" : (fps < 5.0 ? "ON-DEMAND" : String(format: "%.0f FPS", fps)))
+            let sbW = Float(ctx.atlas.measureWidth(text: stateBadge, role: .semibold, sizePt: 9.5)) + 12
+            ctx.badge(text: stateBadge, xPt: Float(popR.maxX) - sbW - 12, yPt: Float(popR.minY + 10), color: dotCol, fontSizePt: 9.5, layer: .overlay)
+
+            let gpuStr = m.gpuTimingValid ? String(format: "%.2f ms", m.gpuExecMs) : "—"
+            let rows: [(String, String)] = [
+                ("GPU / CPU", "\(gpuStr)  /  \(String(format: "%.2f ms", m.cpuEncodeMs))"),
+                ("Draw Calls", "\(m.drawCalls) passes"),
+                ("Memory (RSS)", String(format: "%.0f MB", mem.rssMB)),
+                ("Glyph Atlas", "\(m.cachedGlyphs) glyphs · \(m.atlasResets) resets")
+            ]
+            var py = Float(popR.minY + 38)
+            for (k, v) in rows {
+                ctx.drawText(k, xPt: Float(popR.minX + 14), yPt: py, role: .regular, sizePt: 11, color: ctx.palette.textSecondary, layer: .overlay)
+                let vw = Float(ctx.atlas.measureWidth(text: v, role: .monoMedium, sizePt: 11))
+                ctx.drawText(v, xPt: Float(popR.maxX) - vw - 14, yPt: py, role: .monoMedium, sizePt: 11, color: ctx.palette.textPrimary, layer: .overlay)
+                py += 20
+            }
+
+            let sparkR = CGRect(x: popR.minX + 14, y: popR.maxY - 82, width: popR.width - 28, height: 68)
+            ctx.sparkline(rect: sparkR, samplesMs: canvasView?.frameIntervalHistoryMs ?? [], budgetMs: 8.33, maxScaleMs: 24.0, accent: ctx.palette.accent, layer: .overlay)
+            ctx.drawText("Frame Interval (8.33 ms = 120 Hz)", xPt: Float(sparkR.minX + 8), yPt: Float(sparkR.minY + 5), role: .medium, sizePt: 9.5, color: ctx.palette.textMuted, layer: .overlay)
+        }
+    }
+
+    // MARK: - Pure-Metal ⌘K Command Palette
+
+    private struct PaletteCommand {
+        let id: String
+        let title: String
+        let symbol: String
+        let shortcut: String
+    }
+
+    private func filteredPaletteCommands() -> [PaletteCommand] {
+        let items: [PaletteCommand] = [
+            PaletteCommand(id: "cmd_tab_5", title: "Grid — Masonry Gallery, Resize Duel & 1M Sheet", symbol: "square.grid.3x2", shortcut: "⌘1"),
+            PaletteCommand(id: "cmd_tab_2", title: "Lists — 100k Feed, 100 MB Markdown & Resize Test", symbol: "list.bullet.rectangle", shortcut: "⌘2"),
+            PaletteCommand(id: "cmd_tab_1", title: "Glass — Liquid Glass & Blind Test", symbol: "sparkles", shortcut: "⌘3"),
+            PaletteCommand(id: "cmd_tab_6", title: "Motion — Liquid, Reflow, Swipe & Shatter", symbol: "drop.fill", shortcut: "⌘4"),
+            PaletteCommand(id: "cmd_tab_10", title: "Controls — 1:1 macOS 27 Metal vs. SwiftUI", symbol: "switch.2", shortcut: "⌘5"),
+            PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘6"),
+            PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘7"),
+            PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_9", title: "Inspect Click Layers", symbol: "square.3.layers.3d", shortcut: "⌘9"),
+            PaletteCommand(id: "cmd_tab_4", title: "Idle & Snapshot Tools", symbol: "bolt.batteryblock", shortcut: ""),
+            PaletteCommand(id: "cmd_resize_test", title: "Run Live Window Resize Test", symbol: "arrow.up.left.and.arrow.down.right", shortcut: ""),
+            PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
+            PaletteCommand(id: "cmd_theme", title: "Toggle Appearance", symbol: "sun.max.fill", shortcut: "⌘L"),
+            PaletteCommand(id: "cmd_hud", title: "Performance Details", symbol: "gauge.with.dots.needle.67percent", shortcut: "⌘I")
+        ]
+        let q = commandEditor.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        let tokens = q.split(separator: " ").map(String.init)
+        return items.filter { item in
+            let hay = (item.title + " " + item.shortcut).lowercased()
+            return tokens.allSatisfy { hay.contains($0) }
+        }
+    }
+
+    private func buildCommandPalette(ctx: RenderContext, viewportPt: CGSize, hoveredID: String?) {
+        // Soft backdrop scrim (dismisses palette on outside click)
+        let fullRect = CGRect(origin: .zero, size: viewportPt)
+        ctx.addRect(fullRect, fill: SIMD4<Float>(0.015, 0.018, 0.024, ctx.isLightMode ? 0.20 : 0.48), layer: .overlay)
+        ctx.registerHit(HitRegion(id: "cmd_palette_scrim", rectPt: fullRect, zOrder: 190, role: .button, label: "Dismiss Command Palette"))
+
+        let shown = filteredPaletteCommands()
+        if shown.isEmpty {
+            commandPaletteSelectedIndex = 0
+        } else {
+            commandPaletteSelectedIndex = max(0, min(shown.count - 1, commandPaletteSelectedIndex))
+        }
+
+        let palW = min(560, max(340, viewportPt.width - 64))
+        let searchBarH: CGFloat = 50
+        let rowH: CGFloat = 34
+        let footerH: CGFloat = 30
+        let maxVisibleRows = max(3, min(shown.count, Int((viewportPt.height - 200) / rowH)))
+        let listH: CGFloat = shown.isEmpty ? 52 : CGFloat(maxVisibleRows) * rowH + 12
+        let palH = searchBarH + listH + footerH
+        let palRect = CGRect(x: (viewportPt.width - palW) * 0.5, y: max(68, min(110, viewportPt.height * 0.12)), width: palW, height: palH)
+
+        // Deep Gaussian drop shadow + frosted Liquid Glass (automatic largeCardFrost + darkMaxLum clamp)
+        ctx.addSoftShadow(palRect, radiusPt: 20, sigmaPt: 34, offsetYPt: 18, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.20 : 0.52), layer: .overlay)
+        let frostedTint = ctx.palette.isLight
+            ? SIMD4<Float>(0.98, 0.98, 0.985, 0.84)
+            : SIMD4<Float>(0.145, 0.145, 0.153, 0.86)
+        ctx.addLiquidGlass(palRect, radiusPt: 20, tint: frostedTint, border: ctx.palette.glassBorder, borderWidthPt: 1.0, strength: 1.0, layer: .overlay)
+        ctx.registerHit(HitRegion(id: "cmd_palette_card", rectPt: palRect, zOrder: 195, role: .group, label: "Command Palette"))
+
+        // Borderless Spotlight-style search bar with leading magnifying glass
+        ctx.drawSymbol("magnifyingglass", centerXPt: Float(palRect.minX + 24), centerYPt: Float(palRect.minY + searchBarH * 0.5), pointSize: 14, role: .medium, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+        let inputR = CGRect(x: palRect.minX + 36, y: palRect.minY + 8, width: palRect.width - 50, height: searchBarH - 16)
+        let innerInput = inputR.insetBy(dx: 8, dy: 6)
+        let lh = ctx.atlas.lineHeight(role: .regular, sizePt: 14.5, multiplier: 1.35)
+        let cmdLayout = TextEditorLayout.compute(
+            text: commandEditor.text,
+            atlas: ctx.atlas,
+            role: .regular,
+            fontSizePt: 14.5,
+            lineHeightPt: lh,
+            maxWidthPt: Float(innerInput.width),
+            multiline: false
+        )
+        commandEditor.ensureCaretVisible(
+            viewportWidth: Float(innerInput.width),
+            viewportHeight: Float(innerInput.height),
+            layout: cmdLayout,
+            atlas: ctx.atlas,
+            multiline: false
+        )
+        if commandEditor.text.isEmpty {
+            ctx.drawText("Jump to any lab or run command…", xPt: Float(innerInput.minX), yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textMuted, maxWidthPt: innerInput.width, clipPt: innerInput, layer: .overlay)
+        } else {
+            if !commandEditor.selectionUTF16.isEmpty, let line = cmdLayout.lines.first {
+                let lo = max(line.utf16Range.lowerBound, commandEditor.selectionUTF16.lowerBound)
+                let hi = min(line.utf16Range.upperBound, commandEditor.selectionUTF16.upperBound)
+                if hi > lo {
+                    let x0 = Float(ctx.atlas.xOffset(in: line.text, utf16Index: lo, role: .regular, sizePt: 14.5))
+                    let x1 = Float(ctx.atlas.xOffset(in: line.text, utf16Index: hi, role: .regular, sizePt: 14.5))
+                    ctx.addRect(CGRect(x: innerInput.minX + CGFloat(min(x0, x1) - commandEditor.scrollX), y: innerInput.minY, width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(lh)), radiusPt: 3, fill: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.30), clipPt: innerInput, layer: .overlay)
+                }
+            }
+            if let line = cmdLayout.lines.first {
+                ctx.drawText(line.text, xPt: Float(innerInput.minX) - commandEditor.scrollX, yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textPrimary, clipPt: innerInput, layer: .overlay)
+            }
+        }
+        if canvasView?.isCaretBlinkVisible ?? true {
+            let c = cmdLayout.caretPoint(forUTF16: commandEditor.caretUTF16, atlas: ctx.atlas)
+            ctx.addRect(CGRect(x: innerInput.minX + CGFloat(c.xPt - commandEditor.scrollX), y: innerInput.minY + 1, width: 1.75, height: CGFloat(max(14, lh - 3))), radiusPt: 0.8, fill: ctx.palette.accent, clipPt: innerInput, layer: .overlay)
+        }
+        ctx.registerHit(HitRegion(id: "cmd_palette_input", rectPt: inputR, clipRectPt: palRect, zOrder: 200, role: .searchField, label: "Command Palette Search", value: commandEditor.text, isSelected: true))
+        editorContexts["cmd_palette_input"] = ActiveTextInputContext(id: "cmd_palette_input", rectPt: inputR, layout: cmdLayout, multiline: false)
+
+        // Crisp 0.5pt hairline divider under search bar
+        let sepY = palRect.minY + searchBarH
+        ctx.addRect(CGRect(x: palRect.minX + 14, y: sepY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: .overlay)
+
+        // Left-aligned command list (single source of truth: commandPaletteSelectedIndex drives BOTH visual highlight & Return!)
+        if shown.isEmpty {
+            commandPaletteSelectedIndex = 0
+            ctx.drawText("No matching labs or commands", xPt: Float(palRect.minX + 20), yPt: Float(sepY + 16), role: .regular, sizePt: 13, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+        } else {
+            commandPaletteSelectedIndex = max(0, min(shown.count - 1, commandPaletteSelectedIndex))
+            let startIdx = max(0, min(shown.count - maxVisibleRows, commandPaletteSelectedIndex - maxVisibleRows + 1))
+            let endIdx = min(shown.count, startIdx + maxVisibleRows)
+            var y = sepY + 6
+            for idx in startIdx..<endIdx {
+                let item = shown[idx]
+                let rowR = CGRect(x: palRect.minX + 8, y: y, width: palRect.width - 16, height: rowH - 2)
+                let isActive = (idx == commandPaletteSelectedIndex)
+                if isActive {
+                    let hiFill = ctx.isLightMode
+                        ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.14)
+                        : SIMD4<Float>(1, 1, 1, 0.10)
+                    ctx.addRect(rowR, radiusPt: 9, fill: hiFill, clipPt: palRect, layer: .overlay)
+                    ctx.addRect(CGRect(x: rowR.minX + 3, y: rowR.minY + 7, width: 2.5, height: rowR.height - 14), radiusPt: 1.25, fill: ctx.palette.accent, clipPt: palRect, layer: .overlay)
+                }
+                let iconCol = isActive ? ctx.palette.accent : ctx.palette.textSecondary
+                let textCol = isActive ? ctx.palette.textPrimary : ctx.palette.textSecondary
+                ctx.drawSymbol(item.symbol, centerXPt: Float(rowR.minX + 22), centerYPt: Float(rowR.midY), pointSize: 13, role: .medium, color: iconCol, clipPt: palRect, layer: .overlay)
+                ctx.drawText(item.title, xPt: Float(rowR.minX + 38), yPt: Float(rowR.midY - 7.5), role: isActive ? .medium : .regular, sizePt: 13, color: textCol, maxWidthPt: rowR.width - 96, clipPt: palRect, layer: .overlay)
+
+                // Right-aligned keycap shortcut badge
+                let scW = Float(ctx.atlas.measureWidth(text: item.shortcut, role: .monoMedium, sizePt: 10.5)) + 12
+                let scR = CGRect(x: rowR.maxX - CGFloat(scW) - 10, y: rowR.midY - 9.5, width: CGFloat(scW), height: 19)
+                ctx.addRect(scR, radiusPt: 5, fill: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.05) : SIMD4<Float>(1, 1, 1, 0.07), border: ctx.palette.border, borderWidthPt: 0.5, clipPt: palRect, layer: .overlay)
+                ctx.drawText(item.shortcut, xPt: Float(scR.minX + 6), yPt: Float(scR.minY + 3), role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+
+                ctx.registerHit(HitRegion(id: item.id, rectPt: rowR, clipRectPt: palRect, zOrder: 200, role: .button, label: item.title, isSelected: isActive))
+                y += rowH
+            }
+        }
+
+        // Subtle footer hints
+        let footY = palRect.maxY - footerH
+        ctx.addRect(CGRect(x: palRect.minX + 14, y: footY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: .overlay)
+        ctx.drawText("↑↓ Navigate   ·   ↵ Jump   ·   Esc Close", xPt: Float(palRect.minX + 18), yPt: Float(footY + 8), role: .regular, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+        ctx.drawText("\(shown.count) commands", xPt: Float(palRect.maxX - 88), yPt: Float(footY + 8), role: .mono, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+    }
+
+    // MARK: - Floating 40-Year Apple UI Era Time-Slider (1984 -> 2001 -> 2012 -> 2014 -> 2026)
+
+    private func buildEraScrubberBar(ctx: RenderContext, viewportPt: CGSize, hoveredID: String?) {
+        // When a right-half SwiftUI split twin is mounted, keep the Era Scrubber strictly inside the left Metal half
+        // so Apple's opaque NSHostingView never clips it!
+        let hasRightSplitTwin: Bool
+        if hostWindow != nil {
+            switch swiftUIModel.mode {
+            case .resizeDuelGrid, .feed10k, .collectionGrid, .controlsShowcase: hasRightSplitTwin = true
+            default: hasRightSplitTwin = false
+            }
+        } else {
+            hasRightSplitTwin = false
+        }
+        let availW = hasRightSplitTwin ? max(320, floor(viewportPt.width * 0.5) - 2) : viewportPt.width
+        let compact = availW < 580
+        let barW = min(716, max(320, availW - 24))
+        let barH: CGFloat = 54
+        let barR = CGRect(
+            x: (availW - barW) * 0.5,
+            y: viewportPt.height - barH - 52,
+            width: barW,
+            height: barH
+        )
+        ctx.addSoftShadow(barR, radiusPt: 24, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.46), layer: .overlay)
+        ctx.addLiquidGlass(barR, radiusPt: 24, layer: .overlay)
+        ctx.registerHit(HitRegion(id: "era_bar_bg", rectPt: barR, zOrder: 150, role: .group, label: "40-Year Apple UI Era Time-Slider"))
+
+        // Left: Auto-Tour play/stop button
+        let tourW: CGFloat = compact ? 34 : 78
+        let tourBtnR = CGRect(x: barR.minX + 10, y: barR.minY + 12, width: tourW, height: 30)
+        ctx.button(
+            id: "btn_era_tour",
+            rect: tourBtnR,
+            label: compact ? "" : (eraTour.isRunning ? "Stop" : "Tour"),
+            symbol: eraTour.isRunning ? "stop.fill" : "play.fill",
+            style: eraTour.isRunning ? .accent : .primary,
+            isHovered: hoveredID == "btn_era_tour",
+            accessibilityLabel: eraTour.isRunning ? "Stop Era Tour" : "Play 40-Year Era Tour",
+            fontSizePt: 11.5,
+            radiusPt: 15,
+            layer: .overlay,
+            zOrder: 165
+        )
+
+        // Right: Close button + current era name badge
+        let closeBtnR = CGRect(x: barR.maxX - 36, y: barR.minY + 13, width: 28, height: 28)
+        ctx.button(
+            id: "btn_era_close",
+            rect: closeBtnR,
+            label: "",
+            symbol: "xmark",
+            style: .subtle,
+            isHovered: hoveredID == "btn_era_close",
+            accessibilityLabel: "Close Era Time-Slider",
+            fontSizePt: 11,
+            radiusPt: 14,
+            layer: .overlay,
+            zOrder: 165
+        )
+
+        let eraInfo = AppleUIEra.nearest(to: eraProgress)
+        let labelW: CGFloat = compact ? 84 : 112
+        let labelX = closeBtnR.minX - labelW - 6
+        let sepX = labelX - 12
+        ctx.addRect(CGRect(x: sepX, y: barR.minY + 11, width: 1.0, height: barH - 22), fill: ctx.palette.borderStrong, layer: .overlay)
+        ctx.drawText(eraInfo.yearLabel, xPt: Float(labelX), yPt: Float(barR.minY + 10), role: .bold, sizePt: compact ? 12.5 : 13.5, color: ctx.palette.textPrimary, layer: .overlay)
+        ctx.drawText(eraInfo.shortName, xPt: Float(labelX), yPt: Float(barR.minY + 28), role: .medium, sizePt: compact ? 10 : 11, color: ctx.palette.textSecondary, maxWidthPt: labelW, layer: .overlay)
+
+        // Center: Continuous scrubber track + clickable 6-era tick labels
+        let trackPadL: CGFloat = tourBtnR.maxX + 20
+        let trackPadR: CGFloat = sepX - 24
+        let trackW = max(120, trackPadR - trackPadL)
+        let trackY = barR.minY + 18
+        let trackR = CGRect(x: trackPadL, y: trackY - 3, width: trackW, height: 6)
+        eraTrackRect = trackR
+
+        ctx.addRect(trackR, radiusPt: 3, fill: ctx.palette.borderStrong, layer: .overlay)
+        let frac = CGFloat(max(0, min(1, eraProgress / AppleUIEra.maxProgress)))
+        let fillW = max(6, trackW * frac)
+        ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 6), radiusPt: 3, fill: ctx.palette.accent, layer: .overlay)
+
+        // 6 Era Tick Marks & Clickable Year Labels
+        for era in AppleUIEra.allCases {
+            let t = CGFloat(era.progress / AppleUIEra.maxProgress)
+            let tx = trackR.minX + t * trackW
+            let isNear = (era == eraInfo)
+            ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 5, width: 2, height: 10), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, layer: .overlay)
+            let yr = era.yearLabel
+            let yw = Float(ctx.atlas.measureWidth(text: yr, role: isNear ? .semibold : .regular, sizePt: 10.5))
+            ctx.drawText(yr, xPt: Float(tx) - yw * 0.5, yPt: Float(barR.minY + 31), role: isNear ? .semibold : .regular, sizePt: 10.5, color: isNear ? ctx.palette.textPrimary : ctx.palette.textSecondary, layer: .overlay)
+            ctx.registerHit(HitRegion(id: "btn_era_\(era.rawValue)", rectPt: CGRect(x: tx - 22, y: barR.minY + 26, width: 44, height: 24), zOrder: 162, role: .button, label: era.fullLabel, isSelected: isNear))
+        }
+
+        // Draggable Knob (morphs with era too!)
+        let knobX = trackR.minX + frac * trackW
+        let knobW: CGFloat = isDraggingEraScrubber ? 26 : 18
+        let knobH: CGFloat = isDraggingEraScrubber ? 20 : 18
+        let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
+        if isDraggingEraScrubber && eraProgress > 4.5 {
+            ctx.addClearGlassLens(knobR, radiusPt: Float(knobH * 0.5), strength: 1.0, layer: .overlay)
+        } else {
+            ctx.addSoftShadow(knobR, radiusPt: Float(knobH * 0.5), sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30), layer: .overlay)
+            ctx.addRect(knobR, radiusPt: Float(knobH * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.98), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .overlay)
+        }
+        ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .button, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel))
+    }
+
+    private func startResizeTorture(allowSimultaneousScroll: Bool = false) {
+        guard let win = hostWindow else { return }
+        if !allowSimultaneousScroll {
+            if isListsScrollTestRunning { stopListsScrollTest() }
+            if isGridScrollTestRunning { stopGridScrollTest() }
+        }
+        resizeOriginFrame = win.frame
+        resizeScreenVisible = win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        resizeTortureStart = CACurrentMediaTime()
+        resizeTortureStartFrames = canvasView?.renderedFrameCount ?? 0
+        resizeTortureGpuSumMs = 0
+        resizeTortureGpuSamples = 0
+        lastResizeAvgFPS = nil
+        lastResizeAvgGpuMs = nil
+        lastResizeDurationSec = nil
+        lastResizeTestSummary = nil
+        lastResizeTab = activeTab
+        resizeTortureHadShadow = win.hasShadow
+        isResizeTortureRunning = true
+        win.hasShadow = false
+        canvasView?.isProgrammaticLiveResize = true
+        canvasView?.requestRender()
+    }
+
+    private func stopResizeTorture(restoreFrame: Bool) {
+        let wasRunning = isResizeTortureRunning
+        isResizeTortureRunning = false
+        if wasRunning {
+            let elapsed = max(0.1, CACurrentMediaTime() - resizeTortureStart)
+            let frames = max(0, (canvasView?.renderedFrameCount ?? 0) - resizeTortureStartFrames)
+            let avgFps = Double(frames) / elapsed
+            let avgGpu: Double? = resizeTortureGpuSamples > 0
+                ? (resizeTortureGpuSumMs / Double(resizeTortureGpuSamples))
+                : ((canvasView?.compositor.lastMetrics.gpuTimingValid == true) ? canvasView?.compositor.lastMetrics.gpuExecMs : nil)
+            if frames > 5 {
+                lastResizeAvgFPS = avgFps
+                lastResizeAvgGpuMs = avgGpu
+                lastResizeDurationSec = elapsed
+                let gpuPart = avgGpu.map { String(format: "avg GPU %.1f ms", $0) } ?? "GPU n/a"
+                lastResizeTestSummary = String(format: "ZeroKit %.1fs · %d submits (avg %.0f FPS · %@)", elapsed, frames, avgFps, gpuPart)
+            }
+        }
+        if let win = hostWindow {
+            if restoreFrame && wasRunning && resizeOriginFrame.width > 100 {
+                win.setFrame(resizeOriginFrame, display: false)
+            }
+            if wasRunning {
+                win.hasShadow = resizeTortureHadShadow
+                win.invalidateShadow()
+            }
+        }
+        canvasView?.isProgrammaticLiveResize = false
+        canvasView?.requestRender()
+    }
+
+    private func startListsScrollTest(allowSimultaneousResize: Bool = false) {
+        if !allowSimultaneousResize && isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
+        if !allowSimultaneousResize && lastResizeTab == .virtualFeedPinch { lastResizeTab = nil }
+        lab3Markdown.isAutoScrubbing = false
+        lab3Markdown.blankFrameCount = 0
+        listsScrollTestStart = CACurrentMediaTime()
+        listsScrollTestStartFrames = canvasView?.renderedFrameCount ?? 0
+        listsScrollTestGpuSumMs = 0
+        listsScrollTestGpuSamples = 0
+        lastListsAvgFPS = nil
+        lastListsAvgGpuMs = nil
+        isListsScrollTestRunning = true
+        canvasView?.requestRender()
+    }
+
+    private func stopListsScrollTest() {
+        guard isListsScrollTestRunning else { return }
+        isListsScrollTestRunning = false
+        let elapsed = max(0.1, CACurrentMediaTime() - listsScrollTestStart)
+        let frames = max(0, (canvasView?.renderedFrameCount ?? 0) - listsScrollTestStartFrames)
+        if frames > 3 {
+            lastListsAvgFPS = Double(frames) / elapsed
+            lastListsAvgGpuMs = listsScrollTestGpuSamples > 0 ? (listsScrollTestGpuSumMs / Double(listsScrollTestGpuSamples)) : nil
+        }
+        swiftUIModel.listsScrollTargetRow = nil
+        canvasView?.requestRender()
+    }
+
+    private func startGridScrollTest(allowSimultaneousResize: Bool = false) {
+        if !allowSimultaneousResize && isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
+        if lastResizeTab == .collectionGrid { lastResizeTab = nil }
+        gridScrollTestStart = CACurrentMediaTime()
+        gridScrollTestStartFrames = canvasView?.renderedFrameCount ?? 0
+        gridScrollTestGpuSumMs = 0
+        gridScrollTestGpuSamples = 0
+        lastGridAvgFPS = nil
+        lastGridAvgGpuMs = nil
+        isGridScrollTestRunning = true
+        canvasView?.requestRender()
+    }
+
+    private func stopGridScrollTest() {
+        guard isGridScrollTestRunning else { return }
+        isGridScrollTestRunning = false
+        let elapsed = max(0.1, CACurrentMediaTime() - gridScrollTestStart)
+        let frames = max(0, (canvasView?.renderedFrameCount ?? 0) - gridScrollTestStartFrames)
+        if frames > 3 {
+            lastGridAvgFPS = Double(frames) / elapsed
+            lastGridAvgGpuMs = gridScrollTestGpuSamples > 0 ? (gridScrollTestGpuSumMs / Double(gridScrollTestGpuSamples)) : nil
+        }
+        swiftUIModel.gridScrollTargetItem = nil
+        canvasView?.requestRender()
+    }
+
+    public func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool {
+        guard isResizeTortureRunning, let win = hostWindow else { return false }
+        let elapsed = now - resizeTortureStart
+        if elapsed >= resizeTortureDuration {
+            stopResizeTorture(restoreFrame: true)
+            return true
+        }
+        let env = min(1.0, min(elapsed / 0.30, (resizeTortureDuration - elapsed) / 0.30))
+        let smoothEnv = env * env * (3.0 - 2.0 * env)
+        let isSplitActive = (activeTab == .virtualFeedPinch && showSwiftUIFeedTwin)
+            || (activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin)
+            || (activeTab == .macOSControls)
+        let minSweepW: CGFloat = isSplitActive ? 680 : 600
+        let maxW = max(920, resizeScreenVisible.width - 40)
+        let maxH = max(560, resizeScreenVisible.height - 40)
+        let maxSweepW = min(maxW, max(resizeOriginFrame.width + 120, minSweepW + 520))
+        // Dive cleanly down to minSweepW (compressing the 920pt Markdown reading column down to ~540pt
+        // so every paragraph & code block re-wraps live!) and sweep smoothly back to maxSweepW.
+        let midW = (minSweepW + maxSweepW) * 0.5
+        let ampW = (maxSweepW - minSweepW) * 0.5
+        let sweepW = midW - CGFloat(cos(elapsed * 2.6)) * ampW
+        let blendedW = resizeOriginFrame.width + (sweepW - resizeOriginFrame.width) * CGFloat(smoothEnv)
+        let targetW = min(maxW, max(minSweepW, blendedW.rounded()))
+        let wave2 = sin(elapsed * 2.1) * smoothEnv
+        let targetH = min(maxH, max(520, (resizeOriginFrame.height + CGFloat(wave2 * 65)).rounded()))
+        let topY = resizeOriginFrame.maxY
+        let clampedX = min(resizeScreenVisible.maxX - targetW, max(resizeScreenVisible.minX, resizeOriginFrame.origin.x))
+        let pinnedY = max(resizeScreenVisible.minY, topY - targetH)
+        let f = NSRect(x: clampedX.rounded(), y: pinnedY.rounded(), width: targetW, height: targetH)
+        if f != win.frame {
+            win.setFrame(f, display: false)
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Interactions
+
+    private func applyDesktopBackdropPreset() {
+        switch desktopBackdropPreset {
+        case 1:
+            canvasView?.behindWindowMode = .systemDesktopGlass
+        case 2:
+            canvasView?.behindWindowMode = .caBackdropLayer(blurRadius: caBackdropBlurRadius, saturation: caBackdropSaturation)
+        default:
+            canvasView?.behindWindowMode = .opaque
+        }
+    }
+
+    public func syncSwiftUITwin() {
+        guard hostWindow != nil else { return }
+        let mode: SwiftUIComparisonModel.Mode
+        if showCommandPalette {
+            // Ensure NSHostingView never covers the centered Metal Command Palette!
+            // Telemetry Popover anchors inside the Metal left half, so keep SwiftUI live while inspecting performance!
+            mode = .hidden
+        } else if activeTab == .resizeDuel && showSwiftUIDuel {
+            mode = .resizeDuelGrid
+        } else if activeTab == .liquidGlassMedia && showNativeGlassAB && desktopBackdropPreset == 0 {
+            mode = .nativeGlassAB
+        } else if activeTab == .virtualFeedPinch && showSwiftUIFeedTwin && lab3Markdown.listMode != .benchmark {
+            mode = .feed10k
+        } else if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin {
+            mode = .collectionGrid
+        } else if activeTab == .macOSControls {
+            mode = .controlsShowcase
+        } else {
+            mode = .hidden
+        }
+        swiftUIModel.mode = mode
+        let light = canvasView?.isLightMode ?? false
+        swiftUIModel.isLightMode = light
+        hostWindow?.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        swiftUIModel.listMode = lab3Markdown.listMode
+        swiftUIModel.gridCategory = lab6Grid.selectedCategory
+        swiftUIModel.gridThumbnailSizeNorm = lab6Grid.thumbnailSizeNorm
+        swiftUIModel.blindTest = glassBlindTest
+        swiftUIModel.blindSwapped = glassBlindSwapped
+        swiftUIModel.blindRevealed = glassBlindRevealed
+        onSwiftUIModeChanged?(mode)
+    }
+
+    public func handleBlindTestPick(pickedApple: Bool) {
+        guard glassBlindTest && !glassBlindRevealed else { return }
+        glassBlindRevealed = true
+        let appleLetter = glassBlindSwapped ? "A" : "B"
+        if pickedApple {
+            glassBlindOutcomeText = "Correct — Surface \(appleLetter) is Apple's native macOS Liquid Glass!"
+        } else {
+            let zkLetter = glassBlindSwapped ? "B" : "A"
+            glassBlindOutcomeText = "Plot twist — Surface \(zkLetter) was ZeroKit Metal (Apple was Surface \(appleLetter))!"
+        }
+        syncSwiftUITwin()
+        canvasView?.requestRender()
+    }
+
+    public func switchTab(_ tab: ShowcaseTab) {
+        if isResizeTortureRunning {
+            stopResizeTorture(restoreFrame: true)
+        }
+        lab7Motion.cancelActiveSwipeGesture()
+        if activeTab == .virtualFeedPinch && tab != .virtualFeedPinch {
+            lab3Markdown.releaseHeavyBufferIfNeeded()
+        }
+        activeTab = tab
+        if tab == .textImeAccessibility {
+            focusedEditorID = "lab4_main_editor"
+        } else if tab == .livingTextXRay {
+            lab10Living.subMode = .ghostClickXRay
+        }
+        syncSwiftUITwin()
+        canvasView?.requestRender()
+    }
+
+    public func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        switch id {
+        case "tab_resize": switchTab(.resizeDuel)
+        case "tab_glass": switchTab(.liquidGlassMedia)
+        case "tab_feed": switchTab(.virtualFeedPinch)
+        case "tab_text": switchTab(.textImeAccessibility)
+        case "tab_agent": switchTab(.idleAndAgent)
+        case "tab_grid": switchTab(.collectionGrid)
+        case "tab_motion": switchTab(.beyondCoreAnimation)
+        case "tab_sheet": switchTab(.millionCellSheet)
+        case "tab_zipper": switchTab(.zipperDiff)
+        case "tab_living": switchTab(.livingTextXRay)
+        case "tab_controls": switchTab(.macOSControls)
+        case "tab_timemachine": switchTab(.timeMachine)
+        case "btn_cmd_palette":
+            if showCommandPalette {
+                dismissCommandPalette()
+            } else {
+                openCommandPalette()
+            }
+        case "btn_toggle_era":
+            if activeTab == .timeMachine {
+                let enableSync = !(lab12TimeMachine.temporalVortexEnabled || showEraScrubber)
+                lab12TimeMachine.temporalVortexEnabled = enableSync
+                showEraScrubber = enableSync
+                if enableSync {
+                    eraProgress = lab12TimeMachine.eraProgress
+                } else {
+                    eraTour.isRunning = false
+                    eraProgress = AppleUIEra.maxProgress
+                }
+            } else {
+                showEraScrubber.toggle()
+                lab12TimeMachine.temporalVortexEnabled = showEraScrubber
+                if showEraScrubber {
+                    lab12TimeMachine.eraProgress = eraProgress
+                } else {
+                    eraTour.isRunning = false
+                }
+            }
+        case "btn_era_tour":
+            eraTour.toggle(currentEra: eraProgress)
+        case "btn_era_close":
+            eraTour.isRunning = false
+            showEraScrubber = false
+        case "btn_era_0": eraTour.isRunning = false; eraProgress = 0.0; lab12TimeMachine.eraProgress = 0.0
+        case "btn_era_1": eraTour.isRunning = false; eraProgress = 1.0; lab12TimeMachine.eraProgress = 1.0
+        case "btn_era_2": eraTour.isRunning = false; eraProgress = 2.0; lab12TimeMachine.eraProgress = 2.0
+        case "btn_era_3": eraTour.isRunning = false; eraProgress = 3.0; lab12TimeMachine.eraProgress = 3.0
+        case "btn_era_4": eraTour.isRunning = false; eraProgress = 4.0; lab12TimeMachine.eraProgress = 4.0
+        case "btn_era_5": eraTour.isRunning = false; eraProgress = 5.0; lab12TimeMachine.eraProgress = 5.0
+        case "btn_toggle_theme":
+            if let cv = canvasView {
+                cv.followSystemAppearance = false
+                cv.isLightMode.toggle()
+                swiftUIModel.isLightMode = cv.isLightMode
+                hostWindow?.appearance = NSAppearance(named: cv.isLightMode ? .aqua : .darkAqua)
+                // Pair Dark Mode with glowing Tokyo Rain & Light Mode with airy Optical Caustics when on Glass!
+                if activeTab == .liquidGlassMedia && glassSceneIndex <= 1 {
+                    glassSceneIndex = cv.isLightMode ? 1 : 0
+                }
+            }
+        case "btn_toggle_hud", "btn_telemetry_pill":
+            showTelemetryPopover.toggle()
+            syncSwiftUITwin()
+        case "btn_resize_torture":
+            if !isResizeTortureRunning {
+                startResizeTorture()
+            } else {
+                stopResizeTorture(restoreFrame: true)
+            }
+        case "btn_toggle_swiftui_duel":
+            showSwiftUIDuel.toggle()
+            syncSwiftUITwin()
+        case "btn_toggle_grid_twin":
+            showSwiftUIGridTwin.toggle()
+            syncSwiftUITwin()
+        case "btn_grid_opt_scroll":
+            gridTestScrollEnabled.toggle()
+            if !gridTestScrollEnabled && !gridTestResizeEnabled {
+                gridTestResizeEnabled = true
+            }
+        case "btn_grid_opt_resize":
+            gridTestResizeEnabled.toggle()
+            if !gridTestScrollEnabled && !gridTestResizeEnabled {
+                gridTestScrollEnabled = true
+            }
+        case "btn_grid_start_test":
+            if isGridScrollTestRunning || isResizeTortureRunning {
+                stopGridScrollTest()
+                stopResizeTorture(restoreFrame: true)
+            } else {
+                let runScroll = gridTestScrollEnabled || !gridTestResizeEnabled
+                let runResize = gridTestResizeEnabled
+                if runScroll { startGridScrollTest(allowSimultaneousResize: runResize) }
+                if runResize { startResizeTorture(allowSimultaneousScroll: runScroll) }
+            }
+        case "btn_grid_scroll_test":
+            if isGridScrollTestRunning { stopGridScrollTest() } else { startGridScrollTest() }
+        case "btn_lists_opt_scroll":
+            listsTestScrollEnabled.toggle()
+            if !listsTestScrollEnabled && !listsTestResizeEnabled {
+                listsTestResizeEnabled = true
+            }
+        case "btn_lists_opt_resize":
+            listsTestResizeEnabled.toggle()
+            if !listsTestScrollEnabled && !listsTestResizeEnabled {
+                listsTestScrollEnabled = true
+            }
+        case "lab3_auto_scrub":
+            if isListsScrollTestRunning || isResizeTortureRunning {
+                stopListsScrollTest()
+                stopResizeTorture(restoreFrame: true)
+            } else {
+                let runScroll = listsTestScrollEnabled || !listsTestResizeEnabled
+                let runResize = listsTestResizeEnabled
+                if runScroll {
+                    startListsScrollTest(allowSimultaneousResize: runResize)
+                }
+                if runResize {
+                    startResizeTorture(allowSimultaneousScroll: runScroll)
+                }
+            }
+        case "glass_cycle_scene", "glass_pill_badge":
+            desktopBackdropPreset = 0
+            applyDesktopBackdropPreset()
+            glassSceneIndex = (glassSceneIndex + 1) % 5
+            syncSwiftUITwin()
+        case "btn_toggle_glass_blind":
+            guard #available(macOS 26.0, *) else { break }
+            if !glassBlindTest || glassBlindRevealed {
+                glassBlindTest = true
+                glassBlindRevealed = false
+                glassBlindSwapped = Bool.random()
+                glassBlindOutcomeText = nil
+                glassCardOffset = .zero
+            } else {
+                glassBlindRevealed = true
+                let appleLetter = glassBlindSwapped ? "A" : "B"
+                glassBlindOutcomeText = "Revealed — Surface \(appleLetter) is Apple macOS Liquid Glass."
+            }
+            syncSwiftUITwin()
+        case "glass_blind_pick_zerokit":
+            handleBlindTestPick(pickedApple: false)
+        case "glass_pill_reset":
+            glassCardOffset = .zero
+        case "btn_cycle_desktop_glass":
+            desktopBackdropPreset = (desktopBackdropPreset + 1) % 3
+            if desktopBackdropPreset != 0 {
+                glassBlindTest = false
+                glassBlindRevealed = false
+                glassBlindOutcomeText = nil
+            }
+            applyDesktopBackdropPreset()
+            syncSwiftUITwin()
+        case "btn_cycle_ca_blur":
+            caBackdropBlurRadius = caBackdropBlurRadius >= 40 ? 12 : (caBackdropBlurRadius >= 24 ? 42 : 26)
+            applyDesktopBackdropPreset()
+        case "btn_toggle_video", "glass_pill_play":
+            isVideoPlaying.toggle()
+        case "btn_toggle_glass_ab":
+            showNativeGlassAB.toggle()
+            syncSwiftUITwin()
+        case "glass_pill_strength":
+            glassStrength = glassStrength > 0.5 ? 0.35 : 1.0
+        case "btn_toggle_feed_twin":
+            showSwiftUIFeedTwin.toggle()
+            syncSwiftUITwin()
+        case "lab4_main_editor", "lab4_search_field", "cmd_palette_input":
+            if focusedEditorID != id {
+                unmarkOutgoingTextEditors()
+            }
+            focusedEditorID = id
+            if let ctx = editorContexts[id], let atlas = canvasView?.compositor.atlas {
+                let padY: CGFloat = ctx.multiline ? 10 : max(6, (ctx.rectPt.height - ctx.layout.fontSizePt * 1.35) * 0.5)
+                let curScroll = readActiveTextEditor()
+                let localPt = CGPoint(
+                    x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(curScroll?.scrollX ?? 0),
+                    y: pointPt.y - ctx.rectPt.minY - padY + CGFloat(curScroll?.scrollY ?? 0)
+                )
+                let off = ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: atlas)
+                mutateActiveTextEditor { ed in
+                    if clickCount >= 3 {
+                        ed.selectLine(atUTF16: off, layout: ctx.layout)
+                    } else if clickCount == 2 {
+                        ed.selectWord(atUTF16: off)
+                    } else if modifiers.contains(.shift) {
+                        let anchor = ed.selectionAnchorUTF16
+                        ed.setSelection(utf16Range: min(anchor, off)..<max(anchor, off), anchor: anchor)
+                    } else {
+                        ed.setSelection(utf16Range: off..<off, anchor: off)
+                    }
+                }
+            }
+        case "btn_insert_cjk":
+            focusedEditorID = "lab4_main_editor"
+            mainEditor.insertText("\n• ライブ追加: ゼロキット 120Hz Metal UI ✨")
+        case "btn_insert_arabic":
+            focusedEditorID = "lab4_main_editor"
+            mainEditor.insertText("\n• نص عربي مباشر: أداء فائق على معالج أبل")
+        case "btn_insert_emoji":
+            focusedEditorID = "lab4_main_editor"
+            mainEditor.insertText(" 🚀✨⚡️🎨")
+        case "btn_editor_undo": _ = mainEditor.undo()
+        case "btn_editor_redo": _ = mainEditor.redo()
+        case "btn_agent_snapshot":
+            runAgentHeadlessSnapshot()
+        case "cmd_palette_scrim":
+            dismissCommandPalette()
+        case "cmd_palette_card", "top_glass_bar_bg", "top_glass_nav_bg", "top_glass_util_bg":
+            break
+        case "cmd_tab_0": dismissCommandPalette(); switchTab(.resizeDuel)
+        case "cmd_tab_1": dismissCommandPalette(); switchTab(.liquidGlassMedia)
+        case "cmd_tab_2": dismissCommandPalette(); switchTab(.virtualFeedPinch)
+        case "cmd_tab_3": dismissCommandPalette(); switchTab(.textImeAccessibility)
+        case "cmd_tab_4": dismissCommandPalette(); switchTab(.idleAndAgent)
+        case "cmd_tab_5": dismissCommandPalette(); switchTab(.collectionGrid)
+        case "cmd_tab_6": dismissCommandPalette(); switchTab(.beyondCoreAnimation)
+        case "cmd_tab_7": dismissCommandPalette(); switchTab(.millionCellSheet)
+        case "cmd_tab_8": dismissCommandPalette(); switchTab(.zipperDiff)
+        case "cmd_tab_9": dismissCommandPalette(); switchTab(.livingTextXRay)
+        case "cmd_tab_10": dismissCommandPalette(); switchTab(.macOSControls)
+        case "cmd_tab_11": dismissCommandPalette(); switchTab(.timeMachine)
+        case "cmd_resize_test":
+            dismissCommandPalette()
+            if !isResizeTortureRunning { startResizeTorture() } else { stopResizeTorture(restoreFrame: true) }
+        case "cmd_era":
+            dismissCommandPalette()
+            showEraScrubber = true
+        case "cmd_theme":
+            dismissCommandPalette()
+            canvasView?.followSystemAppearance = false
+            canvasView?.isLightMode.toggle()
+            swiftUIModel.isLightMode = canvasView?.isLightMode ?? false
+            syncSwiftUITwin()
+        case "cmd_hud":
+            dismissCommandPalette()
+            showTelemetryPopover.toggle()
+            syncSwiftUITwin()
+        default:
+            if lab3Markdown.handleAction(id: id) {
+                syncSwiftUITwin()
+                return
+            }
+            if lab6Grid.handleAction(id: id) {
+                syncSwiftUITwin()
+                return
+            }
+            if lab7Motion.handleAction(id: id) { return }
+            if lab8Sheet.handleAction(id: id) { return }
+            if lab9Zipper.handleAction(id: id) { return }
+            if lab10Living.handleAction(id: id) { return }
+            if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
+                if id == "tm_toggle_vortex" || id == "tm_dd_sync_style" {
+                    showEraScrubber = lab12TimeMachine.temporalVortexEnabled
+                    if lab12TimeMachine.temporalVortexEnabled {
+                        if lab12TimeMachine.eraProgress >= AppleUIEra.identityThreshold && !lab12TimeMachine.eraTour.isRunning {
+                            lab12TimeMachine.eraTour.toggle(currentEra: lab12TimeMachine.eraProgress)
+                        }
+                        eraProgress = lab12TimeMachine.eraProgress
+                    } else {
+                        eraProgress = AppleUIEra.maxProgress
+                    }
+                } else if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
+                    eraProgress = lab12TimeMachine.eraProgress
+                }
+                return
+            }
+        }
+    }
+
+    private func applyScrollbarOffset(id: String, offset: Float) {
+        let clamped = max(0, offset)
+        switch id {
+        case "sb_lab1_duel": duelScroll.snapTo(clamped)
+        case "sb_lab4_main_editor":
+            if let ctx = editorContexts["lab4_main_editor"] {
+                let maxY = max(0, ctx.layout.totalHeightPt - max(20, Float(ctx.rectPt.height) - 20))
+                mainEditor.scrollY = max(0, min(maxY, clamped))
+            }
+        case "sb_lab5_json": agentJsonScroll.snapTo(clamped)
+        case "sb_lab6_grid": lab6Grid.scroll.snapTo(clamped)
+        case "sb_lab8_y": lab8Sheet.scrollY.snapTo(clamped)
+        case "sb_lab8_x": lab8Sheet.scrollX.snapTo(clamped)
+        case "sb_lab9_zipper": lab9Zipper.scroll.snapTo(clamped)
+        case "sb_lab11_controls": lab11Controls.scroll.snapTo(clamped)
+        default: break
+        }
+    }
+
+    public func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        if showEraScrubber && eraTrackRect.width > 10 && eraTrackRect.insetBy(dx: -12, dy: -11).contains(pointPt) {
+            eraTour.isRunning = false
+            isDraggingEraScrubber = true
+            let frac = max(0, min(1, Float((pointPt.x - eraTrackRect.minX) / eraTrackRect.width)))
+            eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
+            return true
+        }
+        if showCommandPalette {
+            if let ctx = editorContexts["cmd_palette_input"], ctx.rectPt.contains(pointPt), let atlas = canvasView?.compositor.atlas {
+                draggingEditorID = "cmd_palette_input"
+                let localPt = CGPoint(x: pointPt.x - ctx.rectPt.minX - 8 + CGFloat(commandEditor.scrollX), y: 4)
+                let off = ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: atlas)
+                if clickCount >= 2 {
+                    commandEditor.selectWord(atUTF16: off)
+                } else {
+                    commandEditor.setSelection(utf16Range: off..<off, anchor: off)
+                }
+                return true
+            }
+            return false
+        }
+        // Universal 120Hz draggable scrollbar knob hit-testing (checked BEFORE cards/cells/text!)
+        if let sbs = canvasView?.lastScene?.scrollbars {
+            for (id, geom) in sbs {
+                if geom.hitRectPt.contains(pointPt) {
+                    if geom.isHorizontal {
+                        let grab: CGFloat
+                        if geom.thumbRectPt.insetBy(dx: -4, dy: -6).contains(pointPt) {
+                            grab = pointPt.x - geom.thumbRectPt.minX
+                        } else {
+                            grab = geom.thumbRectPt.width * 0.5
+                            let travel = max(1, geom.trackRectPt.width - geom.thumbRectPt.width)
+                            let frac = max(0, min(1, Float((pointPt.x - grab - geom.trackRectPt.minX) / travel)))
+                            applyScrollbarOffset(id: id, offset: frac * geom.maxOffset)
+                        }
+                        activeScrollbarDrag = (id: id, grabOffset: grab, geom: geom)
+                    } else {
+                        let grab: CGFloat
+                        if geom.thumbRectPt.insetBy(dx: -6, dy: -4).contains(pointPt) {
+                            grab = pointPt.y - geom.thumbRectPt.minY
+                        } else {
+                            grab = geom.thumbRectPt.height * 0.5
+                            let travel = max(1, geom.trackRectPt.height - geom.thumbRectPt.height)
+                            let frac = max(0, min(1, Float((pointPt.y - grab - geom.trackRectPt.minY) / travel)))
+                            applyScrollbarOffset(id: id, offset: frac * geom.maxOffset)
+                        }
+                        activeScrollbarDrag = (id: id, grabOffset: grab, geom: geom)
+                    }
+                    return true
+                }
+            }
+        }
+        // Support click-drag text selection inside Lab 4 pure-Metal editors
+        if activeTab == .textImeAccessibility, let atlas = canvasView?.compositor.atlas {
+            for id in ["lab4_main_editor", "lab4_search_field"] {
+                if let ctx = editorContexts[id], ctx.rectPt.contains(pointPt) {
+                    if focusedEditorID != id {
+                        unmarkOutgoingTextEditors()
+                    }
+                    focusedEditorID = id
+                    draggingEditorID = id
+                    let padY: CGFloat = ctx.multiline ? 10 : max(6, (ctx.rectPt.height - ctx.layout.fontSizePt * 1.35) * 0.5)
+                    let curScroll = readActiveTextEditor()
+                    let localPt = CGPoint(
+                        x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(curScroll?.scrollX ?? 0),
+                        y: pointPt.y - ctx.rectPt.minY - padY + CGFloat(curScroll?.scrollY ?? 0)
+                    )
+                    let off = ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: atlas)
+                    mutateActiveTextEditor { ed in
+                        if clickCount >= 3 {
+                            ed.selectLine(atUTF16: off, layout: ctx.layout)
+                        } else if clickCount == 2 {
+                            ed.selectWord(atUTF16: off)
+                        } else if modifiers.contains(.shift) {
+                            let anchor = ed.selectionAnchorUTF16
+                            ed.setSelection(utf16Range: min(anchor, off)..<max(anchor, off), anchor: anchor)
+                        } else {
+                            ed.setSelection(utf16Range: off..<off, anchor: off)
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+        switch activeTab {
+        case .liquidGlassMedia:
+            // Give embedded glass buttons priority over card dragging!
+            if let hit = canvasView?.lastScene?.hitTest(pointPt: pointPt),
+               (hit.role == .button || hit.role == .toggle || hit.role == .tab) {
+                return false
+            }
+            if !(glassBlindTest && !glassBlindRevealed) && lastGlassCardRect.contains(pointPt) {
+                isDraggingGlassCard = true
+                glassCardDragStartPt = pointPt
+                glassCardDragStartOffset = glassCardOffset
+                return true
+            }
+            return false
+        case .virtualFeedPinch:
+            return lab3Markdown.handlePointerDown(pointPt: pointPt, clickCount: clickCount)
+        case .collectionGrid:
+            if lab6Grid.viewMode == .millionCells {
+                return lab8Sheet.handlePointerDown(pointPt: pointPt, clickCount: clickCount)
+            }
+            let handled = lab6Grid.handlePointerDown(pointPt: pointPt)
+            if handled { syncSwiftUITwin() }
+            return handled
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .reflow {
+                return lab10Living.handlePointerDown(pointPt: pointPt, clickCount: clickCount, atlas: canvasView?.compositor.atlas)
+            }
+            return lab7Motion.handlePointerDown(pointPt: pointPt)
+        case .millionCellSheet:
+            return lab8Sheet.handlePointerDown(pointPt: pointPt, clickCount: clickCount)
+        case .zipperDiff:
+            return lab9Zipper.handlePointerDown(pointPt: pointPt)
+        case .livingTextXRay:
+            return lab10Living.handlePointerDown(pointPt: pointPt, clickCount: clickCount, atlas: canvasView?.compositor.atlas)
+        case .macOSControls:
+            return lab11Controls.handlePointerDown(
+                pointPt: pointPt,
+                scene: canvasView?.lastScene,
+                clickCount: clickCount,
+                modifiers: modifiers,
+                atlas: canvasView?.compositor.atlas
+            )
+        case .timeMachine:
+            let hit = canvasView?.lastScene?.hitTest(pointPt: pointPt)?.id
+            let handled = lab12TimeMachine.handlePointerDown(at: pointPt, hitID: hit, clickCount: clickCount)
+            if handled && (lab12TimeMachine.temporalVortexEnabled || showEraScrubber) {
+                eraProgress = lab12TimeMachine.eraProgress
+            }
+            return handled
+        default:
+            return false
+        }
+    }
+
+    public func handlePointerDrag(pointPt: CGPoint) {
+        if isDraggingEraScrubber && eraTrackRect.width > 10 {
+            let frac = max(0, min(1, Float((pointPt.x - eraTrackRect.minX) / eraTrackRect.width)))
+            eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
+            if lab12TimeMachine.temporalVortexEnabled {
+                lab12TimeMachine.eraProgress = eraProgress
+            }
+            return
+        }
+        if isDraggingGlassCard {
+            glassCardOffset = CGPoint(
+                x: glassCardDragStartOffset.x + (pointPt.x - glassCardDragStartPt.x),
+                y: glassCardDragStartOffset.y + (pointPt.y - glassCardDragStartPt.y)
+            )
+            return
+        }
+        if let sb = activeScrollbarDrag {
+            if sb.geom.isHorizontal {
+                let travel = max(1, sb.geom.trackRectPt.width - sb.geom.thumbRectPt.width)
+                let frac = max(0, min(1, Float((pointPt.x - sb.grabOffset - sb.geom.trackRectPt.minX) / travel)))
+                applyScrollbarOffset(id: sb.id, offset: frac * sb.geom.maxOffset)
+            } else {
+                let travel = max(1, sb.geom.trackRectPt.height - sb.geom.thumbRectPt.height)
+                let frac = max(0, min(1, Float((pointPt.y - sb.grabOffset - sb.geom.trackRectPt.minY) / travel)))
+                applyScrollbarOffset(id: sb.id, offset: frac * sb.geom.maxOffset)
+            }
+            return
+        }
+        if let dragID = draggingEditorID, let ctx = editorContexts[dragID], let atlas = canvasView?.compositor.atlas {
+            let padY: CGFloat = ctx.multiline ? 10 : max(6, (ctx.rectPt.height - ctx.layout.fontSizePt * 1.35) * 0.5)
+            let curScroll = readActiveTextEditor()
+            let localPt = CGPoint(
+                x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(curScroll?.scrollX ?? 0),
+                y: pointPt.y - ctx.rectPt.minY - padY + CGFloat(curScroll?.scrollY ?? 0)
+            )
+            let off = ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: atlas)
+            mutateActiveTextEditor { ed in
+                let anchor = ed.selectionAnchorUTF16
+                ed.setSelection(utf16Range: min(anchor, off)..<max(anchor, off), anchor: anchor)
+            }
+            return
+        }
+        switch activeTab {
+        case .virtualFeedPinch: lab3Markdown.handlePointerDrag(pointPt: pointPt)
+        case .collectionGrid:
+            if lab6Grid.viewMode == .gallery {
+                lab6Grid.handlePointerDrag(pointPt: pointPt)
+                if swiftUIModel.gridThumbnailSizeNorm != lab6Grid.thumbnailSizeNorm {
+                    swiftUIModel.gridThumbnailSizeNorm = lab6Grid.thumbnailSizeNorm
+                }
+            }
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .reflow { lab10Living.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas) }
+            else { lab7Motion.handlePointerDrag(pointPt: pointPt) }
+        case .zipperDiff: lab9Zipper.handlePointerDrag(pointPt: pointPt)
+        case .livingTextXRay: lab10Living.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas)
+        case .macOSControls: lab11Controls.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas)
+        case .timeMachine:
+            _ = lab12TimeMachine.handlePointerDragged(to: pointPt)
+            if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
+                eraProgress = lab12TimeMachine.eraProgress
+            }
+        default: break
+        }
+    }
+
+    public func handlePointerUp(pointPt: CGPoint) {
+        isDraggingEraScrubber = false
+        isDraggingGlassCard = false
+        activeScrollbarDrag = nil
+        draggingEditorID = nil
+        switch activeTab {
+        case .virtualFeedPinch: lab3Markdown.handlePointerUp()
+        case .collectionGrid:
+            if lab6Grid.viewMode == .gallery { lab6Grid.handlePointerUp() }
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .reflow { lab10Living.handlePointerUp() }
+            else { lab7Motion.handlePointerUp() }
+        case .zipperDiff: lab9Zipper.handlePointerUp()
+        case .livingTextXRay: lab10Living.handlePointerUp()
+        case .macOSControls: lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
+        case .timeMachine: _ = lab12TimeMachine.handlePointerUp()
+        default: break
+        }
+    }
+
+    public func runAgentHeadlessSnapshot() {
+        guard let cv = canvasView else { return }
+        let t0 = CACurrentMediaTime()
+        if let snap = try? cv.captureHeadlessSnapshot() {
+            lastAgentSnapshotMs = (CACurrentMediaTime() - t0) * 1000.0
+            lastAgentSnapshotGpuMs = snap.metrics.gpuExecMs
+            lastAgentSnapshotSize = "\(snap.image.width)×\(snap.image.height)px Display P3"
+            lastAgentSnapshotJSON = snap.scene.dumpSceneJSON()
+            agentSnapshotCount += 1
+        }
+    }
+
+    public func handleHover(id: String?, pointerPt: CGPoint?) {
+        if showCommandPalette, let hid = id {
+            let shown = filteredPaletteCommands()
+            if let matchIdx = shown.firstIndex(where: { $0.id == hid }) {
+                commandPaletteSelectedIndex = matchIdx
+            }
+            return
+        }
+        switch activeTab {
+        case .resizeDuel:
+            duelHover.update(hoveredID: id, pointerPt: pointerPt, cardRects: duelCardRects)
+        case .liquidGlassMedia:
+            glassHover.update(hoveredID: id, pointerPt: pointerPt, cardRects: glassCardRects)
+        case .collectionGrid:
+            lab6Grid.handleHover(id: id, pointerPt: pointerPt)
+        case .beyondCoreAnimation:
+            lab7Motion.handleHover(pointerPt: pointerPt)
+        default:
+            break
+        }
+    }
+
+    public func cancelActiveGestures() {
+        isDraggingGlassCard = false
+        activeScrollbarDrag = nil
+        draggingEditorID = nil
+        lab7Motion.cancelActiveSwipeGesture()
+    }
+
+    public func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {
+        guard !showCommandPalette else { return }
+        switch activeTab {
+        case .resizeDuel:
+            duelScroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .virtualFeedPinch:
+            lab3Markdown.isAutoScrubbing = false
+            lab3Markdown.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .textImeAccessibility:
+            if let ctx = editorContexts["lab4_main_editor"] {
+                let innerH = max(20, Float(ctx.rectPt.height) - 20)
+                let maxY = max(0, ctx.layout.totalHeightPt - innerH)
+                mainEditor.scrollY = max(0, min(maxY, mainEditor.scrollY + deltaY))
+            }
+        case .idleAndAgent:
+            agentJsonScroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .collectionGrid:
+            if lab6Grid.viewMode == .millionCells {
+                lab8Sheet.scrollY.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+            } else {
+                lab6Grid.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+            }
+        case .millionCellSheet:
+            lab8Sheet.scrollY.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .zipperDiff:
+            lab9Zipper.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .macOSControls:
+            lab11Controls.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .springChoreography {
+                lab7Motion.handleSwipeVerticalScroll(deltaY: deltaY, isPrecise: isPrecise, began: began, ended: ended)
+            }
+        default:
+            break
+        }
+    }
+
+    public func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, isMomentum: Bool, cancelled: Bool, viewportPt: CGSize) {
+        guard !showCommandPalette else { return }
+        if zoneID == "lab8_hscroll" && isMillionCellsActive {
+            lab8Sheet.scrollX.applyDelta(deltaX, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended || cancelled)
+        } else if zoneID == "lab7_swipe_hscroll" && activeTab == .beyondCoreAnimation && lab7Motion.mode == .springChoreography {
+            _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
+        }
+    }
+
+    public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+        if isMillionCellsActive {
+            lab8Sheet.handlePinch(delta: magnificationDelta, phase: phase, timestamp: timestamp)
+            return
+        }
+        guard activeTab == .virtualFeedPinch else { return }
+        lab3Markdown.handlePinch(delta: magnificationDelta, phase: phase, timestamp: timestamp)
+    }
+
+    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+        if showCommandPalette {
+            let shown = filteredPaletteCommands()
+            if event.keyCode == 125 { // Down Arrow
+                if !shown.isEmpty {
+                    commandPaletteSelectedIndex = (commandPaletteSelectedIndex + 1) % shown.count
+                }
+                return true
+            }
+            if event.keyCode == 126 { // Up Arrow
+                if !shown.isEmpty {
+                    commandPaletteSelectedIndex = (commandPaletteSelectedIndex - 1 + shown.count) % shown.count
+                }
+                return true
+            }
+        }
+        if event.keyCode == 53 { // Escape
+            if showCommandPalette {
+                dismissCommandPalette()
+                return true
+            }
+            if showTelemetryPopover {
+                showTelemetryPopover = false
+                syncSwiftUITwin()
+                return true
+            }
+            if activeTab == .collectionGrid && lab6Grid.handleEscape() {
+                return true
+            }
+            if activeTab == .macOSControls && lab11Controls.isPopUpMenuOpen {
+                lab11Controls.isPopUpMenuOpen = false
+                return true
+            }
+            if activeTab == .virtualFeedPinch {
+                if lab3Markdown.isAutoScrubbing || lab3Markdown.isSearchFocused {
+                    lab3Markdown.isAutoScrubbing = false
+                    lab3Markdown.isSearchFocused = false
+                    return true
+                }
+            }
+            if activeTab == .textImeAccessibility && focusedEditorID == "lab4_search_field" {
+                searchEditor.unmarkText()
+                focusedEditorID = "lab4_main_editor"
+                return true
+            }
+        }
+        if event.keyCode == 49 && activeTab == .zipperDiff && !showCommandPalette {
+            lab9Zipper.zipSpring.animate(to: lab9Zipper.zipSpring.target > 0.5 ? 0.0 : 1.0)
+            return true
+        }
+        // Arrow-key navigation inside Million-Cell Spreadsheet when not actively typing in formula bar
+        if isMillionCellsActive && !showCommandPalette && !lab8Sheet.isEditingCell {
+            if lab8Sheet.handleArrowKey(keyCode: event.keyCode) {
+                return true
+            }
+        }
+        if event.modifiers == .command {
+            switch event.charactersIgnoringModifiers.lowercased() {
+            case "k":
+                if showCommandPalette {
+                    dismissCommandPalette()
+                } else {
+                    openCommandPalette()
+                }
+                return true
+            case "l":
+                canvasView?.followSystemAppearance = false
+                canvasView?.isLightMode.toggle()
+                swiftUIModel.isLightMode = canvasView?.isLightMode ?? false
+                if activeTab == .liquidGlassMedia && glassSceneIndex <= 1 {
+                    glassSceneIndex = (canvasView?.isLightMode ?? false) ? 1 : 0
+                }
+                return true
+            case "i":
+                showTelemetryPopover.toggle()
+                syncSwiftUITwin()
+                return true
+            case "e":
+                showEraScrubber.toggle()
+                if !showEraScrubber { eraTour.isRunning = false }
+                return true
+            case "1": switchTab(.collectionGrid); return true
+            case "2": switchTab(.virtualFeedPinch); return true
+            case "3": switchTab(.liquidGlassMedia); return true
+            case "4": switchTab(.beyondCoreAnimation); return true
+            case "5": switchTab(.macOSControls); return true
+            case "6": switchTab(.textImeAccessibility); return true
+            case "7": switchTab(.zipperDiff); return true
+            case "8": switchTab(.livingTextXRay); return true
+            case "9": switchTab(.idleAndAgent); return true
+            case "f":
+                if showCommandPalette { return true }
+                if activeTab == .virtualFeedPinch {
+                    lab3Markdown.isSearchFocused = true
+                    let n = lab3Markdown.searchEditor.utf16Length
+                    lab3Markdown.searchEditor.setSelection(utf16Range: 0..<n, anchor: 0)
+                    return true
+                }
+                if activeTab == .textImeAccessibility {
+                    mainEditor.unmarkText()
+                    focusedEditorID = "lab4_search_field"
+                    let n = searchEditor.utf16Length
+                    searchEditor.setSelection(utf16Range: 0..<n, anchor: 0)
+                    return true
+                }
+            case "o":
+                if showCommandPalette { return true }
+                if activeTab == .virtualFeedPinch {
+                    lab3Markdown.openMarkdownFilePanel()
+                    return true
+                }
+            case "c":
+                if showCommandPalette { return false }
+                if activeTab == .virtualFeedPinch && !lab3Markdown.isSearchFocused {
+                    if lab3Markdown.copySelectedDocumentText() { return true }
+                }
+            default: break
+            }
+        }
+        return false
+    }
+
+    public func preferredCursor(for hoveredID: String?, pointPt: CGPoint) -> NSCursor? {
+        if activeTab == .liquidGlassMedia && lastGlassCardRect.contains(pointPt) {
+            // Never leak identity via cursor in Blind Test, and never show grab hand over buttons inside the card!
+            if glassBlindTest && !glassBlindRevealed && desktopBackdropPreset == 0 {
+                return nil
+            }
+            if hoveredID != nil {
+                return nil
+            }
+            return isDraggingGlassCard ? .closedHand : .openHand
+        }
+        if activeTab == .beyondCoreAnimation {
+            if lab7Motion.mode == .reflow && lab10Living.isNearOrb(pointPt: pointPt) {
+                return .openHand
+            }
+            if lab7Motion.isNearOrb(pointPt: pointPt) {
+                return .openHand
+            }
+        }
+        if activeTab == .zipperDiff && lab9Zipper.isNearZipper(pointPt: pointPt) {
+            return .resizeLeftRight
+        }
+        if activeTab == .livingTextXRay && lab10Living.isNearOrb(pointPt: pointPt) {
+            return .openHand
+        }
+        if activeTab == .virtualFeedPinch && hoveredID == nil && lab3Markdown.isPointOverSelectableText(pointPt) {
+            return .iBeam
+        }
+        if activeTab == .timeMachine, let target = lab12TimeMachine.resizeTarget(at: pointPt) {
+            let e = target.edges
+            let hasH = e.contains(.left) || e.contains(.right)
+            let hasV = e.contains(.top) || e.contains(.bottom)
+            if hasH && hasV {
+                if #available(macOS 15.0, *) {
+                    if e.contains(.top) && e.contains(.left) { return NSCursor.frameResize(position: .topLeft, directions: .all) }
+                    if e.contains(.top) && e.contains(.right) { return NSCursor.frameResize(position: .topRight, directions: .all) }
+                    if e.contains(.bottom) && e.contains(.left) { return NSCursor.frameResize(position: .bottomLeft, directions: .all) }
+                    return NSCursor.frameResize(position: .bottomRight, directions: .all)
+                }
+                return .resizeLeftRight
+            }
+            return hasH ? .resizeLeftRight : .resizeUpDown
+        }
+        return nil
+    }
+
+    public func isWindowDragRegion(pointPt: CGPoint) -> Bool {
+        // Drag window smoothly from empty titlebar area (top 54pt) when no button is hit
+        pointPt.y <= 54
+    }
+
+    public func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {
+        if id == "lab4_main_editor", let ctx = editorContexts[id] {
+            return (mainEditor, ctx)
+        }
+        if id == "lab4_search_field", let ctx = editorContexts[id] {
+            return (searchEditor, ctx)
+        }
+        if id == "cmd_palette_input", let ctx = editorContexts[id] {
+            return (commandEditor, ctx)
+        }
+        if id == "lab3_md_search", let ctx = lab3Markdown.activeSearchContext {
+            return (lab3Markdown.searchEditor, ctx)
+        }
+        if id == "lab8_formula_bar", let ctx = lab8Sheet.activeFormulaContext {
+            return (lab8Sheet.formulaEditor, ctx)
+        }
+        return nil
+    }
+
+    public func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
+        if reduceMotion {
+            lab7Motion.autoOrbit = false
+            lab10Living.autoBounce = false
+        }
+        lab6Grid.reduceMotion = reduceMotion
+        lab7Motion.reduceMotion = reduceMotion
+        lab11Controls.pushToSwiftUI(model: swiftUIModel)
+    }
+
+    // MARK: - NSTextInputClient Hooks
+
+    public var activeTextInputContext: ActiveTextInputContext? {
+        if showCommandPalette { return editorContexts["cmd_palette_input"] }
+        if activeTab == .virtualFeedPinch, let sctx = lab3Markdown.activeSearchContext { return sctx }
+        if isMillionCellsActive, let fctx = lab8Sheet.activeFormulaContext { return fctx }
+        if activeTab == .macOSControls, let cctx = lab11Controls.activeTextInputContext() { return cctx }
+        if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)),
+           let rctx = lab10Living.activeTextInputContext(atlas: canvasView?.compositor.atlas) { return rctx }
+        guard activeTab == .textImeAccessibility, let fid = focusedEditorID else { return nil }
+        return editorContexts[fid]
+    }
+
+    public func readActiveTextEditor() -> TextEditorState? {
+        if showCommandPalette { return commandEditor }
+        if activeTab == .virtualFeedPinch && lab3Markdown.isSearchFocused { return lab3Markdown.searchEditor }
+        if isMillionCellsActive && lab8Sheet.isEditingCell { return lab8Sheet.formulaEditor }
+        if activeTab == .macOSControls, let ed = lab11Controls.activeEditor { return ed }
+        if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)) && lab10Living.isTextFocused {
+            return lab10Living.textEditor
+        }
+        guard activeTab == .textImeAccessibility else { return nil }
+        return focusedEditorID == "lab4_search_field" ? searchEditor : mainEditor
+    }
+
+    public func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) {
+        if showCommandPalette {
+            let prevText = commandEditor.text
+            mutate(&commandEditor)
+            if commandEditor.text != prevText {
+                commandPaletteSelectedIndex = 0
+            }
+            return
+        }
+        if activeTab == .virtualFeedPinch && lab3Markdown.isSearchFocused {
+            mutate(&lab3Markdown.searchEditor)
+            return
+        }
+        if isMillionCellsActive && lab8Sheet.isEditingCell {
+            mutate(&lab8Sheet.formulaEditor)
+            return
+        }
+        if activeTab == .macOSControls, let fid = lab11Controls.focusedFieldID {
+            if fid == "ctrl_field_primary" {
+                mutate(&lab11Controls.primaryField)
+            } else {
+                mutate(&lab11Controls.searchField)
+            }
+            lab11Controls.onSyncToSwiftUI?()
+            return
+        }
+        if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)) && lab10Living.isTextFocused {
+            mutate(&lab10Living.textEditor)
+            return
+        }
+        guard activeTab == .textImeAccessibility else { return }
+        if focusedEditorID == "lab4_search_field" {
+            mutate(&searchEditor)
+        } else {
+            mutate(&mainEditor)
+        }
+    }
+
+    private func unmarkOutgoingTextEditors() {
+        mainEditor.unmarkText()
+        searchEditor.unmarkText()
+        commandEditor.unmarkText()
+    }
+
+    public func openCommandPalette() {
+        guard !showCommandPalette else { return }
+        lab7Motion.cancelActiveSwipeGesture()
+        unmarkOutgoingTextEditors()
+        if focusedEditorID != "cmd_palette_input" {
+            savedEditorIDBeforePalette = focusedEditorID
+        }
+        showCommandPalette = true
+        commandEditor.setText("")
+        commandPaletteSelectedIndex = 0
+        focusedEditorID = "cmd_palette_input"
+        syncSwiftUITwin()
+    }
+
+    public func dismissCommandPalette() {
+        guard showCommandPalette else { return }
+        showCommandPalette = false
+        if focusedEditorID == "cmd_palette_input" {
+            focusedEditorID = savedEditorIDBeforePalette
+        }
+        savedEditorIDBeforePalette = nil
+        syncSwiftUITwin()
+    }
+
+    public func handleTextInputSubmit() {
+        // Modal Command Palette ALWAYS has top priority over underlying search/formula editors,
+        // and ALWAYS calls dismissCommandPalette() -> syncSwiftUITwin() even when 0 results match!
+        if showCommandPalette {
+            let shown = filteredPaletteCommands()
+            let idx = max(0, min(max(0, shown.count - 1), commandPaletteSelectedIndex))
+            dismissCommandPalette()
+            if idx < shown.count {
+                handleAction(id: shown[idx].id, pointPt: .zero, modifiers: [], clickCount: 1)
+            }
+            return
+        }
+        if activeTab == .virtualFeedPinch && lab3Markdown.isSearchFocused {
+            lab3Markdown.jumpToMatch(delta: 1)
+            return
+        }
+        if isMillionCellsActive && lab8Sheet.isEditingCell {
+            lab8Sheet.commitFormulaEdit()
+            return
+        }
+        if activeTab == .textImeAccessibility && focusedEditorID == "lab4_search_field" {
+            let query = searchEditor.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty {
+                let ns = mainEditor.text as NSString
+                let startLoc = min(ns.length, mainEditor.selectionUTF16.upperBound)
+                var found = ns.range(of: query, options: [.caseInsensitive], range: NSRange(location: startLoc, length: max(0, ns.length - startLoc)))
+                if found.location == NSNotFound && startLoc > 0 {
+                    found = ns.range(of: query, options: [.caseInsensitive], range: NSRange(location: 0, length: startLoc))
+                }
+                if found.location != NSNotFound && found.length > 0 {
+                    mainEditor.setSelection(utf16Range: found.location..<(found.location + found.length), anchor: found.location)
+                    if let ctx = editorContexts["lab4_main_editor"], let atlas = canvasView?.compositor.atlas {
+                        mainEditor.ensureCaretVisible(
+                            viewportWidth: max(24, Float(ctx.rectPt.width) - 24),
+                            viewportHeight: max(20, Float(ctx.rectPt.height) - 20),
+                            layout: ctx.layout,
+                            atlas: atlas,
+                            multiline: true
+                        )
+                    }
+                }
+            } else {
+                focusedEditorID = "lab4_main_editor"
+            }
+            return
+        }
+    }
+
+    public var isModalOverlayOpen: Bool { showCommandPalette }
+
+    public func canCopyReadOnlySelection() -> Bool {
+        activeTab == .virtualFeedPinch && lab3Markdown.textSelection.hasSelection
+    }
+
+    public func copyReadOnlySelection() -> Bool {
+        guard activeTab == .virtualFeedPinch else { return false }
+        return lab3Markdown.copySelectedDocumentText()
+    }
+
+    public func scrollRegionToVisible(regionID: String) -> Bool {
+        guard activeTab == .virtualFeedPinch else { return false }
+        return lab3Markdown.scrollRegionToVisible(regionID: regionID)
+    }
+
+    private var contextMenuTextTarget: String = ""
+    private var contextMenuLookupPointPt: CGPoint = .zero
+    private var activeSharePicker: NSSharingServicePicker?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+
+    private func truncatedMenuLabel(_ text: String, maxChars: Int = 26) -> String {
+        let singleLine = text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        if singleLine.count <= maxChars { return singleLine }
+        return String(singleLine.prefix(maxChars - 1)) + "…"
+    }
+
+    public func handleQuickLook(at pointPt: CGPoint) -> Bool {
+        guard let view = canvasView else { return false }
+        if (activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText) {
+            let target: String
+            let anchorRect: CGRect
+            let curSel = lab10Living.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !curSel.isEmpty, let r = lab10Living.selectionAnchorRect(atlas: view.compositor.atlas) {
+                target = curSel
+                anchorRect = r
+            } else if let found = lab10Living.selectWordAt(pointPt, atlas: view.compositor.atlas) {
+                target = found.word
+                anchorRect = found.rectPt
+            } else {
+                return false
+            }
+            let attr = NSAttributedString(string: target, attributes: [.font: NSFont.systemFont(ofSize: 13.5)])
+            view.showDefinition(for: attr, at: CGPoint(x: anchorRect.minX, y: anchorRect.maxY - 2))
+            return true
+        }
+        guard activeTab == .virtualFeedPinch else { return false }
+        let target: String
+        let anchorRect: CGRect
+        if lab3Markdown.textSelection.hasSelection,
+           let r = lab3Markdown.selectionAnchorRect(),
+           r.insetBy(dx: -8, dy: -6).contains(pointPt) {
+            target = lab3Markdown.selectedDocumentText().trimmingCharacters(in: .whitespacesAndNewlines)
+            anchorRect = r
+        } else if let found = lab3Markdown.selectWordAt(pointPt) {
+            target = found.word
+            anchorRect = found.rectPt
+        } else {
+            return false
+        }
+        guard !target.isEmpty else { return false }
+        let attr = NSAttributedString(
+            string: target,
+            attributes: [.font: NSFont.systemFont(ofSize: 13.5)]
+        )
+        view.showDefinition(for: attr, at: CGPoint(x: anchorRect.minX, y: anchorRect.maxY - 2))
+        return true
+    }
+
+    public func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu? {
+        // Native macOS text actions (Look Up / Search / Cut / Copy / Paste / Share / Speech) in live Reflow editor!
+        if (activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText) {
+            var targetText = lab10Living.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)
+            var lookupPt = pointPt
+            if !targetText.isEmpty {
+                if let r = lab10Living.selectionAnchorRect(atlas: canvasView?.compositor.atlas) {
+                    lookupPt = CGPoint(x: r.minX, y: r.maxY - 2)
+                }
+            } else if let found = lab10Living.selectWordAt(pointPt, atlas: canvasView?.compositor.atlas) {
+                targetText = found.word
+                lookupPt = CGPoint(x: found.rectPt.minX, y: found.rectPt.maxY - 2)
+            }
+            lab10Living.isTextFocused = true
+            contextMenuTextTarget = targetText
+            contextMenuLookupPointPt = lookupPt
+
+            let menu = NSMenu(title: "Editorial Reflow")
+            if !targetText.isEmpty {
+                let short = truncatedMenuLabel(targetText)
+                let lookupItem = NSMenuItem(title: "Look Up “\(short)”", action: #selector(contextMenuLookUp(_:)), keyEquivalent: "")
+                lookupItem.target = self
+                menu.addItem(lookupItem)
+
+                let webItem = NSMenuItem(title: "Search with Google", action: #selector(contextMenuSearchWeb(_:)), keyEquivalent: "")
+                webItem.target = self
+                menu.addItem(webItem)
+                menu.addItem(.separator())
+            }
+            let cutItem = NSMenuItem(title: "Cut", action: #selector(ZeroKitCanvasView.cut(_:)), keyEquivalent: "")
+            cutItem.target = canvasView
+            cutItem.isEnabled = !targetText.isEmpty
+            menu.addItem(cutItem)
+
+            let copyItem = NSMenuItem(title: "Copy", action: #selector(ZeroKitCanvasView.copy(_:)), keyEquivalent: "")
+            copyItem.target = canvasView
+            copyItem.isEnabled = !targetText.isEmpty
+            menu.addItem(copyItem)
+
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(ZeroKitCanvasView.paste(_:)), keyEquivalent: "")
+            pasteItem.target = canvasView
+            menu.addItem(pasteItem)
+
+            let selAllItem = NSMenuItem(title: "Select All", action: #selector(ZeroKitCanvasView.selectAll(_:)), keyEquivalent: "")
+            selAllItem.target = canvasView
+            menu.addItem(selAllItem)
+
+            if !targetText.isEmpty {
+                menu.addItem(.separator())
+                let picker = NSSharingServicePicker(items: [targetText])
+                activeSharePicker = picker
+                menu.addItem(picker.standardShareMenuItem)
+
+                let speechSub = NSMenu(title: "Speech")
+                let speakItem = NSMenuItem(title: "Start Speaking", action: #selector(contextMenuStartSpeaking(_:)), keyEquivalent: "")
+                speakItem.target = self
+                speechSub.addItem(speakItem)
+                let stopSpeakItem = NSMenuItem(title: "Stop Speaking", action: #selector(contextMenuStopSpeaking(_:)), keyEquivalent: "")
+                stopSpeakItem.target = self
+                stopSpeakItem.isEnabled = speechSynthesizer.isSpeaking
+                speechSub.addItem(stopSpeakItem)
+                let speechItem = NSMenuItem(title: "Speech", action: nil, keyEquivalent: "")
+                speechItem.submenu = speechSub
+                menu.addItem(speechItem)
+            }
+            return menu
+        }
+        // Keep standard Edit menu when right-clicking directly inside editable text fields/search bars
+        if let h = hit, (h.role == .textField || h.role == .textArea || h.role == .searchField), let menu = defaultMenu {
+            return menu
+        }
+        guard activeTab == .virtualFeedPinch else { return defaultMenu }
+
+        // Resolve selected text OR auto-select the word directly under the right-click cursor (native Safari/Notes behavior!)
+        var targetText = lab3Markdown.selectedDocumentText().trimmingCharacters(in: .whitespacesAndNewlines)
+        var lookupPt = pointPt
+        if !targetText.isEmpty {
+            if let r = lab3Markdown.selectionAnchorRect() {
+                lookupPt = CGPoint(x: r.minX, y: r.maxY - 2)
+            }
+        } else if let found = lab3Markdown.selectWordAt(pointPt) {
+            targetText = found.word
+            lookupPt = CGPoint(x: found.rectPt.minX, y: found.rectPt.maxY - 2)
+        }
+        contextMenuTextTarget = targetText
+        contextMenuLookupPointPt = lookupPt
+
+        let menu = NSMenu(title: "Markdown")
+        if !targetText.isEmpty {
+            let short = truncatedMenuLabel(targetText)
+
+            let lookupItem = NSMenuItem(title: "Look Up “\(short)”", action: #selector(contextMenuLookUp(_:)), keyEquivalent: "")
+            lookupItem.target = self
+            menu.addItem(lookupItem)
+
+            let webItem = NSMenuItem(title: "Search with Google", action: #selector(contextMenuSearchWeb(_:)), keyEquivalent: "")
+            webItem.target = self
+            menu.addItem(webItem)
+
+            menu.addItem(.separator())
+
+            let copyItem = NSMenuItem(title: "Copy", action: #selector(ZeroKitCanvasView.copy(_:)), keyEquivalent: "")
+            copyItem.target = canvasView
+            menu.addItem(copyItem)
+
+            let findItem = NSMenuItem(title: "Find “\(short)” in Document", action: #selector(contextMenuFindInDocument(_:)), keyEquivalent: "")
+            findItem.target = self
+            menu.addItem(findItem)
+
+            menu.addItem(.separator())
+
+            // Real native macOS Share menu item (AirDrop, Mail, Messages, Notes, Share Extensions)
+            let picker = NSSharingServicePicker(items: [targetText])
+            activeSharePicker = picker
+            menu.addItem(picker.standardShareMenuItem)
+
+            // Real native macOS Speech submenu
+            let speechSub = NSMenu(title: "Speech")
+            let speakItem = NSMenuItem(title: "Start Speaking", action: #selector(contextMenuStartSpeaking(_:)), keyEquivalent: "")
+            speakItem.target = self
+            speechSub.addItem(speakItem)
+            let stopSpeakItem = NSMenuItem(title: "Stop Speaking", action: #selector(contextMenuStopSpeaking(_:)), keyEquivalent: "")
+            stopSpeakItem.target = self
+            stopSpeakItem.isEnabled = speechSynthesizer.isSpeaking
+            speechSub.addItem(stopSpeakItem)
+            let speechItem = NSMenuItem(title: "Speech", action: nil, keyEquivalent: "")
+            speechItem.submenu = speechSub
+            menu.addItem(speechItem)
+
+            menu.addItem(.separator())
+        }
+
+        let openItem = NSMenuItem(title: "Open Local .md File…", action: #selector(contextMenuOpenMarkdownFile(_:)), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+        let testActive = isListsScrollTestRunning || lab3Markdown.isAutoScrubbing
+        let testTitle: String = testActive
+            ? "Stop Scroll Test"
+            : (lab3Markdown.listMode == .feed100k ? "Run 100k Feed Scroll Test" : "Run \(lab3Markdown.formattedDocumentSize) Scroll Test")
+        let scrubItem = NSMenuItem(title: testTitle, action: #selector(contextMenuToggleScrub(_:)), keyEquivalent: "")
+        scrubItem.target = self
+        menu.addItem(scrubItem)
+        let resizeItem = NSMenuItem(title: isResizeTortureRunning ? "Stop Resize Test" : "Run Resize Test", action: #selector(contextMenuToggleResize(_:)), keyEquivalent: "")
+        resizeItem.target = self
+        menu.addItem(resizeItem)
+        return menu
+    }
+
+    @objc private func contextMenuToggleResize(_ sender: Any?) {
+        if isResizeTortureRunning {
+            stopResizeTorture(restoreFrame: true)
+        } else {
+            startResizeTorture()
+        }
+    }
+
+    @objc private func contextMenuLookUp(_ sender: Any?) {
+        guard !contextMenuTextTarget.isEmpty, let view = canvasView else { return }
+        let attr = NSAttributedString(
+            string: contextMenuTextTarget,
+            attributes: [.font: NSFont.systemFont(ofSize: 13.5)]
+        )
+        view.showDefinition(for: attr, at: contextMenuLookupPointPt)
+    }
+
+    @objc private func contextMenuSearchWeb(_ sender: Any?) {
+        guard !contextMenuTextTarget.isEmpty else { return }
+        var comps = URLComponents(string: "https://www.google.com/search")
+        comps?.queryItems = [URLQueryItem(name: "q", value: contextMenuTextTarget)]
+        if let url = comps?.url {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func contextMenuFindInDocument(_ sender: Any?) {
+        let query = contextMenuTextTarget.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !query.isEmpty else { return }
+        lab3Markdown.searchEditor.setText(query)
+        lab3Markdown.isSearchFocused = true
+        canvasView?.requestRender()
+    }
+
+    @objc private func contextMenuStartSpeaking(_ sender: Any?) {
+        guard !contextMenuTextTarget.isEmpty else { return }
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: contextMenuTextTarget)
+        speechSynthesizer.speak(utterance)
+    }
+
+    @objc private func contextMenuStopSpeaking(_ sender: Any?) {
+        speechSynthesizer.stopSpeaking(at: .immediate)
+    }
+
+    @objc private func contextMenuOpenMarkdownFile(_ sender: Any?) {
+        lab3Markdown.openMarkdownFilePanel()
+    }
+
+    @objc private func contextMenuToggleScrub(_ sender: Any?) {
+        if isListsScrollTestRunning {
+            stopListsScrollTest()
+        } else if lab3Markdown.isAutoScrubbing {
+            lab3Markdown.isAutoScrubbing = false
+        } else {
+            startListsScrollTest()
+        }
+        canvasView?.requestRender()
+    }
+}
