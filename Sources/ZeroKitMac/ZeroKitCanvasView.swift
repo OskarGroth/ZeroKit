@@ -582,6 +582,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         isDirty = true
         isIdleSuspended = false
         lastActivityTime = CACurrentMediaTime()
+        beginAppNapOptOutIfNeeded()
         setupDisplayLinkIfNeeded()
         if let dl = displayLink, dl.isPaused {
             let wakeNow = CACurrentMediaTime()
@@ -723,6 +724,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             recentFrameTimestamps.removeAll(keepingCapacity: true)
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.isIdleSuspended else { return }
+                self.endAppNapOptOut()
                 self.compositor.enterIdleMemoryReclaim()
             }
             idleReclaimWorkItem = item
@@ -761,10 +763,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             let geom = syncLayerGeometry()
             renderSingleFrame(dt: 1.0 / 120.0, scale: geom.scale, presentsWithTransaction: false, isFinalIdleFrame: true)
         }
-        // Schedule GPU/atlas idle memory reclamation 1.5s after pausing (after in-flight GPU work drains)
+        // Schedule GPU/atlas idle memory reclamation & release App Nap exemption 1.5s after pausing (after in-flight GPU work drains)
         idleReclaimWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.isIdleSuspended else { return }
+            self.endAppNapOptOut()
             self.compositor.enterIdleMemoryReclaim()
         }
         idleReclaimWorkItem = item
@@ -1298,10 +1301,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func cycleKeyboardFocus(backward: Bool) -> Bool {
         guard let scene = lastScene else { return false }
+        let modalTrapped = controller?.isModalOverlayOpen ?? false
         let focusable = scene.hitRegions.filter { r in
             guard r.isEnabled else { return false }
+            if modalTrapped && r.zOrder < 190 { return false }
             switch r.role {
-            case .button, .toggle, .tab, .textField, .textArea, .searchField:
+            case .button, .toggle, .tab, .slider, .popUpButton, .textField, .textArea, .searchField:
                 return r.rectPt.width >= 6 && r.rectPt.height >= 6
             default:
                 return false

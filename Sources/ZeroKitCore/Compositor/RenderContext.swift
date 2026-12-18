@@ -380,6 +380,15 @@ public enum AXRole: String, Codable, Sendable {
     case button
     case toggle
     case tab
+    case slider
+    case popUpButton
+    case menu
+    case menuItem
+    case progressIndicator
+    case link
+    case image
+    case table
+    case cell
     case textField
     case textArea
     case searchField

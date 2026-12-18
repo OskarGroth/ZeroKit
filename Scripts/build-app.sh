@@ -74,19 +74,5 @@ for bin in BenchZeroKit BenchAppKit BenchSwiftUI BenchGenFixtures; do
     fi
 done
 
-# Compile our MIT-licensed LegendList benchmark driver dylib so users who pass LEGEND_MARKDOWN_APP can test 4-way
-if [ -f "$ROOT/Benchmarks/MarkdownBench/BenchLegendMarkdownHarness.mm" ]; then
-    clang++ -shared -fobjc-arc -O2 -framework AppKit -framework QuartzCore \
-        "$ROOT/Benchmarks/MarkdownBench/BenchLegendMarkdownHarness.mm" \
-        -o "$APP/Contents/Helpers/libBenchLegendMarkdown.dylib"
-    codesign --force --sign - "$APP/Contents/Helpers/libBenchLegendMarkdown.dylib"
-fi
-
-# Optionally bundle a local LegendMarkdown.app when explicitly opted-in via LEGEND_MARKDOWN_APP (excluded from default public build)
-if [ -n "${LEGEND_MARKDOWN_APP:-}" ] && [ -d "$LEGEND_MARKDOWN_APP" ]; then
-    echo "Bundling opt-in local LegendMarkdown.app from LEGEND_MARKDOWN_APP..."
-    cp -R "$LEGEND_MARKDOWN_APP" "$APP/Contents/Helpers/LegendMarkdown.app"
-fi
-
 codesign --force --sign - "$APP"
 echo "Built & signed: $APP"

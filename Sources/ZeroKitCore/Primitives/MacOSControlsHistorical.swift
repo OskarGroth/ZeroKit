@@ -737,6 +737,7 @@ extension RenderContext {
         id: String,
         rect: CGRect,
         value: Float,
+        label: String = "Slider",
         tickCount: Int,
         isDragging: Bool,
         isWindowActive: Bool,
@@ -828,7 +829,7 @@ extension RenderContext {
         addRect(thumbRect, radiusPt: thumbR, fill: thumbFill, border: thumbBorder, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.85, 0.8, 0.65, 0.0, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: thumbMat, specialStrength: thumbStr, bypassEraMorph: sw.w01 < 0.4)
 
         let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: 16 + (tickCount >= 2 ? 12 : 8))
-        registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: id, value: String(format: "%.0f%%", v * 100)))
+        registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: zOrder, role: .slider, label: label, value: String(format: "%.0f%%", v * 100)))
         return hitRect
     }
 
@@ -914,7 +915,7 @@ extension RenderContext {
         let sym = classicPop ? "arrowtriangle.down.fill" : "chevron.up.chevron.down"
         drawSymbol(sym, centerXPt: Float(rect.maxX - 11.5), centerYPt: Float(rect.midY), pointSize: classicPop ? 7.5 : 9.5, role: .semibold, color: chevronCol, clipPt: clipPt, layer: layer)
 
-        registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Pop-Up \(selectedTitle)", value: selectedTitle))
+        registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: zOrder, role: .popUpButton, label: "Pop-Up \(selectedTitle)", value: selectedTitle))
         return rect
     }
 

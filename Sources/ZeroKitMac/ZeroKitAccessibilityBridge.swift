@@ -344,6 +344,15 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         case .button: return .button
         case .toggle: return .checkBox
         case .tab: return .radioButton
+        case .slider: return .slider
+        case .popUpButton: return .popUpButton
+        case .menu: return .menu
+        case .menuItem: return .menuItem
+        case .progressIndicator: return .progressIndicator
+        case .link: return .link
+        case .image: return .image
+        case .table: return .table
+        case .cell: return .cell
         case .textField, .searchField: return .textField
         case .textArea: return .textArea
         case .card, .group: return .group

@@ -285,8 +285,8 @@ private func runMarkdown100MBBenchmark() throws {
     let out: [String: Any] = [
         "device": device.name,
         "resolution_px": "2560x1640",
-        "markdown_10mb_legendlist_parity": r10,
-        "markdown_100mb_10x_showdown": r100,
+        "markdown_10mb": r10,
+        "markdown_100mb": r100,
         "process_memory_mb": [
             "rss_mb": mem.rssMB,
             "phys_footprint_mb": mem.footprintMB

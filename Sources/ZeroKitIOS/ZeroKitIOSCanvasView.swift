@@ -196,10 +196,17 @@ public final class ZeroKitIOSCanvasView: UIView {
         return (scale, pxW, pxH)
     }
 
+    private static func preferredDisplayLinkRange() -> CAFrameRateRange {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        }
+        return CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    }
+
     private func setupDisplayLinkIfNeeded() {
         guard displayLink == nil, window != nil else { return }
         let dl = CADisplayLink(target: self, selector: #selector(onDisplayLink(_:)))
-        dl.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        dl.preferredFrameRateRange = Self.preferredDisplayLinkRange()
         dl.add(to: .main, forMode: .common)
         self.displayLink = dl
     }
@@ -222,6 +229,7 @@ public final class ZeroKitIOSCanvasView: UIView {
             lastTickTime = now
             lastPhysicsStepTime = now
             compositor.timingRing.resetPresentedBaseline()
+            dl.preferredFrameRateRange = Self.preferredDisplayLinkRange()
             dl.isPaused = false
         }
         if immediateWake && wasIdle && window != nil && !isRenderingFrame && bounds.width > 1 && bounds.height > 1 {
@@ -275,6 +283,7 @@ public final class ZeroKitIOSCanvasView: UIView {
 
         let now = CACurrentMediaTime()
         let time = Float(now - startTime)
+        compositor.atlas.beginFrame()
         renderContext.beginFrame(viewportPt: bounds.size, scale: scale, isLightMode: isLightMode, time: time)
         controller?.buildScene(
             ctx: renderContext,
@@ -413,7 +422,11 @@ public final class ZeroKitIOSCanvasView: UIView {
                 el.accessibilityValue = region.value
                 el.accessibilityFrameInContainerSpace = region.rectPt
                 switch region.role {
-                case .button, .tab, .toggle: el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
+                case .button, .tab, .toggle, .popUpButton: el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
+                case .slider: el.accessibilityTraits = [.adjustable]
+                case .link: el.accessibilityTraits = [.link]
+                case .image: el.accessibilityTraits = [.image]
+                case .progressIndicator: el.accessibilityTraits = [.updatesFrequently]
                 case .heading: el.accessibilityTraits = [.header]
                 case .staticText: el.accessibilityTraits = [.staticText]
                 default: el.accessibilityTraits = []

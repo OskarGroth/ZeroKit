@@ -1,14 +1,13 @@
 import AppKit
 import Foundation
 
-/// Runs the real standalone Release benchmark processes (`BenchZeroKit`, `LegendMarkdown.app`,
-/// `BenchAppKit`, `BenchSwiftUI`) directly from `ZeroKitShowcase.app`, positioning their windows
-/// cleanly on screen for either a Sequential Verified 4-Way Suite or a Side-by-Side Live Race.
+/// Runs the real standalone Release benchmark processes (`BenchZeroKit`, `BenchAppKit`,
+/// `BenchSwiftUI`) directly from `ZeroKitShowcase.app`, positioning their windows
+/// cleanly on screen for either a Sequential Verified 3-Way Suite or a Side-by-Side Live Race.
 @MainActor
 public final class ExternalBenchmarkRunner {
     public enum Framework: String, CaseIterable, Identifiable, Sendable {
         case zerokit
-        case legendlist
         case appkit
         case swiftui
 
@@ -17,7 +16,6 @@ public final class ExternalBenchmarkRunner {
         public var displayName: String {
             switch self {
             case .zerokit: return "ZeroKit (Metal)"
-            case .legendlist: return "LegendList (RN)"
             case .appkit: return "AppKit (NSTableView)"
             case .swiftui: return "SwiftUI (LazyVStack)"
             }
@@ -26,7 +24,6 @@ public final class ExternalBenchmarkRunner {
         public var shortName: String {
             switch self {
             case .zerokit: return "ZeroKit"
-            case .legendlist: return "LegendList"
             case .appkit: return "AppKit"
             case .swiftui: return "SwiftUI"
             }
@@ -79,8 +76,6 @@ public final class ExternalBenchmarkRunner {
         public let benchAppKit: URL?
         public let benchSwiftUI: URL?
         public let benchGenFixtures: URL?
-        public let legendMarkdownBin: URL?
-        public let legendHarnessDylib: URL?
     }
 
     public private(set) var selectedSizeMB: Int = 100
@@ -118,7 +113,6 @@ public final class ExternalBenchmarkRunner {
         let h = resolveHelpers()
         switch fw {
         case .zerokit: return h.benchZeroKit != nil
-        case .legendlist: return h.legendMarkdownBin != nil && h.legendHarnessDylib != nil
         case .appkit: return h.benchAppKit != nil
         case .swiftui: return h.benchSwiftUI != nil
         }
@@ -137,7 +131,6 @@ public final class ExternalBenchmarkRunner {
         let fm = FileManager.default
         let bundleHelpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers", isDirectory: true)
         let devRelease = Self.repoRootURL.appendingPathComponent("Benchmarks/MarkdownBench/.build/release", isDirectory: true)
-        let envLegendApp = ProcessInfo.processInfo.environment["LEGEND_MARKDOWN_APP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
 
         func findExec(_ name: String) -> URL? {
             let bundled = bundleHelpers.appendingPathComponent(name)
@@ -147,31 +140,11 @@ public final class ExternalBenchmarkRunner {
             return nil
         }
 
-        func findFile(_ name: String) -> URL? {
-            let bundled = bundleHelpers.appendingPathComponent(name)
-            if fm.fileExists(atPath: bundled.path) { return bundled }
-            let dev = devRelease.appendingPathComponent(name)
-            if fm.fileExists(atPath: dev.path) { return dev }
-            return nil
-        }
-
-        let legendBin: URL? = {
-            var candidates: [URL] = [
-                bundleHelpers.appendingPathComponent("LegendMarkdown.app/Contents/MacOS/LegendMarkdown")
-            ]
-            if let envApp = envLegendApp {
-                candidates.append(envApp.appendingPathComponent("Contents/MacOS/LegendMarkdown"))
-            }
-            return candidates.first { fm.isExecutableFile(atPath: $0.path) }
-        }()
-
         return HelperPaths(
             benchZeroKit: findExec("BenchZeroKit"),
             benchAppKit: findExec("BenchAppKit"),
             benchSwiftUI: findExec("BenchSwiftUI"),
-            benchGenFixtures: findExec("BenchGenFixtures"),
-            legendMarkdownBin: legendBin,
-            legendHarnessDylib: findFile("libBenchLegendMarkdown.dylib")
+            benchGenFixtures: findExec("BenchGenFixtures")
         )
     }
 
@@ -214,7 +187,7 @@ public final class ExternalBenchmarkRunner {
         }
     }
 
-    /// Runs ZeroKit → LegendList → AppKit → SwiftUI strictly one-by-one in a pinned center stage window
+    /// Runs ZeroKit → AppKit → SwiftUI strictly one-by-one in a pinned center stage window
     /// so every app gets 100% isolated CPU/GPU, cold open, and physical footprint measurements.
     public func runSequentialSuite(anchorWindow: NSWindow?) {
         stop()
@@ -223,7 +196,7 @@ public final class ExternalBenchmarkRunner {
         let gen = runGeneration
         isRunning = true
         lastRunWasRace = false
-        activeModeLabel = "4-Way Verified (\(sizeMB) MB)"
+        activeModeLabel = "3-Way Verified (\(sizeMB) MB)"
         statusMessage = "Preparing synthetic \(sizeMB) MB Markdown fixture…"
 
         var initialStates: [Framework: RowState] = [:]
@@ -467,7 +440,6 @@ public final class ExternalBenchmarkRunner {
             env.removeValue(forKey: "BENCH_SKIP_ACTIVATE")
         }
 
-        var cleanLegendHome: URL? = nil
         switch framework {
         case .zerokit:
             guard let bin = helpers.benchZeroKit else { return .unavailable("Missing BenchZeroKit") }
@@ -481,28 +453,10 @@ public final class ExternalBenchmarkRunner {
             guard let bin = helpers.benchSwiftUI else { return .unavailable("Missing BenchSwiftUI") }
             proc.executableURL = bin
             proc.arguments = ["--file", fixtureURL.path, "--out", outURL.path]
-        case .legendlist:
-            guard let bin = helpers.legendMarkdownBin, let dylib = helpers.legendHarnessDylib else {
-                return .unavailable("Missing LegendMarkdown.app")
-            }
-            // Isolated temp HOME prevents LegendMarkdown from restoring previously saved windows/tabs
-            // (which would otherwise open 2 windows!) and never touches the user's real LegendMarkdown data.
-            let isolatedHome = outDir.appendingPathComponent("legend-home-\(UUID().uuidString)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: isolatedHome, withIntermediateDirectories: true)
-            cleanLegendHome = isolatedHome
-            proc.executableURL = bin
-            proc.arguments = ["-ApplePersistenceIgnoreState", "YES", fixtureURL.path]
-            env["HOME"] = isolatedHome.path
-            env["ZEROKIT_LEGEND_BENCH_OUT"] = outURL.path
-            env["ZEROKIT_LEGEND_BENCH_FILE"] = fixtureURL.path
-            env["DYLD_INSERT_LIBRARIES"] = dylib.path
         }
 
         defer {
             try? FileManager.default.removeItem(at: outURL)
-            if let cleanLegendHome {
-                try? FileManager.default.removeItem(at: cleanLegendHome)
-            }
         }
 
         proc.environment = env

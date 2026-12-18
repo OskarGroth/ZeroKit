@@ -6,7 +6,7 @@ import ZeroKitCore
 import ZeroKitMac
 import simd
 
-/// Lab 3 — 100 MB Rich Markdown Zero-Blanking Showdown (10× LegendList's 10 MB Demo)
+/// Lab 3 — 100 MB Rich Markdown Zero-Blanking Showdown
 ///
 /// Systems architecture:
 /// - **Real varied contiguous UTF-8 buffer** (`10 MB` / `50 MB` / `100 MB` with monotonic unique sections `1..~75,000`,
@@ -2109,7 +2109,7 @@ public final class Markdown100MBLab {
             return
         }
 
-        // 10 MB / 100 MB Rich Markdown Document Mode (full-width column matching SwiftUI/AppKit/Legend benchmarks for 100% fair resize reflow!)
+        // 10 MB / 100 MB Rich Markdown Document Mode (full-width column matching SwiftUI/AppKit benchmarks for 100% fair resize reflow!)
         let readingW = max(240, Float(listClip.width) - 28)
         let colX = Float(listClip.minX) + 14.0
         if abs(readingW - lastLayoutWidth) > 1.5 || abs(fs - lastLayoutFontScale) > 0.015 {
@@ -3095,7 +3095,7 @@ public final class Markdown100MBLab {
         ctx.addRect(heroRect, radiusPt: 10, fill: cardFill, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: area)
 
         ctx.drawText(
-            "4-Way Markdown Benchmark",
+            "3-Way Native Markdown Benchmark",
             xPt: Float(heroRect.minX + 16),
             yPt: Float(heroRect.minY + 13),
             role: .semibold,
@@ -3104,7 +3104,7 @@ public final class Markdown100MBLab {
             clipPt: area
         )
         ctx.drawText(
-            "Launches standalone Release processes (ZeroKit, LegendList, AppKit, SwiftUI) to measure cold open, scrub blanks, resize p95 & isolated RAM.",
+            "Launches standalone Release processes (ZeroKit Metal, AppKit NSTableView, SwiftUI LazyVStack) to measure cold open, scrub blanks, resize p95 & isolated RAM.",
             xPt: Float(heroRect.minX + 16),
             yPt: Float(heroRect.minY + 33),
             role: .regular,
@@ -3166,7 +3166,7 @@ public final class Markdown100MBLab {
             ctx.button(
                 id: "lab3_bench_run_all",
                 rect: runR,
-                label: "Run 4-Way Suite",
+                label: "Run 3-Way Suite",
                 symbol: "play.fill",
                 style: .accent,
                 isSelected: true,
@@ -3187,9 +3187,8 @@ public final class Markdown100MBLab {
             raceY = ctrlY + 32
         }
         let raceSpecs: [(ExternalBenchmarkRunner.Framework, String, String, CGFloat)] = [
-            (.legendlist, "lab3_bench_race_legendlist", "Race vs LegendList", 154),
-            (.appkit, "lab3_bench_race_appkit", "Race vs AppKit", 122),
-            (.swiftui, "lab3_bench_race_swiftui", "Race vs SwiftUI", 126)
+            (.appkit, "lab3_bench_race_appkit", "Race vs AppKit", 126),
+            (.swiftui, "lab3_bench_race_swiftui", "Race vs SwiftUI", 130)
         ]
         for (fw, bid, lbl, w) in raceSpecs {
             let avail = benchmarkRunner.isHelperAvailable(.zerokit) && benchmarkRunner.isHelperAvailable(fw)
@@ -3356,7 +3355,7 @@ public final class Markdown100MBLab {
         let noteY = tableRect.maxY + 10
         if noteY + 26 < area.maxY {
             ctx.drawText(
-                "Protocol: Same Markdown file → Cold Open → 3s Scrub + 0%↔100% Teleports → 3s Live Window Resize (sync work p95) → SIMD16 Search → 2s Idle RAM (task_vm_info). Drops = Scrub+Resize >12.5ms. LegendList runs unmodified production LegendMarkdown.app.",
+                "Protocol: Same Markdown file → Cold Open → 3s Scrub + 0%↔100% Teleports → 3s Live Window Resize (sync work p95) → SIMD16 Search → 2s Idle RAM (task_vm_info). Drops = Scrub+Resize >12.5ms. 100% compiled native harnesses with zero dylib injection.",
                 xPt: Float(originX + 2),
                 yPt: Float(noteY),
                 role: .regular,
@@ -3379,7 +3378,6 @@ public final class Markdown100MBLab {
         if id == "lab3_bench_size_100" { benchmarkRunner.setSizeMB(100); return true }
         if id == "lab3_bench_run_all" { benchmarkRunner.runSequentialSuite(anchorWindow: hostWindow); return true }
         if id == "lab3_bench_stop" { benchmarkRunner.stop(); return true }
-        if id == "lab3_bench_race_legendlist" { benchmarkRunner.runHeadToHeadRace(rival: .legendlist, anchorWindow: hostWindow); return true }
         if id == "lab3_bench_race_appkit" { benchmarkRunner.runHeadToHeadRace(rival: .appkit, anchorWindow: hostWindow); return true }
         if id == "lab3_bench_race_swiftui" { benchmarkRunner.runHeadToHeadRace(rival: .swiftui, anchorWindow: hostWindow); return true }
         if id == "lab3_dismiss_file_error" { lastFileError = nil; return true }

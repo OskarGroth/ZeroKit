@@ -760,6 +760,7 @@ public extension RenderContext {
         id: String,
         rect: CGRect,
         value: Float, // 0..1
+        label: String = "Slider",
         tickCount: Int = 0,
         isDragging: Bool = false,
         liftProgress: Float = -1, // < 0 defaults to isDragging ? 1 : 0
@@ -770,7 +771,7 @@ public extension RenderContext {
         zOrder: Int = 20
     ) -> CGRect {
         if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalSlider(id: id, rect: rect, value: value, tickCount: tickCount, isDragging: isDragging, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+            return drawHistoricalSlider(id: id, rect: rect, value: value, label: label, tickCount: tickCount, isDragging: isDragging, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
         }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let v = max(0, min(1, value))
@@ -865,8 +866,8 @@ public extension RenderContext {
             rectPt: hitRect,
             clipRectPt: clipPt,
             zOrder: zOrder,
-            role: .button,
-            label: id,
+            role: .slider,
+            label: label,
             value: String(format: "%.0f%%", v * 100)
         ))
         return hitRect
@@ -910,7 +911,7 @@ public extension RenderContext {
             rectPt: rect,
             clipRectPt: clipPt,
             zOrder: zOrder,
-            role: .button,
+            role: .popUpButton,
             label: "Pop-Up \(selectedTitle)",
             value: selectedTitle
         ))
