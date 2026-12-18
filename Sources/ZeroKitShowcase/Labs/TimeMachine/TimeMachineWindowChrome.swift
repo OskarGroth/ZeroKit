@@ -35,6 +35,7 @@ extension Lab12TimeMachineDesktop {
         sw: (w84: Float, w97: Float, w01: Float, w07: Float, w12: Float, w14: Float, w26: Float),
         isActive: Bool,
         isUtilityDialog: Bool = false,
+        hasUnifiedToolbar: Bool = false,
         sidebarWidth: CGFloat = 0,
         layer: RenderLayer,
         zBase: Int
@@ -49,25 +50,27 @@ extension Lab12TimeMachineDesktop {
         let wModern = w01 + w07 + w14 + w26
         let wOpaque = w84 + w97 + w01 + w07 + w14
 
-        // Authentic per-era window corner radii, proportionally scaled by virtual desktop uiScale:
-        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt top / 0pt bottom · 2007: 5pt top / 0pt bottom
-        // 2014: 5.5pt all 4 corners · 2026: 16pt continuous all 4 corners (live macOS 27.2 NSWindow._cornerRadius)
+        // Authentic per-era window corner radii (2026 Liquid Glass uses 24pt continuous on toolbar windows, 16pt on utility dialogs!):
+        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt/0pt · 2007: 5pt/0pt · 2014: 5.5pt all 4 · 2026: 24pt/16pt continuous all 4
         let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
-        let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14 + 16.0 * w26) * uiScale
-        let botR: Float = (5.5 * w14 + 16.0 * w26) * uiScale
-        let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 24.0 * w01 + 24.0 * w07 + 24.0 * w14 + 34.0 * w26)
+        let rad26: Float = isUtilityDialog ? 16.0 : 24.0
+        let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14) * uiScale + rad26 * w26
+        let botR: Float = (5.5 * w14) * uiScale + rad26 * w26
+        // Authentic per-era titlebar heights: 1984=20, 1997=22, 2001=22, 2007=22, 2014=22, 2026=32 (exact live NSWindow!)
+        let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 32.0 * w26)
 
         let black = SIMD4<Float>(0, 0, 0, 1)
         let white = SIMD4<Float>(1, 1, 1, 1)
-        let platinum = isActive ? tmHex(0xCCCCCC) : tmHex(0xEBEBED)
-        let shade97 = isActive ? tmHex(0x88888E) : tmHex(0xB4B4B8)
+        let platinum = isActive ? tmHex(0xCCCCCC) : tmHex(0xDDDDDD)
+        let shade97 = isActive ? tmHex(0x88888E) : tmHex(0xA4A4AA)
 
-        // MARK: 1. Continuous Drop Shadow
+        // MARK: 1. Continuous Drop Shadow (locked modern chrome prevents double-morphing shadows!)
         let hardShadowA = 1.0 * w84 + 0.55 * w97
         if hardShadowA > 0.005 {
             let hsCol = SIMD4<Float>(0, 0, 0, hardShadowA)
-            ctx.addRect(CGRect(x: rect.maxX, y: rect.minY + 1.5, width: 1.5, height: rect.height), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: rect.minX + 1.5, y: rect.maxY, width: rect.width - (w97 > 0.01 ? 1.5 * CGFloat(w97) : 0), height: 1.5), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+            let shW: CGFloat = CGFloat(1.0 * (w84 / max(0.001, wClassic)) + 1.0 * (w97 / max(0.001, wClassic)))
+            ctx.addRect(CGRect(x: rect.maxX, y: rect.minY + shW, width: shW, height: rect.height), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: rect.minX + shW, y: rect.maxY, width: rect.width, height: shW), fill: hsCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
         }
         if wModern > 0.005 {
             let invM = 1.0 / wModern
@@ -76,28 +79,25 @@ extension Lab12TimeMachineDesktop {
                 ? (22.0 * m01 + 26.0 * m07 + 24.0 * m14 + 26.0 * m26)
                 : (12.0 * m01 + 13.0 * m07 + 14.0 * m14 + 14.0 * m26)
             let oy1: Float = isActive
-                ? (11.0 * m01 + 14.0 * m07 + 12.0 * m14 + 12.0 * m26)
+                ? (10.0 * m01 + 14.0 * m07 + 12.0 * m14 + 12.0 * m26)
                 : (5.0 * m01 + 6.0 * m07 + 6.0 * m14 + 6.0 * m26)
             let a26Primary: Float = isActive ? (ctx.isLightMode ? 0.26 : 0.48) : (ctx.isLightMode ? 0.14 : 0.30)
             let a1: Float = (isActive
-                ? (0.44 * m01 + 0.56 * m07 + 0.34 * m14 + a26Primary * m26)
-                : (0.24 * m01 + 0.30 * m07 + 0.18 * m14 + a26Primary * m26)) * wModern
-            ctx.addSoftShadow(rect, radiusPt: topR, sigmaPt: s1, offsetYPt: oy1, color: SIMD4(0, 0, 0, a1), clipPt: deskClip, layer: layer)
-
-            let wSec = w01 + w07 + w14
-            if wSec > 0.005 {
-                let invS = 1.0 / wSec
-                let k01 = w01 * invS, k07 = w07 * invS, k14 = w14 * invS
-                let s2: Float = (isActive ? 6.0 : 3.0) * k01 + 3.0 * k07 + 1.5 * k14
-                let oy2: Float = (isActive ? 3.0 : 1.5) * k01 + 1.5 * k07 + 0.5 * k14
-                let a2: Float = ((isActive ? 0.28 : 0.14) * k01 + (isActive ? 0.30 : 0.16) * k07 + 0.18 * k14) * wSec
+                ? (0.56 * m01 + 0.56 * m07 + 0.45 * m14 + a26Primary * m26)
+                : (0.28 * m01 + 0.30 * m07 + 0.20 * m14 + a26Primary * m26)) * wModern
+            ctx.withLockedModernChrome {
+                ctx.addSoftShadow(rect, radiusPt: topR, sigmaPt: s1, offsetYPt: oy1, color: SIMD4(0, 0, 0, a1), clipPt: deskClip, layer: layer)
+                // Crisp tight contact shadow on ALL modern eras (2001..2026)
+                let s2: Float = (isActive ? 5.0 : 2.5) * m01 + 3.0 * m07 + 1.5 * m14 + 1.5 * m26
+                let oy2: Float = (isActive ? 2.5 : 1.0) * m01 + 1.5 * m07 + 0.5 * m14 + 0.5 * m26
+                let a2: Float = ((isActive ? 0.28 : 0.14) * m01 + (isActive ? 0.30 : 0.16) * m07 + 0.18 * m14 + (isActive ? 0.22 : 0.16) * m26) * wModern
                 ctx.addSoftShadow(rect, radiusPt: topR, sigmaPt: s2, offsetYPt: oy2, color: SIMD4(0, 0, 0, a2), clipPt: deskClip, layer: layer)
             }
         }
 
         let tbR = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: titleH)
         let tbClip = tbR.intersection(deskClip)
-        let insetW: CGFloat = CGFloat(4.5 * w97)
+        let insetW: CGFloat = CGFloat(4.0 * w97).rounded()
         let contentR = CGRect(
             x: rect.minX + insetW,
             y: tbR.maxY,
@@ -129,22 +129,26 @@ extension Lab12TimeMachineDesktop {
             )
         } else if wOpaque > 0.005 {
             // 1984 -> 2014 continuous opaque window body with smoothly morphing topR / botR!
+            // Note: for 2014 Finder (`sidebarWidth > 10`), clip the opaque lower body to `x >= rect.minX + sidebarWidth`
+            // so the Yosemite sidebar shows REAL behind-window NSVisualEffectView wallpaper vibrancy!
             let invO = 1.0 / wOpaque
             let o84 = w84 * invO, o97 = w97 * invO, o01 = w01 * invO, o07 = w07 * invO, o14 = w14 * invO
 
             let bodyBg = white * o84
                 + platinum * o97
-                + tmHex(0xF4F5F9) * o01
-                + tmHex(0xE8E8E8) * o07
+                + tmHex(0xF6F6F8) * o01
+                + tmHex(0xEAEAEA) * o07
                 + tmHex(0xF6F6F6) * o14
             let rimCol = black * o84
                 + black * o97
-                + SIMD4<Float>(0.32, 0.36, 0.44, 0.55) * o01
-                + SIMD4<Float>(0, 0, 0, isActive ? 0.45 : 0.28) * o07
+                + SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26) * o07
                 + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
-            let rimW: Float = 1.25 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.65 * o14
+            let rimW: Float = 1.0 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.65 * o14
 
-            let lowerClip = CGRect(x: rect.minX, y: tbR.maxY - 1, width: rect.width, height: max(0, rect.maxY - tbR.maxY + 1)).intersection(deskClip)
+            let yosVibrancySb = (w14 > 0.01 && sidebarWidth > 10)
+            let bodyStartX = yosVibrancySb ? (rect.minX + sidebarWidth) : rect.minX
+            let lowerClip = CGRect(x: bodyStartX, y: tbR.maxY - 1, width: max(0, rect.maxX - bodyStartX), height: max(0, rect.maxY - tbR.maxY + 1)).intersection(deskClip)
             if !lowerClip.isNull && lowerClip.height > 0 {
                 let lowerShape = CGRect(
                     x: rect.minX,
@@ -153,6 +157,12 @@ extension Lab12TimeMachineDesktop {
                     height: max(10, rect.maxY - tbR.maxY + CGFloat(botR) * 2 + 4)
                 )
                 ctx.addRect(lowerShape, radiusPt: botR, fill: bodyBg, border: rimCol, borderWidthPt: rimW, clipPt: lowerClip, layer: layer, bypassEraMorph: true)
+            }
+            if yosVibrancySb && w14 < 0.99 {
+                // Uniformly fade the full-width sidebar backing across 3.0 -> 4.0 so ZERO vertical mid-sidebar seam appears at 3.5!
+                let sbBodyClip = CGRect(x: rect.minX, y: tbR.maxY - 1, width: sidebarWidth, height: max(0, rect.maxY - tbR.maxY + 1)).intersection(deskClip)
+                let lowerShape = CGRect(x: rect.minX, y: tbR.maxY - CGFloat(botR) * 2 - 4, width: rect.width, height: max(10, rect.maxY - tbR.maxY + CGFloat(botR) * 2 + 4))
+                ctx.addRect(lowerShape, radiusPt: botR, fill: bodyBg, border: rimCol, borderWidthPt: rimW, opacity: 1.0 - w14, clipPt: sbBodyClip, layer: layer, bypassEraMorph: true)
             }
 
             // 1997 Mac OS 8 Platinum 3D frame bevels & recessed content well (fades & scales smoothly on w97)
@@ -179,21 +189,24 @@ extension Lab12TimeMachineDesktop {
             let invO = 1.0 / wOpaque
             let o84 = w84 * invO, o97 = w97 * invO, o01 = w01 * invO, o07 = w07 * invO, o14 = w14 * invO
 
-            let top07 = isActive ? tmHex(0xD4D4D7) : tmHex(0xEAEAEF)
-            let bot07 = isActive ? tmHex(0xA6A6AA) : tmHex(0xD2D2D6)
+            // Authentic OS X 10.5 Leopard active dark brushed aluminum (#D3D3D3 -> #BDBDBD) vs bright inactive (#EAEAEA -> #D2D2D2)
+            let top07 = isActive ? (hasUnifiedToolbar ? tmHex(0xD3D3D3) : tmHex(0xD8D8DC)) : tmHex(0xEAEAEA)
+            let bot07 = isActive ? (hasUnifiedToolbar ? tmHex(0xBDBDBD) : tmHex(0xB4B4B8)) : tmHex(0xD2D2D2)
             let top14 = isActive ? tmHex(0xECECEE) : tmHex(0xF5F5F7)
-            let bot14 = isActive ? tmHex(0xDCDCE0) : tmHex(0xF5F5F7)
+            let bot14 = isActive ? (hasUnifiedToolbar ? tmHex(0xE4E4E8) : tmHex(0xDCDCE0)) : tmHex(0xF5F5F7)
 
-            let tbTop = white * o84 + platinum * o97 + tmHex(0xF8FAFE) * o01 + top07 * o07 + top14 * o14
-            let tbBot = white * o84 + platinum * o97 + tmHex(0xF8FAFE) * o01 + bot07 * o07 + bot14 * o14
-            let tbRim = black * o84 + black * o97 + SIMD4<Float>(0.32, 0.36, 0.44, 0.55) * o01
-                + SIMD4<Float>(0, 0, 0, isActive ? 0.45 : 0.28) * o07
+            let tbTop = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + top07 * o07 + top14 * o14
+            let tbBot = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + bot07 * o07 + bot14 * o14
+            let tbRim = black * o84 + black * o97 + SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
+                + SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26) * o07
                 + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
-            let tbRimW: Float = 1.25 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.60 * o14
+            let tbRimW: Float = 1.0 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.60 * o14
 
             let tbShape = CGRect(x: tbR.minX, y: tbR.minY, width: tbR.width, height: tbR.height + CGFloat(topR) * 2 + 2)
+            // When Mode 8 already blends Yosemite tint at 4.5, attenuate the extra opaque titlebar layer so Yosemite never overweights!
+            let tbLayerAlpha = wOpaque * (1.0 - w26 * 0.5)
             // Top rounded cap (clipped to tbClip) + exact full-titleH gradient interior so Leopard & Yosemite gradients never clip early
-            ctx.addRect(tbShape, radiusPt: topR, fill: tbTop, fillBottom: tbBot, border: tbRim, borderWidthPt: tbRimW, opacity: wOpaque, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(tbShape, radiusPt: topR, fill: tbTop, fillBottom: tbBot, border: tbRim, borderWidthPt: tbRimW, opacity: tbLayerAlpha, clipPt: tbClip, layer: layer, bypassEraMorph: true)
             if (w07 + w14) > 0.01 {
                 let inset: CGFloat = CGFloat(tbRimW)
                 let gradStartY = tbR.minY + CGFloat(topR)
@@ -203,7 +216,7 @@ extension Lab12TimeMachineDesktop {
                         CGRect(x: tbR.minX + inset, y: gradStartY, width: max(0, tbR.width - inset * 2), height: tbR.maxY - gradStartY),
                         fill: lerpColor(tbTop, tbBot, frac),
                         fillBottom: tbBot,
-                        opacity: wOpaque,
+                        opacity: tbLayerAlpha,
                         clipPt: tbClip,
                         layer: layer,
                         bypassEraMorph: true
@@ -211,13 +224,13 @@ extension Lab12TimeMachineDesktop {
                 }
             }
 
-            // 1984 System 1 horizontal black titlebar stripes (smoothly fade on w84)
+            // 1984 System 1 horizontal black titlebar stripes (exact centered vertical alignment matching close box & title!)
             if w84 > 0.01 && isActive {
                 let stripeBlock: CGFloat = 11.0
-                let sy0 = (tbR.minY + 1.25 + (titleH - 2.5 - stripeBlock) * 0.5).rounded()
+                let sy0 = (tbR.minY + 1.0 + (titleH - 2.0 - stripeBlock) * 0.5).rounded(.down)
                 let sCol = SIMD4<Float>(0, 0, 0, w84)
                 for s in 0..<6 {
-                    ctx.addRect(CGRect(x: tbR.minX + 5.25, y: sy0 + CGFloat(s) * 2.0, width: tbR.width - 10.5, height: 1.0), fill: sCol, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: tbR.minX + 2.0, y: sy0 + CGFloat(s) * 2.0, width: tbR.width - 4.0, height: 1.0), fill: sCol, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 }
             }
 
@@ -234,46 +247,48 @@ extension Lab12TimeMachineDesktop {
                 }
             }
 
-            // 2001 Aqua titlebar pinstripes (smoothly fade on w01)
+            // 2001 Aqua titlebar pinstripes: authentic neutral light-grey 4px period (2px white / 2px #ECEEEF)
             if w01 > 0.01 {
                 let stripeClip = tbR.insetBy(dx: 0.75, dy: 0).intersection(deskClip)
-                let pCol = tmWithAlpha(isActive ? tmHex(0xDDE3EE) : tmHex(0xE8ECF3), w01)
+                let pCol = tmWithAlpha(isActive ? tmHex(0xEAECEF) : tmHex(0xF1F2F4), w01)
                 var py = tbR.minY + 2.0
                 while py < tbR.maxY - 1.0 {
-                    ctx.addRect(CGRect(x: tbR.minX + 0.75, y: py, width: tbR.width - 1.5, height: 1.0), fill: pCol, clipPt: stripeClip, layer: layer, bypassEraMorph: true)
-                    py += 3.0
+                    ctx.addRect(CGRect(x: tbR.minX + 0.75, y: py, width: tbR.width - 1.5, height: 2.0), fill: pCol, clipPt: stripeClip, layer: layer, bypassEraMorph: true)
+                    py += 4.0
                 }
             }
 
             // Soft white top specular catch-light (2001 Aqua + 2007 Leopard + 2014 Yosemite)
-            let topGlossA = 0.90 * w01 + 0.65 * w07 + 0.75 * w14
+            let topGlossA = 0.90 * w01 + 0.72 * w07 + 0.75 * w14
             if topGlossA > 0.01 {
                 ctx.addRect(CGRect(x: tbR.minX + 3, y: tbR.minY + 0.75, width: tbR.width - 6, height: 1.0), fill: SIMD4(1, 1, 1, topGlossA), clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
 
-            // Titlebar bottom separator line (continuous color & thickness across 1984..2014, fades out as w26 -> 1!)
+            // Titlebar bottom separator line (omitted in 2007 Leopard & 2014 Yosemite unified-toolbar Finder!)
             let sepColor = black * o84
                 + tmHex(0x88888E) * o97
-                + tmHex(0x7A8292) * o01
-                + (isActive ? tmHex(0x525256) : tmHex(0x9A9AA0)) * o07
+                + tmHex(0x7A808A) * o01
+                + (isActive ? tmHex(0x6E6E74) : tmHex(0xA4A4AA)) * o07
                 + tmHex(0xB8B8BE) * o14
-            let sepH = CGFloat(1.25 * o84 + 0.0 * o97 + 0.75 * o01 + 1.0 * o07 + 0.75 * o14)
+            let sep07H: Float = hasUnifiedToolbar ? 0.0 : 1.0
+            let sep14H: Float = hasUnifiedToolbar ? 0.0 : 0.75
+            let sepH = CGFloat(1.0 * o84 + 0.0 * o97 + 0.75 * o01 + sep07H * o07 + sep14H * o14)
             if sepH > 0.05 {
                 ctx.addRect(CGRect(x: tbR.minX, y: tbR.maxY - sepH, width: tbR.width, height: sepH), fill: tmWithAlpha(sepColor, wOpaque), clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
 
-            // Right-side Toolbar Collapse Lozenge Pill (2001 Aqua glossy white pill <-> 2007 Leopard brushed silver pill; smoothly fades out into 1997 & 2014!)
+            // Right-side Toolbar Collapse Lozenge Pill (2001 Aqua glossy white pill <-> 2007 Leopard bright clear-silver pill)
             if !isUtilityDialog {
                 if w01 > 0.01 {
                     let pillR = CGRect(x: tbR.maxX - 32, y: (tbR.midY - 5).rounded(), width: 22, height: 10)
-                    ctx.addRect(pillR, radiusPt: 5, fill: tmHex(0xFFFFFF), fillBottom: tmHex(0xC4CAD6), border: tmHex(0x6E7686, 0.9), borderWidthPt: 0.75, opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR, radiusPt: 5, fill: tmHex(0xFFFFFF), fillBottom: tmHex(0xC8CCD4), border: tmHex(0x72767E, 0.9), borderWidthPt: 0.75, opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                     ctx.addRect(CGRect(x: pillR.minX + 3, y: pillR.minY + 1.0, width: pillR.width - 6, height: 3.6), radiusPt: 1.8, fill: SIMD4(1, 1, 1, 0.95), fillBottom: SIMD4(1, 1, 1, 0.25), opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                     ctx.addRect(CGRect(x: pillR.minX + 4, y: pillR.maxY - 2.6, width: pillR.width - 8, height: 1.4), radiusPt: 0.7, fill: SIMD4(1, 1, 1, 0.55), opacity: w01, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 }
                 if sw.w07 > 0.01 {
                     let pillR = CGRect(x: tbR.maxX - 31, y: (tbR.midY - 4.5).rounded(), width: 20, height: 9)
-                    ctx.addRect(pillR.offsetBy(dx: 0, dy: 0.75), radiusPt: 4.5, fill: SIMD4(1, 1, 1, 0.45), opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
-                    ctx.addRect(pillR, radiusPt: 4.5, fill: isActive ? tmHex(0xA4A4A8) : tmHex(0xCBCBCF), fillBottom: isActive ? tmHex(0xD6D6D9) : tmHex(0xE2E2E6), border: isActive ? tmHex(0x4E4E54, 0.85) : tmHex(0x8E8E94, 0.7), borderWidthPt: 0.75, opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR.offsetBy(dx: 0, dy: 0.75), radiusPt: 4.5, fill: SIMD4(1, 1, 1, 0.50), opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR, radiusPt: 4.5, fill: isActive ? tmHex(0xE2E2E5) : tmHex(0xECECEF), fillBottom: isActive ? tmHex(0xC2C2C6) : tmHex(0xD8D8DC), border: isActive ? tmHex(0x828288, 0.88) : tmHex(0xA4A4AA, 0.72), borderWidthPt: 0.75, opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 }
             }
         }
@@ -309,10 +324,8 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(togR, radiusPt: 11, fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.08 * togA) : SIMD4(0, 0, 0, 0.05 * togA), border: bodyIsDark26 ? SIMD4(1, 1, 1, 0.14 * togA) : SIMD4(0, 0, 0, 0.10 * togA), borderWidthPt: 0.6, clipPt: deskClip, layer: layer, bypassEraMorph: true)
                     ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 10.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.78 * togA) : SIMD4(0, 0, 0, 0.68 * togA), clipPt: deskClip, layer: layer)
                 }
-            } else {
-                // Non-split utility/Settings window subtle header hairline
-                ctx.addRect(CGRect(x: tbR.minX + 1, y: tbR.maxY - 0.5, width: tbR.width - 2, height: 0.5), fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.07 * w26) : SIMD4(0, 0, 0, 0.08 * w26), clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
+            // Note: 2026 Liquid Glass removes hard horizontal titlebar hairlines in favor of clean borderless scroll-edge surfaces!
         }
 
         // MARK: 5. Continuous Window Controls (1984 Box <-> 1997 Platinum Boxes <-> 2001/2007 Glossy Marbles <-> 2014/2026 Flat Dots)
@@ -372,13 +385,13 @@ extension Lab12TimeMachineDesktop {
             let dots: [Dot] = [
                 Dot(id: closeID, enabled: isActive, label: "Close",
                     top: tmHex(0xFF6A5E), bot: tmHex(0xB5120C), rim: tmHex(0x7A0B06, 0.85),
-                    flat: tmHex(0xFF5F56), flatRim: tmHex(0xE0443E)),
+                    flat: tmHex(0xFF5F57), flatRim: tmHex(0xE0443E)),
                 Dot(id: minID, enabled: canMinZoom, label: "Minimize",
                     top: tmHex(0xFFD45C), bot: tmHex(0xC77A00), rim: tmHex(0x8A5400, 0.85),
-                    flat: tmHex(0xFFBD2E), flatRim: tmHex(0xDEA123)),
+                    flat: tmHex(0xFEBC2E), flatRim: tmHex(0xDEA123)),
                 Dot(id: zoomID, enabled: canMinZoom, label: "Zoom",
                     top: tmHex(0x7EE070), bot: tmHex(0x1E8A1E), rim: tmHex(0x0F5A12, 0.85),
-                    flat: tmHex(0x27C93F), flatRim: tmHex(0x1AAB29))
+                    flat: tmHex(0x28C840), flatRim: tmHex(0x1AAB29))
             ]
 
             let offLight = tmHex(0xD8D8DA), offLightRim = tmHex(0xC4C4C8)
@@ -439,13 +452,13 @@ extension Lab12TimeMachineDesktop {
         }
 
         // MARK: 6. Continuous Window Title (Centered -> smoothly glides right of full-height 2026 sidebar!)
-        let titleRole: FontRole = (wClassic >= 0.5) ? .bold : (w26 >= 0.5 ? .semibold : .regular)
+        let titleRole: FontRole = (w84 >= 0.5) ? .bold : (w97 >= 0.5 ? .semibold : (w26 >= 0.5 ? .bold : .regular))
         let titleSz: CGFloat = CGFloat(12.0 * wClassic + 13.0 * wModern)
         let tw = Float(ctx.atlas.measureWidth(text: title, role: titleRole, sizePt: titleSz))
         if wClassic > 0.01 && isActive {
-            // Crisp title plate interrupting the 1984 stripes / 1997 Platinum grooves
+            // Crisp title plate interrupting the 1984 stripes / 1997 Platinum 6 grooves (16pt aligns evenly with Platinum grooves!)
             let invC = 1.0 / wClassic
-            let plateH: CGFloat = CGFloat(13.0 * (w84 * invC) + 14.0 * (w97 * invC))
+            let plateH: CGFloat = CGFloat(13.0 * (w84 * invC) + 16.0 * (w97 * invC))
             let plateCol = white * (w84 * invC) + tmHex(0xCCCCCC) * (w97 * invC)
             let plate = CGRect(
                 x: (tbR.midX - CGFloat(tw) * 0.5 - 7).rounded(),
@@ -456,9 +469,10 @@ extension Lab12TimeMachineDesktop {
             ctx.addRect(plate, fill: plateCol, opacity: wClassic, clipPt: tbClip, layer: layer, bypassEraMorph: true)
         }
 
+        // Live-measured macOS 27.2 DarkAqua labelColor=#FFFFFF@0.847 (active), dimmed 0.35 (inactive)
         let col26 = ctx.isLightMode
-            ? (isActive ? tmHex(0x1E1E22) : tmHex(0x6C6C72))
-            : (isActive ? SIMD4<Float>(0.96, 0.97, 0.99, 0.96) : SIMD4<Float>(0.72, 0.74, 0.78, 0.85))
+            ? (isActive ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(0, 0, 0, 0.35))
+            : (isActive ? SIMD4<Float>(1, 1, 1, 0.847) : SIMD4<Float>(1, 1, 1, 0.35))
         let lightTitle = (black * w84
             + (isActive ? black : tmHex(0x6E6E74)) * w97
             + (isActive ? tmHex(0x101218) : tmHex(0x8A8E98)) * w01
@@ -472,7 +486,12 @@ extension Lab12TimeMachineDesktop {
         let titleX: Float = (sidebarWidth > 10)
             ? (centeredX + (detailX - centeredX) * w26)
             : centeredX
-        ctx.drawText(title, xPt: titleX, yPt: Float(titleMid - titleSz * 0.6), role: titleRole, sizePt: titleSz, color: titleCol, clipPt: tbClip, layer: layer)
+        let titleY = Float(titleMid - titleSz * 0.6)
+        // Iconic 2007 OS X Leopard 1px embossed white text shadow beneath brushed-aluminum window title!
+        if w07 > 0.05 && isActive {
+            ctx.drawText(title, xPt: titleX, yPt: titleY + 1.0, role: titleRole, sizePt: titleSz, color: SIMD4(1, 1, 1, 0.55 * w07), clipPt: tbClip, layer: layer)
+        }
+        ctx.drawText(title, xPt: titleX, yPt: titleY, role: titleRole, sizePt: titleSz, color: titleCol, clipPt: tbClip, layer: layer)
 
         ctx.registerHit(HitRegion(id: titlebarHitID, rectPt: CGRect(x: tbR.minX + 66, y: tbR.minY, width: max(40, tbR.width - 130), height: tbR.height), clipRectPt: deskClip, zOrder: zBase + 10, role: .group, label: "\(title) Titlebar"))
         ctx.registerHit(HitRegion(id: "\(titlebarHitID)_body", rectPt: rect, clipRectPt: deskClip, zOrder: zBase, role: .group, label: title))

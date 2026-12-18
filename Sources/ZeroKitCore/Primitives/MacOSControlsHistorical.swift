@@ -100,12 +100,15 @@ extension RenderContext {
 
     /// Ink for text/glyphs sitting on historically light chrome (1984–2007 control faces are always light).
     @inline(__always)
-    private func historicalChromeInk(_ sw: EraSW, _ m: MacOSControlMetrics) -> SIMD4<Float> {
-        blendEra4(
+    private func historicalChromeInk(_ sw: EraSW, _ m: MacOSControlMetrics, isWindowActive: Bool = true) -> SIMD4<Float> {
+        let ink97 = isWindowActive ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.45, 0.45, 0.47, 1)
+        let ink01 = isWindowActive ? SIMD4<Float>(0.03, 0.06, 0.12, 0.98) : SIMD4<Float>(0.06, 0.08, 0.12, 0.65)
+        let ink07 = isWindowActive ? SIMD4<Float>(0.08, 0.08, 0.10, 0.98) : SIMD4<Float>(0.10, 0.10, 0.12, 0.65)
+        return blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
-            SIMD4<Float>(0, 0, 0, 1),
-            SIMD4<Float>(0.03, 0.06, 0.12, 0.98),
-            SIMD4<Float>(0.08, 0.08, 0.10, 0.98),
+            ink97,
+            ink01,
+            ink07,
             m.labelPrimary,
             m.labelPrimary,
             m.labelPrimary,
@@ -113,11 +116,15 @@ extension RenderContext {
         )
     }
 
-    /// Window-background label ink: strictly pure 1-bit black in light 1984 System 1.
+    /// Window-background label ink: strictly pure 1-bit black in light 1984 System 1; dims uniformly to #737378 in inactive 1997 Platinum.
     @inline(__always)
-    private func historicalLabelInk(_ sw: EraSW, _ m: MacOSControlMetrics, isEnabled: Bool) -> SIMD4<Float> {
+    private func historicalLabelInk(_ sw: EraSW, _ m: MacOSControlMetrics, isEnabled: Bool, isWindowActive: Bool = true) -> SIMD4<Float> {
         guard isEnabled else { return m.labelDisabled }
-        return (sw.w84 > 0.5 && palette.isLight) ? SIMD4<Float>(0, 0, 0, 1) : m.labelPrimary
+        if sw.w84 > 0.5 && palette.isLight { return SIMD4<Float>(0, 0, 0, 1) }
+        if !isWindowActive && sw.w97 > 0.05 {
+            return mix4(m.labelPrimary, SIMD4<Float>(0.45, 0.45, 0.47, 1), sw.w97)
+        }
+        return m.labelPrimary
     }
 
     // MARK: 1. Historical Push Button
@@ -147,19 +154,21 @@ extension RenderContext {
         // Authentic per-era corner radius: 1984=7.5pt classic rounded Mac button, 1997=4pt Platinum rounded, 2001=12pt Aqua capsule, 2007=11pt Leopard Aqua capsule, 2012=7pt, 2014=4pt Yosemite, 2026=6pt
         let r = blendEraF(7.5, 4.0, 12.0, 11.0, 7.0, 4.0, 6.0, sw: sw)
 
-        // 1984 System 1 & 1997 Mac OS 8 iconic outer Return-key default ring around the Primary button
-        let ringW = (isProminent && isEnabled && isWindowActive) ? (sw.w84 + sw.w97) : 0
+        // 1984 System 1 & 1997 Mac OS 8 both retain the default Return-key ring when inactive (Mac OS 8 dims it to muted grey #A4A4AA!)
+        let ringW = (isProminent && isEnabled) ? (sw.w84 + sw.w97) : 0
         if ringW > 0.02 {
             if sw.w97 > 0.05 {
-                // Mac OS 8: thick beveled Platinum loop with charcoal outer frame + dark recessed groove hugging the button
                 let ring97 = rect.insetBy(dx: -4.5, dy: -4.5)
-                addRect(ring97, radiusPt: r + 4.5, fill: SIMD4<Float>(0.80, 0.80, 0.82, 1), border: SIMD4<Float>(0.13, 0.13, 0.15, 1), borderWidthPt: 1.0, opacity: sw.w97, clipPt: clipPt, layer: layer, specialMaterial: 6.0, specialStrength: 1.0, bypassEraMorph: true)
-                addRect(rect.insetBy(dx: -1.0, dy: -1.0), radiusPt: r + 1.0, fill: SIMD4<Float>(0.42, 0.42, 0.45, 1), opacity: sw.w97, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                let ringFill = isWindowActive ? SIMD4<Float>(0.80, 0.80, 0.82, 1) : SIMD4<Float>(0.85, 0.85, 0.87, 1)
+                let ringBord = isWindowActive ? SIMD4<Float>(0.13, 0.13, 0.15, 1) : SIMD4<Float>(0.643, 0.643, 0.667, 1) // #A4A4AA inactive
+                let grooveCol = isWindowActive ? SIMD4<Float>(0.42, 0.42, 0.45, 1) : SIMD4<Float>(0.72, 0.72, 0.75, 1)
+                addRect(ring97, radiusPt: r + 4.5, fill: ringFill, border: ringBord, borderWidthPt: 1.0, opacity: sw.w97, clipPt: clipPt, layer: layer, specialMaterial: isWindowActive ? 6.0 : 0.0, specialStrength: 1.0, bypassEraMorph: true)
+                addRect(rect.insetBy(dx: -1.0, dy: -1.0), radiusPt: r + 1.0, fill: grooveCol, opacity: sw.w97, clipPt: clipPt, layer: layer, bypassEraMorph: true)
             }
             if sw.w84 > 0.05 {
-                // System 1: 3pt solid black ring, 1.5pt pure white gap, then the 1pt black button frame
-                let ring84 = rect.insetBy(dx: -4.5, dy: -4.5)
-                addRect(ring84, radiusPt: r + 4.5, fill: white, border: black, borderWidthPt: 3.0, opacity: sw.w84, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                // System 1: authentic QuickDraw PenSize(3,3); InsetRect(-4,-4); FrameRoundRect(16,16) -> 3pt ring, 1pt white gap, 8pt radius
+                let ring84 = rect.insetBy(dx: -4.0, dy: -4.0)
+                addRect(ring84, radiusPt: 8.0, fill: white, border: black, borderWidthPt: 3.0, opacity: sw.w84, clipPt: clipPt, layer: layer, bypassEraMorph: true)
             }
         }
 
@@ -180,42 +189,46 @@ extension RenderContext {
         let fill84: SIMD4<Float> = down ? black : white
         let text84: SIMD4<Float> = !isEnabled ? SIMD4<Float>(0, 0, 0, 0.38) : (down ? white : black)
 
-        // 1997 Mac OS 8 Platinum: depressed charcoal #66666B with pure white ink
+        // 1997 Mac OS 8 Platinum: depressed charcoal #66666B with pure white ink; dims to #737378 when inactive
         let fill97 = !isEnabled ? SIMD4<Float>(0.88, 0.88, 0.88, 1) : (down ? SIMD4<Float>(0.400, 0.400, 0.420, 1) : SIMD4<Float>(0.865, 0.865, 0.870, 1))
-        let text97 = !isEnabled ? SIMD4<Float>(0.45, 0.45, 0.47, 1) : (down ? white : SIMD4<Float>(0.0, 0.0, 0.0, 0.98))
+        let text97 = (!isEnabled || !isWindowActive) ? SIMD4<Float>(0.45, 0.45, 0.47, 1) : (down ? white : SIMD4<Float>(0.0, 0.0, 0.0, 0.98))
 
-        // 2001 OS X Aqua liquid gel body (dense top -> luminous bottom), deeper saturation when depressed
+        // 2001 OS X Aqua liquid gel body (dims to clear secondary / muted rose-silver glass when window is inactive!)
+        let activeProm = isProminent && isWindowActive
+        let activeDest = isDestructive && isWindowActive
         let aqua: (top: SIMD4<Float>, bot: SIMD4<Float>) = {
             if !isEnabled { return (SIMD4<Float>(0.86, 0.88, 0.92, 0.65), SIMD4<Float>(0.90, 0.92, 0.95, 0.65)) }
-            if isProminent {
+            if activeProm {
                 return down ? (SIMD4<Float>(0.01, 0.17, 0.52, 1), SIMD4<Float>(0.08, 0.36, 0.80, 1))
                             : (SIMD4<Float>(0.06, 0.34, 0.84, 1), SIMD4<Float>(0.34, 0.68, 1.00, 1))
             }
-            if isDestructive {
+            if activeDest {
                 return down ? (SIMD4<Float>(0.44, 0.02, 0.04, 1), SIMD4<Float>(0.70, 0.12, 0.12, 1))
                             : (SIMD4<Float>(0.72, 0.08, 0.10, 1), SIMD4<Float>(1.00, 0.44, 0.42, 1))
+            }
+            if isDestructive {
+                return (SIMD4<Float>(0.87, 0.80, 0.81, 1), SIMD4<Float>(0.96, 0.92, 0.93, 1))
             }
             return down ? (SIMD4<Float>(0.60, 0.67, 0.78, 1), SIMD4<Float>(0.80, 0.86, 0.94, 1))
                         : (SIMD4<Float>(0.85, 0.89, 0.95, 1), SIMD4<Float>(1.00, 1.00, 1.00, 1))
         }()
-        // Crisp high-contrast white text on Cobalt / crimson gel pills; near-black on clear secondary pills
-        let text01: SIMD4<Float> = !isEnabled ? SIMD4<Float>(0.45, 0.48, 0.54, 0.75) : (style == .bordered ? SIMD4<Float>(0.03, 0.06, 0.12, 0.98) : SIMD4<Float>(1, 1, 1, 0.98))
+        let text01: SIMD4<Float> = !isEnabled ? SIMD4<Float>(0.45, 0.48, 0.54, 0.75) : ((style == .bordered || (!activeProm && !activeDest)) ? SIMD4<Float>(0.03, 0.06, 0.12, isWindowActive ? 0.98 : 0.65) : SIMD4<Float>(1, 1, 1, 0.98))
 
-        // 2007 OS X Leopard: sculpted brushed-silver #F6F6F7 -> #DADADE, glossy Sapphire default
+        // 2007 OS X Leopard: sculpted brushed-silver #F6F6F7 -> #DADADE, glossy Sapphire default (reverts to silver when inactive!)
         let leo: (top: SIMD4<Float>, bot: SIMD4<Float>) = {
             if !isEnabled { return (SIMD4<Float>(0.93, 0.93, 0.94, 0.70), SIMD4<Float>(0.86, 0.86, 0.88, 0.70)) }
-            if isProminent {
+            if activeProm {
                 return down ? (SIMD4<Float>(0.22, 0.46, 0.86, 1), SIMD4<Float>(0.04, 0.24, 0.66, 1))
                             : (SIMD4<Float>(0.42, 0.66, 0.97, 1), SIMD4<Float>(0.10, 0.38, 0.86, 1))
             }
-            if isDestructive {
+            if activeDest {
                 return down ? (SIMD4<Float>(0.78, 0.20, 0.20, 1), SIMD4<Float>(0.54, 0.04, 0.06, 1))
                             : (SIMD4<Float>(0.95, 0.42, 0.42, 1), SIMD4<Float>(0.76, 0.10, 0.12, 1))
             }
             return down ? (SIMD4<Float>(0.80, 0.80, 0.83, 1), SIMD4<Float>(0.68, 0.68, 0.72, 1))
                         : (SIMD4<Float>(0.965, 0.965, 0.969, 1), SIMD4<Float>(0.855, 0.855, 0.871, 1))
         }()
-        let text07: SIMD4<Float> = !isEnabled ? SIMD4<Float>(0.46, 0.46, 0.48, 0.78) : (style == .bordered ? SIMD4<Float>(0.08, 0.08, 0.10, 0.98) : SIMD4<Float>(1, 1, 1, 0.98))
+        let text07: SIMD4<Float> = !isEnabled ? SIMD4<Float>(0.46, 0.46, 0.48, 0.78) : ((style == .bordered || (!activeProm && !activeDest)) ? SIMD4<Float>(0.08, 0.08, 0.10, isWindowActive ? 0.98 : 0.65) : SIMD4<Float>(1, 1, 1, 0.98))
 
         // 2012 iOS 6
         let press12: Float = down ? 0.82 : 1.0
@@ -230,32 +243,32 @@ extension RenderContext {
         let yosSec = palette.isLight
             ? (down ? SIMD4<Float>(0.89, 0.89, 0.91, 1.0) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0))
             : (down ? SIMD4<Float>(0.32, 0.325, 0.34, 1.0) : SIMD4<Float>(0.24, 0.245, 0.26, 1.0))
-        let fill14: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (isProminent ? yosBlueTop : (isDestructive ? yosRed : yosSec))
-        let fill14Bot: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (isProminent ? yosBlueBot : (isDestructive ? yosRed : yosSec))
-        let text14: SIMD4<Float> = !isEnabled ? m.labelDisabled : (style == .bordered ? (eraTimeline == .iOS ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : m.labelPrimary) : SIMD4<Float>(1, 1, 1, 0.98))
+        let fill14: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? yosBlueTop : (activeDest ? yosRed : yosSec))
+        let fill14Bot: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? yosBlueBot : (activeDest ? yosRed : yosSec))
+        let text14: SIMD4<Float> = !isEnabled ? m.labelDisabled : ((style == .bordered || (!activeProm && !activeDest)) ? (eraTimeline == .iOS ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : (isDestructive ? SIMD4<Float>(0.78, 0.24, 0.22, 0.78) : m.labelPrimary)) : SIMD4<Float>(1, 1, 1, 0.98))
 
-        // 2026 Liquid Glass
-        let fill26: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (isProminent ? (isPressed ? m.accentBluePressed : m.accentBlue) : (isDestructive ? (isPressed ? m.destructiveRedPressed : m.destructiveRed) : (isPressed ? m.controlFillPressed : m.controlFill)))
-        let text26: SIMD4<Float> = !isEnabled ? m.labelDisabled : (style == .bordered ? m.labelPrimary : SIMD4<Float>(1, 1, 1, 0.98))
+        // 2026 Liquid Glass (prominent & destructive dim to neutral control surface when window is inactive!)
+        let fill26: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? (isPressed ? m.accentBluePressed : m.accentBlue) : (activeDest ? (isPressed ? m.destructiveRedPressed : m.destructiveRed) : (isPressed ? m.controlFillPressed : m.controlFill)))
+        let text26: SIMD4<Float> = !isEnabled ? m.labelDisabled : ((style == .bordered || (!activeProm && !activeDest)) ? (isDestructive ? SIMD4<Float>(1.0, 0.38, 0.34, 0.72) : m.labelPrimary) : SIMD4<Float>(1, 1, 1, 0.98))
 
         let finalFill = blendEra4(fill84, fill97, aqua.top, leo.top, fill12, fill14, fill26, sw: sw)
         let finalFillBottom = blendEra4(fill84, fill97, aqua.bot, leo.bot, fill12, fill14Bot, fill26, sw: sw)
         // Avoid mid-grey pale text at 1.5 (1997 dark ink -> 2001 white ink on colored Aqua pills)
         let midFillLum = finalFill.x * 0.2126 + finalFill.y * 0.7152 + finalFill.z * 0.0722
-        let finalText: SIMD4<Float> = (sw.w97 > 0.1 && sw.w01 > 0.1 && (isProminent || isDestructive) && isEnabled)
+        let finalText: SIMD4<Float> = (sw.w97 > 0.1 && sw.w01 > 0.1 && (activeProm || activeDest) && isEnabled)
             ? (midFillLum < 0.62 ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.02, 0.03, 0.05, 0.98))
             : blendEra4(text84, text97, text01, text07, text12, text14, text26, sw: sw)
 
         let b84 = SIMD4<Float>(0, 0, 0, isEnabled ? 1.0 : 0.45)
         let b97 = SIMD4<Float>(0.18, 0.18, 0.20, isEnabled ? 0.92 : 0.45)
-        let b01 = style == .bordered ? SIMD4<Float>(0.42, 0.50, 0.62, 0.65) : (isDestructive ? SIMD4<Float>(0.50, 0.04, 0.06, 0.70) : SIMD4<Float>(0.04, 0.22, 0.56, 0.65))
-        let b07 = style == .bordered ? SIMD4<Float>(0.541, 0.541, 0.565, isEnabled ? 1.0 : 0.6) : (isDestructive ? SIMD4<Float>(0.50, 0.06, 0.08, 0.92) : SIMD4<Float>(0.06, 0.24, 0.60, 0.92))
+        let b01 = (style == .bordered || (!activeProm && !activeDest)) ? SIMD4<Float>(0.42, 0.50, 0.62, isWindowActive ? 0.65 : 0.52) : (activeDest ? SIMD4<Float>(0.50, 0.04, 0.06, 0.70) : SIMD4<Float>(0.04, 0.22, 0.56, 0.65))
+        let b07 = (style == .bordered || (!activeProm && !activeDest)) ? SIMD4<Float>(0.541, 0.541, 0.565, isEnabled ? (isWindowActive ? 1.0 : 0.78) : 0.6) : (activeDest ? SIMD4<Float>(0.50, 0.06, 0.08, 0.92) : SIMD4<Float>(0.06, 0.24, 0.60, 0.92))
         let b12 = SIMD4<Float>(0.18, 0.22, 0.30, 0.65)
         let b14: SIMD4<Float> = {
             if eraTimeline == .iOS && style == .bordered { return SIMD4<Float>(0.0, 0.478, 1.0, 1.0) }
             guard palette.isLight else { return SIMD4<Float>(1, 1, 1, 0.20) }
-            if !isEnabled || style == .bordered { return SIMD4<Float>(0.776, 0.776, 0.800, isEnabled ? 1.0 : 0.6) }
-            return isDestructive ? SIMD4<Float>(0.86, 0.17, 0.14, 1.0) : SIMD4<Float>(0.0, 0.42, 0.92, 1.0)
+            if !isEnabled || style == .bordered || (!activeProm && !activeDest) { return SIMD4<Float>(0.776, 0.776, 0.800, isEnabled ? 1.0 : 0.6) }
+            return activeDest ? SIMD4<Float>(0.86, 0.17, 0.14, 1.0) : SIMD4<Float>(0.0, 0.42, 0.92, 1.0)
         }()
         let finalBorder = blendEra4(b84, b97, b01, b07, b12, b14, m.highContrastBorder, sw: sw)
         let finalBorderW = blendEraF(1.0, 1.0, 0.85, 1.0, 0.85, 0.75, m.highContrastBorderWidth, sw: sw)
@@ -283,21 +296,21 @@ extension RenderContext {
             addRect(CGRect(x: rect.minX + 2.0, y: rect.minY + 1.0, width: rect.width - 4.0, height: 1.0), fill: shade, opacity: sw.w97, clipPt: clipPt, layer: layer, bypassEraMorph: true)
             addRect(CGRect(x: rect.minX + 1.0, y: rect.minY + 2.0, width: 1.0, height: rect.height - 4.0), fill: shade, opacity: sw.w97, clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
-        // 2001 Aqua liquid-glass capsule optics (skip when mat == 4.0 because the GPU SDF shader already renders concentric Aqua optics!)
-        if sw.w01 > 0.05 && isEnabled && mat != 4.0 {
-            drawAquaGelOptics(rect, radiusPt: r, strength: sw.w01, pressed: down, clipPt: clipPt, layer: layer)
+        // 2001 Aqua liquid-glass capsule optics (skip when mat == 4.0 because the GPU SDF shader already renders concentric Aqua optics; soften when inactive!)
+        if sw.w01 > 0.05 && isEnabled && mat != 4.0 && (isWindowActive || !isDestructive) {
+            drawAquaGelOptics(rect, radiusPt: r, strength: sw.w01 * (isWindowActive ? 1.0 : 0.65), pressed: down, clipPt: clipPt, layer: layer)
         }
-        // 2007 Leopard: glossy upper sheen on Sapphire / red; crisp inner top highlight on brushed silver
+        // 2007 Leopard: glossy upper sheen on active Sapphire / red; crisp inner top highlight on brushed silver (incl. inactive default!)
         if sw.w07 > 0.05 && isEnabled {
-            if style == .bordered {
+            if style == .bordered || (!activeProm && !activeDest) {
                 addRect(CGRect(x: rect.minX + CGFloat(r) * 0.6, y: rect.minY + 1.0, width: rect.width - CGFloat(r) * 1.2, height: 1.0), fill: SIMD4<Float>(1, 1, 1, down ? 0.35 : 0.90), opacity: sw.w07, clipPt: clipPt, layer: layer, bypassEraMorph: true)
             } else {
                 drawLeopardSheen(rect, radiusPt: r, strength: sw.w07, pressed: down, clipPt: clipPt, layer: layer)
             }
         }
 
-        let fontSize: CGFloat = 13.0
-        let fontRole: FontRole = (style != .bordered && sw.w84 < 0.5) ? .medium : ((sw.w84 > 0.5 || sw.w01 > 0.5) && style == .borderedProminent ? .semibold : .regular)
+        let fontSize: CGFloat = sw.w84 >= 0.5 ? 12.0 : 13.0
+        let fontRole: FontRole = sw.w84 >= 0.5 ? .medium : ((style != .bordered) ? .medium : (sw.w01 > 0.5 && style == .borderedProminent ? .semibold : .regular))
         let iconW: Float = symbol != nil ? 14.0 : 0.0
         let iconGap: Float = (symbol != nil && !title.isEmpty) ? 4.5 : 0.0
         let textW = title.isEmpty ? 0 : Float(atlas.measureWidth(text: title, role: fontRole, sizePt: fontSize))
@@ -337,7 +350,7 @@ extension RenderContext {
         let switchW: CGFloat = 54.0
         if let lbl = label, !lbl.isEmpty {
             let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
-            drawText(lbl, xPt: Float(x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled), clipPt: clipPt, layer: layer)
+            drawText(lbl, xPt: Float(x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled, isWindowActive: isWindowActive), clipPt: clipPt, layer: layer)
             x += lblW + 8.0
         }
 
@@ -347,11 +360,11 @@ extension RenderContext {
 
         let onCol = blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
-            SIMD4<Float>(0.36, 0.36, 0.78, 1),
-            SIMD4<Float>(0.08, 0.44, 0.92, 1),
-            SIMD4<Float>(0.12, 0.44, 0.88, 1), // 2007 Leopard refined Sapphire!
-            SIMD4<Float>(0.14, 0.46, 0.88, 1),
-            SIMD4<Float>(0.298, 0.851, 0.392, 1),
+            isWindowActive ? SIMD4<Float>(0.36, 0.36, 0.78, 1) : SIMD4<Float>(0.62, 0.62, 0.66, 1),
+            isWindowActive ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.68, 0.71, 0.76, 1),
+            isWindowActive ? SIMD4<Float>(0.12, 0.44, 0.88, 1) : SIMD4<Float>(0.62, 0.64, 0.68, 1), // 2007 Leopard refined Sapphire / inactive silver!
+            isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.64, 0.66, 0.70, 1),
+            isWindowActive ? SIMD4<Float>(0.298, 0.851, 0.392, 1) : SIMD4<Float>(0.76, 0.76, 0.79, 1),
             m.switchTrackOn,
             sw: sw
         )
@@ -376,7 +389,7 @@ extension RenderContext {
             m.highContrastBorder,
             sw: sw
         )
-        let trackBorderW = blendEraF(1.25, 1.0, 0.85, 0.90, 0.90, 1.25 * (1.0 - p * 0.75), m.highContrastBorderWidth, sw: sw)
+        let trackBorderW = blendEraF(1.0, 1.0, 0.85, 0.90, 0.90, 1.25 * (1.0 - p * 0.75), m.highContrastBorderWidth, sw: sw)
         let trackMat: Float = (sw.w84 > 0.5 && p < 0.5) ? 1.0 : ((sw.w97 > 0.4 || sw.w01 > 0.4 || sw.w07 > 0.4 || sw.w12 > 0.4) ? 5.0 : 0.0)
         addRect(trackRect, radiusPt: trackR, fill: trackFill, border: trackBorder, borderWidthPt: trackBorderW, clipPt: clipPt, layer: layer, specialMaterial: trackMat, bypassEraMorph: true)
 
@@ -421,7 +434,7 @@ extension RenderContext {
             .zero,
             sw: sw
         )
-        addRect(thumbRect, radiusPt: thumbR, fill: thumbFill, border: thumbBorder, borderWidthPt: blendEraF(1.25, 1.0, 0.75, 0.85, 0.75, 0.5, 0.0, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: thumbMat, specialStrength: thumbStr, bypassEraMorph: sw.w01 < 0.4)
+        addRect(thumbRect, radiusPt: thumbR, fill: thumbFill, border: thumbBorder, borderWidthPt: blendEraF(1.0, 1.0, 0.75, 0.85, 0.75, 0.5, 0.0, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: thumbMat, specialStrength: thumbStr, bypassEraMorph: sw.w01 < 0.4)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: trackRect.maxX - origin.x, height: switchH)
         registerHit(HitRegion(id: id, rectPt: fullRect, clipRectPt: clipPt, zOrder: zOrder, role: .toggle, label: label ?? id, value: isOn ? "1" : "0", isSelected: isOn, isEnabled: isEnabled))
@@ -449,31 +462,39 @@ extension RenderContext {
         let r = blendEraF(0.0, 1.0, 3.5, 3.5, 4.0, 3.5, 5.5, sw: sw)
         let isFilled = state != .off
 
+        let cbActive = isFilled && isWindowActive
+        let cbInactiveGrey: SIMD4<Float> = palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.81, 1.0) : SIMD4<Float>(0.34, 0.34, 0.37, 1.0)
         let fill = blendEra4(
             SIMD4<Float>(1, 1, 1, 1),
             SIMD4<Float>(0.88, 0.88, 0.89, 1),
-            isFilled ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.96, 0.975, 1, 1),
-            isFilled ? SIMD4<Float>(0.12, 0.44, 0.88, 1) : SIMD4<Float>(0.95, 0.95, 0.96, 1),
-            isFilled ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isFilled ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
-            isFilled ? m.checkboxOnFill : m.trackOff,
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.42, 0.72, 0.98, 1) : SIMD4<Float>(0.80, 0.80, 0.83, 1)) : SIMD4<Float>(0.95, 0.95, 0.96, 1),
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            cbActive ? m.checkboxOnFill : (isFilled ? cbInactiveGrey : m.trackOff),
             sw: sw
         ) * (isEnabled ? 1.0 : 0.55)
         let border = blendEra4(
             SIMD4<Float>(0, 0, 0, isEnabled ? 1 : 0.45),
             SIMD4<Float>(0.18, 0.18, 0.20, isEnabled ? 0.95 : 0.45),
-            SIMD4<Float>(0.34, 0.44, 0.60, 0.72),
-            SIMD4<Float>(0.34, 0.34, 0.38, 0.80),
+            SIMD4<Float>(0.26, 0.42, 0.68, isWindowActive ? 0.82 : 0.55),
+            SIMD4<Float>(0.28, 0.36, 0.54, isWindowActive ? 0.82 : 0.55),
             SIMD4<Float>(0.26, 0.30, 0.38, 0.75),
-            isFilled ? .zero : (palette.isLight ? SIMD4<Float>(0.66, 0.66, 0.70, 1.0) : SIMD4<Float>(1, 1, 1, 0.30)),
+            cbActive ? .zero : (palette.isLight ? SIMD4<Float>(0.66, 0.66, 0.70, 1.0) : SIMD4<Float>(1, 1, 1, 0.30)),
             m.highContrastBorder,
             sw: sw
         )
         let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
-        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
-        let darkMark = (sw.w84 + sw.w97)
-        let markCol = mix4(SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.55), SIMD4<Float>(0, 0, 0, isEnabled ? 1.0 : 0.45), darkMark)
+        // Authentic OS X 10.0-10.6 Aqua & Leopard drew crisp BLACK checkmarks on translucent sky-blue gel (white marks arrived in Yosemite 2014!)
+        let darkMark = (sw.w84 + sw.w97 + sw.w01 + sw.w07) + (!isWindowActive ? sw.w14 : 0)
+        let darkMarkInk: SIMD4<Float> = {
+            if sw.w84 > 0.5 { return SIMD4<Float>(0, 0, 0, isEnabled ? 1.0 : 0.45) }
+            if sw.w97 > 0.5 && !isWindowActive { return SIMD4<Float>(0.45, 0.45, 0.47, 1.0) }
+            return SIMD4<Float>(0.04, 0.05, 0.08, isEnabled ? (isWindowActive ? 0.96 : 0.62) : 0.45)
+        }()
+        let markCol = mix4(SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.55), darkMarkInk, min(1.0, darkMark))
         if state == .on {
             let sym = sw.w84 > 0.5 ? "xmark" : "checkmark"
             drawSymbol(sym, centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY + 0.2), pointSize: sw.w84 > 0.5 ? 9.0 : 10.0, role: .bold, color: markCol, clipPt: clipPt, layer: layer)
@@ -483,7 +504,7 @@ extension RenderContext {
 
         let lblX = boxRect.maxX + 6.0
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled), clipPt: clipPt, layer: layer)
+        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled, isWindowActive: isWindowActive), clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
         registerHit(HitRegion(id: id, rectPt: fullRect, clipRectPt: clipPt, zOrder: zOrder, role: .toggle, label: label, value: state == .on ? "1" : (state == .mixed ? "2" : "0"), isSelected: state == .on, isEnabled: isEnabled))
@@ -509,40 +530,48 @@ extension RenderContext {
         let sz = CGFloat(blendEraF(13.0, 14.0, 15.0, 15.0, 15.5, 15.5, 16.0, sw: sw))
         let circleRect = CGRect(x: origin.x, y: origin.y + (18.0 - sz) * 0.5, width: sz, height: sz)
 
+        let radActive = isSelected && isWindowActive
+        let radInactiveGrey: SIMD4<Float> = palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.81, 1.0) : SIMD4<Float>(0.34, 0.34, 0.37, 1.0)
         let fill = blendEra4(
             SIMD4<Float>(1, 1, 1, 1),
             SIMD4<Float>(0.88, 0.88, 0.89, 1),
-            isSelected ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.96, 0.975, 1, 1),
-            isSelected ? SIMD4<Float>(0.12, 0.44, 0.88, 1) : SIMD4<Float>(0.94, 0.94, 0.95, 1),
-            isSelected ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isSelected ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
-            isSelected ? m.checkboxOnFill : m.trackOff,
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.42, 0.72, 0.98, 1) : SIMD4<Float>(0.80, 0.80, 0.83, 1)) : SIMD4<Float>(0.94, 0.94, 0.95, 1),
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            radActive ? m.checkboxOnFill : (isSelected ? radInactiveGrey : m.trackOff),
             sw: sw
         )
         let border = blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
             SIMD4<Float>(0.18, 0.18, 0.20, 0.95),
-            SIMD4<Float>(0.34, 0.44, 0.60, 0.72),
-            SIMD4<Float>(0.34, 0.34, 0.38, 0.80),
+            SIMD4<Float>(0.26, 0.42, 0.68, isWindowActive ? 0.82 : 0.55),
+            SIMD4<Float>(0.28, 0.36, 0.54, isWindowActive ? 0.82 : 0.55),
             SIMD4<Float>(0.26, 0.30, 0.38, 0.75),
-            isSelected ? .zero : (palette.isLight ? SIMD4<Float>(0.66, 0.66, 0.70, 1.0) : SIMD4<Float>(1, 1, 1, 0.30)),
+            radActive ? .zero : (palette.isLight ? SIMD4<Float>(0.66, 0.66, 0.70, 1.0) : SIMD4<Float>(1, 1, 1, 0.30)),
             m.highContrastBorder,
             sw: sw
         )
         let mat: Float = sw.w07 > 0.45 ? 7.0 : 0.0
-        addRect(circleRect, radiusPt: Float(sz * 0.5), fill: fill, border: border, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(circleRect, radiusPt: Float(sz * 0.5), fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
         if isSelected {
             let dotSz = CGFloat(blendEraF(6.0, 6.0, 5.5, 5.5, 5.5, 5.5, 5.0, sw: sw))
             let dotRect = CGRect(x: circleRect.midX - dotSz * 0.5, y: circleRect.midY - dotSz * 0.5, width: dotSz, height: dotSz)
-            let darkDot = sw.w84 + sw.w97
-            let dotCol = mix4(SIMD4<Float>(1, 1, 1, 1), SIMD4<Float>(0, 0, 0, 1), darkDot)
+            // Authentic OS X 10.0-10.6 Aqua & Leopard drew crisp BLACK radio dots on glowing sky-blue gel!
+            let darkDot = min(1.0, sw.w84 + sw.w97 + sw.w01 + sw.w07 + (!isWindowActive ? sw.w14 : 0))
+            let darkDotInk: SIMD4<Float> = {
+                if sw.w84 > 0.5 { return SIMD4<Float>(0, 0, 0, 1) }
+                if sw.w97 > 0.5 && !isWindowActive { return SIMD4<Float>(0.45, 0.45, 0.47, 1) }
+                return SIMD4<Float>(0.04, 0.05, 0.08, isWindowActive ? 0.96 : 0.62)
+            }()
+            let dotCol = mix4(SIMD4<Float>(1, 1, 1, 1), darkDotInk, darkDot)
             addRect(dotRect, radiusPt: Float(dotSz * 0.5), fill: dotCol, clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
 
         let lblX = circleRect.maxX + 6.0
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled), clipPt: clipPt, layer: layer)
+        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled, isWindowActive: isWindowActive), clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
         registerHit(HitRegion(id: id, rectPt: fullRect, clipRectPt: clipPt, zOrder: zOrder, role: .toggle, label: label, value: isSelected ? "selected" : nil, groupID: groupID, isSelected: isSelected, isEnabled: isEnabled))
@@ -572,7 +601,7 @@ extension RenderContext {
         var curX = rect.minX
         for w in segWidths { segOffsets.append(curX); curX += w }
 
-        let r = blendEraF(0.0, 2.5, 12.0, 4.5, 7.0, 4.5, 6.0, sw: sw)
+        let r = blendEraF(0.0, 2.5, 12.0, 4.5, 7.0, 4.0, 6.0, sw: sw)
         let yosBlue = SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
         let bg12 = palette.isLight ? SIMD4<Float>(0.86, 0.88, 0.92, 1) : SIMD4<Float>(0.20, 0.22, 0.26, 1)
         let bg14 = palette.isLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.20, 0.205, 0.22, 1.0)
@@ -607,7 +636,7 @@ extension RenderContext {
             sw: sw
         )
         let matBg: Float = sw.w97 > 0.45 ? 6.0 : 0.0
-        addRect(rect, radiusPt: r, fill: bgFill, fillBottom: bgFillBottom, border: outerBorder, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: matBg, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(rect, radiusPt: r, fill: bgFill, fillBottom: bgFillBottom, border: outerBorder, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: matBg, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
         for i in 1..<n {
             let divX = round(segOffsets[i])
@@ -616,24 +645,26 @@ extension RenderContext {
 
         let clampedSel = max(0, min(n - 1, selectedIndex))
         let selRect = CGRect(x: segOffsets[clampedSel], y: rect.minY, width: segWidths[clampedSel], height: rect.height)
+        let selActive = isWindowActive
+        let selInactiveDark = SIMD4<Float>(0.275, 0.275, 0.275, 1) // #464646 live macOS unemphasizedSelectedContentBackgroundColor
         let selFill = blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
-            SIMD4<Float>(0.42, 0.42, 0.45, 1),
-            SIMD4<Float>(0.08, 0.44, 0.92, 1),
-            SIMD4<Float>(0.42, 0.66, 0.97, 1), // 2007 Leopard glossy Sapphire selected segment!
-            SIMD4<Float>(0.12, 0.40, 0.82, 1),
-            yosBlue,
-            m.accentBlue,
+            selActive ? SIMD4<Float>(0.42, 0.42, 0.45, 1) : SIMD4<Float>(0.70, 0.70, 0.72, 1),
+            selActive ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.80, 0.81, 0.84, 1),
+            selActive ? SIMD4<Float>(0.42, 0.66, 0.97, 1) : SIMD4<Float>(0.741, 0.741, 0.741, 1), // 2007 Leopard glossy Sapphire / inactive #BDBDBD recessed
+            selActive ? SIMD4<Float>(0.12, 0.40, 0.82, 1) : SIMD4<Float>(0.76, 0.77, 0.80, 1),
+            selActive ? yosBlue : SIMD4<Float>(0.84, 0.84, 0.86, 1),
+            selActive ? m.accentBlue : (palette.isLight ? SIMD4<Float>(0.84, 0.84, 0.86, 1) : selInactiveDark),
             sw: sw
         )
         let selFillBottom = blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
-            SIMD4<Float>(0.42, 0.42, 0.45, 1),
-            SIMD4<Float>(0.30, 0.64, 1.00, 1),
-            SIMD4<Float>(0.10, 0.38, 0.86, 1),
-            SIMD4<Float>(0.12, 0.40, 0.82, 1),
-            yosBlue,
-            m.accentBlue,
+            selActive ? SIMD4<Float>(0.42, 0.42, 0.45, 1) : SIMD4<Float>(0.70, 0.70, 0.72, 1),
+            selActive ? SIMD4<Float>(0.30, 0.64, 1.00, 1) : SIMD4<Float>(0.80, 0.81, 0.84, 1),
+            selActive ? SIMD4<Float>(0.10, 0.38, 0.86, 1) : SIMD4<Float>(0.663, 0.663, 0.663, 1), // -> #A9A9A9
+            selActive ? SIMD4<Float>(0.12, 0.40, 0.82, 1) : SIMD4<Float>(0.76, 0.77, 0.80, 1),
+            selActive ? yosBlue : SIMD4<Float>(0.84, 0.84, 0.86, 1),
+            selActive ? m.accentBlue : (palette.isLight ? SIMD4<Float>(0.84, 0.84, 0.86, 1) : selInactiveDark),
             sw: sw
         )
         // Extend the rounded shape past inner divider(s) and clip to `selRect` so ONLY outer end corners are rounded
@@ -645,10 +676,10 @@ extension RenderContext {
         let selShape = CGRect(x: selRect.minX - extL, y: selRect.minY, width: selRect.width + extL + extR, height: selRect.height)
         let selClip = selRect.intersection(clipPt ?? selRect)
         addRect(selShape, radiusPt: r, fill: selFill, fillBottom: selFillBottom, clipPt: selClip, layer: layer, bypassEraMorph: true)
-        if sw.w01 > 0.05 {
+        if sw.w01 > 0.05 && selActive {
             drawAquaGelOptics(selShape, radiusPt: r, strength: sw.w01, pressed: pressedIndex == clampedSel, clipPt: selClip, layer: layer)
         }
-        if sw.w07 > 0.05 {
+        if sw.w07 > 0.05 && selActive {
             drawLeopardSheen(selShape, radiusPt: r, strength: sw.w07, pressed: pressedIndex == clampedSel, clipPt: selClip, layer: layer)
         }
 
@@ -668,17 +699,31 @@ extension RenderContext {
             let divX = round(segOffsets[i])
             addRect(CGRect(x: divX, y: rect.minY + 1, width: 1.0, height: rect.height - 2), fill: outerBorder, clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
-        addRect(rect, radiusPt: r, fill: .zero, border: outerBorder, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, bypassEraMorph: true)
-        let unselInk = historicalChromeInk(sw, m)
+        addRect(rect, radiusPt: r, fill: .zero, border: outerBorder, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, bypassEraMorph: true)
+        let unselInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive)
 
         for (i, title) in segments.enumerated() {
             let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
             let isSel = (i == clampedSel)
-            let role: FontRole = isSel ? (sw.w01 > 0.5 ? .semibold : .medium) : .regular
+            let role: FontRole = (isSel && sw.w01 < 0.5) ? .medium : .regular
             let textW = Float(atlas.measureWidth(text: title, role: role, sizePt: 13.0))
             let unselCol = (eraTimeline == .iOS && sw.w14 > 0.45) ? yosBlue : unselInk
-            // Crisp pure white ink on selected segment across all eras (including 2001 Aqua Cobalt gel!)
-            let selInk = SIMD4<Float>(1, 1, 1, 0.98)
+            // Active selected segment uses crisp white ink; inactive light-grey selected segments (1997-2014 + light 2026) switch to dimmed charcoal (#737378 in Platinum!)
+            let selInactive97Ink = SIMD4<Float>(0.45, 0.45, 0.47, 1.0)
+            let selInactiveLightInk = SIMD4<Float>(0.10, 0.10, 0.12, 0.82)
+            let selInactiveDarkInk = SIMD4<Float>(1, 1, 1, 0.85)
+            let selInk: SIMD4<Float> = selActive
+                ? SIMD4<Float>(1, 1, 1, 0.98)
+                : blendEra4(
+                    SIMD4<Float>(1, 1, 1, 1),
+                    selInactive97Ink,
+                    selInactiveLightInk,
+                    selInactiveLightInk,
+                    selInactiveLightInk,
+                    selInactiveLightInk,
+                    palette.isLight ? selInactiveLightInk : selInactiveDarkInk,
+                    sw: sw
+                )
             let col = isSel ? selInk : unselCol
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
             registerHit(HitRegion(id: "\(idPrefix)_\(i)", rectPt: segRect, clipRectPt: clipPt, zOrder: zOrder, role: .tab, label: title, groupID: idPrefix, isSelected: isSel))
@@ -763,7 +808,7 @@ extension RenderContext {
         let thumbFill = blendEra4(
             SIMD4<Float>(1, 1, 1, 1),
             SIMD4<Float>(0.87, 0.87, 0.88, 1),
-            isDragging ? SIMD4<Float>(0.10, 0.48, 0.95, 1) : SIMD4<Float>(0.90, 0.94, 0.99, 1),
+            isDragging ? SIMD4<Float>(0.10, 0.48, 0.95, 1) : (isWindowActive ? SIMD4<Float>(0.90, 0.94, 0.99, 1) : SIMD4<Float>(0.949, 0.953, 0.961, 1)),
             isDragging ? SIMD4<Float>(0.14, 0.46, 0.90, 1) : SIMD4<Float>(0.92, 0.92, 0.94, 1),
             SIMD4<Float>(0.90, 0.92, 0.94, 1),
             SIMD4<Float>(1, 1, 1, 1),
@@ -773,14 +818,14 @@ extension RenderContext {
         let thumbBorder = blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
             SIMD4<Float>(0.18, 0.18, 0.20, 1),
-            SIMD4<Float>(0.36, 0.48, 0.66, 0.85),
+            isWindowActive ? SIMD4<Float>(0.36, 0.48, 0.66, 0.85) : SIMD4<Float>(0.541, 0.557, 0.596, 0.85),
             SIMD4<Float>(0.38, 0.38, 0.42, 0.85),
             SIMD4<Float>(0.42, 0.44, 0.48, 0.88),
             SIMD4<Float>(0, 0, 0, 0.22),
             .zero,
             sw: sw
         )
-        addRect(thumbRect, radiusPt: thumbR, fill: thumbFill, border: thumbBorder, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.85, 0.8, 0.65, 0.0, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: thumbMat, specialStrength: thumbStr, bypassEraMorph: sw.w01 < 0.4)
+        addRect(thumbRect, radiusPt: thumbR, fill: thumbFill, border: thumbBorder, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.85, 0.8, 0.65, 0.0, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: thumbMat, specialStrength: thumbStr, bypassEraMorph: sw.w01 < 0.4)
 
         let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: 16 + (tickCount >= 2 ? 12 : 8))
         registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: id, value: String(format: "%.0f%%", v * 100)))
@@ -801,10 +846,10 @@ extension RenderContext {
     ) -> CGRect {
         let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
         let m = MacOSControlMetrics(isLight: palette.isLight, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
-        let r = blendEraF(0.0, 2.5, 5.5, 4.5, 6.0, 4.5, 6.0, sw: sw)
+        let r = blendEraF(0.0, 2.5, 6.5, 4.5, 6.0, 4.0, 6.0, sw: sw)
 
         if sw.w84 > 0.05 {
-            addRect(rect.offsetBy(dx: 2.0, dy: 2.0), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, sw.w84), clipPt: clipPt, layer: layer, bypassEraMorph: true)
+            addRect(rect.offsetBy(dx: 1.0, dy: 1.0), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, sw.w84), clipPt: clipPt, layer: layer, bypassEraMorph: true)
         } else if sw.w97 > 0.05 {
             addRect(rect.offsetBy(dx: 1.5, dy: 1.5), radiusPt: 2.0, fill: SIMD4<Float>(0.25, 0.25, 0.27, 0.65 * sw.w97), clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
@@ -840,29 +885,34 @@ extension RenderContext {
             sw: sw
         )
         let mat: Float = sw.w97 > 0.45 ? 6.0 : 0.0
-        addRect(rect, radiusPt: r, fill: fill, fillBottom: fillBottom, border: border, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 0.85, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(rect, radiusPt: r, fill: fill, fillBottom: fillBottom, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
-        // Iconic blue right-end chevron cap in 2001 Aqua, 2007 Leopard, and 2014 Yosemite!
+        // Iconic blue right-end chevron cap in active 2001 Aqua, 2007 Leopard, and 2014 Yosemite (dims to neutral silver/grey when inactive!)
         let blueCapOpacity = sw.w01 + (eraTimeline == .macOS ? (sw.w07 + sw.w14) : 0)
         if blueCapOpacity > 0.05 {
             let capW: CGFloat = 22.0
             let capR = CGRect(x: rect.maxX - capW, y: rect.minY, width: capW, height: rect.height)
-            let capCol = (SIMD4<Float>(0.08, 0.42, 0.90, 1.0) * sw.w01 + SIMD4<Float>(0.12, 0.44, 0.88, 1.0) * sw.w07 + SIMD4<Float>(0.0, 0.478, 1.0, 1.0) * sw.w14) / max(0.001, sw.w01 + sw.w07 + sw.w14)
-            let capMat: Float = sw.w07 > 0.45 ? 7.0 : 0.0
-            addRect(capR, radiusPt: r, fill: capCol, opacity: blueCapOpacity, clipPt: rect.intersection(clipPt ?? rect), layer: layer, specialMaterial: capMat, bypassEraMorph: sw.w01 < 0.35)
-            if sw.w01 > 0.05 {
-                drawAquaGelOptics(capR, radiusPt: r, strength: sw.w01, pressed: isOpen, clipPt: rect.intersection(clipPt ?? rect), layer: layer)
+            let capColActive = (SIMD4<Float>(0.08, 0.42, 0.90, 1.0) * sw.w01 + SIMD4<Float>(0.12, 0.44, 0.88, 1.0) * sw.w07 + SIMD4<Float>(0.0, 0.478, 1.0, 1.0) * sw.w14) / max(0.001, sw.w01 + sw.w07 + sw.w14)
+            let capColInactive = SIMD4<Float>(0.80, 0.81, 0.84, 1.0)
+            let capCol = isWindowActive ? capColActive : capColInactive
+            let capMat: Float = (sw.w07 > 0.45 && isWindowActive) ? 7.0 : 0.0
+            let capShape = CGRect(x: capR.minX - CGFloat(r) * 2.0, y: capR.minY, width: capR.width + CGFloat(r) * 2.0, height: capR.height)
+            let capClip = capR.intersection(clipPt ?? capR)
+            addRect(capShape, radiusPt: r, fill: capCol, opacity: blueCapOpacity, clipPt: capClip, layer: layer, specialMaterial: capMat, bypassEraMorph: !isWindowActive || sw.w01 < 0.35)
+            if sw.w01 > 0.05 && isWindowActive {
+                drawAquaGelOptics(capShape, radiusPt: r, strength: sw.w01, pressed: isOpen, clipPt: capClip, layer: layer)
             }
         } else if sw.w97 > 0.45 {
             addRect(CGRect(x: rect.maxX - 22, y: rect.minY + 3, width: 1.0, height: rect.height - 6), fill: SIMD4<Float>(0.55, 0.55, 0.57, 1), clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
 
-        // Crisp pure white chevrons on 2001 Aqua, 2007 Leopard, and 2014 Yosemite blue end-caps!
-        let popInk = historicalChromeInk(sw, m)
-        let chevronCol: SIMD4<Float> = (blueCapOpacity > 0.4) ? SIMD4<Float>(1, 1, 1, 0.98) : popInk
+        // Authentic Mac OS 8 & System 1 pop-ups used a single downward triangle ▼; OS X Aqua introduced double chevrons ⌃⌄!
+        let popInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive)
+        let chevronCol: SIMD4<Float> = (blueCapOpacity > 0.4 && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : popInk
         drawText(selectedTitle, xPt: Float(rect.minX + 10.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: popInk, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
-        let sym = sw.w84 > 0.5 ? "arrowtriangle.down.fill" : "chevron.up.chevron.down"
-        drawSymbol(sym, centerXPt: Float(rect.maxX - 11.5), centerYPt: Float(rect.midY), pointSize: sw.w84 > 0.5 ? 8.0 : 9.5, role: .semibold, color: chevronCol, clipPt: clipPt, layer: layer)
+        let classicPop = (sw.w84 + sw.w97) > 0.5
+        let sym = classicPop ? "arrowtriangle.down.fill" : "chevron.up.chevron.down"
+        drawSymbol(sym, centerXPt: Float(rect.maxX - 11.5), centerYPt: Float(rect.midY), pointSize: classicPop ? 7.5 : 9.5, role: .semibold, color: chevronCol, clipPt: clipPt, layer: layer)
 
         registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Pop-Up \(selectedTitle)", value: selectedTitle))
         return rect
@@ -921,13 +971,15 @@ extension RenderContext {
                 m.progressFill,
                 sw: sw
             )
-            let fillMat: Float = (sw.w01 + sw.w07) > 0.35 ? 2.0 : 0.0
-            let fillStr: Float = max(sw.w01, sw.w07) > 0.35 ? min(1.0, sw.w01 + sw.w07) : 1.0
-            addRect(fillR, radiusPt: r, fill: fillCol, clipPt: clipPt, layer: layer, specialMaterial: fillMat, specialStrength: fillStr, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w01 > 0.35 || sw.w07 > 0.45 || sw.w14 > 0.45)
+            // 2001 Aqua pulsing water-wave barber-pole; 2007 Leopard smooth glossy Sapphire gel tube (no barber-pole on determinate bars!)
+            let fillMat: Float = sw.w01 > 0.35 ? 2.0 : (sw.w07 > 0.35 ? 7.0 : 0.0)
+            let fillStr: Float = sw.w01 > 0.35 ? sw.w01 : (sw.w07 > 0.35 ? sw.w07 : 1.0)
+            let finalFillCol = isWindowActive ? fillCol : mix4(fillCol, SIMD4<Float>(0.64, 0.65, 0.68, 1.0), 1.0 - sw.w84)
+            addRect(fillR, radiusPt: r, fill: finalFillCol, clipPt: clipPt, layer: layer, specialMaterial: isWindowActive ? fillMat : 0.0, specialStrength: fillStr, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w01 > 0.35 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
-            // 1997 Mac OS 8 'About This Computer' glossy lavender-blue metallic tube:
+            // 1997 Mac OS 8 'About This Computer' glossy lavender-blue metallic tube (dims to neutral silver-grey when inactive):
             // dark indigo top/bottom edges + bright lavender-white horizontal highlight band
-            if sw.w97 > 0.05 {
+            if sw.w97 > 0.05 && isWindowActive {
                 let fClip = fillR.intersection(clipPt ?? fillR)
                 let fh = fillR.height
                 let indigo = SIMD4<Float>(0.12, 0.12, 0.40, 1)
@@ -959,7 +1011,7 @@ extension RenderContext {
         let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
         let m = MacOSControlMetrics(isLight: palette.isLight, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: true), clipPt: clipPt, layer: layer)
+        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: true, isWindowActive: isWindowActive), clipPt: clipPt, layer: layer)
 
         let boxRect = CGRect(x: origin.x + lblW + 8.0, y: origin.y, width: 20.0, height: 24.0)
         let r = blendEraF(0.0, 2.0, 8.0, 4.5, 5.0, 4.0, 10.0, sw: sw)
@@ -984,7 +1036,7 @@ extension RenderContext {
             sw: sw
         )
         let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
-        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.25, 1.0, 0.85, 0.90, 0.85, 0.85, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.85, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
         let topHalf = CGRect(x: boxRect.minX, y: boxRect.minY, width: boxRect.width, height: 12.0)
         let botHalf = CGRect(x: boxRect.minX, y: boxRect.minY + 12.0, width: boxRect.width, height: 12.0)
@@ -996,7 +1048,7 @@ extension RenderContext {
 
         addRect(CGRect(x: boxRect.minX + 1.0, y: boxRect.minY + 11.5, width: boxRect.width - 2.0, height: 1.0), fill: border, clipPt: clipPt, layer: layer, bypassEraMorph: true)
 
-        let stepInk = historicalChromeInk(sw, m)
+        let stepInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive)
         let upCol = (pressedHalf == 1) ? SIMD4<Float>(1, 1, 1, 1) : stepInk
         let dnCol = (pressedHalf == -1) ? SIMD4<Float>(1, 1, 1, 1) : stepInk
         let upSym = sw.w84 > 0.5 ? "arrowtriangle.up.fill" : "chevron.up"

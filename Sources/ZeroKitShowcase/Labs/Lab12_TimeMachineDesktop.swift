@@ -378,7 +378,7 @@ public final class Lab12TimeMachineDesktop {
         let finderH: CGFloat = min(deskR.height - 96, max(220, finderZoomed ? defaultFinderH : (finderCustomSize?.height ?? defaultFinderH)))
 
         let defaultSettingsW: CGFloat = min(deskR.width - 40, 412)
-        let defaultSettingsH: CGFloat = min(deskR.height - 108, 404)
+        let defaultSettingsH: CGFloat = min(deskR.height - 108, 356)
         let settingsW: CGFloat = min(deskR.width - 28, max(370, settingsCustomSize?.width ?? defaultSettingsW))
         let settingsH: CGFloat = min(deskR.height - 96, max(330, settingsCustomSize?.height ?? defaultSettingsH))
 

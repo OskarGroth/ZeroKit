@@ -133,8 +133,8 @@ public struct MacOSControlMetrics: Sendable {
     public var switchTrackOn: SIMD4<Float> {
         if !isWindowActive {
             return isLight
-                ? SIMD4<Float>(209.0 / 255.0, 209.0 / 255.0, 211.0 / 255.0, 1.0)
-                : SIMD4<Float>(61.0 / 255.0, 61.0 / 255.0, 62.0 / 255.0, 1.0)
+                ? SIMD4<Float>(186.0 / 255.0, 186.0 / 255.0, 190.0 / 255.0, 1.0)
+                : SIMD4<Float>(94.0 / 255.0, 94.0 / 255.0, 98.0 / 255.0, 1.0)
         }
         if increaseContrast { return accentBlue }
         return isLight

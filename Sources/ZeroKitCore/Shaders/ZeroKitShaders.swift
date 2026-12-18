@@ -2453,8 +2453,8 @@ fragment float4 uiSurfaceFragment(
             float a07 = mix(0.58, 0.86, lip);
 
             // 3) 2014 OS X Yosemite: live blurred frosted light glass vibrancy matching addLiquidGlass at eraProgress == 4.0!
-            float3 col14 = mix(bg14, float3(0.92, 0.93, 0.96), 0.56);
-            float a14 = 0.96;
+            float3 col14 = mix(bg14, float3(0.94, 0.95, 0.97), 0.68);
+            float a14 = 0.98;
 
             // Continuous material blend on ONE single unified silhouette!
             rgb = col01 * d01 + col07 * d07 + col14 * d14;

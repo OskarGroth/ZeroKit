@@ -37,25 +37,27 @@ extension Lab12TimeMachineDesktop {
         for i in 1..<weights.count where weights[i] >= weights[era] { era = i }
         let isLight = ctx.isLightMode
 
-        let menuH: CGFloat = CGFloat(22.0 * wClassic + 24.0 * wModern)
+        let menuH: CGFloat = CGFloat(20.0 * w84 + 20.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 24.0 * w26)
         let menuR = CGRect(x: deskR.minX, y: deskR.minY, width: deskR.width, height: menuH)
         let overlay: RenderLayer = .overlay
 
         // MARK: 100% Continuous Bar Background (smoothly crossfades all 6 era materials!)
-        // Soft drop shadow (2001 Aqua + 2007 Leopard)
+        // Soft drop shadow (2001 Aqua + 2007 Leopard, locked modern chrome so never double-morphed!)
         let shadW = w01 + w07
         if shadW > 0.01 {
             let sig: Float = (3.5 * w01 + 3.0 * w07) / shadW
             let offY: Float = (2.5 * w01 + 2.0 * w07) / shadW
             let a: Float = 0.38 * w01 + 0.34 * w07
-            ctx.addSoftShadow(menuR, radiusPt: 0, sigmaPt: sig, offsetYPt: offY, color: SIMD4(0, 0, 0, a), clipPt: deskR, layer: overlay)
+            ctx.withLockedModernChrome {
+                ctx.addSoftShadow(menuR, radiusPt: 0, sigmaPt: sig, offsetYPt: offY, color: SIMD4(0, 0, 0, a), clipPt: deskR, layer: overlay)
+            }
         }
-        // 1984 System 1: pure white bar + 6pt black CRT spandrels + 1.25pt black rule
+        // 1984 System 1: pure white 20px bar + 6pt black CRT spandrels + crisp 1px black rule
         if w84 > 0.01 {
             ctx.addRect(menuR, fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(menuR, radiusPt: 6.0, fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.midY, width: menuR.width, height: menuH * 0.5), fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1.25, width: menuR.width, height: 1.25), fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1.0, width: menuR.width, height: 1.0), fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
         // 1997 Mac OS 8 Platinum: 5pt black top corners + #DDDDDF bar + 1px white top highlight + 1px black rule
         if w97 > 0.01 {
@@ -66,15 +68,15 @@ extension Lab12TimeMachineDesktop {
             ctx.addRect(CGRect(x: menuR.minX + 5, y: menuR.minY, width: menuR.width - 10, height: 1), fill: SIMD4(1, 1, 1, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1, width: menuR.width, height: 1), fill: SIMD4(0, 0, 0, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2001 OS X Aqua: bright white pinstripes
+        // 2001 OS X Aqua: neutral light-grey 4px pinstripes (2px #FFFFFF / 2px #ECEEEF)
         if w01 > 0.01 {
-            ctx.addRect(menuR, fill: SIMD4(1, 1, 1, 0.97), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(1, 1, 1, 0.98), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             var sy = menuR.minY + 2
             while sy < menuR.maxY - 1 {
-                ctx.addRect(CGRect(x: menuR.minX, y: sy, width: menuR.width, height: 1), fill: SIMD4(0.929, 0.945, 0.973, 1), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-                sy += 3
+                ctx.addRect(CGRect(x: menuR.minX, y: sy, width: menuR.width, height: 2), fill: SIMD4(0.925, 0.933, 0.941, 1), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                sy += 4
             }
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.50, 0.54, 0.60, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.52, 0.54, 0.58, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
         // 2007 Leopard: translucent frosted glass/silver menu bar
         if w07 > 0.01 {
@@ -85,18 +87,15 @@ extension Lab12TimeMachineDesktop {
         }
         // 2014 Yosemite: light translucent frosted white vibrancy
         if w14 > 0.01 {
-            ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.96, 0.96, 0.98, 0.48), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
-            ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.40), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.96, 0.96, 0.98, 0.54), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
+            ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2026 Liquid Glass: calibrated translucent bar adapting to appearance
-        if w26 > 0.01 {
-            let tint: SIMD4<Float> = isLight ? SIMD4(1, 1, 1, 0.30) : SIMD4(0.08, 0.09, 0.11, 0.34)
-            ctx.addLiquidGlass(menuR, radiusPt: 0, tint: tint, border: .zero, borderWidthPt: 0, opacity: w26, clipPt: deskR, layer: overlay)
-        }
+        // 2026 Liquid Glass: transparent floating macOS 27 menu bar (no dark band — crisp soft text shadow directly over wallpaper!)
+        // (Zero fill rect when w26 == 1.0; Yosemite bar fades out smoothly across 4.0 -> 5.0!)
 
-        // MARK: Continuous Typography & Highlight Palette (steep luminance crossover avoids grey-on-grey at 4.5!)
-        let textCol26: SIMD4<Float> = isLight ? SIMD4(0.04, 0.05, 0.07, 0.96) : SIMD4(1, 1, 1, 0.96)
+        // MARK: Continuous Typography & Highlight Palette (exact live NSFont.menuBarFont sizes per era!)
+        let textCol26: SIMD4<Float> = isLight ? SIMD4(0, 0, 0, 0.88) : SIMD4(1, 1, 1, 0.96)
         let darkCross = max(0, min(1, (w26 - 0.38) / 0.24))
         let lightText = SIMD4<Float>(0, 0, 0, 1) * (w84 + w97 + w14) + SIMD4<Float>(0.02, 0.02, 0.03, 1) * (w01 + w07)
         let lightNorm = max(0.001, 1.0 - w26)
@@ -105,10 +104,9 @@ extension Lab12TimeMachineDesktop {
         switch era {
         case 0: itemRole = .bold
         case 1: itemRole = .semibold
-        case 5: itemRole = .medium
         default: itemRole = .regular
         }
-        let fontSize: CGFloat = 12.5
+        let fontSize: CGFloat = CGFloat(12.0 * w84 + 12.0 * w97 + 13.5 * w01 + 13.5 * w07 + 13.5 * w14 + 13.0 * w26)
         let textY = Float(menuR.midY) - Float(fontSize) * 0.62
 
         func drawBarHighlight(_ r: CGRect, open: Bool, hovered: Bool) {
@@ -225,6 +223,9 @@ extension Lab12TimeMachineDesktop {
             let hitID = "tm_menu_\(item.key)"
             let isOpen = (openMenuID == item.key)
             drawBarHighlight(ir, open: isOpen, hovered: hoveredID == hitID)
+            if w26 > 0.05 && !isOpen && !isLight {
+                ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.45 * w26), clipPt: deskR, layer: overlay)
+            }
             ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY, role: role, sizePt: fontSize, color: isOpen ? openTextColor() : textCol, clipPt: deskR, layer: overlay)
             ctx.registerHit(HitRegion(id: hitID, rectPt: ir, clipRectPt: deskR, zOrder: 200, role: .button, label: item.title, isSelected: isOpen))
             buttonRects[item.key] = ir
@@ -234,15 +235,24 @@ extension Lab12TimeMachineDesktop {
         // MARK: Continuous Right Status Cluster (items smoothly fade in/out by era weight!)
         var rx = menuR.maxX - CGFloat(6.0 * wClassic + 10.0 * wModern)
         let symSize: CGFloat = 12.0
-        func statusSymbol(_ name: String, width: CGFloat, alpha: Float) {
-            guard alpha > 0.01 else { return }
-            let col = SIMD4<Float>(textCol.x, textCol.y, textCol.z, textCol.w * alpha)
-            ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5), pointSize: symSize, role: .medium, color: col, clipPt: deskR, layer: overlay)
-            rx -= (width + 8) * CGFloat(alpha)
+        func statusSymbol(_ name: String, width: CGFloat, slotWeight: Float, drawAlpha: Float? = nil) {
+            guard slotWeight > 0.01 else { return }
+            let alpha = drawAlpha ?? max(0, min(1, (slotWeight - 0.32) / 0.50))
+            if alpha > 0.01 {
+                if w26 > 0.05 && !isLight {
+                    ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5) + 1.0, pointSize: symSize, role: .medium, color: SIMD4(0, 0, 0, 0.45 * w26 * alpha), clipPt: deskR, layer: overlay)
+                }
+                let col = SIMD4<Float>(textCol.x, textCol.y, textCol.z, textCol.w * alpha)
+                ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5), pointSize: symSize, role: .medium, color: col, clipPt: deskR, layer: overlay)
+            }
+            rx -= (width + 8) * CGFloat(slotWeight)
         }
         func statusText(_ s: String, role: FontRole, alpha: Float) {
             guard alpha > 0.01 else { return }
             let w = CGFloat(ctx.atlas.measureWidth(text: s, role: role, sizePt: fontSize))
+            if w26 > 0.05 && !isLight {
+                ctx.drawText(s, xPt: Float(rx - w), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.45 * w26 * alpha), clipPt: deskR, layer: overlay)
+            }
             ctx.drawText(s, xPt: Float(rx - w), yPt: textY, role: role, sizePt: fontSize, color: textCol, opacity: alpha, clipPt: deskR, layer: overlay)
             rx -= (w + 12) * CGFloat(alpha)
         }
@@ -264,32 +274,33 @@ extension Lab12TimeMachineDesktop {
             rx -= (28 + 16) * CGFloat(w97)
         }
 
-        // Far-right Spotlight magnifying glass (2007 Leopard & 2014 Yosemite; moved left of clock in 2026)
+        // Far-right Spotlight magnifying glass (2007 Leopard & 2014 Yosemite; slides smoothly open BEFORE glyph appears so clock never collides at 2.5 or 4.5!)
         let spotRightW = w07 + w14
         if spotRightW > 0.01 {
-            statusSymbol("magnifyingglass", width: 14, alpha: spotRightW)
+            statusSymbol("magnifyingglass", width: 14, slotWeight: spotRightW)
             rx -= 2 * CGFloat(spotRightW)
         }
 
-        // Clock (1997 "9:41 AM", 2001+ "Fri 9:41 AM"; absent in 1984!)
+        // Clock (1997 & 2001 "9:41 AM", 2007+ "Fri 9:41 AM"; absent in 1984!)
         let clockAlpha = w97 + wModern
         if clockAlpha > 0.01 {
-            let clockStr = w97 > wModern ? "9:41 AM" : "Fri 9:41 AM"
-            let clockRole: FontRole = w97 >= 0.5 ? .semibold : (w26 >= 0.5 ? .medium : .regular)
+            let clockStr = (w97 + w01) >= 0.5 ? "9:41 AM" : "Fri 9:41 AM"
+            let clockRole: FontRole = w97 >= 0.5 ? .semibold : .regular
             statusText(clockStr, role: clockRole, alpha: clockAlpha)
         }
 
-        // Spotlight left of clock in 2026
+        // Control Center & Spotlight left of clock in 2026 (authentic macOS Big Sur -> macOS 27!)
         if w26 > 0.01 {
-            statusSymbol("magnifyingglass", width: 14, alpha: w26)
+            statusSymbol("switch.2", width: 15, slotWeight: w26)
+            statusSymbol("magnifyingglass", width: 14, slotWeight: w26)
         }
         // Volume speaker (2001 Aqua + 2007 Leopard)
         if (w01 + w07) > 0.01 {
-            statusSymbol("speaker.wave.2.fill", width: 16, alpha: w01 + w07)
+            statusSymbol("speaker.wave.2.fill", width: 16, slotWeight: w01 + w07)
         }
         // Wi-Fi (2007 Leopard + 2014 Yosemite + 2026 Liquid Glass)
         if (w07 + w14 + w26) > 0.01 {
-            statusSymbol("wifi", width: 15, alpha: w07 + w14 + w26)
+            statusSymbol("wifi", width: 15, slotWeight: w07 + w14 + w26)
         }
 
         // MARK: Active Dropdown

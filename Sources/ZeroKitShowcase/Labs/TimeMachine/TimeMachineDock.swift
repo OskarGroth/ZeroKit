@@ -24,10 +24,10 @@ extension Lab12TimeMachineDesktop {
     ) {
         let uiScale = min(1.0, max(0.72, min(deskR.width / 1000.0, deskR.height / 560.0)))
 
-        // 1. 1997 Mac OS 8 Platinum Bottom-Left Control Strip — slides horizontally out of left edge like real Mac OS 8!
+        // 1. 1997 Mac OS 8 Platinum Bottom-Left Control Strip — authentic 22pt height sliding out of left edge!
         if sw.w97 > 0.02 {
-            let csW: CGFloat = 296.0 * uiScale
-            let csH: CGFloat = 28.0 * uiScale
+            let csW: CGFloat = 248.0 * uiScale
+            let csH: CGFloat = 22.0 * uiScale
             let slideX = -CGFloat(1.0 - sw.w97) * (csW + 12.0)
             let csR = CGRect(x: deskR.minX + slideX, y: deskR.maxY - csH, width: csW, height: csH)
             if sw.w97 > 0.5 {
@@ -36,8 +36,8 @@ extension Lab12TimeMachineDesktop {
             }
             ctx.addRect(csR, radiusPt: 0, fill: SIMD4(0.865, 0.865, 0.875, 1), border: SIMD4(0.14, 0.14, 0.16, 1), borderWidthPt: 1.0, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
             // Classic Platinum rounded pull-tab on right end of Control Strip
-            let tabR = CGRect(x: csR.maxX - 11 * uiScale, y: csR.minY + 2, width: 10 * uiScale, height: csH - 4)
-            ctx.addRect(tabR, radiusPt: Float(4.5 * uiScale), fill: SIMD4(0.80, 0.80, 0.84, 1), border: SIMD4(0.24, 0.24, 0.28, 0.92), borderWidthPt: 0.85, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
+            let tabR = CGRect(x: csR.maxX - 9 * uiScale, y: csR.minY + 1.5, width: 8 * uiScale, height: csH - 3)
+            ctx.addRect(tabR, radiusPt: Float(3.5 * uiScale), fill: SIMD4(0.80, 0.80, 0.84, 1), border: SIMD4(0.24, 0.24, 0.28, 0.92), borderWidthPt: 0.85, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
 
             let stripItems: [(String, String, String)] = [
                 ("tm_cs_finder", "face.smiling", "Finder"),
@@ -47,11 +47,13 @@ extension Lab12TimeMachineDesktop {
                 ("tm_cs_monitors", "display", "Monitors"),
                 ("tm_cs_power", "battery.100", "Power")
             ]
-            let cellStep = (csW - 18 * uiScale) / CGFloat(stripItems.count)
+            let cellStep = (csW - 14 * uiScale) / CGFloat(stripItems.count)
             for (i, item) in stripItems.enumerated() {
-                let sr = CGRect(x: csR.minX + 5 + CGFloat(i) * cellStep, y: csR.minY + 3, width: cellStep - 3, height: csH - 6)
-                ctx.addRect(sr, radiusPt: 1, fill: SIMD4(0.84, 0.84, 0.86, 1), border: SIMD4(0.45, 0.45, 0.48, 0.7), borderWidthPt: 0.75, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
-                ctx.drawSymbol(item.1, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 12.0 * uiScale, role: .semibold, color: item.0 == "tm_cs_zerokit" ? SIMD4(0.14, 0.42, 0.90, 0.98) : SIMD4(0.08, 0.08, 0.12, 0.96), opacity: sw.w97, clipPt: deskR, layer: .overlay)
+                let sr = CGRect(x: csR.minX + 3 + CGFloat(i) * cellStep, y: csR.minY + 2, width: cellStep - 2, height: csH - 4)
+                if hoveredID == item.0 {
+                    ctx.addRect(sr, radiusPt: 1, fill: SIMD4(0.72, 0.72, 0.76, 1), opacity: sw.w97, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                }
+                ctx.drawSymbol(item.1, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.0 * uiScale, role: .semibold, color: item.0 == "tm_cs_zerokit" ? SIMD4(0.14, 0.42, 0.90, 0.98) : SIMD4(0.08, 0.08, 0.12, 0.96), opacity: sw.w97, clipPt: deskR, layer: .overlay)
                 if sw.w97 > 0.45 {
                     ctx.registerHit(HitRegion(id: item.0, rectPt: sr, clipRectPt: deskR, zOrder: 150, role: .button, label: item.2))
                 }
@@ -121,9 +123,9 @@ extension Lab12TimeMachineDesktop {
         let topInset: CGFloat = (4.0 * CGFloat(d01) + 20.0 * CGFloat(d07) + 3.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
 
         if d26 <= 0.005 {
-            // 2001 Aqua <-> 2007 Leopard 3D Perspective Mirror Shelf <-> 2014 Yosemite Frosted Slab:
+            // 2001 Aqua (5pt top corners) <-> 2007 Leopard 3D Perspective Mirror Shelf <-> 2014 Yosemite Frosted Slab (5.5pt top corners):
             // ONE single GPU SDF draw call (`specialMaterial == 9.0`) morphs width, height, 3D slant, top radius & material!
-            let topRPt: Float = (0.0 * d01 + 1.5 * d07 + 5.5 * d14) * Float(uiScale)
+            let topRPt: Float = (5.0 * d01 + 1.5 * d07 + 5.5 * d14) * Float(uiScale)
             let unifiedR = CGRect(
                 x: dockR.minX - sideExt,
                 y: dockR.minY + topInset,
@@ -143,7 +145,7 @@ extension Lab12TimeMachineDesktop {
             )
         } else {
             // 2014 Yosemite flush frosted slab <-> 2026 Floating Liquid Glass capsule:
-            // Seamlessly continues from the exact same `sideExt=2, topInset=3, topR=5.5` geometry at eraProgress == 4.0!
+            // Seamlessly continues from the exact same `sideExt=2, topInset=3, topR=5.5`, tint `0.68` at eraProgress == 4.0!
             let t26 = d26 / max(0.001, d14 + d26)
             let flushExt = CGFloat(1.0 - t26) * 8.0 * uiScale
             let morphR = CGRect(
@@ -154,14 +156,18 @@ extension Lab12TimeMachineDesktop {
             )
             let morphRad = Float(5.5 * (1.0 - t26) + 18.0 * t26) * Float(uiScale)
             if t26 > 0.02 {
-                ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
+                ctx.withLockedModernChrome {
+                    ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
+                }
             }
-            if t26 >= 0.995 {
-                ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: dockVis, clipPt: deskR, layer: .overlay)
-            } else {
-                let tint = SIMD4<Float>(0.92, 0.93, 0.96, 0.56 * (1.0 - t26))
-                let bord = SIMD4<Float>(1, 1, 1, 0.65 * (1.0 - t26) + 0.16 * t26)
-                ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: dockVis, clipPt: deskR, layer: .overlay)
+            ctx.withLockedModernChrome {
+                if t26 >= 0.995 {
+                    ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: dockVis, clipPt: deskR, layer: .overlay)
+                } else {
+                    let tint = SIMD4<Float>(0.94, 0.95, 0.97, 0.68 * (1.0 - t26))
+                    let bord = SIMD4<Float>(1, 1, 1, 0.65 * (1.0 - t26) + 0.16 * t26)
+                    ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: dockVis, clipPt: deskR, layer: .overlay)
+                }
             }
         }
 
