@@ -60,15 +60,23 @@ public final class BeyondCoreAnimationLab {
     public var reduceMotion: Bool = false
 
     public enum LiquidBackdrop: Int, CaseIterable, Sendable {
-        case editorial = 0
-        case botanical = 1
-        case prism = 2
+        case botanical = 0
+        case prism = 1
+        case reinefjord = 2
 
         public var label: String {
             switch self {
-            case .editorial: return "Editorial"
             case .botanical: return "Botanical"
             case .prism: return "Prism"
+            case .reinefjord: return "Reinefjord"
+            }
+        }
+
+        public var textureName: String {
+            switch self {
+            case .botanical: return "04_botanical_macro.jpg"
+            case .prism: return "07_color_prism.jpg"
+            case .reinefjord: return "02_alpine_dusk.jpg"
             }
         }
     }
@@ -99,7 +107,7 @@ public final class BeyondCoreAnimationLab {
     public var orbVel = SIMD2<Float>(0, 0)
     public var smoothK: Float = 44.0
     public var liquidFrost: Float = 0.52 // 0 = Apple Clear Glass .. 1 = calibrated Apple Regular Glass
-    public var liquidBackdrop: LiquidBackdrop = .editorial
+    public var liquidBackdrop: LiquidBackdrop = .botanical
     private var liquidOrbs: [LiquidToolOrb] = []
     private var liquidRipples: [LiquidRipple] = []
     private var dockOffset = SIMD2<Float>(0, 0)
@@ -663,84 +671,20 @@ public final class BeyondCoreAnimationLab {
             frostSliderRect = .zero
         }
 
-        // MARK: High-Contrast Optical Backdrop Canvas (Editorial Swiss Optics / Botanical Dew / Color Prism)
-        switch liquidBackdrop {
-        case .editorial:
-            let bgTop = ctx.palette.isLight ? SIMD4<Float>(0.975, 0.972, 0.962, 1) : SIMD4<Float>(0.055, 0.060, 0.078, 1)
-            let bgBot = ctx.palette.isLight ? SIMD4<Float>(0.935, 0.938, 0.952, 1) : SIMD4<Float>(0.035, 0.038, 0.052, 1)
-            ctx.addRect(stage, radiusPt: 22, fill: bgTop, fillBottom: bgBot, border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-
-            let gridCol = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.065) : SIMD4<Float>(1, 1, 1, 0.065)
-            let step: CGFloat = 44.0
-            var gx = stage.minX + step
-            while gx < stage.maxX - 4 {
-                ctx.addRect(CGRect(x: gx, y: stage.minY + 1, width: 0.75, height: stage.height - 2), fill: gridCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-                gx += step
-            }
-            var gy = stage.minY + step
-            while gy < stage.maxY - 4 {
-                ctx.addRect(CGRect(x: stage.minX + 1, y: gy, width: stage.width - 2, height: 0.75), fill: gridCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-                gy += step
-            }
-
-            let swatches: [SIMD4<Float>] = [
-                SIMD4(1.00, 0.23, 0.19, 0.90),
-                SIMD4(1.00, 0.58, 0.00, 0.90),
-                SIMD4(0.20, 0.78, 0.35, 0.90),
-                SIMD4(0.00, 0.48, 1.00, 0.90),
-                SIMD4(0.69, 0.32, 0.87, 0.90)
-            ]
-
-            let inkHi = ctx.palette.isLight ? SIMD4<Float>(0.07, 0.08, 0.10, 0.94) : SIMD4<Float>(0.96, 0.97, 1.0, 0.94)
-            let inkMid = ctx.palette.isLight ? SIMD4<Float>(0.22, 0.24, 0.30, 0.78) : SIMD4<Float>(0.76, 0.80, 0.88, 0.74)
-            let displaySz: CGFloat = min(92, max(54, stage.width * 0.074))
-            let word1 = "LIQUID"
-            let w1 = Float(ctx.atlas.measureWidth(text: word1, role: .bold, sizePt: displaySz))
-            let headY = Float(stage.minY + max(24, stage.height * 0.045))
-            ctx.drawText(word1, xPt: Float(stage.midX) - w1 * 0.5, yPt: headY, role: .bold, sizePt: displaySz, color: inkHi, clipPt: stage, layer: .baseChrome)
-
-            let word2 = "Optics & Mitosis"
-            let w2Sz: CGFloat = min(44, max(28, stage.width * 0.036))
-            let w2 = Float(ctx.atlas.measureWidth(text: word2, role: .serifMedium, sizePt: w2Sz))
-            ctx.drawText(word2, xPt: Float(stage.midX) - w2 * 0.5, yPt: headY + Float(displaySz * 1.02), role: .serifMedium, sizePt: w2Sz, color: ctx.palette.accent, clipPt: stage, layer: .baseChrome)
-
-            // Crisp horizontal optical specimen band behind the Liquid Dock so curved bevels & meniscus refract rich geometry & color without amputating the headline!
-            let ruleCol = ctx.palette.isLight ? SIMD4<Float>(0.08, 0.10, 0.14, 0.18) : SIMD4<Float>(1, 1, 1, 0.18)
-            ctx.addRect(CGRect(x: stage.minX + 42, y: stage.midY - 36, width: stage.width - 84, height: 1.0), fill: ruleCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: stage.minX + 42, y: stage.midY + 36, width: stage.width - 84, height: 1.0), fill: ruleCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-            let swW = min(96.0, (stage.width - 140) / 5.5)
-            let swTotal = swW * 5.0 + 24.0
-            let swX0 = stage.midX - swTotal * 0.5
-            for (si, col) in swatches.enumerated() {
-                let sr = CGRect(x: swX0 + CGFloat(si) * (swW + 6), y: stage.midY - 4, width: swW, height: 8)
-                ctx.addRect(sr, radiusPt: 4, fill: col, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
-            }
-
-            let stripH = min(116.0, max(70.0, stage.height * 0.195))
-            let stripR = CGRect(x: stage.minX + 26, y: stage.maxY - stripH - 20, width: stage.width - 52, height: stripH)
-            let subLine = "Tear any tool out of the glass dock · Click + to bud live orbs · Fling to fuse at 120 Hz"
-            let swLine = Float(ctx.atlas.measureWidth(text: subLine, role: .medium, sizePt: 13.5))
-            ctx.drawText(subLine, xPt: Float(stage.midX) - swLine * 0.5, yPt: Float(stripR.minY - 30), role: .medium, sizePt: 13.5, color: inkMid, clipPt: stage, layer: .baseChrome)
-
-            if let dewTex = ShowcasePhotoLibrary.shared.texture(named: "04_botanical_macro.jpg", device: device) {
-                ctx.addCard(stripR, radiusPt: 14, border: ctx.palette.border, borderWidthPt: 0.75, shadowStrength: 0.22, rgbaTexture: dewTex, opacity: 0.94, clipPt: stage, layer: .cards)
-            }
-        case .botanical, .prism:
-            let texName = (liquidBackdrop == .botanical) ? "04_botanical_macro.jpg" : "07_color_prism.jpg"
-            let photoTex = ShowcasePhotoLibrary.shared.texture(named: texName, device: device)
-            ctx.addCard(
-                stage,
-                radiusPt: 22,
-                border: ctx.palette.borderStrong,
-                borderWidthPt: 0.75,
-                shadowStrength: 0.55,
-                rgbaTexture: photoTex,
-                proceduralSeed: photoTex == nil ? (0.35 / 13.7) : nil,
-                opacity: 1.0,
-                clipPt: stage,
-                layer: .cards
-            )
-        }
+        // MARK: Full-Bleed Photography Backdrop (Botanical Dew / Color Prism / Reinefjord Twilight)
+        let photoTex = ShowcasePhotoLibrary.shared.texture(named: liquidBackdrop.textureName, device: device)
+        ctx.addCard(
+            stage,
+            radiusPt: 22,
+            border: ctx.palette.borderStrong,
+            borderWidthPt: 0.75,
+            shadowStrength: 0.55,
+            rgbaTexture: photoTex,
+            proceduralSeed: photoTex == nil ? (0.35 / 13.7) : nil,
+            opacity: 1.0,
+            clipPt: stage,
+            layer: .cards
+        )
 
         // MARK: Build N-Body SDF Shape Array (Index 0 = Elastic Central Liquid Toolbar + 1..9 Live Tool/Mitosis Orbs!)
         let cx = Float(stage.midX)
@@ -781,9 +725,20 @@ public final class BeyondCoreAnimationLab {
         )
 
         // MARK: Live Interactive Control Glyphs & Hit Regions Inside Every Docked & Floating Liquid Vessel!
-        let orbIconCol = ctx.palette.isLight ? SIMD4<Float>(0.06, 0.07, 0.10, 0.94) : SIMD4<Float>(0.97, 0.98, 1.0, 0.96)
-        let orbLblCol = ctx.palette.isLight ? SIMD4<Float>(0.12, 0.14, 0.20, 0.88) : SIMD4<Float>(0.90, 0.93, 0.98, 0.86)
-        let orbShadowCol = ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 0.45) : SIMD4<Float>(0, 0, 0, 0.45)
+        // 2014 Yosemite & 2026 Liquid Glass both use live translucent vibrancy materials (dark frosted glass in Dark Mode
+        // -> .plusLighter vibrant light glyphs; light frosted glass in Light Mode -> .plusDarker vibrant dark glyphs).
+        let useVibrantGlassLabels = (ctx.eraProgress >= 3.5)
+        let isGelEra = (ctx.eraProgress >= 1.5 && ctx.eraProgress < 3.5)
+        let isLightGlass = ctx.isLightMode
+        let vibIcon = GlyphVibrancy.glassPrimary(isLightMode: isLightGlass)
+        let vibLabelColor: SIMD4<Float> = isLightGlass
+            ? SIMD4<Float>(0.70, 0.70, 0.70, 1.0)
+            : SIMD4<Float>(0.76, 0.76, 0.76, 1.0)
+        let vibLabelMode: GlyphVibrancy = isLightGlass ? .plusDarker : .plusLighter
+        let activeAccentCol: SIMD4<Float> = (useVibrantGlassLabels && !isLightGlass)
+            ? SIMD4<Float>(0.34, 0.72, 1.0, 1.0)
+            : (isGelEra ? SIMD4<Float>(1.0, 0.98, 0.86, 0.98) : ctx.palette.accent)
+
         for orb in liquidOrbs {
             let absX = cx + orb.pos.x
             let absY = cy + orb.pos.y
@@ -791,18 +746,43 @@ public final class BeyondCoreAnimationLab {
             let isHov = (hoveredID == "lab7_orb_\(orb.id)")
             let isActiveOrb = (orb.id == "auto" && autoOrbit)
             if isHov || isActiveOrb {
-                let pillFill = isActiveOrb
-                    ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.16 : 0.26)
-                    : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
+                let pillFill: SIMD4<Float>
+                if isActiveOrb {
+                    pillFill = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, (useVibrantGlassLabels && !isLightGlass) ? 0.28 : (isGelEra ? 0.34 : 0.16))
+                } else {
+                    pillFill = (useVibrantGlassLabels ? !isLightGlass : isGelEra)
+                        ? SIMD4<Float>(1, 1, 1, 0.14)
+                        : SIMD4<Float>(0, 0, 0, 0.08)
+                }
                 ctx.addRect(hitR.insetBy(dx: 4, dy: 4), radiusPt: max(4, orb.radiusPt - 4), fill: pillFill, clipPt: stage, layer: .glassChrome, bypassEraMorph: true)
             }
             let symSz: CGFloat = orb.isDocked ? 15.5 : 17.0
-            let symY = orb.isDocked ? (absY - 6.5) : (absY - 6.5)
-            let symCol = isActiveOrb ? ctx.palette.accent : orbIconCol
-            ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: symCol, clipPt: stage, layer: .glassChrome)
+            let symY = absY - 6.5
             let lw = Float(ctx.atlas.measureWidth(text: orb.label, role: .semibold, sizePt: 10.5))
-            ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 9.0, role: .semibold, sizePt: 10.5, color: orbShadowCol, clipPt: stage, layer: .glassChrome)
-            ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: isActiveOrb ? ctx.palette.accent : orbLblCol, clipPt: stage, layer: .glassChrome)
+
+            if useVibrantGlassLabels {
+                ctx.withLockedModernChrome {
+                    if isActiveOrb {
+                        ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: activeAccentCol, clipPt: stage, layer: .glassChrome)
+                        ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: activeAccentCol, clipPt: stage, layer: .glassChrome)
+                    } else {
+                        ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: vibIcon.color, clipPt: stage, layer: .glassChrome, vibrancy: vibIcon.vibrancy)
+                        ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: vibLabelColor, clipPt: stage, layer: .glassChrome, vibrancy: vibLabelMode)
+                    }
+                }
+            } else if isGelEra {
+                let gelInk = isActiveOrb ? activeAccentCol : SIMD4<Float>(0.98, 0.99, 1.0, 0.96)
+                ctx.withLockedModernChrome {
+                    ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY + 0.8, pointSize: symSz, role: .semibold, color: SIMD4<Float>(0, 0, 0, 0.40), clipPt: stage, layer: .glassChrome)
+                    ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: gelInk, clipPt: stage, layer: .glassChrome)
+                    ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 9.2, role: .semibold, sizePt: 10.5, color: SIMD4<Float>(0, 0, 0, 0.42), clipPt: stage, layer: .glassChrome)
+                    ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: gelInk, clipPt: stage, layer: .glassChrome)
+                }
+            } else {
+                let retroInk = isActiveOrb ? ctx.palette.accent : SIMD4<Float>(0.04, 0.04, 0.06, 0.98)
+                ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: retroInk, clipPt: stage, layer: .glassChrome)
+                ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: retroInk, clipPt: stage, layer: .glassChrome)
+            }
             ctx.registerHit(HitRegion(id: "lab7_orb_\(orb.id)", rectPt: hitR, clipRectPt: stage, zOrder: 45, role: .button, label: orb.label))
         }
     }

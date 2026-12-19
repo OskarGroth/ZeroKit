@@ -240,7 +240,7 @@ public final class ExternalBenchmarkRunner {
                     resizeMinW: minResizeW,
                     resizeMaxW: maxResizeW,
                     skipActivate: false,
-                    timeoutSec: 38.0,
+                    timeoutSec: 20.0,
                     generation: gen,
                     sizeMB: sizeMB
                 )
@@ -314,7 +314,7 @@ public final class ExternalBenchmarkRunner {
                 resizeMinW: minResizeW,
                 resizeMaxW: maxResizeW,
                 skipActivate: false,
-                timeoutSec: 38.0,
+                timeoutSec: 20.0,
                 generation: gen,
                 sizeMB: sizeMB
             )
@@ -326,7 +326,7 @@ public final class ExternalBenchmarkRunner {
                 resizeMinW: minResizeW,
                 resizeMaxW: maxResizeW,
                 skipActivate: true,
-                timeoutSec: 38.0,
+                timeoutSec: 20.0,
                 generation: gen,
                 sizeMB: sizeMB
             )

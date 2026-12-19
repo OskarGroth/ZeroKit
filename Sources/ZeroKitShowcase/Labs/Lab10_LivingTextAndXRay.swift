@@ -28,7 +28,7 @@ public final class LivingTextAndXRayLab {
     public var is3DMode: Bool = false
     public var isARMode: Bool = false
     public var mode3DSpring = Spring1D.apple(response: 0.54, dampingFraction: 0.80, initial: 0.0)
-    public var modeARSpring = Spring1D.apple(response: 0.58, dampingFraction: 0.80, initial: 0.0)
+    public var modeARSpring = Spring1D.apple(response: 0.72, dampingFraction: 0.84, initial: 0.0)
     private var orbitYawSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
     private var orbitPitchSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
     private var cachedDevice: MTLDevice?
@@ -364,17 +364,23 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         let t3D = max(0.0, min(1.0, mode3DSpring.position))
         let tAR = max(0.0, min(1.0, modeARSpring.position))
+        let tAREase = tAR * tAR * (3.0 - 2.0 * tAR)
         let effective3D = max(t3D, tAR)
         let deskHorizonY = stage.minY + stage.height * 0.785
-        let stageCenterPt = SIMD2<Float>(Float(stage.midX), Float(stage.midY))
+        // Anchor AR zoom pivot slightly higher (0.36 * height) so zoomed-in 3D AR headline & orb stay framed cleanly inside the room!
+        let stageCenterY = Float(stage.midY) * (1.0 - tAREase) + Float(stage.minY + stage.height * 0.38) * tAREase
+        let stageCenterPt = SIMD2<Float>(Float(stage.midX), stageCenterY)
+        // Keep text continuously on `.cardOverlays` throughout the ENTIRE 2D -> 3D AR morph (ZERO mid-flight layer flip!)
+        let textLayer: RenderLayer = (tAR > 0.001) ? .cardOverlays : .baseChrome
 
         if effective3D > 0.001 {
-            let pitchRad = (0.54 * t3D + 0.03 * tAR) + orbitPitchSpring.position * effective3D
-            let yawRad = (-0.36 * tAR) + orbitYawSpring.position * effective3D
+            let pitchRad = (0.54 * t3D + 0.03 * tAREase) + orbitPitchSpring.position * effective3D
+            let yawRad = (-0.42 * tAREase) + orbitYawSpring.position * effective3D
             let foldRad = 0.16 * t3D
-            let scaleF = 1.0 - 0.105 * t3D - 0.05 * tAR
-            let perspDist = max(920.0, Float(stage.width) * (1.12 * (1.0 - tAR) + 0.88 * tAR))
-            let arLayerMask: UInt8 = (tAR > 0.35)
+            // Smoothly zoom IN +18% as 2D text lifts and extrudes into deep 3D AR space (framed cleanly inside room stage!)
+            let scaleF = 1.0 - 0.105 * t3D + 0.18 * tAREase
+            let perspDist = max(780.0, Float(stage.width) * (1.12 * (1.0 - tAREase) + 0.74 * tAREase))
+            let arLayerMask: UInt8 = (tAR > 0.001)
                 ? (1 << RenderLayer.cardOverlays.rawValue)
                 : (1 << RenderLayer.baseChrome.rawValue)
             activeStage3D = StagePerspective3D(
@@ -385,8 +391,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 foldRad: foldRad,
                 scaleFactor: scaleF,
                 perspDistPt: perspDist,
-                glyphExtrudeDepthPt: 15.5 * tAR, // Flat crisp ink on 3D Book; deep 3D crystal extrusion strictly in 3D AR!
-                arCrystalStrength: tAR,
+                glyphExtrudeDepthPt: 26.0 * tAREase, // Flat crisp ink on 3D Book; deep 26pt-48pt continuous 3D crystal extrusion in 3D AR!
+                arCrystalStrength: tAREase,
                 arDeskHorizonYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
                 layerMask: arLayerMask
             )
@@ -443,7 +449,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             ctx.addSoftShadow(sphereCaustic, radiusPt: 15, sigmaPt: 22, offsetYPt: 0, color: SIMD4<Float>(0.76, 0.88, 1.0, 0.28 * tAR), clipPt: deskClip, layer: .cards)
         }
 
-        let spreadClip: CGRect? = (effective3D > 0.001) ? nil : stage
+        let spreadClip: CGRect? = (tAR > 0.001) ? stage : ((effective3D > 0.001) ? nil : stage)
         let spreadFill = ctx.palette.isLight
             ? SIMD4<Float>(0.975, 0.968, 0.952, 0.98)
             : SIMD4<Float>(0.085, 0.092, 0.115, 0.95)
@@ -533,15 +539,26 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 lastFontSizePt = preset.bodyPt
                 lastLineHeightPt = preset.lineH
             }
-            let textTop = Float(stage.minY) + preset.headerH
-            let textBot = Float(stage.maxY) - preset.bottomPad
+            let baseTextTop = Float(stage.minY) + preset.headerH
+            let arTopTarget = Float(stage.minY) + (stage.height < 520 ? 112.0 : 128.0)
+            let textTop = baseTextTop * (1.0 - tAREase) + arTopTarget * tAREase
+            let baseTextBot = Float(stage.maxY) - preset.bottomPad
+            let arBotTarget = Float(deskHorizonY) - 42.0
+            let textBot = baseTextBot * (1.0 - tAREase) + arBotTarget * tAREase
             let colW = (Float(stage.width) - preset.marginX * 2 - preset.colGap) * 0.5
+            // Continuously glide Column 1 from its exact 2D left-column position toward center-left as camera zooms +30% into 3D AR!
+            let baseCol0X = Float(stage.minX) + preset.marginX
+            let arCol0X = Float(stage.midX) - colW * 0.56
+            let col0ShiftX = (arCol0X - baseCol0X) * tAREase
+            let col2Alpha = max(0.0, 1.0 - tAR * 2.4)
             let exclPad: Float = preset.orbR >= 50 ? 14.0 : 10.0
             let effR = preset.orbR + exclPad
             let lh = preset.lineH
             let selRange = textEditor.selectionUTF16
             let hasSel = !selRange.isEmpty
             let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.24 : 0.36)
+            let pearlInk = SIMD4<Float>(0.96, 0.98, 1.0, 0.99)
+            let baseInk = ctx.palette.textPrimary * (1.0 - tAREase) + pearlInk * tAREase
             var caretDrawn = false
 
             var wordIdx = 0
@@ -549,7 +566,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             var endY0 = textTop
             var endY1 = textTop
             for col in 0..<2 {
-                let colX0 = Float(stage.minX) + preset.marginX + Float(col) * (colW + preset.colGap)
+                let colAlpha: Float = (col == 0) ? 1.0 : col2Alpha
+                if draw && col == 1 && colAlpha <= 0.01 { break }
+                let colX0 = Float(stage.minX) + preset.marginX + Float(col) * (colW + preset.colGap) + (col == 0 ? col0ShiftX : 0)
                 let colX1 = colX0 + colW
                 let colMaxY = (col == 0) ? min(textBot, col1LimitY) : textBot
                 var y = textTop
@@ -589,7 +608,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                     ))
                                     if isTextFocused && !hasSel && !caretDrawn && textEditor.caretUTF16 == nlUTF16 {
                                         if showCaret {
-                                            ctx.addRect(CGRect(x: CGFloat(colX0), y: CGFloat(nlY + 1), width: 1.8, height: CGFloat(lh - 3)), radiusPt: 0.9, fill: ctx.palette.accent, clipPt: spreadClip)
+                                            ctx.addRect(CGRect(x: CGFloat(colX0), y: CGFloat(nlY + 1), width: 1.8, height: CGFloat(lh - 3)), radiusPt: 0.9, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: tAR > 0.001)
                                         }
                                         caretDrawn = true
                                     }
@@ -653,10 +672,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                 let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: preset.bodyPt)) : 0
                                 let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: preset.bodyPt)) : 4.0
                                 let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(lh - 2))
-                                ctx.addRect(selR, radiusPt: 3.0, fill: selCol, clipPt: spreadClip, layer: .baseChrome, bypassEraMorph: true)
+                                ctx.addRect(selR, radiusPt: 3.0, fill: selCol, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
                             }
 
-                            ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: ctx.palette.textPrimary, clipPt: spreadClip, layer: .baseChrome)
+                            ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: baseInk, opacity: colAlpha, clipPt: spreadClip, layer: textLayer)
 
                             // Draw live blinking caret inside the curving editorial text!
                             if isTextFocused && showCaret && !hasSel && !caretDrawn {
@@ -665,7 +684,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                     let nsLine = lineText as NSString
                                     let localC = max(0, min(nsLine.length, cOff - spanStartUTF16))
                                     let cx = sx0 + (localC > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localC), role: .serifMedium, sizePt: preset.bodyPt)) : 0)
-                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, clipPt: spreadClip, layer: .baseChrome, bypassEraMorph: true)
+                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
                                     caretDrawn = true
                                 }
                             }
@@ -683,189 +702,80 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             orbCenter = SIMD2<Float>(Float(stage.midX), Float(stage.minY) + 70 + Float(stage.height - 70) * 0.42)
         }
 
-        let activeOrbR: Float
-        let isCompactHeader: Bool
-        if tAR > 0.35 {
-            // Spatial 3D AR Composition: grand floating 3D crystal serif headline + spacious single-column editable prose above the walnut desk!
-            let arBodyPt: CGFloat = stage.height < 520 ? 17.5 : 21.5
-            let arLineH: Float = Float(arBodyPt) * 1.44
-            let arTitlePt: CGFloat = stage.height < 520 ? 36.0 : 48.0
-            let arColW: Float = min(Float(stage.width) * 0.54, 620.0)
-            let arColX0: Float = Float(stage.midX) - arColW * 0.54
-            let arColX1: Float = arColX0 + arColW
-            let arTitleY: Float = Float(stage.minY) + (stage.height < 520 ? 18.0 : 28.0)
-            let arTextTop: Float = arTitleY + Float(arTitlePt) + 18.0
-            let arTextBot: Float = Float(deskHorizonY) - 34.0
-            activeOrbR = stage.height < 520 ? 44.0 : 52.0
-            isCompactHeader = stage.height < 520
-
-            let arInk = SIMD4<Float>(0.96, 0.98, 1.0, 0.98)
-            ctx.drawText("Living Typography", xPt: arColX0, yPt: arTitleY, role: .serifMedium, sizePt: arTitlePt, color: arInk, clipPt: spreadClip, layer: .cardOverlays)
-
-            ensureWordCache(atlas: ctx.atlas, fontSizePt: arBodyPt)
-            laidOutSpans.removeAll(keepingCapacity: true)
-            lastFontSizePt = arBodyPt
-            lastLineHeightPt = arLineH
-            let effR = activeOrbR + 14.0
-            let selRange = textEditor.selectionUTF16
-            let hasSel = !selRange.isEmpty
-            let selCol = SIMD4<Float>(0.36, 0.68, 1.0, 0.34)
-            var caretDrawn = false
-            var wordIdx = 0
-            var renderedWords = 0
-            var y = arTextTop
-
-            while y + arLineH <= arTextBot && wordIdx < cachedWords.count {
-                if cachedWords[wordIdx].isParaBreak {
-                    let tok = cachedWords[wordIdx]
-                    wordIdx += 1
-                    let n = max(1, tok.newlineCount)
-                    let startBlankY = y
-                    if n == 2 {
-                        y += arLineH * 0.62
-                    } else if n >= 3 {
-                        y += arLineH * 0.62 + Float(n - 2) * arLineH
-                    }
-                    for nlIdx in 1...n {
-                        let nlUTF16 = tok.utf16Start + nlIdx
-                        let nlY: Float = (nlIdx == 1) ? startBlankY : (startBlankY + Float(nlIdx - 1) * arLineH)
-                        if nlY + arLineH <= arTextBot {
-                            laidOutSpans.append(ReflowSpan(text: "", utf16Start: nlUTF16, utf16End: nlUTF16, xPt: arColX0, yPt: nlY, widthPt: arColW, lineHeightPt: arLineH, fontSizePt: arBodyPt))
-                            if isTextFocused && !hasSel && !caretDrawn && textEditor.caretUTF16 == nlUTF16 {
-                                if showCaret {
-                                    ctx.addRect(CGRect(x: CGFloat(arColX0), y: CGFloat(nlY + 1), width: 2.0, height: CGFloat(arLineH - 4)), radiusPt: 1.0, fill: SIMD4<Float>(0.45, 0.78, 1.0, 0.95), clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
-                                }
-                                caretDrawn = true
-                            }
-                        }
-                    }
-                    continue
-                }
-                let lineMidY = y + arLineH * 0.5
-                let dy = abs(lineMidY - orbCenter.y)
-                var spans: [(Float, Float)] = []
-                if dy < effR {
-                    let halfChord = sqrtf(max(0, effR * effR - dy * dy))
-                    let cutL = orbCenter.x - halfChord
-                    let cutR = orbCenter.x + halfChord
-                    if cutL > arColX0 + 36 { spans.append((arColX0, min(arColX1, cutL))) }
-                    if cutR < arColX1 - 36 { spans.append((max(arColX0, cutR), arColX1)) }
-                } else {
-                    spans.append((arColX0, arColX1))
-                }
-
-                for (sx0, sx1) in spans {
-                    var cursor = sx0
-                    let avail = sx1 - sx0
-                    guard avail > 36 else { continue }
-                    var lineText = ""
-                    var spanStartUTF16 = -1
-                    var spanEndUTF16 = -1
-                    while wordIdx < cachedWords.count {
-                        let w = cachedWords[wordIdx]
-                        if w.isParaBreak { break }
-                        let needed = lineText.isEmpty ? w.widthPt : (spaceWidthPt + w.widthPt)
-                        if cursor - sx0 + needed > avail { break }
-                        if spanStartUTF16 < 0 { spanStartUTF16 = w.utf16Start }
-                        spanEndUTF16 = w.utf16End
-                        lineText += lineText.isEmpty ? w.word : (" " + w.word)
-                        cursor += needed
-                        wordIdx += 1
-                        renderedWords += 1
-                    }
-                    if !lineText.isEmpty {
-                        let spanW = cursor - sx0
-                        laidOutSpans.append(ReflowSpan(text: lineText, utf16Start: spanStartUTF16, utf16End: spanEndUTF16, xPt: sx0, yPt: y, widthPt: spanW, lineHeightPt: arLineH, fontSizePt: arBodyPt))
-                        if hasSel && selRange.lowerBound < spanEndUTF16 && selRange.upperBound > spanStartUTF16 {
-                            let nsLine = lineText as NSString
-                            let localS = max(0, min(nsLine.length, selRange.lowerBound - spanStartUTF16))
-                            let localE = max(localS, min(nsLine.length, selRange.upperBound - spanStartUTF16))
-                            let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: arBodyPt)) : 0
-                            let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: arBodyPt)) : 4.0
-                            let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(arLineH - 3))
-                            ctx.addRect(selR, radiusPt: 3.0, fill: selCol, clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
-                        }
-                        ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: arBodyPt, color: arInk, clipPt: spreadClip, layer: .cardOverlays)
-                        if isTextFocused && showCaret && !hasSel && !caretDrawn {
-                            let cOff = textEditor.caretUTF16
-                            if cOff >= spanStartUTF16 && cOff <= spanEndUTF16 + 1 {
-                                let nsLine = lineText as NSString
-                                let localC = max(0, min(nsLine.length, cOff - spanStartUTF16))
-                                let cx = sx0 + (localC > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localC), role: .serifMedium, sizePt: arBodyPt)) : 0)
-                                ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.2, height: CGFloat(arBodyPt * 1.25)), radiusPt: 1.0, fill: SIMD4<Float>(0.45, 0.78, 1.0, 0.96), clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
-                                caretDrawn = true
-                            }
-                        }
-                    }
-                }
-                y += arLineH
+        // Unified seamless layout across 2D Flat <-> 3D Open-Book <-> Zoomed-In 3D AR (ZERO layout snap at any frame!)
+        var chosen = Self.spreadPresets.last!
+        var fullMeasure: (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int)? = nil
+        for candidate in Self.spreadPresets {
+            let m = measureLayout(preset: candidate, col1LimitY: Float(stage.maxY) - candidate.bottomPad, draw: false)
+            if m.nextWord >= cachedWords.count {
+                chosen = candidate
+                fullMeasure = m
+                break
             }
-            lastRenderedWordCount = renderedWords
+        }
+        let resolvedFullMeasure = fullMeasure ?? measureLayout(preset: chosen, col1LimitY: Float(stage.maxY) - chosen.bottomPad, draw: false)
 
-            // Floating crystalline page folio ("27") hovering gracefully just above the walnut tabletop!
-            let folioStr = "27"
-            let fw = Float(ctx.atlas.measureWidth(text: folioStr, role: .serifMedium, sizePt: 16.0))
-            ctx.drawText(folioStr, xPt: arColX0 + arColW * 0.5 - fw * 0.5, yPt: Float(deskHorizonY) - 22.0, role: .serifMedium, sizePt: 16.0, color: SIMD4<Float>(0.96, 0.97, 1.0, 0.96), clipPt: spreadClip, layer: .cardOverlays)
-        } else {
-            // Measured content-fit selection: pick the LARGEST editorial typography scale that fits 100% of all words!
-            var chosen = Self.spreadPresets.last!
-            var fullMeasure: (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int)? = nil
-            for candidate in Self.spreadPresets {
-                let m = measureLayout(preset: candidate, col1LimitY: Float(stage.maxY) - candidate.bottomPad, draw: false)
-                if m.nextWord >= cachedWords.count {
-                    chosen = candidate
-                    fullMeasure = m
-                    break
-                }
-            }
-            let resolvedFullMeasure = fullMeasure ?? measureLayout(preset: chosen, col1LimitY: Float(stage.maxY) - chosen.bottomPad, draw: false)
-
-            // Serene editorial magazine spread header (stays cleanly on left page when folded in 3D so zero glyphs straddle the spine!)
-            isCompactHeader = chosen.headerH < 72
-            let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
+        let isCompactHeader = chosen.headerH < 72
+        let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
+        let header2DAlpha = max(0.0, 1.0 - tAR * 2.5)
+        if header2DAlpha > 0.01 {
             let titleMaxW = (t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2))
-            ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent)
-            ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, maxWidthPt: titleMaxW)
+            ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent, opacity: header2DAlpha, layer: textLayer)
+            ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, opacity: header2DAlpha, maxWidthPt: titleMaxW, layer: textLayer)
             if t3D > 0.001 {
-                // Matching right-page running folio & split page rules in 3D open-book mode
                 let folio = "3D OPEN-BOOK METAL SPREAD · 120 HZ"
                 let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5))
-                ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D)
+                ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D * header2DAlpha, layer: textLayer)
                 let rightSub = "True 1/w perspective typography with live ray–plane editing."
                 let rsw = Float(ctx.atlas.measureWidth(text: rightSub, role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0)))
-                ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85, maxWidthPt: colW)
+                ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85 * header2DAlpha, maxWidthPt: colW, layer: textLayer)
 
                 let ruleY = stage.minY + CGFloat(chosen.headerH - 16)
-                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
-                ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
             } else {
-                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
             }
-
-            let textTop = Float(stage.minY) + chosen.headerH
-            let textBot = Float(stage.maxY) - chosen.bottomPad
-            let lh = chosen.lineH
-
-            // Binary-search balanced column break in 8 tiny arithmetic iterations (< 0.02 ms) so both columns end evenly!
-            var balancedLimitY = textBot
-            if resolvedFullMeasure.nextWord >= cachedWords.count && resolvedFullMeasure.col1EndY > resolvedFullMeasure.col2EndY + lh * 1.5 {
-                var lo = textTop + lh * 4
-                var hi = textBot
-                for _ in 0..<8 {
-                    let mid = (lo + hi) * 0.5
-                    let res = measureLayout(preset: chosen, col1LimitY: mid, draw: false)
-                    if res.nextWord < cachedWords.count || res.col2EndY > res.col1EndY + lh * 0.5 {
-                        lo = mid
-                    } else {
-                        hi = mid
-                    }
-                }
-                balancedLimitY = hi
-            }
-            let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
-            lastRenderedWordCount = finalPass.renderedWords
-            activeOrbR = chosen.orbR
         }
+        // Seamless AR sculptural headline & desk folio fading in cleanly aligned above Column 1 (zero overlap at any mid-morph frame!)
+        let arHeadAlpha = max(0.0, min(1.0, (tAR - 0.14) / 0.55))
+        if arHeadAlpha > 0.01 {
+            let arCol0X = Float(stage.midX) - Float(colW) * 0.56
+            let baseCol0X = Float(stage.minX) + chosen.marginX
+            let headX = baseCol0X + (arCol0X - baseCol0X) * tAREase
+            let headPt: CGFloat = stage.height < 520 ? 34.0 : 42.0
+            let baseTextTop = Float(stage.minY) + chosen.headerH
+            let arTopTarget = Float(stage.minY) + (stage.height < 520 ? 112.0 : 128.0)
+            let curTextTop = baseTextTop * (1.0 - tAREase) + arTopTarget * tAREase
+            let headY = curTextTop - (stage.height < 520 ? 48.0 : 54.0)
+            ctx.drawText("Living Typography", xPt: headX, yPt: headY, role: .serifMedium, sizePt: headPt, color: SIMD4<Float>(0.96, 0.98, 1.0, 0.99), opacity: arHeadAlpha, clipPt: spreadClip, layer: textLayer)
+
+            let folioStr = "27"
+            let fw = Float(ctx.atlas.measureWidth(text: folioStr, role: .serifMedium, sizePt: 15.0))
+            ctx.drawText(folioStr, xPt: headX + Float(colW) * 0.5 - fw * 0.5, yPt: Float(deskHorizonY) - 30.0, role: .serifMedium, sizePt: 15.0, color: SIMD4<Float>(0.96, 0.97, 1.0, 0.96), opacity: arHeadAlpha, clipPt: spreadClip, layer: textLayer)
+        }
+
+        let textTop = Float(stage.minY) + chosen.headerH
+        let textBot = Float(stage.maxY) - chosen.bottomPad
+        let lh = chosen.lineH
+        var balancedLimitY = textBot
+        if tAR < 0.05 && resolvedFullMeasure.nextWord >= cachedWords.count && resolvedFullMeasure.col1EndY > resolvedFullMeasure.col2EndY + lh * 1.5 {
+            var lo = textTop + lh * 4
+            var hi = textBot
+            for _ in 0..<8 {
+                let mid = (lo + hi) * 0.5
+                let res = measureLayout(preset: chosen, col1LimitY: mid, draw: false)
+                if res.nextWord < cachedWords.count || res.col2EndY > res.col1EndY + lh * 0.5 {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            balancedLimitY = hi
+        }
+        let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
+        lastRenderedWordCount = finalPass.renderedWords
+        let activeOrbR = chosen.orbR
 
         // Analytical Ray-Traced 3D Crystal Sphere — morphs seamlessly from 2D Liquid Glass orb into a physical
         // Zeiss optical glass sphere refracting the live typography & twilight study room with RGB dispersion!
@@ -882,7 +792,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             width: CGFloat(projOrbR * 2),
             height: CGFloat(projOrbR * 2)
         )
-        let orbClip: CGRect? = (effective3D > 0.001) ? nil : stage
+        let orbClip: CGRect? = (tAR > 0.001) ? stage : ((effective3D > 0.001) ? nil : stage)
         let is1984Orb = AppleUIEra.semanticWeights(for: ctx.eraProgress).w84 > 0.5
         let flatOrbVis = max(0.0, 1.0 - effective3D)
         if !is1984Orb {

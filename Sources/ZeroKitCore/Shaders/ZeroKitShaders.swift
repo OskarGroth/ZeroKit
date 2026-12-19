@@ -213,6 +213,8 @@ struct GlyphVertexOut {
     float isR8Mono;
     float vibrancyMode;
     float retroSharp;
+    float sliceH;
+    float arRoomX;
 };
 
 // ============================================================================
@@ -1717,6 +1719,8 @@ fragment float4 uiSurfaceFragment(
             float2 uvM = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
             float4 fRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
             float3 c14 = mix(fRaw.rgb / max(fRaw.a, 1e-6), mix(float3(0.14, 0.15, 0.17), float3(0.96, 0.97, 0.99), lightMode), 0.65);
+            float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.50, 1.05, -dPt));
+            c14 = mix(c14, mix(float3(1.0), float3(0.0), lightMode), hair14 * 0.22);
             float3 c12 = ios6GlossShade(mix(float3(0.16, 0.38, 0.78), float3(0.24, 0.54, 0.92), lightMode), uvM, in.pixelPos, lightMode, 0.85);
             float3 c07 = leopard2007Shade(float3(0.14, 0.45, 0.90), uvM, in.pixelPos, in.eraTimeline, 1.0);
             float3 c01 = aquaGelShade(float3(0.10, 0.46, 0.94), uvM, float2(64.0, 64.0), 1.0);
@@ -2273,6 +2277,8 @@ fragment float4 uiSurfaceFragment(
             float2 uvM = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
             float4 fRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
             float3 c14 = mix(fRaw.rgb / max(fRaw.a, 1e-6), mix(float3(0.14, 0.15, 0.17), float3(0.96, 0.97, 0.99), lightMode), 0.65);
+            float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.50, 1.05, -dPt));
+            c14 = mix(c14, mix(float3(1.0), float3(0.0), lightMode), hair14 * 0.22);
             float3 c12 = ios6GlossShade(mix(float3(0.16, 0.38, 0.78), float3(0.24, 0.54, 0.92), lightMode), uvM, in.pixelPos, lightMode, 0.85);
             float3 c07 = leopard2007Shade(float3(0.14, 0.45, 0.90), uvM, in.pixelPos, in.eraTimeline, 1.0);
             float3 c01 = aquaGelShade(float3(0.10, 0.46, 0.94), uvM, float2(64.0, 64.0), 1.0);
@@ -2973,12 +2979,13 @@ vertex GlyphVertexOut glyphQuadVertex(
     float4 outColor = g.color;
     // Scale 3D crystal extrusion thickness smoothly with glyph height so huge serif headlines extrude deeper than body copy!
     float glyphHpt = g.rect.w / backing;
-    float depthScale = clamp(glyphHpt / 24.0, 0.72, 1.95);
+    float depthScale = clamp(glyphHpt / 21.0, 0.78, 1.85);
     float roomX = clamp(pos.x / resolution.x, 0.0, 1.0);
-    float3 coolWin = float3(0.56, 0.75, 0.99);
-    float3 midQuartz = float3(0.79, 0.85, 0.93);
-    float3 warmLamp = float3(1.00, 0.83, 0.62);
+    float3 coolWin = float3(0.56, 0.76, 1.00);
+    float3 midQuartz = float3(0.80, 0.86, 0.94);
+    float3 warmLamp = float3(1.00, 0.82, 0.58);
     float3 roomTint = (roomX < 0.5) ? mix(coolWin, midQuartz, roomX * 2.0) : mix(midQuartz, warmLamp, (roomX - 0.5) * 2.0);
+    float outSliceH = -1.0;
 
     if (sliceMode < -2.5) {
         // 3D AR Spatial Ambient Bloom Halo behind floating crystal glyphs
@@ -2986,7 +2993,7 @@ vertex GlyphVertexOut glyphQuadVertex(
         float arStr = frame.stage3D2.w;
         pos += float2(bloomOff, bloomOff * 0.55);
         liftZPx *= depthScale;
-        outColor = float4(roomTint, g.color.a * 0.095 * arStr);
+        outColor = float4(roomTint, g.color.a * 0.075 * arStr);
     } else if (sliceMode < -1.5) {
         // 3D AR Live Mirrored Wooden Desk Reflection (foreshortened onto horizontal tabletop with silky wood-grain blur!)
         float deskYPx = frame.stage3D2.x;
@@ -2995,11 +3002,11 @@ vertex GlyphVertexOut glyphQuadVertex(
         float distAbove = max(0.0, deskYPx - pos.y);
         float aboveMask = smoothstep(0.0, 12.0 * backing, distAbove);
         pos.x += shimmerX;
-        pos.y = deskYPx + distAbove * 0.32;
+        pos.y = deskYPx + distAbove * 0.30;
         liftZPx = 0.0;
-        float distFade = exp(-distAbove / (140.0 * backing)) * aboveMask;
+        float distFade = exp(-distAbove / (145.0 * backing)) * aboveMask;
         float3 deskTint = mix(coolWin * 0.94, warmLamp * 1.08, smoothstep(0.18, 0.82, roomX));
-        outColor = float4(deskTint, g.color.a * 0.048 * distFade * arStr);
+        outColor = float4(deskTint, g.color.a * 0.044 * distFade * arStr);
     } else if (sliceMode < -0.5) {
         // Standard 3D Paper Cast Shadow pass on z = 0 shifted tightly by studio light direction
         pos += frame.stage3D2.zw;
@@ -3011,16 +3018,10 @@ vertex GlyphVertexOut glyphQuadVertex(
         float h = sliceMode;
         float arStr = frame.stage3D2.z;
         if (arStr > 0.01) {
-            // 3D AR Translucent Optical Glass / Crystal Extrusion Slice!
+            // 3D AR Continuous Solid/Crystal Extrusion Slice (per-pixel normal lighting in glyphQuadFragment — ZERO "3 layers"!)
             liftZPx *= depthScale;
-            float backRim = 1.0 - smoothstep(0.0, 0.16, h);
-            float midSpec = exp(-pow((h - 0.52) / 0.16, 2.0));
-            float frontGroove = smoothstep(0.76, 0.92, h) * (1.0 - smoothstep(0.94, 1.0, h));
-            // Subtle vertical skylight gradient along each letter's side wall
-            float vertHi = mix(1.08, 0.90, c.y);
-            float3 wallRGB = roomTint * (0.68 + 0.44 * backRim + 0.38 * midSpec - 0.16 * frontGroove) * vertHi;
-            float sliceA = mix(0.22, 0.46, max(backRim, frontGroove * 0.58)) * (0.86 + 0.14 * midSpec);
-            outColor = float4(saturate(wallRGB), g.color.a * sliceA * arStr);
+            outSliceH = h;
+            outColor = float4(roomTint, g.color.a * mix(0.92, 0.98, smoothstep(0.0, 0.25, h)) * arStr);
         } else {
             // Solid 3D Extruded Letterpress Side-Wall slice (non-AR fallback)
             float isLight = frame.aux.y;
@@ -3044,8 +3045,9 @@ vertex GlyphVertexOut glyphQuadVertex(
         // 3D AR Luminous Frosted Pearlescent Crystal Front Face (capped identically at extrudePx * depthScale!)
         float arStr = frame.stage3D2.z;
         liftZPx *= depthScale;
-        float3 pearlFace = mix(float3(0.93, 0.97, 1.00), float3(1.00, 0.96, 0.90), smoothstep(0.22, 0.82, roomX));
-        outColor = float4(saturate(mix(g.color.rgb, pearlFace, arStr * 0.92)), g.color.a);
+        outSliceH = 1.0;
+        float3 pearlFace = mix(float3(0.94, 0.975, 1.00), float3(1.00, 0.965, 0.91), smoothstep(0.22, 0.82, roomX));
+        outColor = float4(saturate(mix(g.color.rgb, pearlFace, arStr * 0.94)), g.color.a);
     } else if (liftZPx > 0.5) {
         // Illuminated top front face of standard extruded 3D letter
         float isLight = frame.aux.y;
@@ -3066,6 +3068,8 @@ vertex GlyphVertexOut glyphQuadVertex(
     out.isR8Mono = g.flags.y;
     out.vibrancyMode = g.flags.z;
     out.retroSharp = g.flags.w;
+    out.sliceH = outSliceH;
+    out.arRoomX = roomX;
     return out;
 }
 
@@ -3098,6 +3102,32 @@ fragment float4 glyphQuadFragment(
         return float4(texel.rgb / max(texel.a, 1e-4), a);
     } else {
         float rawAlpha = (in.isR8Mono > 0.5) ? texel.r : texel.a;
+        // Real Per-Pixel 3D Surface-Normal Lighting for Continuous 3D AR Extruded Side Walls!
+        if (in.sliceH > 0.001 && in.sliceH < 0.999) {
+            float covWall = smoothstep(0.18, 0.72, rawAlpha);
+            if (covWall <= 0.004) discard_fragment();
+            float2 gGrad = float2(dfdx(rawAlpha), dfdy(rawAlpha));
+            float gLen = length(gGrad);
+            float2 edgeN = (gLen > 1e-4) ? (-gGrad / gLen) : float2(-0.35, -0.92);
+            float3 wallN = normalize(float3(edgeN.x, edgeN.y, 0.28));
+            float3 Lwin = normalize(float3(-0.74, -0.58, 0.34));
+            float3 Llamp = normalize(float3(0.84, -0.18, 0.50));
+            float3 V = float3(0.0, 0.0, 1.0);
+            float dWin = saturate(dot(wallN, Lwin));
+            float dLamp = saturate(dot(wallN, Llamp));
+            float sWin = pow(saturate(dot(wallN, normalize(Lwin + V))), 18.0);
+            float sLamp = pow(saturate(dot(wallN, normalize(Llamp + V))), 14.0);
+            float h = in.sliceH;
+            // Smooth monotonic Z-depth shading (deeper smoked quartz in rear -> luminous crystal bevel at front!)
+            float depthRamp = mix(0.42, 0.88, pow(h, 0.75));
+            float frontChamfer = smoothstep(0.90, 0.99, h) * 0.24;
+            float backEdge = (1.0 - smoothstep(0.0, 0.06, h)) * 0.14;
+            float3 ambient = in.color.rgb * 0.26;
+            float3 coolLit = float3(0.62, 0.82, 1.00) * (dWin * 0.62 + sWin * 0.42);
+            float3 warmLit = float3(1.00, 0.80, 0.54) * (dLamp * (0.28 + 0.36 * in.arRoomX) + sLamp * 0.30);
+            float3 litRGB = (ambient + coolLit + warmLit) * depthRamp + in.color.rgb * (frontChamfer + backEdge);
+            return float4(saturate(litRGB), covWall * in.color.a);
+        }
         // Adaptive dark-mode optical gamma: restores CoreGraphics stem weight for light-on-dark text
         // without bloating dark-on-light ink (including Light Mode vibrant plusDarker ink!).
         float lum = dot(in.color.rgb, float3(0.2126, 0.7152, 0.0722));

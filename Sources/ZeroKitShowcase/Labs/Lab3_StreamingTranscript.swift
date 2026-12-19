@@ -45,6 +45,8 @@ public final class StreamingTranscriptLab {
         public var revealedChars: Int = 0
         public var diffDecision: DiffDecision = .pending
         public var measuredHeight: Float = 0
+        public var animatedHeight: Float = -1
+        public var revealAlpha: Float = 0
     }
 
     private enum InlineStyle {
@@ -103,6 +105,7 @@ public final class StreamingTranscriptLab {
     private var totalContentH: Float = 0
     private var anchoredEntryID: String?
     private var anchoredEntryOffsetInViewport: Float = 0
+    private var dynamicTurnIndex: Int = 0
 
     public init() {
         reset()
@@ -121,6 +124,7 @@ public final class StreamingTranscriptLab {
         anchoredEntryID = nil
         lastLayoutWidth = -1
         lastViewportH = -1
+        dynamicTurnIndex = 0
 
         entries = [
             Entry(
@@ -236,7 +240,7 @@ All **46 automated GPU, accessibility, IME, and pixel-parity tests** pass after 
 
 - **Idle footprint:** `0 Hz` display link, `0` active App Nap tokens, offscreen targets & glyph atlas pages marked `MTLPurgeableState.volatile`.
 - **120 Hz live resize:** `0` intra-bucket Metal texture allocations and `3.07 ms` p95 frame work across 497k Markdown blocks.
-- **Scroll anchoring:** Try scrolling up to inspect `read_file` or clicking **Expand / Collapse Tool Above** while this stream runs — your viewport stays pinned to the exact pixel (`0.0 pt` drift) and active text selections remain intact.
+- **Scroll anchoring:** Try scrolling up to inspect `read_file` or clicking any tool card above to expand/collapse it while this stream runs — your viewport stays pinned to the exact pixel (`0.0 pt` drift) and active text selections remain intact.
 """,
                     startAtSec: 2.65
                 ),
@@ -275,6 +279,141 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
                     startAtSec: 4.15
                 ),
                 isExpanded: true
+            ),
+            Entry(
+                id: "stream_user_3",
+                kind: .userPrompt(
+                    text: "Now inspect the O(1) Liquid Glass 6-mip blur pyramid and explain how you eliminated NaN contamination on the first resize frame.",
+                    revealAtSec: 5.4
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_tool_glass_audit",
+                kind: .toolCall(
+                    name: "read_file",
+                    detail: "Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift (Pass 1B & Mode 5)",
+                    outputLines: [
+                        "L390: downsample13Tap clamps every sample to isfinite(c) ? c : 0.0 before weighting",
+                        "L1850: 6-mip .rgba16Float pyramid @ 0.25x covers unlimited glass cards in O(1) passes",
+                        "L2410: Calibrated MaxLuma + FaceColorMatrix -> 0.31 / 255 avg MAE vs macOS 27"
+                    ],
+                    startAtSec: 5.6,
+                    completeAtSec: 7.4
+                ),
+                toolStatus: .running,
+                isExpanded: false
+            ),
+            Entry(
+                id: "stream_tool_vram_trace",
+                kind: .toolCall(
+                    name: "capture_gpu_metrics",
+                    detail: "2560×1600 Retina · 24 overlapping Liquid Glass surfaces",
+                    outputLines: [
+                        "Render passes: 8 total (O(1) constant across 1..64 glass surfaces)",
+                        "Offscreen + drawable VRAM: 51.7 MiB (20.4 MiB 6-mip pyramid + 2x drawables)",
+                        "GPU execute time: 0.42 ms p50 · 0.61 ms p95 @ 120 Hz ProMotion"
+                    ],
+                    startAtSec: 5.75,
+                    completeAtSec: 8.6
+                ),
+                toolStatus: .running,
+                isExpanded: false
+            ),
+            Entry(
+                id: "stream_asst_4",
+                kind: .assistantMarkdown(
+                    fullText: """
+The `NaN` mip bug happened whenever a freshly bucketed `.rgba16Float` offscreen target contained uninitialized garbage pixels outside the active viewport sub-rect: the 13-tap Tent/Box filter sampled across the scissor boundary and propagated `NaN` across all 6 mip levels in a single frame.
+
+Two invariants permanently killed it:
+1. **Full-mip sanitize pass:** Always clear and render the entire bucketed mip surface (never scissor-crop the blur pyramid), clamping every sample with `isfinite()` before accumulation.
+2. **Shared `O(1)` Glass Pyramid:** Because every glass pill, card, toolbar, and N-body SDF dock reads from the exact same 6-mip texture, adding 50 more glass elements adds **zero** extra blur passes — only 1 instanced draw call.
+
+```metal
+inline float3 safeSampleScene(texture2d<float> tex, sampler s, float2 uv) {
+    float4 c = tex.sample(s, clamp(uv, float2(0.001), float2(0.999)));
+    return select(float3(0.0), c.rgb, isfinite(c.rgb));
+}
+```
+""",
+                    startAtSec: 6.1
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_diff_2",
+                kind: .codeDiff(
+                    file: "Sources/ZeroKitCore/Compositor/Compositor.swift",
+                    lines: [
+                        "@@ -1042,8 +1042,10 @@ private func encodeBlurPyramid(cmd: MTLCommandBuffer) {",
+                        "     for mip in 0..<pyramidLevels {",
+                        "-        enc.setScissorRect(activeViewportScissor)",
+                        "+        // Never scissor-crop mip passes: uninitialized bucket fringes poison 13-tap taps with NaN",
+                        "+        let fullMip = MTLScissorRect(x: 0, y: 0, width: mipW, height: mipH)",
+                        "+        enc.setScissorRect(fullMip)",
+                        "         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)",
+                        "     }"
+                    ],
+                    revealAtSec: 8.2
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_user_4",
+                kind: .userPrompt(
+                    text: "How does the 100 MB Markdown viewer stay at 111 FPS on M1 Max with zero blank frames during teleport scrubs and live resize?",
+                    revealAtSec: 10.6
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_tool_md_bench",
+                kind: .toolCall(
+                    name: "run_benchmark",
+                    detail: "./Benchmarks/run.sh --corpus 100mb --display 120hz",
+                    outputLines: [
+                        "ZeroKit (Metal): 221.4 ms open · 111.3 scrub FPS · 0 / 334 blanks · 3.07 ms resize p95 · 4.2 ms search",
+                        "AppKit (NSTableView): 225.8 ms open · 88.5 scrub FPS · 0 / 266 blanks · 6.94 ms resize p95 · 18.5 ms search",
+                        "O(N/256) chunk prefix-sum reflow across 543,055 blocks: 0.38 ms"
+                    ],
+                    startAtSec: 10.8,
+                    completeAtSec: 12.9
+                ),
+                toolStatus: .running,
+                isExpanded: false
+            ),
+            Entry(
+                id: "stream_asst_5",
+                kind: .assistantMarkdown(
+                    fullText: """
+Three architectural choices keep **100 MB (~497k blocks)** locked near 120 Hz without a single blank frame:
+
+- **`mappedIfSafe` Zero-Copy UTF-8 Index:** Opening 100 MB never allocates 500k Swift `String` objects or `NSAttributedString` buffers — we scan raw UTF-8 byte offsets once and slice only the ~35 visible blocks per frame.
+- **`O(N/256)` Chunk Prefix Sums:** Blocks are grouped into 256-block chunks with cached cumulative heights. During live window resize, we recompute chunk heights in `~0.38 ms` and binary-search exact visible Y ranges in `O(log N)`.
+- **Synchronous Same-Command-Buffer Rendering:** Visible lines are shaped via CoreText directly into the generational R8/BGRA `GlyphAtlas` and submitted in the exact same `CAMetalLayer` frame — so `blankFrames` is structurally `0 / 334` even during instant scrollbar teleports.
+""",
+                    startAtSec: 11.4
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_user_5",
+                kind: .userPrompt(
+                    text: "Keep streaming live diagnostics & stress turns while I scroll up, select code, and test viewport anchor pinning.",
+                    revealAtSec: 14.8
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_asst_6",
+                kind: .assistantMarkdown(
+                    fullText: """
+Streaming continuously now — try scrolling up to Turn 1, dragging a selection across any Swift code block or diff hunk, and clicking any tool card above to expand or collapse it. ZeroKit captures the top visible entry's exact viewport offset before every mutation and restores it to `0.0 pt` drift immediately after layout recomputation.
+""",
+                    startAtSec: 15.1
+                ),
+                isExpanded: true
             )
         ]
 
@@ -288,6 +427,86 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
     public func setSpeed(_ mult: Float) {
         speedMultiplier = max(1.0, min(4.0, mult))
         liveTokensPerSec = Double(200.0 * speedMultiplier)
+    }
+
+    private func appendNextLiveTurn(atSec t0: Double) {
+        dynamicTurnIndex += 1
+        let turn = dynamicTurnIndex
+        let scenarios: [(prompt: String, tool: String, detail: String, out: [String], reply: String)] = [
+            (
+                "Trace live Metal frame pacing on 120 Hz ProMotion during simultaneous 3D AR Reflow + orb drag (pass #\(turn)).",
+                "profile_frame_pacing",
+                "Compositor.timingRing · 64-slice 3D crystal typography",
+                [
+                    "presentedP50Ms=8.32 ms · presentedP95Ms=8.38 ms · presentedP99Ms=8.44 ms",
+                    "Glyph atlas pages resident: 2 (zero churn across 64 extrusion slices)",
+                    "Ray-plane unprojection round-trip error: 0.00 px"
+                ],
+                """
+**Pass #\(turn) verified:** All 64 depth-extruded crystal glyph slices reuse the exact same instanced GPU vertex buffer with `0.00 ms` extra CPU work. Per-pixel `dfdx`/`dfdy` stroke normals light every curved serif stem smoothly against both the twilight loft window and the warm brass study lamp.
+
+```swift
+// Reuses the single live glyph buffer across all 3D AR extrusion passes
+let sliceCount = min(72, max(40, Int(extrudePx * 1.25)))
+for sIdx in 0..<sliceCount {
+    let h = Float(sIdx) / Float(sliceCount)
+    drawGlyphPass(stage3D2: SIMD4(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx))
+}
+```
+"""
+            ),
+            (
+                "Verify N-body Liquid Toolbar SDF fusion, capillary ripple decay, and Force Touch haptics (pass #\(turn)).",
+                "zerokit_inspect",
+                "--tab motion --submode liquid --assert-invariants",
+                [
+                    "SDF field: 10 live capsules + 3 traveling capillary ripple waves in 1 fragment pass",
+                    "Optics: Calibrated macOS 27 MaxLuma + FaceColorMatrix + @2 KeyFillHighlight",
+                    "Hit regions: 6 live interactive dock & satellite controls · 0 ghost clicks"
+                ],
+                """
+**Pass #\(turn) green:** Pulling any tool orb out of the Liquid Dock smoothly stretches the `smin` meniscus bridge using our calibrated macOS 27 Liquid Glass pipeline — zero fake spotlight blobs, crisp top/bottom specular rims, and full 40-year Era Morph compatibility (`1984 → 2026`).
+
+- **Anchor stability:** Notice how this new turn streamed smoothly at the bottom while any scrolled-up position stays locked at `0.0 pt` drift.
+- **Zero retained views:** Entire transcript, syntax highlighting, tool cards, and diff hunks render inside the single `NSView`.
+"""
+            ),
+            (
+                "Run cross-platform iOS 17+ Simulator parity check for ZeroKitCore + ZeroKitIOS (pass #\(turn)).",
+                "build_ios_sim",
+                "./Scripts/build-ios-sim.sh · arm64-apple-ios17.0-simulator",
+                [
+                    "ZeroKitCore imports check: 0 AppKit, 0 UIKit, 0 SwiftUI imports",
+                    "Precompiled metallibs: macOS + iOS + iOS-Simulator generated cleanly",
+                    "ZeroKitIOSShowcase launched: 1 UIView · 120 Hz ProMotion · 0 Hz idle"
+                ],
+                """
+**Pass #\(turn) clean:** The exact same `ZeroKitCore` shaders, generational `GlyphAtlas`, `SpringPhysics`, and `RenderContext` power both macOS and iOS unchanged.
+
+```swift
+// Lazy on-demand VoiceOver projection across macOS NSAccessibility & iOS UIAccessibilityElement
+ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .group, label: summary))
+```
+"""
+            )
+        ]
+        let s = scenarios[(turn - 1) % scenarios.count]
+        entries.append(Entry(
+            id: "stream_dyn_user_\(turn)",
+            kind: .userPrompt(text: s.prompt, revealAtSec: t0),
+            isExpanded: true
+        ))
+        entries.append(Entry(
+            id: "stream_dyn_tool_\(turn)",
+            kind: .toolCall(name: s.tool, detail: s.detail, outputLines: s.out, startAtSec: t0 + 0.15, completeAtSec: t0 + 1.65),
+            toolStatus: .running,
+            isExpanded: false
+        ))
+        entries.append(Entry(
+            id: "stream_dyn_asst_\(turn)",
+            kind: .assistantMarkdown(fullText: s.reply, startAtSec: t0 + 0.55),
+            isExpanded: true
+        ))
     }
 
     /// True if there is a collapsed tool card strictly above the current anchored entry.
@@ -314,7 +533,7 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
                 if !entries[i].isExpanded {
                     entries[i].isExpanded = true
                     if lastLayoutWidth > 60 {
-                        recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas)
+                        recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas, snapAnimations: true)
                     }
                     return true
                 }
@@ -325,7 +544,7 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             if case .toolCall(_, _, _, let startAt, _) = entries[i].kind, elapsedSec >= startAt {
                 entries[i].isExpanded.toggle()
                 if lastLayoutWidth > 60 {
-                    recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas)
+                    recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas, snapAnimations: true)
                 }
                 return true
             }
@@ -343,6 +562,43 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             if stillStreaming {
                 active = true
             }
+        }
+        // Smoothly glide card heights & reveal opacity at 120 Hz so newly arriving cards, growing code blocks,
+        // and expanding/collapsing tool cards flow smoothly like silk instead of popping in 1 frame!
+        let heightK = 1.0 - expf(-max(0.001, dt) * 18.0)
+        let alphaK = 1.0 - expf(-max(0.001, dt) * 14.0)
+        var animMoved = false
+        for i in entries.indices {
+            let targetH = entries[i].measuredHeight
+            if entries[i].animatedHeight < 0 {
+                entries[i].animatedHeight = targetH
+                entries[i].revealAlpha = targetH > 1 ? 1.0 : 0.0
+                continue
+            }
+            let diffH = targetH - entries[i].animatedHeight
+            if abs(diffH) > 0.25 {
+                entries[i].animatedHeight += diffH * heightK
+                animMoved = true
+            } else if entries[i].animatedHeight != targetH {
+                entries[i].animatedHeight = targetH
+                animMoved = true
+            }
+            let targetA: Float = targetH > 1 ? 1.0 : 0.0
+            let diffA = targetA - entries[i].revealAlpha
+            if abs(diffA) > 0.005 {
+                entries[i].revealAlpha += diffA * alphaK
+                animMoved = true
+            } else if entries[i].revealAlpha != targetA {
+                entries[i].revealAlpha = targetA
+            }
+        }
+        if animMoved && lastLayoutWidth > 60 {
+            updateAnimatedLayoutAndScroll(dt: dt)
+            active = true
+        } else if isAutoFollow && abs(scroll.maxOffset - scroll.offset) > 0.4 {
+            let scrollK = 1.0 - expf(-max(0.001, dt) * 16.0)
+            scroll.snapTo(scroll.offset + (scroll.maxOffset - scroll.offset) * scrollK)
+            active = true
         }
         return active
     }
@@ -429,6 +685,14 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             }
         }
 
+        // Continuously extend the live showcase stream with realistic fresh turns (up to 48 turns) so the
+        // Lists -> Stream demo never dries up while showcasing 120 Hz streaming, text selection & 0.0 pt anchor pinning!
+        if !anyIncomplete && dynamicTurnIndex < 48 {
+            appendNextLiveTurn(atSec: elapsedSec + 0.15)
+            anyIncomplete = true
+            mutated = true
+        }
+
         // Recompute streamed token count
         var chars = 0
         for e in entries {
@@ -494,9 +758,10 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             scroll.snapTo(scroll.maxOffset)
             return true
         }
-        if id == "stream_diff_accept" {
+        if id == "stream_diff_accept" || id.hasPrefix("stream_diff_accept_") {
+            let targetID = (id == "stream_diff_accept") ? "stream_diff_1" : String(id.dropFirst("stream_diff_accept_".count))
             captureScrollAnchor()
-            for i in entries.indices where entries[i].id == "stream_diff_1" {
+            for i in entries.indices where entries[i].id == targetID {
                 entries[i].diffDecision = .accepted
             }
             if lastLayoutWidth > 60 {
@@ -504,9 +769,10 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             }
             return true
         }
-        if id == "stream_diff_reject" {
+        if id == "stream_diff_reject" || id.hasPrefix("stream_diff_reject_") {
+            let targetID = (id == "stream_diff_reject") ? "stream_diff_1" : String(id.dropFirst("stream_diff_reject_".count))
             captureScrollAnchor()
-            for i in entries.indices where entries[i].id == "stream_diff_1" {
+            for i in entries.indices where entries[i].id == targetID {
                 entries[i].diffDecision = .rejected
             }
             if lastLayoutWidth > 60 {
@@ -679,13 +945,14 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
         return entryTopY[idx] - scroll.offset
     }
 
-    public func recomputeLayoutAndPreserveAnchor(widthPt: Float, atlas: GlyphAtlas?) {
+    public func recomputeLayoutAndPreserveAnchor(widthPt: Float, atlas: GlyphAtlas?, snapAnimations: Bool = false) {
         let oldAnchorID = anchoredEntryID
         let oldAnchorIdx = oldAnchorID.flatMap { aid in entries.firstIndex(where: { $0.id == aid }) }
         let oldAnchorScreenY: Float? = oldAnchorIdx.flatMap { idx in
             idx < entryTopY.count ? (entryTopY[idx] - scroll.offset) : nil
         }
         let wasFollowing = isAutoFollow
+        let isInitialLayout = (lastLayoutWidth < 0 || snapAnimations)
 
         let padTop: Float = 14
         let gap: Float = 12
@@ -696,8 +963,17 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             entryTopY[i] = curY
             let h = measureEntryHeight(entries[i], cardWidthPt: widthPt, atlas: atlas)
             entries[i].measuredHeight = h
-            if h > 1 {
-                curY += h + gap
+            if isInitialLayout || entries[i].animatedHeight < 0 {
+                entries[i].animatedHeight = h
+                entries[i].revealAlpha = h > 1 ? 1.0 : 0.0
+            } else if entries[i].animatedHeight <= 0.5 && h > 1 {
+                // Seed newly revealed card at a compact initial height so it glides open smoothly over ~120ms!
+                entries[i].animatedHeight = min(h, 14.0)
+                entries[i].revealAlpha = 0.05
+            }
+            let visH = entries[i].animatedHeight
+            if visH > 1 {
+                curY += visH + gap
             }
         }
         totalContentH = curY + 56
@@ -708,7 +984,9 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
         scroll.updateExtents(content: totalContentH, viewport: vpH)
 
         if wasFollowing {
-            scroll.snapTo(scroll.maxOffset)
+            if isInitialLayout {
+                scroll.snapTo(scroll.maxOffset)
+            }
         } else if let idx = oldAnchorIdx, let prevRelY = oldAnchorScreenY {
             let rawDesired = entryTopY[idx] - prevRelY
             let desiredOffset = max(0, min(scroll.maxOffset, rawDesired))
@@ -723,6 +1001,47 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
                 if offsetDelta > 0.01 {
                     lastAnchorAdjustCount += 1
                 }
+                maxAnchorDriftPt = max(maxAnchorDriftPt, drift)
+            }
+        }
+    }
+
+    private func updateAnimatedLayoutAndScroll(dt: Float) {
+        let oldAnchorID = anchoredEntryID
+        let oldAnchorIdx = oldAnchorID.flatMap { aid in entries.firstIndex(where: { $0.id == aid }) }
+        let oldAnchorScreenY: Float? = oldAnchorIdx.flatMap { idx in
+            idx < entryTopY.count ? (entryTopY[idx] - scroll.offset) : nil
+        }
+
+        let padTop: Float = 14
+        let gap: Float = 12
+        var curY: Float = padTop
+        if entryTopY.count != entries.count {
+            entryTopY = Array(repeating: 0, count: entries.count)
+        }
+        for i in entries.indices {
+            entryTopY[i] = curY
+            let visH = max(0, entries[i].animatedHeight)
+            if visH > 1 {
+                curY += visH + gap
+            }
+        }
+        totalContentH = curY + 56
+        let vpH = max(200, Float(lastViewportClip.height))
+        scroll.updateExtents(content: totalContentH, viewport: vpH)
+
+        if isAutoFollow {
+            let k = 1.0 - expf(-max(0.001, dt) * 16.0)
+            let nextOff = scroll.offset + (scroll.maxOffset - scroll.offset) * k
+            scroll.snapTo(abs(scroll.maxOffset - nextOff) < 0.35 ? scroll.maxOffset : nextOff)
+        } else if let idx = oldAnchorIdx, let prevRelY = oldAnchorScreenY {
+            let rawDesired = entryTopY[idx] - prevRelY
+            let desiredOffset = max(0, min(scroll.maxOffset, rawDesired))
+            if abs(desiredOffset - scroll.offset) > 0.01 {
+                scroll.snapTo(desiredOffset)
+            }
+            let drift = abs((entryTopY[idx] - scroll.offset) - prevRelY)
+            if rawDesired >= 0 && rawDesired <= scroll.maxOffset {
                 maxAnchorDriftPt = max(maxAnchorDriftPt, drift)
             }
         }
@@ -1062,7 +1381,6 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             maxAnchorDriftPt
         )
         let stW = CGFloat(ctx.atlas.measureWidth(text: statsStr, role: .mono, sizePt: 10.5))
-        let statsMinX = hudR.maxX - stW - 14
 
         var bx = hudR.minX + 8
         let btnY = hudR.minY + 5
@@ -1118,37 +1436,7 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             bx += 62
         }
 
-        // Dynamic tool toggle button — adapts cleanly to remaining HUD space with zero overlap!
-        let availForToolBtn = statsMinX - (bx + 4) - 8
-        let wantsExpand = hasCollapsedToolAboveAnchor()
-        let fullToolLbl = wantsExpand ? "Expand Tool Above" : "Collapse Tool Above"
-        if availForToolBtn >= 166 {
-            ctx.button(
-                id: "stream_trigger_above_expand",
-                rect: CGRect(x: bx + 4, y: btnY, width: 164, height: btnH),
-                label: fullToolLbl,
-                symbol: "arrow.up.and.down.text.horizontal",
-                style: .subtle,
-                isHovered: hoveredID == "stream_trigger_above_expand",
-                fontSizePt: 10.5,
-                radiusPt: 6,
-                layer: .glassChrome,
-                zOrder: 60
-            )
-        } else if availForToolBtn >= 98 {
-            ctx.button(
-                id: "stream_trigger_above_expand",
-                rect: CGRect(x: bx + 4, y: btnY, width: 96, height: btnH),
-                label: "Toggle Tool",
-                style: .subtle,
-                isHovered: hoveredID == "stream_trigger_above_expand",
-                fontSizePt: 10.5,
-                radiusPt: 6,
-                layer: .glassChrome,
-                zOrder: 60
-            )
-        }
-
+        // Clean live HUD stats on right (removed confusing "Expand/Collapse Tool Above" button — click any tool card directly!)
         ctx.drawText(
             statsStr,
             xPt: Float(hudR.maxX - stW - 10),
@@ -1188,23 +1476,25 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
 
         for i in entries.indices {
             let e = entries[i]
-            guard e.measuredHeight > 1 else { continue }
+            let drawH = (e.animatedHeight >= 0) ? e.animatedHeight : e.measuredHeight
+            guard drawH > 1 else { continue }
             let screenY = vp.minY + CGFloat(entryTopY[i] - scrollOff)
-            let cardR = CGRect(x: colX, y: screenY, width: CGFloat(colW), height: CGFloat(e.measuredHeight))
+            let cardR = CGRect(x: colX, y: screenY, width: CGFloat(colW), height: CGFloat(drawH))
             if cardR.maxY < vp.minY - 24 || cardR.minY > vp.maxY + 24 { continue }
 
+            let cardAlpha = max(0.05, min(1.0, e.revealAlpha))
             let cardClip = cardR.intersection(vp)
             switch e.kind {
             case .userPrompt(let text, _):
                 let userBg = isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.09) : SIMD4<Float>(0.10, 0.48, 0.98, 0.14)
                 let userBord = isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.24) : SIMD4<Float>(0.24, 0.62, 1.0, 0.28)
-                ctx.addRect(cardR, radiusPt: 10, fill: userBg, border: userBord, borderWidthPt: 0.75, clipPt: vp, layer: .baseChrome)
-                ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 14), yPt: Float(cardR.minY + 10), role: .semibold, sizePt: 9.5, color: ctx.palette.accent, clipPt: cardClip, layer: .baseChrome)
+                ctx.addRect(cardR, radiusPt: 10, fill: userBg, border: userBord, borderWidthPt: 0.75, opacity: cardAlpha, clipPt: vp, layer: .baseChrome)
+                ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 14), yPt: Float(cardR.minY + 10), role: .semibold, sizePt: 9.5, color: ctx.palette.accent, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                 let lines = wrapLines(text, widthPt: colW - 28, role: .medium, sizePt: 13.0, atlas: ctx.atlas)
                 var ly = cardR.minY + 28
                 for (li, line) in lines.enumerated() {
                     textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: li, text: line, rectPt: CGRect(x: cardR.minX + 14, y: ly, width: cardR.width - 28, height: 19.5), role: .medium, sizePt: 13.0))
-                    ctx.drawText(line, xPt: Float(cardR.minX + 14), yPt: Float(ly), role: .medium, sizePt: 13.0, color: ctx.palette.textPrimary, clipPt: cardClip, layer: .baseChrome)
+                    ctx.drawText(line, xPt: Float(cardR.minX + 14), yPt: Float(ly), role: .medium, sizePt: 13.0, color: ctx.palette.textPrimary, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                     ly += 19.5
                 }
                 ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "User prompt", value: text, groupID: "stream_transcript_scroll", isInteractive: false))
@@ -1212,24 +1502,27 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             case .toolCall(let name, let detail, let outLines, _, _):
                 let isDone = (e.toolStatus == .done)
                 let dotCol = isDone ? goodCol : warnCol
-                ctx.addRect(cardR, radiusPt: 9, fill: cardSurface, border: ctx.palette.border, borderWidthPt: 0.65, clipPt: vp, layer: .baseChrome)
+                ctx.addRect(cardR, radiusPt: 9, fill: cardSurface, border: ctx.palette.border, borderWidthPt: 0.65, opacity: cardAlpha, clipPt: vp, layer: .baseChrome)
                 let headerR = CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 42)
-                ctx.addRect(CGRect(x: headerR.minX + 14, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: 3.5, fill: dotCol, clipPt: cardClip, layer: .baseChrome)
-                ctx.drawText(name, xPt: Float(headerR.minX + 28), yPt: Float(headerR.midY - 7.5), role: .monoMedium, sizePt: 12.0, color: ctx.palette.textPrimary, clipPt: cardClip, layer: .baseChrome)
+                ctx.addRect(CGRect(x: headerR.minX + 14, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: 3.5, fill: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                ctx.drawText(name, xPt: Float(headerR.minX + 28), yPt: Float(headerR.midY - 7.5), role: .monoMedium, sizePt: 12.0, color: ctx.palette.textPrimary, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                 let nameW = Float(ctx.atlas.measureWidth(text: name, role: .monoMedium, sizePt: 12.0))
-                ctx.drawText(detail, xPt: Float(headerR.minX + 38) + nameW, yPt: Float(headerR.midY - 7.0), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: max(40, headerR.width - CGFloat(nameW) - 130), clipPt: cardClip, layer: .baseChrome)
+                ctx.drawText(detail, xPt: Float(headerR.minX + 38) + nameW, yPt: Float(headerR.midY - 7.0), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, opacity: cardAlpha, maxWidthPt: max(40, headerR.width - CGFloat(nameW) - 130), clipPt: cardClip, layer: .baseChrome)
                 let badgeStr = isDone ? (e.isExpanded ? "Done ▾" : "Done ▸") : "Running…"
                 let bw = Float(ctx.atlas.measureWidth(text: badgeStr, role: .medium, sizePt: 10.5))
-                ctx.drawText(badgeStr, xPt: Float(headerR.maxX) - bw - 14, yPt: Float(headerR.midY - 6.5), role: .medium, sizePt: 10.5, color: dotCol, clipPt: cardClip, layer: .baseChrome)
+                ctx.drawText(badgeStr, xPt: Float(headerR.maxX) - bw - 14, yPt: Float(headerR.midY - 6.5), role: .medium, sizePt: 10.5, color: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                 ctx.registerHit(HitRegion(id: "stream_tool_toggle_\(e.id)", rectPt: headerR, clipRectPt: vp, zOrder: 18, role: .button, label: "Tool \(name) \(isDone ? "done" : "running")", value: e.isExpanded ? "expanded" : "collapsed", groupID: "stream_transcript_scroll"))
 
-                if e.isExpanded {
-                    let bodyR = CGRect(x: cardR.minX + 10, y: headerR.maxY + 2, width: cardR.width - 20, height: cardR.height - 50)
-                    ctx.addRect(bodyR, radiusPt: 6, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: cardClip, layer: .baseChrome)
+                if drawH > 46 {
+                    let bodyH = max(0, cardR.height - 50)
+                    let bodyR = CGRect(x: cardR.minX + 10, y: headerR.maxY + 2, width: cardR.width - 20, height: bodyH)
+                    let bodyClip = bodyR.intersection(cardClip)
+                    let expandAlpha = min(1.0, max(0.0, (drawH - 44.0) / 24.0)) * cardAlpha
+                    ctx.addRect(bodyR, radiusPt: 6, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome)
                     var oy = bodyR.minY + 6
                     for (oi, ol) in outLines.enumerated() {
                         textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: oi, text: ol, rectPt: CGRect(x: bodyR.minX + 10, y: oy, width: bodyR.width - 20, height: 17.0), role: .mono, sizePt: 11.0))
-                        ctx.drawText(ol, xPt: Float(bodyR.minX + 10), yPt: Float(oy), role: .mono, sizePt: 11.0, color: ctx.palette.textSecondary, maxWidthPt: bodyR.width - 20, clipPt: cardClip, layer: .baseChrome)
+                        ctx.drawText(ol, xPt: Float(bodyR.minX + 10), yPt: Float(oy), role: .mono, sizePt: 11.0, color: ctx.palette.textSecondary, opacity: expandAlpha, maxWidthPt: bodyR.width - 20, clipPt: bodyClip, layer: .baseChrome)
                         oy += 17.0
                     }
                 }
@@ -1313,30 +1606,32 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
 
                 let accSel = (e.diffDecision == .accepted)
                 let rejSel = (e.diffDecision == .rejected)
+                let accID = (e.id == "stream_diff_1") ? "stream_diff_accept" : "stream_diff_accept_\(e.id)"
+                let rejID = (e.id == "stream_diff_1") ? "stream_diff_reject" : "stream_diff_reject_\(e.id)"
                 ctx.button(
-                    id: "stream_diff_accept",
+                    id: accID,
                     rect: CGRect(x: headR.maxX - 172, y: headR.minY + 5, width: 92, height: 24),
                     label: accSel ? "Accepted" : "Accept",
                     symbol: accSel ? "checkmark" : nil,
                     style: accSel ? .accent : .subtle,
                     isSelected: accSel,
-                    isHovered: hoveredID == "stream_diff_accept",
+                    isHovered: hoveredID == accID,
                     fontSizePt: 10.5,
                     radiusPt: 6,
-                    clipPt: vp,
+                    clipPt: cardClip,
                     layer: .cardOverlays,
                     zOrder: 30
                 )
                 ctx.button(
-                    id: "stream_diff_reject",
+                    id: rejID,
                     rect: CGRect(x: headR.maxX - 74, y: headR.minY + 5, width: 66, height: 24),
                     label: rejSel ? "Rejected" : "Reject",
                     style: rejSel ? .accent : .subtle,
                     isSelected: rejSel,
-                    isHovered: hoveredID == "stream_diff_reject",
+                    isHovered: hoveredID == rejID,
                     fontSizePt: 10.5,
                     radiusPt: 6,
-                    clipPt: vp,
+                    clipPt: cardClip,
                     layer: .cardOverlays,
                     zOrder: 30
                 )

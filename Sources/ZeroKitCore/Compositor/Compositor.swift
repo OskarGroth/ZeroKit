@@ -1185,11 +1185,11 @@ public final class Compositor {
                     for bloomOff in [-1.8, 1.8] as [Float] {
                         drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * scene.scale, arStr), overrideVibrancy: .plusLighter)
                     }
-                    // 3. 24 translucent optical crystal/glass depth slices back-to-front along +Z normal
-                    let sliceCount = 24
+                    // 3. Dense 120-slice continuous 3D extruded crystal prism (< 0.35px screen step — glass-smooth even on 44pt headlines!)
+                    let sliceCount = min(120, max(60, Int(extrudePx * 2.0)))
                     for sIdx in 0..<sliceCount {
                         let h = Float(sIdx) / Float(sliceCount)
-                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, h), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
+                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
                     }
                     // 4. Luminous frosted pearlescent crystal front face at full extrusion depth
                     drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
