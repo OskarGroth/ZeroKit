@@ -29,6 +29,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Photos"
 SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -parse-as-library \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab3_StreamingTranscript.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab13_Calendar36k.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
     "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" \
     -framework UIKit -framework Metal -framework QuartzCore -framework CoreText \
@@ -75,6 +77,8 @@ cat > "$APP/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
     <key>UILaunchScreen</key>
     <dict/>

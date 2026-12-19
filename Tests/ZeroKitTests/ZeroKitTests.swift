@@ -2769,4 +2769,190 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertGreaterThan(summary.frames, 0)
         XCTAssertGreaterThan(cal.events.filter { $0.durationMinutes >= 1440 }.count, 300, "Dataset must include full-day 24h events")
     }
+
+    @MainActor
+    func testMobileStreamAnchorPreservesMomentumAndZeroDrift() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = StreamingTranscriptLab()
+        lab.isCompactMobile = true
+        lab.advanceForDemo(seconds: 3.5)
+
+        let vp = CGRect(x: 0, y: 0, width: 402, height: 610)
+        func renderFrame(era: Float = 5.0) -> RenderScene {
+            ctx.beginFrame(viewportPt: CGSize(width: 402, height: 874), scale: 3.0, isLightMode: false, time: 1.0)
+            ctx.setEraProgress(era)
+            lab.buildCompactMobileScene(ctx: ctx, viewport: vp, eraProgress: era, pressedID: nil)
+            return ctx.finishScene()
+        }
+        _ = renderFrame()
+
+        // Scroll up so user is reading stream_asst_1 / stream_diff_1 below completed tool cards
+        lab.handleTouchScroll(deltaY: -260, began: true, ended: false)
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: 0)
+        XCTAssertFalse(lab.isAutoFollow, "Scrolling up must disengage tail auto-follow")
+        XCTAssertEqual(lab.scroll.velocity, 0, accuracy: 0.01, "Slow release must clear stale velocity")
+
+        // 1. Stationary above-viewport tool expansion/collapse -> exact 0.0 pt drift
+        let beforeY = lab.anchorScreenY(for: "stream_asst_1")
+        XCTAssertTrue(lab.triggerAboveViewportExpansion(), "Must find a tool card strictly above viewport to expand/collapse")
+        let afterY = lab.anchorScreenY(for: "stream_asst_1")
+        if let b = beforeY, let a = afterY {
+            XCTAssertEqual(a, b, accuracy: 0.02, "Stationary above-viewport tool expansion must maintain 0.0 pt anchor drift")
+        }
+        XCTAssertEqual(lab.maxAnchorDriftPt, 0.0, accuracy: 0.02)
+
+        // 2. Active touch drag must NOT be ended by above-viewport tool expansion!
+        lab.handleTouchScroll(deltaY: -20, began: true, ended: false)
+        XCTAssertTrue(lab.scroll.isGestureActive)
+        _ = lab.triggerAboveViewportExpansion()
+        XCTAssertTrue(lab.scroll.isGestureActive, "Anchor compensation must NOT cancel an active touch drag")
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: -420)
+        XCTAssertEqual(lab.scroll.velocity, -420, accuracy: 0.5, "Fast fling must carry momentum")
+
+        // 3. Decelerating fling momentum must NOT be zeroed by above-viewport tool expansion!
+        _ = lab.triggerAboveViewportExpansion()
+        XCTAssertLessThan(lab.scroll.velocity, -350, "Anchor compensation must preserve active fling momentum")
+
+        // 4. Touching moving content immediately stops stale fling momentum!
+        lab.handleTouchScroll(deltaY: 0, began: true, ended: false)
+        XCTAssertEqual(lab.scroll.velocity, 0, accuracy: 0.01, "Touching moving transcript must immediately arrest momentum")
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: 0)
+        XCTAssertEqual(lab.scroll.velocity, 0, accuracy: 0.01, "Lifting stationary finger must NOT resume old fling")
+
+        // 5. Verify compact 89pt landscape viewport reaches the live tail without clipping!
+        let landscapeVP = CGRect(x: 0, y: 146, width: 667, height: 89)
+        ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
+        ctx.setEraProgress(5.0)
+        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, eraProgress: 5.0, pressedID: nil)
+        _ = ctx.finishScene()
+        XCTAssertTrue(lab.handleAction(id: "stream_jump_live"))
+        XCTAssertEqual(lab.scroll.viewportExtent, 89.0, accuracy: 0.5, "Compact landscape Stream must use actual 89pt viewport height, not 200pt desktop floor")
+        XCTAssertEqual(lab.scroll.offset, lab.scroll.maxOffset, accuracy: 0.5)
+        ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
+        ctx.setEraProgress(5.0)
+        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, eraProgress: 5.0, pressedID: nil)
+        let landScene = ctx.finishScene()
+        // Final revealed card bottom AND its final prose line / cursor (~34pt above card bottom) must be 100% inside the 89pt landscape viewport!
+        let lastCard = try XCTUnwrap(
+            landScene.hitRegions.filter({ $0.groupID == "stream_transcript_scroll" }).max(by: { $0.rectPt.maxY < $1.rectPt.maxY }),
+            "Expected visible transcript cards in 89pt landscape viewport"
+        )
+        XCTAssertLessThanOrEqual(lastCard.rectPt.maxY, landscapeVP.maxY + 1.0, "Final Stream card bottom must fit inside 89pt landscape viewport")
+        XCTAssertGreaterThanOrEqual(lastCard.rectPt.maxY - 34.0, landscapeVP.minY + 10.0, "Final prose line and streaming cursor must sit cleanly inside the 89pt landscape viewport (not clipped above top)")
+
+        // 6. Verify 4.999 == 5.0 pixel-identical mobile Stream offscreen GPU render!
+        let (img4999, _) = try comp.encodeOffscreen(scene: renderFrame(era: 4.999))
+        let (img5000, _) = try comp.encodeOffscreen(scene: renderFrame(era: 5.0))
+        XCTAssertEqual(extractRGBA(img4999), extractRGBA(img5000), "4.999 must render pixel-identically to 5.0 in mobile Stream")
+    }
+
+    @MainActor
+    func testMobileCalendarInterruptedZoomInspectorAndNonOverlapping7D() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let cal = Calendar36kLab()
+        cal.configureForMobile(defaultVisibleDays: 1.0, defaultHourHeight: 66.0)
+
+        let cardR = CGRect(x: 14, y: 170, width: 374, height: 530)
+        func renderCal(era: Float = 5.0) -> RenderScene {
+            ctx.beginFrame(viewportPt: CGSize(width: 402, height: 874), scale: 3.0, isLightMode: false, time: 1.0)
+            ctx.setEraProgress(era)
+            cal.buildMobileScene(ctx: ctx, gridCardRect: cardR, eraProgress: era, pressedID: nil)
+            return ctx.finishScene()
+        }
+        _ = renderCal()
+
+        // 1. Reproduce Astra's P0 crash scenario: 1D -> tap 7D -> immediately grab & hold at ~42 ms!
+        cal.setVisibleDaysPreset(7.0)
+        for i in 1...5 {
+            _ = cal.step(dt: 1.0 / 120.0, now: Double(i) / 120.0)
+        }
+        cal.handleTouchPan2D(deltaX: 0, deltaY: 0, began: true, ended: false)
+        for i in 6...30 {
+            _ = cal.step(dt: 1.0 / 120.0, now: Double(i) / 120.0)
+            _ = renderCal() // Must NEVER crash with out-of-bounds dayHeaders indexing!
+        }
+        cal.handleTouchPan2D(deltaX: 0, deltaY: 0, began: false, ended: true, releaseVelX: -500, releaseVelY: -300)
+        XCTAssertLessThan(cal.scrollX.velocity, -400)
+        // Touching moving calendar must immediately stop stale momentum
+        cal.handleTouchPan2D(deltaX: 0, deltaY: 0, began: true, ended: false)
+        XCTAssertEqual(cal.scrollX.velocity, 0, accuracy: 0.01)
+        XCTAssertEqual(cal.scrollY.velocity, 0, accuracy: 0.01)
+        cal.handleTouchPan2D(deltaX: 0, deltaY: 0, began: false, ended: true, releaseVelX: 0, releaseVelY: 0)
+        XCTAssertEqual(cal.scrollX.velocity, 0, accuracy: 0.01)
+
+        // 2. Verify Event Inspector full-surface hit isolation above underlying events
+        cal.configureForMobile(defaultVisibleDays: 3.0, defaultHourHeight: 66.0)
+        cal.selectDemoMiddayEvent()
+        let inspScene = renderCal()
+        let inspR = cal.inspectorRect
+        XCTAssertFalse(inspR.isEmpty)
+        let bgHit = inspScene.hitTest(pointPt: CGPoint(x: inspR.minX + 40, y: inspR.midY))
+        XCTAssertEqual(bgHit?.id, "lab13_insp_bg", "Tapping inspector title/background must be consumed by inspector, never underlying event!")
+
+        // 3. Verify 7D mobile event hit regions NEVER overlap horizontally within the same day & overlapping time!
+        cal.selectedEventID = nil
+        cal.configureForMobile(defaultVisibleDays: 7.0, defaultHourHeight: 66.0)
+        let scene7D = renderCal()
+        let evHits = scene7D.hitRegions.filter { $0.id.hasPrefix("lab13_ev_") }
+        XCTAssertGreaterThan(evHits.count, 50)
+        for i in 0..<evHits.count {
+            let a = evHits[i].rectPt
+            for j in (i + 1)..<evHits.count {
+                let b = evHits[j].rectPt
+                if a.minY < b.maxY - 0.5 && b.minY < a.maxY - 0.5 {
+                    let overlapX = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+                    XCTAssertLessThanOrEqual(overlapX, 0.05, "7D event hit regions must never horizontally overlap (\(evHits[i].id) vs \(evHits[j].id): \(overlapX)pt)")
+                }
+            }
+        }
+
+        // 4. Verify Today during an in-flight 1D->7D preset zoom lands on May 11 (todayDayIndex)!
+        cal.configureForMobile(defaultVisibleDays: 1.0, defaultHourHeight: 66.0)
+        _ = renderCal()
+        cal.setVisibleDaysPreset(7.0)
+        for i in 1...5 {
+            _ = cal.step(dt: 1.0 / 120.0, now: 1.0 + Double(i) / 120.0)
+        }
+        cal.jumpToToday()
+        for i in 1...90 {
+            _ = cal.step(dt: 1.0 / 120.0, now: 1.1 + Double(i) / 120.0)
+        }
+        let landedDay = cal.currentDayAt(viewportFrac: 0.0)
+        XCTAssertEqual(landedDay, Float(Calendar36kLab.todayDayIndex), accuracy: 0.25, "Today during preset zoom must land on May 11")
+
+        // 5. Verify disabling a calendar, scrolling offscreen, and re-enabling before fade completes cleans exitingByDay!
+        cal.configureForMobile(defaultVisibleDays: 3.0, defaultHourHeight: 66.0)
+        _ = renderCal()
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_0")) // disable calendar 0
+        _ = cal.step(dt: 1.0 / 60.0, now: 2.0)
+        cal.handleTouchPan2D(deltaX: 1200, deltaY: 0, began: true, ended: false)
+        cal.handleTouchPan2D(deltaX: 0, deltaY: 0, began: false, ended: true, releaseVelX: 0, releaseVelY: 0)
+        _ = renderCal()
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_0")) // re-enable calendar 0 while original day is offscreen
+        for i in 1...120 {
+            _ = cal.step(dt: 1.0 / 60.0, now: 2.1 + Double(i) / 60.0)
+        }
+        XCTAssertFalse(cal.isAnimating, "Re-enabling a calendar after scrolling offscreen must not leave exitingByDay stuck animating")
+        let afterReenable = renderCal()
+        XCTAssertGreaterThan(afterReenable.hitRegions.filter { $0.id.hasPrefix("lab13_ev_") }.count, 10, "Event interactivity must be restored")
+
+        // 6. Verify compact landscape bounds keep gridViewport and inspector strictly inside cardR!
+        let landscapeCard = CGRect(x: 14, y: 140, width: 639, height: 100)
+        cal.selectDemoMiddayEvent()
+        ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
+        ctx.setEraProgress(5.0)
+        cal.buildMobileScene(ctx: ctx, gridCardRect: landscapeCard, eraProgress: 5.0, pressedID: nil)
+        _ = ctx.finishScene()
+        XCTAssertLessThanOrEqual(cal.gridViewportRect.maxY, landscapeCard.maxY + 0.5)
+        XCTAssertLessThanOrEqual(cal.inspectorRect.maxY, landscapeCard.maxY + 0.5)
+
+        // 7. Verify 4.999 == 5.0 pixel-identical mobile Calendar offscreen GPU render!
+        let (img4999, _) = try comp.encodeOffscreen(scene: renderCal(era: 4.999))
+        let (img5000, _) = try comp.encodeOffscreen(scene: renderCal(era: 5.0))
+        XCTAssertEqual(extractRGBA(img4999), extractRGBA(img5000), "4.999 must render pixel-identically to 5.0 in mobile Calendar")
+    }
 }

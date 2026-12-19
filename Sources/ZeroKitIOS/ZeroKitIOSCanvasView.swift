@@ -27,6 +27,8 @@ public protocol ZeroKitIOSPageController: AnyObject {
     func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool
     func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval)
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool)
+    func shouldAllowPinch(at pointPt: CGPoint) -> Bool
+    func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
 }
 
 public extension ZeroKitIOSPageController {
@@ -42,6 +44,8 @@ public extension ZeroKitIOSPageController {
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
         handleTouchEnded(pointPt: pointPt, time: time, cancelled: cancelled)
     }
+    func shouldAllowPinch(at pointPt: CGPoint) -> Bool { false }
+    func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
 }
 
 /// Native iOS SF Symbol rasterizer bridging UIKit's SF Symbol vector engine into `GlyphAtlas`.
@@ -73,7 +77,7 @@ public enum IOSSymbolRasterizer {
 /// Single `UIView` Metal host for iOS / iPadOS (120 Hz ProMotion `CADisplayLink`, true 0 Hz idle,
 /// Display P3 `CAMetalLayer`, direct touch routing, and lazy `UIAccessibilityElement` projection).
 @MainActor
-public final class ZeroKitIOSCanvasView: UIView {
+public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
     public override class var layerClass: AnyClass { CAMetalLayer.self }
     public var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
@@ -111,11 +115,15 @@ public final class ZeroKitIOSCanvasView: UIView {
         var currentPt: CGPoint
         var pressedID: String?
         var claimed: Bool
+        var tapDisqualified: Bool = false
     }
     private var trackedTouches: [ObjectIdentifier: TrackedTouch] = [:]
     private var primaryTouchID: ObjectIdentifier?
     private var activeTouchPt: CGPoint?
     private var pressedHitID: String?
+    private var pinchRecognizer: UIPinchGestureRecognizer?
+    private var lastPinchScale: CGFloat = 1.0
+    private var isPinchActive: Bool = false
     private var cachedAXElements: [UIAccessibilityElement]?
     private var cachedAXGeneration: UInt64 = 0
     private var sceneGeneration: UInt64 = 0
@@ -145,6 +153,14 @@ public final class ZeroKitIOSCanvasView: UIView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ZeroKitIOSCanvasView, _) in
             self.syncAppearanceFromTraitCollection()
         }
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
+        pinch.delegate = self
+        pinch.cancelsTouchesInView = false
+        pinch.delaysTouchesBegan = false
+        pinch.delaysTouchesEnded = false
+        addGestureRecognizer(pinch)
+        pinchRecognizer = pinch
     }
 
     required init?(coder: NSCoder) {
@@ -334,7 +350,69 @@ public final class ZeroKitIOSCanvasView: UIView {
         return metrics.wasSubmitted
     }
 
-    // MARK: - Direct Single-UIView Simultaneous Multi-Touch Routing
+    // MARK: - Direct Single-UIView Simultaneous Multi-Touch & Pinch Routing
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === pinchRecognizer {
+            return controller?.shouldAllowPinch(at: touch.location(in: self)) ?? false
+        }
+        return true
+    }
+
+    public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pinchRecognizer {
+            guard gestureRecognizer.numberOfTouches >= 2 else { return false }
+            let p0 = gestureRecognizer.location(ofTouch: 0, in: self)
+            let p1 = gestureRecognizer.location(ofTouch: 1, in: self)
+            return (controller?.shouldAllowPinch(at: p0) ?? false) && (controller?.shouldAllowPinch(at: p1) ?? false)
+        }
+        return true
+    }
+
+    @objc private func onPinch(_ gr: UIPinchGestureRecognizer) {
+        let center = gr.location(in: self)
+        switch gr.state {
+        case .began:
+            isPinchActive = true
+            lastPinchScale = max(0.05, gr.scale)
+            // Permanently disqualify all participating pinch touches from tap dispatch on lift
+            for tid in trackedTouches.keys {
+                if let pt = trackedTouches[tid]?.currentPt,
+                   (controller?.shouldAllowPinch(at: pt) ?? false) {
+                    trackedTouches[tid]?.pressedID = nil
+                    trackedTouches[tid]?.tapDisqualified = true
+                }
+            }
+            if let pid = primaryTouchID, trackedTouches[pid]?.tapDisqualified == true {
+                pressedHitID = nil
+            }
+            controller?.handlePinch(delta: 0, centerPt: center, began: true, ended: false)
+            requestRender(immediateWake: true)
+        case .changed:
+            for tid in trackedTouches.keys {
+                if let pt = trackedTouches[tid]?.currentPt,
+                   (controller?.shouldAllowPinch(at: pt) ?? false) {
+                    trackedTouches[tid]?.pressedID = nil
+                    trackedTouches[tid]?.tapDisqualified = true
+                }
+            }
+            let curScale = max(0.05, gr.scale)
+            let ratio = curScale / max(0.05, lastPinchScale)
+            lastPinchScale = curScale
+            let logDelta = Float(log2(ratio))
+            // Map log2(scaleRatio) cleanly into Calendar36kLab's log2 zoom space (delta * 1.55 == log2 change)
+            let normalizedDelta = max(-0.45, min(0.45, logDelta / 1.55))
+            controller?.handlePinch(delta: normalizedDelta, centerPt: center, began: false, ended: false)
+            requestRender(immediateWake: true)
+        case .ended, .cancelled, .failed:
+            isPinchActive = false
+            lastPinchScale = 1.0
+            controller?.handlePinch(delta: 0, centerPt: center, began: false, ended: true)
+            requestRender(immediateWake: true)
+        default:
+            break
+        }
+    }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
@@ -360,6 +438,7 @@ public final class ZeroKitIOSCanvasView: UIView {
             tr.currentPt = pt
             if hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) > 8 {
                 tr.pressedID = nil
+                tr.tapDisqualified = true
             }
             trackedTouches[tid] = tr
             if tid == primaryTouchID {
@@ -378,11 +457,11 @@ public final class ZeroKitIOSCanvasView: UIView {
             let tid = ObjectIdentifier(touch)
             guard let tr = trackedTouches.removeValue(forKey: tid) else { continue }
             let pt = touch.location(in: self)
-            let wasTap = hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) <= 10
+            let wasTap = hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) <= 8
             if tr.claimed {
                 controller?.handleTouchEnded(id: tid, pointPt: pt, time: touch.timestamp, cancelled: false)
             }
-            if wasTap, let id = tr.pressedID ?? lastScene?.hitTest(pointPt: pt)?.id {
+            if !tr.tapDisqualified, !isPinchActive, wasTap, let id = tr.pressedID {
                 controller?.handleTap(id: id, pointPt: pt)
             }
             if tid == primaryTouchID {

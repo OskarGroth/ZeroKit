@@ -231,8 +231,42 @@ public final class Calendar36kLab {
     private var logDaysSpring = Spring1D.apple(response: 0.30, dampingFraction: 0.88, initial: log2f(7.0))
     /// Smoothly interpolated hour row height (46pt ... 104pt)
     public var hourHeightSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.86, initial: 76.0)
+    public var maxPinchDays: Float = 14.0
     public var currentVisibleDays: Float { max(1.0, min(14.0, exp2f(logDaysSpring.position))) }
     public var targetVisibleDays: Float { max(1.0, min(14.0, exp2f(logDaysSpring.target))) }
+    public var gridViewportRect: CGRect { lastGridViewport }
+    public var inspectorRect: CGRect { lastInspectorRectPt }
+
+    public func calendarAlpha(at index: Int) -> Float {
+        guard index >= 0 && index < calendarAlphaSprings.count else { return 1.0 }
+        return max(0, min(1, calendarAlphaSprings[index].position))
+    }
+
+    public var activeEventTotalCount: Int {
+        ensureDataLoaded()
+        var total = 0
+        for i in 0..<12 where ((enabledCalendarsMask >> UInt16(i)) & 1) != 0 {
+            total += calendarEventCounts[i]
+        }
+        return total
+    }
+
+    public func configureForMobile(defaultVisibleDays: Float = 3.0, defaultHourHeight: Float = 66.0) {
+        maxPinchDays = 7.0
+        let clamped = max(1.0, min(maxPinchDays, defaultVisibleDays))
+        logDaysSpring.snap(to: log2f(clamped))
+        hourHeightSpring.snap(to: defaultHourHeight)
+    }
+
+    public func selectDemoMiddayEvent() {
+        ensureDataLoaded()
+        let segs = layoutSegments(forDay: Self.todayDayIndex)
+        if let pick = segs.first(where: { $0.startMinute >= 9 * 60 && $0.startMinute <= 11 * 60 + 30 && ($0.endMinute - $0.startMinute) >= 45 && ($0.endMinute - $0.startMinute) < 600 }) {
+            selectedEventID = pick.eventID
+        } else if let first = segs.first {
+            selectedEventID = first.eventID
+        }
+    }
 
     private var hasInitializedScroll = false
     private var lastGridViewport: CGRect = .zero
@@ -642,6 +676,17 @@ public final class Calendar36kLab {
                 exitingByDay[day] = dayExiting
             }
         }
+        // Clean up re-enabled calendars across ALL retained offscreen days too (prevents stuck exitingByDay / suppressed hits!)
+        for day in Array(exitingByDay.keys) where !lastVisibleDayRange.contains(day) {
+            if var list = exitingByDay[day] {
+                list.removeAll { ((newMask >> UInt16($0.seg.calendarIndex)) & 1) != 0 }
+                if list.isEmpty {
+                    exitingByDay.removeValue(forKey: day)
+                } else {
+                    exitingByDay[day] = list
+                }
+            }
+        }
 
         // 2. Apply new mask, drive per-calendar alpha/scale springs, and invalidate cached day layouts!
         enabledCalendarsMask = newMask
@@ -755,8 +800,13 @@ public final class Calendar36kLab {
     public func jumpToToday() {
         isStressTestRunning = false
         isZoomAnchoring = false
+        // Settle any in-flight preset zoom before computing absolute day-width target so Today always lands on May 11!
+        if !logDaysSpring.isSettled {
+            logDaysSpring.snap(to: logDaysSpring.position)
+        }
         let vpW = max(80.0, Float(lastGridViewport.width))
         let dayW = vpW / currentVisibleDays
+        scrollX.updateExtents(content: Float(Self.totalDays) * dayW, viewport: vpW)
         let targetX = max(0, min(scrollX.maxOffset, Float(Self.todayDayIndex) * dayW))
         let targetY = max(0, min(scrollY.maxOffset, 8.0 * Float(hourHeightSpring.position)))
         targetScrollXSpring.position = scrollX.offset
@@ -834,7 +884,10 @@ public final class Calendar36kLab {
         if !exitingByDay.isEmpty {
             var emptyDays: [Int] = []
             for (day, list) in exitingByDay {
-                let kept = list.filter { calendarAlphaSprings[$0.seg.calendarIndex].position > 0.01 }
+                let kept = list.filter {
+                    let isOn = ((enabledCalendarsMask >> UInt16($0.seg.calendarIndex)) & 1) != 0
+                    return !isOn && calendarAlphaSprings[$0.seg.calendarIndex].position > 0.01
+                }
                 if kept.isEmpty {
                     emptyDays.append(day)
                 } else if kept.count != list.count {
@@ -911,6 +964,40 @@ public final class Calendar36kLab {
         scrollX.applyDelta(deltaX, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
     }
 
+    public func handleTouchPan2D(
+        deltaX: Float,
+        deltaY: Float,
+        began: Bool,
+        ended: Bool,
+        releaseVelX: Float = 0,
+        releaseVelY: Float = 0
+    ) {
+        isStressTestRunning = false
+        isAnimatingToTargetX = false
+        isAnimatingToTargetY = false
+        isZoomAnchoring = false
+        if began {
+            // Interrupt any in-flight preset zoom immediately so dayW & horizontal extents stay in sync!
+            if !logDaysSpring.isSettled {
+                logDaysSpring.snap(to: logDaysSpring.position)
+                if lastGridViewport.width > 40 {
+                    let vpW = Float(lastGridViewport.width)
+                    let curDayW = vpW / currentVisibleDays
+                    scrollX.updateExtents(content: Float(Self.totalDays) * curDayW, viewport: vpW)
+                }
+            }
+            // Touching moving content immediately arrests stale fling momentum
+            scrollX.velocity = 0
+            scrollY.velocity = 0
+        }
+        scrollX.applyDelta(deltaX, isPreciseTrackpad: true, isGestureBegan: began, isGestureEnded: ended)
+        scrollY.applyDelta(deltaY, isPreciseTrackpad: true, isGestureBegan: began, isGestureEnded: ended)
+        if ended {
+            scrollX.velocity = abs(releaseVelX) > 60 ? releaseVelX : 0
+            scrollY.velocity = abs(releaseVelY) > 60 ? releaseVelY : 0
+        }
+    }
+
     public func handlePinch(delta: Float, pointerPt: CGPoint? = nil) {
         isStressTestRunning = false
         isAnimatingToTargetX = false
@@ -922,7 +1009,7 @@ public final class Calendar36kLab {
             frac = 0.5
         }
         let anchorDay = currentDayAt(viewportFrac: frac)
-        let nextLog = max(0.0, min(log2f(14.0), logDaysSpring.position - delta * 1.55))
+        let nextLog = max(0.0, min(log2f(maxPinchDays), logDaysSpring.position - delta * 1.55))
         logDaysSpring.snap(to: nextLog)
         zoomAnchorDay = anchorDay
         zoomAnchorFrac = frac
@@ -968,6 +1055,20 @@ public final class Calendar36kLab {
                     selectedEventID = eid
                     return true
                 }
+            }
+            if id.hasPrefix("lab13_day_focus_") {
+                if let day = Int(id.dropFirst("lab13_day_focus_".count)), day >= 0 && day < Self.totalDays {
+                    isStressTestRunning = false
+                    isAnimatingToTargetX = false
+                    zoomAnchorDay = Float(day) + 0.5
+                    zoomAnchorFrac = 0.5
+                    isZoomAnchoring = true
+                    logDaysSpring.target = log2f(1.0)
+                    return true
+                }
+            }
+            if id == "lab13_insp_bg" {
+                return true
             }
             return false
         }
@@ -1634,5 +1735,511 @@ public final class Calendar36kLab {
             return String(format: "%d,%03d", n / 1000, n % 1000)
         }
         return "\(n)"
+    }
+
+    // MARK: - Mobile 6-Era Touch-Native Scene Builder (iOS Portrait & Landscape)
+
+    public typealias MobileButtonDrawer = (
+        _ ctx: RenderContext,
+        _ id: String,
+        _ rect: CGRect,
+        _ label: String,
+        _ symbol: String?,
+        _ isActive: Bool,
+        _ isHovered: Bool,
+        _ fontSizePt: CGFloat,
+        _ radiusPt: Float,
+        _ clipPt: CGRect?,
+        _ layer: RenderLayer,
+        _ zOrder: Int
+    ) -> Void
+
+    public func buildMobileScene(
+        ctx: RenderContext,
+        gridCardRect cardR: CGRect,
+        eraProgress: Float,
+        pressedID: String?,
+        drawButton: MobileButtonDrawer? = nil
+    ) {
+        ensureDataLoaded()
+
+        let p = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
+        let is1984 = (p < 0.5)
+        let is2001 = (p >= 0.5 && p < 1.5)
+        let isIOS1 = (p >= 1.5 && p < 2.5)
+        let isIOS6 = (p >= 2.5 && p < 3.5)
+        let isIOS7 = (p >= 3.5 && p < 4.5)
+        let isModern = (p >= 4.5)
+
+        let cardIsLight: Bool
+        let cardBg: SIMD4<Float>
+        let headerBg: SIMD4<Float>
+        let headerBotBg: SIMD4<Float>?
+        let cardBorder: SIMD4<Float>
+        let cardRadius: Float
+        let cardBorderW: Float
+
+        if is1984 {
+            cardIsLight = true
+            cardBg = SIMD4(1, 1, 1, 1)
+            headerBg = SIMD4(1, 1, 1, 1)
+            headerBotBg = nil
+            cardBorder = SIMD4(0, 0, 0, 1)
+            cardRadius = 0
+            cardBorderW = 1.5
+        } else if is2001 {
+            cardIsLight = true
+            cardBg = SIMD4(0.992, 0.994, 0.998, 1)
+            headerBg = SIMD4(0.945, 0.958, 0.980, 1)
+            headerBotBg = SIMD4(0.885, 0.905, 0.940, 1)
+            cardBorder = SIMD4(0.64, 0.71, 0.80, 0.96)
+            cardRadius = 8
+            cardBorderW = 1.0
+        } else if isIOS1 {
+            cardIsLight = true
+            cardBg = SIMD4(1, 1, 1, 1)
+            headerBg = SIMD4(0.940, 0.952, 0.970, 1)
+            headerBotBg = SIMD4(0.870, 0.888, 0.916, 1)
+            cardBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
+            cardRadius = 10
+            cardBorderW = 1.0
+        } else if isIOS6 {
+            cardIsLight = ctx.isLightMode
+            cardBg = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.118, 0.130, 0.158, 1.0)
+            headerBg = cardIsLight ? SIMD4(0.945, 0.955, 0.972, 1) : SIMD4(0.165, 0.180, 0.214, 1.0)
+            headerBotBg = cardIsLight ? SIMD4(0.880, 0.896, 0.922, 1) : SIMD4(0.125, 0.138, 0.168, 1.0)
+            cardBorder = cardIsLight ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.04, 0.05, 0.07, 0.96)
+            cardRadius = 10
+            cardBorderW = 1.0
+        } else if isIOS7 {
+            cardIsLight = ctx.isLightMode
+            cardBg = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.105, 0.105, 0.114, 1.0)
+            headerBg = cardIsLight ? SIMD4(0.972, 0.972, 0.978, 1) : SIMD4(0.135, 0.135, 0.146, 1.0)
+            headerBotBg = nil
+            cardBorder = cardIsLight ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
+            cardRadius = 9
+            cardBorderW = 0.5
+        } else {
+            cardIsLight = ctx.isLightMode
+            cardBg = cardIsLight ? SIMD4(0.990, 0.992, 0.996, 1.0) : SIMD4(0.088, 0.094, 0.110, 1.0)
+            headerBg = cardIsLight ? SIMD4(0.955, 0.960, 0.972, 1.0) : SIMD4(0.118, 0.125, 0.146, 1.0)
+            headerBotBg = nil
+            cardBorder = cardIsLight ? SIMD4(0, 0, 0, 0.10) : SIMD4(1, 1, 1, 0.11)
+            cardRadius = 14
+            cardBorderW = 0.75
+        }
+
+        let primaryInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.06, 0.07, 0.10, 0.98) : SIMD4(0.95, 0.96, 0.99, 0.98))
+        let secondaryInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.88)
+            : (cardIsLight ? SIMD4(0.26, 0.29, 0.36, 0.96) : SIMD4(0.76, 0.80, 0.88, 0.96))
+        let mutedInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.84)
+            : (cardIsLight ? SIMD4(0.30, 0.33, 0.40, 0.96) : SIMD4(0.74, 0.78, 0.85, 0.96))
+        let accentCol: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.0, 0.36, 0.82, 1.0) : SIMD4(0.32, 0.72, 1.0, 1.0))
+
+        let gridLine: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.22)
+            : (cardIsLight ? SIMD4(0, 0, 0, 0.08) : SIMD4(1, 1, 1, 0.08))
+        let halfLine: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.10)
+            : (cardIsLight ? SIMD4(0, 0, 0, 0.038) : SIMD4(1, 1, 1, 0.036))
+        let dayDiv: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.55)
+            : (cardIsLight ? SIMD4(0, 0, 0, 0.11) : SIMD4(1, 1, 1, 0.10))
+
+        // Card Container
+        if is1984 {
+            ctx.addRect(cardR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), layer: .cards, bypassEraMorph: true)
+        } else if isIOS1 || (isIOS6 && cardIsLight) {
+            ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), layer: .cards, bypassEraMorph: true)
+        } else if isModern || is2001 {
+            ctx.addSoftShadow(cardR, radiusPt: cardRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, cardIsLight ? 0.09 : 0.34), occluderOpaque: true, layer: .cards)
+        }
+        ctx.addRect(cardR, radiusPt: cardRadius, fill: cardBg, border: cardBorder, borderWidthPt: cardBorderW, continuous: isModern, layer: .cards, bypassEraMorph: true)
+
+        let gutterW: CGFloat = 46
+        let headerH: CGFloat = min(46, max(28, cardR.height * 0.35))
+        let gridViewport = CGRect(
+            x: cardR.minX + gutterW,
+            y: cardR.minY + headerH,
+            width: max(40, cardR.width - gutterW - 2),
+            height: max(20, cardR.height - headerH - 2)
+        )
+        lastTimeGutterW = gutterW
+        lastHeaderH = headerH
+
+        let visDays = currentVisibleDays
+        let prevVpW = lastGridViewport.width
+        let dayW = gridViewport.width / CGFloat(visDays)
+        let hourH = CGFloat(hourHeightSpring.position)
+        let totalW = CGFloat(Self.totalDays) * dayW
+        let totalH = 24.0 * hourH
+
+        if hasInitializedScroll && prevVpW > 40 && abs(prevVpW - gridViewport.width) > 0.5 {
+            let oldDayW = prevVpW / CGFloat(visDays)
+            let centerDay = (CGFloat(scrollX.offset) + prevVpW * 0.5) / max(1.0, oldDayW)
+            scrollX.updateExtents(content: Float(totalW), viewport: Float(gridViewport.width))
+            scrollX.snapTo(max(0, min(scrollX.maxOffset, Float(centerDay * dayW - gridViewport.width * 0.5))))
+        } else {
+            scrollX.updateExtents(content: Float(totalW), viewport: Float(gridViewport.width))
+        }
+        scrollY.updateExtents(content: Float(totalH), viewport: Float(gridViewport.height))
+        lastGridViewport = gridViewport
+        lastDayWidthPt = dayW
+        lastHourHeightPt = hourH
+
+        if !hasInitializedScroll {
+            hasInitializedScroll = true
+            let initX = max(0, min(scrollX.maxOffset, Float(Self.todayDayIndex) * Float(dayW)))
+            let initY = max(0, min(scrollY.maxOffset, 7.65 * Float(hourH)))
+            scrollX.snapTo(initX)
+            scrollY.snapTo(initY)
+        }
+
+        let offX = CGFloat(scrollX.offset)
+        let offY = CGFloat(scrollY.offset)
+        let safeDayW = max(1.0, dayW)
+        let safeHourH = max(1.0, hourH)
+        let firstDay = max(0, min(Self.totalDays - 1, Int(floor(offX / safeDayW))))
+        let lastDay = max(firstDay, min(Self.totalDays - 1, Int(floor((offX + gridViewport.width - 0.01) / safeDayW))))
+        lastVisibleDayRange = firstDay...lastDay
+        let firstHour = max(0, min(23, Int(floor(offY / safeHourH))))
+        let lastHour = max(firstHour, min(24, Int(ceil((offY + gridViewport.height) / safeHourH))))
+
+        // Sticky Top Header & Left Gutter Divider
+        let innerClip = cardR.insetBy(dx: 1, dy: 1)
+        let headerBarR = CGRect(x: cardR.minX + 1, y: cardR.minY + 1, width: cardR.width - 2, height: headerH - 1)
+        ctx.addRect(headerBarR, radiusPt: 0, fill: headerBg, fillBottom: headerBotBg, clipPt: innerClip, layer: .cards, bypassEraMorph: true)
+        ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY + headerH - 1, width: cardR.width, height: is1984 ? 1.25 : 1.0), fill: is1984 ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassEraMorph: true)
+        ctx.addRect(CGRect(x: cardR.minX + gutterW - 1, y: cardR.minY, width: is1984 ? 1.25 : 1.0, height: cardR.height), fill: is1984 ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassEraMorph: true)
+
+        let leadMeta = Self.dayHeaders[firstDay]
+        let isCompactHead = headerH < 40
+        ctx.drawText(leadMeta.monthShort, xPt: Float(cardR.minX + 7), yPt: Float(cardR.minY + (isCompactHead ? 3.5 : 9)), role: .bold, sizePt: isCompactHead ? 10.0 : 11.5, color: primaryInk, clipPt: headerBarR, layer: .cards)
+        ctx.drawText("2026", xPt: Float(cardR.minX + 7), yPt: Float(cardR.minY + (isCompactHead ? 16.0 : 25)), role: .monoMedium, sizePt: isCompactHead ? 8.5 : 9.5, color: mutedInk, clipPt: headerBarR, layer: .cards)
+
+        let headerClip = CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: headerH)
+        let weekendBg = is1984
+            ? SIMD4<Float>(0, 0, 0, 0.04)
+            : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.024) : SIMD4<Float>(1, 1, 1, 0.020))
+        let todayColBg = is1984
+            ? SIMD4<Float>(0, 0, 0, 0.03)
+            : SIMD4<Float>(accentCol.x, accentCol.y, accentCol.z, cardIsLight ? 0.045 : 0.060)
+        let topLblSz: CGFloat = isCompactHead ? 8.5 : 9.5
+        let topLblY: CGFloat = cardR.minY + (isCompactHead ? 2.5 : 6.0)
+        let pillSz: CGFloat = isCompactHead ? max(14, min(17, headerH - 14)) : (dayW < 54 ? 20 : 22)
+        let pillY: CGFloat = isCompactHead ? (cardR.minY + headerH - pillSz - 2.0) : (cardR.minY + 20.0)
+        let dayNumSz: CGFloat = isCompactHead ? 10.5 : (dayW < 56 ? 11.5 : 13.5)
+        let dayNumY = Float(isCompactHead ? (pillY + (pillSz - dayNumSz) * 0.5 - 1.0) : (cardR.minY + (dayW < 56 ? 24.5 : 23.5)))
+
+        for day in firstDay...lastDay {
+            let x = gridViewport.minX + CGFloat(day) * dayW - offX
+            let colR = CGRect(x: x, y: gridViewport.minY, width: dayW, height: gridViewport.height)
+            let isToday = (day == Self.todayDayIndex)
+            let meta = Self.dayHeaders[day]
+
+            if isToday {
+                ctx.addRect(colR, fill: todayColBg, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+            } else if meta.isWeekend {
+                ctx.addRect(colR, fill: weekendBg, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+            }
+            ctx.addRect(CGRect(x: round(x), y: cardR.minY + 4, width: 1, height: cardR.height - 6), fill: dayDiv, clipPt: CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: cardR.height), layer: .cards, bypassEraMorph: true)
+
+            let topLbl = dayW < 54 ? String(meta.weekday.prefix(1)) : ((meta.domInt == 1 || day == firstDay) && dayW >= 78 ? meta.weekdayMonth : meta.weekday)
+            let topW = Float(ctx.atlas.measureWidth(text: topLbl, role: .semibold, sizePt: topLblSz))
+            let midX = Float(x + dayW * 0.5)
+            ctx.drawText(topLbl, xPt: midX - topW * 0.5, yPt: Float(topLblY), role: .semibold, sizePt: topLblSz, color: isToday ? accentCol : mutedInk, clipPt: headerClip, layer: .cards)
+
+            let numW = Float(ctx.atlas.measureWidth(text: meta.domStr, role: .bold, sizePt: dayNumSz))
+            if isToday {
+                let todayPillFill = is1984 ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.0, 0.35, 0.80, 1.0)
+                ctx.addRect(CGRect(x: x + dayW * 0.5 - pillSz * 0.5, y: pillY, width: pillSz, height: pillSz), radiusPt: is1984 ? 0 : Float(pillSz * 0.5), fill: todayPillFill, clipPt: headerClip, layer: .cards, bypassEraMorph: true)
+                ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: SIMD4(1, 1, 1, 1), clipPt: headerClip, layer: .cards)
+            } else {
+                ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: meta.isWeekend ? secondaryInk : primaryInk, clipPt: headerClip, layer: .cards)
+            }
+            if visDays > 1.5 {
+                let dayHeadR = CGRect(x: x, y: cardR.minY, width: dayW, height: headerH).intersection(headerClip)
+                if !dayHeadR.isNull && dayHeadR.width >= 16 {
+                    ctx.registerHit(HitRegion(id: "lab13_day_focus_\(day)", rectPt: dayHeadR, clipRectPt: headerClip, zOrder: 40, role: .button, label: "Focus \(meta.weekday) \(meta.monthShort) \(meta.domStr)"))
+                }
+            }
+        }
+
+        // Hour & Half-Hour Gridlines + Left Time Gutter
+        let gutterClip = CGRect(x: cardR.minX, y: gridViewport.minY, width: gutterW - 1, height: gridViewport.height)
+        for h in firstHour...lastHour {
+            let y = gridViewport.minY + CGFloat(h) * hourH - offY
+            if h < 24 {
+                ctx.addRect(CGRect(x: gridViewport.minX, y: round(y), width: gridViewport.width, height: 1), fill: gridLine, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                if hourH >= 48 {
+                    ctx.addRect(CGRect(x: gridViewport.minX, y: round(y + hourH * 0.5), width: gridViewport.width, height: 1), fill: halfLine, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                }
+            }
+            if h > 0 && h < 24 {
+                let lblY = y - 5.5
+                if lblY >= gridViewport.minY + 1.5 && lblY + 11.0 <= gridViewport.maxY - 1.5 {
+                    let lbl = Self.hourLabels[h]
+                    let lw = Float(ctx.atlas.measureWidth(text: lbl, role: .monoMedium, sizePt: 9.0))
+                    ctx.drawText(lbl, xPt: Float(cardR.minX + gutterW - 6) - lw, yPt: Float(lblY), role: .monoMedium, sizePt: 9.0, color: mutedInk, clipPt: gutterClip, layer: .cards)
+                }
+            }
+        }
+
+        // Draw current-time hairline strictly BENEATH event cards & text so event glyphs never lose contrast!
+        let nowY = gridViewport.minY + CGFloat(Self.nowMinuteOfDay) / 60.0 * hourH - offY
+        let nowCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.78, 0.12, 0.12, 1.0)
+        if nowY >= gridViewport.minY - 8 && nowY <= gridViewport.maxY + 8 {
+            ctx.addRect(CGRect(x: gridViewport.minX, y: round(nowY), width: gridViewport.width, height: 1.5), fill: SIMD4(nowCol.x, nowCol.y, nowCol.z, is1984 ? 0.85 : 0.72), clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+        }
+
+        // Direct GPU Instanced Event Cards (36,500 Events · 0 MB Cache · Full 6-Era Fidelity!)
+        lastRenderedSegments.removeAll(keepingCapacity: true)
+        var visTotal = 0
+        var renderedCards = 0
+        let visMinStart = max(0, Int(floor(offY / hourH * 60.0)) - 10)
+        let visMinEnd = min(1440, Int(ceil((offY + gridViewport.height) / hourH * 60.0)) + 10)
+        let padT = max(0.0, min(1.0, (dayW - 56.0) / 60.0))
+        let innerPadX: CGFloat = 1.25 + 1.25 * padT
+        let laneGap: CGFloat = 1.0 + 1.0 * padT
+        let emitPerCardHitRegions = !isAnimating && !isStressTestRunning
+        let hasLaneSprings = !laneSprings.isEmpty
+
+        for day in firstDay...lastDay {
+            let colMinX = gridViewport.minX + CGFloat(day) * dayW - offX + innerPadX
+            let usableW = max(8.0, dayW - innerPadX * 2)
+
+            if let exiting = exitingByDay[day] {
+                for exItem in exiting {
+                    let seg = exItem.seg
+                    if seg.startMinute > visMinEnd || seg.endMinute < visMinStart { continue }
+                    let vis = max(0, min(1, calendarAlphaSprings[seg.calendarIndex].position))
+                    guard vis > 0.01 else { continue }
+                    let ev = events[seg.eventID]
+                    let ex = colMinX + CGFloat(exItem.normX) * usableW
+                    let exAllocW = max(1.0, CGFloat(exItem.normW) * usableW)
+                    let exGap = min(laneGap, max(0, exAllocW - 1.5))
+                    let ew = max(1.25, exAllocW - exGap)
+                    let ey = gridViewport.minY + CGFloat(seg.startMinute) / 60.0 * hourH - offY
+                    let eh = max(15.0, CGFloat(seg.endMinute - seg.startMinute) / 60.0 * hourH - 2.0)
+                    let rawR = CGRect(x: ex, y: ey, width: ew, height: eh)
+                    let sc = CGFloat(0.88 + 0.12 * vis)
+                    let er = CGRect(x: rawR.midX - rawR.width * sc * 0.5, y: rawR.midY - rawR.height * sc * 0.5, width: rawR.width * sc, height: rawR.height * sc)
+                    if er.maxY < gridViewport.minY || er.minY > gridViewport.maxY || er.maxX < gridViewport.minX || er.minX > gridViewport.maxX { continue }
+                    drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: false, is1984: is1984, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: false)
+                }
+            }
+
+            let segs = layoutSegments(forDay: day)
+            visTotal += segs.count
+
+            for seg in segs {
+                if seg.startMinute > visMinEnd { break }
+                if seg.endMinute < visMinStart { continue }
+                let ev = events[seg.eventID]
+                let vis = max(0, min(1, calendarAlphaSprings[seg.calendarIndex].position))
+                guard vis > 0.01 else { continue }
+
+                var normX = seg.normX
+                var normW = seg.normW
+                if hasLaneSprings, let sp = laneSprings[Self.segKey(day: day, eventID: seg.eventID)] {
+                    normX = sp.x.position
+                    normW = sp.w.position
+                }
+
+                let isRightEdge = (seg.laneIndex + seg.laneSpan >= seg.laneCount)
+                let ex = colMinX + CGFloat(normX) * usableW
+                let allocatedW = max(1.0, CGFloat(normW) * usableW)
+                let effGap = isRightEdge ? 0 : min(laneGap, max(0, allocatedW - 1.5))
+                let ew = max(1.25, allocatedW - effGap)
+                let ey = gridViewport.minY + CGFloat(seg.startMinute) / 60.0 * hourH - offY
+                let eh = max(15.0, CGFloat(seg.endMinute - seg.startMinute) / 60.0 * hourH - 2.0)
+                var er = CGRect(x: ex, y: ey, width: ew, height: eh)
+
+                if vis < 0.995 {
+                    let sc = CGFloat(0.88 + 0.12 * vis)
+                    er = CGRect(x: er.midX - er.width * sc * 0.5, y: er.midY - er.height * sc * 0.5, width: er.width * sc, height: er.height * sc)
+                }
+
+                if er.maxY < gridViewport.minY || er.minY > gridViewport.maxY || er.maxX < gridViewport.minX || er.minX > gridViewport.maxX { continue }
+
+                lastRenderedSegments.append((seg, er))
+                renderedCards += 1
+                drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: selectedEventID == seg.eventID, is1984: is1984, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: emitPerCardHitRegions)
+            }
+        }
+        lastVisibleEventCount = visTotal
+        lastRenderedCardCount = renderedCards
+
+        if !emitPerCardHitRegions {
+            ctx.registerHit(HitRegion(id: "lab13_grid_surface", rectPt: gridViewport, zOrder: 18, role: .scrollArea, label: "36,500-Event Calendar Timeline"))
+        }
+
+        // Live Current-Time Gutter Badge & Today Column Edge Dot (hairline already drawn beneath events!)
+        if nowY >= gridViewport.minY - 8 && nowY <= gridViewport.maxY + 8 {
+            if Self.todayDayIndex >= firstDay && Self.todayDayIndex <= lastDay {
+                let todayX = gridViewport.minX + CGFloat(Self.todayDayIndex) * dayW - offX
+                ctx.addRect(CGRect(x: todayX - 3.5, y: round(nowY) - 3.5, width: 7, height: 7), radiusPt: is1984 ? 0 : 3.5, fill: nowCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+            }
+            let nowPill = CGRect(x: cardR.minX + 3, y: round(nowY) - 8, width: gutterW - 7, height: 16)
+            ctx.addRect(nowPill, radiusPt: is1984 ? 0 : 8, fill: nowCol, clipPt: gutterClip, layer: .cardOverlays, bypassEraMorph: true)
+            let nowTxt = "10:38"
+            let nw = Float(ctx.atlas.measureWidth(text: nowTxt, role: .monoMedium, sizePt: 8.5))
+            ctx.drawText(nowTxt, xPt: Float(nowPill.midX) - nw * 0.5, yPt: Float(nowPill.midY - 5.0), role: .monoMedium, sizePt: 8.5, color: SIMD4(1, 1, 1, 1), clipPt: gutterClip, layer: .cardOverlays)
+        }
+
+        // Subtle Overlay Scroll Indicators (Vertical & Horizontal)
+        let sbCol = is1984 ? SIMD4<Float>(0, 0, 0, 0.65) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.25) : SIMD4<Float>(1, 1, 1, 0.28))
+        if scrollY.maxOffset > 1 {
+            let trackH = max(24, gridViewport.height - 12)
+            let thumbH = max(22, trackH * min(1, gridViewport.height / max(1, totalH)))
+            let frac = CGFloat(max(0, min(1, scrollY.offset / max(1, scrollY.maxOffset))))
+            ctx.addRect(CGRect(x: cardR.maxX - 4.5, y: gridViewport.minY + 6 + (trackH - thumbH) * frac, width: 2.5, height: thumbH), radiusPt: is1984 ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+        }
+        if scrollX.maxOffset > 1 {
+            let trackW = max(24, gridViewport.width - 12)
+            let thumbW = max(22, trackW * min(1, gridViewport.width / max(1, totalW)))
+            let frac = CGFloat(max(0, min(1, scrollX.offset / max(1, scrollX.maxOffset))))
+            ctx.addRect(CGRect(x: gridViewport.minX + 6 + (trackW - thumbW) * frac, y: cardR.maxY - 4.5, width: thumbW, height: 2.5), radiusPt: is1984 ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+        }
+
+        // Floating Era-Adapted Event Inspector Pill (strictly inside gridViewport — zero overlap with Era bar!)
+        lastInspectorRectPt = .zero
+        if let eid = selectedEventID, eid >= 0 && eid < events.count, gridViewport.height >= 48 {
+            let ev = events[eid]
+            let cal = Self.calendars[ev.calendarIndex]
+            let col = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? cal.colorLight : cal.colorDark)
+            let inspW: CGFloat = min(336, max(120, gridViewport.width - 12))
+            let inspH: CGFloat = min(58, max(38, gridViewport.height - 8))
+            let inspY = max(gridViewport.minY + 4, gridViewport.maxY - inspH - 8)
+            let inspR = CGRect(x: gridViewport.midX - inspW * 0.5, y: inspY, width: inspW, height: inspH)
+            lastInspectorRectPt = inspR
+            // Register full-surface consuming hit blocker above events (z=22) and below action buttons (z=90)!
+            ctx.registerHit(HitRegion(id: "lab13_insp_bg", rectPt: inspR, zOrder: 85, role: .group, label: "Selected event: \(ev.title)", isInteractive: true))
+            if is1984 {
+                ctx.addRect(inspR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.9), layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(inspR, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.5, layer: .overlay, bypassEraMorph: true)
+            } else if isModern {
+                ctx.addSoftShadow(inspR, radiusPt: 14, sigmaPt: 12, offsetYPt: 4, color: SIMD4(0, 0, 0, cardIsLight ? 0.16 : 0.44), layer: .overlay)
+                ctx.addLiquidGlass(inspR, radiusPt: 14, layer: .overlay)
+                let scrim = cardIsLight ? SIMD4<Float>(0.98, 0.985, 0.995, 0.88) : SIMD4<Float>(0.08, 0.09, 0.115, 0.90)
+                ctx.addRect(inspR.insetBy(dx: 1, dy: 1), radiusPt: 13, fill: scrim, continuous: true, layer: .overlay, bypassEraMorph: true)
+            } else {
+                ctx.addSoftShadow(inspR, radiusPt: 10, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, cardIsLight ? 0.16 : 0.42), layer: .overlay)
+                ctx.addRect(inspR, radiusPt: 10, fill: cardBg, border: cardBorder, borderWidthPt: max(1.0, cardBorderW), layer: .overlay, bypassEraMorph: true)
+            }
+            ctx.addRect(CGRect(x: inspR.minX + 9, y: inspR.minY + 11, width: 3.5, height: inspH - 22), radiusPt: is1984 ? 0 : 1.75, fill: col, layer: .overlay, bypassEraMorph: true)
+
+            let meta = Self.dayHeaders[ev.dayIndex]
+            let endMinMod = (ev.startMinute + ev.durationMinutes) % 1440
+            let timeStr = ev.durationMinutes >= 1440
+                ? "\(meta.monthShort) \(meta.domStr) · All Day"
+                : "\(meta.monthShort) \(meta.domStr) · \(Self.timeStrings[ev.startMinute])-\(Self.timeStrings[endMinMod])\(ev.isOvernight ? " (+1d)" : "")"
+            ctx.drawText(ev.title, xPt: Float(inspR.minX + 18), yPt: Float(inspR.minY + 11), role: .semibold, sizePt: 12.0, color: primaryInk, maxWidthPt: max(60, inspW - 118), clipPt: inspR, layer: .overlay)
+            ctx.drawText("\(cal.name) · \(timeStr)", xPt: Float(inspR.minX + 18), yPt: Float(inspR.minY + 31), role: .monoMedium, sizePt: 9.5, color: secondaryInk, maxWidthPt: max(60, inspW - 118), clipPt: inspR, layer: .overlay)
+
+            let extR = CGRect(x: inspR.maxX - 94, y: inspR.midY - 15, width: 52, height: 30)
+            let clsR = CGRect(x: inspR.maxX - 36, y: inspR.midY - 15, width: 30, height: 30)
+            if let drawButton {
+                drawButton(ctx, "lab13_insp_extend", extR, "+30m", nil, false, pressedID == "lab13_insp_extend", 10.5, 15, inspR, .overlay, 90)
+                drawButton(ctx, "lab13_insp_close", clsR, "", "xmark", false, pressedID == "lab13_insp_close", 11.0, 15, inspR, .overlay, 90)
+            } else {
+                ctx.button(id: "lab13_insp_extend", rect: extR, label: "+30m", style: .subtle, isHovered: pressedID == "lab13_insp_extend", fontSizePt: 10.5, radiusPt: 15, layer: .overlay, zOrder: 90)
+                ctx.button(id: "lab13_insp_close", rect: clsR, label: "", symbol: "xmark", style: .subtle, isHovered: pressedID == "lab13_insp_close", accessibilityLabel: "Close Event Inspector", fontSizePt: 11.0, radiusPt: 15, layer: .overlay, zOrder: 90)
+            }
+        }
+    }
+
+    private func drawMobileEventCard(
+        ctx: RenderContext,
+        seg: PlacedSegment,
+        ev: CalendarEvent,
+        rect er: CGRect,
+        clip: CGRect,
+        isSelected: Bool,
+        is1984: Bool,
+        cardIsLight: Bool,
+        cardOpacity: Float,
+        registerHit: Bool
+    ) {
+        let cal = Self.calendars[seg.calendarIndex]
+        let col = cardIsLight ? cal.colorLight : cal.colorDark
+        let radius: Float = is1984 ? 0 : (er.width >= 26 ? 5.0 : 3.0)
+
+        if is1984 {
+            let fill = isSelected ? SIMD4<Float>(0, 0, 0, cardOpacity) : SIMD4<Float>(1, 1, 1, cardOpacity)
+            let bord = SIMD4<Float>(0, 0, 0, cardOpacity)
+            ctx.addRect(er, radiusPt: 0, fill: fill, border: bord, borderWidthPt: isSelected ? 1.5 : 1.0, clipPt: clip, layer: .cards, bypassEraMorph: true)
+            let barInset: CGFloat = min(1.0, er.width * 0.15)
+            let barW: CGFloat = min(er.width >= 20 ? 3.0 : 2.0, max(0.5, er.width - barInset * 2))
+            let stripeClip = er.intersection(clip)
+            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 1, width: barW, height: max(3.0, er.height - 2.0)), radiusPt: 0, fill: isSelected ? SIMD4(1, 1, 1, cardOpacity) : SIMD4(0, 0, 0, cardOpacity), clipPt: stripeClip, layer: .cards, bypassEraMorph: true)
+
+            let cardClip = er.insetBy(dx: 1, dy: 1).intersection(clip)
+            if !cardClip.isNull && er.width >= 22 && cardClip.height >= 12 {
+                let stickyMinY: CGFloat = (er.minY < clip.minY && er.height >= 40) ? min(er.maxY - 26.0, clip.minY + 3.0) : (er.minY + 2.5)
+                let ink = isSelected ? SIMD4<Float>(1, 1, 1, cardOpacity) : SIMD4<Float>(0, 0, 0, cardOpacity)
+                let tx = er.minX + barW + 4.0
+                let titleW = max(0, er.maxX - tx - 2.5)
+                if titleW >= 12 {
+                    ctx.drawText(ev.title, xPt: Float(tx), yPt: Float(stickyMinY), role: .semibold, sizePt: er.width >= 48 ? 10.0 : 8.5, color: ink, maxWidthPt: titleW, clipPt: cardClip, layer: .cards)
+                }
+                if (er.maxY - stickyMinY) >= 24 && titleW >= 28 {
+                    let subTxt = cachedRangeString(startMin: seg.startMinute, endMin: seg.endMinute, isCont: seg.isContinuation, contNext: seg.continuesNextDay, isFullDay: ev.durationMinutes >= 1440)
+                    ctx.drawText(subTxt, xPt: Float(tx), yPt: Float(stickyMinY + 12.5), role: .monoMedium, sizePt: 8.5, color: ink, maxWidthPt: titleW, clipPt: cardClip, layer: .cards)
+                }
+            }
+        } else {
+            let fillAlpha: Float = (isSelected ? (cardIsLight ? 0.28 : 0.38) : (cardIsLight ? 0.15 : 0.21)) * cardOpacity
+            let bordAlpha: Float = (isSelected ? 0.95 : 0.42) * cardOpacity
+            ctx.addRect(er, radiusPt: radius, fill: SIMD4(col.x, col.y, col.z, fillAlpha), border: SIMD4(col.x, col.y, col.z, bordAlpha), borderWidthPt: isSelected ? 1.5 : 0.75, clipPt: clip, layer: .cards, bypassEraMorph: true)
+
+            let barInset: CGFloat = min(1.5, er.width * 0.15)
+            let barW: CGFloat = min(er.width >= 20 ? 3.0 : 2.0, max(0.5, er.width - barInset * 2))
+            let stripeClip = er.intersection(clip)
+            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 2.5, width: barW, height: max(4.0, er.height - 5.0)), radiusPt: 0, fill: SIMD4(col.x, col.y, col.z, cardOpacity), clipPt: stripeClip, layer: .cards, bypassEraMorph: true)
+
+            let cardClip = er.insetBy(dx: 1, dy: 1).intersection(clip)
+            if !cardClip.isNull && er.width >= 22 && cardClip.height >= 12 {
+                let stickyMinY: CGFloat = (er.minY < clip.minY && er.height >= 40) ? min(er.maxY - 26.0, clip.minY + 3.0) : (er.minY + 2.5)
+                let textCol = cardIsLight
+                    ? SIMD4<Float>(col.x * 0.34, col.y * 0.34, col.z * 0.34, 0.98 * cardOpacity)
+                    : SIMD4<Float>(min(1, col.x * 0.25 + 0.76), min(1, col.y * 0.25 + 0.76), min(1, col.z * 0.25 + 0.76), 0.98 * cardOpacity)
+                var tx = er.minX + barW + 4.0
+                let maxTextW = er.maxX - tx - 2.5
+
+                if er.width >= 60 && cardClip.height >= 19 {
+                    let sym = seg.isContinuation ? "moon.fill" : cal.symbol
+                    ctx.drawSymbol(sym, centerXPt: Float(tx + 4.0), centerYPt: Float(stickyMinY + 6.0), pointSize: 8.0, role: .semibold, color: SIMD4(col.x, col.y, col.z, cardOpacity), clipPt: cardClip, layer: .cards)
+                    tx += 11.5
+                }
+                let titleW = max(0, er.maxX - tx - 2.5)
+                if titleW >= 12 {
+                    ctx.drawText(ev.title, xPt: Float(tx), yPt: Float(stickyMinY), role: .semibold, sizePt: er.width >= 48 ? 10.0 : 8.5, color: textCol, maxWidthPt: titleW, clipPt: cardClip, layer: .cards)
+                }
+                if (er.maxY - stickyMinY) >= 24 && maxTextW >= 28 {
+                    let subTxt = cachedRangeString(startMin: seg.startMinute, endMin: seg.endMinute, isCont: seg.isContinuation, contNext: seg.continuesNextDay, isFullDay: ev.durationMinutes >= 1440)
+                    ctx.drawText(subTxt, xPt: Float(er.minX + barW + 4.0), yPt: Float(stickyMinY + 12.5), role: .monoMedium, sizePt: 8.5, color: SIMD4(textCol.x, textCol.y, textCol.z, 0.80 * cardOpacity), maxWidthPt: maxTextW, clipPt: cardClip, layer: .cards)
+                }
+            }
+        }
+
+        if registerHit {
+            ctx.registerHit(HitRegion(
+                id: "lab13_ev_\(seg.eventID)",
+                rectPt: er,
+                clipRectPt: clip,
+                zOrder: 22,
+                role: .button,
+                label: "\(ev.title), \(cal.name), \(Self.timeStrings[seg.startMinute])",
+                groupID: "lab13_events",
+                isSelected: isSelected
+            ))
+        }
     }
 }

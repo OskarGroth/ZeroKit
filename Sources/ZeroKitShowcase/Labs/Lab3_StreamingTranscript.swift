@@ -1,9 +1,7 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import QuartzCore
 import ZeroKitCore
-import ZeroKitMac
 import simd
 
 /// Deterministic 120 Hz Streaming Agent Transcript inside the Lists tab.
@@ -47,6 +45,7 @@ public final class StreamingTranscriptLab {
         public var measuredHeight: Float = 0
         public var animatedHeight: Float = -1
         public var revealAlpha: Float = 0
+        fileprivate var cachedLayoutKey: Int = -1
     }
 
     private enum InlineStyle {
@@ -81,6 +80,7 @@ public final class StreamingTranscriptLab {
 
     public var entries: [Entry] = []
     public var scroll = ScrollAxisState()
+    public var isCompactMobile: Bool = false
     public var isPlaying: Bool = true
     public var isAutoFollow: Bool = true
     public var speedMultiplier: Float = 1.0 // 1x = 200 tok/s, 2x = 400 tok/s, 4x = 800 tok/s
@@ -429,6 +429,28 @@ Streaming continuously now — try scrolling up to Turn 1, dragging a selection 
         liveTokensPerSec = Double(200.0 * speedMultiplier)
     }
 
+    public var activeRunningToolCount: Int {
+        entries.filter {
+            if case .toolCall(_, _, _, let startAt, _) = $0.kind {
+                return elapsedSec >= startAt && $0.toolStatus == .running
+            }
+            return false
+        }.count
+    }
+
+    public func advanceForDemo(seconds: Double) {
+        let steps = max(1, Int((seconds / 0.12).rounded()))
+        let stepDt = seconds / Double(steps)
+        for _ in 0..<steps {
+            _ = advanceStream(dt: stepDt)
+        }
+        // Snap animated heights so demo screenshots start completely settled
+        for i in entries.indices {
+            entries[i].animatedHeight = -1
+        }
+        lastLayoutWidth = -1
+    }
+
     private func appendNextLiveTurn(atSec t0: Double) {
         dynamicTurnIndex += 1
         let turn = dynamicTurnIndex
@@ -733,6 +755,24 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         captureScrollAnchor()
     }
 
+    public func handleTouchScroll(deltaY: Float, began: Bool, ended: Bool, releaseVelocityY: Float = 0) {
+        if began {
+            // Touching moving content immediately arrests stale fling momentum
+            scroll.velocity = 0
+        }
+        if deltaY < -0.5 || (ended && releaseVelocityY < -60) {
+            isAutoFollow = false
+        }
+        scroll.applyDelta(deltaY, isPreciseTrackpad: true, isGestureBegan: began, isGestureEnded: ended)
+        if ended {
+            scroll.velocity = abs(releaseVelocityY) > 60 ? releaseVelocityY : 0
+        }
+        if scroll.offset >= max(0, scroll.maxOffset - 8) && (deltaY > 0.5 || releaseVelocityY > 60) {
+            isAutoFollow = true
+        }
+        captureScrollAnchor()
+    }
+
     public func handleAction(id: String) -> Bool {
         if id == "stream_toggle_play" {
             if !isPlaying && isStreamComplete() {
@@ -910,7 +950,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
     public func captureScrollAnchor() {
         guard !entries.isEmpty, entryTopY.count == entries.count else { return }
         let curScroll = scroll.offset
-        let vpH = max(200, Float(lastViewportClip.height))
+        let vpH = max(isCompactMobile ? 40 : 200, Float(lastViewportClip.height))
         // Prefer anchoring the first visible prose/diff message inside the viewport so expanding
         // tool cards above the reader's gaze never shifts the text they are actively reading!
         for i in entries.indices {
@@ -961,8 +1001,27 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
 
         for i in entries.indices {
             entryTopY[i] = curY
-            let h = measureEntryHeight(entries[i], cardWidthPt: widthPt, atlas: atlas)
-            entries[i].measuredHeight = h
+            let h: Float
+            let widthKey = Int(widthPt.rounded())
+            var hasher = Hasher()
+            hasher.combine(widthKey)
+            hasher.combine(isCompactMobile)
+            hasher.combine(atlas != nil)
+            hasher.combine(entries[i].revealedChars)
+            hasher.combine(entries[i].isExpanded)
+            hasher.combine(entries[i].diffDecision)
+            // For stream_asst_2, also depend on stream_diff_1 decision
+            if entries[i].id == "stream_asst_2", let d1 = entries.first(where: { $0.id == "stream_diff_1" }) {
+                hasher.combine(d1.diffDecision)
+            }
+            let key = hasher.finalize()
+            if entries[i].cachedLayoutKey == key && entries[i].measuredHeight > 0 {
+                h = entries[i].measuredHeight
+            } else {
+                h = measureEntryHeight(entries[i], cardWidthPt: widthPt, atlas: atlas)
+                entries[i].measuredHeight = h
+                entries[i].cachedLayoutKey = key
+            }
             if isInitialLayout || entries[i].animatedHeight < 0 {
                 entries[i].animatedHeight = h
                 entries[i].revealAlpha = h > 1 ? 1.0 : 0.0
@@ -976,10 +1035,15 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 curY += visH + gap
             }
         }
-        totalContentH = curY + 56
+        let vpH = max(isCompactMobile ? 40 : 200, Float(lastViewportClip.height))
+        if isCompactMobile {
+            let trimmedY = curY > padTop ? (curY - gap) : curY
+            let bottomPad: Float = vpH < 160 ? 6 : 40
+            totalContentH = trimmedY + bottomPad
+        } else {
+            totalContentH = curY + 56
+        }
         lastLayoutWidth = widthPt
-
-        let vpH = max(200, Float(lastViewportClip.height))
         lastViewportH = vpH
         scroll.updateExtents(content: totalContentH, viewport: vpH)
 
@@ -992,7 +1056,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             let desiredOffset = max(0, min(scroll.maxOffset, rawDesired))
             let offsetDelta = abs(desiredOffset - scroll.offset)
             if offsetDelta > 0.01 {
-                scroll.snapTo(desiredOffset)
+                // Adjust offset directly so active drags and fling momentum are NEVER terminated by anchor compensation!
+                scroll.offset = desiredOffset
             }
             let newRelY = entryTopY[idx] - scroll.offset
             let drift = abs(newRelY - prevRelY)
@@ -1026,8 +1091,14 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 curY += visH + gap
             }
         }
-        totalContentH = curY + 56
-        let vpH = max(200, Float(lastViewportClip.height))
+        let vpH = max(isCompactMobile ? 40 : 200, Float(lastViewportClip.height))
+        if isCompactMobile {
+            let trimmedY = curY > padTop ? (curY - gap) : curY
+            let bottomPad: Float = vpH < 160 ? 6 : 40
+            totalContentH = trimmedY + bottomPad
+        } else {
+            totalContentH = curY + 56
+        }
         scroll.updateExtents(content: totalContentH, viewport: vpH)
 
         if isAutoFollow {
@@ -1038,7 +1109,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             let rawDesired = entryTopY[idx] - prevRelY
             let desiredOffset = max(0, min(scroll.maxOffset, rawDesired))
             if abs(desiredOffset - scroll.offset) > 0.01 {
-                scroll.snapTo(desiredOffset)
+                scroll.offset = desiredOffset
             }
             let drift = abs((entryTopY[idx] - scroll.offset) - prevRelY)
             if rawDesired >= 0 && rawDesired <= scroll.maxOffset {
@@ -1051,7 +1122,143 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
     private static let codeLineHeight: Float = 16.5
     private static let codeBoxBottomGap: Float = 10.0
 
+    private static let mobileCodeBoxVerticalPadding: Float = 16.0
+    private static let mobileCodeLineHeight: Float = 15.5
+    private static let mobileCodeBoxBottomGap: Float = 8.0
+
+    private func wrapMonoLine(_ line: String, maxWidthPt: Float, sizePt: CGFloat, atlas: GlyphAtlas?) -> [String] {
+        let maxW = max(80.0, maxWidthPt)
+        let measure: (String) -> Float = { s in
+            if let atlas {
+                return Float(atlas.measureWidth(text: s, role: .mono, sizePt: sizePt))
+            }
+            return Float(s.count) * Float(sizePt) * 0.62
+        }
+        if line.isEmpty || measure(line) <= maxW {
+            return [line]
+        }
+        var out: [String] = []
+        var remaining = line[...]
+        while !remaining.isEmpty {
+            let remStr = String(remaining)
+            if measure(remStr) <= maxW {
+                out.append(remStr)
+                break
+            }
+            // Binary search longest prefix fitting maxW
+            let chars = Array(remaining)
+            var lo = 1, hi = chars.count
+            while lo < hi {
+                let mid = (lo + hi + 1) >> 1
+                if measure(String(chars[0..<mid])) <= maxW {
+                    lo = mid
+                } else {
+                    hi = mid - 1
+                }
+            }
+            var split = max(1, lo)
+            // Prefer breaking cleanly after space, comma, dot, or '(' if within last 40% of the line
+            let minSoft = max(1, Int(Double(split) * 0.58))
+            var softBreak: Int? = nil
+            for k in stride(from: split, through: minSoft, by: -1) {
+                let c = chars[k - 1]
+                if c == " " || c == "," || c == "." || c == "(" || c == ":" || c == "/" {
+                    softBreak = k
+                    break
+                }
+            }
+            if let sb = softBreak, sb < chars.count {
+                split = sb
+            }
+            out.append(String(chars[0..<split]))
+            remaining = String(chars[split...])[...]
+        }
+        return out
+    }
+
+    private func wrapSwiftCodeLine(_ line: String, maxWidthPt: Float, sizePt: CGFloat, atlas: GlyphAtlas?) -> [[SwiftToken]] {
+        let wrappedStrings = wrapMonoLine(line, maxWidthPt: maxWidthPt, sizePt: sizePt, atlas: atlas)
+        if wrappedStrings.count <= 1 {
+            return [tokenizeSwiftLine(line)]
+        }
+        // Tokenize full line first, then slice token ranges across the wrapped string lengths so comments/strings/keywords keep exact colors!
+        let fullTokens = tokenizeSwiftLine(line)
+        var lines: [[SwiftToken]] = []
+        lines.reserveCapacity(wrappedStrings.count)
+        var tokIdx = 0
+        var tokCharOffset = 0
+        let tokenChars = fullTokens.map { Array($0.text) }
+
+        for ws in wrappedStrings {
+            var needed = ws.count
+            var row: [SwiftToken] = []
+            while needed > 0 && tokIdx < fullTokens.count {
+                let avail = tokenChars[tokIdx].count - tokCharOffset
+                let take = min(needed, avail)
+                if take > 0 {
+                    let slice = String(tokenChars[tokIdx][tokCharOffset..<(tokCharOffset + take)])
+                    row.append(SwiftToken(kind: fullTokens[tokIdx].kind, text: slice))
+                    tokCharOffset += take
+                    needed -= take
+                }
+                if tokCharOffset >= tokenChars[tokIdx].count {
+                    tokIdx += 1
+                    tokCharOffset = 0
+                }
+            }
+            lines.append(row)
+        }
+        return lines
+    }
+
     private func measureEntryHeight(_ e: Entry, cardWidthPt: Float, atlas: GlyphAtlas?) -> Float {
+        if isCompactMobile {
+            switch e.kind {
+            case .userPrompt(let text, let revealAt):
+                if elapsedSec < revealAt { return 0 }
+                let lines = wrapLines(text, widthPt: cardWidthPt - 24, role: .medium, sizePt: 13.0, atlas: atlas)
+                return 28 + Float(max(1, lines.count)) * 19.5 + 10
+            case .toolCall(_, _, let outLines, let startAt, _):
+                if elapsedSec < startAt { return 0 }
+                let base: Float = 44
+                if !e.isExpanded { return base }
+                var visLineCount = 0
+                let toolW = max(120, cardWidthPt - 36)
+                for ol in outLines {
+                    visLineCount += max(1, wrapMonoLine(ol, maxWidthPt: toolW, sizePt: 10.0, atlas: atlas).count)
+                }
+                return base + 8 + Float(max(1, visLineCount)) * 15.5 + 12
+            case .assistantMarkdown:
+                let full = effectiveAssistantText(for: e)
+                let vis = String(full.prefix(min(e.revealedChars, full.count)))
+                if vis.isEmpty { return 0 }
+                let blocks = splitMarkdownSegments(vis)
+                var h: Float = 26
+                let codeW = max(120, cardWidthPt - 36)
+                for b in blocks {
+                    if b.isCode {
+                        let rawLines = b.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                        var cLines = 0
+                        for rl in rawLines {
+                            cLines += max(1, wrapMonoLine(rl, maxWidthPt: codeW, sizePt: 10.5, atlas: atlas).count)
+                        }
+                        h += Self.mobileCodeBoxVerticalPadding + Float(max(1, cLines)) * Self.mobileCodeLineHeight + Self.mobileCodeBoxBottomGap
+                    } else {
+                        let lines = layoutProseLines(b.text, widthPt: cardWidthPt - 24, atlas: atlas)
+                        h += Float(max(1, lines.count)) * 19.5 + 6
+                    }
+                }
+                return h + 8
+            case .codeDiff(_, let lines, _):
+                if e.revealedChars == 0 { return 0 }
+                let diffW = max(120, cardWidthPt - 26)
+                var visRows = 0
+                for line in lines.prefix(e.revealedChars) {
+                    visRows += max(1, wrapMonoLine(line, maxWidthPt: diffW, sizePt: 10.0, atlas: atlas).count)
+                }
+                return 42 + Float(max(1, visRows)) * 15.5 + 12
+            }
+        }
         switch e.kind {
         case .userPrompt(let text, let revealAt):
             if elapsedSec < revealAt { return 0 }
@@ -1702,6 +1909,404 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             ctx.drawText(lbl, xPt: Float(pillR.midX) - lw * 0.5 - 6, yPt: Float(pillR.midY - 6.8), role: .semibold, sizePt: 11.5, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.drawSymbol("arrow.down", centerXPt: Float(pillR.midX) + lw * 0.5 + 4, centerYPt: Float(pillR.midY), pointSize: 10, role: .bold, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.registerHit(HitRegion(id: "stream_jump_live", rectPt: pillR, clipRectPt: vp, zOrder: 80, role: .button, label: "Jump to live stream"))
+        }
+    }
+
+    // MARK: - Mobile 6-Era Touch-Native Scene Builder (iOS Portrait & Landscape)
+
+    public typealias MobileButtonDrawer = (
+        _ ctx: RenderContext,
+        _ id: String,
+        _ rect: CGRect,
+        _ label: String,
+        _ symbol: String?,
+        _ isActive: Bool,
+        _ isHovered: Bool,
+        _ fontSizePt: CGFloat,
+        _ radiusPt: Float,
+        _ clipPt: CGRect?,
+        _ layer: RenderLayer,
+        _ zOrder: Int
+    ) -> Void
+
+    private func mobileSwiftTokenStyle(_ kind: SwiftTokenKind, is1984: Bool, isCardLight: Bool, primaryInk: SIMD4<Float>) -> (color: SIMD4<Float>, role: FontRole) {
+        if is1984 {
+            return (SIMD4(0, 0, 0, 1), kind == .keyword ? .monoMedium : .mono)
+        }
+        switch kind {
+        case .plain:
+            return (primaryInk, .mono)
+        case .keyword:
+            return (isCardLight ? SIMD4(0.62, 0.05, 0.38, 1) : SIMD4(1.00, 0.48, 0.72, 1), .monoMedium)
+        case .type:
+            return (isCardLight ? SIMD4(0.05, 0.35, 0.49, 1) : SIMD4(0.48, 0.86, 1.00, 1), .mono)
+        case .string:
+            return (isCardLight ? SIMD4(0.68, 0.09, 0.08, 1) : SIMD4(1.00, 0.58, 0.48, 1), .mono)
+        case .number:
+            return (isCardLight ? SIMD4(0.09, 0.22, 0.70, 1) : SIMD4(0.88, 0.82, 0.46, 1), .mono)
+        case .comment:
+            return (isCardLight ? SIMD4(0.28, 0.34, 0.40, 1) : SIMD4(0.62, 0.68, 0.74, 1), .mono)
+        }
+    }
+
+    public func buildCompactMobileScene(
+        ctx: RenderContext,
+        viewport vp: CGRect,
+        eraProgress: Float,
+        pressedID: String?,
+        drawButton: MobileButtonDrawer? = nil
+    ) {
+        isCompactMobile = true
+        lastAtlas = ctx.atlas
+        textSelection.beginFrame()
+        lastViewportClip = vp
+
+        let p = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
+        let is1984 = (p < 0.5)
+        let is2001 = (p >= 0.5 && p < 1.5)
+        let isIOS1 = (p >= 1.5 && p < 2.5)
+        let isIOS6 = (p >= 2.5 && p < 3.5)
+        let isIOS7 = (p >= 3.5 && p < 4.5)
+        let isModern = (p >= 4.5)
+
+        let padX: CGFloat = 14
+        let colW = Float(max(220, vp.width - padX * 2))
+        let colX = vp.minX + padX
+
+        if abs(lastLayoutWidth - colW) > 0.5 || abs(lastViewportH - Float(vp.height)) > 0.5 || entryTopY.count != entries.count {
+            recomputeLayoutAndPreserveAnchor(widthPt: colW, atlas: ctx.atlas)
+        }
+
+        // Era-calibrated card surfaces & ink polarities (guarantees WCAG AA across all 6 eras in Dark AND Light!)
+        let cardFill: SIMD4<Float>
+        let cardBorder: SIMD4<Float>
+        let cardRadius: Float
+        let cardBorderW: Float
+        let cardIsLight: Bool
+
+        if is1984 {
+            cardFill = SIMD4(1, 1, 1, 1)
+            cardBorder = SIMD4(0, 0, 0, 1)
+            cardRadius = 0
+            cardBorderW = 1.25
+            cardIsLight = true
+        } else if is2001 {
+            cardFill = SIMD4(1, 1, 1, 0.98)
+            cardBorder = SIMD4(0.66, 0.73, 0.82, 0.94)
+            cardRadius = 8
+            cardBorderW = 1.0
+            cardIsLight = true
+        } else if isIOS1 {
+            cardFill = SIMD4(1, 1, 1, 1)
+            cardBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
+            cardRadius = 10
+            cardBorderW = 1.0
+            cardIsLight = true
+        } else if isIOS6 {
+            cardIsLight = ctx.isLightMode
+            cardFill = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.145, 0.160, 0.192, 1.0)
+            cardBorder = cardIsLight ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.05, 0.06, 0.08, 0.96)
+            cardRadius = 10
+            cardBorderW = 1.0
+        } else if isIOS7 {
+            cardIsLight = ctx.isLightMode
+            cardFill = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1.0)
+            cardBorder = cardIsLight ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
+            cardRadius = 9
+            cardBorderW = 0.5
+        } else {
+            cardIsLight = ctx.isLightMode
+            cardFill = cardIsLight ? SIMD4(1, 1, 1, 0.97) : SIMD4(0.145, 0.150, 0.165, 0.98)
+            cardBorder = cardIsLight ? SIMD4(0, 0, 0, 0.09) : SIMD4(1, 1, 1, 0.10)
+            cardRadius = 14
+            cardBorderW = 0.75
+        }
+
+        let primaryInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.06, 0.07, 0.10, 0.98) : SIMD4(0.95, 0.96, 0.99, 0.98))
+        let secondaryInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 0.90)
+            : (cardIsLight ? SIMD4(0.24, 0.27, 0.34, 0.96) : SIMD4(0.76, 0.80, 0.88, 0.96))
+        let accentInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.0, 0.34, 0.78, 1.0) : SIMD4(0.36, 0.76, 1.0, 1.0))
+        let goodCol: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.04, 0.44, 0.18, 1.0) : SIMD4(0.34, 0.92, 0.54, 1.0))
+        let warnCol: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.64, 0.34, 0.0, 1.0) : SIMD4(1.0, 0.76, 0.26, 1.0))
+
+        let codeBg: SIMD4<Float> = is1984
+            ? SIMD4(1, 1, 1, 1)
+            : (cardIsLight ? SIMD4(0.945, 0.953, 0.972, 1.0) : SIMD4(0.075, 0.082, 0.098, 1.0))
+        let codeBord: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.76, 0.79, 0.85, 1.0) : SIMD4(1, 1, 1, 0.11))
+        let inlineCodeBg: SIMD4<Float> = is1984
+            ? SIMD4(0.92, 0.92, 0.92, 1.0)
+            : (cardIsLight ? SIMD4(0.0, 0.0, 0.0, 0.065) : SIMD4(1.0, 1.0, 1.0, 0.11))
+        let inlineCodeTxt: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (cardIsLight ? SIMD4(0.06, 0.28, 0.62, 1.0) : SIMD4(0.60, 0.86, 1.0, 1.0))
+
+        ctx.registerHit(HitRegion(
+            id: "stream_transcript_scroll",
+            rectPt: vp,
+            clipRectPt: vp,
+            zOrder: 5,
+            role: .scrollArea,
+            label: "Streaming Agent Transcript",
+            isInteractive: false
+        ))
+
+        let scrollOff = scroll.offset
+
+        for i in entries.indices {
+            let e = entries[i]
+            let drawH = (e.animatedHeight >= 0) ? e.animatedHeight : e.measuredHeight
+            guard drawH > 1 else { continue }
+            let screenY = vp.minY + CGFloat(entryTopY[i] - scrollOff)
+            let cardR = CGRect(x: colX, y: screenY, width: CGFloat(colW), height: CGFloat(drawH))
+            if cardR.maxY < vp.minY - 24 || cardR.minY > vp.maxY + 24 { continue }
+
+            let cardAlpha = max(0.05, min(1.0, e.revealAlpha))
+            let cardClip = cardR.intersection(vp)
+            guard !cardClip.isNull, !cardClip.isEmpty else { continue }
+
+            let drawCardShell: (SIMD4<Float>, SIMD4<Float>) -> Void = { fill, bord in
+                if isIOS1 || (isIOS6 && cardIsLight) {
+                    ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+                }
+                if is1984 {
+                    ctx.addRect(cardR.offsetBy(dx: 2.0, dy: 2.0), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+                }
+                ctx.addRect(cardR, radiusPt: cardRadius, fill: fill, border: bord, borderWidthPt: cardBorderW, opacity: cardAlpha, continuous: isModern, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+            }
+
+            switch e.kind {
+            case .userPrompt(let text, _):
+                let userFill: SIMD4<Float>
+                let userBord: SIMD4<Float>
+                if is1984 {
+                    userFill = SIMD4(1, 1, 1, 1)
+                    userBord = SIMD4(0, 0, 0, 1)
+                } else if cardIsLight {
+                    userFill = SIMD4(0.925, 0.958, 1.0, 1.0)
+                    userBord = SIMD4(0.0, 0.40, 0.88, 0.32)
+                } else {
+                    userFill = SIMD4(0.09, 0.16, 0.27, 0.98)
+                    userBord = SIMD4(0.26, 0.62, 1.0, 0.34)
+                }
+                drawCardShell(userFill, userBord)
+                if is1984 {
+                    ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 22), radiusPt: 0, fill: SIMD4(0, 0, 0, 1), opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                    ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 12), yPt: Float(cardR.minY + 6), role: .bold, sizePt: 9.5, color: SIMD4(1, 1, 1, 1), opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                } else {
+                    ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 12), yPt: Float(cardR.minY + 9), role: .semibold, sizePt: 9.5, color: accentInk, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                }
+                let lines = wrapLines(text, widthPt: colW - 24, role: .medium, sizePt: 13.0, atlas: ctx.atlas)
+                var ly = cardR.minY + 28
+                for line in lines {
+                    ctx.drawText(line, xPt: Float(cardR.minX + 12), yPt: Float(ly), role: .medium, sizePt: 13.0, color: primaryInk, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                    ly += 19.5
+                }
+                ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "User prompt", value: text, groupID: "stream_transcript_scroll", isInteractive: false))
+
+            case .toolCall(let name, let detail, let outLines, _, _):
+                let isDone = (e.toolStatus == .done)
+                let dotCol = isDone ? goodCol : warnCol
+                drawCardShell(cardFill, cardBorder)
+                let headerR = CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 44)
+                ctx.addRect(CGRect(x: headerR.minX + 12, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: is1984 ? 0 : 3.5, fill: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                ctx.drawText(name, xPt: Float(headerR.minX + 25), yPt: Float(headerR.midY - 7.5), role: .monoMedium, sizePt: 11.5, color: primaryInk, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                let nameW = Float(ctx.atlas.measureWidth(text: name, role: .monoMedium, sizePt: 11.5))
+                let badgeStr = isDone ? (e.isExpanded ? "Done ▾" : "Done ▸") : "Running…"
+                let bw = Float(ctx.atlas.measureWidth(text: badgeStr, role: .semibold, sizePt: 10.5))
+                let detailX = Float(headerR.minX + 33) + nameW
+                let detailMaxW = max(24, Float(headerR.maxX) - bw - 22 - detailX)
+                if detailMaxW >= 28 {
+                    ctx.drawText(detail, xPt: detailX, yPt: Float(headerR.midY - 7.0), role: .regular, sizePt: 11.0, color: secondaryInk, opacity: cardAlpha, maxWidthPt: CGFloat(detailMaxW), clipPt: cardClip, layer: .baseChrome)
+                }
+                ctx.drawText(badgeStr, xPt: Float(headerR.maxX) - bw - 12, yPt: Float(headerR.midY - 6.5), role: .semibold, sizePt: 10.5, color: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "stream_tool_toggle_\(e.id)", rectPt: headerR, clipRectPt: vp, zOrder: 18, role: .button, label: "Tool \(name) \(isDone ? "done" : "running")", value: e.isExpanded ? "expanded" : "collapsed", groupID: "stream_transcript_scroll"))
+
+                if drawH > 48 {
+                    let bodyH = max(0, cardR.height - 52)
+                    let bodyR = CGRect(x: cardR.minX + 10, y: headerR.maxY + 2, width: cardR.width - 20, height: bodyH)
+                    let bodyClip = bodyR.intersection(cardClip)
+                    if !bodyClip.isNull, !bodyClip.isEmpty {
+                        let expandAlpha = min(1.0, max(0.0, (drawH - 46.0) / 24.0)) * cardAlpha
+                        ctx.addRect(bodyR, radiusPt: is1984 ? 0 : 6, fill: codeBg, border: codeBord, borderWidthPt: is1984 ? 1.0 : 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        var oy = bodyR.minY + 6
+                        let toolWrapW = Float(max(120, bodyR.width - 16))
+                        for ol in outLines {
+                            for wl in wrapMonoLine(ol, maxWidthPt: toolWrapW, sizePt: 10.0, atlas: ctx.atlas) {
+                                ctx.drawText(wl, xPt: Float(bodyR.minX + 8), yPt: Float(oy), role: .mono, sizePt: 10.0, color: secondaryInk, opacity: expandAlpha, maxWidthPt: bodyR.width - 14, clipPt: bodyClip, layer: .baseChrome)
+                                oy += 15.5
+                            }
+                        }
+                    }
+                }
+
+            case .assistantMarkdown:
+                let full = effectiveAssistantText(for: e)
+                let vis = String(full.prefix(min(e.revealedChars, full.count)))
+                let isStreamingHere = e.revealedChars < full.count && isPlaying
+                drawCardShell(cardFill, cardBorder)
+                ctx.drawText(isStreamingHere ? "AGENT · STREAMING" : "AGENT", xPt: Float(cardR.minX + 12), yPt: Float(cardR.minY + 9), role: .semibold, sizePt: 9.5, color: isStreamingHere ? accentInk : secondaryInk, clipPt: cardClip, layer: .baseChrome)
+
+                var ly = cardR.minY + 26
+                var lastCursorX: CGFloat = cardR.minX + 12
+                var lastCursorY: CGFloat = ly
+                let segs = splitMarkdownSegments(vis)
+                for seg in segs {
+                    if seg.isCode {
+                        let rawCodeLines = seg.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                        let codeWrapW = Float(max(120, cardR.width - 36))
+                        var wrappedTokenRows: [[SwiftToken]] = []
+                        for cl in rawCodeLines {
+                            wrappedTokenRows.append(contentsOf: wrapSwiftCodeLine(cl, maxWidthPt: codeWrapW, sizePt: 10.5, atlas: ctx.atlas))
+                        }
+                        let boxH = CGFloat(Self.mobileCodeBoxVerticalPadding + Float(max(1, wrappedTokenRows.count)) * Self.mobileCodeLineHeight)
+                        let cRect = CGRect(x: cardR.minX + 10, y: ly, width: cardR.width - 20, height: boxH)
+                        ctx.addRect(cRect, radiusPt: is1984 ? 0 : 7, fill: codeBg, border: codeBord, borderWidthPt: is1984 ? 1.0 : 0.6, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        var cy = cRect.minY + 8
+                        for rowTokens in wrappedTokenRows {
+                            var cx = Float(cRect.minX + 8)
+                            let maxX = Float(cRect.maxX - 8)
+                            for tok in rowTokens {
+                                let rem = maxX - cx
+                                if rem <= 2 { break }
+                                let st = mobileSwiftTokenStyle(tok.kind, is1984: is1984, isCardLight: cardIsLight, primaryInk: primaryInk)
+                                ctx.drawText(tok.text, xPt: cx, yPt: Float(cy), role: st.role, sizePt: 10.5, color: st.color, maxWidthPt: CGFloat(rem), clipPt: cardClip, layer: .baseChrome)
+                                cx += Float(ctx.atlas.measureWidth(text: tok.text, role: st.role, sizePt: 10.5))
+                            }
+                            lastCursorX = CGFloat(min(cx + 2, maxX))
+                            lastCursorY = cy + 1
+                            cy += CGFloat(Self.mobileCodeLineHeight)
+                        }
+                        ly = cRect.maxY + CGFloat(Self.mobileCodeBoxBottomGap)
+                    } else {
+                        let styledLines = layoutProseLines(seg.text, widthPt: colW - 24, atlas: ctx.atlas)
+                        for line in styledLines {
+                            var sx = Float(cardR.minX + 12)
+                            let lineMaxX = Float(cardR.maxX - 12)
+                            for sp in line.spans {
+                                let (role, sz) = fontRole(for: sp.style)
+                                let tw = Float(ctx.atlas.measureWidth(text: sp.text, role: role, sizePt: sz))
+                                let rem = max(8, lineMaxX - sx)
+                                if sp.style == .code {
+                                    let chipW = min(CGFloat(tw + 6), CGFloat(rem))
+                                    let chipR = CGRect(x: CGFloat(sx + 1), y: ly + 1.5, width: chipW, height: 16.0)
+                                    ctx.addRect(chipR, radiusPt: is1984 ? 0 : 4, fill: inlineCodeBg, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 0.8 : 0, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                                    ctx.drawText(sp.text, xPt: sx + 4, yPt: Float(ly + 1.5), role: role, sizePt: sz, color: inlineCodeTxt, maxWidthPt: max(4, chipW - 6), clipPt: cardClip, layer: .baseChrome)
+                                    sx += Float(chipW) + 2
+                                } else {
+                                    ctx.drawText(sp.text, xPt: sx, yPt: Float(ly), role: role, sizePt: sz, color: primaryInk, maxWidthPt: CGFloat(rem), clipPt: cardClip, layer: .baseChrome)
+                                    sx += tw
+                                }
+                            }
+                            lastCursorX = CGFloat(min(sx + 2, lineMaxX))
+                            lastCursorY = ly + 2
+                            ly += 19.5
+                        }
+                        ly += 6
+                    }
+                }
+
+                if isStreamingHere {
+                    let pulse = Float(0.45 + 0.55 * (0.5 + 0.5 * sin(elapsedSec * 9.0)))
+                    let curCol = SIMD4<Float>(accentInk.x, accentInk.y, accentInk.z, pulse)
+                    ctx.addRect(CGRect(x: lastCursorX, y: lastCursorY, width: 2.5, height: 14.5), radiusPt: is1984 ? 0 : 1.25, fill: curCol, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                }
+                ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "Agent response", value: String(stripInlineMarkdown(vis).prefix(80)), groupID: "stream_transcript_scroll", isInteractive: false))
+
+            case .codeDiff(let file, let lines, _):
+                drawCardShell(codeBg, cardBorder)
+                let headR = CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 42)
+                let shortFile = file.split(separator: "/").last.map(String.init) ?? file
+                let accSel = (e.diffDecision == .accepted)
+                let rejSel = (e.diffDecision == .rejected)
+                let accID = (e.id == "stream_diff_1") ? "stream_diff_accept" : "stream_diff_accept_\(e.id)"
+                let rejID = (e.id == "stream_diff_1") ? "stream_diff_reject" : "stream_diff_reject_\(e.id)"
+                let accW: CGFloat = accSel ? 84 : 70
+                let rejW: CGFloat = rejSel ? 74 : 62
+                let rejR = CGRect(x: headR.maxX - rejW - 8, y: headR.minY + 6, width: rejW, height: 30)
+                let accR = CGRect(x: rejR.minX - accW - 6, y: headR.minY + 6, width: accW, height: 30)
+                let titleMaxW = max(50, accR.minX - headR.minX - 18)
+                ctx.drawText("DIFF · \(shortFile)", xPt: Float(headR.minX + 12), yPt: Float(headR.midY - 6.5), role: .monoMedium, sizePt: 10.5, color: primaryInk, maxWidthPt: titleMaxW, clipPt: cardClip, layer: .baseChrome)
+
+                if let drawButton {
+                    drawButton(ctx, accID, accR, accSel ? "Accepted" : "Accept", accSel ? "checkmark" : nil, accSel, pressedID == accID, 10.5, 9, cardClip, .cardOverlays, 30)
+                    drawButton(ctx, rejID, rejR, rejSel ? "Rejected" : "Reject", nil, rejSel, pressedID == rejID, 10.5, 9, cardClip, .cardOverlays, 30)
+                } else {
+                    ctx.button(id: accID, rect: accR, label: accSel ? "Accepted" : "Accept", symbol: accSel ? "checkmark" : nil, style: accSel ? .accent : .subtle, isSelected: accSel, isHovered: pressedID == accID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
+                    ctx.button(id: rejID, rect: rejR, label: rejSel ? "Rejected" : "Reject", style: rejSel ? .accent : .subtle, isSelected: rejSel, isHovered: pressedID == rejID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
+                }
+                ctx.addRect(CGRect(x: cardR.minX + 1, y: headR.maxY, width: cardR.width - 2, height: is1984 ? 1.0 : 0.5), fill: codeBord, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+
+                var dy = headR.maxY + 6
+                let diffWrapW = Float(max(120, cardR.width - 26))
+                for line in lines.prefix(e.revealedChars) {
+                    let wrapped = wrapMonoLine(line, maxWidthPt: diffWrapW, sizePt: 10.0, atlas: ctx.atlas)
+                    let blockH = CGFloat(wrapped.count) * 15.5
+                    let blockR = CGRect(x: cardR.minX + 6, y: dy - 1, width: cardR.width - 12, height: blockH)
+                    let txtCol: SIMD4<Float>
+                    if line.hasPrefix("+") {
+                        if is1984 {
+                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.90, 0.90, 0.90, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            txtCol = SIMD4(0, 0, 0, 1)
+                        } else {
+                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.12, 0.70, 0.34, cardIsLight ? 0.16 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            txtCol = cardIsLight ? SIMD4(0.04, 0.38, 0.14, 1) : SIMD4(0.52, 0.96, 0.64, 1)
+                        }
+                    } else if line.hasPrefix("-") {
+                        if is1984 {
+                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.82, 0.82, 0.82, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            txtCol = SIMD4(0, 0, 0, 1)
+                        } else {
+                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.90, 0.22, 0.22, cardIsLight ? 0.14 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            txtCol = cardIsLight ? SIMD4(0.64, 0.08, 0.08, 1) : SIMD4(1.0, 0.60, 0.58, 1)
+                        }
+                    } else if line.hasPrefix("@@") {
+                        txtCol = accentInk
+                    } else {
+                        txtCol = secondaryInk
+                    }
+                    for wl in wrapped {
+                        ctx.drawText(wl, xPt: Float(blockR.minX + 7), yPt: Float(dy), role: .mono, sizePt: 10.0, color: txtCol, maxWidthPt: blockR.width - 12, clipPt: cardClip, layer: .baseChrome)
+                        dy += 15.5
+                    }
+                }
+            }
+        }
+
+        // Subtle iOS-style scroll indicator along right edge
+        if scroll.maxOffset > 1 {
+            let trackR = CGRect(x: vp.maxX - 5, y: vp.minY + 6, width: 3, height: max(24, vp.height - 12))
+            let ratio = max(0.08, min(1.0, CGFloat(vp.height) / CGFloat(max(1, totalContentH))))
+            let thumbH = max(24, trackR.height * ratio)
+            let frac = CGFloat(max(0, min(1, scroll.offset / max(1, scroll.maxOffset))))
+            let thumbR = CGRect(x: trackR.minX, y: trackR.minY + (trackR.height - thumbH) * frac, width: trackR.width, height: thumbH)
+            let thumbCol = is1984
+                ? SIMD4<Float>(0, 0, 0, 0.72)
+                : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.28) : SIMD4<Float>(1, 1, 1, 0.30))
+            ctx.addRect(thumbR, radiusPt: is1984 ? 0 : 1.5, fill: thumbCol, clipPt: vp, layer: .cardOverlays, bypassEraMorph: true)
+        }
+
+        // Floating "Jump to live stream" pill when scrolled up reading earlier turns
+        if !isAutoFollow && scroll.maxOffset > 20 {
+            let pillW: CGFloat = 158
+            let pillR = CGRect(x: vp.midX - pillW * 0.5, y: vp.maxY - 38, width: pillW, height: 30)
+            if let drawButton {
+                drawButton(ctx, "stream_jump_live", pillR, "Jump to live", "arrow.down", true, pressedID == "stream_jump_live", 11.5, 15, vp, .glassChrome, 80)
+            } else {
+                ctx.button(id: "stream_jump_live", rect: pillR, label: "Jump to live", symbol: "arrow.down", style: .accent, isSelected: true, isHovered: pressedID == "stream_jump_live", fontSizePt: 11.5, radiusPt: 15, clipPt: vp, layer: .glassChrome, zOrder: 80)
+            }
         }
     }
 }
