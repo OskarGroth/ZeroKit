@@ -805,29 +805,55 @@ public final class ShowcaseController: ZeroKitPageController {
             ? CGRect(x: winBounds.minX + 78, y: snowBarY, width: brandW, height: snowBarH)
             : CGRect(x: winBounds.minX + 78, y: barY, width: brandW, height: barH)
         ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
+        let brandEraYear: String = {
+            if eraProgress < 0.5 { return "1984" }
+            if eraProgress < 1.5 { return "1997" }
+            if eraProgress < 2.5 { return "2001" }
+            if eraProgress < 3.5 { return "2007" }
+            if eraProgress < 4.5 { return "2014" }
+            return "2026"
+        }()
+        let brandIconIsPixel = eraProgress < 1.5
+        let brandIconTex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: brandEraYear, appKey: "zerokit", device: canvasView?.compositor.device)
+
         windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
             if useSnowToolbar {
                 ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY) + 1.0, pointSize: 12.0, role: .bold, color: SIMD4(1, 1, 1, 0.65), layer: .glassChrome)
-                ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .bold, color: SIMD4(0.18, 0.19, 0.22, 0.96), layer: .glassChrome)
+                if let iconTex = brandIconTex {
+                    let isz: CGFloat = 17
+                    ctx.addIconSprite(CGRect(x: brandRect.minX + 5, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
+                } else {
+                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY) + 1.0, pointSize: 12.0, role: .bold, color: SIMD4(1, 1, 1, 0.65), layer: .glassChrome)
+                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .bold, color: SIMD4(0.18, 0.19, 0.22, 0.96), layer: .glassChrome)
+                }
                 if !compactTop {
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 25), yPt: Float(brandRect.midY - 7.0) + 1.0, role: .bold, sizePt: 13, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 25), yPt: Float(brandRect.midY - 7.0), role: .bold, sizePt: 13, color: SIMD4(0.14, 0.14, 0.16, 0.98), layer: .glassChrome)
+                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.0) + 1.0, role: .bold, sizePt: 13, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
+                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.0), role: .bold, sizePt: 13, color: SIMD4(0.14, 0.14, 0.16, 0.98), layer: .glassChrome)
                 }
             } else if useYosToolbar {
                 ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .semibold, color: ctx.isLightMode ? SIMD4(0.0, 0.478, 1.0, 1.0) : SIMD4(0.16, 0.58, 1.0, 1.0), layer: .glassChrome)
+                if let iconTex = brandIconTex {
+                    let isz: CGFloat = 17
+                    ctx.addIconSprite(CGRect(x: brandRect.minX + 5, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
+                } else {
+                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .semibold, color: ctx.isLightMode ? SIMD4(0.0, 0.478, 1.0, 1.0) : SIMD4(0.16, 0.58, 1.0, 1.0), layer: .glassChrome)
+                }
                 if !compactTop {
                     let yosBrandCol = ctx.isLightMode ? SIMD4<Float>(0.11, 0.11, 0.12, 0.94) : SIMD4<Float>(0.95, 0.96, 0.98, 0.95)
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 25), yPt: Float(brandRect.midY - 7.5), role: .semibold, sizePt: 13, color: yosBrandCol, layer: .glassChrome)
+                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.5), role: .semibold, sizePt: 13, color: yosBrandCol, layer: .glassChrome)
                 }
             } else {
                 ctx.addSoftShadow(brandRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * (1.0 - snowW - yosW)), layer: .glassChrome)
                 ctx.addLiquidGlass(brandRect, radiusPt: 19, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
+                if let iconTex = brandIconTex {
+                    let isz: CGFloat = 20
+                    ctx.addIconSprite(CGRect(x: brandRect.minX + 9, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
+                } else {
+                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
+                }
                 if !compactTop {
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 31), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
+                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 32), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
                 }
             }
         }

@@ -53,7 +53,21 @@ extension Lab12TimeMachineDesktop {
                 if hoveredID == item.0 {
                     ctx.addRect(sr, radiusPt: 1, fill: SIMD4(0.72, 0.72, 0.76, 1), opacity: sw.w97, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
-                ctx.drawSymbol(item.1, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.0 * uiScale, role: .semibold, color: item.0 == "tm_cs_zerokit" ? SIMD4(0.14, 0.42, 0.90, 0.98) : SIMD4(0.08, 0.08, 0.12, 0.96), opacity: sw.w97, clipPt: deskR, layer: .overlay)
+                if item.0 == "tm_cs_zerokit",
+                   let dev = iconDevice,
+                   let tex97 = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: "1997", appKey: "zerokit", device: dev) {
+                    let isz = 14.0 * uiScale
+                    ctx.addIconSprite(
+                        CGRect(x: sr.midX - isz * 0.5, y: sr.midY - isz * 0.5, width: isz, height: isz),
+                        texture: tex97,
+                        opacity: sw.w97,
+                        nearestSampling: true,
+                        clipPt: deskR,
+                        layer: .overlay
+                    )
+                } else {
+                    ctx.drawSymbol(item.1, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.0 * uiScale, role: .semibold, color: item.0 == "tm_cs_zerokit" ? SIMD4(0.32, 0.35, 0.54, 0.98) : SIMD4(0.08, 0.08, 0.12, 0.96), opacity: sw.w97, clipPt: deskR, layer: .overlay)
+                }
                 if sw.w97 > 0.45 {
                     ctx.registerHit(HitRegion(id: item.0, rectPt: sr, clipRectPt: deskR, zOrder: 150, role: .button, label: item.2))
                 }
