@@ -1147,9 +1147,9 @@ private enum AgentInspectError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .invalidTab(let t):
-            return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine."
+            return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine, agent."
         case .invalidSubmode(let s):
-            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, sheet, xray, headless, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
             return "Invalid --actions JSON: \(msg)"
         }
@@ -1232,6 +1232,7 @@ private func runAgentInspect(args: [String]) throws {
     case "controls": controller.activeTab = .macOSControls
     case "text": controller.activeTab = .textImeAccessibility
     case "timemachine", "time-machine": controller.activeTab = .timeMachine
+    case "agent": controller.activeTab = .idleAndAgent
     default: throw AgentInspectError.invalidTab(tabName)
     }
 
@@ -1276,6 +1277,11 @@ private func runAgentInspect(args: [String]) throws {
         case (.timeMachine, "2009"), (.timeMachine, "snowleopard"), (.timeMachine, "snow-leopard"), (.timeMachine, "2007"), (.timeMachine, "leopard"): controller.lab12TimeMachine.eraProgress = 3.0
         case (.timeMachine, "2014"): controller.lab12TimeMachine.eraProgress = 4.0
         case (.timeMachine, "2026"): controller.lab12TimeMachine.eraProgress = 5.0
+        case (.idleAndAgent, "xray"):
+            controller.agentSubMode = .clickXRay
+            controller.lab10Living.subMode = .ghostClickXRay
+        case (.idleAndAgent, "headless"):
+            controller.agentSubMode = .headless
         default:
             throw AgentInspectError.invalidSubmode("\(submodeName)' for tab '\(tabName)")
         }

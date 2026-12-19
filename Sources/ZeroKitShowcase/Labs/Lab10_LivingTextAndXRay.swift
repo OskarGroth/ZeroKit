@@ -828,7 +828,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 let causticCol = ctx.palette.isLight
                     ? SIMD4<Float>(1.0, 0.96, 0.84, 0.52 * t3D * paperVis)
                     : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * t3D * paperVis)
-                ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: .baseChrome)
+                ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: textLayer)
             } else if flatOrbVis > 0.01 {
                 ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.18 : 0.44) * flatOrbVis), layer: .cards)
             }
@@ -880,6 +880,11 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
     }
 
     // MARK: - Sub-Mode B: Ghost-Click & 3D X-Ray Agent Debugger
+
+    public func buildEmbeddedXRay(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?) {
+        subMode = .ghostClickXRay
+        buildGhostClickXRay(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID)
+    }
 
     private func buildGhostClickXRay(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?) {
         let xrayBtn = CGRect(x: bar.maxX - 426, y: bar.minY + 4, width: 136, height: 30)

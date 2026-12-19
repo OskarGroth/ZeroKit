@@ -28,7 +28,8 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         .beyondCoreAnimation,
         .macOSControls,
         .textImeAccessibility,
-        .timeMachine
+        .timeMachine,
+        .idleAndAgent
     ]
 
     public var title: String {
@@ -260,7 +261,12 @@ public final class ShowcaseController: ZeroKitPageController {
     private var draggingEditorID: String?
     public var selectableProse = NativeTextSelection()
 
-    // Lab 5: 0Hz Idle & Agent Headless Verification
+    // Lab 5: Unified Agent Verification Tab (Click X-Ray + Headless & 0 Hz)
+    public enum AgentSubMode: String, CaseIterable, Sendable {
+        case clickXRay = "Click X-Ray"
+        case headless = "Headless & 0 Hz"
+    }
+    public var agentSubMode: AgentSubMode = .clickXRay
     public var lastAgentSnapshotJSON: String = ""
     public var lastAgentSnapshotMs: Double = 0
     public var lastAgentSnapshotGpuMs: Double = 0
@@ -390,7 +396,12 @@ public final class ShowcaseController: ZeroKitPageController {
         case .textImeAccessibility:
             break
         case .idleAndAgent:
-            if agentJsonScroll.step(dt: dt) { active = true }
+            if agentSubMode == .clickXRay {
+                lab10Living.subMode = .ghostClickXRay
+                if lab10Living.step(dt: dt, now: now, device: canvasView?.compositor.device) { active = true }
+            } else {
+                if agentJsonScroll.step(dt: dt) { active = true }
+            }
         case .collectionGrid:
             if lab6Grid.viewMode == .millionCells {
                 if lab8Sheet.step(dt: dt) { active = true }
@@ -559,7 +570,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case .textImeAccessibility:
             buildTextAndAXLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         case .idleAndAgent:
-            buildIdleAndAgentLab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID)
+            buildAgentTab(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         case .collectionGrid:
             let gridSplit = showSwiftUIGridTwin && hostWindow != nil && lab6Grid.viewMode == .gallery
             lab6Grid.buildScene(
@@ -1622,6 +1633,45 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
+    // MARK: - Unified Agent Verification Tab (Click X-Ray | Headless & 0 Hz)
+
+    private func buildAgentTab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?) {
+        let pad: CGFloat = 18
+        let bar = CGRect(x: rect.minX + pad, y: rect.minY + 4, width: rect.width - pad * 2, height: 38)
+        let stage = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(200, rect.maxY - bar.maxY - 18))
+
+        let pills: [(id: String, mode: AgentSubMode, width: CGFloat)] = [
+            ("agent_sub_xray", .clickXRay, 106),
+            ("agent_sub_headless", .headless, 128)
+        ]
+        var cx = bar.minX
+        for p in pills {
+            let isSel = (agentSubMode == p.mode)
+            ctx.button(
+                id: p.id,
+                rect: CGRect(x: cx, y: bar.minY + 4, width: p.width, height: 30),
+                label: p.mode.rawValue,
+                style: isSel ? .primary : .glass,
+                isSelected: isSel,
+                isHovered: hoveredID == p.id,
+                role: .tab,
+                fontSizePt: 11.5,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+            cx += p.width + 6
+        }
+
+        switch agentSubMode {
+        case .clickXRay:
+            lab10Living.buildEmbeddedXRay(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID)
+        case .headless:
+            let subRect = CGRect(x: rect.minX, y: bar.maxY + 2, width: rect.width, height: max(200, rect.maxY - bar.maxY - 2))
+            buildIdleAndAgentLab(ctx: ctx, rect: subRect, hoveredID: hoveredID, focusedID: focusedID)
+        }
+    }
+
     // MARK: - Lab 5: 0 Hz Idle Energy & Agent Headless Verification Loop
 
     private func buildIdleAndAgentLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?) {
@@ -1691,32 +1741,50 @@ public final class ShowcaseController: ZeroKitPageController {
         ctx.addRect(right, radiusPt: 18, fill: ctx.palette.surface, border: ctx.palette.borderStrong, borderWidthPt: 0.75)
 
         ctx.drawSymbol("cpu", centerXPt: Float(right.minX + 24), centerYPt: Float(right.minY + 26), pointSize: 16, role: .semibold, color: ctx.palette.accent)
-        ctx.drawText("Agent-Native Headless Verification Loop", xPt: Float(right.minX + 42), yPt: Float(right.minY + 17), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary)
-        ctx.drawText("Coding agents verify UI in ~10ms without WindowServer: encodeOffscreen() -> 2x Retina PNG + deterministic JSON scene/AX tree.", xPt: Float(right.minX + 18), yPt: Float(right.minY + 42), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: right.width - 210)
+        ctx.drawText("Agent-Native Headless Verification Loop", xPt: Float(right.minX + 42), yPt: Float(right.minY + 17), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary, maxWidthPt: right.width - 235)
+        let descLines = ctx.atlas.wrapLines(
+            text: "Coding agents verify UI in ~10ms without WindowServer: encodeOffscreen() emits a 2x Retina PNG + deterministic hit-region & AX JSON tree.",
+            role: .regular,
+            sizePt: 11.5,
+            maxWidthPt: max(120, right.width - 216),
+            maxLines: 2
+        )
+        for (di, dline) in descLines.enumerated() {
+            ctx.drawText(dline.text, xPt: Float(right.minX + 18), yPt: Float(right.minY + 42) + Float(di) * 16.0, role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary)
+        }
 
         let snapBtn = CGRect(x: right.maxX - 186, y: right.minY + 18, width: 170, height: 34)
         ctx.button(id: "btn_agent_snapshot", rect: snapBtn, label: "Run Agent Snapshot", symbol: "camera.metering.matrix", style: .accent, isHovered: hoveredID == "btn_agent_snapshot", fontSizePt: 12, radiusPt: 17, zOrder: 30)
 
         if agentSnapshotCount > 0 {
-            ctx.badge(text: "Snapshot #\(agentSnapshotCount)", xPt: Float(right.minX + 18), yPt: Float(right.minY + 76), color: ctx.palette.good, fontSizePt: 11)
-            ctx.badge(text: String(format: "Total %.1f ms · GPU %.2f ms", lastAgentSnapshotMs, lastAgentSnapshotGpuMs), xPt: Float(right.minX + 124), yPt: Float(right.minY + 76), color: ctx.palette.accent, fontSizePt: 11)
-            ctx.badge(text: lastAgentSnapshotSize, xPt: Float(right.minX + 332), yPt: Float(right.minY + 76), color: ctx.palette.textSecondary, fontSizePt: 11)
+            ctx.badge(text: "Snapshot #\(agentSnapshotCount)", xPt: Float(right.minX + 18), yPt: Float(right.minY + 80), color: ctx.palette.good, fontSizePt: 11)
+            ctx.badge(text: String(format: "Total %.1f ms · GPU %.2f ms", lastAgentSnapshotMs, lastAgentSnapshotGpuMs), xPt: Float(right.minX + 124), yPt: Float(right.minY + 80), color: ctx.palette.accent, fontSizePt: 11)
+            ctx.badge(text: lastAgentSnapshotSize, xPt: Float(right.minX + 332), yPt: Float(right.minY + 80), color: ctx.palette.textSecondary, fontSizePt: 11)
         }
 
-        let jsonBox = CGRect(x: right.minX + 16, y: right.minY + 108, width: right.width - 32, height: max(80, right.maxY - right.minY - 124))
+        let jsonBox = CGRect(x: right.minX + 16, y: right.minY + 110, width: right.width - 32, height: max(80, right.maxY - right.minY - 126))
         ctx.addRect(jsonBox, radiusPt: 12, fill: SIMD4<Float>(0.02, 0.025, 0.036, ctx.palette.isLight ? 0.06 : 0.70), border: ctx.palette.border, borderWidthPt: 0.75)
 
-        let jsonStr = lastAgentSnapshotJSON.isEmpty
-            ? "Click 'Run Agent Snapshot' above (or run `ZeroKitShowcase --benchmark`) to execute a real headless offscreen GPU pass and inspect the deterministic layout + AX JSON emitted by RenderScene.dumpSceneJSON()."
-            : lastAgentSnapshotJSON
-        let jsonLines = jsonStr.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let jsonClip = jsonBox.insetBy(dx: 12, dy: 10)
+        let jsonLines: [String]
+        if lastAgentSnapshotJSON.isEmpty {
+            let intro = ctx.atlas.wrapLines(
+                text: "Click \"Run Agent Snapshot\" above (or run ZeroKitShowcase --agent-inspect / Scripts/zerokit-mcp.py) to execute a headless 2x Retina Metal pass and dump the deterministic layout, HitRegion, and NSAccessibility JSON emitted by RenderScene.dumpSceneJSON().",
+                role: .mono,
+                sizePt: 11.0,
+                maxWidthPt: max(120, jsonClip.width - 14),
+                maxLines: 6
+            ).map(\.text)
+            jsonLines = intro
+        } else {
+            jsonLines = lastAgentSnapshotJSON.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        }
         let lh: Float = 16.5
         agentJsonScroll.updateExtents(content: Float(jsonLines.count) * lh + 24, viewport: Float(jsonBox.height - 16))
-        let jsonClip = jsonBox.insetBy(dx: 10, dy: 8)
         for (i, line) in jsonLines.enumerated() {
             let y = Float(jsonClip.minY) + Float(i) * lh - agentJsonScroll.offset
             if y + lh < Float(jsonClip.minY) || y > Float(jsonClip.maxY) { continue }
-            ctx.drawText(line, xPt: Float(jsonClip.minX), yPt: y, role: .mono, sizePt: 11, color: ctx.palette.textPrimary, maxWidthPt: jsonClip.width, clipPt: jsonClip)
+            ctx.drawText(line, xPt: Float(jsonClip.minX), yPt: y, role: .mono, sizePt: 11, color: ctx.palette.textPrimary, maxWidthPt: jsonClip.width - 10, clipPt: jsonClip)
         }
         ctx.scrollbar(
             id: "sb_lab5_json",
@@ -2074,9 +2142,9 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_tab_10", title: "Controls — 1:1 macOS 27 Metal vs. SwiftUI", symbol: "switch.2", shortcut: "⌘5"),
             PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘6"),
             PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘7"),
-            PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: "⌘8"),
-            PaletteCommand(id: "cmd_tab_9", title: "Inspect Click Layers", symbol: "square.3.layers.3d", shortcut: "⌘9"),
-            PaletteCommand(id: "cmd_tab_4", title: "Idle & Snapshot Tools", symbol: "bolt.batteryblock", shortcut: ""),
+            PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_4", title: "Agent — 0 Hz Idle & Headless Snapshot JSON", symbol: "bolt.batteryblock", shortcut: ""),
+            PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: "⌘9"),
             PaletteCommand(id: "cmd_resize_test", title: "Run Live Window Resize Test", symbol: "arrow.up.left.and.arrow.down.right", shortcut: ""),
             PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
             PaletteCommand(id: "cmd_theme", title: "Toggle Appearance", symbol: "sun.max.fill", shortcut: "⌘L"),
@@ -2569,7 +2637,7 @@ public final class ShowcaseController: ZeroKitPageController {
         activeTab = tab
         if tab == .textImeAccessibility {
             focusedEditorID = "lab4_main_editor"
-        } else if tab == .livingTextXRay {
+        } else if tab == .livingTextXRay || (tab == .idleAndAgent && agentSubMode == .clickXRay) {
             lab10Living.subMode = .ghostClickXRay
         }
         syncSwiftUITwin()
@@ -2583,6 +2651,11 @@ public final class ShowcaseController: ZeroKitPageController {
         case "tab_feed": switchTab(.virtualFeedPinch)
         case "tab_text": switchTab(.textImeAccessibility)
         case "tab_agent": switchTab(.idleAndAgent)
+        case "agent_sub_xray":
+            agentSubMode = .clickXRay
+            lab10Living.subMode = .ghostClickXRay
+        case "agent_sub_headless":
+            agentSubMode = .headless
         case "tab_grid": switchTab(.collectionGrid)
         case "tab_motion": switchTab(.beyondCoreAnimation)
         case "tab_sheet": switchTab(.millionCellSheet)
@@ -2791,12 +2864,12 @@ public final class ShowcaseController: ZeroKitPageController {
         case "cmd_tab_1": dismissCommandPalette(); switchTab(.liquidGlassMedia)
         case "cmd_tab_2": dismissCommandPalette(); switchTab(.virtualFeedPinch)
         case "cmd_tab_3": dismissCommandPalette(); switchTab(.textImeAccessibility)
-        case "cmd_tab_4": dismissCommandPalette(); switchTab(.idleAndAgent)
+        case "cmd_tab_4": dismissCommandPalette(); agentSubMode = .headless; switchTab(.idleAndAgent)
         case "cmd_tab_5": dismissCommandPalette(); switchTab(.collectionGrid)
         case "cmd_tab_6": dismissCommandPalette(); switchTab(.beyondCoreAnimation)
         case "cmd_tab_7": dismissCommandPalette(); switchTab(.millionCellSheet)
         case "cmd_tab_8": dismissCommandPalette(); switchTab(.zipperDiff)
-        case "cmd_tab_9": dismissCommandPalette(); switchTab(.livingTextXRay)
+        case "cmd_tab_9": dismissCommandPalette(); agentSubMode = .clickXRay; switchTab(.idleAndAgent)
         case "cmd_tab_10": dismissCommandPalette(); switchTab(.macOSControls)
         case "cmd_tab_11": dismissCommandPalette(); switchTab(.timeMachine)
         case "cmd_resize_test":
