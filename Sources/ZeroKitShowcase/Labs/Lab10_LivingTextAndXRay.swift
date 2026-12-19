@@ -530,7 +530,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         } else {
             editorHitRect = stage
         }
-        ctx.registerHit(HitRegion(id: "lab10_reflow_editor", rectPt: editorHitRect, zOrder: 1, role: .textArea, label: "Editorial Reflow Text", value: textEditor.text))
+        let clippedEditorHit = editorHitRect.intersection(stage)
+        if !clippedEditorHit.isNull && !clippedEditorHit.isEmpty {
+            ctx.registerHit(HitRegion(id: "lab10_reflow_editor", rectPt: clippedEditorHit, clipRectPt: stage, zOrder: 1, role: .textArea, label: "Editorial Reflow Text", value: textEditor.text))
+        }
 
         func measureLayout(preset: SpreadPreset, col1LimitY: Float, draw: Bool) -> (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int) {
             ensureWordCache(atlas: ctx.atlas, fontSizePt: preset.bodyPt)
@@ -1154,6 +1157,11 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int = 1, atlas: GlyphAtlas? = nil) -> Bool {
         guard subMode == .livingText else {
+            isTextFocused = false
+            return false
+        }
+        // Never swallow clicks in the top toolbar / navigation bar above the stage (even when 3D AR zoomed unprojection maps above stage.minY!)
+        guard pointPt.y >= textStageRect.minY else {
             isTextFocused = false
             return false
         }
