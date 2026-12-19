@@ -264,7 +264,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     private func applyBehindWindowMode() {
-        let effectiveMode: ZeroKitBehindWindowMode = reduceTransparency ? .opaque : behindWindowMode
+        let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
+            ? .transparentOverlay
+            : (reduceTransparency ? .opaque : behindWindowMode)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
@@ -277,6 +279,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             metalLayer.isOpaque = true
             window?.isOpaque = true
             window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+
+        case .transparentOverlay:
+            caBackdropLayer?.removeFromSuperlayer()
+            caBackdropLayer = nil
+            systemBackdropView?.removeFromSuperview()
+            systemBackdropView = nil
+            metalLayer.isOpaque = false
+            window?.isOpaque = false
+            window?.backgroundColor = .clear
 
         case .systemDesktopGlass:
             caBackdropLayer?.removeFromSuperlayer()

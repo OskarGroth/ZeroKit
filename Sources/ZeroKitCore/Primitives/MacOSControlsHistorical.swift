@@ -485,7 +485,7 @@ extension RenderContext {
             sw: sw
         )
         let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
-        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(boxRect, radiusPt: r, fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
 
         // Authentic OS X 10.0-10.6 Aqua & Leopard drew crisp BLACK checkmarks on translucent sky-blue gel (white marks arrived in Yosemite 2014!)
         let darkMark = (sw.w84 + sw.w97 + sw.w01 + sw.w07) + (!isWindowActive ? sw.w14 : 0)
@@ -553,7 +553,7 @@ extension RenderContext {
             sw: sw
         )
         let mat: Float = sw.w07 > 0.45 ? 7.0 : 0.0
-        addRect(circleRect, radiusPt: Float(sz * 0.5), fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
+        addRect(circleRect, radiusPt: Float(sz * 0.5), fill: fill, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
 
         if isSelected {
             let dotSz = CGFloat(blendEraF(6.0, 6.0, 5.5, 5.5, 5.5, 5.5, 5.0, sw: sw))

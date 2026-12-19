@@ -814,9 +814,17 @@ private func runAXSelfVerification() throws {
 // MARK: - Interactive macOS Application Delegate
 
 @MainActor
+private final class ShatterOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+@MainActor
 private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     private var window: ZeroKitWindow?
     private var canvasView: ZeroKitCanvasView?
+    private var shatterOverlayWindow: ShatterOverlayWindow?
+    private var shatterOverlayCanvas: ZeroKitCanvasView?
     private var controller: ShowcaseController?
     private var swiftUIModel = SwiftUIComparisonModel()
     private var swiftUIHosting: NSHostingView<SwiftUIComparisonView>?
@@ -840,6 +848,9 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             ctrl.hostWindow = win
             ctrl.onSwiftUIModeChanged = { [weak self] mode in
                 self?.layoutSwiftUITwin(mode: mode)
+            }
+            ctrl.onWindowShatterChanged = { [weak self] active in
+                self?.setWindowShatterOverlay(active: active)
             }
             swiftUIModel.onBlindPickApple = { [weak ctrl] in
                 ctrl?.handleBlindTestPick(pickedApple: true)
@@ -867,6 +878,82 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    private func setWindowShatterOverlay(active: Bool) {
+        guard let mainWin = window, let mainCanvas = canvasView, let ctrl = controller else { return }
+        if active {
+            guard shatterOverlayWindow == nil else { return }
+            let screen = mainWin.screen ?? NSScreen.main
+            let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1728, height: 1117)
+            let winFrame = mainWin.frame
+            // Top-left origin of mainWin inside full-screen overlay coordinates (Y grows downward in ZeroKit!)
+            let originX = winFrame.minX - screenFrame.minX
+            let originY = screenFrame.maxY - winFrame.maxY
+
+            let overlayWin = ShatterOverlayWindow(
+                contentRect: screenFrame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            overlayWin.isOpaque = false
+            overlayWin.backgroundColor = .clear
+            overlayWin.hasShadow = false
+            overlayWin.level = .floating
+            overlayWin.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+            do {
+                let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: screenFrame.size))
+                overlayCanvas.behindWindowMode = .transparentOverlay
+                overlayCanvas.followSystemAppearance = mainCanvas.followSystemAppearance
+                overlayCanvas.isLightMode = mainCanvas.isLightMode
+
+                self.shatterOverlayWindow = overlayWin
+                self.shatterOverlayCanvas = overlayCanvas
+                ctrl.canvasView = overlayCanvas
+
+                // Start shatter BEFORE attaching controller/contentView so the very first windowAttach
+                // render is already transparent & shattered and never overwrites cached home rects!
+                ctrl.beginWindowShatter(
+                    windowOriginPt: CGPoint(x: originX, y: originY),
+                    windowSizePt: winFrame.size,
+                    canvasSizePt: screenFrame.size
+                )
+
+                overlayCanvas.controller = ctrl
+                overlayWin.contentView = overlayCanvas
+
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                overlayWin.makeKeyAndOrderFront(nil)
+                overlayWin.makeFirstResponder(overlayCanvas)
+                mainWin.alphaValue = 0.0
+                mainWin.ignoresMouseEvents = true
+                CATransaction.commit()
+                overlayCanvas.requestRender(immediateWake: true)
+            } catch {
+                ctrl.beginWindowShatter(windowOriginPt: .zero, windowSizePt: mainCanvas.bounds.size, canvasSizePt: mainCanvas.bounds.size)
+            }
+        } else {
+            if let overlayCanvas = shatterOverlayCanvas {
+                mainCanvas.followSystemAppearance = overlayCanvas.followSystemAppearance
+                mainCanvas.isLightMode = overlayCanvas.isLightMode
+                overlayCanvas.controller = nil
+            }
+            ctrl.canvasView = mainCanvas
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            mainWin.alphaValue = 1.0
+            mainWin.ignoresMouseEvents = false
+            mainWin.makeKeyAndOrderFront(nil)
+            mainWin.makeFirstResponder(mainCanvas)
+            shatterOverlayWindow?.orderOut(nil)
+            CATransaction.commit()
+            shatterOverlayWindow = nil
+            shatterOverlayCanvas = nil
+            mainCanvas.requestRender(immediateWake: true)
+        }
+    }
 
     private func layoutSwiftUITwin(mode: SwiftUIComparisonModel.Mode) {
         guard let canvas = canvasView else { return }
@@ -984,7 +1071,7 @@ private enum AgentInspectError: Error, CustomStringConvertible {
         case .invalidTab(let t):
             return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine."
         case .invalidSubmode(let s):
-            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, swipe, shatter, sheet, 1984, 1997, 2001, 2007, 2014, 2026."
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
             return "Invalid --actions JSON: \(msg)"
         }
@@ -1086,10 +1173,19 @@ private func runAgentInspect(args: [String]) throws {
             controller.lab7Motion.mode = .metaballs
         case (.beyondCoreAnimation, "reflow"):
             controller.lab7Motion.mode = .reflow
+            controller.lab10Living.set3DMode(false, immediate: true)
+        case (.beyondCoreAnimation, "reflow3d"):
+            controller.lab7Motion.mode = .reflow
+            controller.lab10Living.set3DMode(true, immediate: true)
         case (.beyondCoreAnimation, "swipe"):
             controller.lab7Motion.mode = .springChoreography
         case (.beyondCoreAnimation, "shatter"):
             controller.lab7Motion.mode = .shardDissolve
+        case (.beyondCoreAnimation, "shatter_window"):
+            controller.lab7Motion.mode = .shardDissolve
+            // Prime 1 frame so exact home rects are captured, then shatter all live components!
+            _ = try? canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+            controller.beginWindowShatter(windowOriginPt: .zero, windowSizePt: canvas.bounds.size, canvasSizePt: canvas.bounds.size)
         case (.collectionGrid, "sheet"):
             controller.lab6Grid.viewMode = .millionCells
         case (.timeMachine, "1984"): controller.lab12TimeMachine.eraProgress = 0.0
@@ -1216,14 +1312,18 @@ private func runAgentInspect(args: [String]) throws {
                         failedDiagnoses.append(rec)
                         continue
                     }
-                    let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
-                    if eff.isNull || eff.width <= 0.5 || eff.height <= 0.5 {
-                        let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "clippedOutOfViewport"]
-                        actionLog.append(rec)
-                        failedDiagnoses.append(rec)
-                        continue
+                    if abs(region.bodyAngleRad) > 1e-5 {
+                        clickPt = region.screenCenterPt
+                    } else {
+                        let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
+                        if eff.isNull || eff.width <= 0.5 || eff.height <= 0.5 {
+                            let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "clippedOutOfViewport"]
+                            actionLog.append(rec)
+                            failedDiagnoses.append(rec)
+                            continue
+                        }
+                        clickPt = CGPoint(x: eff.midX, y: eff.midY)
                     }
-                    clickPt = CGPoint(x: eff.midX, y: eff.midY)
                 } else if let x = act["x"] as? Double, let y = act["y"] as? Double {
                     clickPt = CGPoint(x: x, y: y)
                 }
@@ -1379,7 +1479,7 @@ private func runAgentInspect(args: [String]) throws {
         "viewportPt": ["w": Double(canvas.bounds.width), "h": Double(canvas.bounds.height)],
         "pixelSize": ["w": snap.image.width, "h": snap.image.height],
         "scale": 2.0,
-        "isLightMode": isLight,
+        "isLightMode": canvas.isLightMode,
         "metrics": [
             "cpuEncodeMs": snap.metrics.cpuEncodeMs,
             "gpuExecMs": snap.metrics.gpuExecMs,

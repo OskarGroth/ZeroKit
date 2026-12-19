@@ -167,11 +167,11 @@ public final class StreamingTranscriptLab {
                 id: "stream_tool_tests",
                 kind: .toolCall(
                     name: "swift_test",
-                    detail: "swift test --filter ZeroKitTests (44 GPU/AX/IME invariants)",
+                    detail: "swift test --filter ZeroKitTests (46 GPU/AX/IME invariants)",
                     outputLines: [
                         "Test Case 'test256pxBucketedTargetsZeroReallocDuringRapidResize' passed (0.052s)",
                         "Test Case 'testAppleLiquidGlassCalibrationAndPixelParity' passed (0.010s)",
-                        "Executed 44 tests, with 0 failures in 5.42s"
+                        "Executed 46 tests, with 0 failures in 5.42s"
                     ],
                     startAtSec: 0.0,
                     completeAtSec: 3.0
@@ -232,7 +232,7 @@ private func pauseDisplayLinkForIdle() {
                 id: "stream_asst_2",
                 kind: .assistantMarkdown(
                     fullText: """
-All **44 automated GPU, accessibility, IME, and pixel-parity tests** pass after applying the patch.
+All **46 automated GPU, accessibility, IME, and pixel-parity tests** pass after applying the patch.
 
 - **Idle footprint:** `0 Hz` display link, `0` active App Nap tokens, offscreen targets & glyph atlas pages marked `MTLPurgeableState.volatile`.
 - **120 Hz live resize:** `0` intra-bucket Metal texture allocations and `3.07 ms` p95 frame work across 497k Markdown blocks.
@@ -355,7 +355,7 @@ Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the f
             return """
 **Patch rejected** — reverted the proposed `ZeroKitCanvasView.swift` App Nap release diff.
 
-- Existing idle reclaim behavior remains unchanged; click **Accept** on the diff card above at any time to re-apply the patch and re-run the `44` automated invariants.
+- Existing idle reclaim behavior remains unchanged; click **Accept** on the diff card above at any time to re-apply the patch and re-run the `46` automated invariants.
 - **Scroll anchoring:** Viewport pinning (`0.0 pt` drift) and live text selection remain active across dynamic transcript mutations.
 """
         }

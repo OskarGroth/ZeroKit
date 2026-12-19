@@ -25,6 +25,12 @@ public final class ZeroKitAccessibilityBridge {
         return orderedElements
     }
 
+    /// Returns the freshest `HitRegion` for `id` after ensuring the AX tree matches the current `sceneGeneration`.
+    public func currentRegion(for id: String) -> HitRegion? {
+        rebuildIfNeeded()
+        return elementCache[id]?.region
+    }
+
     public func hitTest(_ screenPoint: NSPoint) -> Any? {
         hasBeenQueried = true
         rebuildIfNeeded()
@@ -147,7 +153,7 @@ public final class ZeroKitAccessibilityBridge {
 public final class ZeroKitAXElement: NSAccessibilityElement {
     public let regionID: String
     private weak var hostView: ZeroKitCanvasView?
-    private var region: HitRegion?
+    fileprivate var region: HitRegion?
     private var isValid: Bool = true
 
     public init(id: String, hostView: ZeroKitCanvasView) {
@@ -189,8 +195,10 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func accessibilityFrame() -> NSRect {
-        guard isValid, let host = hostView, let win = host.window, let r = region else { return .zero }
-        let clipped = r.clipRectPt.map { r.rectPt.intersection($0) } ?? r.rectPt
+        guard isValid, let host = hostView, let win = host.window,
+              let r = host.axBridge.currentRegion(for: regionID) ?? region else { return .zero }
+        let baseRect = r.screenBoundingRectPt
+        let clipped = r.clipRectPt.map { baseRect.intersection($0) } ?? baseRect
         guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return .zero }
         let inWin = host.convert(clipped, to: nil)
         return win.convertToScreen(inWin)
@@ -214,8 +222,9 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func accessibilityPerformPress() -> Bool {
-        guard isValid, let host = hostView, let r = region, r.isEnabled else { return false }
-        host.performAccessibilityPress(regionID: r.id, centerPt: CGPoint(x: r.rectPt.midX, y: r.rectPt.midY))
+        guard isValid, let host = hostView,
+              let r = host.axBridge.currentRegion(for: regionID) ?? region, r.isEnabled else { return false }
+        host.performAccessibilityPress(regionID: r.id, centerPt: r.screenCenterPt)
         return true
     }
 

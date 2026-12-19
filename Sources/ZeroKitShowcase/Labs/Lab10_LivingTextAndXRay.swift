@@ -25,14 +25,36 @@ public final class LivingTextAndXRayLab {
 
     // Sub-mode A: Living Text (live editable & selectable text view with pure arithmetic circular-silhouette reflow at 120Hz!)
     public var autoBounce: Bool = true
+    public var is3DMode: Bool = false
+    public var mode3DSpring = Spring1D.apple(response: 0.54, dampingFraction: 0.80, initial: 0.0)
+    private var orbitYawSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
+    private var orbitPitchSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
+    public private(set) var activeStage3D: StagePerspective3D = .flat
+    public private(set) var lastProjectedOrbCenterPt: CGPoint = .zero
+    public private(set) var lastProjectedOrbRadiusPt: Float = 52.0
     public var orbCenter = SIMD2<Float>(360, 260)
     public var orbVel = SIMD2<Float>(175, 115)
     public private(set) var orbRadius: Float = 52
     private var isDraggingOrb = false
     private var isDraggingTextSelection = false
-    private var lastDragPt: CGPoint = .zero
+    private var lastDragPagePt: CGPoint = .zero
     private var lastDragTime: CFTimeInterval = 0
     private var textStageRect: CGRect = .zero
+
+    public func set3DMode(_ enabled: Bool, immediate: Bool = false) {
+        is3DMode = enabled
+        if immediate {
+            mode3DSpring.snap(to: enabled ? 1.0 : 0.0)
+            orbitYawSpring.snap(to: 0.0)
+            orbitPitchSpring.snap(to: 0.0)
+        } else {
+            mode3DSpring.animate(to: enabled ? 1.0 : 0.0)
+            if !enabled {
+                orbitYawSpring.animate(to: 0.0)
+                orbitPitchSpring.animate(to: 0.0)
+            }
+        }
+    }
 
     public var textEditor: TextEditorState = TextEditorState(text: LivingTextAndXRayLab.defaultEditorialText)
     public var isTextFocused: Bool = false
@@ -156,6 +178,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
     public func step(dt: Float, now: CFTimeInterval, device: MTLDevice?) -> Bool {
         var active = false
         if subMode == .livingText {
+            if mode3DSpring.step(dt: dt) { active = true }
+            if orbitYawSpring.step(dt: dt) { active = true }
+            if orbitPitchSpring.step(dt: dt) { active = true }
             if textStageRect.width > 120 && !isDraggingOrb && (autoBounce || length(orbVel) > 5.0) {
                 orbCenter += orbVel * dt
                 if !autoBounce { orbVel *= expf(-2.2 * dt) }
@@ -187,7 +212,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         return active
     }
 
-    public func buildScene(ctx: RenderContext, rect: CGRect, hoveredID: String?, isResizeTestRunning: Bool = false, showCaret: Bool = true) {
+    public func buildScene(ctx: RenderContext, rect: CGRect, hoveredID: String?, pointerPt: CGPoint? = nil, isResizeTestRunning: Bool = false, showCaret: Bool = true) {
         let pad: CGFloat = 18
         let bar = CGRect(x: rect.minX + pad, y: rect.minY + 4, width: rect.width - pad * 2, height: 38)
         let stage = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(220, rect.maxY - bar.maxY - 58))
@@ -195,7 +220,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         if subMode == .livingText {
             ctx.drawText("Editorial Reflow", xPt: Float(bar.minX), yPt: Float(bar.minY + 10), role: .semibold, sizePt: 14.5, color: ctx.palette.textPrimary)
-            buildLivingText(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID, isResizeTestRunning: isResizeTestRunning, showCaret: showCaret)
+            buildLivingText(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID, pointerPt: pointerPt, isResizeTestRunning: isResizeTestRunning, showCaret: showCaret)
         } else {
             // Standalone Click Layer Inspector (zero duplicate Reflow tab, zero 820pt toolbar overlap!)
             ctx.drawText("Click Layer Inspector", xPt: Float(bar.minX), yPt: Float(bar.minY + 10), role: .semibold, sizePt: 14.5, color: ctx.palette.textPrimary, maxWidthPt: max(120, bar.width - 420))
@@ -204,10 +229,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
     }
 
     /// Renders the Living Typography spread cleanly inside Motion's `Reflow` tab (no duplicate sub-mode bar!).
-    public func buildEmbeddedLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, isResizeTestRunning: Bool = false, showCaret: Bool = true) {
+    public func buildEmbeddedLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, pointerPt: CGPoint? = nil, isResizeTestRunning: Bool = false, showCaret: Bool = true) {
         subMode = .livingText
         textStageRect = stage
-        buildLivingText(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID, isResizeTestRunning: isResizeTestRunning, showCaret: showCaret)
+        buildLivingText(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID, pointerPt: pointerPt, isResizeTestRunning: isResizeTestRunning, showCaret: showCaret)
     }
 
     // MARK: - Sub-Mode A: Living Text (120Hz Dynamic Exclusion Silhouette Reflow)
@@ -235,13 +260,13 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         SpreadPreset(bodyPt: 8.2,  lineH: 11.4, orbR: 52.0, headerH: 40.0, marginX: 14.0, colGap: 16.0, titlePt: 13.0, paraMul: 0.30, bottomPad: 6.0)
     ]
 
-    private func buildLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, isResizeTestRunning: Bool, showCaret: Bool) {
-        let isCompact = bar.width < 680
-        let bounceW: CGFloat = isCompact ? 104 : 122
+    private func buildLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, pointerPt: CGPoint?, isResizeTestRunning: Bool, showCaret: Bool) {
+        let isCompact = bar.width < 700
+        let bounceW: CGFloat = isCompact ? 102 : 118
         let bounceBtn = CGRect(x: bar.maxX - bounceW, y: bar.minY + 4, width: bounceW, height: 30)
         ctx.button(id: "lab10_toggle_bounce", rect: bounceBtn, label: autoBounce ? "Auto-Drift" : "Free Drag", symbol: autoBounce ? "circle.circle" : "hand.draw", style: autoBounce ? .accent : .glass, isSelected: autoBounce, isHovered: hoveredID == "lab10_toggle_bounce", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 50)
 
-        let resizeW: CGFloat = isResizeTestRunning ? 74 : (isCompact ? 80 : 102)
+        let resizeW: CGFloat = isResizeTestRunning ? 74 : (isCompact ? 80 : 112)
         let resizeBtn = CGRect(x: bounceBtn.minX - resizeW - 6, y: bar.minY + 4, width: resizeW, height: 30)
         ctx.button(
             id: "btn_resize_torture",
@@ -258,12 +283,127 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             zOrder: 50
         )
 
+        let btn3DW: CGFloat = 64
+        let btn3D = CGRect(x: resizeBtn.minX - btn3DW - 6, y: bar.minY + 4, width: btn3DW, height: 30)
+        ctx.button(
+            id: "lab10_toggle_3d",
+            rect: btn3D,
+            label: "3D",
+            symbol: "cube.transparent",
+            style: is3DMode ? .accent : .glass,
+            isSelected: is3DMode,
+            isHovered: hoveredID == "lab10_toggle_3d",
+            accessibilityLabel: is3DMode ? "Flatten Editorial Spread to 2D" : "Tilt Editorial Spread into 3D",
+            fontSizePt: 11.5,
+            radiusPt: 15,
+            layer: .glassChrome,
+            zOrder: 50
+        )
+
+        // Subtle interactive studio parallax when hovering in 3D mode
+        if is3DMode, let ptr = pointerPt, stage.contains(ptr), !isDraggingTextSelection {
+            let nx = Float(max(-1.0, min(1.0, (ptr.x - stage.midX) / max(1, stage.width * 0.5))))
+            let ny = Float(max(-1.0, min(1.0, (ptr.y - stage.midY) / max(1, stage.height * 0.5))))
+            orbitYawSpring.animate(to: nx * 0.16)
+            orbitPitchSpring.animate(to: -ny * 0.055)
+        } else if !is3DMode {
+            orbitYawSpring.animate(to: 0.0)
+            orbitPitchSpring.animate(to: 0.0)
+        }
+
+        let t3D = max(0.0, min(1.0, mode3DSpring.position))
+        let stageCenterPt = SIMD2<Float>(Float(stage.midX), Float(stage.midY))
+        if t3D > 0.001 {
+            let pitchRad = 0.50 * t3D + orbitPitchSpring.position * t3D
+            let yawRad = orbitYawSpring.position * t3D
+            let foldRad = 0.145 * t3D
+            let scaleF = 1.0 - 0.095 * t3D
+            let perspDist = max(1150.0, Float(stage.width) * 1.18)
+            activeStage3D = StagePerspective3D(
+                amount: t3D,
+                centerPt: stageCenterPt,
+                pitchRad: pitchRad,
+                yawRad: yawRad,
+                foldRad: foldRad,
+                scaleFactor: scaleF,
+                perspDistPt: perspDist,
+                layerMask: 1 << RenderLayer.baseChrome.rawValue
+            )
+            ctx.stage3D = activeStage3D
+        } else {
+            activeStage3D = .flat
+            ctx.stage3D = .flat
+        }
+
+        let spreadClip: CGRect? = (t3D > 0.001) ? nil : stage
         let spreadFill = ctx.palette.isLight
             ? SIMD4<Float>(0.975, 0.968, 0.952, 0.98)
-            : SIMD4<Float>(0.085, 0.092, 0.115, 0.92)
-        ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.08 : 0.30))
-        ctx.addRect(stage, radiusPt: 18, fill: spreadFill, border: isTextFocused ? ctx.palette.accent : ctx.palette.borderStrong, borderWidthPt: isTextFocused ? 1.25 : 0.75)
-        ctx.registerHit(HitRegion(id: "lab10_reflow_editor", rectPt: stage, zOrder: 1, role: .textArea, label: "Editorial Reflow Text", value: textEditor.text))
+            : SIMD4<Float>(0.085, 0.092, 0.115, 0.95)
+        let focusBorder = isTextFocused ? ctx.palette.accent : ctx.palette.borderStrong
+        let focusBorderW: Float = isTextFocused ? 1.25 : 0.75
+
+        if t3D > 0.001 {
+            // Hinged 3D Open-Book Spread: two abutting pages meeting cleanly at the center spine (`stage.midX`)
+            let halfW = stage.width * 0.5
+            let leftPage = CGRect(x: stage.minX, y: stage.minY, width: halfW, height: stage.height)
+            let rightPage = CGRect(x: stage.midX, y: stage.minY, width: halfW, height: stage.height)
+
+            // Studio desk shadow cast beneath the floating 3D open book
+            let floorOffsetY = CGFloat(10.0 + 22.0 * t3D)
+            ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D)), layer: .baseChrome)
+            ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D)), layer: .baseChrome)
+
+            // Physical paper-stack thickness slab along the lower edges of both open-book pages
+            let slabH = CGFloat(6.0 * t3D)
+            let slabCol = ctx.palette.isLight
+                ? SIMD4<Float>(0.84, 0.825, 0.795, 0.96 * t3D)
+                : SIMD4<Float>(0.15, 0.165, 0.205, 0.96 * t3D)
+            if slabH > 0.4 {
+                ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: .baseChrome, bypassEraMorph: true)
+            }
+
+            // Directional studio lighting across left vs right hinged book pages
+            let yawShade = orbitYawSpring.position * t3D * 0.08
+            let leftTint = ctx.palette.isLight ? (0.010 * t3D + yawShade) : (0.012 * t3D + yawShade)
+            let rightTint = ctx.palette.isLight ? (-0.016 * t3D - yawShade) : (-0.008 * t3D - yawShade)
+            let leftFill = SIMD4<Float>(max(0, min(1, spreadFill.x + leftTint)), max(0, min(1, spreadFill.y + leftTint)), max(0, min(1, spreadFill.z + leftTint)), spreadFill.w)
+            let rightFill = SIMD4<Float>(max(0, min(1, spreadFill.x + rightTint)), max(0, min(1, spreadFill.y + rightTint)), max(0, min(1, spreadFill.z + rightTint)), spreadFill.w)
+
+            ctx.addRect(leftPage, radiusPt: 10, fill: leftFill, border: focusBorder, borderWidthPt: focusBorderW, layer: .baseChrome)
+            ctx.addRect(rightPage, radiusPt: 10, fill: rightFill, border: focusBorder, borderWidthPt: focusBorderW, layer: .baseChrome)
+
+            // Smooth feathered open-book center spine crease ambient occlusion (zero visible step bands!)
+            let spineBase = (ctx.palette.isLight ? 0.14 : 0.36) * t3D
+            let featherWidths: [(CGFloat, Float)] = [(42, 0.08), (28, 0.12), (18, 0.18), (10, 0.28), (4, 0.44)]
+            for (fw, weight) in featherWidths {
+                let col = SIMD4<Float>(0, 0, 0, spineBase * weight)
+                ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
+            }
+        } else {
+            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.08 : 0.30))
+            ctx.addRect(stage, radiusPt: 18, fill: spreadFill, border: focusBorder, borderWidthPt: focusBorderW)
+        }
+        let editorHitRect: CGRect
+        if activeStage3D.amount > 0.001 {
+            let pts = [
+                activeStage3D.project(pagePt: CGPoint(x: stage.minX, y: stage.minY)).screenPt,
+                activeStage3D.project(pagePt: CGPoint(x: stage.midX, y: stage.minY)).screenPt,
+                activeStage3D.project(pagePt: CGPoint(x: stage.maxX, y: stage.minY)).screenPt,
+                activeStage3D.project(pagePt: CGPoint(x: stage.minX, y: stage.maxY)).screenPt,
+                activeStage3D.project(pagePt: CGPoint(x: stage.midX, y: stage.maxY)).screenPt,
+                activeStage3D.project(pagePt: CGPoint(x: stage.maxX, y: stage.maxY)).screenPt
+            ]
+            let minX = pts.map(\.x).min() ?? stage.minX
+            let maxX = pts.map(\.x).max() ?? stage.maxX
+            let minY = pts.map(\.y).min() ?? stage.minY
+            let maxY = pts.map(\.y).max() ?? stage.maxY
+            editorHitRect = CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+        } else {
+            editorHitRect = stage
+        }
+        ctx.registerHit(HitRegion(id: "lab10_reflow_editor", rectPt: editorHitRect, zOrder: 1, role: .textArea, label: "Editorial Reflow Text", value: textEditor.text))
 
         func measureLayout(preset: SpreadPreset, col1LimitY: Float, draw: Bool) -> (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int) {
             ensureWordCache(atlas: ctx.atlas, fontSizePt: preset.bodyPt)
@@ -358,10 +498,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                 let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: preset.bodyPt)) : 0
                                 let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: preset.bodyPt)) : 4.0
                                 let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(lh - 2))
-                                ctx.addRect(selR, radiusPt: 3.0, fill: selCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+                                ctx.addRect(selR, radiusPt: 3.0, fill: selCol, clipPt: spreadClip, layer: .baseChrome, bypassEraMorph: true)
                             }
 
-                            ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: ctx.palette.textPrimary, clipPt: stage, layer: .baseChrome)
+                            ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: ctx.palette.textPrimary, clipPt: spreadClip, layer: .baseChrome)
 
                             // Draw live blinking caret inside the curving editorial text!
                             if isTextFocused && showCaret && !hasSel && !caretDrawn {
@@ -370,7 +510,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                     let nsLine = lineText as NSString
                                     let localC = max(0, min(nsLine.length, cOff - spanStartUTF16))
                                     let cx = sx0 + (localC > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localC), role: .serifMedium, sizePt: preset.bodyPt)) : 0)
-                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, clipPt: spreadClip, layer: .baseChrome, bypassEraMorph: true)
                                     caretDrawn = true
                                 }
                             }
@@ -401,11 +541,27 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         }
         let resolvedFullMeasure = fullMeasure ?? measureLayout(preset: chosen, col1LimitY: Float(stage.maxY) - chosen.bottomPad, draw: false)
 
-        // Serene editorial magazine spread header (exact same horizontal inset as body columns)
+        // Serene editorial magazine spread header (stays cleanly on left page when folded in 3D so zero glyphs straddle the spine!)
         let isCompactHeader = chosen.headerH < 72
+        let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
+        let titleMaxW = (t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2))
         ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent)
-        ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, maxWidthPt: stage.width - CGFloat(chosen.marginX * 2))
-        ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border)
+        ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, maxWidthPt: titleMaxW)
+        if t3D > 0.001 {
+            // Matching right-page running folio & split page rules in 3D open-book mode
+            let folio = "3D OPEN-BOOK METAL SPREAD · 120 HZ"
+            let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5))
+            ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D)
+            let rightSub = "True 1/w perspective typography with live ray–plane editing."
+            let rsw = Float(ctx.atlas.measureWidth(text: rightSub, role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0)))
+            ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85, maxWidthPt: colW)
+
+            let ruleY = stage.minY + CGFloat(chosen.headerH - 16)
+            ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
+            ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
+        } else {
+            ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border)
+        }
 
         let textTop = Float(stage.minY) + chosen.headerH
         let textBot = Float(stage.maxY) - chosen.bottomPad
@@ -430,34 +586,65 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
         lastRenderedWordCount = finalPass.renderedWords
 
-        // Luminous crystal Liquid Glass sphere with subtle internal lightfield so it's unmistakably tactile over dark & light spreads!
+        // Luminous crystal Liquid Glass sphere — lifts off the open book in 3D, casting a perspective shadow
+        // and luminous optical caustic focal glow onto the tilted page below while refracting live 3D text!
         let activeOrbR = chosen.orbR
         orbRadius = activeOrbR
+        let orbLiftZ: Float = 18.0 * t3D
+        let orbProj = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y)), liftZPt: orbLiftZ)
+        let projOrbR = activeOrbR * activeStage3D.scaleFactor / orbProj.w
+        lastProjectedOrbCenterPt = orbProj.screenPt
+        lastProjectedOrbRadiusPt = projOrbR
+
         let orbRect = CGRect(
-            x: CGFloat(orbCenter.x - activeOrbR),
-            y: CGFloat(orbCenter.y - activeOrbR),
-            width: CGFloat(activeOrbR * 2),
-            height: CGFloat(activeOrbR * 2)
+            x: orbProj.screenPt.x - CGFloat(projOrbR),
+            y: orbProj.screenPt.y - CGFloat(projOrbR),
+            width: CGFloat(projOrbR * 2),
+            height: CGFloat(projOrbR * 2)
         )
+        let orbClip: CGRect? = (t3D > 0.001) ? nil : stage
         let is1984Orb = AppleUIEra.semanticWeights(for: ctx.eraProgress).w84 > 0.5
         if !is1984Orb {
-            ctx.addSoftShadow(orbRect, radiusPt: activeOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.18 : 0.44), layer: .cards)
+            if t3D > 0.01 {
+                // Perspective-projected cast shadow + warm optical caustic focal spot directly on the tilted 3D paper!
+                let castR = activeOrbR * (1.0 + 0.14 * t3D)
+                let castRect = CGRect(
+                    x: CGFloat(orbCenter.x - castR + 15.0 * t3D),
+                    y: CGFloat(orbCenter.y - castR + 22.0 * t3D),
+                    width: CGFloat(castR * 2),
+                    height: CGFloat(castR * 2)
+                )
+                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 22 + 12 * t3D, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * t3D), layer: .baseChrome)
+                let causticR = activeOrbR * 0.44
+                let causticRect = CGRect(
+                    x: CGFloat(orbCenter.x - causticR + 11.0 * t3D),
+                    y: CGFloat(orbCenter.y - causticR + 16.0 * t3D),
+                    width: CGFloat(causticR * 2),
+                    height: CGFloat(causticR * 2)
+                )
+                let causticCol = ctx.palette.isLight
+                    ? SIMD4<Float>(1.0, 0.96, 0.86, 0.36 * t3D)
+                    : SIMD4<Float>(0.55, 0.78, 1.0, 0.22 * t3D)
+                ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 14, offsetYPt: 0, color: causticCol, layer: .baseChrome)
+            } else {
+                ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.18 : 0.44), layer: .cards)
+            }
             ctx.addCard(
                 orbRect,
-                radiusPt: activeOrbR,
+                radiusPt: projOrbR,
                 border: SIMD4<Float>(1, 1, 1, 0.32),
                 borderWidthPt: 0.9,
-                shadowStrength: 0.35,
+                shadowStrength: t3D > 0.01 ? 0.15 : 0.35,
                 videoFrame: orbVideoFrame,
                 proceduralSeed: orbVideoFrame == nil ? (6.35 / 13.7) : nil,
                 opacity: ctx.palette.isLight ? 0.42 : 0.62,
-                clipPt: stage,
+                clipPt: orbClip,
                 layer: .cards
             )
         }
-        ctx.addLiquidGlass(orbRect, radiusPt: activeOrbR, tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.16) : SIMD4<Float>(0.16, 0.22, 0.34, 0.16), border: SIMD4<Float>(1, 1, 1, 0.34), borderWidthPt: 1.0, strength: 1.0, clipPt: stage, layer: .glassChrome)
-        ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: is1984Orb ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, 0.82), clipPt: stage, layer: .glassChrome)
-        ctx.registerHit(HitRegion(id: "lab10_reflow_orb", rectPt: orbRect, clipRectPt: stage, zOrder: 10, role: .button, label: "Draggable Glass Sphere"))
+        ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.16) : SIMD4<Float>(0.16, 0.22, 0.34, 0.16), border: SIMD4<Float>(1, 1, 1, 0.34), borderWidthPt: 1.0, strength: 1.0, clipPt: orbClip, layer: .glassChrome)
+        ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: is1984Orb ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, 0.82), clipPt: orbClip, layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "lab10_reflow_orb", rectPt: orbRect, clipRectPt: orbClip, zOrder: 10, role: .button, label: "Draggable Glass Sphere"))
     }
 
     // MARK: - Sub-Mode B: Ghost-Click & 3D X-Ray Agent Debugger
@@ -604,6 +791,16 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             autoBounce.toggle()
             if autoBounce && length(orbVel) < 40 { orbVel = SIMD2<Float>(175, 115) }
             return true
+        case "lab10_toggle_3d":
+            set3DMode(!is3DMode)
+            return true
+        case "lab10_reflow_editor":
+            isTextFocused = true
+            return true
+        case "lab10_reflow_orb":
+            autoBounce.toggle()
+            if autoBounce && length(orbVel) < 40 { orbVel = SIMD2<Float>(175, 115) }
+            return true
         case "lab10_toggle_xray":
             xraySpring.animate(to: xraySpring.target > 0.5 ? 0.0 : 1.0)
             return true
@@ -625,7 +822,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
     public func isNearOrb(pointPt: CGPoint) -> Bool {
         guard subMode == .livingText else { return false }
-        return hypot(Float(pointPt.x) - orbCenter.x, Float(pointPt.y) - orbCenter.y) <= orbRadius + 10
+        let c = (activeStage3D.amount > 0.001) ? lastProjectedOrbCenterPt : CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y))
+        let r = (activeStage3D.amount > 0.001) ? lastProjectedOrbRadiusPt : orbRadius
+        return hypot(Float(pointPt.x - c.x), Float(pointPt.y - c.y)) <= r + 10
     }
 
     public func activeTextInputContext(atlas: GlyphAtlas?) -> ActiveTextInputContext? {
@@ -655,14 +854,16 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 let ns = sp.text as NSString
                 let local = max(0, min(ns.length, targetOff - sp.utf16Start))
                 let px = sp.xPt + (local > 0 ? Float(atlas.measureWidth(text: ns.substring(to: local), role: .serifMedium, sizePt: sp.fontSizePt)) : 0)
-                return CGRect(x: CGFloat(px), y: CGFloat(sp.yPt), width: 24, height: CGFloat(sp.lineHeightPt))
+                let screenPt = activeStage3D.project(pagePt: CGPoint(x: CGFloat(px), y: CGFloat(sp.yPt))).screenPt
+                return CGRect(x: screenPt.x, y: screenPt.y, width: 24, height: CGFloat(sp.lineHeightPt))
             }
         }
         return nil
     }
 
     public func selectWordAt(_ pointPt: CGPoint, atlas: GlyphAtlas?) -> (word: String, rectPt: CGRect)? {
-        guard let atlas = atlas, let off = utf16Offset(at: pointPt, atlas: atlas) else { return nil }
+        let pagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: 0)
+        guard let atlas = atlas, let off = utf16Offset(at: pagePt, atlas: atlas) else { return nil }
         isTextFocused = true
         textEditor.selectWord(atUTF16: off)
         let word = textEditor.selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -708,7 +909,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int = 1, atlas: GlyphAtlas? = nil) -> Bool {
-        guard subMode == .livingText, textStageRect.contains(pointPt) else {
+        guard subMode == .livingText else {
             isTextFocused = false
             return false
         }
@@ -717,12 +918,18 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             isDraggingOrb = true
             isDraggingTextSelection = false
             orbVel = .zero
-            lastDragPt = pointPt
+            let orbLiftZ = 18.0 * activeStage3D.amount
+            lastDragPagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: orbLiftZ)
             lastDragTime = CACurrentMediaTime()
             return true
         }
-        // Clicked on the live editorial text -> focus & place caret / select word / select paragraph!
-        if let atlas = atlas, let off = utf16Offset(at: pointPt, atlas: atlas) {
+        let pagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: 0)
+        guard textStageRect.contains(pagePt) else {
+            isTextFocused = false
+            return false
+        }
+        // Clicked on the live editorial text (2D or 3D tilted open book!) -> focus & place caret / select word / select paragraph!
+        if let atlas = atlas, let off = utf16Offset(at: pagePt, atlas: atlas) {
             isTextFocused = true
             isDraggingOrb = false
             isDraggingTextSelection = true
@@ -748,18 +955,23 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         if isDraggingOrb {
             let now = CACurrentMediaTime()
             let dt = Float(max(0.004, now - lastDragTime))
-            let dx = Float(pointPt.x - lastDragPt.x)
-            let dy = Float(pointPt.y - lastDragPt.y)
+            let orbLiftZ = 18.0 * activeStage3D.amount
+            let pagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: orbLiftZ)
+            let dx = Float(pagePt.x - lastDragPagePt.x)
+            let dy = Float(pagePt.y - lastDragPagePt.y)
             orbCenter.x += dx
             orbCenter.y += dy
             orbVel = orbVel * 0.45 + SIMD2<Float>(dx / dt, dy / dt) * 0.55
-            lastDragPt = pointPt
+            lastDragPagePt = pagePt
             lastDragTime = now
             return
         }
-        if isDraggingTextSelection, let atlas = atlas, let off = utf16Offset(at: pointPt, atlas: atlas) {
-            let anchor = textEditor.selectionAnchorUTF16
-            textEditor.setSelection(utf16Range: min(anchor, off)..<max(anchor, off), anchor: anchor)
+        if isDraggingTextSelection, let atlas = atlas {
+            let pagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: 0)
+            if let off = utf16Offset(at: pagePt, atlas: atlas) {
+                let anchor = textEditor.selectionAnchorUTF16
+                textEditor.setSelection(utf16Range: min(anchor, off)..<max(anchor, off), anchor: anchor)
+            }
         }
     }
 

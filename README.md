@@ -2,7 +2,7 @@
 
 > **1 `NSView` (macOS) / 1 `UIView` (iOS). 0 retained view diffing. 0 Hz at idle. Agent-verifiable GPU UI.**
 >
-> A **copy-and-own Metal UI substrate** (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`), **44 automated GPU/AX/IME invariant tests**, a headless **`--agent-inspect` semantic inspector (+ MCP wrapper)**, and a lean coding-agent skill — built in 3 days with frontier coding agents ([read the forensic failure & invariant build log](Docs/BUILD_LOG.md)).
+> A **copy-and-own Metal UI substrate** (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`), **46 automated GPU/AX/IME invariant tests**, a headless **`--agent-inspect` semantic inspector (+ MCP wrapper)**, and a lean coding-agent skill — built in 3 days with frontier coding agents ([read the forensic failure & invariant build log](Docs/BUILD_LOG.md)).
 
 ---
 
@@ -15,7 +15,7 @@ ZeroKit is **not** a drop-in replacement for all of AppKit or UIKit. It demonstr
 - **Make the GPU canvas machine-verifiable:** custom GPU canvases fail at scale unless agents and CI can inspect semantic hit regions, `NSAccessibility` trees, click occlusions (`diagnoseClick`), and 120 Hz frame budgets deterministically (`--agent-inspect` + `Scripts/zerokit-mcp.py`).
 
 ### Why Frontier Coding Agents Change the Economics
-For decades, owning a custom GPU UI stack was only rational for Figma, games, or browsers. With invariant-driven verification harnesses (44 automated tests, headless Retina snapshot diffing, and [`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):
+For decades, owning a custom GPU UI stack was only rational for Figma, games, or browsers. With invariant-driven verification harnesses (46 automated tests, headless Retina snapshot diffing, and [`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):
 - **Zero framework ceiling:** Ship 120 Hz circular text reflow, `smin` Liquid Glass metaballs, `200–800 tok/s` streaming transcripts with `0.0 pt` scroll-anchor drift, and `0.38 ms` 100 MB Markdown reflow across macOS 14+ and iOS 17+.
 - **Fast visual refresh & backporting:** Modern refractive aesthetics aren't gated by Apple's newest OS release, and updating a self-owned Metal shader layer becomes a focused, test-verified agent session rather than a multi-month framework rewrite.
 
@@ -34,7 +34,7 @@ For decades, owning a custom GPU UI stack was only rational for Figma, games, or
 | **Grid** | **2,000-item** mixed-aspect Masonry photo/video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, interruptible hero lightbox, live **SwiftUI twin** + unified **Scroll + Resize** 5 s stress test, and nested **1M-Cell Spreadsheet** (`1024×1024` live formula grid) |
 | **Lists** | `100k` variable-height feed · `10 MB` / `100 MB` full-width syntax-highlighted Markdown (`Open .md`) · **120 Hz Streaming Agent Transcript** (`Stream`: deterministic `200–800 tok/s` Markdown + fenced code + out-of-order parallel tool-call cards + live Accept/Reject code diff hunk with **`0.0 pt` scroll-anchor drift** & stable text selection) · native macOS right-click **Look Up / Search / Share / Speech** + `⌘F` multi-core search · live SwiftUI twin · standalone **3-Way Native Benchmark & Live Race** runner |
 | **Glass** | Live side-by-side ZeroKit Metal vs. Apple `.glassEffect(.regular)` A/B comparison, randomized zero-tell **Blind Test**, and behind-window **Desktop Glass** SDF cutouts (App Store–safe `.systemDesktopGlass` + opt-in private `.caBackdropLayer` experiment) |
-| **Motion** | Four GPU-native interaction regimes: **Liquid** (`smin` Liquid Glass metaball fusion over macro photography), **Reflow** (live editable & selectable serif text editor with 120 Hz circular-silhouette reflow around a draggable Liquid Glass orb), **Swipe** (tactile Apple Mail-style swipe actions with trackpad/pointer isolation, rubber-banding, Force Touch haptics & spring collapse), and **Shatter** (144-shard photo disintegration & cursor swirl) |
+| **Motion** | Four GPU-native interaction regimes: **Liquid** (`smin` Liquid Glass metaball fusion over macro photography), **Reflow** (live editable & selectable serif text spread with 120 Hz circular-silhouette reflow around a draggable Liquid Glass orb, plus a seamless **`2D ↔ 3D` open-book perspective toggle** keeping live typing, selection, and orb refraction working in 3D via exact ray–plane unprojection), **Swipe** (tactile Apple Mail-style swipe actions with trackpad/pointer isolation, rubber-banding, Force Touch haptics & spring collapse), and **Shatter** (144-shard photo disintegration + **Shatter Window**, which breaks the window backing into 96 tumbling squares and drops every live, still-clickable & throwable UI component onto a transparent full-screen macOS desktop overlay) |
 | **Controls** | Reference macOS 27 Metal controls side-by-side against live native SwiftUI (`1 NSView` Metal canvas vs. `~59 NSViews` in the SwiftUI pane), bidirectional **Sync: On/Off**, **Eras** 40-year morph toggle, live **Accessibility simulation strip**, macOS 27 `LiftLayer` clear refractive glass lenses (`50×31 pt` switches, `26×21 pt` sliders), proportional segmented control, floating Liquid Glass pop-up menu, and active/inactive window tint transitions |
 | **Text** | Pure-Metal multilingual editor (Swedish dead keys, CJK multi-clause IME, Arabic RTL rendering, Color Emoji, `⌘F` live search highlights & Return next-match jump) + live `NSAccessibility` / VoiceOver inspector |
 | **Time Machine** | Complete interactive macOS desktop inside 1 `NSView` — clickable Menu Bar & dropdowns, draggable desktop icons, draggable & resizable Finder + System Settings windows, and a unified GPU-SDF magnifying Dock — continuously morphing across **1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2007 OS X Leopard → 2014 OS X Yosemite → 2026 Liquid Glass** with optional **Sync Style** spilling the era onto the outer showcase chrome |
@@ -102,7 +102,7 @@ open ZeroKitShowcase.app
 # Build, install, and launch the 1-UIView iOS Showcase on the booted iOS Simulator
 ./Scripts/build-ios-sim.sh
 
-# Run all 44 GPU, pixel-parity, 40-year era, streaming-anchor, physics, swipe, controls, IME, and accessibility tests
+# Run all 46 GPU, pixel-parity, 40-year era, 3D reflow, window-shatter, streaming-anchor, physics, swipe, controls, IME, and accessibility tests
 swift test
 
 # Agent-verifiable headless UI inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)

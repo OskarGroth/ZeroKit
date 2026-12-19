@@ -554,12 +554,39 @@ public final class CollectionGridLab {
 
                 let isFav = favoritedIDs.contains(item.id)
                 let closeBtn = CGRect(x: curRect.maxX - 48, y: curRect.minY + 16, width: 32, height: 32)
-                let favBtn = CGRect(x: curRect.maxX - 240, y: curRect.maxY - 58, width: 108, height: 36)
-                let playBtn = CGRect(x: curRect.maxX - 122, y: curRect.maxY - 58, width: 100, height: 36)
+                let playBtn = CGRect(x: curRect.maxX - 144, y: curRect.maxY - 58, width: 124, height: 36)
+                let favBtn = CGRect(x: playBtn.minX - 116, y: curRect.maxY - 58, width: 106, height: 36)
 
-                ctx.button(id: "lab6_hero_close", rect: closeBtn, label: "", symbol: "xmark", style: .glass, isHovered: hoveredID == "lab6_hero_close", fontSizePt: 13, radiusPt: 16, layer: .overlay, zOrder: 120)
-                ctx.button(id: "lab6_hero_fav", rect: favBtn, label: isFav ? "Saved" : "Save", symbol: isFav ? "heart.fill" : "heart", style: .glass, isSelected: isFav, isHovered: hoveredID == "lab6_hero_fav", fontSizePt: 12, radiusPt: 18, layer: .overlay, zOrder: 120)
-                ctx.button(id: "lab6_hero_throw", rect: playBtn, label: "Throw Back", symbol: "arrow.down.right.and.arrow.up.left", style: .primary, isHovered: hoveredID == "lab6_hero_throw", fontSizePt: 12, radiusPt: 18, layer: .overlay, zOrder: 120)
+                // Draw crisp translucent overlay pills directly over the hero card (never .glass on .overlay,
+                // which would sample pre-hero sceneTex thumbnails behind the lightbox!)
+                let closeHov = hoveredID == "lab6_hero_close"
+                ctx.addRect(closeBtn, radiusPt: 16, fill: SIMD4<Float>(0.08, 0.09, 0.12, closeHov ? 0.72 : 0.52), border: SIMD4<Float>(1, 1, 1, closeHov ? 0.42 : 0.24), borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                ctx.drawSymbol("xmark", centerXPt: Float(closeBtn.midX), centerYPt: Float(closeBtn.midY), pointSize: 13, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.96 * uiAlpha), layer: .overlay)
+                ctx.registerHit(HitRegion(id: "lab6_hero_close", rectPt: closeBtn, zOrder: 120, role: .button, label: "Close Lightbox"))
+
+                let favHov = hoveredID == "lab6_hero_fav"
+                let favFill = isFav
+                    ? SIMD4<Float>(0.92, 0.22, 0.34, favHov ? 0.92 : 0.82)
+                    : SIMD4<Float>(0.08, 0.09, 0.12, favHov ? 0.72 : 0.52)
+                let favBorder = isFav ? SIMD4<Float>(1, 0.65, 0.72, 0.48) : SIMD4<Float>(1, 1, 1, favHov ? 0.42 : 0.24)
+                ctx.addRect(favBtn, radiusPt: 18, fill: favFill, border: favBorder, borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                let favLbl = isFav ? "Saved" : "Save"
+                let favTW = Float(ctx.atlas.measureWidth(text: favLbl, role: .semibold, sizePt: 12))
+                let favTotalW = 14 + 6 + favTW
+                let favStartX = Float(favBtn.midX) - favTotalW * 0.5
+                ctx.drawSymbol(isFav ? "heart.fill" : "heart", centerXPt: favStartX + 7, centerYPt: Float(favBtn.midY), pointSize: 12.5, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.98 * uiAlpha), layer: .overlay)
+                ctx.drawText(favLbl, xPt: favStartX + 20, yPt: Float(favBtn.midY - 7.5), role: .semibold, sizePt: 12, color: SIMD4<Float>(1, 1, 1, 0.98 * uiAlpha), layer: .overlay)
+                ctx.registerHit(HitRegion(id: "lab6_hero_fav", rectPt: favBtn, zOrder: 120, role: .button, label: favLbl, isSelected: isFav))
+
+                let throwHov = hoveredID == "lab6_hero_throw"
+                ctx.addRect(playBtn, radiusPt: 18, fill: SIMD4<Float>(1, 1, 1, throwHov ? 0.98 : 0.92), border: SIMD4<Float>(0, 0, 0, 0.08), borderWidthPt: 0.5, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                let thLbl = "Throw Back"
+                let thTW = Float(ctx.atlas.measureWidth(text: thLbl, role: .semibold, sizePt: 12))
+                let thTotalW = 14 + 6 + thTW
+                let thStartX = Float(playBtn.midX) - thTotalW * 0.5
+                ctx.drawSymbol("arrow.down.right.and.arrow.up.left", centerXPt: thStartX + 7, centerYPt: Float(playBtn.midY), pointSize: 11.5, role: .semibold, color: SIMD4<Float>(0.06, 0.07, 0.09, 0.96 * uiAlpha), layer: .overlay)
+                ctx.drawText(thLbl, xPt: thStartX + 20, yPt: Float(playBtn.midY - 7.5), role: .semibold, sizePt: 12, color: SIMD4<Float>(0.06, 0.07, 0.09, 0.96 * uiAlpha), layer: .overlay)
+                ctx.registerHit(HitRegion(id: "lab6_hero_throw", rectPt: playBtn, zOrder: 120, role: .button, label: "Throw Back"))
             }
         }
     }

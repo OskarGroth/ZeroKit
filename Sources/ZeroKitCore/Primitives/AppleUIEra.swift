@@ -176,16 +176,18 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let sw = semanticWeights(for: eraProgress, timeline: timeline)
         let minSide = Float(min(rectPt.width, rectPt.height))
         let maxSide = Float(max(rectPt.width, rectPt.height))
-        let isTinyDot = maxSide <= 24 && abs(maxSide - minSide) <= 4
-        let isPerfectCircle = minSide >= 44.0 && abs(maxSide - minSide) <= 2.0 && radiusPt >= minSide * 0.48
+        let isTinyDot = maxSide <= 12 && abs(maxSide - minSide) <= 2
+        // Any square-ish element with full radius (slider knobs, utility circles, traffic lights, badges)
+        // stays truly circular in 2001/2007/2012/2014/2026 and becomes authentic square (0pt/2pt) in 1984/1997!
+        let isCircle = abs(maxSide - minSide) <= 2.5 && radiusPt >= minSide * 0.46
         let isPill = radiusPt >= minSide * 0.40
 
-        let r84: Float = isPerfectCircle ? radiusPt : (isTinyDot ? min(radiusPt, 2.0) : 0.0)
-        let r97: Float = isPerfectCircle ? radiusPt : (isTinyDot ? min(radiusPt, 4.0) : min(radiusPt, 2.0))
-        let r01: Float = isPerfectCircle ? radiusPt : (isPill ? (minSide * 0.5) : min(radiusPt, 6.0))
-        let r07: Float = isPerfectCircle ? radiusPt : (timeline == .macOS ? (isPill ? min(radiusPt, 5.0) : min(radiusPt, 5.0)) : (isTinyDot ? radiusPt : min(radiusPt, 8.0)))
-        let r12: Float = isPerfectCircle ? radiusPt : (isTinyDot ? radiusPt : (isPill ? min(radiusPt, 9.0) : min(radiusPt, 10.0)))
-        let r14: Float = isPerfectCircle ? radiusPt : (timeline == .macOS ? (isPill ? min(radiusPt, 5.0) : min(radiusPt, 4.5)) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
+        let r84: Float = isTinyDot ? min(radiusPt, 2.0) : 0.0
+        let r97: Float = isTinyDot ? min(radiusPt, 3.0) : min(radiusPt, 2.0)
+        let r01: Float = isCircle ? (minSide * 0.5) : (isPill ? (minSide * 0.5) : min(radiusPt, 5.5))
+        let r07: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 4.0) : (isTinyDot ? radiusPt : min(radiusPt, 8.0)))
+        let r12: Float = isCircle ? (minSide * 0.5) : (isTinyDot ? radiusPt : (isPill ? min(radiusPt, 9.0) : min(radiusPt, 10.0)))
+        let r14: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 4.5) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
         let r26: Float = radiusPt
         return r84 * sw.w84 + r97 * sw.w97 + r01 * sw.w01 + r07 * sw.w07 + r12 * sw.w12 + r14 * sw.w14 + r26 * sw.w26
     }

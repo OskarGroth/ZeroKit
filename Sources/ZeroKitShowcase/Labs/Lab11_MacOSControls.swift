@@ -620,7 +620,8 @@ public final class MacOSControlsLab {
         // Exact macOS 27 .roundedBorder TextField (or authentic 1984/1997/2001/2014 field when scrubbing eras!)
         let isHistorical = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold
         let sw = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: ctx.eraTimeline)
-        let fieldR: Float = !isHistorical ? 6.0 : AppleUIEra.morphRadius(6.0, rectPt: rect, eraProgress: ctx.eraProgress, timeline: ctx.eraTimeline)
+        // Standard NSTextField had sharp 0pt corners from 1984 through Yosemite 2014 (rounded only in modern macOS 26/27!)
+        let fieldR: Float = !isHistorical ? 6.0 : (6.0 * sw.w26)
         let fieldMat: Float = (isHistorical && (sw.w01 + sw.w97 + sw.w07) > 0.4) ? 5.0 : 0.0
         if isFocused && isWindowActive {
             let focusCol = isHistorical ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : m.focusRing

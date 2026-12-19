@@ -46,18 +46,30 @@ public extension RenderContext {
         let textRole: FontRole = (style == .glass) ? .semibold : .medium
         switch style {
         case .primary:
-            let effLight = palette.isLight
-            let base: SIMD4<Float>
-            if effLight {
-                base = (eraProgress < AppleUIEra.identityThreshold && !lockModernChrome)
-                    ? SIMD4<Float>(0.05, 0.055, 0.065, 0.98)
-                    : SIMD4<Float>(0.09, 0.10, 0.12, 0.96)
+            if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
+                // Authentic historical active/selected button fills with guaranteed crisp contrast (never white-on-light-gray!)
+                let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
+                let c84 = SIMD4<Float>(0.02, 0.02, 0.02, 1.0)
+                let c97 = SIMD4<Float>(0.34, 0.34, 0.40, 1.0)
+                let c01 = SIMD4<Float>(0.06, 0.45, 0.96, 1.0)
+                let c07 = SIMD4<Float>(0.24, 0.28, 0.34, 1.0)
+                let c12 = SIMD4<Float>(0.10, 0.40, 0.84, 1.0)
+                let c14 = SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
+                let c26 = palette.isLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
+                let base = c84 * sw.w84 + c97 * sw.w97 + c01 * sw.w01 + c07 * sw.w07 + c12 * sw.w12 + c14 * sw.w14 + c26 * sw.w26
+                let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: 0.05) : base
+                let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
+                let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
+                addRect(rect, radiusPt: effR, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
+                let brightModern = !palette.isLight && sw.w26 > 0.55
+                textColor = brightModern ? SIMD4<Float>(0.05, 0.06, 0.08, 1) : SIMD4<Float>(1.0, 1.0, 1.0, 0.98)
             } else {
-                base = SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
+                let effLight = palette.isLight
+                let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
+                let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
+                addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
             }
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
-            addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
-            textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
 
         case .accent:
             let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: 0.05) : palette.accent
@@ -127,7 +139,8 @@ public extension RenderContext {
                     let unselFill = sw.w01 > 0.45 ? SIMD4<Float>(0.96, 0.975, 0.995, 0.98) : SIMD4<Float>(0.91, 0.91, 0.925, 0.98)
                     let fillHist = isSelected ? selFill : (isHovered ? SIMD4(1, 1, 1, 1) : unselFill)
                     let bHist = isFocused ? focusRing : SIMD4<Float>(0.38, 0.44, 0.54, 0.72)
-                    addRect(rect, radiusPt: radius, fill: fillHist, border: bHist, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: sw.w07 > 0.45 ? 7.0 : 0.0, bypassEraMorph: sw.w07 > 0.45)
+                    let effHistR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
+                    addRect(rect, radiusPt: effHistR, fill: fillHist, border: bHist, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: sw.w07 > 0.45 ? 7.0 : 0.0, bypassEraMorph: sw.w07 > 0.45)
                     textColor = isSelected ? SIMD4(1, 1, 1, 0.98) : SIMD4(0.05, 0.06, 0.09, 0.98)
                 } else {
                     let baseFill: SIMD4<Float>

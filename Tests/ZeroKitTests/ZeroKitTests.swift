@@ -2470,4 +2470,139 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertTrue(ctrl.lab3Markdown.handleAction(id: "stream_diff_reject"))
         XCTAssertEqual(st.entries.first(where: { $0.id == "stream_diff_1" })?.diffDecision, .rejected)
     }
+
+    // 45. Motion -> Reflow Seamless 2D <-> 3D Open-Book Perspective Projection, Exact Ray-Plane Unprojection & Live 3D Editing
+    @MainActor
+    func testReflow3DOpenBookProjectionRoundTripAndLiveEditing() throws {
+        // 1. Exact closed-form mathematical round-trip across BOTH hinged book pages (left & right of spine) and elevated orb plane
+        let stage3D = StagePerspective3D(
+            amount: 1.0,
+            centerPt: SIMD2<Float>(640, 440),
+            pitchRad: 0.50,
+            yawRad: 0.14,
+            foldRad: 0.145,
+            scaleFactor: 0.905,
+            perspDistPt: 1450.0
+        )
+        let testPoints: [(CGPoint, Float)] = [
+            (CGPoint(x: 240, y: 260), 0),    // Left page upper-left
+            (CGPoint(x: 590, y: 580), 0),    // Left page near spine
+            (CGPoint(x: 690, y: 280), 0),    // Right page near spine
+            (CGPoint(x: 1020, y: 610), 0),   // Right page lower-right
+            (CGPoint(x: 420, y: 400), 58.0), // Elevated 3D orb over left page
+            (CGPoint(x: 840, y: 450), 58.0)  // Elevated 3D orb over right page
+        ]
+        for (pt, lift) in testPoints {
+            let proj = stage3D.project(pagePt: pt, liftZPt: lift)
+            let back = stage3D.unproject(screenPt: proj.screenPt, liftZPt: lift)
+            XCTAssertEqual(Double(back.x), Double(pt.x), accuracy: 0.05, "3D unproject X drift at (\(pt.x),\(pt.y), lift=\(lift))")
+            XCTAssertEqual(Double(back.y), Double(pt.y), accuracy: 0.05, "3D unproject Y drift at (\(pt.x),\(pt.y), lift=\(lift))")
+        }
+
+        // 2. Full Metal offscreen render of Motion -> Reflow in 3D mode + live click-to-edit on the tilted 3D page
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.switchTab(.beyondCoreAnimation)
+        ctrl.lab7Motion.mode = .reflow
+        ctrl.lab10Living.set3DMode(true, immediate: true)
+
+        let vp = CGSize(width: 1280, height: 820)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 1.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: CGPoint(x: 780, y: 420))
+        let scene = ctx.finishScene()
+        XCTAssertGreaterThan(scene.stage3D.amount, 0.99, "3D mode must activate GPU stage3D transform")
+        let (tex, metrics) = try comp.encodeOffscreen(scene: scene)
+        XCTAssertTrue(metrics.wasSubmitted)
+        XCTAssertGreaterThan(tex.width, 0)
+        XCTAssertLessThan(metrics.cpuEncodeMs, 8.33, "3D open-book Reflow must encode well within 120 Hz budget")
+
+        // Click a projected word on the tilted 3D right page -> must focus editor and place caret live!
+        let rightPageTarget = CGPoint(x: 820, y: 310)
+        let projectedClick = ctrl.lab10Living.activeStage3D.project(pagePt: rightPageTarget, liftZPt: 0).screenPt
+        XCTAssertTrue(ctrl.lab10Living.handlePointerDown(pointPt: projectedClick, clickCount: 1, atlas: comp.atlas))
+        XCTAssertTrue(ctrl.lab10Living.isTextFocused, "Clicking on the 3D tilted book page must focus live text editing")
+        XCTAssertGreaterThan(ctrl.lab10Living.textEditor.caretUTF16, 0, "Clicking the right column in 3D must place caret into right-column prose")
+    }
+
+    // 46. Live-Component Window Shatter: real UI pills detach with 2D rigid-body rotation/gravity and stay 100% clickable on the floor!
+    @MainActor
+    func testWindowShatterLiveComponentsFallRotateAndStayClickable() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.switchTab(.beyondCoreAnimation)
+        ctrl.lab7Motion.mode = .shardDissolve
+
+        let winSize = CGSize(width: 1280, height: 820)
+        let screenSize = CGSize(width: 1600, height: 1000)
+
+        // Frame 0 intact: captures exact home rects of all live pills
+        ctx.beginFrame(viewportPt: winSize, scale: 2.0, isLightMode: false, time: 0.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: winSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        _ = ctx.finishScene()
+
+        // Trigger full-screen live-component window shatter
+        ctrl.beginWindowShatter(windowOriginPt: CGPoint(x: 160, y: 80), windowSizePt: winSize, canvasSizePt: screenSize)
+        XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
+        XCTAssertEqual(ctrl.windowShatter.backingSquares.count, 96, "Window backing must shatter into 12x8=96 beveled squares")
+
+        // Step physics 1.0s (120 frames) so live UI pills fall past original window bottom toward screen floor
+        for i in 0..<120 {
+            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: Double(i) / 120.0)
+        }
+        ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 1.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: screenSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let shatteredScene = ctx.finishScene()
+        let (_, metrics) = try comp.encodeOffscreen(scene: shatteredScene)
+        XCTAssertTrue(metrics.wasSubmitted)
+        XCTAssertLessThan(metrics.cpuEncodeMs, 8.33)
+
+        // Verify the real live Reform Window button fell down AND rotated AND its rotated screenCenterPt + AX bounds match!
+        let reformHit = try XCTUnwrap(shatteredScene.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
+        XCTAssertGreaterThan(reformHit.screenCenterPt.y, 400, "Live Reform Window button must fall down toward bottom of screen")
+        let winner = shatteredScene.hitTest(pointPt: reformHit.screenCenterPt)
+        XCTAssertEqual(winner?.id, "lab7_toggle_shatter_window", "Rotated fallen Reform Window button must remain 100% live & clickable!")
+        XCTAssertTrue(reformHit.screenBoundingRectPt.contains(reformHit.screenCenterPt), "Rotated AX screenBoundingRectPt must enclose rotated screenCenterPt")
+
+        // Verify transparentOverlay keeps metalLayer & window transparent even when attached to a live NSWindow!
+        let overlayWin = NSWindow(contentRect: NSRect(origin: .zero, size: CGSize(width: 400, height: 300)), styleMask: [.borderless], backing: .buffered, defer: false)
+        let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: CGSize(width: 400, height: 300)), device: dev)
+        overlayCanvas.behindWindowMode = .transparentOverlay
+        overlayWin.contentView = overlayCanvas
+        XCTAssertFalse(overlayCanvas.metalLayer.isOpaque, "transparentOverlay must keep CAMetalLayer transparent after viewDidMoveToWindow")
+        XCTAssertFalse(overlayWin.isOpaque, "transparentOverlay must keep overlay NSWindow transparent over macOS desktop")
+
+        // Verify grab-and-fling drag moves a fallen pill and releases cleanly without freezing grabbedBodyID!
+        let dragStart = reformHit.screenCenterPt
+        let bodyBeforeDrag = try XCTUnwrap(ctrl.windowShatter.bodies["btn_shatter_window"])
+        XCTAssertTrue(ctrl.handlePointerDown(pointPt: dragStart, clickCount: 1, modifiers: []), "Pointer down on fallen pill must capture drag")
+        XCTAssertTrue(ctrl.windowShatter.isDraggingBody)
+        ctrl.handlePointerDrag(pointPt: CGPoint(x: dragStart.x + 36, y: dragStart.y - 24))
+        ctrl.handlePointerUp(pointPt: CGPoint(x: dragStart.x + 36, y: dragStart.y - 24))
+        XCTAssertFalse(ctrl.windowShatter.isDraggingBody, "Pointer up must release grabbedBodyID so body is never frozen")
+        XCTAssertEqual(ctrl.windowShatter.phase, .shattered, "Dragging (> 6pt) Reform Window must fling it without firing click")
+        let bodyAfterDrag = try XCTUnwrap(ctrl.windowShatter.bodies["btn_shatter_window"])
+        XCTAssertGreaterThan(hypot(bodyAfterDrag.offset.x - bodyBeforeDrag.offset.x, bodyAfterDrag.offset.y - bodyBeforeDrag.offset.y), 20.0, "Dragging must move the fallen rigid body")
+
+        // Verify interrupted drag (key-window loss -> cancelActiveGestures) clears grabbedBodyID cleanly without firing click
+        let dragPt2 = CGPoint(x: dragStart.x + 36, y: dragStart.y - 24)
+        XCTAssertTrue(ctrl.handlePointerDown(pointPt: dragPt2, clickCount: 1, modifiers: []))
+        XCTAssertTrue(ctrl.windowShatter.isDraggingBody)
+        ctrl.cancelActiveGestures()
+        XCTAssertFalse(ctrl.windowShatter.isDraggingBody, "cancelActiveGestures must clear grabbedBodyID so interrupted drags never freeze a body")
+        XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
+
+        // Clicking Reform Window transitions smoothly into .reforming and returns cleanly to .intact
+        ctrl.handleAction(id: "lab7_toggle_shatter_window", pointPt: reformHit.screenCenterPt, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ctrl.windowShatter.phase, .reforming)
+        for i in 0..<180 {
+            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: 1.0 + Double(i) / 120.0)
+        }
+        XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must spring all components cleanly back to .intact")
+    }
 }

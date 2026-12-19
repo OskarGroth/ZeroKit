@@ -1078,18 +1078,29 @@ public final class Compositor {
     ) -> Int {
         var draws = 0
 
+        let s3d = scene.stage3D
+        let layerUses3D = s3d.isActive(forLayer: layerIdx)
+        let s3d0 = layerUses3D
+            ? SIMD4<Float>(s3d.centerPt.x * scene.scale, s3d.centerPt.y * scene.scale, s3d.perspDistPt * scene.scale, s3d.scaleFactor)
+            : .zero
+        let s3d1 = layerUses3D
+            ? SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount)
+            : .zero
+        var layerFrameU = UIFrameUniformsGPU(
+            resolution: res,
+            uvScale: uvScale,
+            aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue),
+            stage3D0: s3d0,
+            stage3D1: s3d1
+        )
+
         // 1. UI Surfaces (1 instanced draw call for entire layer)
         let uiRange = staging.uiRanges[layerIdx]
         if uiRange.count > 0 {
             enc.setRenderPipelineState(resources.uiPipeline)
             let byteOffset = uiRange.start * MemoryLayout<UIInstanceGPU>.stride
             enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)
-            var frameU = UIFrameUniformsGPU(
-                resolution: res,
-                uvScale: uvScale,
-                aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue)
-            )
-            enc.setVertexBytes(&frameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
             enc.setFragmentTexture(glassMipTex, index: 0)
             enc.setFragmentTexture(sceneTex, index: 1)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: uiRange.count)
@@ -1100,12 +1111,7 @@ public final class Compositor {
         let cards = scene.layerCards[layerIdx]
         if !cards.isEmpty {
             enc.setRenderPipelineState(resources.cardPipeline)
-            var cardFrameU = UIFrameUniformsGPU(
-                resolution: res,
-                uvScale: uvScale,
-                aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue)
-            )
-            enc.setVertexBytes(&cardFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
             let baseIdx = staging.cardStarts[layerIdx]
             var i = 0
             while i < cards.count {
@@ -1132,8 +1138,7 @@ public final class Compositor {
         let pageBatches = staging.glyphRanges[layerIdx]
         if !pageBatches.isEmpty {
             var activeVibrancy: GlyphVibrancy? = nil
-            var resCopy = res
-            enc.setVertexBytes(&resCopy, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+            enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
             for batch in pageBatches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                 if activeVibrancy != batch.vibrancy {
                     switch batch.vibrancy {

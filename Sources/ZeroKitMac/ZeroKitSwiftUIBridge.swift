@@ -40,6 +40,9 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
 /// Frameless modern macOS window hosting a single `ZeroKitCanvasView` with zero AppKit UI controls.
 @MainActor
 public final class ZeroKitWindow: NSWindow {
+    private var lastAppliedEraCornerRadius: Float = -1
+    private var lastAppliedNativeButtonsAlpha: Float = -1
+
     public init(contentRect: NSRect, title: String) {
         super.init(
             contentRect: contentRect,
@@ -54,6 +57,55 @@ public final class ZeroKitWindow: NSWindow {
         self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
         self.minSize = NSSize(width: 600, height: 520)
         self.center()
+    }
+
+    /// Adapts the real outer macOS `NSWindow` corner radius and native traffic-light visibility
+    /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
+    public func applyEraChrome(eraProgress: Float, timeline: AppleUIEraTimeline = .macOS) {
+        let w = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
+        let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
+        let isModern = eraProgress >= AppleUIEra.identityThreshold
+
+        let nativeAlpha: Float = isModern ? 1.0 : max(0.0, min(1.0, (w.w26 - 0.85) / 0.15))
+        if abs(nativeAlpha - lastAppliedNativeButtonsAlpha) > 0.01 {
+            lastAppliedNativeButtonsAlpha = nativeAlpha
+            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                if let btn = standardWindowButton(btnType) {
+                    btn.alphaValue = CGFloat(nativeAlpha)
+                    btn.isHidden = (nativeAlpha <= 0.01)
+                }
+            }
+        }
+
+        if abs(targetRadius - lastAppliedEraCornerRadius) > 0.15 {
+            lastAppliedEraCornerRadius = targetRadius
+            if isModern {
+                self.isOpaque = true
+                self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+                if let layer = contentView?.layer {
+                    layer.cornerRadius = 0
+                    layer.masksToBounds = false
+                }
+                if let frameLayer = contentView?.superview?.layer {
+                    frameLayer.cornerRadius = 16.0
+                    frameLayer.cornerCurve = .continuous
+                }
+            } else {
+                self.isOpaque = false
+                self.backgroundColor = .clear
+                if let layer = contentView?.layer {
+                    layer.cornerRadius = CGFloat(targetRadius)
+                    layer.cornerCurve = (w.w26 > 0.5) ? .continuous : .circular
+                    layer.masksToBounds = true
+                }
+                if let frameLayer = contentView?.superview?.layer {
+                    frameLayer.cornerRadius = CGFloat(targetRadius)
+                    frameLayer.cornerCurve = (w.w26 > 0.5) ? .continuous : .circular
+                    frameLayer.masksToBounds = true
+                }
+                self.invalidateShadow()
+            }
+        }
     }
 }
 #endif

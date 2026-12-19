@@ -208,6 +208,34 @@ public final class BeyondCoreAnimationLab {
         swipeToastAlpha = 0
     }
 
+    public var windowShatter: WindowShatterEngine?
+    public var lastPhotoBtnRectPt: CGRect = .zero
+    public var lastWindowShatterBtnRectPt: CGRect = .zero
+    public var lastModePillRectsPt: [String: CGRect] = [:]
+
+    public func syncShardsToWindowShatter(active: Bool, originDelta: CGPoint = .zero) {
+        if active {
+            if abs(originDelta.x) > 0.5 || abs(originDelta.y) > 0.5 {
+                shardCardRect = shardCardRect.offsetBy(dx: originDelta.x, dy: originDelta.y)
+                for i in 0..<shards.count {
+                    shards[i].x += Float(originDelta.x)
+                    shards[i].y += Float(originDelta.y)
+                }
+            }
+            if !isDisintegrated {
+                isDisintegrated = true
+                for i in 0..<shards.count {
+                    let ang = Float(i) * 1.618034 * 6.283
+                    let spd = 220.0 + Float((i * 37) % 100) * 3.8
+                    shards[i].vx = cosf(ang) * spd
+                    shards[i].vy = sinf(ang) * spd - 240.0
+                }
+            }
+        } else {
+            isDisintegrated = false
+        }
+    }
+
     public func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
         var active = false
         switch mode {
@@ -269,19 +297,24 @@ public final class BeyondCoreAnimationLab {
                 lastRepulsionPointerPt = nil
                 pointerMovedRecently = false
             }
+            let fullWinShatter = (windowShatter?.phase == .shattered)
+            let floorY = fullWinShatter ? (Float(viewportPt.height) - cellH - 22.0) : (Float(stageRectPt.maxY) - cellH - 12.0)
+            let minXBound: Float = fullWinShatter ? 14.0 : (Float(stageRectPt.minX) + 8.0)
+            let maxXBound: Float = fullWinShatter ? (Float(viewportPt.width) - cellW - 14.0) : (Float(stageRectPt.maxX) - cellW - 8.0)
+            let minYBound: Float = fullWinShatter ? 8.0 : (Float(stageRectPt.minY) + 8.0)
+            let grav: Float = fullWinShatter ? 2050.0 : 90.0
             for i in 0..<shards.count {
                 let homeX = originX + Float(shards[i].col) * cellW
                 let homeY = originY + Float(shards[i].row) * cellH
                 if isDisintegrated {
                     // Swirling cursor repulsion while pointer is moving (stationary pointer lets floor-settled shards sleep to 0 Hz!)
-                    let floorY = Float(stageRectPt.maxY) - cellH - 12
                     var pushedByCursor = false
                     if pointerMovedRecently, let pt = latestPointerPt {
                         let dx = (shards[i].x + cellW * 0.5) - Float(pt.x)
                         let dy = (shards[i].y + cellH * 0.5) - Float(pt.y)
                         let dist2 = dx * dx + dy * dy + 220.0
                         if dist2 < 26000 {
-                            let force = 160000.0 / dist2
+                            let force: Float = fullWinShatter ? (260000.0 / dist2) : (160000.0 / dist2)
                             shards[i].vx += (dx / sqrtf(dist2)) * force * dt
                             shards[i].vy += (dy / sqrtf(dist2)) * force * dt
                             pushedByCursor = true
@@ -295,26 +328,26 @@ public final class BeyondCoreAnimationLab {
                         shards[i].vx = 0
                         shards[i].vy = 0
                     } else {
-                        // Soft gravity + boundary bounce
-                        shards[i].vy += 90.0 * dt
-                        shards[i].vx *= expf(-1.2 * dt)
-                        shards[i].vy *= expf(-1.2 * dt)
+                        // Gravity + boundary bounce (falls to bottom of entire macOS display in Window Shatter mode!)
+                        shards[i].vy += grav * dt
+                        shards[i].vx *= expf((fullWinShatter ? -0.45 : -1.2) * dt)
+                        shards[i].vy *= expf((fullWinShatter ? -0.25 : -1.2) * dt)
                         shards[i].x += shards[i].vx * dt
                         shards[i].y += shards[i].vy * dt
-                        if shards[i].y < Float(stageRectPt.minY) + 8 {
-                            shards[i].y = Float(stageRectPt.minY) + 8
+                        if shards[i].y < minYBound {
+                            shards[i].y = minYBound
                             shards[i].vy = abs(shards[i].vy) * 0.45
                         } else if shards[i].y > floorY {
                             shards[i].y = floorY
-                            shards[i].vy = abs(shards[i].vy) < 12.0 ? 0 : -abs(shards[i].vy) * 0.58
-                            shards[i].vx *= 0.88
+                            shards[i].vy = abs(shards[i].vy) < (fullWinShatter ? 65.0 : 12.0) ? 0 : -abs(shards[i].vy) * (fullWinShatter ? 0.42 : 0.58)
+                            shards[i].vx *= 0.84
                         }
-                        if shards[i].x < Float(stageRectPt.minX) + 8 {
-                            shards[i].x = Float(stageRectPt.minX) + 8
-                            shards[i].vx = abs(shards[i].vx) * 0.7
-                        } else if shards[i].x > Float(stageRectPt.maxX) - cellW - 8 {
-                            shards[i].x = Float(stageRectPt.maxX) - cellW - 8
-                            shards[i].vx = -abs(shards[i].vx) * 0.7
+                        if shards[i].x < minXBound {
+                            shards[i].x = minXBound
+                            shards[i].vx = abs(shards[i].vx) * 0.65
+                        } else if shards[i].x > maxXBound {
+                            shards[i].x = maxXBound
+                            shards[i].vx = -abs(shards[i].vx) * 0.65
                         }
                         active = true
                     }
@@ -352,13 +385,23 @@ public final class BeyondCoreAnimationLab {
         stageRectPt = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(200, rect.maxY - bar.maxY - 18))
         ctx.recordNamedRect("lab7_stage", rectPt: stageRectPt)
 
-        // Sub-mode switcher pills: guaranteed non-overlapping against all 4 formation buttons even at 820pt minimum width!
+        // Sub-mode switcher pills: each pill detaches as its own live clickable rigid body during Window Shatter!
         let modeGap: CGFloat = bar.width < 880 ? 5.0 : 6.0
         let modePillW: CGFloat = bar.width < 880 ? 74.0 : min(96.0, max(76.0, (bar.width - 420.0) / 4.0))
         var cx = bar.minX
+        lastModePillRectsPt.removeAll(keepingCapacity: true)
         for m in Mode.allCases {
             let id = "lab7_mode_\(m.rawValue)"
-            ctx.button(id: id, rect: CGRect(x: cx, y: bar.minY + 4, width: modePillW, height: 30), label: m.rawValue, style: mode == m ? .primary : .glass, isSelected: mode == m, isHovered: hoveredID == id, role: .tab, fontSizePt: bar.width < 880 ? 11.0 : 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            let pillR = CGRect(x: cx, y: bar.minY + 4, width: modePillW, height: 30)
+            lastModePillRectsPt["shatter_mode_\(m.rawValue)"] = pillR
+            let emitPill: () -> Void = {
+                _ = ctx.button(id: id, rect: pillR, label: m.rawValue, style: self.mode == m ? .primary : .glass, isSelected: self.mode == m, isHovered: hoveredID == id, role: .tab, fontSizePt: bar.width < 880 ? 11.0 : 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            }
+            if let ws = windowShatter, ws.isActive {
+                ws.wrap(ctx: ctx, id: "shatter_mode_\(m.rawValue)", homeRectPt: pillR, emitPill)
+            } else {
+                emitPill()
+            }
             cx += modePillW + modeGap
         }
         let rightControlsMinX = cx + 10.0
@@ -923,19 +966,51 @@ public final class BeyondCoreAnimationLab {
     }
 
     private func buildShardDissolve(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, device: MTLDevice?) {
-        let actBtn = CGRect(x: bar.maxX - 186, y: bar.minY + 4, width: 186, height: 30)
-        ctx.button(
-            id: "lab7_toggle_shatter",
-            rect: actBtn,
-            label: isDisintegrated ? "Reform Photo" : "Shatter Photo",
-            symbol: isDisintegrated ? "arrow.triangle.merge" : "sparkles.rectangle.stack",
-            style: .accent,
-            isHovered: hoveredID == "lab7_toggle_shatter",
-            fontSizePt: 11.5,
-            radiusPt: 15,
-            layer: .glassChrome,
-            zOrder: 60
-        )
+        let isWinShattered = (windowShatter?.phase == .shattered)
+        let compactBtns = bar.width < 760
+        let winBtnW: CGFloat = compactBtns ? 132 : 156
+        let photoBtnW: CGFloat = compactBtns ? 124 : 148
+        let winBtn = CGRect(x: bar.maxX - winBtnW, y: bar.minY + 4, width: winBtnW, height: 30)
+        let actBtn = CGRect(x: winBtn.minX - photoBtnW - 6, y: bar.minY + 4, width: photoBtnW, height: 30)
+        lastPhotoBtnRectPt = actBtn
+        lastWindowShatterBtnRectPt = winBtn
+
+        let emitPhotoBtn: () -> Void = {
+            _ = ctx.button(
+                id: "lab7_toggle_shatter",
+                rect: actBtn,
+                label: self.isDisintegrated ? "Reform Photo" : "Shatter Photo",
+                symbol: self.isDisintegrated ? "arrow.triangle.merge" : "sparkles.rectangle.stack",
+                style: self.isDisintegrated && !isWinShattered ? .accent : .glass,
+                isHovered: hoveredID == "lab7_toggle_shatter",
+                fontSizePt: 11.5,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+        }
+        let emitWinBtn: () -> Void = {
+            _ = ctx.button(
+                id: "lab7_toggle_shatter_window",
+                rect: winBtn,
+                label: isWinShattered ? "Reform Window" : "Shatter Window",
+                symbol: isWinShattered ? "macwindow.badge.plus" : "macwindow.on.rectangle",
+                style: .accent,
+                isSelected: isWinShattered,
+                isHovered: hoveredID == "lab7_toggle_shatter_window",
+                fontSizePt: 11.5,
+                radiusPt: 15,
+                layer: isWinShattered ? .overlay : .glassChrome,
+                zOrder: isWinShattered ? 125 : 68
+            )
+        }
+        if let ws = windowShatter, ws.isActive {
+            ws.wrap(ctx: ctx, id: "btn_shatter_photo", homeRectPt: actBtn, emitPhotoBtn)
+            ws.wrap(ctx: ctx, id: "btn_shatter_window", homeRectPt: winBtn, emitWinBtn)
+        } else {
+            emitPhotoBtn()
+            emitWinBtn()
+        }
 
         let cardW = min(640, stage.width - 72)
         let cardH = min(384, cardW * 0.62)
@@ -991,6 +1066,7 @@ public final class BeyondCoreAnimationLab {
             return true
         }()
 
+        let shardClip: CGRect? = (windowShatter?.isActive == true) ? nil : stage
         if shardsSettled, let tex = photoTex {
             ctx.addCard(
                 shardCardRect,
@@ -1000,7 +1076,7 @@ public final class BeyondCoreAnimationLab {
                 shadowStrength: 0.65,
                 rgbaTexture: tex,
                 uvRectOverride: fullUV,
-                clipPt: stage,
+                clipPt: shardClip,
                 layer: .cards
             )
         } else {
@@ -1018,23 +1094,25 @@ public final class BeyondCoreAnimationLab {
                         shadowStrength: isDisintegrated ? 0.45 : 0.0,
                         rgbaTexture: tex,
                         uvRectOverride: SIMD4<Float>(u0, v0, u0 + du, v0 + dv),
-                        clipPt: stage,
+                        clipPt: shardClip,
                         layer: .cards
                     )
                 } else {
                     let hueT = Float(s.col) / 16.0
                     let rowT = Float(s.row) / 9.0
                     let col = SIMD4<Float>(0.28 + 0.58 * hueT, 0.24 + 0.56 * (1.0 - rowT), 0.76 - 0.38 * hueT + 0.2 * rowT, 0.94)
-                    ctx.addRect(r, radiusPt: isDisintegrated ? 5 : 2, fill: col, border: SIMD4<Float>(1, 1, 1, isDisintegrated ? 0.35 : 0.08), borderWidthPt: 0.6, clipPt: stage, layer: .cards)
+                    ctx.addRect(r, radiusPt: isDisintegrated ? 5 : 2, fill: col, border: SIMD4<Float>(1, 1, 1, isDisintegrated ? 0.35 : 0.08), borderWidthPt: 0.6, clipPt: shardClip, layer: .cards)
                 }
             }
         }
 
-        let caption = isDisintegrated
-            ? "Sweep your cursor across the 144 shattered shards to swirl them in real time."
-            : "Click Shatter Photo to explode this photograph into 144 interactive physics shards."
-        let capW = Float(ctx.atlas.measureWidth(text: caption, role: .medium, sizePt: 12))
-        ctx.drawText(caption, xPt: Float(stage.midX) - capW * 0.5, yPt: Float(stage.maxY - 26), role: .medium, sizePt: 12, color: ctx.palette.textSecondary, layer: .cardOverlays)
+        if windowShatter?.isActive != true {
+            let caption = isDisintegrated
+                ? "Sweep your cursor across the 144 shattered shards to swirl them in real time — or click Shatter Window."
+                : "Shatter the photo into 144 shards, or click Shatter Window to drop every live UI component onto your desktop."
+            let capW = Float(ctx.atlas.measureWidth(text: caption, role: .medium, sizePt: 12))
+            ctx.drawText(caption, xPt: Float(stage.midX) - capW * 0.5, yPt: Float(stage.maxY - 26), role: .medium, sizePt: 12, color: ctx.palette.textSecondary, layer: .cardOverlays)
+        }
     }
 
     public func handleAction(id: String) -> Bool {

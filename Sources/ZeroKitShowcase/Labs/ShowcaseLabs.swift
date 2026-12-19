@@ -145,6 +145,13 @@ public final class ShowcaseController: ZeroKitPageController {
     public weak var hostWindow: NSWindow?
     public let swiftUIModel: SwiftUIComparisonModel
     public var onSwiftUIModeChanged: ((SwiftUIComparisonModel.Mode) -> Void)?
+    public var onWindowShatterChanged: ((Bool) -> Void)?
+    public let windowShatter = WindowShatterEngine()
+    private var lastTopBarBodyRects: [String: CGRect] = [:]
+    private var lastFooterBodyRects: [String: CGRect] = [:]
+    private var pendingShatterClickHitID: String?
+    private var pendingShatterClickModifiers: KeyModifiers = []
+    private var pendingShatterClickCount: Int = 1
 
     public var activeTab: ShowcaseTab = .collectionGrid
     public var showTelemetryHUD: Bool = true
@@ -268,6 +275,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
     public init(swiftUIModel: SwiftUIComparisonModel) {
         self.swiftUIModel = swiftUIModel
+        lab7Motion.windowShatter = windowShatter
         swiftUIModel.markdownLab = lab3Markdown
         lab3Markdown.onRequestRender = { [weak self] in
             self?.canvasView?.requestRender()
@@ -299,6 +307,42 @@ public final class ShowcaseController: ZeroKitPageController {
         case .livingTextXRay: return lab10Living.hasActiveVideo
         default: return false
         }
+    }
+
+    public func beginWindowShatter(windowOriginPt: CGPoint, windowSizePt: CGSize, canvasSizePt: CGSize) {
+        activeTab = .beyondCoreAnimation
+        lab7Motion.mode = .shardDissolve
+        var initialRects: [String: CGRect] = [:]
+        for (k, r) in lastTopBarBodyRects {
+            initialRects[k] = r.offsetBy(dx: windowOriginPt.x, dy: windowOriginPt.y)
+        }
+        for (k, r) in lastFooterBodyRects {
+            initialRects[k] = r.offsetBy(dx: windowOriginPt.x, dy: windowOriginPt.y)
+        }
+        for (k, r) in lab7Motion.lastModePillRectsPt {
+            initialRects[k] = r.offsetBy(dx: windowOriginPt.x, dy: windowOriginPt.y)
+        }
+        if !lab7Motion.lastPhotoBtnRectPt.isEmpty {
+            initialRects["btn_shatter_photo"] = lab7Motion.lastPhotoBtnRectPt.offsetBy(dx: windowOriginPt.x, dy: windowOriginPt.y)
+        }
+        if !lab7Motion.lastWindowShatterBtnRectPt.isEmpty {
+            initialRects["btn_shatter_window"] = lab7Motion.lastWindowShatterBtnRectPt.offsetBy(dx: windowOriginPt.x, dy: windowOriginPt.y)
+        }
+        windowShatter.triggerShatter(
+            windowOriginPt: windowOriginPt,
+            windowSizePt: windowSizePt,
+            canvasSizePt: canvasSizePt,
+            initialBodyRects: initialRects
+        )
+        lab7Motion.syncShardsToWindowShatter(active: true, originDelta: windowOriginPt)
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    public func triggerWindowReform() {
+        guard windowShatter.phase == .shattered else { return }
+        windowShatter.triggerReform()
+        lab7Motion.syncShardsToWindowShatter(active: false)
+        canvasView?.requestRender(immediateWake: true)
     }
 
     // MARK: - 120Hz Physics & Torture Test Step
@@ -385,6 +429,13 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
 
+        if windowShatter.isActive {
+            let wsRes = windowShatter.step(dt: dt, pointerPt: lastPointerPt)
+            if wsRes.active { active = true }
+            if wsRes.justFinishedReforming {
+                onWindowShatterChanged?(false)
+            }
+        }
         return active
     }
 
@@ -429,6 +480,12 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.clearColor = modernBg
         }
 
+        // Adapt real outer macOS NSWindow corner radius & native traffic lights to the active synced era!
+        if !windowShatter.isActive, let zkWin = hostWindow as? ZeroKitWindow {
+            let effectiveOuterEra = lockOuterTimeMachineChrome ? AppleUIEra.maxProgress : activeEra
+            zkWin.applyEraChrome(eraProgress: effectiveOuterEra, timeline: .macOS)
+        }
+
         // Configure calm, restrained macOS backdrop per lab (zero purple aurora behind reading/list views!)
         switch activeTab {
         case .virtualFeedPinch, .macOSControls, .timeMachine:
@@ -442,14 +499,19 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.backdrop.intensity = 0.35
         }
 
-        // Keep the Metal canvas opaque even in Desktop Glass mode so ONLY the SDF cutout punches cleanly
-        // through to macOS behind-window vibrancy/glass (visible contrast against solid Metal chrome).
-
-        let bounds = CGRect(origin: .zero, size: viewportPt)
+        let winBounds: CGRect
+        if windowShatter.isActive {
+            windowShatter.canvasSizePt = viewportPt
+            ctx.setBackdropAlpha(0.0)
+            windowShatter.drawBackingSquares(ctx: ctx, isLightMode: isLightMode)
+            winBounds = CGRect(origin: windowShatter.windowOriginInCanvasPt, size: windowShatter.windowSizePt)
+        } else {
+            winBounds = CGRect(origin: .zero, size: viewportPt)
+        }
         let topBarH: Float = 54
         let footerBarH: CGFloat = 40
-        let contentTop = CGFloat(topBarH + 8)
-        let contentRect = CGRect(x: 0, y: contentTop, width: bounds.width, height: max(100, bounds.height - contentTop - footerBarH))
+        let contentTop = winBounds.minY + CGFloat(topBarH + 8)
+        let contentRect = CGRect(x: winBounds.minX, y: contentTop, width: winBounds.width, height: max(100, winBounds.height - CGFloat(topBarH + 8) - footerBarH))
         ctx.recordNamedRect("content", rectPt: contentRect)
 
         // Render active lab content (layers 0..2 so top Liquid Glass bar refracts live scrolled content!)
@@ -504,14 +566,14 @@ public final class ShowcaseController: ZeroKitPageController {
             lab7Motion.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
             if lab7Motion.mode == .reflow {
                 lab10Living.subMode = .livingText
-                lab10Living.buildEmbeddedLivingText(ctx: ctx, bar: lab7Motion.lastBarRectPt, stage: lab7Motion.stageRectPt, hoveredID: hoveredID, isResizeTestRunning: isResizeTortureRunning, showCaret: canvasView?.isCaretBlinkVisible ?? true)
+                lab10Living.buildEmbeddedLivingText(ctx: ctx, bar: lab7Motion.lastBarRectPt, stage: lab7Motion.stageRectPt, hoveredID: hoveredID, pointerPt: pointerPt, isResizeTestRunning: isResizeTortureRunning, showCaret: canvasView?.isCaretBlinkVisible ?? true)
             }
         case .millionCellSheet:
             lab8Sheet.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, showCaret: canvasView?.isCaretBlinkVisible ?? true, device: canvasView?.compositor.device)
         case .zipperDiff:
             lab9Zipper.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID)
         case .livingTextXRay:
-            lab10Living.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, showCaret: canvasView?.isCaretBlinkVisible ?? true)
+            lab10Living.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, showCaret: canvasView?.isCaretBlinkVisible ?? true)
         case .macOSControls:
             let isKey = hostWindow?.isKeyWindow ?? true
             lab11Controls.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, showCaret: canvasView?.isCaretBlinkVisible ?? true, isWindowActive: isKey, isSplitWithSwiftUI: hostWindow != nil)
@@ -523,9 +585,9 @@ public final class ShowcaseController: ZeroKitPageController {
         // On Time Machine tab, keep outer ZeroKit chrome pure 2026 Liquid Glass unless Temporal Vortex / top-right 🕒 is ON
         // (or user also scrubbed global ⌘E!).
         let drawChrome = {
-            self.buildTopGlassBar(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID, focusedID: focusedID)
+            self.buildTopGlassBar(ctx: ctx, winBounds: winBounds, hoveredID: hoveredID, focusedID: focusedID)
             if self.showTelemetryHUD {
-                self.buildTelemetryPill(ctx: ctx, viewportPt: viewportPt)
+                self.buildTelemetryPill(ctx: ctx, winBounds: winBounds)
             }
             if self.showEraScrubber && self.activeTab != .timeMachine {
                 self.buildEraScrubberBar(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID)
@@ -546,47 +608,85 @@ public final class ShowcaseController: ZeroKitPageController {
         } else {
             drawChrome()
         }
+        // Always keep backdrop alpha strictly 0 while shattered (even if user switches tabs or scrubs eras live!)
+        if windowShatter.isActive {
+            ctx.setBackdropAlpha(0.0)
+        }
     }
 
     // MARK: - macOS 26/27 Grouped Floating Liquid Glass Toolbar (0 NSToolbar!)
 
-    private func buildTopGlassBar(ctx: RenderContext, viewportPt: CGSize, hoveredID: String?, focusedID: String?) {
-        let barY: CGFloat = 11
+    private func buildTopGlassBar(ctx: RenderContext, winBounds: CGRect, hoveredID: String?, focusedID: String?) {
+        let barY: CGFloat = winBounds.minY + 11
         let barH: CGFloat = 38
         let gap: CGFloat = 10
 
+        // Authentic clickable era-morphing outer window stoplights when Sync Style / ⌘E is active!
+        if !windowShatter.isActive && !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold {
+            let sw = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
+            let showClassicSingleBox = (sw.w84 + sw.w97) > 0.5
+            let tlY = winBounds.minY + 18
+            if showClassicSingleBox {
+                let boxR = CGRect(x: winBounds.minX + 14, y: tlY - 6, width: 13, height: 13)
+                let fill: SIMD4<Float> = sw.w84 > 0.5 ? SIMD4(1, 1, 1, 1) : SIMD4(0.86, 0.86, 0.88, 1)
+                let bord: SIMD4<Float> = sw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : SIMD4(0.22, 0.22, 0.24, 1)
+                ctx.addRect(boxR, radiusPt: sw.w84 > 0.5 ? 0 : 1, fill: fill, border: bord, borderWidthPt: 1.0, layer: .glassChrome, specialMaterial: sw.w97 > 0.5 ? 6.0 : 0.0, bypassEraMorph: true)
+                ctx.registerHit(HitRegion(id: "outer_win_close", rectPt: boxR.insetBy(dx: -4, dy: -4), zOrder: 120, role: .button, label: "Close Window"))
+            } else {
+                let dots: [(String, String, CGFloat, SIMD4<Float>)] = [
+                    ("outer_win_close", "Close Window", 18, SIMD4(1.0, 0.373, 0.337, 1)),
+                    ("outer_win_mini", "Minimize Window", 38, SIMD4(0.996, 0.737, 0.180, 1)),
+                    ("outer_win_zoom", "Zoom Window", 58, SIMD4(0.157, 0.784, 0.251, 1))
+                ]
+                let isAqua = sw.w01 > 0.35
+                let isLeopard = sw.w07 > 0.35
+                for (id, lbl, dx, col) in dots {
+                    let dr = CGRect(x: winBounds.minX + dx - 6, y: tlY - 6, width: 12, height: 12)
+                    ctx.addRect(dr, radiusPt: 6, fill: col, border: SIMD4(0, 0, 0, isAqua ? 0.28 : 0.18), borderWidthPt: 0.65, layer: .glassChrome, specialMaterial: isLeopard ? 7.0 : 0.0, bypassEraMorph: !isAqua)
+                    if isAqua || isLeopard {
+                        ctx.addRect(CGRect(x: dr.minX + 2.5, y: dr.minY + 1.5, width: 7, height: 3.5), radiusPt: 1.75, fill: SIMD4(1, 1, 1, isAqua ? 0.65 : 0.42), layer: .glassChrome, bypassEraMorph: true)
+                    }
+                    ctx.registerHit(HitRegion(id: id, rectPt: dr.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: lbl))
+                }
+            }
+        }
+
         // 1. Left Brand Capsule (floating Liquid Glass pill right of traffic lights; compacts to icon-only < 680pt)
-        let compactTop = viewportPt.width < 680
+        let compactTop = winBounds.width < 680
         let brandW: CGFloat = compactTop ? 38 : 92
-        let brandRect = CGRect(x: 78, y: barY, width: brandW, height: barH)
+        let brandRect = CGRect(x: winBounds.minX + 78, y: barY, width: brandW, height: barH)
         ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
-        ctx.addSoftShadow(brandRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
-        ctx.addLiquidGlass(brandRect, radiusPt: 19, layer: .glassChrome)
-        ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-        ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
-        if !compactTop {
-            ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 31), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
+        windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
+            ctx.addSoftShadow(brandRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+            ctx.addLiquidGlass(brandRect, radiusPt: 19, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
+            ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
+            if !compactTop {
+                ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 31), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
+            }
         }
 
         // 2. Right Utility Cluster Capsule (⌘K Palette + ⌘E 40-Year Era Scrubber + Theme + Telemetry)
         let utilW: CGFloat = 139
-        let utilRect = CGRect(x: viewportPt.width - utilW - 18, y: barY, width: utilW, height: barH)
+        let utilRect = CGRect(x: winBounds.maxX - utilW - 18, y: barY, width: utilW, height: barH)
         ctx.recordNamedRect("toolbar_utility_capsule", rectPt: utilRect)
-        ctx.addSoftShadow(utilRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
-        ctx.addLiquidGlass(utilRect, radiusPt: 19, layer: .glassChrome)
-        ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
+        windowShatter.wrap(ctx: ctx, id: "util_capsule", homeRectPt: utilRect) {
+            ctx.addSoftShadow(utilRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+            ctx.addLiquidGlass(utilRect, radiusPt: 19, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
 
-        let btnY = utilRect.minY + 4
-        let cmdRect = CGRect(x: utilRect.minX + 5, y: btnY, width: 30, height: 30)
-        let eraRect = CGRect(x: utilRect.minX + 38, y: btnY, width: 30, height: 30)
-        let themeRect = CGRect(x: utilRect.minX + 71, y: btnY, width: 30, height: 30)
-        let hudRect = CGRect(x: utilRect.minX + 104, y: btnY, width: 30, height: 30)
+            let btnY = utilRect.minY + 4
+            let cmdRect = CGRect(x: utilRect.minX + 5, y: btnY, width: 30, height: 30)
+            let eraRect = CGRect(x: utilRect.minX + 38, y: btnY, width: 30, height: 30)
+            let themeRect = CGRect(x: utilRect.minX + 71, y: btnY, width: 30, height: 30)
+            let hudRect = CGRect(x: utilRect.minX + 104, y: btnY, width: 30, height: 30)
 
-        ctx.button(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-        let eraSyncActive = showEraScrubber || lab12TimeMachine.temporalVortexEnabled || eraProgress < AppleUIEra.identityThreshold
-        ctx.button(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-        ctx.button(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-        ctx.button(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+            ctx.button(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: self.showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+            let eraSyncActive = self.showEraScrubber || self.lab12TimeMachine.temporalVortexEnabled || self.eraProgress < AppleUIEra.identityThreshold
+            ctx.button(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+            ctx.button(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+            ctx.button(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: self.showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+        }
 
         // 3. Center Navigation Tabs Capsule — 7 clean flagship tabs with proportional widths!
         let tabs = ShowcaseTab.primaryTabs
@@ -602,31 +702,41 @@ public final class ShowcaseController: ZeroKitPageController {
         let navRect = CGRect(x: navX, y: barY, width: navW, height: barH)
         ctx.recordNamedRect("top_glass_bar", rectPt: navRect)
 
-        ctx.addSoftShadow(navRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
-        ctx.addLiquidGlass(navRect, radiusPt: 19, layer: .glassChrome)
-        ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
+        if !windowShatter.isActive {
+            lastTopBarBodyRects = [
+                "brand_capsule": brandRect,
+                "util_capsule": utilRect,
+                "nav_capsule": navRect
+            ]
+        }
 
-        var curTabX = navRect.minX + innerPad
-        for (i, tab) in tabs.enumerated() {
-            let tw = tabWidths[i]
-            let r = CGRect(x: curTabX, y: navRect.minY + 4, width: tw, height: 30)
-            curTabX += tw + tabGap
-            let isSelected = (activeTab == tab) || (tab == .collectionGrid && activeTab == .millionCellSheet)
-            ctx.button(
-                id: tab.shortID,
-                rect: r,
-                label: tab.title,
-                style: isSelected ? .primary : .subtle,
-                isSelected: isSelected,
-                isHovered: hoveredID == tab.shortID,
-                isFocused: focusedID == tab.shortID,
-                role: .tab,
-                groupID: "nav_tabs",
-                fontSizePt: 12,
-                radiusPt: 15,
-                layer: .glassChrome,
-                zOrder: 100
-            )
+        windowShatter.wrap(ctx: ctx, id: "nav_capsule", homeRectPt: navRect) {
+            ctx.addSoftShadow(navRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+            ctx.addLiquidGlass(navRect, radiusPt: 19, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
+
+            var curTabX = navRect.minX + innerPad
+            for (i, tab) in tabs.enumerated() {
+                let tw = tabWidths[i]
+                let r = CGRect(x: curTabX, y: navRect.minY + 4, width: tw, height: 30)
+                curTabX += tw + tabGap
+                let isSelected = (self.activeTab == tab) || (tab == .collectionGrid && self.activeTab == .millionCellSheet)
+                ctx.button(
+                    id: tab.shortID,
+                    rect: r,
+                    label: tab.title,
+                    style: isSelected ? .primary : .subtle,
+                    isSelected: isSelected,
+                    isHovered: hoveredID == tab.shortID,
+                    isFocused: focusedID == tab.shortID,
+                    role: .tab,
+                    groupID: "nav_tabs",
+                    fontSizePt: 12,
+                    radiusPt: 15,
+                    layer: .glassChrome,
+                    zOrder: 100
+                )
+            }
         }
     }
 
@@ -1376,7 +1486,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
     // MARK: - Sleek Compact 28pt Bottom-Right Telemetry Pill + Clickable Performance Popover (100% Truthful!)
 
-    private func buildTelemetryPill(ctx: RenderContext, viewportPt: CGSize) {
+    private func buildTelemetryPill(ctx: RenderContext, winBounds: CGRect) {
         let m = canvasView?.compositor.lastMetrics ?? PerfMetrics()
         let isHeadless = (hostWindow == nil)
         let paused = !isHeadless && (canvasView?.isDisplayLinkPaused ?? false)
@@ -1407,12 +1517,14 @@ public final class ShowcaseController: ZeroKitPageController {
         let swiftUINSViews = max(0, totalNSViews - 1)
 
         let barH: CGFloat = 40
-        let barRect = CGRect(x: 0, y: viewportPt.height - barH, width: viewportPt.width, height: barH)
+        let barRect = CGRect(x: winBounds.minX, y: winBounds.maxY - barH, width: winBounds.width, height: barH)
         let barFill = ctx.palette.isLight
             ? SIMD4<Float>(0.953, 0.953, 0.961, 0.98)
             : SIMD4<Float>(0.137, 0.137, 0.145, 0.98)
-        ctx.addRect(barRect, radiusPt: 0, fill: barFill, layer: .glassChrome)
-        ctx.addRect(CGRect(x: 0, y: barRect.minY, width: barRect.width, height: 0.5), fill: ctx.palette.border, layer: .glassChrome)
+        if !windowShatter.isActive {
+            ctx.addRect(barRect, radiusPt: 0, fill: barFill, layer: .glassChrome)
+            ctx.addRect(CGRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 0.5), fill: ctx.palette.border, layer: .glassChrome)
+        }
 
         let fontSize: CGFloat = 13.0
         let badgeFont: CGFloat = 12.0
@@ -1513,28 +1625,52 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let detailsW: CGFloat = 84
         let detailsRect = CGRect(x: barRect.maxX - detailsW - 14, y: barRect.midY - 12, width: detailsW, height: 24)
-        ctx.button(
-            id: "btn_telemetry_pill",
-            rect: detailsRect,
-            label: "Details",
-            symbol: "gauge.with.dots.needle.67percent",
-            style: showTelemetryPopover ? .accent : .subtle,
-            isSelected: showTelemetryPopover,
-            fontSizePt: 11.5,
-            radiusPt: 6,
-            layer: .glassChrome,
-            zOrder: 110
-        )
+        let zkText = totalNSViews == 1 ? "ZeroKit: 1 NSView" : "Window: \(totalNSViews) NSViews"
+        let metricsStr = "·   \(timingLabel)   ·   \(m.drawCalls) Draws   ·   \(String(format: "%.0f MB RSS", mem.rssMB))"
+        let pillMinX = barRect.minX + 6
+        let measuredTelemetryW: CGFloat = {
+            var w: CGFloat = 10 // left inset from pillMinX (barRect.minX + 6 -> barRect.minX + 16)
+            if !is1984Footer { w += 14 }
+            w += ctx.atlas.measureWidth(text: zkText, role: .monoMedium, sizePt: badgeFont) + 22 + 14
+            w += ctx.atlas.measureWidth(text: stateLabel, role: .monoMedium, sizePt: fontSize) + 14
+            w += ctx.atlas.measureWidth(text: metricsStr, role: .monoMedium, sizePt: fontSize)
+            if let avg = avgBadgeText {
+                w += 14 + ctx.atlas.measureWidth(text: avg, role: .monoMedium, sizePt: badgeFont) + 22
+            }
+            return ceil(w + 14) // symmetric right padding inside floating pill
+        }()
+        let maxPillW = max(240, detailsRect.minX - pillMinX - 14)
+        let telemetryPillRect = CGRect(x: pillMinX, y: barRect.minY + 4, width: min(maxPillW, max(240, measuredTelemetryW)), height: 32)
+        if !windowShatter.isActive {
+            lastFooterBodyRects = [
+                "telemetry_pill": telemetryPillRect,
+                "details_pill": detailsRect
+            ]
+        }
+        windowShatter.wrap(ctx: ctx, id: "details_pill", homeRectPt: detailsRect) {
+            ctx.button(
+                id: "btn_telemetry_pill",
+                rect: detailsRect,
+                label: "Details",
+                symbol: "gauge.with.dots.needle.67percent",
+                style: self.showTelemetryPopover ? .accent : .subtle,
+                isSelected: self.showTelemetryPopover,
+                fontSizePt: 11.5,
+                radiusPt: 6,
+                layer: .glassChrome,
+                zOrder: 110
+            )
+        }
 
         if isSplitSideBySide {
-            let splitX = floor(viewportPt.width * 0.5)
-            let leftClip = CGRect(x: 0, y: barRect.minY, width: splitX - 8, height: barH)
+            let splitX = floor(winBounds.minX + winBounds.width * 0.5)
+            let leftClip = CGRect(x: winBounds.minX, y: barRect.minY, width: splitX - winBounds.minX - 8, height: barH)
             let rightClip = CGRect(x: splitX + 1, y: barRect.minY, width: max(60, detailsRect.minX - splitX - 10), height: barH)
 
             ctx.addRect(CGRect(x: splitX, y: barRect.minY + 6, width: 1.0, height: barH - 12), fill: ctx.palette.borderStrong, layer: .glassChrome)
 
             // LEFT HALF: ZeroKit Metal live stats + post-test average results
-            var lx: Float = 16
+            var lx = Float(winBounds.minX + 16)
             if !is1984Footer {
                 ctx.addRect(CGRect(x: CGFloat(lx), y: barRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: dotCol, clipPt: leftClip, layer: .glassChrome)
                 lx += 14
@@ -1573,33 +1709,37 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             ctx.drawText(rightNote, xPt: rx, yPt: textY, role: .regular, sizePt: 12.5, color: ctx.palette.textSecondary, maxWidthPt: max(40, rightClip.maxX - CGFloat(rx)), clipPt: rightClip, layer: .glassChrome)
         } else {
-            let fullClip = CGRect(x: 0, y: barRect.minY, width: max(80, detailsRect.minX - 10), height: barH)
-            var x: Float = 16
-            if !is1984Footer {
-                ctx.addRect(CGRect(x: CGFloat(x), y: barRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: dotCol, clipPt: fullClip, layer: .glassChrome)
-                x += 14
-            }
+            let fullClip: CGRect? = windowShatter.isActive ? nil : CGRect(x: barRect.minX, y: barRect.minY, width: max(80, detailsRect.minX - barRect.minX - 10), height: barH)
+            windowShatter.wrap(ctx: ctx, id: "telemetry_pill", homeRectPt: telemetryPillRect) {
+                if self.windowShatter.isActive {
+                    ctx.addSoftShadow(telemetryPillRect, radiusPt: 16, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), layer: .glassChrome)
+                    ctx.addLiquidGlass(telemetryPillRect, radiusPt: 16, layer: .glassChrome)
+                }
+                var x = Float(barRect.minX + 16)
+                if !is1984Footer {
+                    ctx.addRect(CGRect(x: CGFloat(x), y: barRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: dotCol, clipPt: fullClip, layer: .glassChrome)
+                    x += 14
+                }
 
-            let zkText = totalNSViews == 1 ? "ZeroKit: 1 NSView" : "Window: \(totalNSViews) NSViews"
-            let zkW = drawStatChip(zkText, xPt: x, color: totalNSViews == 1 ? ctx.palette.good : ctx.palette.warn, clip: fullClip)
-            x += zkW + 14
+                let zkW = drawStatChip(zkText, xPt: x, color: totalNSViews == 1 ? ctx.palette.good : ctx.palette.warn, clip: fullClip ?? telemetryPillRect)
+                x += zkW + 14
 
-            ctx.drawText(stateLabel, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: stateCol, clipPt: fullClip, layer: .glassChrome)
-            x += Float(ctx.atlas.measureWidth(text: stateLabel, role: .monoMedium, sizePt: fontSize)) + 14
+                ctx.drawText(stateLabel, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: stateCol, clipPt: fullClip, layer: .glassChrome)
+                x += Float(ctx.atlas.measureWidth(text: stateLabel, role: .monoMedium, sizePt: fontSize)) + 14
 
-            let metricsStr = "·   \(timingLabel)   ·   \(m.drawCalls) Draws   ·   \(String(format: "%.0f MB RSS", mem.rssMB))"
-            ctx.drawText(metricsStr, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: ctx.palette.textPrimary, clipPt: fullClip, layer: .glassChrome)
-            x += Float(ctx.atlas.measureWidth(text: metricsStr, role: .monoMedium, sizePt: fontSize)) + 14
+                ctx.drawText(metricsStr, xPt: x, yPt: textY, role: .monoMedium, sizePt: fontSize, color: ctx.palette.textPrimary, clipPt: fullClip, layer: .glassChrome)
+                x += Float(ctx.atlas.measureWidth(text: metricsStr, role: .monoMedium, sizePt: fontSize)) + 14
 
-            if let avg = avgBadgeText {
-                _ = drawStatChip(avg, xPt: x, color: ctx.palette.accent, clip: fullClip)
+                if let avg = avgBadgeText {
+                    _ = drawStatChip(avg, xPt: x, color: ctx.palette.accent, clip: fullClip ?? telemetryPillRect)
+                }
             }
         }
 
         if showTelemetryPopover {
             let popW: CGFloat = 316
             let popH: CGFloat = 216
-            let popX = max(14, min(viewportPt.width - popW - 16, detailsRect.maxX - popW))
+            let popX = max(14, min(winBounds.maxX - popW - 16, detailsRect.maxX - popW))
             let popR = CGRect(x: popX, y: barRect.minY - popH - 10, width: popW, height: popH)
             let popTint = ctx.isLightMode
                 ? SIMD4<Float>(0.98, 0.98, 0.985, 0.88)
@@ -1883,16 +2023,19 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.registerHit(HitRegion(id: "btn_era_\(era.rawValue)", rectPt: CGRect(x: tx - 22, y: barR.minY + 26, width: 44, height: 24), zOrder: 162, role: .button, label: era.fullLabel, isSelected: isNear))
         }
 
-        // Draggable Knob (morphs with era too!)
+        // Draggable Knob (authentic macOS slider knob: square 0pt in 1984, 2pt bevel in 1997, circular h/2 from 2001->2026!)
         let knobX = trackR.minX + frac * trackW
         let knobW: CGFloat = isDraggingEraScrubber ? 26 : 18
         let knobH: CGFloat = isDraggingEraScrubber ? 20 : 18
         let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
+        let ksw = AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS)
+        let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
         if isDraggingEraScrubber && eraProgress > 4.5 {
             ctx.addClearGlassLens(knobR, radiusPt: Float(knobH * 0.5), strength: 1.0, layer: .overlay)
         } else {
-            ctx.addSoftShadow(knobR, radiusPt: Float(knobH * 0.5), sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30), layer: .overlay)
-            ctx.addRect(knobR, radiusPt: Float(knobH * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.98), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .overlay)
+            let knobMat: Float = ksw.w97 > 0.45 ? 6.0 : (ksw.w07 > 0.45 ? 7.0 : 0.0)
+            ctx.addSoftShadow(knobR, radiusPt: knobCornerR, sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30 * (1.0 - ksw.w84)), layer: .overlay)
+            ctx.addRect(knobR, radiusPt: knobCornerR, fill: SIMD4<Float>(1, 1, 1, 0.98), border: ksw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : ctx.palette.borderStrong, borderWidthPt: ksw.w84 > 0.5 ? 1.25 : 0.75, layer: .overlay, specialMaterial: knobMat, bypassEraMorph: ksw.w01 < 0.45)
         }
         ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .button, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel))
     }
@@ -2045,6 +2188,8 @@ public final class ShowcaseController: ZeroKitPageController {
     // MARK: - Interactions
 
     private func applyDesktopBackdropPreset() {
+        // Preserve transparent full-screen desktop overlay while Window Shatter is active!
+        guard !windowShatter.isActive else { return }
         switch desktopBackdropPreset {
         case 1:
             canvasView?.behindWindowMode = .systemDesktopGlass
@@ -2359,6 +2504,27 @@ public final class ShowcaseController: ZeroKitPageController {
             dismissCommandPalette()
             showTelemetryPopover.toggle()
             syncSwiftUITwin()
+        case "outer_win_close":
+            hostWindow?.performClose(nil)
+            return
+        case "outer_win_mini":
+            hostWindow?.miniaturize(nil)
+            return
+        case "outer_win_zoom":
+            hostWindow?.zoom(nil)
+            return
+        case "lab7_toggle_shatter_window":
+            if windowShatter.phase == .shattered {
+                triggerWindowReform()
+            } else if windowShatter.phase == .intact {
+                if let cb = onWindowShatterChanged {
+                    cb(true)
+                } else {
+                    let vp = canvasView?.bounds.size ?? CGSize(width: 1280, height: 820)
+                    beginWindowShatter(windowOriginPt: .zero, windowSizePt: vp, canvasSizePt: vp)
+                }
+            }
+            return
         default:
             if lab3Markdown.handleAction(id: id) {
                 syncSwiftUITwin()
@@ -2411,6 +2577,32 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        if windowShatter.phase == .shattered {
+            // Unify drag capture & short-click target via scene hitTest: if a non-body UI overlay (e.g. Command Palette / popover)
+            // won hitTest, do NOT fall through to grab a fallen pill behind it!
+            if let hit = canvasView?.lastScene?.hitTest(pointPt: pointPt) {
+                guard let mappedBody = windowShatter.bodyID(forHitID: hit.id) else {
+                    pendingShatterClickHitID = nil
+                    return false
+                }
+                if windowShatter.handlePointerDown(pointPt: pointPt, preferredBodyID: mappedBody) {
+                    pendingShatterClickHitID = hit.id
+                    pendingShatterClickModifiers = modifiers
+                    pendingShatterClickCount = clickCount
+                    return true
+                }
+                pendingShatterClickHitID = nil
+                return false
+            }
+            if windowShatter.handlePointerDown(pointPt: pointPt, preferredBodyID: nil) {
+                pendingShatterClickHitID = nil
+                pendingShatterClickModifiers = modifiers
+                pendingShatterClickCount = clickCount
+                return true
+            }
+            pendingShatterClickHitID = nil
+            return false
+        }
         if showEraScrubber && eraTrackRect.width > 10 && eraTrackRect.insetBy(dx: -12, dy: -11).contains(pointPt) {
             eraTour.isRunning = false
             isDraggingEraScrubber = true
@@ -2550,6 +2742,9 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePointerDrag(pointPt: CGPoint) {
+        if windowShatter.phase == .shattered {
+            if windowShatter.handlePointerDrag(pointPt: pointPt) { return }
+        }
         if isDraggingEraScrubber && eraTrackRect.width > 10 {
             let frac = max(0, min(1, Float((pointPt.x - eraTrackRect.minX) / eraTrackRect.width)))
             eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
@@ -2616,6 +2811,18 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePointerUp(pointPt: CGPoint) {
+        if windowShatter.phase == .shattered {
+            let wasDrag = windowShatter.handlePointerUp()
+            let origHitID = pendingShatterClickHitID
+            pendingShatterClickHitID = nil
+            if !wasDrag {
+                let targetID = origHitID ?? canvasView?.lastScene?.hitTest(pointPt: pointPt)?.id
+                if let tid = targetID {
+                    handleAction(id: tid, pointPt: pointPt, modifiers: pendingShatterClickModifiers, clickCount: pendingShatterClickCount)
+                }
+            }
+            return
+        }
         isDraggingEraScrubber = false
         isDraggingGlassCard = false
         activeScrollbarDrag = nil
@@ -2670,6 +2877,8 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func cancelActiveGestures() {
+        windowShatter.cancelGrab()
+        pendingShatterClickHitID = nil
         isDraggingGlassCard = false
         activeScrollbarDrag = nil
         draggingEditorID = nil
@@ -2752,6 +2961,10 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
         if event.keyCode == 53 { // Escape
+            if windowShatter.phase == .shattered {
+                triggerWindowReform()
+                return true
+            }
             if showCommandPalette {
                 dismissCommandPalette()
                 return true
@@ -2780,6 +2993,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 focusedEditorID = "lab4_main_editor"
                 return true
             }
+        }
+        if event.keyCode == 49 && windowShatter.phase == .shattered && !showCommandPalette {
+            triggerWindowReform()
+            return true
         }
         if event.keyCode == 49 && activeTab == .zipperDiff && !showCommandPalette {
             lab9Zipper.zipSpring.animate(to: lab9Zipper.zipSpring.target > 0.5 ? 0.0 : 1.0)

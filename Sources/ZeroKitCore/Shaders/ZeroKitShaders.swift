@@ -46,7 +46,47 @@ struct UIFrameUniforms {
     float2 resolution;
     float2 uvScale;
     float4 aux;
+    float4 stage3D0;            // centerPx.xy, perspDistPx, scaleFactor
+    float4 stage3D1;            // pitchRad, yawRad, foldRad, amount
 };
+
+inline float4 projectStage3DClip(float2 px, float2 resolution, constant UIFrameUniforms& frame, thread float2& outScreenPx) {
+    if (frame.stage3D1.w <= 0.0001) {
+        outScreenPx = px;
+        float2 ndc = (px / resolution) * 2.0 - 1.0;
+        ndc.y = -ndc.y;
+        return float4(ndc, 0.0, 1.0);
+    }
+    float2 center = frame.stage3D0.xy;
+    float perspDist = max(200.0, frame.stage3D0.z);
+    float scaleF = frame.stage3D0.w;
+    float pitch = frame.stage3D1.x;
+    float yaw = frame.stage3D1.y;
+    float fold = frame.stage3D1.z;
+
+    float2 d = px - center;
+    float cf = cos(fold), sf = sin(fold);
+    float bx = d.x * cf;
+    float by = d.y;
+    float bz = -abs(d.x) * sf;
+
+    float cp = cos(pitch), sp = sin(pitch);
+    float y1 = by * cp + bz * sp;
+    float z1 = -by * sp + bz * cp;
+
+    float cy = cos(yaw), sy = sin(yaw);
+    float x2 = bx * cy + z1 * sy;
+    float y2 = y1;
+    float z2 = -bx * sy + z1 * cy;
+
+    float w = max(0.28, 1.0 + z2 / perspDist);
+    float2 spx = center + (float2(x2, y2) * scaleF) / w;
+    outScreenPx = spx;
+    float2 ndc = (spx / resolution) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    // True homogeneous clip-space position (ndc * w, 0, w) gives exact 1/w perspective-correct interpolation!
+    return float4(ndc * w, 0.0, w);
+}
 
 struct CutoutUniforms {
     float4 rect;                // x, y, w, h in px (top-left origin)
@@ -92,6 +132,7 @@ struct CardInstance {
     float4 params2;             // x: mediaMode (0=solid/shimmer, 1=rgba, 2=ycbcrVideo, 3=proceduralArt), y: mediaFade, z: artSeed, w: time
     float4 params3;             // x: captionBlurHeightPx, y: scrimStrength, z: shimmerActive, w: backingScale
     float4 params4;             // x: videoFade, y: selectionRingWidthPx, z: dimAmount, w: maxTiltRad
+    float4 xform;               // pivotPx.xy, sinA, cosA
 };
 
 struct CardVertexOut {
@@ -125,6 +166,7 @@ struct UIInstance {
     float4 params2;             // mode 3: padPx; mode 4: shapeA (cx, cy, halfW, halfH) px; mode 5: (leftY0, leftY1, rightY0, rightY1) norm 0..1
     float4 params3;             // mode 4: shapeB (cx, cy, halfW, halfH) px
     float4 params4;             // mode 4: (radiusA, radiusB, smoothK, unused) px
+    float4 xform;               // pivotPx.xy, sinA, cosA
 };
 
 struct UIVertexOut {
@@ -156,6 +198,7 @@ struct GlyphInstance {
     float4 color;               // straight RGBA
     float4 clipRect;            // x, y, w, h in px (w <= 0 disables)
     float4 flags;               // x = isColorGlyph, y = isR8Mono, z = vibrancyMode (0=alpha, 1=plusLighter, 2=plusDarker)
+    float4 xform;               // pivotPx.xy, sinA, cosA
 };
 
 struct GlyphVertexOut {
@@ -955,6 +998,11 @@ vertex CardVertexOut cardSurfaceVertex(
 
     float2 center = inst.rect.xy + inst.rect.zw * 0.5;
     float2 pixelPos = center + projected;
+    if (abs(inst.xform.z) > 1e-5) {
+        float2 rd = pixelPos - inst.xform.xy;
+        pixelPos = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
+                                          rd.x * inst.xform.z + rd.y * inst.xform.w);
+    }
 
     float2 ndc = (pixelPos / max(resolution, float2(1.0))) * 2.0 - 1.0;
     ndc.y = -ndc.y;
@@ -1289,17 +1337,22 @@ vertex UIVertexOut uiSurfaceVertex(
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);
     float2 px = inst.rect.xy + localTL;
-    float2 ndc = (px / resolution) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
+    if (abs(inst.xform.z) > 1e-5) {
+        float2 rd = px - inst.xform.xy;
+        px = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
+                                    rd.x * inst.xform.z + rd.y * inst.xform.w);
+    }
+    float2 screenPx;
+    float4 clipPos = projectStage3DClip(px, resolution, frame, screenPx);
 
     UIVertexOut out;
-    out.position = float4(ndc, 0.0, 1.0);
+    out.position = clipPos;
     out.localPos = localTL - inst.rect.zw * 0.5;
     out.localTopLeft = localTL;
-    out.screenUV = px / resolution;
+    out.screenUV = screenPx / resolution;
     out.sampleUV = out.screenUV * frame.uvScale;
     out.uvScale = frame.uvScale;
-    out.pixelPos = px;
+    out.pixelPos = screenPx;
     out.invRes = frame.uvScale / resolution;
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
@@ -2514,7 +2567,7 @@ vertex GlyphVertexOut glyphQuadVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
     const device GlyphInstance* instances [[buffer(0)]],
-    constant float2& resolution [[buffer(1)]]
+    constant UIFrameUniforms& frame [[buffer(1)]]
 ) {
     constexpr float2 kCorners[6] = {
         float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),
@@ -2523,14 +2576,20 @@ vertex GlyphVertexOut glyphQuadVertex(
     GlyphInstance g = instances[iid];
     float2 c = kCorners[vid];
     float2 pos = g.rect.xy + c * g.rect.zw;
+    if (abs(g.xform.z) > 1e-5) {
+        float2 rd = pos - g.xform.xy;
+        pos = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
+                                  rd.x * g.xform.z + rd.y * g.xform.w);
+    }
     float2 uv = mix(g.uvRect.xy, g.uvRect.zw, c);
-    float2 ndc = (pos / max(resolution, float2(1.0))) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
+    float2 resolution = max(frame.resolution, float2(1.0));
+    float2 screenPx;
+    float4 clipPos = projectStage3DClip(pos, resolution, frame, screenPx);
     GlyphVertexOut out;
-    out.position = float4(ndc, 0.0, 1.0);
+    out.position = clipPos;
     out.uv = uv;
     out.color = g.color;
-    out.pixelPos = pos;
+    out.pixelPos = screenPx;
     out.clipRect = g.clipRect;
     out.isColorGlyph = g.flags.x;
     out.isR8Mono = g.flags.y;

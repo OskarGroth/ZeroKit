@@ -930,6 +930,14 @@ extension SwiftUIComparisonView {
                         txn.animation = nil
                     }
                 }
+                .saturation(model.ctrlSimInactive ? 0.0 : 1.0)
+                .opacity(model.ctrlSimInactive ? 0.84 : 1.0)
+                .background(
+                    SwiftUIAXAppearanceBridge(
+                        isLight: model.isLightMode,
+                        highContrast: model.ctrlSimContrast
+                    )
+                )
 
                 // Exact matching floating header pill + AX status line on SwiftUI side
                 VStack(alignment: .leading, spacing: 6) {
@@ -980,9 +988,9 @@ extension SwiftUIComparisonView {
         if model.ctrlSimDifferentiate { active.append("On/Off Labels") }
         if model.ctrlSimInactive { active.append("Inactive") }
         if active.isEmpty {
-            return "System AX: Default · toggle real macOS Display AX in System Settings to verify both panes"
+            return "System AX: Default · toggle Simulated AX on left to test both panes"
         }
-        return "Simulated AX: " + active.joined(separator: " · ")
+        return "Simulated AX: " + active.joined(separator: " · ") + (model.ctrlSimDifferentiate ? " (On/Off: macOS System Settings for SwiftUI)" : "")
     }
 
     private func controlsSectionHeader(_ title: String) -> some View {
@@ -990,6 +998,34 @@ extension SwiftUIComparisonView {
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(model.ctrlSimContrast ? .primary : .secondary)
             .frame(height: 18, alignment: .topLeading)
+    }
+}
+
+private struct SwiftUIAXAppearanceBridge: NSViewRepresentable {
+    let isLight: Bool
+    let highContrast: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        applyAppearance(to: v)
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        applyAppearance(to: nsView)
+    }
+
+    private func applyAppearance(to view: NSView) {
+        let name: NSAppearance.Name
+        if highContrast {
+            name = isLight ? .accessibilityHighContrastAqua : .accessibilityHighContrastDarkAqua
+        } else {
+            name = isLight ? .aqua : .darkAqua
+        }
+        let target = NSAppearance(named: name)
+        if view.superview?.appearance?.name != name {
+            view.superview?.appearance = target
+        }
     }
 }
 

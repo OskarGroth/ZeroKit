@@ -18,6 +18,10 @@ public enum ZeroKitBehindWindowMode: Equatable, Sendable {
     /// `.systemDesktopGlass` if private selectors are unavailable.
     case caBackdropLayer(blurRadius: CGFloat = 24, saturation: CGFloat = 1.65)
 
+    /// Transparent borderless Metal overlay over the live macOS desktop (used by Full-Window Live Shatter).
+    /// Keeps `metalLayer.isOpaque = false` and `window.backgroundColor = .clear` regardless of `reduceTransparency`.
+    case transparentOverlay
+
     public var isTranslucent: Bool {
         if case .opaque = self { return false }
         return true

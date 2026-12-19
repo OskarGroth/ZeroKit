@@ -33,11 +33,144 @@ public struct UIFrameUniformsGPU {
     public var resolution: SIMD2<Float>
     public var uvScale: SIMD2<Float>
     public var aux: SIMD4<Float> = .zero
+    public var stage3D0: SIMD4<Float> = .zero // (centerPx.x, centerPx.y, perspDistPx, scaleFactor)
+    public var stage3D1: SIMD4<Float> = .zero // (pitchRad, yawRad, foldRad, amount)
 
-    public init(resolution: SIMD2<Float>, uvScale: SIMD2<Float>, aux: SIMD4<Float> = .zero) {
+    public init(
+        resolution: SIMD2<Float>,
+        uvScale: SIMD2<Float>,
+        aux: SIMD4<Float> = .zero,
+        stage3D0: SIMD4<Float> = .zero,
+        stage3D1: SIMD4<Float> = .zero
+    ) {
         self.resolution = resolution
         self.uvScale = uvScale
         self.aux = aux
+        self.stage3D0 = stage3D0
+        self.stage3D1 = stage3D1
+    }
+}
+
+/// Optional homogeneous `1/w` 3D perspective & open-book V-fold camera transform applied on the GPU
+/// to selected render layers (e.g. `.baseChrome`), paired with exact closed-form CPU ray–plane
+/// `project` / `unproject` so live text editing, selection, and orb dragging remain 1:1 in 3D.
+public struct StagePerspective3D: Equatable, Sendable {
+    public var amount: Float          // 0 = flat 2D, 1 = full 3D
+    public var centerPt: SIMD2<Float> // Spread center in pt (spine lies at x = centerPt.x)
+    public var pitchRad: Float        // X tilt (+ tilts top away from viewer, bottom toward viewer)
+    public var yawRad: Float          // Y orbit/parallax rotation
+    public var foldRad: Float         // Open-book V-fold angle per side around spine x = centerPt.x
+    public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
+    public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
+    public var layerMask: UInt8       // Bitmask of affected RenderLayers
+
+    public static let flat = StagePerspective3D(
+        amount: 0,
+        centerPt: .zero,
+        pitchRad: 0,
+        yawRad: 0,
+        foldRad: 0,
+        scaleFactor: 1.0,
+        perspDistPt: 1350.0,
+        layerMask: 0
+    )
+
+    public init(
+        amount: Float,
+        centerPt: SIMD2<Float>,
+        pitchRad: Float,
+        yawRad: Float,
+        foldRad: Float,
+        scaleFactor: Float = 1.0,
+        perspDistPt: Float = 1350.0,
+        layerMask: UInt8 = 1 << RenderLayer.baseChrome.rawValue
+    ) {
+        self.amount = amount
+        self.centerPt = centerPt
+        self.pitchRad = pitchRad
+        self.yawRad = yawRad
+        self.foldRad = foldRad
+        self.scaleFactor = scaleFactor
+        self.perspDistPt = max(200.0, perspDistPt)
+        self.layerMask = layerMask
+    }
+
+    public func isActive(forLayer layerIndex: Int) -> Bool {
+        amount > 0.0001 && ((layerMask & (1 << UInt8(layerIndex))) != 0)
+    }
+
+    /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection.
+    /// Returns projected screen point in pt AND homogeneous `w` (for perspective radius scaling).
+    public func project(pagePt: CGPoint, liftZPt: Float = 0) -> (screenPt: CGPoint, w: Float) {
+        guard amount > 0.0001 else { return (pagePt, 1.0) }
+        let dx = Float(pagePt.x) - centerPt.x
+        let dy = Float(pagePt.y) - centerPt.y
+
+        let cf = cosf(foldRad), sf = sinf(foldRad)
+        let bx = dx * cf
+        let by = dy
+        let bz = -abs(dx) * sf - liftZPt
+
+        let cp = cosf(pitchRad), sp = sinf(pitchRad)
+        let y1 = by * cp + bz * sp
+        let z1 = -by * sp + bz * cp
+
+        let cy = cosf(yawRad), sy = sinf(yawRad)
+        let x2 = bx * cy + z1 * sy
+        let y2 = y1
+        let z2 = -bx * sy + z1 * cy
+
+        let w = max(0.28, 1.0 + z2 / perspDistPt)
+        let screenX = centerPt.x + (x2 * scaleFactor) / w
+        let screenY = centerPt.y + (y2 * scaleFactor) / w
+        return (CGPoint(x: CGFloat(screenX), y: CGFloat(screenY)), w)
+    }
+
+    /// Exact closed-form ray–plane inverse of `project(pagePt:liftZPt:)` across both hinged book pages.
+    public func unproject(screenPt: CGPoint, liftZPt: Float = 0) -> CGPoint {
+        guard amount > 0.0001 else { return screenPt }
+        let sfInv = 1.0 / max(0.05, scaleFactor)
+        let u = (Float(screenPt.x) - centerPt.x) * sfInv
+        let v = (Float(screenPt.y) - centerPt.y) * sfInv
+
+        let cp = cosf(pitchRad), sp = sinf(pitchRad)
+        let cy = cosf(yawRad), sy = sinf(yawRad)
+
+        func inverseRotate(_ p: SIMD3<Float>) -> SIMD3<Float> {
+            // Undo yaw (-yaw), then undo pitch (-pitch)
+            let rx = p.x * cy - p.z * sy
+            let ry = p.y
+            let rz = p.x * sy + p.z * cy
+            return SIMD3<Float>(rx, ry * cp - rz * sp, ry * sp + rz * cp)
+        }
+
+        let ob = inverseRotate(SIMD3<Float>(0, 0, -perspDistPt))
+        let db = inverseRotate(SIMD3<Float>(u, v, perspDistPt))
+
+        let cf = max(0.1, cosf(foldRad)), sf = sinf(foldRad)
+
+        // Right page plane (dx >= 0): bx*sin(fold) + bz*cos(fold) = -liftZ*cos(fold)
+        let numR = -liftZPt * cf - (ob.x * sf + ob.z * cf)
+        let denR = db.x * sf + db.z * cf
+        if abs(denR) > 1e-5 {
+            let wR = numR / denR
+            let dxR = (ob.x + wR * db.x) / cf
+            if dxR >= -0.01 {
+                let dyR = ob.y + wR * db.y
+                return CGPoint(x: CGFloat(centerPt.x + dxR), y: CGFloat(centerPt.y + dyR))
+            }
+        }
+
+        // Left page plane (dx <= 0): -bx*sin(fold) + bz*cos(fold) = -liftZ*cos(fold)
+        let numL = -liftZPt * cf - (-ob.x * sf + ob.z * cf)
+        let denL = -db.x * sf + db.z * cf
+        if abs(denL) > 1e-5 {
+            let wL = numL / denL
+            let dxL = (ob.x + wL * db.x) / cf
+            let dyL = ob.y + wL * db.y
+            return CGPoint(x: CGFloat(centerPt.x + dxL), y: CGFloat(centerPt.y + dyL))
+        }
+        return screenPt
     }
 }
 
@@ -152,6 +285,7 @@ public struct CardInstanceGPU {
     public var params2: SIMD4<Float>
     public var params3: SIMD4<Float>
     public var params4: SIMD4<Float>
+    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
 
     public init(
         rect: SIMD4<Float>,
@@ -163,7 +297,8 @@ public struct CardInstanceGPU {
         params1: SIMD4<Float>,
         params2: SIMD4<Float>,
         params3: SIMD4<Float>,
-        params4: SIMD4<Float>
+        params4: SIMD4<Float>,
+        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
     ) {
         self.rect = rect
         self.clipRect = clipRect
@@ -175,6 +310,7 @@ public struct CardInstanceGPU {
         self.params2 = params2
         self.params3 = params3
         self.params4 = params4
+        self.xform = xform
     }
 }
 
@@ -189,6 +325,7 @@ public struct UIInstanceGPU {
     public var params2: SIMD4<Float>
     public var params3: SIMD4<Float>
     public var params4: SIMD4<Float>
+    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
 
     public init(
         rect: SIMD4<Float>,
@@ -200,7 +337,8 @@ public struct UIInstanceGPU {
         params1: SIMD4<Float>,
         params2: SIMD4<Float> = .zero,
         params3: SIMD4<Float> = .zero,
-        params4: SIMD4<Float> = .zero
+        params4: SIMD4<Float> = .zero,
+        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
     ) {
         self.rect = rect
         self.clipRect = clipRect
@@ -212,6 +350,7 @@ public struct UIInstanceGPU {
         self.params2 = params2
         self.params3 = params3
         self.params4 = params4
+        self.xform = xform
     }
 }
 
@@ -249,13 +388,15 @@ public struct GlyphInstanceGPU {
     public var color: SIMD4<Float>      // straight RGBA
     public var clipRect: SIMD4<Float>   // x, y, w, h in px
     public var flags: SIMD4<Float>      // x: isColorGlyph, y: isR8Mono, z: vibrancyMode
+    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
 
-    public init(rect: SIMD4<Float>, uvRect: SIMD4<Float>, color: SIMD4<Float>, clipRect: SIMD4<Float>, isColorGlyph: Float, isR8Mono: Float, vibrancyMode: Float = 0, retroSharp: Float = 0) {
+    public init(rect: SIMD4<Float>, uvRect: SIMD4<Float>, color: SIMD4<Float>, clipRect: SIMD4<Float>, isColorGlyph: Float, isR8Mono: Float, vibrancyMode: Float = 0, retroSharp: Float = 0, xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)) {
         self.rect = rect
         self.uvRect = uvRect
         self.color = color
         self.clipRect = clipRect
         self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, retroSharp)
+        self.xform = xform
     }
 }
 
@@ -413,6 +554,8 @@ public struct HitRegion: Sendable {
     public let isSelected: Bool
     public let isEnabled: Bool
     public let isInteractive: Bool
+    public let bodyPivotPt: CGPoint
+    public let bodyAngleRad: Float
 
     public init(
         id: String,
@@ -425,7 +568,9 @@ public struct HitRegion: Sendable {
         groupID: String? = nil,
         isSelected: Bool = false,
         isEnabled: Bool = true,
-        isInteractive: Bool = true
+        isInteractive: Bool = true,
+        bodyPivotPt: CGPoint = .zero,
+        bodyAngleRad: Float = 0
     ) {
         self.id = id
         self.rectPt = rectPt
@@ -438,6 +583,66 @@ public struct HitRegion: Sendable {
         self.isSelected = isSelected
         self.isEnabled = isEnabled
         self.isInteractive = isInteractive
+        self.bodyPivotPt = bodyPivotPt
+        self.bodyAngleRad = bodyAngleRad
+    }
+
+    /// Exact point hit-test accounting for optional 2D rigid-body rotation (`bodyAngleRad` around `bodyPivotPt`).
+    public func containsScreenPoint(_ pointPt: CGPoint) -> Bool {
+        if abs(bodyAngleRad) <= 1e-5 {
+            return rectPt.contains(pointPt)
+        }
+        let dx = Float(pointPt.x - bodyPivotPt.x)
+        let dy = Float(pointPt.y - bodyPivotPt.y)
+        let c = cosf(-bodyAngleRad)
+        let s = sinf(-bodyAngleRad)
+        let localPt = CGPoint(
+            x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
+            y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
+        )
+        return rectPt.contains(localPt)
+    }
+
+    /// Screen-space center of this hit region after any 2D rigid-body rotation.
+    public var screenCenterPt: CGPoint {
+        let mid = CGPoint(x: rectPt.midX, y: rectPt.midY)
+        if abs(bodyAngleRad) <= 1e-5 { return mid }
+        let dx = Float(mid.x - bodyPivotPt.x)
+        let dy = Float(mid.y - bodyPivotPt.y)
+        let c = cosf(bodyAngleRad)
+        let s = sinf(bodyAngleRad)
+        return CGPoint(
+            x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
+            y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
+        )
+    }
+
+    /// Screen-space axis-aligned bounding box of this hit region after any 2D rigid-body rotation (used by VoiceOver/AX frames).
+    public var screenBoundingRectPt: CGRect {
+        if abs(bodyAngleRad) <= 1e-5 { return rectPt }
+        let c = CGFloat(cosf(bodyAngleRad))
+        let s = CGFloat(sinf(bodyAngleRad))
+        let corners = [
+            CGPoint(x: rectPt.minX, y: rectPt.minY),
+            CGPoint(x: rectPt.maxX, y: rectPt.minY),
+            CGPoint(x: rectPt.maxX, y: rectPt.maxY),
+            CGPoint(x: rectPt.minX, y: rectPt.maxY)
+        ]
+        var minX = CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        for pt in corners {
+            let dx = pt.x - bodyPivotPt.x
+            let dy = pt.y - bodyPivotPt.y
+            let rx = bodyPivotPt.x + dx * c - dy * s
+            let ry = bodyPivotPt.y + dx * s + dy * c
+            minX = min(minX, rx)
+            minY = min(minY, ry)
+            maxX = max(maxX, rx)
+            maxY = max(maxY, ry)
+        }
+        return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
     }
 }
 
@@ -523,6 +728,7 @@ public struct RenderScene {
     public let glassBandsPx: [SIMD4<Float>]
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
+    public let stage3D: StagePerspective3D
     public let hitRegions: [HitRegion]
     public let scrollZones: [ScrollZone]
     public let scrollbars: [String: ScrollbarGeometry]
@@ -546,7 +752,7 @@ public struct RenderScene {
             guard region.isEnabled else { continue }
             if !includeNonInteractive && !region.isInteractive { continue }
             if let clip = region.clipRectPt, !clip.contains(pointPt) { continue }
-            guard region.rectPt.contains(pointPt) else { continue }
+            guard region.containsScreenPoint(pointPt) else { continue }
             if best == nil || region.zOrder >= best!.zOrder {
                 best = region
             }
@@ -603,7 +809,7 @@ public struct RenderScene {
         var winner: HitRegion?
         for r in regions {
             if let clip = r.clipRectPt, !clip.contains(pointPt) { continue }
-            if r.rectPt.contains(pointPt) {
+            if r.containsScreenPoint(pointPt) {
                 candidates.append(r)
                 if r.isEnabled && (winner == nil || r.zOrder >= winner!.zOrder) {
                     winner = r
@@ -622,7 +828,7 @@ public struct RenderScene {
             reachable = false
             interceptedBy = winner?.id
             reason = "targetDisabled"
-        } else if let tr = targetRegion, !tr.rectPt.contains(pointPt) {
+        } else if let tr = targetRegion, !tr.containsScreenPoint(pointPt) {
             reachable = false
             interceptedBy = winner?.id
             reason = "pointOutsideTargetBounds"
@@ -745,6 +951,7 @@ public final class RenderContext {
 
     public var backdrop = BackdropUniformsGPU()
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
+    public var stage3D: StagePerspective3D = .flat
     public var isAnimating: Bool = false
 
     private var layerUI: [[UIInstanceGPU]] = Array(repeating: [], count: RenderLayer.allCases.count)
@@ -755,7 +962,7 @@ public final class RenderContext {
     private var rawGlassRectsPx: [SIMD4<Float>] = []
     private var cutouts: [BehindWindowCutout] = []
     private var scrollEdgePocket: ScrollEdgePocketConfig?
-    private var hitRegions: [HitRegion] = []
+    public private(set) var hitRegions: [HitRegion] = []
     private var scrollZones: [ScrollZone] = []
     private var scrollbars: [String: ScrollbarGeometry] = [:]
     private var namedRectsPt: [String: CGRect] = [:]
@@ -864,6 +1071,7 @@ public final class RenderContext {
         rawGlassRectsPx.removeAll(keepingCapacity: true)
         cutouts.removeAll(keepingCapacity: true)
         scrollEdgePocket = nil
+        stage3D = .flat
         hitRegions.removeAll(keepingCapacity: true)
         scrollZones.removeAll(keepingCapacity: true)
         scrollbars.removeAll(keepingCapacity: true)
@@ -943,6 +1151,7 @@ public final class RenderContext {
             glassBandsPx: bands,
             cutouts: cutouts,
             scrollEdgePocket: scrollEdgePocket,
+            stage3D: stage3D,
             hitRegions: hitRegions,
             scrollZones: scrollZones,
             scrollbars: scrollbars,
@@ -1011,6 +1220,141 @@ public final class RenderContext {
         body()
     }
 
+    /// Applies a 2D rigid-body translation + rotation around `pivotPt` to ALL GPU primitives
+    /// (UI rects, Liquid Glass, shadows, cards, Retina glyphs) AND clickable `HitRegion`s emitted
+    /// inside `body`, keeping live UI components 100% interactive even while tumbling across the screen!
+    public func withRigidBody(
+        offsetPt: CGPoint,
+        pivotPt: CGPoint,
+        angleRad: Float,
+        _ body: () -> Void
+    ) {
+        let hasOffset = abs(offsetPt.x) > 0.001 || abs(offsetPt.y) > 0.001
+        let hasAngle = abs(angleRad) > 1e-4
+        guard hasOffset || hasAngle else {
+            body()
+            return
+        }
+        let uiStarts = layerUI.map(\.count)
+        let cardStarts = layerCards.map(\.count)
+        let glyphStarts = layerGlyphs.map { $0.map(\.count) }
+        let vlStarts = layerVibrantLighterGlyphs.map { $0.map(\.count) }
+        let vdStarts = layerVibrantDarkerGlyphs.map { $0.map(\.count) }
+        let glassStart = rawGlassRectsPx.count
+        let hitStart = hitRegions.count
+
+        body()
+
+        let dxPx = Float(offsetPt.x) * scale
+        let dyPx = Float(offsetPt.y) * scale
+        let newPivotPt = CGPoint(x: pivotPt.x + offsetPt.x, y: pivotPt.y + offsetPt.y)
+        let pivPx = SIMD2<Float>(Float(newPivotPt.x) * scale, Float(newPivotPt.y) * scale)
+        let sinA = hasAngle ? sinf(angleRad) : 0
+        let cosA = hasAngle ? cosf(angleRad) : 1
+        let xf = SIMD4<Float>(pivPx.x, pivPx.y, sinA, cosA)
+
+        for l in 0..<layerUI.count {
+            if uiStarts[l] < layerUI[l].count {
+                for i in uiStarts[l]..<layerUI[l].count {
+                    layerUI[l][i].rect.x += dxPx
+                    layerUI[l][i].rect.y += dyPx
+                    if hasAngle {
+                        layerUI[l][i].clipRect = .zero
+                        layerUI[l][i].xform = xf
+                    } else if layerUI[l][i].clipRect.z > 0 {
+                        layerUI[l][i].clipRect.x += dxPx
+                        layerUI[l][i].clipRect.y += dyPx
+                    }
+                }
+            }
+            if cardStarts[l] < layerCards[l].count {
+                for i in cardStarts[l]..<layerCards[l].count {
+                    var inst = layerCards[l][i].instance
+                    inst.rect.x += dxPx
+                    inst.rect.y += dyPx
+                    if hasAngle {
+                        inst.clipRect = .zero
+                        inst.xform = xf
+                    } else if inst.clipRect.z > 0 {
+                        inst.clipRect.x += dxPx
+                        inst.clipRect.y += dyPx
+                    }
+                    let cmd = layerCards[l][i]
+                    layerCards[l][i] = CardDrawCommand(
+                        instance: inst,
+                        rgbaTexture: cmd.rgbaTexture,
+                        videoYTexture: cmd.videoYTexture,
+                        videoCbCrTexture: cmd.videoCbCrTexture,
+                        retainedRefs: cmd.retainedRefs
+                    )
+                }
+            }
+            func transformGlyphPages(_ pages: inout [[GlyphInstanceGPU]], starts: [Int]) {
+                for p in 0..<pages.count {
+                    let s = p < starts.count ? starts[p] : 0
+                    if s < pages[p].count {
+                        for i in s..<pages[p].count {
+                            pages[p][i].rect.x += dxPx
+                            pages[p][i].rect.y += dyPx
+                            if hasAngle {
+                                pages[p][i].clipRect = .zero
+                                pages[p][i].xform = xf
+                            } else if pages[p][i].clipRect.z > 0 {
+                                pages[p][i].clipRect.x += dxPx
+                                pages[p][i].clipRect.y += dyPx
+                            }
+                        }
+                    }
+                }
+            }
+            transformGlyphPages(&layerGlyphs[l], starts: glyphStarts[l])
+            transformGlyphPages(&layerVibrantLighterGlyphs[l], starts: vlStarts[l])
+            transformGlyphPages(&layerVibrantDarkerGlyphs[l], starts: vdStarts[l])
+        }
+
+        if glassStart < rawGlassRectsPx.count {
+            for i in glassStart..<rawGlassRectsPx.count {
+                var r = rawGlassRectsPx[i]
+                r.x += dxPx
+                r.y += dyPx
+                if hasAngle {
+                    // Expand AABB for rotated glass rect so blur pyramid covers full rotated bounds
+                    let cx = r.x + r.z * 0.5
+                    let cy = r.y + r.w * 0.5
+                    let rdx = cx - pivPx.x
+                    let rdy = cy - pivPx.y
+                    let ncx = pivPx.x + rdx * cosA - rdy * sinA
+                    let ncy = pivPx.y + rdx * sinA + rdy * cosA
+                    let bw = abs(r.z * cosA) + abs(r.w * sinA)
+                    let bh = abs(r.z * sinA) + abs(r.w * cosA)
+                    r = SIMD4<Float>(ncx - bw * 0.5, ncy - bh * 0.5, bw, bh)
+                }
+                rawGlassRectsPx[i] = r
+            }
+        }
+
+        if hitStart < hitRegions.count {
+            for i in hitStart..<hitRegions.count {
+                let h = hitRegions[i]
+                hitRegions[i] = HitRegion(
+                    id: h.id,
+                    rectPt: h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y),
+                    clipRectPt: hasAngle ? nil : h.clipRectPt?.offsetBy(dx: offsetPt.x, dy: offsetPt.y),
+                    zOrder: h.zOrder,
+                    role: h.role,
+                    label: h.label,
+                    value: h.value,
+                    groupID: h.groupID,
+                    isSelected: h.isSelected,
+                    isEnabled: h.isEnabled,
+                    isInteractive: h.isInteractive,
+                    bodyPivotPt: newPivotPt,
+                    bodyAngleRad: angleRad
+                )
+            }
+        }
+    }
+
     public func addRect(
         _ rectPt: CGRect,
         radiusPt: Float = 0,
@@ -1029,7 +1373,7 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.1, rectPt.height > 0.1, opacity > 0.002 else { return }
         let skipEra = bypassEraMorph || lockModernChrome
-        let effRadius = skipEra ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress)
+        let effRadius = skipEra ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
         let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode)
         let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode) }
         var effBorder = border
@@ -1115,7 +1459,7 @@ public final class RenderContext {
             )
             return
         }
-        let effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress)
+        let effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
         let rectPx = toPx(rectPt)
         rawGlassRectsPx.append(rectPx)
         let inst = UIInstanceGPU(
@@ -1283,7 +1627,7 @@ public final class RenderContext {
         layer: RenderLayer = .baseChrome
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
-        var effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress)
+        var effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
         var effSigma = sigmaPt
         var effOffX: Float = 0
         var effOffY = offsetYPt
@@ -1368,7 +1712,7 @@ public final class RenderContext {
             uvRect = SIMD4<Float>(0, 0, 1, 1)
         }
 
-        let effRadius = AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress)
+        let effRadius = AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
         let effBorder: SIMD4<Float>
         let effBorderW: Float
         if eraProgress < 1.0 {
