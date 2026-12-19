@@ -2,23 +2,23 @@
 
 *What does software engineering look like when humans are no longer writing the code?*
 
-> 🎬 **MEDIA PLACEHOLDER — Hero Reel / Overview Screenshot**
-> *(Drop in a 15–30 s sizzle reel GIF/MP4 or hero screenshot showing ZeroKitShowcase in action.)*
-> <!-- ![ZeroKit Showcase Overview](Docs/Media/hero.png) -->
+[![ZeroKit Direct-to-Metal UI Showcase](https://oskargroth.com/blog/zerokit-metal-ui/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-For decades, UI frameworks existed so developers could leverage them to rapidly build applications without having to write and maintain a renderer, layout engine, and control library from scratch. Going straight to the GPU only made sense for big teams shipping games or AAA apps — everyone else stayed inside SwiftUI, AppKit, or UIKit and lived with their layout and scrolling ceilings.
+> **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)
 
-Coding agents are changing that math. **What if you could just build things directly when you need to?**
+For decades, UI frameworks existed so developers could leverage them to rapidly build applications without having to write and maintain a renderer, layout engine, and control library from scratch. Going straight to the GPU only made sense for big teams shipping games or AAA creative suites—everyone else stayed inside SwiftUI, AppKit, UIKit, Electron, or React Native and lived with their scrolling, resize, and optical ceilings.
 
-I spent a few days with coding agents testing how far a single developer can push that idea on Apple Silicon. ZeroKit is the result: native-feeling macOS and iOS UI rendered straight to Metal inside **1 `NSView`** (and **1 `UIView`** on iPhone), with 0 retained view trees and 0 Hz at idle.
+Coding agents are changing that math. **What would you actually build with if the engineering cost were near zero?**
+
+While building [Superspace](https://superspace.sh), I started straight with a custom Metal renderer instead of fighting retained view hierarchies at 120 Hz. It worked remarkably well, so I spent a few days with coding agents seeing how far a single developer could push direct-to-Metal UI in a standalone showcase. **ZeroKit** is the result: native-feeling macOS and iOS UI rendered straight to Metal inside **1 `NSView`** (and **1 `UIView`** on iPhone), with zero retained view trees, lazy `NSAccessibility` / VoiceOver projection, and `0 Hz` at idle.
 
 ### Why This Changes Things
 
-When writing and maintaining low-level code stops being the scarce resource, the calculus around abstractions flips:
+For the past few years, the prevailing trend has been moving *up* the abstraction stack—teams ditching native frameworks for Electron or React Native to ship faster. Abundant intelligence rubber-bands that trend in the opposite direction: when writing, testing, and maintaining low-level rendering code stops being the scarce resource, you can go hyper-native, or straight to Metal.
 
-1. **You own the pixels.** No fighting a black-box layout engine, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall separating everyday controls from custom shaders, physics, or 3D.
-2. **Keep the OS boundary, own the pixels inside it.** Let AppKit and UIKit own the operating system shell — windows, menu bars, file panels, system menus, and printing — and drop a direct-to-Metal surface (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) into the views where fluidity, scale, or craft defines your product.
-3. **Agents can maintain GPU UI — if you give them eyes.** Historically, custom GPU UIs rotted because you couldn't inspect them in CI or tell when an invisible rect quietly ate a click. ZeroKit pairs its renderer with **47 automated GPU/AX/IME tests**, headless 2× Retina snapshots, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics.
+1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D—opening up a level of creative freedom in UI design you simply can't reach inside standard framework boxes.
+2. **No all-or-nothing rewrite.** You don't have to replace macOS or iOS. Let AppKit and UIKit handle the OS shell—windows, menu bars, file panels, native `NSMenu`, Dictionary `Look Up`, Share sheets, printing—and drop a Metal canvas (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) strictly into the views where fluidity, scale, or craft defines your product.
+3. **Agents can both build and maintain GPU UI effortlessly.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. ZeroKit pairs its renderer with **47 automated GPU/AX/IME tests**, headless 2× Retina snapshots, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and deterministic ghost-click diagnostics.
 
 ### This Is Not a UI Framework
 
@@ -42,19 +42,15 @@ The best way to get a feel for it is to open `ZeroKitShowcase.app` (8 tabs on ma
 
 ### 1. 40-Year Apple UI Time Machine (`Time Machine`)
 
-> 🎬 **MEDIA PLACEHOLDER — Time Machine Scrubbing Across All 6 Eras**
-> *(Record scrubbing from 1984 System 1 through 2009 Snow Leopard to 2026 Liquid Glass with **Sync Style** on.)*
-> <!-- ![40-Year Apple UI Time Machine](Docs/Media/time-machine.gif) -->
+[![40-Year Apple UI Time Machine](https://oskargroth.com/blog/zerokit-metal-ui/readme-time-machine.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-An entire interactive macOS desktop living inside 1 `NSView` that continuously morphs across six eras — **1984 System 1 → 1997 Mac OS 8 → 2001 Aqua → 2009 Snow Leopard → 2014 Yosemite → 2026 Liquid Glass** — including an option to morph the outer app window itself. When your visual language is just shaders and data, redesigning an entire OS aesthetic becomes a slider.
+An entire interactive macOS desktop living inside 1 `NSView` that continuously morphs across six eras — **1984 System 1 → 1997 Mac OS 8 → 2001 Aqua → 2009 Snow Leopard → 2014 Yosemite → 2026 Liquid Glass** — including an option to morph the outer app window itself.
 
 ---
 
 ### 2. Shatter Window (`Motion → Shatter`)
 
-> 🎬 **MEDIA PLACEHOLDER — Shatter Window Dropping Live UI Onto the Desktop**
-> *(Capture clicking **Shatter Window**, picking up and tossing fallen controls on the desktop, and clicking **Reform Window**.)*
-> <!-- ![Shatter Window Demo](Docs/Media/shatter-window.gif) -->
+[![Shatter Window Demo](https://oskargroth.com/blog/zerokit-metal-ui/readme-shatter.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Crack the app's own window apart and drop every live control — tabs, buttons, footer, even the traffic lights — onto your macOS desktop as rigid bodies. Nothing turns into a static screenshot: you can pick up, fling, and click controls while they're tumbling across your wallpaper, then snap the window back together.
 
@@ -62,19 +58,13 @@ Crack the app's own window apart and drop every live control — tabs, buttons, 
 
 ### 3. 2D, 3D Open Book & 3D AR Typography (`Motion → Reflow`)
 
-> 🎬 **MEDIA PLACEHOLDER — 2D ↔ 3D Book ↔ 3D AR Typography Reflow**
-> *(Show live text reflow around the glass orb, then morphing into **3D** and **3D AR** while still selecting and typing.)*
-> <!-- ![Editorial Reflow 2D, 3D, and 3D AR](Docs/Media/reflow-3d-ar.gif) -->
-
-Live editable editorial typography that reflows around a refractive glass orb at 120 Hz — and seamlessly morphs into a 3D open book or hardware Z-buffered 3D AR letters floating over a desk, while staying fully clickable, selectable, and editable the entire time.
+Live editable editorial typography that reflows around a refractive glass orb at 120 Hz — and seamlessly morphs into a 3D open book or hardware Z-buffered 3D AR letters floating over a desk, while staying fully clickable, selectable, and editable the entire time. (Scrub the era slider and the crystal sphere morphs into each era's spinning Apple beachball.)
 
 ---
 
 ### 4. Liquid Toolbar & Mitosis (`Motion → Liquid`)
 
-> 🎬 **MEDIA PLACEHOLDER — Liquid Toolbar Stretching, Budding & Fusing**
-> *(Show pulling orbs out of the dock to stretch the meniscus bridge, budding new orbs, and fusing them back.)*
-> <!-- ![Liquid Toolbar and Mitosis Controls](Docs/Media/liquid-mitosis.gif) -->
+[![Liquid Toolbar and Mitosis Controls](https://oskargroth.com/blog/zerokit-metal-ui/readme-liquid.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 An elastic Liquid Glass toolbar and satellite controls rendered from a single smooth-minimum signed-distance field. Pull orbs out to stretch and snap a refractive meniscus bridge, bud new controls via mitosis, or fuse them back — continuous optical geometry that rectangular layer trees can't really express.
 
@@ -82,9 +72,7 @@ An elastic Liquid Glass toolbar and satellite controls rendered from a single sm
 
 ### 5. 100 MB Markdown & 120 Hz Streaming Transcript (`Lists`)
 
-> 🎬 **MEDIA PLACEHOLDER — 100 MB Markdown Scrub + Streaming Agent Transcript**
-> *(Show scrubbing and `⌘F` search through 100 MB Markdown, plus the `Stream` submode holding your scroll position steady.)*
-> <!-- ![100 MB Markdown and 120 Hz Streaming Transcript](Docs/Media/lists-stream.gif) -->
+[![100 MB Markdown and 120 Hz Streaming Transcript](https://oskargroth.com/blog/zerokit-metal-ui/readme-lists.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Built for the two list workloads that usually make native frameworks sweat: instant scrubbing and live resize on `100 MB` Markdown (`~497k` blocks, alongside a live SwiftUI twin and a 3-way native benchmark), plus a `Stream` coding-agent transcript that streams tokens and expanding tool/diff cards while holding **`0.0 pt` scroll-anchor drift** as you read or select text above.
 
@@ -92,9 +80,7 @@ Built for the two list workloads that usually make native frameworks sweat: inst
 
 ### 6. Masonry Grid, 1M-Cell Sheet & 36.5k-Event Calendar (`Grid`)
 
-> 🎬 **MEDIA PLACEHOLDER — Masonry Zoom, 1M-Cell Sheet & 36,500-Event Calendar**
-> *(Show zooming the 2,000-item gallery beside SwiftUI, diving into the 1M-cell sheet, and panning/zooming the 36.5k-event calendar.)*
-> <!-- ![Masonry Grid, 1M-Cell Sheet, and 36.5k Calendar](Docs/Media/grid-sheet.gif) -->
+[![Calendar 36.5k in ZeroKit](https://oskargroth.com/blog/zerokit-metal-ui/readme-calendar.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Three dense 2D spatial canvases on the same tab: a **2,000-item** spring-reflowing photo/video gallery with a live SwiftUI Scroll + Resize duel, a **1,048,576-cell** live formula spreadsheet, and **Calendar 36.5k** — 36,500 overlapping events across 12 calendars and 365 days with continuous pan, `1D ↔ 14D` zoom, animated filter reflow, and live drag-to-reschedule with **zero cell recycling** and **0 MB of cached event-block bitmaps**.
 
@@ -102,19 +88,13 @@ Three dense 2D spatial canvases on the same tab: a **2,000-item** spring-reflowi
 
 ### 7. Liquid Glass Blind Test & macOS 27 Controls (`Glass` & `Controls`)
 
-> 🎬 **MEDIA PLACEHOLDER — Liquid Glass Blind Test & Controls Side-by-Side**
-> *(Show the randomized Apple vs. ZeroKit Liquid Glass blind test and the 1-NSView Controls mirror next to SwiftUI.)*
-> <!-- ![Liquid Glass Parity and macOS 27 Controls](Docs/Media/glass-controls.gif) -->
+[![ZeroKit Metal vs Apple SwiftUI Liquid Glass](https://oskargroth.com/blog/zerokit-metal-ui/glass-parity.png)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular)` in a randomized **Blind Test** (`0.31 / 255` avg MAE across 6 captured macOS 27 scenes), and inspect a full set of reference macOS 27 controls rendered in `1 NSView` mirrored live against native SwiftUI (`~59 NSViews`).
 
 ---
 
 ### 8. Agent Verification, Swipe & Multilingual Text (`Agent`, `Motion → Swipe`, `Text`)
-
-> 🎬 **MEDIA PLACEHOLDER — 3D Click X-Ray, Swipe Inbox & Multilingual Editor**
-> *(Show peeling UI layers in `Agent → Click X-Ray` to catch a ghost click, or triggering a headless 2× Retina snapshot.)*
-> <!-- ![Agent Verification, Swipe, and Multilingual Text](Docs/Media/extras.png) -->
 
 - **`Agent`:** Peel the live UI into 3D layers (`Click X-Ray`) to catch invisible hit-region blockers with `diagnoseClick`, or run on-demand headless 2× Retina snapshots + watch `0 Hz` idle telemetry (`Headless & 0 Hz`).
 - **`Motion → Swipe` & `Text`:** Tactile rubber-banding swipe actions and a CoreText-shaped Metal text editor with dead keys, CJK IME, Arabic RTL, Emoji, `⌘F` search, and live `NSAccessibility` / VoiceOver inspection.
@@ -123,9 +103,7 @@ Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular
 
 ### 9. iOS Companion — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
 
-> 🎬 **MEDIA PLACEHOLDER — iOS Showcase on iPhone / Simulator**
-> *(Side-by-side clip of Swipe, Grid, Glass, and Reflow running on iPhone with multi-touch.)*
-> <!-- ![ZeroKit iOS Showcase](Docs/Media/ios-showcase.gif) -->
+<img src="https://oskargroth.com/blog/zerokit-metal-ui/ios-showcase.png" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
 
 `ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a 1-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection.
 
