@@ -782,12 +782,13 @@ fragment float4 appleBlurCopyFragment(
     float2 lo = u.texelSize * 0.5;
     float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
     float2 d = u.texelSize;
-    return 0.25 * (
+    float4 avg = 0.25 * (
         srcTex.sample(s, clamp(in.uv + float2(-d.x, -d.y), lo, hi)) +
         srcTex.sample(s, clamp(in.uv + float2( d.x, -d.y), lo, hi)) +
         srcTex.sample(s, clamp(in.uv + float2(-d.x,  d.y), lo, hi)) +
         srcTex.sample(s, clamp(in.uv + float2( d.x,  d.y), lo, hi))
     );
+    return select(float4(0.0, 0.0, 0.0, 1.0), avg, isfinite(avg));
 }
 
 // 13-tap Gaussian mipmap downsample kernel (calibrated to macOS Liquid Glass blur pyramid)
@@ -822,7 +823,7 @@ fragment float4 appleBlurDownsampleFragment(
         srcTex.sample(s, clamp(uv + float2(0.0, -o2.y), lo, hi)) +
         srcTex.sample(s, clamp(uv + float2(0.0,  o2.y), lo, hi))
     ) * 0.056341;
-    return sum;
+    return select(float4(0.0, 0.0, 0.0, 1.0), sum, isfinite(sum));
 }
 
 fragment float4 blitFragment(

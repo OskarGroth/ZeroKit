@@ -9,16 +9,22 @@ description: Build native macOS & Apple Silicon Metal UIs directly on a 1-NSView
 ZeroKit is **not** a third-party widget library to lock into. It is a **copy-and-own Metal UI substrate** (like shadcn, for native Metal) proving that with frontier coding agents, owning your own UI domain beats waiting on legacy UI frameworks.
 
 **Source of truth:** When ZeroKit is present in the workspace, **read the canonical source files directly** instead of relying on prose summaries:
-- Host view, resize lock, events, IME, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- macOS host view, resize lock, events, IME, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- iOS host view (1-`UIView` ProMotion, multi-touch, haptics, `UIAccessibilityElement`): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`
 - Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge: `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
 - Behind-window glass / `CABackdropLayer`: `Sources/ZeroKitMac/ZeroKitBehindWindowBackdrop.swift`
-- Frame graph, draw calls, `HitRegion`, `GlyphVibrancy`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
+- Frame graph, draw calls, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
 - Multi-pass Metal compositor & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
 - All MSL shaders (Liquid Glass, SDF shapes, metaballs, shadows, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
 - CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
 - Springs & scroll rubber-banding: `Sources/ZeroKitCore/Physics/SpringPhysics.swift`
 - Reference macOS 27 controls & Liquid Glass recipes: `Sources/ZeroKitCore/Primitives/MacOSControls.swift`
+- Forensic failure log & production gotchas: `Docs/BUILD_LOG.md`, `Docs/METAL_UI_GOTCHAS.md`
+
+**Autonomous verification loop (`--agent-inspect` + MCP):** After editing any ZeroKit scene or control, verify deterministically without brittle pixel-only guesswork:
+- Headless CLI: `./ZeroKitShowcase.app/Contents/MacOS/ZeroKitShowcase --agent-inspect --tab lists --submode stream --assert-invariants` (supports `--actions` JSON for `step`, `click`, `scroll`, `resize`, `type`, `key`, `diagnose_click`, plus `--screenshot`).
+- MCP wrapper: `Scripts/zerokit-mcp.py` (`zerokit_inspect`, `zerokit_diagnose_click`).
 
 If this skill is installed standalone without the ZeroKit repo cloned, read `references/metal-invariants.md` for the critical implementation formulas.
 
@@ -77,7 +83,7 @@ Violating any of these causes frame drops, resize jitter, memory leaks, or broke
 1. **Zero AppKit/SwiftUI in your core module:** Keep layout, physics, text state, shaders, and rendering pure Swift + Metal + CoreText (`ZeroKitCore`). Isolate `NSWindow`/`NSView`/`NSEvent`/`NSTextInputClient`/`NSAccessibility`/`NSHapticFeedbackManager` in the thin host layer (`ZeroKitMac`).
 2. **Synchronous live resize (`presentsWithTransaction`):** During `inLiveResize`, latch `metalLayer.presentsWithTransaction = true`, step animations at real wall-clock `dt`, and submit inside `CATransaction` (`ZeroKitCanvasView.presentAtomically`). Never swap to async presentation during drag-resize or edges will rubber-band/tear.
 3. **256 px bucketed offscreen targets:** Round `sceneTex` and `glassMipTex` up to 256 px buckets (`Compositor.swift`) so dragging a window edge allocates zero new Metal textures per frame.
-4. **True `0 Hz` idle & the ~193 MB AGX caret trap:** Pause `CADisplayLink` whenever `!isDirty && !ctrlAnimating && !scene.isAnimating`. Settle blinking text carets after ~10.6 s of inactivity and mark offscreen/atlas textures `MTLPurgeableState.volatile` (`Compositor.enterIdleMemoryReclaim`) so macOS reclaims GPU driver heap. Reset `lastPhysicsStepTime` on cold wake to avoid a 50 ms first-frame jump.
+4. **True `0 Hz` idle, App Nap release & the ~193 MB AGX caret trap:** Pause `CADisplayLink` whenever `!isDirty && !ctrlAnimating && !scene.isAnimating`. Settle blinking text carets after ~10.6 s of inactivity, release the `.latencyCritical` App Nap exemption `1.5 s` into idle, and mark offscreen/atlas textures `MTLPurgeableState.volatile` (`Compositor.enterIdleMemoryReclaim`) so macOS reclaims GPU driver heap. Always call `compositor.atlas.beginFrame()` on both macOS and iOS hosts before each frame. Reset `lastPhysicsStepTime` on cold wake to avoid a 50 ms first-frame jump.
 5. **Never allocate per-frame glyph or symbol entries during animation:** Keep `pointSize` fixed for animated SF Symbols and animate size purely on the GPU via `drawSymbol(..., drawScale:)`. Retain every `CTFont` keyed by `ObjectIdentifier` in `GlyphAtlas` so freed fallback fonts cannot alias new addresses.
 6. **`.rgba16Float` NaN mip trap:** Sanitize RGB with `isfinite` before writing to `.rgba16Float` targets — a single NaN poisons the entire 6-mip 13-tap Gaussian blur pyramid into a permanent black box.
 7. **Shared `O(1)` Liquid Glass pyramid:** Build one shared `0.25×` 6-mip `.rgba16Float` pyramid per frame (4×4 box downsample + 13-tap Kawase/Gaussian chain) and draw all glass surfaces in one instanced pass rather than per-view blur passes.

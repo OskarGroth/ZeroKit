@@ -23,7 +23,7 @@ For decades, owning a custom GPU UI stack was only rational for Figma, games, or
 
 1. **Run the Showcases (macOS `ZeroKitShowcase.app` & iOS `ZeroKitIOSShowcase.app`)** — Side-by-side comparisons against live native **SwiftUI** and **AppKit** across 7 tabs (**Grid, Lists, Glass, Motion, Controls, Text, Time Machine**; extra proofs under `⌘K`), plus a **1-`UIView` iOS Showcase** running the exact same `ZeroKitCore` engine on iPhone.
 2. **Copy & Own the Substrate (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`)** — Zero-dependency MIT building blocks (`Compositor`, `RenderContext`, `ZeroKitShaders`, `GlyphAtlas`, `TexturePool`, `SpringPhysics`, `FlexLayout`, `TextEditorState`, `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, `ZeroKitAccessibilityBridge`) with **zero `import AppKit` / `UIKit` / `SwiftUI`** in `ZeroKitCore`.
-3. **Verify Autonomously (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) + [`skills/zerokit-ui/`](skills/zerokit-ui/))** — Headless offscreen 2× Retina rendering, semantic `HitRegion`/AX JSON dumps, click/scroll/step/resize replay, ghost-click occlusion diagnosis, and the 14 Metal/macOS invariants pointing straight to canonical source files.
+3. **Verify Autonomously (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) + [`skills/zerokit-ui/`](skills/zerokit-ui/))** — Headless offscreen 2× Retina rendering, semantic `HitRegion` + real `NSAccessibility` hierarchy dumps, `click`/`scroll`/`step`/`resize`/`type`/`key` replay, ghost-click occlusion diagnosis, and the 14 core invariants in `skills/zerokit-ui/` pointing straight to canonical source files.
 
 ---
 
@@ -125,9 +125,9 @@ swift run -c release ZeroKitShowcase --verify-ax
 
 ## Using the Agent Skill & Build Log
 
-- **Agent Skill ([`skills/zerokit-ui`](skills/zerokit-ui)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Stays intentionally lean (~100 lines) and directs agents straight to ZeroKit's canonical source files.
-- **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 6 concrete failures surfaced during the 3-day agent-assisted build (`NaN` mip poisoning, 193 MB AGX caret heap, live-resize drawable starvation, SDK 14 fallback, SDF shader fast path, iOS atlas recycling) and the exact invariants + XCTests that locked each one down.
-- **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** Deep-dive reference for all 14 macOS/Apple Silicon Metal invariants.
+- **Agent Skill ([`skills/zerokit-ui`](skills/zerokit-ui)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Stays intentionally lean (~100 lines) and directs agents straight to ZeroKit's canonical source files and `--agent-inspect` loop.
+- **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 7 concrete failures surfaced during the 3-day agent-assisted build (`NaN` mip poisoning, 193 MB AGX caret heap, live-resize drawable starvation, SDK 14 fallback, SDF shader fast path, iOS atlas recycling, streaming scroll-anchor drift) and the exact fixes, build guards, and XCTests that locked them down.
+- **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** Deep-dive reference for all 15 macOS/Apple Silicon Metal invariants.
 
 ---
 

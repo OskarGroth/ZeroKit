@@ -974,6 +974,55 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private enum AgentInspectError: Error, CustomStringConvertible {
+    case invalidTab(String)
+    case invalidSubmode(String)
+    case invalidActionsJSON(String)
+
+    var description: String {
+        switch self {
+        case .invalidTab(let t):
+            return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine."
+        case .invalidSubmode(let s):
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, swipe, shatter, sheet, 1984, 1997, 2001, 2007, 2014, 2026."
+        case .invalidActionsJSON(let msg):
+            return "Invalid --actions JSON: \(msg)"
+        }
+    }
+}
+
+private func verifyNonBlankFramebuffer(_ image: CGImage) -> (passed: Bool, lumaRange: Double) {
+    let w = image.width
+    let h = image.height
+    guard w > 0, h > 0 else { return (false, 0) }
+    let sampleW = min(64, w)
+    let sampleH = min(64, h)
+    var buf = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+    guard let ctx = CGContext(
+        data: &buf,
+        width: sampleW,
+        height: sampleH,
+        bitsPerComponent: 8,
+        bytesPerRow: sampleW * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return (false, 0) }
+    ctx.interpolationQuality = .low
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+    var minLuma = 255.0
+    var maxLuma = 0.0
+    var nonZeroAlpha = 0
+    for i in stride(from: 0, to: buf.count, by: 4) {
+        let a = buf[i + 3]
+        if a > 0 { nonZeroAlpha += 1 }
+        let luma = 0.2126 * Double(buf[i]) + 0.7152 * Double(buf[i + 1]) + 0.0722 * Double(buf[i + 2])
+        if luma < minLuma { minLuma = luma }
+        if luma > maxLuma { maxLuma = luma }
+    }
+    let range = max(0, maxLuma - minLuma)
+    return (nonZeroAlpha > 0 && range >= 4.0, (range * 10).rounded() / 10)
+}
+
 @MainActor
 private func runAgentInspect(args: [String]) throws {
     func argValue(_ flag: String) -> String? {
@@ -1018,36 +1067,54 @@ private func runAgentInspect(args: [String]) throws {
     case "controls": controller.activeTab = .macOSControls
     case "text": controller.activeTab = .textImeAccessibility
     case "timemachine", "time-machine": controller.activeTab = .timeMachine
-    default: controller.activeTab = .virtualFeedPinch
+    default: throw AgentInspectError.invalidTab(tabName)
     }
 
-    switch submodeName {
-    case "feed", "100k": controller.lab3Markdown.switchMode(.feed100k)
-    case "10mb": controller.lab3Markdown.switchMode(.doc10MB)
-    case "100mb": controller.lab3Markdown.switchMode(.doc100MB)
-    case "stream": controller.lab3Markdown.switchMode(.stream)
-    case "benchmark": controller.lab3Markdown.switchMode(.benchmark)
-    case "liquid": controller.lab7Motion.mode = .metaballs
-    case "reflow": controller.lab7Motion.mode = .reflow
-    case "swipe": controller.lab7Motion.mode = .springChoreography
-    case "shatter": controller.lab7Motion.mode = .shardDissolve
-    case "sheet": controller.lab6Grid.viewMode = .millionCells
-    case "1984": controller.lab12TimeMachine.eraProgress = 0.0
-    case "1997": controller.lab12TimeMachine.eraProgress = 1.0
-    case "2001": controller.lab12TimeMachine.eraProgress = 2.0
-    case "2007": controller.lab12TimeMachine.eraProgress = 3.0
-    case "2014": controller.lab12TimeMachine.eraProgress = 4.0
-    case "2026": controller.lab12TimeMachine.eraProgress = 5.0
-    default: break
+    if !submodeName.isEmpty {
+        switch (controller.activeTab, submodeName) {
+        case (.virtualFeedPinch, "feed"), (.virtualFeedPinch, "100k"):
+            controller.lab3Markdown.switchMode(.feed100k)
+        case (.virtualFeedPinch, "10mb"):
+            controller.lab3Markdown.switchMode(.doc10MB)
+        case (.virtualFeedPinch, "100mb"):
+            controller.lab3Markdown.switchMode(.doc100MB)
+        case (.virtualFeedPinch, "stream"):
+            controller.lab3Markdown.switchMode(.stream)
+        case (.virtualFeedPinch, "benchmark"):
+            controller.lab3Markdown.switchMode(.benchmark)
+        case (.beyondCoreAnimation, "liquid"):
+            controller.lab7Motion.mode = .metaballs
+        case (.beyondCoreAnimation, "reflow"):
+            controller.lab7Motion.mode = .reflow
+        case (.beyondCoreAnimation, "swipe"):
+            controller.lab7Motion.mode = .springChoreography
+        case (.beyondCoreAnimation, "shatter"):
+            controller.lab7Motion.mode = .shardDissolve
+        case (.collectionGrid, "sheet"):
+            controller.lab6Grid.viewMode = .millionCells
+        case (.timeMachine, "1984"): controller.lab12TimeMachine.eraProgress = 0.0
+        case (.timeMachine, "1997"): controller.lab12TimeMachine.eraProgress = 1.0
+        case (.timeMachine, "2001"): controller.lab12TimeMachine.eraProgress = 2.0
+        case (.timeMachine, "2007"): controller.lab12TimeMachine.eraProgress = 3.0
+        case (.timeMachine, "2014"): controller.lab12TimeMachine.eraProgress = 4.0
+        case (.timeMachine, "2026"): controller.lab12TimeMachine.eraProgress = 5.0
+        default:
+            throw AgentInspectError.invalidSubmode("\(submodeName)' for tab '\(tabName)")
+        }
     }
 
     var simTime: CFTimeInterval = 1.0
     var snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
     var actionLog: [[String: Any]] = []
     var failedDiagnoses: [[String: Any]] = []
+    var failedActions: [[String: Any]] = []
+    var exercisedStreamAnchor = false
 
-    if let actionsJSON, let data = actionsJSON.data(using: .utf8),
-       let parsed = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+    if let actionsJSON {
+        guard let data = actionsJSON.data(using: .utf8),
+              let parsed = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw AgentInspectError.invalidActionsJSON("Expected a JSON array of action objects.")
+        }
         for act in parsed {
             let op = (act["op"] as? String ?? "").lowercased()
             switch op {
@@ -1070,27 +1137,100 @@ private func runAgentInspect(args: [String]) throws {
 
             case "scroll":
                 let dy = Float(act["dy"] as? Double ?? 0)
-                controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: true, viewportPt: canvas.bounds.size)
+                // Deliver a real 2-phase trackpad scroll (began+delta, then terminal ended=true)
+                // because SpringPhysics treats ended=true as gesture release with no delta!
+                controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
+                controller.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
                 snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
                 actionLog.append(["op": "scroll", "dy": Double(dy), "ok": true])
+
+            case "type":
+                guard let text = act["text"] as? String, !text.isEmpty else {
+                    let rec: [String: Any] = ["op": "type", "ok": false, "reason": "missingText"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                    continue
+                }
+                if controller.activeTextInputContext != nil {
+                    controller.mutateActiveTextEditor { ed in
+                        ed.insertText(text)
+                    }
+                    snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                    actionLog.append(["op": "type", "text": text, "ok": true])
+                } else {
+                    let rec: [String: Any] = ["op": "type", "text": text, "ok": false, "reason": "noActiveTextEditor"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                }
+
+            case "key":
+                let keyName = (act["key"] as? String ?? "").lowercased()
+                var mods: KeyModifiers = []
+                if (act["cmd"] as? Bool) == true { mods.insert(.command) }
+                if (act["shift"] as? Bool) == true { mods.insert(.shift) }
+                if (act["option"] as? Bool) == true { mods.insert(.option) }
+                let mapped: (UInt16, String)? = {
+                    switch keyName {
+                    case "return", "enter": return (36, "\r")
+                    case "escape", "esc": return (53, "\u{1B}")
+                    case "tab": return (48, "\t")
+                    case "backspace", "delete": return (51, "\u{7F}")
+                    case "space": return (49, " ")
+                    case "up": return (126, "")
+                    case "down": return (125, "")
+                    case "left": return (123, "")
+                    case "right": return (124, "")
+                    case "k": return (40, "k")
+                    case "f": return (3, "f")
+                    case "e": return (14, "e")
+                    default: return nil
+                    }
+                }()
+                guard let (keyCode, chars) = mapped else {
+                    let rec: [String: Any] = ["op": "key", "key": keyName, "ok": false, "reason": "unsupportedKey"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                    continue
+                }
+                var handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
+                if !handled && (keyName == "return" || keyName == "enter") && controller.activeTextInputContext != nil {
+                    controller.handleTextInputSubmit()
+                    handled = true
+                }
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                if handled {
+                    actionLog.append(["op": "key", "key": keyName, "ok": true, "handled": true])
+                } else {
+                    let rec: [String: Any] = ["op": "key", "key": keyName, "ok": false, "handled": false, "reason": "keyNotHandled"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                }
 
             case "click", "diagnose_click":
                 let targetID = act["id"] as? String
                 var clickPt: CGPoint? = nil
-                if let tid = targetID, let region = snap.scene.hitRegions.first(where: { $0.id == tid }) {
-                    let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
-                    if !eff.isNull && eff.width > 0 && eff.height > 0 {
-                        clickPt = CGPoint(x: eff.midX, y: eff.midY)
-                    } else {
-                        clickPt = CGPoint(x: region.rectPt.midX, y: region.rectPt.midY)
+                if let tid = targetID {
+                    guard let region = snap.scene.hitRegions.first(where: { $0.id == tid }) else {
+                        let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "targetNotInScene"]
+                        actionLog.append(rec)
+                        failedDiagnoses.append(rec)
+                        continue
                     }
+                    let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
+                    if eff.isNull || eff.width <= 0.5 || eff.height <= 0.5 {
+                        let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "clippedOutOfViewport"]
+                        actionLog.append(rec)
+                        failedDiagnoses.append(rec)
+                        continue
+                    }
+                    clickPt = CGPoint(x: eff.midX, y: eff.midY)
                 } else if let x = act["x"] as? Double, let y = act["y"] as? Double {
                     clickPt = CGPoint(x: x, y: y)
                 }
                 guard let pt = clickPt else {
-                    let rec: [String: Any] = ["op": op, "target": targetID ?? "unknown", "ok": false, "reason": "targetNotInScene"]
+                    let rec: [String: Any] = ["op": op, "target": targetID ?? "unknown", "ok": false, "reason": "missingTargetOrPoint"]
                     actionLog.append(rec)
-                    failedDiagnoses.append(rec)
+                    failedActions.append(rec)
                     continue
                 }
                 var diagDict: [String: Any] = [:]
@@ -1113,11 +1253,14 @@ private func runAgentInspect(args: [String]) throws {
                         failedDiagnoses.append(diagDict)
                     }
                 }
-                if op == "click" {
+                if op == "click" && reachable {
+                    if targetID == "stream_trigger_above_expand" {
+                        exercisedStreamAnchor = true
+                    }
                     let hit = snap.scene.hitTest(pointPt: pt)
                     let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
                     controller.handlePointerUp(pointPt: pt)
-                    if !consumed, let hid = hit?.id ?? targetID {
+                    if !consumed, let hid = hit?.id {
                         controller.handleAction(id: hid, pointPt: pt, modifiers: [], clickCount: 1)
                     }
                     snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
@@ -1130,7 +1273,9 @@ private func runAgentInspect(args: [String]) throws {
                 ])
 
             default:
-                actionLog.append(["op": op, "ok": false, "reason": "unsupportedOp"])
+                let rec: [String: Any] = ["op": op, "ok": false, "reason": "unsupportedOp"]
+                actionLog.append(rec)
+                failedActions.append(rec)
             }
         }
     }
@@ -1139,10 +1284,32 @@ private func runAgentInspect(args: [String]) throws {
         try savePNG(snap.image, to: URL(fileURLWithPath: screenshotPath))
     }
 
-    // Query real NSAccessibility projection via ZeroKitAccessibilityBridge
+    // Query real NSAccessibility hierarchy via ZeroKitAccessibilityBridge
     let axBridge = ZeroKitAccessibilityBridge(hostView: canvas)
-    let axChildren = axBridge.children()
-    let roleNames = Set(snap.scene.hitRegions.map { ZeroKitAXElement.exportedRoleName(for: $0.role) }).sorted()
+    let axChildren = (axBridge.children() as? [ZeroKitAXElement]) ?? []
+    var axRoleSet = Set<String>()
+    var axTotalNodeCount = 0
+    func serializeAX(_ el: ZeroKitAXElement) -> [String: Any] {
+        axTotalNodeCount += 1
+        let roleRaw = el.accessibilityRole()?.rawValue ?? "AXUnknown"
+        axRoleSet.insert(roleRaw)
+        let sub = (el.accessibilityChildren() as? [ZeroKitAXElement]) ?? []
+        var node: [String: Any] = [
+            "id": el.regionID,
+            "role": roleRaw,
+            "label": el.accessibilityLabel() ?? "",
+            "enabled": el.isAccessibilityEnabled(),
+            "childCount": sub.count
+        ]
+        if let val = el.accessibilityValue() as? String, !val.isEmpty {
+            node["value"] = val
+        }
+        if !sub.isEmpty {
+            node["children"] = sub.map { serializeAX($0) }
+        }
+        return node
+    }
+    let axTreeDTO = axChildren.map { serializeAX($0) }
 
     let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
         [
@@ -1165,12 +1332,14 @@ private func runAgentInspect(args: [String]) throws {
     }
 
     var checks: [[String: Any]] = []
-    let hasPixels = snap.image.width > 0 && snap.image.height > 0
-    checks.append(["name": "non_empty_framebuffer", "passed": hasPixels])
+    let fbCheck = verifyNonBlankFramebuffer(snap.image)
+    checks.append(["name": "non_empty_framebuffer", "passed": fbCheck.passed, "lumaRange": fbCheck.lumaRange])
     let hasAX = !axChildren.isEmpty
-    checks.append(["name": "non_empty_ax_projection", "passed": hasAX, "count": axChildren.count])
+    checks.append(["name": "non_empty_ax_projection", "passed": hasAX, "topLevelCount": axChildren.count, "totalNodes": axTotalNodeCount])
     let noGhostFailures = failedDiagnoses.isEmpty
     checks.append(["name": "zero_ghost_click_occlusions", "passed": noGhostFailures, "failures": failedDiagnoses.count])
+    let allActionsOK = failedActions.isEmpty
+    checks.append(["name": "all_actions_succeeded", "passed": allActionsOK, "failures": failedActions.count])
     let gpuWithinBudget = snap.metrics.cpuEncodeMs < 8.33
     checks.append(["name": "cpu_encode_under_120hz_budget", "passed": gpuWithinBudget, "cpuEncodeMs": snap.metrics.cpuEncodeMs])
 
@@ -1178,14 +1347,26 @@ private func runAgentInspect(args: [String]) throws {
     if controller.activeTab == .virtualFeedPinch && controller.lab3Markdown.listMode == .stream {
         let st = controller.lab3Markdown.streamingTranscript
         let diffDecision = st.entries.first(where: { $0.id == "stream_diff_1" })?.diffDecision.rawValue ?? "pending"
-        let anchorOK = st.maxAnchorDriftPt < 0.5
-        checks.append(["name": "stream_scroll_anchor_zero_drift", "passed": anchorOK, "maxAnchorDriftPt": Double(st.maxAnchorDriftPt)])
+        let anchorExercised = exercisedStreamAnchor || st.lastAnchorAdjustCount > 0 || !st.isAutoFollow
+        if anchorExercised {
+            let anchorOK = st.lastAnchorAdjustCount > 0 && st.maxAnchorDriftPt < 0.5
+            checks.append([
+                "name": "stream_scroll_anchor_zero_drift",
+                "passed": anchorOK,
+                "maxAnchorDriftPt": Double(st.maxAnchorDriftPt),
+                "anchorAdjustCount": st.lastAnchorAdjustCount,
+                "anchorVerified": anchorOK
+            ])
+        }
         streamTelemetry = [
             "elapsedSec": (st.elapsedSec * 1000).rounded() / 1000,
             "totalStreamedTokens": st.totalStreamedTokens,
             "liveTokensPerSec": st.liveTokensPerSec,
+            "scrollOffset": (Double(st.scroll.offset) * 10).rounded() / 10,
+            "maxScrollOffset": (Double(st.scroll.maxOffset) * 10).rounded() / 10,
             "maxAnchorDriftPt": Double(st.maxAnchorDriftPt),
             "anchorAdjustCount": st.lastAnchorAdjustCount,
+            "anchorVerified": st.lastAnchorAdjustCount > 0 && st.maxAnchorDriftPt < 0.5,
             "isAutoFollow": st.isAutoFollow,
             "diffDecision": diffDecision
         ]
@@ -1208,7 +1389,9 @@ private func runAgentInspect(args: [String]) throws {
         ],
         "axProjection": [
             "topLevelCount": axChildren.count,
-            "exportedRoles": roleNames
+            "totalNodeCount": axTotalNodeCount,
+            "exportedRoles": axRoleSet.sorted(),
+            "tree": axTreeDTO
         ],
         "hitRegionCount": hitRegionsDTO.count,
         "hitRegions": hitRegionsDTO,

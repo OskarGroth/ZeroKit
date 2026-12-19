@@ -9,11 +9,14 @@ import simd
 /// Deterministic 120 Hz Streaming Agent Transcript inside the Lists tab.
 ///
 /// Proves live-mutation GPU UI invariants that static file viewers never exercise:
-/// - **200 / 400 / 800 tok/s incremental tail streaming** into Markdown + fenced Swift/MSL code blocks.
-/// - **Out-of-order parallel tool-call completions & expansions above the viewport** with exact
-///   `0.0 pt` scroll-anchor preservation when reading earlier messages.
-/// - **Interactive live unified code diff hunk** with Accept / Reject controls mid-stream.
-/// - **Stable text selection (`⌘C`)** while tokens stream below and tool cards mutate above.
+/// - **200 / 400 / 800 tok/s incremental tail streaming** into styled Markdown (**bold**,
+///   `inline code`, and syntax-highlighted Swift fenced blocks) with a live pulsing caret.
+/// - **Multi-turn agent session** with out-of-order parallel tool-call completions & expansions
+///   above the viewport while preserving exact **`0.0 pt` scroll-anchor stability**.
+/// - **Interactive live unified code diff hunk** with Accept / Reject controls that dynamically
+///   update the transcript follow-up state.
+/// - **Unified text selection (`⌘C`)** across prose, code, tool output, and diff lines while
+///   tokens stream below and tool cards mutate above.
 @MainActor
 public final class StreamingTranscriptLab {
     public enum ToolStatus: String, Sendable {
@@ -28,8 +31,8 @@ public final class StreamingTranscriptLab {
     }
 
     public enum EntryKind: Sendable {
-        case userPrompt(text: String)
-        case toolCall(name: String, detail: String, outputLines: [String], completeAtSec: Double)
+        case userPrompt(text: String, revealAtSec: Double)
+        case toolCall(name: String, detail: String, outputLines: [String], startAtSec: Double, completeAtSec: Double)
         case assistantMarkdown(fullText: String, startAtSec: Double)
         case codeDiff(file: String, lines: [String], revealAtSec: Double)
     }
@@ -42,6 +45,36 @@ public final class StreamingTranscriptLab {
         public var revealedChars: Int = 0
         public var diffDecision: DiffDecision = .pending
         public var measuredHeight: Float = 0
+    }
+
+    private enum InlineStyle {
+        case plain
+        case bold
+        case code
+    }
+
+    private struct InlineSpan {
+        let style: InlineStyle
+        let text: String
+    }
+
+    private struct StyledProseLine {
+        let plainText: String
+        let spans: [InlineSpan]
+    }
+
+    private enum SwiftTokenKind {
+        case plain
+        case keyword
+        case type
+        case string
+        case number
+        case comment
+    }
+
+    private struct SwiftToken {
+        let kind: SwiftTokenKind
+        let text: String
     }
 
     public var entries: [Entry] = []
@@ -57,8 +90,14 @@ public final class StreamingTranscriptLab {
 
     public let textSelection = NativeTextSelection()
     private var isSelectingText: Bool = false
+    private var isDraggingScrollbar: Bool = false
+    private var scrollbarGrabOffsetY: CGFloat = 0
+    private var scrollbarDragMaxOffset: Float = 0
+    private var lastScrollbarTrack: CGRect = .zero
+    private var lastScrollbarThumb: CGRect = .zero
     private var lastAtlas: GlyphAtlas?
     private var lastViewportClip: CGRect = .zero
+    private var lastViewportH: Float = -1
     private var lastLayoutWidth: Float = -1
     private var entryTopY: [Float] = []
     private var totalContentH: Float = 0
@@ -76,15 +115,19 @@ public final class StreamingTranscriptLab {
         lastAnchorAdjustCount = 0
         isPlaying = true
         isAutoFollow = true
+        isSelectingText = false
+        isDraggingScrollbar = false
         textSelection.clear()
         anchoredEntryID = nil
         lastLayoutWidth = -1
+        lastViewportH = -1
 
         entries = [
             Entry(
                 id: "stream_user_1",
                 kind: .userPrompt(
-                    text: "Audit ZeroKit's Metal compositor for idle memory leaks and live-resize drawable stalls, then patch the two worst offenders with regression tests."
+                    text: "Audit ZeroKit's Metal compositor for idle memory leaks and live-resize drawable stalls, then patch the two worst offenders with regression tests.",
+                    revealAtSec: 0.0
                 ),
                 isExpanded: true
             ),
@@ -94,11 +137,12 @@ public final class StreamingTranscriptLab {
                     name: "read_file",
                     detail: "Sources/ZeroKitCore/Compositor/Compositor.swift",
                     outputLines: [
-                        "L142: sceneTex & glassMipTex allocated in 256px buckets (.rgba16Float)",
-                        "L289: enterIdleMemoryReclaim() marks offscreen targets MTLPurgeableState.volatile",
-                        "L412: 6-mip Gaussian pyramid rendered full-mip (zero scissor NaN contamination)"
+                        "L510: sceneTex & glassMipTex allocated in 256px buckets (.rgba16Float)",
+                        "L547: enterIdleMemoryReclaim() marks offscreen targets MTLPurgeableState.volatile",
+                        "L1052: 6-mip 13-tap Gaussian pyramid rendered full-mip (zero NaN contamination)"
                     ],
-                    completeAtSec: 1.4
+                    startAtSec: 0.0,
+                    completeAtSec: 1.2
                 ),
                 toolStatus: .running,
                 isExpanded: false
@@ -111,9 +155,10 @@ public final class StreamingTranscriptLab {
                     outputLines: [
                         "Idle caret blink @ 0.56s kept 193.4 MiB AGX driver heap pinned indefinitely",
                         "Live drag-resize with maximumDrawableCount=2 stalled nextDrawable() up to 420 ms",
-                        "Switching 2 <-> 3 drawables during live resize dropped p95 resize work to 3.07 ms"
+                        "Latching 2 <-> 3 drawables during live resize dropped p95 resize work to 3.07 ms"
                     ],
-                    completeAtSec: 2.3
+                    startAtSec: 0.0,
+                    completeAtSec: 2.1
                 ),
                 toolStatus: .running,
                 isExpanded: false
@@ -122,13 +167,14 @@ public final class StreamingTranscriptLab {
                 id: "stream_tool_tests",
                 kind: .toolCall(
                     name: "swift_test",
-                    detail: "swift test --filter ZeroKitTests (43 GPU/AX/IME invariants)",
+                    detail: "swift test --filter ZeroKitTests (44 GPU/AX/IME invariants)",
                     outputLines: [
                         "Test Case 'test256pxBucketedTargetsZeroReallocDuringRapidResize' passed (0.052s)",
                         "Test Case 'testAppleLiquidGlassCalibrationAndPixelParity' passed (0.010s)",
-                        "Executed 43 tests, with 0 failures in 5.28s"
+                        "Executed 44 tests, with 0 failures in 5.42s"
                     ],
-                    completeAtSec: 3.2
+                    startAtSec: 0.0,
+                    completeAtSec: 3.0
                 ),
                 toolStatus: .running,
                 isExpanded: false
@@ -139,11 +185,12 @@ public final class StreamingTranscriptLab {
                     fullText: """
 Found both root causes from the live AGX trace and compositor audit:
 
-1. **193 MiB AGX Idle Heap Trap:** When a text field stays focused, the 0.56 s caret blink timer submits tiny Metal passes indefinitely, preventing Apple's GPU driver from releasing its resident heap. Settling the caret solid-visible after 10.6 s drops Metal wakes to true 0 Hz and releases the App Nap latency exemption 1.5 s later.
+1. **193 MiB AGX Idle Heap Trap:** When a text field stays focused, the `0.56 s` caret blink timer submits tiny Metal passes indefinitely, preventing Apple's GPU driver from releasing its resident heap. Settling the caret solid-visible after `10.6 s` drops Metal wakes to true `0 Hz` and releases the App Nap latency exemption `1.5 s` later.
 2. **Live-Resize `nextDrawable()` Stalls:** Holding `maximumDrawableCount = 2` saves an extra 4K IOSurface at rest, but during `presentsWithTransaction = true` live resize the WindowServer holds drawable #1 while the active `CATransaction` holds drawable #2. Latching `maximumDrawableCount = 3` strictly inside `viewWillStartLiveResize()` eliminates the stall while keeping idle VRAM lean.
 
 ```swift
-func pauseDisplayLinkForIdle() {
+// Pause CADisplayLink and release App Nap + AGX heap cleanly after 1.5s idle
+private func pauseDisplayLinkForIdle() {
     displayLink?.isPaused = true
     isIdleSuspended = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -169,7 +216,7 @@ func pauseDisplayLinkForIdle() {
                         "     lastActivityTime = CACurrentMediaTime()",
                         "+    beginAppNapOptOutIfNeeded()",
                         "     setupDisplayLinkIfNeeded()",
-                        "@@ -765,5 +766,6 @@ private func pauseDisplayLinkForIdle() {",
+                        "@@ -751,6 +752,7 @@ private func pauseDisplayLinkForIdle() {",
                         "     let item = DispatchWorkItem { [weak self] in",
                         "         guard let self, self.isIdleSuspended else { return }",
                         "-        self.compositor.enterIdleMemoryReclaim()",
@@ -177,7 +224,7 @@ func pauseDisplayLinkForIdle() {
                         "+        self.compositor.enterIdleMemoryReclaim()",
                         "     }"
                     ],
-                    revealAtSec: 2.1
+                    revealAtSec: 1.95
                 ),
                 isExpanded: true
             ),
@@ -185,20 +232,57 @@ func pauseDisplayLinkForIdle() {
                 id: "stream_asst_2",
                 kind: .assistantMarkdown(
                     fullText: """
-All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after applying the patch.
+All **44 automated GPU, accessibility, IME, and pixel-parity tests** pass after applying the patch.
 
 - **Idle footprint:** `0 Hz` display link, `0` active App Nap tokens, offscreen targets & glyph atlas pages marked `MTLPurgeableState.volatile`.
 - **120 Hz live resize:** `0` intra-bucket Metal texture allocations and `3.07 ms` p95 frame work across 497k Markdown blocks.
-- **Scroll anchoring:** Try scrolling up to inspect `read_file` or clicking **Expand Tool Above** while this stream runs — your viewport stays pinned to the exact pixel (`0.0 pt` drift) and active text selections remain intact.
+- **Scroll anchoring:** Try scrolling up to inspect `read_file` or clicking **Expand / Collapse Tool Above** while this stream runs — your viewport stays pinned to the exact pixel (`0.0 pt` drift) and active text selections remain intact.
 """,
-                    startAtSec: 2.8
+                    startAtSec: 2.65
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_user_2",
+                kind: .userPrompt(
+                    text: "Can coding agents verify this live Metal canvas headless in CI without brittle pixel-only screenshots?",
+                    revealAtSec: 3.7
+                ),
+                isExpanded: true
+            ),
+            Entry(
+                id: "stream_tool_inspect",
+                kind: .toolCall(
+                    name: "zerokit_inspect",
+                    detail: "--tab lists --submode stream --assert-invariants",
+                    outputLines: [
+                        "invariants.allPassed: true (non_empty_framebuffer, ax_projection, zero_ghost_clicks, 120hz_budget)",
+                        "metrics: cpuEncodeMs=0.09 ms · gpuExecMs=0.46 ms · drawCalls=15",
+                        "streamTelemetry: maxAnchorDriftPt=0.0 · anchorAdjustCount=1 · axRoles=22"
+                    ],
+                    startAtSec: 3.85,
+                    completeAtSec: 4.55
+                ),
+                toolStatus: .running,
+                isExpanded: false
+            ),
+            Entry(
+                id: "stream_asst_3",
+                kind: .assistantMarkdown(
+                    fullText: """
+Yes — `--agent-inspect` renders any tab offscreen at `2×` Retina, dumps the full semantic `HitRegion` + `NSAccessibility` hierarchy as JSON, replays `click` / `scroll` / `step` / `resize` / `type` actions by ID, and runs `diagnoseClick` Z-order occlusion checks (also exposed over MCP via `Scripts/zerokit-mcp.py`).
+""",
+                    startAtSec: 4.15
                 ),
                 isExpanded: true
             )
         ]
 
-        // Seed initial state cleanly at t=0.45s so opening the Stream tab shows live active streaming immediately!
-        advanceStream(dt: 0.45)
+        // Seed initial state cleanly at t=0.66s (3x 0.22s steps) so opening Lists -> Stream
+        // immediately shows live active streaming prose + pulsing cursor + running tools on Frame 0!
+        for _ in 0..<3 {
+            advanceStream(dt: 0.22)
+        }
     }
 
     public func setSpeed(_ mult: Float) {
@@ -206,14 +290,26 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         liveTokensPerSec = Double(200.0 * speedMultiplier)
     }
 
-    /// Deterministically triggers an out-of-order tool-card expansion above the anchored message
+    /// True if there is a collapsed tool card strictly above the current anchored entry.
+    private func hasCollapsedToolAboveAnchor() -> Bool {
+        let anchorIdx = anchoredEntryID.flatMap { aid in entries.firstIndex(where: { $0.id == aid }) } ?? entries.count
+        for i in 0..<min(anchorIdx, entries.count) {
+            if case .toolCall(_, _, _, let startAt, _) = entries[i].kind,
+               elapsedSec >= startAt, !entries[i].isExpanded {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Deterministically triggers an out-of-order tool-card expansion (or collapse) above the anchored message
     /// (useful both for interactive user demoing and automated `--agent-inspect` / XCTest anchor-drift verification).
     @discardableResult
     public func triggerAboveViewportExpansion() -> Bool {
         captureScrollAnchor()
         let anchorIdx = anchoredEntryID.flatMap { aid in entries.firstIndex(where: { $0.id == aid }) } ?? entries.count
         for i in 0..<min(anchorIdx, entries.count) {
-            if case .toolCall = entries[i].kind {
+            if case .toolCall(_, _, _, let startAt, _) = entries[i].kind, elapsedSec >= startAt {
                 entries[i].toolStatus = .done
                 if !entries[i].isExpanded {
                     entries[i].isExpanded = true
@@ -226,7 +322,7 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         }
         // If all tool cards above anchor are already expanded, toggle the first one above anchor to verify shrink/grow anchor stability
         for i in 0..<min(anchorIdx, entries.count) {
-            if case .toolCall = entries[i].kind {
+            if case .toolCall(_, _, _, let startAt, _) = entries[i].kind, elapsedSec >= startAt {
                 entries[i].isExpanded.toggle()
                 if lastLayoutWidth > 60 {
                     recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas)
@@ -251,6 +347,21 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         return active
     }
 
+    private func effectiveAssistantText(for entry: Entry) -> String {
+        guard case .assistantMarkdown(let fullText, _) = entry.kind else { return "" }
+        if entry.id == "stream_asst_2",
+           let diff = entries.first(where: { $0.id == "stream_diff_1" }),
+           diff.diffDecision == .rejected {
+            return """
+**Patch rejected** — reverted the proposed `ZeroKitCanvasView.swift` App Nap release diff.
+
+- Existing idle reclaim behavior remains unchanged; click **Accept** on the diff card above at any time to re-apply the patch and re-run the `44` automated invariants.
+- **Scroll anchoring:** Viewport pinning (`0.0 pt` drift) and live text selection remain active across dynamic transcript mutations.
+"""
+        }
+        return fullText
+    }
+
     @discardableResult
     public func advanceStream(dt: Double) -> Bool {
         let scaledDt = max(0, min(0.25, dt)) * Double(speedMultiplier)
@@ -265,19 +376,33 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
 
         for i in entries.indices {
             switch entries[i].kind {
-            case .userPrompt:
-                break
-            case .toolCall(_, _, _, let completeAt):
-                if entries[i].toolStatus == .running {
-                    if elapsedSec >= completeAt {
-                        entries[i].toolStatus = .done
-                        entries[i].isExpanded = true
+            case .userPrompt(_, let revealAt):
+                if elapsedSec < revealAt {
+                    anyIncomplete = true
+                } else if entries[i].revealedChars == 0 {
+                    entries[i].revealedChars = 1
+                    mutated = true
+                }
+            case .toolCall(_, _, _, let startAt, let completeAt):
+                if elapsedSec < startAt {
+                    anyIncomplete = true
+                } else {
+                    if entries[i].revealedChars == 0 {
+                        entries[i].revealedChars = 1
                         mutated = true
-                    } else {
-                        anyIncomplete = true
+                    }
+                    if entries[i].toolStatus == .running {
+                        if elapsedSec >= completeAt {
+                            entries[i].toolStatus = .done
+                            entries[i].isExpanded = true
+                            mutated = true
+                        } else {
+                            anyIncomplete = true
+                        }
                     }
                 }
-            case .assistantMarkdown(let fullText, let startAt):
+            case .assistantMarkdown(_, let startAt):
+                let fullText = effectiveAssistantText(for: entries[i])
                 let total = fullText.count
                 if elapsedSec >= startAt {
                     let target = min(total, Int((elapsedSec - startAt) * charsPerSec))
@@ -308,14 +433,17 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         var chars = 0
         for e in entries {
             switch e.kind {
-            case .assistantMarkdown: chars += e.revealedChars
+            case .assistantMarkdown:
+                let full = effectiveAssistantText(for: e)
+                chars += min(e.revealedChars, full.count)
             case .codeDiff(_, let lines, _):
                 for l in lines.prefix(e.revealedChars) { chars += l.count }
-            case .toolCall(_, _, let out, _):
+            case .toolCall(_, _, let out, _, _):
                 if e.toolStatus == .done {
                     for l in out { chars += l.count }
                 }
-            case .userPrompt: break
+            case .userPrompt:
+                break
             }
         }
         totalStreamedTokens = chars / 4
@@ -367,16 +495,24 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
             return true
         }
         if id == "stream_diff_accept" {
+            captureScrollAnchor()
             for i in entries.indices where entries[i].id == "stream_diff_1" {
                 entries[i].diffDecision = .accepted
-                return true
             }
+            if lastLayoutWidth > 60 {
+                recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas)
+            }
+            return true
         }
         if id == "stream_diff_reject" {
+            captureScrollAnchor()
             for i in entries.indices where entries[i].id == "stream_diff_1" {
                 entries[i].diffDecision = .rejected
-                return true
             }
+            if lastLayoutWidth > 60 {
+                recomputeLayoutAndPreserveAnchor(widthPt: lastLayoutWidth, atlas: lastAtlas)
+            }
+            return true
         }
         if id.hasPrefix("stream_tool_toggle_") {
             let targetID = String(id.dropFirst("stream_tool_toggle_".count))
@@ -393,6 +529,21 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int = 1) -> Bool {
+        // Scrollbar thumb / track hit check first
+        if scroll.maxOffset > 1, lastScrollbarTrack.insetBy(dx: -6, dy: 0).contains(pointPt) {
+            isDraggingScrollbar = true
+            isAutoFollow = false
+            scrollbarDragMaxOffset = scroll.maxOffset
+            if lastScrollbarThumb.insetBy(dx: -6, dy: -2).contains(pointPt) {
+                scrollbarGrabOffsetY = pointPt.y - lastScrollbarThumb.minY
+            } else {
+                scrollbarGrabOffsetY = lastScrollbarThumb.height * 0.5
+                applyScrollbarDrag(pointY: pointPt.y)
+            }
+            captureScrollAnchor()
+            return true
+        }
+
         guard lastViewportClip.contains(pointPt), let atlas = lastAtlas else {
             textSelection.clear()
             return false
@@ -410,16 +561,37 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
     }
 
     public func handlePointerDrag(pointPt: CGPoint) {
+        if isDraggingScrollbar {
+            applyScrollbarDrag(pointY: pointPt.y)
+            return
+        }
         if isSelectingText, let atlas = lastAtlas {
             textSelection.updateDrag(at: pointPt, atlas: atlas)
         }
     }
 
     public func handlePointerUp() {
+        if isDraggingScrollbar {
+            isDraggingScrollbar = false
+            if scroll.offset >= max(0, scroll.maxOffset - 4) {
+                isAutoFollow = true
+            }
+            captureScrollAnchor()
+        }
         if isSelectingText {
             isSelectingText = false
             textSelection.endDrag()
         }
+    }
+
+    private func applyScrollbarDrag(pointY: CGFloat) {
+        let usable = max(1, lastScrollbarTrack.height - lastScrollbarThumb.height)
+        let frac = max(0, min(1, Float((pointY - lastScrollbarTrack.minY - scrollbarGrabOffsetY) / usable)))
+        scroll.snapTo(frac * scrollbarDragMaxOffset)
+        if scroll.offset < max(0, scrollbarDragMaxOffset - 6) {
+            isAutoFollow = false
+        }
+        captureScrollAnchor()
     }
 
     public func selectedText() -> String {
@@ -429,27 +601,39 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         }
     }
 
+    /// Returns the exact clean rendered text matching the registered `SelectableLine`s (no raw `**`/backtick mismatch).
     public func plainText(for entryIndex: Int) -> String {
         guard entryIndex >= 0 && entryIndex < entries.count else { return "" }
         let e = entries[entryIndex]
         switch e.kind {
-        case .userPrompt(let t): return t
-        case .toolCall(let name, let detail, let lines, _):
-            return "\(name) \(detail)\n" + lines.joined(separator: "\n")
-        case .assistantMarkdown(let full, _):
-            return String(full.prefix(e.revealedChars))
-        case .codeDiff(let file, let lines, _):
-            return "\(file)\n" + lines.prefix(e.revealedChars).joined(separator: "\n")
+        case .userPrompt(let t, _):
+            return t
+        case .toolCall(_, _, let lines, _, _):
+            return e.isExpanded ? lines.joined(separator: "\n") : ""
+        case .assistantMarkdown:
+            let full = effectiveAssistantText(for: e)
+            let vis = String(full.prefix(min(e.revealedChars, full.count)))
+            let segs = splitMarkdownSegments(vis)
+            return segs.map { seg in
+                seg.isCode ? seg.text : stripInlineMarkdown(seg.text)
+            }.joined(separator: "\n")
+        case .codeDiff(_, let lines, _):
+            return lines.prefix(e.revealedChars).joined(separator: "\n")
         }
     }
 
     private func isStreamComplete() -> Bool {
         for e in entries {
             switch e.kind {
-            case .toolCall: if e.toolStatus == .running { return false }
-            case .assistantMarkdown(let full, _): if e.revealedChars < full.count { return false }
-            case .codeDiff(_, let lines, _): if e.revealedChars < lines.count { return false }
-            case .userPrompt: break
+            case .userPrompt(_, let revealAt):
+                if elapsedSec < revealAt { return false }
+            case .toolCall:
+                if e.toolStatus == .running { return false }
+            case .assistantMarkdown:
+                let full = effectiveAssistantText(for: e)
+                if e.revealedChars < full.count { return false }
+            case .codeDiff(_, let lines, _):
+                if e.revealedChars < lines.count { return false }
             }
         }
         return true
@@ -482,7 +666,7 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         for i in entries.indices {
             let top = entryTopY[i]
             let bot = top + entries[i].measuredHeight
-            if bot > curScroll + 2 {
+            if entries[i].measuredHeight > 1 && bot > curScroll + 2 {
                 anchoredEntryID = entries[i].id
                 anchoredEntryOffsetInViewport = top - curScroll
                 return
@@ -497,10 +681,12 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
 
     public func recomputeLayoutAndPreserveAnchor(widthPt: Float, atlas: GlyphAtlas?) {
         let oldAnchorID = anchoredEntryID
-        let oldAnchorRelY = anchoredEntryOffsetInViewport
+        let oldAnchorIdx = oldAnchorID.flatMap { aid in entries.firstIndex(where: { $0.id == aid }) }
+        let oldAnchorScreenY: Float? = oldAnchorIdx.flatMap { idx in
+            idx < entryTopY.count ? (entryTopY[idx] - scroll.offset) : nil
+        }
         let wasFollowing = isAutoFollow
 
-        let contentW = max(240, widthPt - 36)
         let padTop: Float = 14
         let gap: Float = 12
         var curY: Float = padTop
@@ -508,60 +694,74 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
 
         for i in entries.indices {
             entryTopY[i] = curY
-            let h = measureEntryHeight(entries[i], widthPt: contentW, atlas: atlas)
+            let h = measureEntryHeight(entries[i], cardWidthPt: widthPt, atlas: atlas)
             entries[i].measuredHeight = h
-            curY += h + gap
+            if h > 1 {
+                curY += h + gap
+            }
         }
         totalContentH = curY + 56
         lastLayoutWidth = widthPt
 
         let vpH = max(200, Float(lastViewportClip.height))
+        lastViewportH = vpH
         scroll.updateExtents(content: totalContentH, viewport: vpH)
 
         if wasFollowing {
             scroll.snapTo(scroll.maxOffset)
-        } else if let aid = oldAnchorID, let idx = entries.firstIndex(where: { $0.id == aid }) {
-            let desiredOffset = max(0, min(scroll.maxOffset, entryTopY[idx] - oldAnchorRelY))
-            if abs(desiredOffset - scroll.offset) > 0.01 {
+        } else if let idx = oldAnchorIdx, let prevRelY = oldAnchorScreenY {
+            let rawDesired = entryTopY[idx] - prevRelY
+            let desiredOffset = max(0, min(scroll.maxOffset, rawDesired))
+            let offsetDelta = abs(desiredOffset - scroll.offset)
+            if offsetDelta > 0.01 {
                 scroll.snapTo(desiredOffset)
-                lastAnchorAdjustCount += 1
             }
-            let actualRelY = entryTopY[idx] - scroll.offset
-            let drift = abs(actualRelY - oldAnchorRelY)
-            // Only track drift when the anchor isn't clamped by offset == 0 or maxOffset
-            if desiredOffset > 0.1 && desiredOffset < scroll.maxOffset - 0.1 {
+            let newRelY = entryTopY[idx] - scroll.offset
+            let drift = abs(newRelY - prevRelY)
+            // Only count & measure adjustments when scroll bounds permit exact pinning (unclamped)
+            if rawDesired >= 0 && rawDesired <= scroll.maxOffset {
+                if offsetDelta > 0.01 {
+                    lastAnchorAdjustCount += 1
+                }
                 maxAnchorDriftPt = max(maxAnchorDriftPt, drift)
             }
         }
     }
 
-    private func measureEntryHeight(_ e: Entry, widthPt: Float, atlas: GlyphAtlas?) -> Float {
+    private static let codeBoxVerticalPadding: Float = 18.0
+    private static let codeLineHeight: Float = 16.5
+    private static let codeBoxBottomGap: Float = 10.0
+
+    private func measureEntryHeight(_ e: Entry, cardWidthPt: Float, atlas: GlyphAtlas?) -> Float {
         switch e.kind {
-        case .userPrompt(let text):
-            let lines = wrapLines(text, widthPt: widthPt - 32, role: .medium, sizePt: 13.0, atlas: atlas)
-            return 34 + Float(max(1, lines.count)) * 19.5 + 14
-        case .toolCall(_, _, let outLines, _):
-            let base: Float = 44
+        case .userPrompt(let text, let revealAt):
+            if elapsedSec < revealAt { return 0 }
+            let lines = wrapLines(text, widthPt: cardWidthPt - 28, role: .medium, sizePt: 13.0, atlas: atlas)
+            return 28 + Float(max(1, lines.count)) * 19.5 + 12
+        case .toolCall(_, _, let outLines, let startAt, _):
+            if elapsedSec < startAt { return 0 }
+            let base: Float = 42
             if !e.isExpanded { return base }
-            return base + 10 + Float(max(1, outLines.count)) * 17.0 + 10
-        case .assistantMarkdown(let full, _):
-            let vis = String(full.prefix(e.revealedChars))
+            return base + 8 + Float(max(1, outLines.count)) * 17.0 + 12
+        case .assistantMarkdown:
+            let full = effectiveAssistantText(for: e)
+            let vis = String(full.prefix(min(e.revealedChars, full.count)))
             if vis.isEmpty { return 0 }
             let blocks = splitMarkdownSegments(vis)
             var h: Float = 26
             for b in blocks {
                 if b.isCode {
                     let cLines = max(1, b.text.split(separator: "\n", omittingEmptySubsequences: false).count)
-                    h += 28 + Float(cLines) * 16.5 + 14
+                    h += Self.codeBoxVerticalPadding + Float(cLines) * Self.codeLineHeight + Self.codeBoxBottomGap
                 } else {
-                    let lines = wrapLines(b.text, widthPt: widthPt - 28, role: .regular, sizePt: 13.0, atlas: atlas)
+                    let lines = layoutProseLines(b.text, widthPt: cardWidthPt - 28, atlas: atlas)
                     h += Float(max(1, lines.count)) * 19.5 + 8
                 }
             }
             return h + 8
         case .codeDiff(_, _, _):
             if e.revealedChars == 0 { return 0 }
-            return 38 + Float(e.revealedChars) * 17.0 + 14
+            return 38 + Float(e.revealedChars) * 17.0 + 12
         }
     }
 
@@ -579,6 +779,9 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
                 // Strip optional language header line like "swift\n"
                 if let nl = cleaned.firstIndex(of: "\n") {
                     cleaned = String(cleaned[cleaned.index(after: nl)...])
+                } else {
+                    // Only the fence header like "swift" has streamed so far
+                    continue
                 }
             }
             let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -587,6 +790,226 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
             }
         }
         return out
+    }
+
+    // MARK: - Single-Source-of-Truth Inline Markdown & Swift Syntax Highlighting
+
+    private func parseInlineSpans(_ raw: String) -> [InlineSpan] {
+        var spans: [InlineSpan] = []
+        var i = raw.startIndex
+        var buf = ""
+        var style: InlineStyle = .plain
+
+        func flush() {
+            if !buf.isEmpty {
+                spans.append(InlineSpan(style: style, text: buf))
+                buf.removeAll(keepingCapacity: true)
+            }
+        }
+
+        while i < raw.endIndex {
+            let ch = raw[i]
+            if style != .code && ch == "*" {
+                let next = raw.index(after: i)
+                if next < raw.endIndex && raw[next] == "*" {
+                    flush()
+                    style = (style == .bold) ? .plain : .bold
+                    i = raw.index(after: next)
+                    continue
+                }
+            }
+            if ch == "`" {
+                flush()
+                style = (style == .code) ? .plain : .code
+                i = raw.index(after: i)
+                continue
+            }
+            buf.append(ch)
+            i = raw.index(after: i)
+        }
+        flush()
+        return spans
+    }
+
+    private func stripInlineMarkdown(_ raw: String) -> String {
+        parseInlineSpans(raw).map(\.text).joined()
+    }
+
+    private func fontRole(for style: InlineStyle) -> (FontRole, CGFloat) {
+        switch style {
+        case .plain: return (.regular, 13.0)
+        case .bold: return (.semibold, 13.0)
+        case .code: return (.monoMedium, 11.5)
+        }
+    }
+
+    private func measureSpanWidth(_ span: InlineSpan, atlas: GlyphAtlas?) -> Float {
+        let (role, sz) = fontRole(for: span.style)
+        let pad: Float = (span.style == .code) ? 8.0 : 0.0
+        if let atlas {
+            return Float(atlas.measureWidth(text: span.text, role: role, sizePt: sz)) + pad
+        }
+        return Float(span.text.count) * (span.style == .code ? 7.0 : 7.2) + pad
+    }
+
+    private func layoutProseLines(_ raw: String, widthPt: Float, atlas: GlyphAtlas?) -> [StyledProseLine] {
+        let maxW = max(120, widthPt)
+        var out: [StyledProseLine] = []
+
+        for para in raw.components(separatedBy: "\n") {
+            if para.isEmpty {
+                out.append(StyledProseLine(plainText: "", spans: []))
+                continue
+            }
+            let rawSpans = parseInlineSpans(para)
+            // Split each span into word + trailing-space pieces so wrapping respects exact inline styles
+            var pieces: [InlineSpan] = []
+            for sp in rawSpans {
+                if sp.style == .code {
+                    pieces.append(sp)
+                } else {
+                    var cur = ""
+                    for ch in sp.text {
+                        cur.append(ch)
+                        if ch == " " {
+                            pieces.append(InlineSpan(style: sp.style, text: cur))
+                            cur.removeAll(keepingCapacity: true)
+                        }
+                    }
+                    if !cur.isEmpty {
+                        pieces.append(InlineSpan(style: sp.style, text: cur))
+                    }
+                }
+            }
+
+            var lineSpans: [InlineSpan] = []
+            var lineW: Float = 0
+
+            func commitLine() {
+                // Merge adjacent spans of the same style for minimal draw calls
+                var merged: [InlineSpan] = []
+                for s in lineSpans {
+                    if let last = merged.last, last.style == s.style && s.style != .code {
+                        merged[merged.count - 1] = InlineSpan(style: last.style, text: last.text + s.text)
+                    } else {
+                        merged.append(s)
+                    }
+                }
+                let plain = merged.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+                out.append(StyledProseLine(plainText: plain, spans: merged))
+                lineSpans.removeAll(keepingCapacity: true)
+                lineW = 0
+            }
+
+            for piece in pieces {
+                let pw = measureSpanWidth(piece, atlas: atlas)
+                if !lineSpans.isEmpty && lineW + pw > maxW {
+                    commitLine()
+                    let trimmedStart = piece.style == .code ? piece.text : String(piece.text.drop(while: { $0 == " " }))
+                    if !trimmedStart.isEmpty {
+                        let cleanPiece = InlineSpan(style: piece.style, text: trimmedStart)
+                        lineSpans.append(cleanPiece)
+                        lineW = measureSpanWidth(cleanPiece, atlas: atlas)
+                    }
+                } else {
+                    lineSpans.append(piece)
+                    lineW += pw
+                }
+            }
+            if !lineSpans.isEmpty {
+                commitLine()
+            }
+        }
+        return out
+    }
+
+    private static let swiftKeywords: Set<String> = [
+        "func", "private", "public", "let", "var", "guard", "else", "return",
+        "self", "true", "false", "weak", "in", "if", "for", "switch", "case"
+    ]
+
+    private static let swiftTypes: Set<String> = [
+        "DispatchQueue", "DispatchWorkItem", "Bool", "Float", "Double", "Int",
+        "MTLPurgeableState", "ZeroKitCanvasView", "Compositor"
+    ]
+
+    private func tokenizeSwiftLine(_ line: String) -> [SwiftToken] {
+        // Handle full or trailing line comments first
+        if let commentRange = line.range(of: "//") {
+            let prefix = String(line[..<commentRange.lowerBound])
+            let comment = String(line[commentRange.lowerBound...])
+            var tokens = prefix.isEmpty ? [] : tokenizeSwiftCodeChunk(prefix)
+            tokens.append(SwiftToken(kind: .comment, text: comment))
+            return tokens
+        }
+        return tokenizeSwiftCodeChunk(line)
+    }
+
+    private func tokenizeSwiftCodeChunk(_ chunk: String) -> [SwiftToken] {
+        var tokens: [SwiftToken] = []
+        var i = chunk.startIndex
+
+        while i < chunk.endIndex {
+            let ch = chunk[i]
+            if ch == "\"" {
+                var j = chunk.index(after: i)
+                while j < chunk.endIndex && chunk[j] != "\"" {
+                    if chunk[j] == "\\" && chunk.index(after: j) < chunk.endIndex {
+                        j = chunk.index(after: j)
+                    }
+                    j = chunk.index(after: j)
+                }
+                if j < chunk.endIndex { j = chunk.index(after: j) }
+                tokens.append(SwiftToken(kind: .string, text: String(chunk[i..<j])))
+                i = j
+            } else if ch.isLetter || ch == "_" {
+                var j = chunk.index(after: i)
+                while j < chunk.endIndex && (chunk[j].isLetter || chunk[j].isNumber || chunk[j] == "_") {
+                    j = chunk.index(after: j)
+                }
+                let word = String(chunk[i..<j])
+                if Self.swiftKeywords.contains(word) {
+                    tokens.append(SwiftToken(kind: .keyword, text: word))
+                } else if Self.swiftTypes.contains(word) {
+                    tokens.append(SwiftToken(kind: .type, text: word))
+                } else {
+                    tokens.append(SwiftToken(kind: .plain, text: word))
+                }
+                i = j
+            } else if ch.isNumber {
+                var j = chunk.index(after: i)
+                while j < chunk.endIndex && (chunk[j].isNumber || chunk[j] == ".") {
+                    j = chunk.index(after: j)
+                }
+                tokens.append(SwiftToken(kind: .number, text: String(chunk[i..<j])))
+                i = j
+            } else {
+                var j = chunk.index(after: i)
+                while j < chunk.endIndex && !(chunk[j].isLetter || chunk[j].isNumber || chunk[j] == "_" || chunk[j] == "\"") {
+                    j = chunk.index(after: j)
+                }
+                tokens.append(SwiftToken(kind: .plain, text: String(chunk[i..<j])))
+                i = j
+            }
+        }
+        return tokens
+    }
+
+    private func colorForSwiftToken(_ kind: SwiftTokenKind, isLight: Bool, textPrimary: SIMD4<Float>) -> SIMD4<Float> {
+        switch kind {
+        case .plain:
+            return textPrimary
+        case .keyword:
+            return isLight ? SIMD4(0.68, 0.08, 0.44, 1) : SIMD4(0.99, 0.44, 0.68, 1)
+        case .type:
+            return isLight ? SIMD4(0.11, 0.42, 0.56, 1) : SIMD4(0.46, 0.85, 0.98, 1)
+        case .string:
+            return isLight ? SIMD4(0.76, 0.14, 0.12, 1) : SIMD4(0.99, 0.54, 0.44, 1)
+        case .number:
+            return isLight ? SIMD4(0.14, 0.28, 0.78, 1) : SIMD4(0.82, 0.76, 0.42, 1)
+        case .comment:
+            return isLight ? SIMD4(0.38, 0.44, 0.48, 1) : SIMD4(0.50, 0.56, 0.62, 1)
+        }
     }
 
     private func wrapLines(_ text: String, widthPt: Float, role: FontRole, sizePt: CGFloat, atlas: GlyphAtlas?) -> [String] {
@@ -614,11 +1037,32 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
     public func buildScene(ctx: RenderContext, area: CGRect, hoveredID: String?) {
         lastAtlas = ctx.atlas
         textSelection.beginFrame()
+        let isLight = ctx.palette.isLight
+
+        // High-contrast semantic status colors (crisp in both Dark Aqua and Light Aqua)
+        let goodCol = isLight ? SIMD4<Float>(0.05, 0.48, 0.22, 1) : ctx.palette.good
+        let warnCol = isLight ? SIMD4<Float>(0.72, 0.42, 0.02, 1) : ctx.palette.warn
 
         // 1. Compact live-stream HUD & control bar (34pt)
         let hudR = CGRect(x: area.minX, y: area.minY, width: area.width, height: 34)
-        let hudFill = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.035) : SIMD4<Float>(1, 1, 1, 0.04)
+        let hudFill = isLight ? SIMD4<Float>(0, 0, 0, 0.035) : SIMD4<Float>(1, 1, 1, 0.04)
         ctx.addRect(hudR, radiusPt: 8, fill: hudFill, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: area, layer: .glassChrome)
+
+        // Pre-measure right-aligned live stream telemetry so left buttons NEVER collide with it at any window width
+        let activeTools = entries.filter {
+            if case .toolCall(_, _, _, let startAt, _) = $0.kind {
+                return elapsedSec >= startAt && $0.toolStatus == .running
+            }
+            return false
+        }.count
+        let statsStr = String(
+            format: "%d tok · %d running · Drift %.1f pt",
+            totalStreamedTokens,
+            activeTools,
+            maxAnchorDriftPt
+        )
+        let stW = CGFloat(ctx.atlas.measureWidth(text: statsStr, role: .mono, sizePt: 10.5))
+        let statsMinX = hudR.maxX - stW - 14
 
         var bx = hudR.minX + 8
         let btnY = hudR.minY + 5
@@ -626,7 +1070,7 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         ctx.button(
             id: "stream_toggle_play",
             rect: CGRect(x: bx, y: btnY, width: 72, height: btnH),
-            label: isPlaying ? "Pause" : "Stream",
+            label: isPlaying ? "Pause" : "Play",
             symbol: isPlaying ? "pause.fill" : "play.fill",
             style: .accent,
             isSelected: isPlaying,
@@ -674,12 +1118,28 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
             bx += 62
         }
 
-        if area.width > 720 {
+        // Dynamic tool toggle button — adapts cleanly to remaining HUD space with zero overlap!
+        let availForToolBtn = statsMinX - (bx + 4) - 8
+        let wantsExpand = hasCollapsedToolAboveAnchor()
+        let fullToolLbl = wantsExpand ? "Expand Tool Above" : "Collapse Tool Above"
+        if availForToolBtn >= 166 {
             ctx.button(
                 id: "stream_trigger_above_expand",
-                rect: CGRect(x: bx + 4, y: btnY, width: 158, height: btnH),
-                label: "Expand Tool Above",
+                rect: CGRect(x: bx + 4, y: btnY, width: 164, height: btnH),
+                label: fullToolLbl,
                 symbol: "arrow.up.and.down.text.horizontal",
+                style: .subtle,
+                isHovered: hoveredID == "stream_trigger_above_expand",
+                fontSizePt: 10.5,
+                radiusPt: 6,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+        } else if availForToolBtn >= 98 {
+            ctx.button(
+                id: "stream_trigger_above_expand",
+                rect: CGRect(x: bx + 4, y: btnY, width: 96, height: btnH),
+                label: "Toggle Tool",
                 style: .subtle,
                 isHovered: hoveredID == "stream_trigger_above_expand",
                 fontSizePt: 10.5,
@@ -689,25 +1149,13 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
             )
         }
 
-        // Right-aligned live stream telemetry
-        let activeTools = entries.filter {
-            if case .toolCall = $0.kind { return $0.toolStatus == .running }
-            return false
-        }.count
-        let statsStr = String(
-            format: "%d tok · %d running · Drift %.1f pt",
-            totalStreamedTokens,
-            activeTools,
-            maxAnchorDriftPt
-        )
-        let stW = Float(ctx.atlas.measureWidth(text: statsStr, role: .mono, sizePt: 10.5))
         ctx.drawText(
             statsStr,
-            xPt: Float(hudR.maxX) - stW - 10,
+            xPt: Float(hudR.maxX - stW - 10),
             yPt: Float(hudR.midY - 6.0),
             role: .mono,
             sizePt: 10.5,
-            color: maxAnchorDriftPt < 0.5 ? ctx.palette.good : ctx.palette.warn,
+            color: maxAnchorDriftPt < 0.5 ? goodCol : warnCol,
             clipPt: hudR,
             layer: .glassChrome
         )
@@ -715,10 +1163,10 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         // 2. Scrollable Transcript Viewport
         let vp = CGRect(x: area.minX, y: hudR.maxY + 8, width: area.width, height: max(120, area.maxY - hudR.maxY - 12))
         lastViewportClip = vp
-        let colW = Float(min(860.0, vp.width - 12))
-        let colX = vp.minX + floor((vp.width - CGFloat(colW)) * 0.5)
+        let colW = Float(min(860.0, vp.width - 28))
+        let colX = vp.minX + floor((vp.width - 14 - CGFloat(colW)) * 0.5)
 
-        if abs(lastLayoutWidth - colW) > 0.5 || entryTopY.count != entries.count {
+        if abs(lastLayoutWidth - colW) > 0.5 || abs(lastViewportH - Float(vp.height)) > 0.5 || entryTopY.count != entries.count {
             recomputeLayoutAndPreserveAnchor(widthPt: colW, atlas: ctx.atlas)
         }
 
@@ -733,8 +1181,10 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
         ))
 
         let scrollOff = scroll.offset
-        let cardSurface = ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 0.94) : SIMD4<Float>(0.13, 0.135, 0.15, 0.96)
-        let codeBg = ctx.palette.isLight ? SIMD4<Float>(0.94, 0.95, 0.97, 1) : SIMD4<Float>(0.08, 0.085, 0.10, 1)
+        let cardSurface = isLight ? SIMD4<Float>(1, 1, 1, 0.96) : SIMD4<Float>(0.13, 0.135, 0.15, 0.96)
+        let codeBg = isLight ? SIMD4<Float>(0.945, 0.953, 0.972, 1) : SIMD4<Float>(0.08, 0.085, 0.10, 1)
+        let inlineCodeBg = isLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.065) : SIMD4<Float>(1.0, 1.0, 1.0, 0.09)
+        let inlineCodeTxt = isLight ? SIMD4<Float>(0.10, 0.32, 0.66, 1) : SIMD4<Float>(0.58, 0.84, 1.0, 1)
 
         for i in entries.indices {
             let e = entries[i]
@@ -745,12 +1195,12 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
 
             let cardClip = cardR.intersection(vp)
             switch e.kind {
-            case .userPrompt(let text):
-                let userBg = ctx.palette.isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.09) : SIMD4<Float>(0.10, 0.48, 0.98, 0.14)
-                let userBord = ctx.palette.isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.24) : SIMD4<Float>(0.24, 0.62, 1.0, 0.28)
+            case .userPrompt(let text, _):
+                let userBg = isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.09) : SIMD4<Float>(0.10, 0.48, 0.98, 0.14)
+                let userBord = isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.24) : SIMD4<Float>(0.24, 0.62, 1.0, 0.28)
                 ctx.addRect(cardR, radiusPt: 10, fill: userBg, border: userBord, borderWidthPt: 0.75, clipPt: vp, layer: .baseChrome)
                 ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 14), yPt: Float(cardR.minY + 10), role: .semibold, sizePt: 9.5, color: ctx.palette.accent, clipPt: cardClip, layer: .baseChrome)
-                let lines = wrapLines(text, widthPt: colW - 32, role: .medium, sizePt: 13.0, atlas: ctx.atlas)
+                let lines = wrapLines(text, widthPt: colW - 28, role: .medium, sizePt: 13.0, atlas: ctx.atlas)
                 var ly = cardR.minY + 28
                 for (li, line) in lines.enumerated() {
                     textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: li, text: line, rectPt: CGRect(x: cardR.minX + 14, y: ly, width: cardR.width - 28, height: 19.5), role: .medium, sizePt: 13.0))
@@ -759,9 +1209,9 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
                 }
                 ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "User prompt", value: text, groupID: "stream_transcript_scroll", isInteractive: false))
 
-            case .toolCall(let name, let detail, let outLines, _):
+            case .toolCall(let name, let detail, let outLines, _, _):
                 let isDone = (e.toolStatus == .done)
-                let dotCol = isDone ? ctx.palette.good : ctx.palette.warn
+                let dotCol = isDone ? goodCol : warnCol
                 ctx.addRect(cardR, radiusPt: 9, fill: cardSurface, border: ctx.palette.border, borderWidthPt: 0.65, clipPt: vp, layer: .baseChrome)
                 let headerR = CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 42)
                 ctx.addRect(CGRect(x: headerR.minX + 14, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: 3.5, fill: dotCol, clipPt: cardClip, layer: .baseChrome)
@@ -777,48 +1227,84 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
                     let bodyR = CGRect(x: cardR.minX + 10, y: headerR.maxY + 2, width: cardR.width - 20, height: cardR.height - 50)
                     ctx.addRect(bodyR, radiusPt: 6, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: cardClip, layer: .baseChrome)
                     var oy = bodyR.minY + 6
-                    for ol in outLines {
+                    for (oi, ol) in outLines.enumerated() {
+                        textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: oi, text: ol, rectPt: CGRect(x: bodyR.minX + 10, y: oy, width: bodyR.width - 20, height: 17.0), role: .mono, sizePt: 11.0))
                         ctx.drawText(ol, xPt: Float(bodyR.minX + 10), yPt: Float(oy), role: .mono, sizePt: 11.0, color: ctx.palette.textSecondary, maxWidthPt: bodyR.width - 20, clipPt: cardClip, layer: .baseChrome)
                         oy += 17.0
                     }
                 }
 
-            case .assistantMarkdown(let full, _):
-                let vis = String(full.prefix(e.revealedChars))
+            case .assistantMarkdown:
+                let full = effectiveAssistantText(for: e)
+                let vis = String(full.prefix(min(e.revealedChars, full.count)))
                 let isStreamingHere = e.revealedChars < full.count && isPlaying
                 ctx.addRect(cardR, radiusPt: 10, fill: cardSurface, border: ctx.palette.border, borderWidthPt: 0.6, clipPt: vp, layer: .baseChrome)
                 ctx.drawText(isStreamingHere ? "AGENT · STREAMING" : "AGENT", xPt: Float(cardR.minX + 14), yPt: Float(cardR.minY + 9), role: .semibold, sizePt: 9.5, color: isStreamingHere ? ctx.palette.accent : ctx.palette.textMuted, clipPt: cardClip, layer: .baseChrome)
 
                 var ly = cardR.minY + 26
                 var lineOrd = 0
+                var lastCursorX: CGFloat = cardR.minX + 14
+                var lastCursorY: CGFloat = ly
                 let segs = splitMarkdownSegments(vis)
                 for seg in segs {
                     if seg.isCode {
                         let cLines = seg.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-                        let boxH = CGFloat(20.0 + Double(max(1, cLines.count)) * 16.5)
+                        let boxH = CGFloat(Self.codeBoxVerticalPadding + Float(max(1, cLines.count)) * Self.codeLineHeight)
                         let cRect = CGRect(x: cardR.minX + 12, y: ly, width: cardR.width - 24, height: boxH)
                         ctx.addRect(cRect, radiusPt: 7, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: cardClip, layer: .baseChrome)
                         var cy = cRect.minY + 8
                         for cl in cLines {
-                            textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: lineOrd, text: cl, rectPt: CGRect(x: cRect.minX + 10, y: cy, width: cRect.width - 20, height: 16.5), role: .mono, sizePt: 11.5))
-                            ctx.drawText(cl, xPt: Float(cRect.minX + 10), yPt: Float(cy), role: .mono, sizePt: 11.5, color: ctx.palette.textPrimary, maxWidthPt: cRect.width - 20, clipPt: cardClip, layer: .baseChrome)
+                            textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: lineOrd, text: cl, rectPt: CGRect(x: cRect.minX + 10, y: cy, width: cRect.width - 20, height: CGFloat(Self.codeLineHeight)), role: .mono, sizePt: 11.5))
+                            var cx = Float(cRect.minX + 10)
+                            let maxX = Float(cRect.maxX - 10)
+                            for tok in tokenizeSwiftLine(cl) {
+                                let rem = maxX - cx
+                                if rem <= 2 { break }
+                                let col = colorForSwiftToken(tok.kind, isLight: isLight, textPrimary: ctx.palette.textPrimary)
+                                ctx.drawText(tok.text, xPt: cx, yPt: Float(cy), role: .mono, sizePt: 11.5, color: col, maxWidthPt: CGFloat(rem), clipPt: cardClip, layer: .baseChrome)
+                                cx += Float(ctx.atlas.measureWidth(text: tok.text, role: .mono, sizePt: 11.5))
+                            }
+                            lastCursorX = CGFloat(min(cx + 2, maxX))
+                            lastCursorY = cy + 1
                             lineOrd += 1
-                            cy += 16.5
+                            cy += CGFloat(Self.codeLineHeight)
                         }
-                        ly = cRect.maxY + 10
+                        ly = cRect.maxY + CGFloat(Self.codeBoxBottomGap)
                     } else {
-                        let cleanProse = seg.text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-                        let lines = wrapLines(cleanProse, widthPt: colW - 28, role: .regular, sizePt: 13.0, atlas: ctx.atlas)
-                        for line in lines {
-                            textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: lineOrd, text: line, rectPt: CGRect(x: cardR.minX + 14, y: ly, width: cardR.width - 28, height: 19.5), role: .regular, sizePt: 13.0))
-                            ctx.drawText(line, xPt: Float(cardR.minX + 14), yPt: Float(ly), role: .regular, sizePt: 13.0, color: ctx.palette.textPrimary, clipPt: cardClip, layer: .baseChrome)
+                        let styledLines = layoutProseLines(seg.text, widthPt: colW - 28, atlas: ctx.atlas)
+                        for line in styledLines {
+                            textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: lineOrd, text: line.plainText, rectPt: CGRect(x: cardR.minX + 14, y: ly, width: cardR.width - 28, height: 19.5), role: .regular, sizePt: 13.0))
+                            var sx = Float(cardR.minX + 14)
+                            for sp in line.spans {
+                                let (role, sz) = fontRole(for: sp.style)
+                                let tw = Float(ctx.atlas.measureWidth(text: sp.text, role: role, sizePt: sz))
+                                if sp.style == .code {
+                                    let chipR = CGRect(x: CGFloat(sx + 1), y: ly + 1.5, width: CGFloat(tw + 6), height: 16.0)
+                                    ctx.addRect(chipR, radiusPt: 4, fill: inlineCodeBg, clipPt: cardClip, layer: .baseChrome)
+                                    ctx.drawText(sp.text, xPt: sx + 4, yPt: Float(ly + 1.5), role: role, sizePt: sz, color: inlineCodeTxt, clipPt: cardClip, layer: .baseChrome)
+                                    sx += tw + 8
+                                } else {
+                                    ctx.drawText(sp.text, xPt: sx, yPt: Float(ly), role: role, sizePt: sz, color: ctx.palette.textPrimary, clipPt: cardClip, layer: .baseChrome)
+                                    sx += tw
+                                }
+                            }
+                            lastCursorX = CGFloat(sx + 2)
+                            lastCursorY = ly + 2
                             lineOrd += 1
                             ly += 19.5
                         }
                         ly += 8
                     }
                 }
-                ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "Agent response", value: String(vis.prefix(80)), groupID: "stream_transcript_scroll", isInteractive: false))
+
+                // Live pulsing accent cursor at the streaming tail while tokens are arriving
+                if isStreamingHere {
+                    let pulse = Float(0.45 + 0.55 * (0.5 + 0.5 * sin(elapsedSec * 9.0)))
+                    let curCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, pulse)
+                    ctx.addRect(CGRect(x: lastCursorX, y: lastCursorY, width: 2.5, height: 14.5), radiusPt: 1.25, fill: curCol, clipPt: cardClip, layer: .baseChrome)
+                }
+
+                ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "Agent response", value: String(stripInlineMarkdown(vis).prefix(80)), groupID: "stream_transcript_scroll", isInteractive: false))
 
             case .codeDiff(let file, let lines, _):
                 ctx.addRect(cardR, radiusPt: 10, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: vp, layer: .baseChrome)
@@ -857,20 +1343,21 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
                 ctx.addRect(CGRect(x: cardR.minX + 1, y: headR.maxY, width: cardR.width - 2, height: 0.5), fill: ctx.palette.border, clipPt: cardClip, layer: .baseChrome)
 
                 var dy = headR.maxY + 6
-                for line in lines.prefix(e.revealedChars) {
+                for (di, line) in lines.prefix(e.revealedChars).enumerated() {
                     let lr = CGRect(x: cardR.minX + 6, y: dy - 1, width: cardR.width - 12, height: 17)
                     let txtCol: SIMD4<Float>
                     if line.hasPrefix("+") {
-                        ctx.addRect(lr, radiusPt: 3, fill: SIMD4(0.14, 0.72, 0.36, ctx.palette.isLight ? 0.16 : 0.20), clipPt: cardClip, layer: .baseChrome)
-                        txtCol = ctx.palette.isLight ? SIMD4(0.06, 0.44, 0.18, 1) : SIMD4(0.44, 0.94, 0.58, 1)
+                        ctx.addRect(lr, radiusPt: 3, fill: SIMD4(0.14, 0.72, 0.36, isLight ? 0.16 : 0.20), clipPt: cardClip, layer: .baseChrome)
+                        txtCol = isLight ? SIMD4(0.06, 0.44, 0.18, 1) : SIMD4(0.44, 0.94, 0.58, 1)
                     } else if line.hasPrefix("-") {
-                        ctx.addRect(lr, radiusPt: 3, fill: SIMD4(0.92, 0.24, 0.24, ctx.palette.isLight ? 0.14 : 0.20), clipPt: cardClip, layer: .baseChrome)
-                        txtCol = ctx.palette.isLight ? SIMD4(0.68, 0.12, 0.12, 1) : SIMD4(1.0, 0.52, 0.50, 1)
+                        ctx.addRect(lr, radiusPt: 3, fill: SIMD4(0.92, 0.24, 0.24, isLight ? 0.14 : 0.20), clipPt: cardClip, layer: .baseChrome)
+                        txtCol = isLight ? SIMD4(0.68, 0.12, 0.12, 1) : SIMD4(1.0, 0.52, 0.50, 1)
                     } else if line.hasPrefix("@@") {
                         txtCol = ctx.palette.accent
                     } else {
                         txtCol = ctx.palette.textSecondary
                     }
+                    textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: di, text: line, rectPt: CGRect(x: lr.minX + 8, y: dy, width: lr.width - 14, height: 17.0), role: .mono, sizePt: 11.0))
                     ctx.drawText(line, xPt: Float(lr.minX + 8), yPt: Float(dy), role: .mono, sizePt: 11.0, color: txtCol, maxWidthPt: lr.width - 14, clipPt: cardClip, layer: .baseChrome)
                     dy += 17.0
                 }
@@ -879,10 +1366,30 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
 
         // Draw active text selection highlight rects cleanly over the streaming transcript
         if textSelection.hasSelection {
-            let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.24 : 0.34)
+            let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.24 : 0.34)
             for sr in textSelection.selectionRects(atlas: ctx.atlas) {
                 ctx.addRect(sr, radiusPt: 2.5, fill: selCol, clipPt: vp, layer: .cardOverlays)
             }
+        }
+
+        // Native-style vertical scrollbar track & proportional thumb along right viewport edge
+        if scroll.maxOffset > 1 {
+            let trackR = CGRect(x: vp.maxX - 9, y: vp.minY + 4, width: 6, height: max(32, vp.height - 8))
+            let ratio = max(0.08, min(1.0, CGFloat(vp.height) / CGFloat(max(1, totalContentH))))
+            let thumbH = max(28, trackR.height * ratio)
+            let frac = CGFloat(max(0, min(1, scroll.offset / max(1, scroll.maxOffset))))
+            let thumbY = trackR.minY + (trackR.height - thumbH) * frac
+            let thumbR = CGRect(x: trackR.minX, y: thumbY, width: trackR.width, height: thumbH)
+            lastScrollbarTrack = trackR
+            lastScrollbarThumb = thumbR
+
+            let thumbAlpha: Float = isDraggingScrollbar ? 0.62 : (hoveredID == "stream_scrollbar" ? 0.48 : 0.30)
+            let thumbCol = isLight ? SIMD4<Float>(0, 0, 0, thumbAlpha) : SIMD4<Float>(1, 1, 1, thumbAlpha)
+            ctx.addRect(thumbR, radiusPt: 3, fill: thumbCol, clipPt: vp, layer: .cardOverlays)
+            ctx.registerHit(HitRegion(id: "stream_scrollbar", rectPt: trackR.insetBy(dx: -4, dy: 0), clipRectPt: vp, zOrder: 40, role: .slider, label: "Transcript scrollbar"))
+        } else {
+            lastScrollbarTrack = .zero
+            lastScrollbarThumb = .zero
         }
 
         // Floating Liquid Glass "Jump to Live Stream ↓" pill whenever the user is scrolled up reading earlier messages
@@ -893,7 +1400,7 @@ All 43 automated GPU, accessibility, IME, and pixel-parity tests pass after appl
             ctx.addLiquidGlass(pillR, radiusPt: 14, clipPt: vp, layer: .glassChrome)
             let lbl = "Jump to live stream"
             let lw = Float(ctx.atlas.measureWidth(text: lbl, role: .semibold, sizePt: 11.5))
-            let vib = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+            let vib = GlyphVibrancy.glassPrimary(isLightMode: isLight)
             ctx.drawText(lbl, xPt: Float(pillR.midX) - lw * 0.5 - 6, yPt: Float(pillR.midY - 6.8), role: .semibold, sizePt: 11.5, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.drawSymbol("arrow.down", centerXPt: Float(pillR.midX) + lw * 0.5 + 4, centerYPt: Float(pillR.midY), pointSize: 10, role: .bold, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.registerHit(HitRegion(id: "stream_jump_live", rectPt: pillR, clipRectPt: vp, zOrder: 80, role: .button, label: "Jump to live stream"))

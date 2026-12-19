@@ -71,7 +71,7 @@ This document captures the non-obvious macOS / Apple Silicon / Metal / CoreText 
 
 ## 11. Never Scissor Mip-Pyramid Passes with `loadAction = .dontCare` (`.rgba16Float` NaN Poisoning)
 - **Gotcha:** Scissoring Mips `0–1` of an `.rgba16Float` blur pyramid while `loadAction = .dontCare` leaves uninitialized `NaN`s in the unscissored border pixels. When Mips `2–5` run a 13-tap wide Gaussian downsample across the full mip, a single `NaN` spreads exponentially into `EdgeBleed`, turning the entire Liquid Glass surface solid black.
-- **ZeroKit fix (`Compositor.swift`):** Render all 6 pyramid levels full-mip (`0.25×` resolution costs ~`0.2 ms` total GPU, zero `NaN` contamination).
+- **ZeroKit fix (`Compositor.swift`, `ZeroKitShaders.swift`):** Render all 6 pyramid levels full-mip (`0.25×` resolution costs ~`0.2 ms` total GPU) and sanitize outputs with `select(float4(0,0,0,1), ..., isfinite(...))` in `appleBlurCopyFragment` and `appleBlurDownsampleFragment`.
 
 ## 12. Liquid Glass Label Vibrancy (`CAFilter(type: "vibrantColorMatrix")`)
 - **Gotcha:** Standard `sourceOver` alpha-blending neutral gray text over Liquid Glass kills the glass backdrop's saturation (`(1 - alpha) * dst`), making labels look dull and pasted-on compared to SwiftUI's `.glassEffect(.regular)`.
@@ -87,3 +87,7 @@ This document captures the non-obvious macOS / Apple Silicon / Metal / CoreText 
 ## 14. Scrollbar Knob Scrubbing Under Exact-Height Patching (`dragMaxOffset` Freeze)
 - **Gotcha:** Virtualized variable-height lists that refine estimated block heights on render (`patchMeasuredHeight`) mutate `totalContentHeight` and `scroll.maxOffset` mid-frame. Recomputing `scroll.offset = scroll.maxOffset * frac` on subsequent held-pointer `mouseDragged` events causes a visible post-scrub shift whenever the user keeps holding the knob down.
 - **ZeroKit fix (`Lab3_Markdown100MB.swift`):** Freeze `dragMaxOffset` on `pointerDown`, track exact `thumbGrabOffset` over `track.height - thumb.height`, and ignore sub-`0.01 pt` zero-delta held-pointer drag events.
+
+## 15. Zero-Drift Scroll Anchoring in Streaming / Mutating Transcripts
+- **Gotcha:** In streaming AI agent transcripts, tokens append at the bottom while parallel tool cards complete and expand **above** the user's current scroll viewport. Anchoring naively to the first partially clipped item at `scroll.offset` causes visible text jumps whenever an expanded card grows below that edge item.
+- **ZeroKit fix (`Lab3_StreamingTranscript.swift`):** Prefer anchoring the first visible prose/diff entry inside the viewport (`captureScrollAnchor()`), record its pre-mutation screen-Y, recompute heights with a single shared span-wrapping pass for measurement and rendering, and apply the exact offset delta before drawing (`0.0 pt` drift verified by `testStreamingTranscriptZeroDriftAnchorAndDiffActions`).
