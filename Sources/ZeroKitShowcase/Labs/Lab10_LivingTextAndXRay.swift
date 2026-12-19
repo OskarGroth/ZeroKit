@@ -586,7 +586,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let lh = preset.lineH
             let selRange = textEditor.selectionUTF16
             let hasSel = !selRange.isEmpty
-            let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.24 : 0.36)
+            let selStyle = ctx.textSelectionStyle(isOverlay: false)
+            let selCol = tAR > 0.5 ? SIMD4<Float>(0.25, 0.58, 1.0, 0.42) : selStyle.fill
+            let selRad: Float = tAR > 0.5 ? 3.0 : selStyle.radiusPt
+            let invert1984Sel = (tAR < 0.5) && selStyle.invertSelectedText
             let pearlInk = SIMD4<Float>(0.96, 0.98, 1.0, 0.99)
             let baseInk = ctx.palette.textPrimary * (1.0 - tAREase) + pearlInk * tAREase
             var caretDrawn = false
@@ -695,6 +698,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                             ))
 
                             // Draw curved selection highlight following the orb exclusion silhouette!
+                            var selClip1984: CGRect? = nil
                             if hasSel && selRange.lowerBound < spanEndUTF16 && selRange.upperBound > spanStartUTF16 {
                                 let nsLine = lineText as NSString
                                 let localS = max(0, min(nsLine.length, selRange.lowerBound - spanStartUTF16))
@@ -702,10 +706,16 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                 let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: preset.bodyPt)) : 0
                                 let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: preset.bodyPt)) : 4.0
                                 let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(lh - 2))
-                                ctx.addRect(selR, radiusPt: 3.0, fill: selCol, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
+                                ctx.addRect(selR, radiusPt: selRad, fill: selCol, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
+                                if invert1984Sel {
+                                    selClip1984 = spreadClip.map { $0.intersection(selR) } ?? selR
+                                }
                             }
 
                             ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: baseInk, opacity: colAlpha, clipPt: spreadClip, layer: textLayer)
+                            if let sClip = selClip1984, !sClip.isNull && !sClip.isEmpty {
+                                ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: preset.bodyPt, color: SIMD4<Float>(1, 1, 1, 1), opacity: colAlpha, clipPt: sClip, layer: textLayer)
+                            }
 
                             // Draw live blinking caret inside the curving editorial text!
                             if isTextFocused && showCaret && !hasSel && !caretDrawn {

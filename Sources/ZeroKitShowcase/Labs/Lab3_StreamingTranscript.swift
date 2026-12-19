@@ -1664,9 +1664,9 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
 
         // Draw active text selection highlight rects cleanly over the streaming transcript
         if textSelection.hasSelection {
-            let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.24 : 0.34)
+            let selStyle = ctx.textSelectionStyle(isOverlay: true)
             for sr in textSelection.selectionRects(atlas: ctx.atlas) {
-                ctx.addRect(sr, radiusPt: 2.5, fill: selCol, clipPt: vp, layer: .cardOverlays)
+                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: vp, layer: .cardOverlays, bypassEraMorph: true)
             }
         }
 

@@ -2230,9 +2230,9 @@ public final class Markdown100MBLab {
         }
 
         if textSelection.hasSelection {
-            let selCol = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.24 : 0.34)
+            let selStyle = ctx.textSelectionStyle(isOverlay: true)
             for sr in textSelection.selectionRects(atlas: ctx.atlas) {
-                ctx.addRect(sr, radiusPt: 3, fill: selCol, clipPt: listClip, layer: .cardOverlays)
+                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
             }
         }
 

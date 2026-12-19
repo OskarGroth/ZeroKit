@@ -282,6 +282,31 @@ public extension RenderContext {
         return rect
     }
 
+    /// Historically authentic text selection highlight across 40 years of Apple UI:
+    /// - 1984 System 1: pure 1-bit `InvertRect` (solid `#000000` bar + inverted `#FFFFFF` selected text)
+    /// - 1997 Mac OS 8 Platinum: classic Platinum Lavender / Periwinkle `#B3B3DA` (`rgb(179,179,218)`)
+    /// - 2001 OS X Aqua: sky-aqua `#B5D5FF`
+    /// - 2009 Snow Leopard / 2014 Yosemite: Apple selection blue `#B4D5FE`
+    /// - 2026 Liquid Glass: modern translucent system accent
+    func textSelectionStyle(isOverlay: Bool = false) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
+        let modernFill = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34)
+        if lockModernChrome || eraProgress >= AppleUIEra.identityThreshold {
+            return (modernFill, 3.0, false)
+        }
+        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
+        let c84 = isOverlay ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+        let c97 = SIMD4<Float>(0.702, 0.702, 0.855, isOverlay ? 0.48 : 0.88) // Mac OS 8 Platinum #B3B3DA
+        let c01 = SIMD4<Float>(0.55, 0.78, 1.0, isOverlay ? 0.42 : 0.65)     // OS X Aqua #B5D5FF
+        let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)     // Snow Leopard / Yosemite #B4D5FE
+        let fill = c84 * sw.w84
+            + c97 * sw.w97
+            + c01 * sw.w01
+            + cSL * (sw.w07 + sw.w12 + sw.w14)
+            + modernFill * sw.w26
+        let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
+        return (fill, radius, !isOverlay && sw.w84 > 0.5)
+    }
+
     /// Unified 1-call pure-Metal TextField / TextArea: renders background, selection highlights,
     /// CJK IME marked-text clauses, wrapped or single-line Retina text, blinking caret, and AX node.
     @discardableResult
@@ -385,9 +410,9 @@ public extension RenderContext {
                 }
             }
 
-            // 1b. Selection highlight rects
+            // 1b. Selection highlight rects (historically accurate 1984 InvertRect, 1997 #B3B3DA Lavender, 2001-2014 Blue, 2026 Accent)
+            let selStyle = textSelectionStyle(isOverlay: false)
             if !state.selectionUTF16.isEmpty {
-                let selColor = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34)
                 for line in layout.lines {
                     let lo = max(line.utf16Range.lowerBound, state.selectionUTF16.lowerBound)
                     let hi = min(line.utf16Range.upperBound, state.selectionUTF16.upperBound)
@@ -396,7 +421,7 @@ public extension RenderContext {
                     let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
                     let y = Float(innerRect.minY) + line.yPt - state.scrollY
                     let r = CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(line.heightPt))
-                    addRect(r, radiusPt: 3, fill: selColor, clipPt: effectiveClip, layer: layer)
+                    addRect(r, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: effectiveClip, layer: layer, bypassEraMorph: true)
                 }
             }
 
@@ -423,7 +448,7 @@ public extension RenderContext {
                 }
             }
 
-            // 3. Draw visible lines
+            // 3. Draw visible lines (with authentic 1984 1-bit inverted white glyphs inside selected spans!)
             for line in layout.lines {
                 let y = Float(innerRect.minY) + line.yPt - state.scrollY
                 if y + line.heightPt < Float(innerRect.minY) - 8 || y > Float(innerRect.maxY) + 8 { continue }
@@ -437,6 +462,27 @@ public extension RenderContext {
                     clipPt: effectiveClip,
                     layer: layer
                 )
+                if selStyle.invertSelectedText && !state.selectionUTF16.isEmpty {
+                    let lo = max(line.utf16Range.lowerBound, state.selectionUTF16.lowerBound)
+                    let hi = min(line.utf16Range.upperBound, state.selectionUTF16.upperBound)
+                    if hi > lo {
+                        let x0 = Float(atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
+                        let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
+                        let selClip = effectiveClip.intersection(CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(line.heightPt)))
+                        if !selClip.isNull && !selClip.isEmpty {
+                            drawText(
+                                line.text,
+                                xPt: Float(innerRect.minX) - state.scrollX,
+                                yPt: y,
+                                role: role,
+                                sizePt: fontSizePt,
+                                color: SIMD4<Float>(1, 1, 1, 1),
+                                clipPt: selClip,
+                                layer: layer
+                            )
+                        }
+                    }
+                }
             }
         }
 
