@@ -2569,9 +2569,9 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(winner?.id, "lab7_toggle_shatter_window", "Rotated fallen Reform Window button must remain 100% live & clickable!")
         XCTAssertTrue(reformHit.screenBoundingRectPt.contains(reformHit.screenCenterPt), "Rotated AX screenBoundingRectPt must enclose rotated screenCenterPt")
 
-        // Verify zero-jitter floor settling: stepping further with stationary pointer settles completely to idle (active == false)!
+        // Verify zero-jitter floor settling: stepping further past the 1.5s backing delay settles completely to idle (active == false)!
         var settledIdle = false
-        for i in 240..<720 {
+        for i in 240..<960 {
             if !ctrl.windowShatter.step(dt: 1.0 / 120.0, pointerPt: nil).active {
                 settledIdle = true
                 break
@@ -2615,15 +2615,15 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertFalse(ctrl.windowShatter.isDraggingBody, "cancelActiveGestures must clear grabbedBodyID so interrupted drags never freeze a body")
         XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
 
-        // Clicking another fallen tab while shattered must trigger smooth reform first (no floating broken content!)
-        // and switch to the requested tab the instant the window finishes reforming!
+        // Clicking another fallen tab while shattered must trigger reverse choreography reform
+        // (window backing + photo first, live UI controls 1.5s later) and switch tab once intact!
         ctrl.handleAction(id: "tab_glass", pointPt: settledReformHit.screenCenterPt, modifiers: [], clickCount: 1)
         XCTAssertEqual(ctrl.windowShatter.phase, .reforming, "Navigating to another tab while shattered must auto-reform")
         XCTAssertEqual(ctrl.activeTab, .beyondCoreAnimation, "Destination tab content must wait until reform completes")
-        for i in 0..<300 {
-            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: 6.0 + Double(i) / 120.0)
+        for i in 0..<480 {
+            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: 8.0 + Double(i) / 120.0)
         }
-        XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must glide all components cleanly back to .intact")
+        XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must glide backing + photo then live controls cleanly back to .intact")
         XCTAssertEqual(ctrl.activeTab, .liquidGlassMedia, "Destination tab must activate automatically once reform finishes")
     }
 }

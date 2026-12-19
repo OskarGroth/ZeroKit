@@ -60,11 +60,14 @@ public final class WindowShatterEngine {
         public var delay: Float = 0
     }
 
+    public static let backingAndPhotoDelaySec: Float = 1.5
+
     public private(set) var phase: Phase = .intact
     public var windowOriginInCanvasPt: CGPoint = .zero
     public var windowSizePt: CGSize = CGSize(width: 1320, height: 840)
     public var canvasSizePt: CGSize = CGSize(width: 1320, height: 840)
     public var elapsedSec: Float = 0
+    public private(set) var reformElapsedSec: Float = 0
 
     public private(set) var bodies: [String: LiveBody] = [:]
     public private(set) var bodyOrder: [String] = []
@@ -186,7 +189,7 @@ public final class WindowShatterEngine {
                     vy: vy,
                     angle: 0,
                     omega: omega,
-                    delay: normDist * 0.24,
+                    delay: Self.backingAndPhotoDelaySec + normDist * 0.24,
                     row: row,
                     col: col
                 ))
@@ -235,12 +238,17 @@ public final class WindowShatterEngine {
     public func triggerReform() {
         guard phase == .shattered else { return }
         phase = .reforming
+        // Reverse choreography: window backing + photo reform first, live UI controls + marbles follow 1.5s later!
+        // (If backing never started moving yet, reform controls immediately without an empty wait.)
+        let backingStillIntact = backingSquares.allSatisfy { hypot($0.x - $0.homeX, $0.y - $0.homeY) < 1.0 && abs($0.angle) < 0.01 }
+        reformElapsedSec = backingStillIntact ? Self.backingAndPhotoDelaySec : 0
         grabbedBodyID = nil
         grabTravelPt = 0
     }
 
     public func resetImmediate() {
         phase = .intact
+        reformElapsedSec = 0
         bodies.removeAll()
         bodyOrder.removeAll()
         backingSquares.removeAll()
@@ -553,23 +561,29 @@ public final class WindowShatterEngine {
 
             return (anyMoving, false)
         } else {
-            // Reforming phase: silky, cinematic critically-damped spring (~1.3s smooth magnetic reassembly!)
+            // Reverse choreography: window backing + photo glide back together first, live UI controls + marbles follow 1.5s later!
+            reformElapsedSec += dt
             let k: Float = 28.0
             let damp: Float = 10.6
             var maxErr: Float = 0
+            let controlsReady = (reformElapsedSec >= Self.backingAndPhotoDelaySec)
 
-            for id in bodyOrder {
-                guard var b = bodies[id] else { continue }
-                let ax = -b.offset.x * k - b.vel.x * damp
-                let ay = -b.offset.y * k - b.vel.y * damp
-                b.vel.x += ax * dt
-                b.vel.y += ay * dt
-                b.offset += b.vel * dt
-                let aAng = -b.angle * k - b.omega * damp
-                b.omega += aAng * dt
-                b.angle += b.omega * dt
-                maxErr = max(maxErr, hypot(b.offset.x, b.offset.y) + abs(b.angle) * 40.0)
-                bodies[id] = b
+            if controlsReady {
+                for id in bodyOrder {
+                    guard var b = bodies[id] else { continue }
+                    let ax = -b.offset.x * k - b.vel.x * damp
+                    let ay = -b.offset.y * k - b.vel.y * damp
+                    b.vel.x += ax * dt
+                    b.vel.y += ay * dt
+                    b.offset += b.vel * dt
+                    let aAng = -b.angle * k - b.omega * damp
+                    b.omega += aAng * dt
+                    b.angle += b.omega * dt
+                    maxErr = max(maxErr, hypot(b.offset.x, b.offset.y) + abs(b.angle) * 40.0)
+                    bodies[id] = b
+                }
+            } else {
+                maxErr = max(maxErr, 100.0)
             }
 
             for i in 0..<backingSquares.count {
@@ -586,19 +600,21 @@ public final class WindowShatterEngine {
                 backingSquares[i] = sq
             }
 
-            for i in 0..<trafficMarbles.count {
-                var m = trafficMarbles[i]
-                let ex = m.homeX - m.x
-                let ey = m.homeY - m.y
-                m.vx += (ex * k - m.vx * damp) * dt
-                m.vy += (ey * k - m.vy * damp) * dt
-                m.x += m.vx * dt
-                m.y += m.vy * dt
-                maxErr = max(maxErr, hypot(ex, ey))
-                trafficMarbles[i] = m
+            if controlsReady {
+                for i in 0..<trafficMarbles.count {
+                    var m = trafficMarbles[i]
+                    let ex = m.homeX - m.x
+                    let ey = m.homeY - m.y
+                    m.vx += (ex * k - m.vx * damp) * dt
+                    m.vy += (ey * k - m.vy * damp) * dt
+                    m.x += m.vx * dt
+                    m.y += m.vy * dt
+                    maxErr = max(maxErr, hypot(ex, ey))
+                    trafficMarbles[i] = m
+                }
             }
 
-            if maxErr < 0.75 {
+            if controlsReady && maxErr < 0.75 {
                 resetImmediate()
                 return (false, true)
             }

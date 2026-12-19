@@ -212,6 +212,7 @@ public final class BeyondCoreAnimationLab {
     public var lastPhotoBtnRectPt: CGRect = .zero
     public var lastWindowShatterBtnRectPt: CGRect = .zero
     public var lastModePillRectsPt: [String: CGRect] = [:]
+    private var pendingPhotoWindowShatter: Bool = false
 
     public func syncShardsToWindowShatter(active: Bool, originDelta: CGPoint = .zero) {
         if active {
@@ -223,15 +224,11 @@ public final class BeyondCoreAnimationLab {
                 }
             }
             if !isDisintegrated {
-                isDisintegrated = true
-                for i in 0..<shards.count {
-                    let ang = Float(i) * 1.618034 * 6.283
-                    let spd = 220.0 + Float((i * 37) % 100) * 3.8
-                    shards[i].vx = cosf(ang) * spd
-                    shards[i].vy = sinf(ang) * spd - 240.0
-                }
+                // Delay photo shatter by 1.5s in lockstep with the window backing so live UI controls detach first!
+                pendingPhotoWindowShatter = true
             }
         } else {
+            pendingPhotoWindowShatter = false
             isDisintegrated = false
         }
     }
@@ -299,6 +296,19 @@ public final class BeyondCoreAnimationLab {
             }
             let fullWinShatter = (windowShatter?.phase == .shattered)
             let fullWinReforming = (windowShatter?.phase == .reforming)
+            if fullWinShatter && pendingPhotoWindowShatter {
+                if (windowShatter?.elapsedSec ?? 0) >= WindowShatterEngine.backingAndPhotoDelaySec {
+                    pendingPhotoWindowShatter = false
+                    isDisintegrated = true
+                    for i in 0..<shards.count {
+                        let ang = Float(i) * 1.618034 * 6.283
+                        let spd = 55.0 + Float((i * 37) % 100) * 1.05
+                        shards[i].vx = cosf(ang) * spd
+                        shards[i].vy = sinf(ang) * spd * 0.65 - 52.0
+                    }
+                }
+                active = true
+            }
             let floorY = fullWinShatter ? (Float(viewportPt.height) - cellH - 22.0) : (Float(stageRectPt.maxY) - cellH - 12.0)
             let minXBound: Float = fullWinShatter ? 14.0 : (Float(stageRectPt.minX) + 8.0)
             let maxXBound: Float = fullWinShatter ? (Float(viewportPt.width) - cellW - 14.0) : (Float(stageRectPt.maxX) - cellW - 8.0)
