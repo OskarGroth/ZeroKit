@@ -1844,6 +1844,146 @@ fragment float4 uiSurfaceFragment(
         float rimLine = smoothstep(1.0 - 2.4 / R, 1.0 - 0.8 / R, r);
         col = mix(col, float3(1.0, 1.0, 1.0), rimLine * (0.28 + 0.18 * morph));
 
+        // 40-Year Apple Wait Cursor ("Beach Ball") Era Morph (1984 -> 1997 -> 2001 -> 2009 -> 2014 -> 2026 Liquid Glass!)
+        if (in.params3.y > 0.5 && in.eraProgress < 4.999) {
+            float w84, w97, w01, w07, w12, w14, w26;
+            appleEraWeights(in.eraProgress, in.eraTimeline, w84, w97, w01, w07, w12, w14, w26);
+            float eraWeight = saturate(1.0 - w26);
+            if (eraWeight > 0.001) {
+                float backing = max(in.params1.w, 1.0);
+                float spin = in.params3.x;
+
+                // Spherical projection in 3D mode (wraps pinwheel wedges around the rotating 3D sphere + tracks yaw/pitch!)
+                float cy = cos(-yaw * 0.48 * morph), sy = sin(-yaw * 0.48 * morph);
+                float cp = cos(-pitch * 0.48 * morph), spA = sin(-pitch * 0.48 * morph);
+                float3 Nrot = float3(N.x * cy + N.z * sy, N.y, -N.x * sy + N.z * cy);
+                Nrot = float3(Nrot.x, Nrot.y * cp - Nrot.z * spA, Nrot.y * spA + Nrot.z * cp);
+                float2 flatUV = p;
+                float nxyLen = length(Nrot.xy);
+                float2 sphUV = (nxyLen > 1e-4) ? (Nrot.xy / nxyLen) * (asin(min(nxyLen, 0.9995)) / 1.5707963) : float2(0.0);
+                float2 bp = mix(flatUV, sphUV, morph * 0.86);
+                float br = length(bp);
+                float ang = atan2(bp.y, bp.x) + spin;
+
+                // Shared analytical 6-wedge rainbow pinwheel evaluator (smooth AA seams even at hub!)
+                float wSL = w07 + w12;
+                float twist = 1.55 * w01 + 1.88 * wSL + 1.42 * w14;
+                float rawSector = fract((ang + br * twist) / 6.2831853 + 1.0) * 6.0;
+                int sIdx = int(floor(rawSector)) % 6;
+                int sNext = (sIdx + 1) % 6;
+                float sFrac = fract(rawSector);
+                float seamW = max(0.025, 1.8 / max(R * max(br, 0.08), 4.0));
+                float blendNext = smoothstep(1.0 - seamW, 1.0, sFrac);
+
+                // Per-era calibrated Apple Rainbow Pinwheel palettes (2001 candy Aqua, 2009 deep jewel SL, 2014 flat HIG)
+                float3 palAqua[6] = {
+                    float3(0.98, 0.16, 0.16), float3(1.00, 0.58, 0.04), float3(1.00, 0.90, 0.10),
+                    float3(0.16, 0.84, 0.24), float3(0.08, 0.54, 1.00), float3(0.66, 0.24, 0.94)
+                };
+                float3 palSL[6] = {
+                    float3(0.92, 0.12, 0.16), float3(0.98, 0.48, 0.04), float3(0.98, 0.82, 0.06),
+                    float3(0.12, 0.76, 0.24), float3(0.06, 0.44, 0.94), float3(0.56, 0.18, 0.88)
+                };
+                float3 palYos[6] = {
+                    float3(1.00, 0.23, 0.19), float3(1.00, 0.58, 0.00), float3(1.00, 0.80, 0.00),
+                    float3(0.20, 0.78, 0.35), float3(0.00, 0.48, 1.00), float3(0.69, 0.32, 0.87)
+                };
+                float3 cAqua = mix(palAqua[sIdx], palAqua[sNext], blendNext);
+                float3 cSL   = mix(palSL[sIdx],   palSL[sNext],   blendNext);
+                float3 cYos  = mix(palYos[sIdx],  palYos[sNext],  blendNext);
+                // Soft anti-aliased hub center blend (prevents pinwheel pixel shimmer at r ~ 0)
+                float hubT = 1.0 - smoothstep(0.0, 4.5 / R, br);
+                cAqua = mix(cAqua, float3(0.96, 0.98, 1.00), hubT * 0.42);
+                cSL   = mix(cSL,   float3(0.92, 0.94, 0.98), hubT * 0.32);
+                cYos  = mix(cYos,  float3(0.98, 0.98, 0.99), hubT * 0.22);
+
+                float ndotl = saturate(dot(N, L1));
+                float3 eraAccum = float3(0.0);
+
+                // 1) 1984 System 1: Classic 1-bit 4-quadrant B&W Wait Ball (Bayer-dithered 3D sphere shading when morph > 0!)
+                if (w84 > 0.001) {
+                    float qVal = sin(2.0 * ang);
+                    float isWhiteQuad = step(0.0, qVal);
+                    float shade3D = mix(1.0, 0.38 + 0.62 * ndotl, morph);
+                    float thresh = mac1984Bayer(in.pixelPos, backing);
+                    float monoWhite = (morph > 0.05) ? step(thresh, shade3D) : 1.0;
+                    float mono = isWhiteQuad * monoWhite;
+                    float ring84 = step(1.0 - (2.0 * backing) / R, r);
+                    float3 col84 = mix(float3(0.02, 0.02, 0.02), float3(0.99, 0.99, 0.98), mono * (1.0 - ring84));
+                    eraAccum += col84 * w84;
+                }
+
+                // 2) 1997 Mac OS 8 Platinum: Shaded 4-quadrant Obsidian & Brushed Silver Platinum Beachball!
+                if (w97 > 0.001) {
+                    float qSin = sin(2.0 * ang);
+                    float qFW = max(0.025, 2.2 / max(R * max(br, 0.08), 4.0));
+                    float qWhite = smoothstep(-qFW, qFW, qSin);
+                    float3 darkQuad = mix(float3(0.08, 0.09, 0.12), float3(0.20, 0.22, 0.27), saturate(0.5 - p.y * 0.5));
+                    float3 lightQuad = mix(float3(0.76, 0.78, 0.83), float3(0.95, 0.96, 0.98), saturate(0.5 - p.y * 0.5));
+                    float3 col97 = mix(darkQuad, lightQuad, qWhite);
+                    float diff97 = mix(0.88 + 0.12 * (0.5 - p.y * 0.5), 0.44 + 0.66 * ndotl, morph);
+                    col97 *= diff97;
+                    float spec97 = pow(saturate(dot(N, H1)), mix(28.0, 96.0, morph)) * mix(0.28, 0.85, morph);
+                    col97 += float3(1.0) * spec97;
+                    float bevel97 = smoothstep(1.0 - 3.6 * backing / R, 1.0 - 1.5 * backing / R, r) * (1.0 - smoothstep(1.0 - 1.5 * backing / R, 1.0, r));
+                    col97 = mix(col97, float3(0.94, 0.95, 0.98), bevel97 * 0.35 * (0.5 - p.y * 0.5));
+                    float border97 = smoothstep(1.0 - 1.8 * backing / R, 1.0 - 0.5 * backing / R, r);
+                    col97 = mix(col97, float3(0.12, 0.13, 0.16), border97 * 0.92);
+                    eraAccum += saturate(col97) * w97;
+                }
+
+                // 3) 2001 OS X Aqua: Iconic Candy-Gel Rainbow Beachball ("SBOD") with top white glass dome + bottom inner glow!
+                if (w01 > 0.001) {
+                    float3 col01 = mix(cAqua, refracted * 0.45 + cAqua * 0.65, 0.18 * morph);
+                    // Subtle spherical darkening near edge + luminous backlit lower crescent (classic Aqua marble!)
+                    col01 *= mix(0.80, 1.08, smoothstep(0.0, 0.65, ndotv));
+                    float lowerGlow = smoothstep(-0.05, 0.75, p.y) * smoothstep(0.98, 0.42, r) * 0.32;
+                    col01 = saturate(col01 + mix(cAqua, float3(1.0), 0.45) * lowerGlow);
+                    // Signature 2001 Aqua top white oval glass gel reflection (strictly inside circle!)
+                    float2 gp = (p - float2(0.0, -0.40)) / float2(0.56, 0.32);
+                    float gelDome = (1.0 - smoothstep(0.52, 1.0, dot(gp, gp))) * smoothstep(0.28, 0.58, ndotv);
+                    float gelFade = saturate((-p.y - 0.08) * 1.45);
+                    col01 = mix(col01, float3(1.0), gelDome * mix(0.68, 0.58, morph) * (0.45 + 0.55 * gelFade));
+                    // 3D glass marble optics (softbox + specular + Fresnel)
+                    col01 += float3(1.0) * (softbox * 0.48 * morph + specSharp * 0.62 + specBroad * 0.35);
+                    col01 = mix(col01, envCol, fresnel * 0.34 * morph);
+                    float border01 = smoothstep(1.0 - 2.0 * backing / R, 1.0 - 0.5 * backing / R, r);
+                    col01 = mix(col01, float3(0.08, 0.14, 0.24), border01 * 0.55);
+                    eraAccum += saturate(col01) * w01;
+                }
+
+                // 4) 2009 Snow Leopard: Glossy High-Contrast Jewel-Tone Rainbow Beachball!
+                if (wSL > 0.001) {
+                    float3 col07 = mix(cSL, refracted * 0.30 + cSL * 0.78, 0.16 * morph);
+                    col07 *= mix(0.70, 1.08, smoothstep(0.0, 0.55, ndotv));
+                    // Crisp Snow Leopard curved upper glass dome sheen
+                    float2 sp07 = (p - float2(0.0, -0.44)) / float2(0.58, 0.30);
+                    float dome07 = (1.0 - smoothstep(0.60, 1.0, dot(sp07, sp07))) * smoothstep(0.22, 0.52, ndotv);
+                    col07 = mix(col07, float3(1.0), dome07 * mix(0.46, 0.36, morph));
+                    col07 += float3(1.0) * (softbox * 0.52 * morph + specSharp * 0.72 + specBroad * 0.25);
+                    col07 = mix(col07, envCol, fresnel * 0.38 * morph);
+                    float border07 = smoothstep(1.0 - 1.8 * backing / R, 1.0 - 0.5 * backing / R, r);
+                    col07 = mix(col07, float3(0.14, 0.16, 0.20), border07 * 0.60);
+                    col07 = mix(col07, float3(1.0), rimLine * 0.28);
+                    eraAccum += saturate(col07) * wSL;
+                }
+
+                // 5) 2014 Yosemite / El Capitan: Clean Flat Modern Rainbow Pinwheel (satin-matte 3D sculpture in 3D/AR!)
+                if (w14 > 0.001) {
+                    float3 col14 = cYos;
+                    float diff14 = mix(1.0, 0.72 + 0.32 * ndotl, morph);
+                    col14 *= diff14;
+                    col14 += float3(1.0) * (specBroad * 0.55 * morph + softbox * 0.16 * morph);
+                    col14 = mix(col14, envCol, fresnel * 0.22 * morph);
+                    col14 = mix(col14, float3(1.0), rimLine * (0.14 + 0.14 * morph));
+                    eraAccum += saturate(col14) * w14;
+                }
+
+                float3 eraCol = eraAccum / max(eraWeight, 1e-4);
+                col = mix(col, eraCol, eraWeight);
+            }
+        }
+
         float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
         return float4(saturate(col + dither), sphereMask * opacity);
     }

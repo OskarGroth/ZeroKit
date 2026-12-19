@@ -1609,6 +1609,8 @@ public final class RenderContext {
         orbitYaw: Float = 0,
         orbitPitch: Float = 0,
         isHovered: Bool = false,
+        spinAngle: Float = 0,
+        eraBeachball: Bool = false,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome
@@ -1627,7 +1629,7 @@ public final class RenderContext {
             params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
             params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
-            params3: .zero,
+            params3: SIMD4<Float>(spinAngle, eraBeachball ? 1.0 : 0.0, 0, 0),
             params4: .zero
         )
         layerUI[layer.rawValue].append(inst)

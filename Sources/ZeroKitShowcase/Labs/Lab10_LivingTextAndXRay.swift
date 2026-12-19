@@ -119,6 +119,7 @@ public final class LivingTextAndXRayLab {
     private var videoProvider: VideoTextureProvider?
     private var orbVideoFrame: VideoTextureProvider.VideoFrameTextures?
     private var videoPhase: Float = 0
+    private var beachballAngle: Float = 0.42
     private var lastVideoUpdate: CFTimeInterval = 0
 
     // Sub-mode B: Ghost-Click & 3D X-Ray Agent Debugger
@@ -214,6 +215,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             if textStageRect.width > 120 && !isDraggingOrb && (autoBounce || length(orbVel) > 5.0) {
                 orbCenter += orbVel * dt
                 if !autoBounce { orbVel *= expf(-2.2 * dt) }
+                beachballAngle += dt * 2.45
+                if beachballAngle > 6.2831853 { beachballAngle -= 6.2831853 }
                 let arFrac = max(0.0, min(1.0, modeARSpring.position))
                 let arHalfW = min(Float(textStageRect.width) * 0.34, 340.0)
                 let minX = (Float(textStageRect.minX) + orbRadius + 18) * (1.0 - arFrac) + (Float(textStageRect.midX) - arHalfW) * arFrac
@@ -435,18 +438,42 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             } else {
                 ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.08, 0.09, 0.12, tAR), fillBottom: SIMD4<Float>(0.15, 0.10, 0.07, tAR), layer: .baseChrome, bypassEraMorph: true)
             }
-            // Subtle atmospheric dark vignette behind center wall for razor-sharp 3D crystal letter contrast
-            ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.03, 0.04, 0.06, 0.22 * tAR), fillBottom: SIMD4<Float>(0.02, 0.02, 0.03, 0.06 * tAR), border: SIMD4<Float>(1, 1, 1, 0.14 * tAR), borderWidthPt: 0.75, layer: .cards, bypassEraMorph: true)
+            // Subtle atmospheric dark vignette + era-authentic room mood grading (1984 Bayer dither comes from addCard above!)
+            let effEraAR: Float = ctx.lockModernChrome ? AppleUIEra.maxProgress : ctx.eraProgress
+            let swAR = AppleUIEra.semanticWeights(for: effEraAR, timeline: ctx.eraTimeline)
+            let arVignetteTop = SIMD4<Float>(0.03, 0.04, 0.06, 0.22 * (1.0 - swAR.w84))
+                + SIMD4<Float>(0.55, 0.58, 0.68, 0.14) * swAR.w97
+                + SIMD4<Float>(0.06, 0.34, 0.78, 0.18) * swAR.w01
+                + SIMD4<Float>(0.12, 0.16, 0.24, 0.14) * swAR.w07
+                + SIMD4<Float>(0.22, 0.26, 0.36, 0.12) * swAR.w14
+            let arVignetteBot = SIMD4<Float>(0.02, 0.02, 0.03, 0.06 * (1.0 - swAR.w84))
+                + SIMD4<Float>(0.36, 0.38, 0.46, 0.12) * swAR.w97
+                + SIMD4<Float>(0.04, 0.22, 0.52, 0.14) * swAR.w01
+                + SIMD4<Float>(0.06, 0.08, 0.12, 0.10) * swAR.w07
+                + SIMD4<Float>(0.12, 0.15, 0.22, 0.08) * swAR.w14
+            let arFrameBorder = SIMD4<Float>(0, 0, 0, 1.0) * swAR.w84
+                + SIMD4<Float>(0.42, 0.42, 0.46, 0.90) * swAR.w97
+                + SIMD4<Float>(1, 1, 1, 0.14) * (1.0 - swAR.w84 - swAR.w97)
+            let arFrameR = AppleUIEra.morphRadius(18.0, rectPt: stage, eraProgress: effEraAR, timeline: ctx.eraTimeline)
+            ctx.addRect(stage, radiusPt: arFrameR, fill: arVignetteTop * SIMD4<Float>(1, 1, 1, tAR), fillBottom: arVignetteBot * SIMD4<Float>(1, 1, 1, tAR), border: arFrameBorder * SIMD4<Float>(1, 1, 1, tAR), borderWidthPt: (swAR.w84 + swAR.w97) > 0.5 ? 1.25 : 0.75, layer: .cards, bypassEraMorph: true)
 
             // Live caustic shimmer pools on the polished walnut wooden desk below the floating 3D crystal typography & sphere!
-            let deskClip = CGRect(x: stage.minX + 1, y: deskHorizonY, width: stage.width - 2, height: max(20, stage.maxY - deskHorizonY - 1))
-            let orbDeskX = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y))).screenPt.x
-            let coolStreak = CGRect(x: stage.midX - stage.width * 0.28, y: deskHorizonY + 12, width: stage.width * 0.28, height: max(36, (stage.maxY - deskHorizonY) * 0.56))
-            ctx.addSoftShadow(coolStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(0.50, 0.74, 1.0, 0.20 * tAR), clipPt: deskClip, layer: .cards)
-            let warmStreak = CGRect(x: stage.midX - stage.width * 0.08, y: deskHorizonY + 8, width: stage.width * 0.34, height: max(36, (stage.maxY - deskHorizonY) * 0.58))
-            ctx.addSoftShadow(warmStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(1.0, 0.78, 0.50, 0.22 * tAR), clipPt: deskClip, layer: .cards)
-            let sphereCaustic = CGRect(x: orbDeskX - 58, y: deskHorizonY + 6, width: 116, height: 30)
-            ctx.addSoftShadow(sphereCaustic, radiusPt: 15, sigmaPt: 22, offsetYPt: 0, color: SIMD4<Float>(0.76, 0.88, 1.0, 0.28 * tAR), clipPt: deskClip, layer: .cards)
+            // Locked to modern smooth Gaussian falloff (never morphed into 1984/1997 hard black shadow boxes!) and faded out in 1-bit 1984.
+            let causticVis = tAR * (1.0 - swAR.w84) * (1.0 - swAR.w97 * 0.45)
+            if causticVis > 0.01 {
+                let deskClip = CGRect(x: stage.minX + 1, y: deskHorizonY, width: stage.width - 2, height: max(20, stage.maxY - deskHorizonY - 1))
+                let orbDeskX = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y))).screenPt.x
+                ctx.withLockedModernChrome {
+                    let coolStreak = CGRect(x: stage.midX - stage.width * 0.28, y: deskHorizonY + 12, width: stage.width * 0.28, height: max(36, (stage.maxY - deskHorizonY) * 0.56))
+                    ctx.addSoftShadow(coolStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(0.50, 0.74, 1.0, 0.20 * causticVis), clipPt: deskClip, layer: .cards)
+                    let warmStreak = CGRect(x: stage.midX - stage.width * 0.08, y: deskHorizonY + 8, width: stage.width * 0.34, height: max(36, (stage.maxY - deskHorizonY) * 0.58))
+                    ctx.addSoftShadow(warmStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(1.0, 0.78, 0.50, 0.22 * causticVis), clipPt: deskClip, layer: .cards)
+                    let sphereCaustic = CGRect(x: orbDeskX - 58, y: deskHorizonY + 6, width: 116, height: 30)
+                    let orbCausticCol = SIMD4<Float>(0.24, 0.76, 1.0, 0.34) * swAR.w01
+                        + SIMD4<Float>(0.76, 0.88, 1.0, 0.28) * (1.0 - swAR.w01)
+                    ctx.addSoftShadow(sphereCaustic, radiusPt: 15, sigmaPt: 22, offsetYPt: 0, color: orbCausticCol * SIMD4<Float>(1, 1, 1, causticVis), clipPt: deskClip, layer: .cards)
+                }
+            }
         }
 
         let spreadClip: CGRect? = (tAR > 0.05 && t3D < 0.05) ? stage : ((effective3D > 0.001) ? nil : stage)
@@ -801,18 +828,21 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             height: CGFloat(projOrbR * 2)
         )
         let orbClip: CGRect? = (tAR > 0.001) ? stage : ((effective3D > 0.001) ? nil : stage)
-        let is1984Orb = AppleUIEra.semanticWeights(for: ctx.eraProgress).w84 > 0.5
+        let effEraOrb: Float = ctx.lockModernChrome ? AppleUIEra.maxProgress : ctx.eraProgress
+        let swOrb = AppleUIEra.semanticWeights(for: effEraOrb, timeline: ctx.eraTimeline)
+        let beachballWeight = max(0.0, min(1.0, 1.0 - swOrb.w26))
         let flatOrbVis = max(0.0, 1.0 - effective3D)
-        if !is1984Orb {
-            if t3D > 0.01 && paperVis > 0.05 {
-                // Tight contact AO + directional cast shadow + luminous focused optical caustic directly on the 3D paper!
+        if t3D > 0.01 && paperVis > 0.05 && (1.0 - swOrb.w84) > 0.01 {
+            // Tight contact AO + directional cast shadow + luminous focused optical caustic directly on the 3D paper!
+            let sVis = t3D * paperVis * (1.0 - swOrb.w84)
+            ctx.withLockedModernChrome {
                 let aoRect = CGRect(
                     x: CGFloat(orbCenter.x - activeOrbR * 0.94 + 2.0 * t3D),
                     y: CGFloat(orbCenter.y - activeOrbR * 0.94 + 4.0 * t3D),
                     width: CGFloat(activeOrbR * 1.88),
                     height: CGFloat(activeOrbR * 1.88)
                 )
-                ctx.addSoftShadow(aoRect, radiusPt: activeOrbR * 0.94, sigmaPt: 11, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.28 : 0.68) * t3D * paperVis), layer: .baseChrome)
+                ctx.addSoftShadow(aoRect, radiusPt: activeOrbR * 0.94, sigmaPt: 11, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.28 : 0.68) * sVis), layer: .baseChrome)
                 let castR = activeOrbR * (1.0 + 0.09 * t3D)
                 let castRect = CGRect(
                     x: CGFloat(orbCenter.x - castR + 14.0 * t3D),
@@ -820,7 +850,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     width: CGFloat(castR * 2),
                     height: CGFloat(castR * 2)
                 )
-                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 18 + 8 * t3D, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * t3D * paperVis), layer: .baseChrome)
+                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 18 + 8 * t3D, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * sVis), layer: .baseChrome)
                 let causticR = activeOrbR * 0.44
                 let causticRect = CGRect(
                     x: CGFloat(orbCenter.x - causticR + 10.0 * t3D),
@@ -829,56 +859,70 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     height: CGFloat(causticR * 2)
                 )
                 let causticCol = ctx.palette.isLight
-                    ? SIMD4<Float>(1.0, 0.96, 0.84, 0.52 * t3D * paperVis)
-                    : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * t3D * paperVis)
+                    ? SIMD4<Float>(1.0, 0.96, 0.84, 0.52 * sVis)
+                    : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * sVis)
                 ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: textLayer)
-            } else if flatOrbVis > 0.01 {
-                ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.18 : 0.44) * flatOrbVis), layer: .cards)
             }
-            // Original flat 2D Reflow orb (420v procedural video + Apple Liquid Glass lens), seamlessly morphing into 3D crystal sphere!
-            if flatOrbVis > 0.01 {
-                ctx.addCard(
-                    orbRect,
-                    radiusPt: projOrbR,
-                    border: SIMD4<Float>(1, 1, 1, 0.36 * flatOrbVis),
-                    borderWidthPt: 0.9,
-                    shadowStrength: 0.35 * flatOrbVis,
-                    videoFrame: orbVideoFrame,
-                    proceduralSeed: orbVideoFrame == nil ? (6.35 / 13.7) : nil,
-                    opacity: (ctx.palette.isLight ? 0.38 : 0.54) * flatOrbVis,
-                    clipPt: orbClip,
-                    layer: .cards
-                )
-                ctx.addLiquidGlass(
-                    orbRect,
-                    radiusPt: projOrbR,
-                    tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.14) : SIMD4<Float>(0.16, 0.22, 0.36, 0.14),
-                    border: SIMD4<Float>(1, 1, 1, 0.42),
-                    borderWidthPt: 1.0,
-                    strength: 1.0,
-                    opacity: flatOrbVis,
-                    clipPt: orbClip,
-                    layer: .glassChrome
-                )
-            }
-            if effective3D > 0.01 {
-                ctx.addCrystalSphere3D(
-                    orbRect,
-                    morph3D: effective3D,
-                    orbitYaw: activeStage3D.yawRad,
-                    orbitPitch: activeStage3D.pitchRad,
-                    isHovered: hoveredID == "lab10_reflow_orb",
-                    opacity: effective3D,
-                    clipPt: orbClip,
-                    layer: .glassChrome
-                )
-            }
-        } else {
-            ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, tint: SIMD4<Float>(0.97, 0.98, 1.0, 0.14), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, strength: 1.0, clipPt: orbClip, layer: .glassChrome)
+        } else if flatOrbVis > 0.01 && swOrb.w84 < 0.5 {
+            ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.18 : 0.44) * flatOrbVis), layer: .cards)
         }
-        // Flat 2D mode shows crisp hand.draw cue; 3D / AR gently fades it when idle so the ray-traced crystal sphere shines!
-        let iconAlpha: Float = is1984Orb ? 1.0 : ((hoveredID == "lab10_reflow_orb" || isDraggingOrb) ? max(0.55, 0.85 * (1.0 - 0.35 * effective3D)) : max(0.14, 0.85 * (1.0 - 0.82 * effective3D)))
-        ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: is1984Orb ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, iconAlpha), clipPt: orbClip, layer: .glassChrome)
+        // 1984 System 1 hard 1-bit circular drop shadow behind the spinning 1-bit beachball
+        if swOrb.w84 > 0.01 {
+            ctx.withLockedModernChrome {
+                ctx.addRect(orbRect.offsetBy(dx: 3, dy: 3), radiusPt: projOrbR, fill: SIMD4<Float>(0, 0, 0, 1), opacity: swOrb.w84, clipPt: orbClip, layer: .glassChrome, bypassEraMorph: true)
+            }
+        }
+        // 2026 Liquid Glass flat 2D orb (420v procedural video + Apple Liquid Glass lens), seamlessly morphing into
+        // each era's iconic Apple spinning beachball (1984 1-bit -> 1997 Platinum -> 2001 Aqua -> 2009 Snow Leopard -> 2014 Yosemite)
+        // AND into the 3D ray-traced crystal / 3D beachball sphere!
+        let modern2DVis = flatOrbVis * swOrb.w26
+        if modern2DVis > 0.01 {
+            ctx.addCard(
+                orbRect,
+                radiusPt: projOrbR,
+                border: SIMD4<Float>(1, 1, 1, 0.36 * modern2DVis),
+                borderWidthPt: 0.9,
+                shadowStrength: 0.35 * modern2DVis,
+                videoFrame: orbVideoFrame,
+                proceduralSeed: orbVideoFrame == nil ? (6.35 / 13.7) : nil,
+                opacity: (ctx.palette.isLight ? 0.38 : 0.54) * modern2DVis,
+                clipPt: orbClip,
+                layer: .cards
+            )
+            ctx.addLiquidGlass(
+                orbRect,
+                radiusPt: projOrbR,
+                tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.14) : SIMD4<Float>(0.16, 0.22, 0.36, 0.14),
+                border: SIMD4<Float>(1, 1, 1, 0.42),
+                borderWidthPt: 1.0,
+                strength: 1.0,
+                opacity: modern2DVis,
+                clipPt: orbClip,
+                layer: .glassChrome
+            )
+        }
+        let spherePassAlpha = max(effective3D, flatOrbVis * beachballWeight)
+        if spherePassAlpha > 0.01 {
+            ctx.addCrystalSphere3D(
+                orbRect,
+                morph3D: effective3D,
+                orbitYaw: activeStage3D.yawRad,
+                orbitPitch: activeStage3D.pitchRad,
+                isHovered: hoveredID == "lab10_reflow_orb",
+                spinAngle: beachballAngle,
+                eraBeachball: true,
+                opacity: spherePassAlpha,
+                clipPt: orbClip,
+                layer: .glassChrome
+            )
+        }
+        // Flat 2D 2026 shows crisp hand.draw cue; 3D/AR & era beachballs keep the iconic sphere/pinwheel unobstructed when idle (fade in on hover/drag!)
+        let isInteractingOrb = (hoveredID == "lab10_reflow_orb" || isDraggingOrb)
+        let baseIconAlpha: Float = isInteractingOrb ? max(0.55, 0.85 * (1.0 - 0.35 * effective3D)) : max(0.14, 0.85 * (1.0 - 0.82 * effective3D))
+        let iconAlpha: Float = baseIconAlpha * (1.0 - beachballWeight * (isInteractingOrb ? 0.15 : 0.88))
+        if iconAlpha > 0.02 {
+            ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: SIMD4<Float>(1, 1, 1, iconAlpha), clipPt: orbClip, layer: .glassChrome)
+        }
         ctx.registerHit(HitRegion(id: "lab10_reflow_orb", rectPt: orbRect, clipRectPt: orbClip, zOrder: 10, role: .button, label: "Draggable Glass Sphere"))
     }
 

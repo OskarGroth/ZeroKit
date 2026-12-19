@@ -445,6 +445,14 @@ public final class CollectionGridLab {
             let photoTex = useLiveVid == nil ? ShowcasePhotoLibrary.shared.texture(at: item.photoIndex, device: device) : nil
             let dim: Float = expandT > 0.02 ? (1.0 - expandT * 0.55) : 1.0
 
+            let effEra: Float = ctx.lockModernChrome ? AppleUIEra.maxProgress : ctx.eraProgress
+            let sw = AppleUIEra.semanticWeights(for: effEra, timeline: ctx.eraTimeline)
+            let w84 = sw.w84
+            let w97 = sw.w97
+            let wClassic = w84 + w97
+            let wHud = sw.w01 + sw.w07 + sw.w12 // Aqua & Snow Leopard: authentic iPhoto / Quick Look smoked HUD caption bar
+            let wScrim = sw.w14 + sw.w26        // Yosemite & 2026: clean transparent-to-dark editorial gradient scrim
+
             ctx.addCard(
                 screenRect,
                 radiusPt: cardRadius,
@@ -458,8 +466,8 @@ public final class CollectionGridLab {
                 rgbaTexture: photoTex,
                 videoFrame: useLiveVid,
                 proceduralSeed: (useLiveVid == nil && photoTex == nil) ? item.seed : nil,
-                captionBlurHeightPt: showCaptions ? (68 + hAmt * 32) : 0,
-                scrimStrength: showCaptions ? 0.94 : 0,
+                captionBlurHeightPt: (showCaptions && wScrim > 0.01) ? Float(68 + hAmt * 32) * wScrim : 0,
+                scrimStrength: (showCaptions && wScrim > 0.01) ? 0.94 * wScrim : 0,
                 opacity: dim,
                 clipPt: gridClip,
                 layer: layer
@@ -474,39 +482,94 @@ public final class CollectionGridLab {
                 tiltNorm: tilt,
                 maxTiltRad: 0.115
             )
+
             if item.hasLiveVideo {
                 let badgeD: CGFloat = cols >= 7 ? 16 : 22
                 let playCircle = CGRect(x: topLeft.x, y: topLeft.y, width: badgeD, height: badgeD)
-                ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5), fill: SIMD4<Float>(0, 0, 0, 0.44), border: SIMD4<Float>(1, 1, 1, 0.25), borderWidthPt: 0.6, clipPt: gridClip, layer: isPromoted ? .promotedCard : .cardOverlays)
-                ctx.drawSymbol("play.fill", centerXPt: Float(playCircle.midX + 0.6), centerYPt: Float(playCircle.midY), pointSize: cols >= 7 ? 7 : 9, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.96), clipPt: gridClip, layer: isPromoted ? .promotedCard : .cardOverlays)
+                let pLayer: RenderLayer = isPromoted ? .promotedCard : .cardOverlays
+                ctx.withLockedModernChrome {
+                    let badgeFill = SIMD4<Float>(1, 1, 1, 1) * w84
+                        + SIMD4<Float>(0.86, 0.86, 0.88, 0.96) * w97
+                        + SIMD4<Float>(0, 0, 0, 0.50) * (1.0 - wClassic)
+                    let badgeBord = SIMD4<Float>(0, 0, 0, 1) * wClassic
+                        + SIMD4<Float>(1, 1, 1, 0.30) * (1.0 - wClassic)
+                    let symCol = SIMD4<Float>(0, 0, 0, 1) * wClassic
+                        + SIMD4<Float>(1, 1, 1, 0.96) * (1.0 - wClassic)
+                    ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5) * (1.0 - w84), fill: badgeFill, border: badgeBord, borderWidthPt: wClassic > 0.5 ? 1.0 : 0.65, clipPt: gridClip, layer: pLayer, bypassEraMorph: true)
+                    ctx.drawSymbol("play.fill", centerXPt: Float(playCircle.midX + 0.6), centerYPt: Float(playCircle.midY), pointSize: cols >= 7 ? 7 : 9, role: .semibold, color: symCol, clipPt: gridClip, layer: pLayer)
+                }
             }
 
             if showCaptions {
                 let titleLayer: RenderLayer = isPromoted ? .promotedCard : .cardOverlays
-                let is1984Card = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
-                if is1984Card {
-                    // Authentic 1-bit System 1 solid white caption band with crisp black top rule (100% legible over dithered photos!)
-                    let capH: CGFloat = 44
-                    let capR = CGRect(x: screenRect.minX, y: screenRect.maxY - capH, width: screenRect.width, height: capH)
-                    let capClip = gridClip.intersection(screenRect)
-                    ctx.addRect(capR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, opacity: dim, clipPt: capClip, layer: titleLayer, bypassEraMorph: true)
-                    ctx.drawText(item.title, xPt: Float(screenRect.minX + 10), yPt: Float(screenRect.maxY - 38), role: .semibold, sizePt: 12.5, color: SIMD4<Float>(0, 0, 0, 1), opacity: dim, maxWidthPt: screenRect.width - 20, clipPt: capClip, layer: titleLayer)
-                    ctx.drawText(item.creator, xPt: Float(screenRect.minX + 10), yPt: Float(screenRect.maxY - 20), role: .regular, sizePt: 10.5, color: SIMD4<Float>(0, 0, 0, 1), opacity: dim, maxWidthPt: screenRect.width - 20, clipPt: capClip, layer: titleLayer)
-                } else {
-                    // Dedicated bottom dark gradient scrim for crisp caption legibility even over bright sunlit photos
-                    let scrimH: CGFloat = 68
-                    let scrimR = CGRect(x: screenRect.minX, y: screenRect.maxY - scrimH, width: screenRect.width, height: scrimH)
-                    ctx.addRect(
-                        scrimR,
-                        radiusPt: max(6, cardRadius - 1),
-                        fill: SIMD4<Float>(0.02, 0.025, 0.04, 0.0),
-                        fillBottom: SIMD4<Float>(0.02, 0.025, 0.04, 0.84),
-                        opacity: dim,
-                        clipPt: gridClip.intersection(screenRect),
-                        layer: titleLayer
-                    )
-                    ctx.drawText(item.title, xPt: Float(screenRect.minX + 12), yPt: Float(screenRect.maxY - 38), role: .semibold, sizePt: 13, color: SIMD4<Float>(1, 1, 1, 0.98), opacity: dim, maxWidthPt: screenRect.width - 24, clipPt: gridClip, layer: titleLayer)
-                    ctx.drawText(item.creator, xPt: Float(screenRect.minX + 12), yPt: Float(screenRect.maxY - 20), role: .regular, sizePt: 11, color: SIMD4<Float>(1, 1, 1, 0.84), opacity: dim * (0.78 + 0.22 * hAmt), maxWidthPt: screenRect.width - 24, clipPt: gridClip, layer: titleLayer)
+                let capClip = gridClip.intersection(screenRect)
+                let morphedCardR = AppleUIEra.morphRadius(cardRadius, rectPt: screenRect, eraProgress: effEra, timeline: ctx.eraTimeline)
+                let padR = CGFloat(morphedCardR)
+                ctx.withLockedModernChrome {
+                    // 1984 System 1 (1-bit white band) + 1997 Platinum (beveled grey band)
+                    if wClassic > 0.01 {
+                        let capH: CGFloat = 44
+                        let bandClip = capClip.intersection(CGRect(x: screenRect.minX, y: screenRect.maxY - capH, width: screenRect.width, height: capH))
+                        let capR = CGRect(x: screenRect.minX, y: screenRect.maxY - capH - padR, width: screenRect.width, height: capH + padR)
+                        let invC = 1.0 / wClassic
+                        let c84 = w84 * invC, c97 = w97 * invC
+                        let bgTop = SIMD4<Float>(1, 1, 1, 1) * c84 + SIMD4<Float>(0.88, 0.88, 0.90, 1) * c97
+                        let bgBot = SIMD4<Float>(1, 1, 1, 1) * c84 + SIMD4<Float>(0.82, 0.82, 0.85, 1) * c97
+                        let bord = SIMD4<Float>(0, 0, 0, 1) * c84 + SIMD4<Float>(0.25, 0.25, 0.28, 1) * c97
+                        ctx.addRect(capR, radiusPt: morphedCardR, fill: bgTop, fillBottom: bgBot, border: bord, borderWidthPt: 1.0, opacity: dim * wClassic, clipPt: bandClip, layer: titleLayer, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: screenRect.minX, y: screenRect.maxY - capH, width: screenRect.width, height: 1), fill: bord, opacity: dim * wClassic, clipPt: capClip, layer: titleLayer, bypassEraMorph: true)
+                        if w97 > 0.01 {
+                            ctx.addRect(CGRect(x: screenRect.minX + 1, y: screenRect.maxY - capH + 1, width: max(0, screenRect.width - 2), height: 1), fill: SIMD4(1, 1, 1, 0.92), opacity: dim * w97, clipPt: capClip, layer: titleLayer, bypassEraMorph: true)
+                        }
+                    }
+
+                    // 2001 Aqua & 2009 Snow Leopard: authentic iPhoto / Quick Look dark smoked HUD caption bar!
+                    if wHud > 0.01 {
+                        let hudH: CGFloat = 48
+                        let bandClip = capClip.intersection(CGRect(x: screenRect.minX, y: screenRect.maxY - hudH, width: screenRect.width, height: hudH))
+                        let hudR = CGRect(x: screenRect.minX, y: screenRect.maxY - hudH - padR, width: screenRect.width, height: hudH + padR)
+                        ctx.addRect(
+                            hudR,
+                            radiusPt: morphedCardR,
+                            fill: SIMD4<Float>(0.08, 0.09, 0.12, 0.72),
+                            fillBottom: SIMD4<Float>(0.03, 0.035, 0.05, 0.88),
+                            opacity: dim * wHud,
+                            clipPt: bandClip,
+                            layer: titleLayer,
+                            bypassEraMorph: true
+                        )
+                        ctx.addRect(
+                            CGRect(x: screenRect.minX, y: screenRect.maxY - hudH, width: screenRect.width, height: 1),
+                            fill: SIMD4<Float>(1, 1, 1, 0.26),
+                            opacity: dim * wHud,
+                            clipPt: capClip,
+                            layer: titleLayer,
+                            bypassEraMorph: true
+                        )
+                    }
+
+                    // 2014 Yosemite & 2026 Liquid Glass: clean transparent-to-dark editorial gradient scrim (NEVER white fog!)
+                    if wScrim > 0.01 {
+                        let scrimH: CGFloat = 68
+                        let scrimR = CGRect(x: screenRect.minX, y: screenRect.maxY - scrimH, width: screenRect.width, height: scrimH)
+                        ctx.addRect(
+                            scrimR,
+                            radiusPt: max(0, morphedCardR - 1),
+                            fill: SIMD4<Float>(0.02, 0.025, 0.04, 0.0),
+                            fillBottom: SIMD4<Float>(0.02, 0.025, 0.04, 0.84),
+                            opacity: dim * wScrim,
+                            clipPt: capClip,
+                            layer: titleLayer,
+                            bypassEraMorph: true
+                        )
+                    }
+
+                    let titleCol = SIMD4<Float>(0, 0, 0, 1) * wClassic + SIMD4<Float>(1, 1, 1, 0.98) * (1.0 - wClassic)
+                    let subCol = SIMD4<Float>(0.15, 0.15, 0.18, 1) * wClassic + SIMD4<Float>(1, 1, 1, 0.84) * (1.0 - wClassic)
+                    let subAlpha = dim * (wClassic + (1.0 - wClassic) * (0.78 + 0.22 * hAmt))
+                    let padX: CGFloat = wClassic > 0.5 ? 10 : 12
+                    ctx.drawText(item.title, xPt: Float(screenRect.minX + padX), yPt: Float(screenRect.maxY - 38), role: .semibold, sizePt: wClassic > 0.5 ? 12.5 : 13, color: titleCol, opacity: dim, maxWidthPt: screenRect.width - padX * 2, clipPt: capClip, layer: titleLayer)
+                    ctx.drawText(item.creator, xPt: Float(screenRect.minX + padX), yPt: Float(screenRect.maxY - 20), role: .regular, sizePt: wClassic > 0.5 ? 10.5 : 11, color: subCol, opacity: subAlpha, maxWidthPt: screenRect.width - padX * 2, clipPt: capClip, layer: titleLayer)
                 }
             }
 
