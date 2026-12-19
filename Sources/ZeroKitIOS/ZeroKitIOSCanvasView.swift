@@ -81,8 +81,14 @@ public final class ZeroKitIOSCanvasView: UIView {
     public let renderContext: RenderContext
     public weak var controller: ZeroKitIOSPageController?
 
+    public var onAppearanceDidChange: ((Bool) -> Void)?
     public var isLightMode: Bool = false {
-        didSet { if oldValue != isLightMode { requestRender(immediateWake: true) } }
+        didSet {
+            if oldValue != isLightMode {
+                onAppearanceDidChange?(isLightMode)
+                requestRender(immediateWake: true)
+            }
+        }
     }
     public var followSystemAppearance: Bool = true
     public private(set) var lastScene: RenderScene?

@@ -185,7 +185,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
 
         let r84: Float = isTinyDot ? min(radiusPt, 2.0) : 0.0
         let r97: Float = isTinyDot ? min(radiusPt, 3.0) : min(radiusPt, 2.0)
-        let r01: Float = isCircle ? (minSide * 0.5) : (isPill ? (minSide * 0.5) : min(radiusPt, 5.5))
+        let r01: Float = isCircle ? (minSide * 0.5) : (isPill ? (minSide * 0.5) : min(radiusPt, timeline == .macOS ? 5.5 : 11.0))
         let r07: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 4.0) : (isTinyDot ? radiusPt : min(radiusPt, 8.0)))
         let r12: Float = isCircle ? (minSide * 0.5) : (isTinyDot ? radiusPt : (isPill ? min(radiusPt, 9.0) : min(radiusPt, 10.0)))
         let r14: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 5.0) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
@@ -418,8 +418,8 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             border: SIMD4<Float>(0.42, 0.48, 0.56, 0.42),
             borderStrong: SIMD4<Float>(0.30, 0.38, 0.50, 0.65),
             textPrimary: SIMD4<Float>(0.05, 0.07, 0.11, 0.96),
-            textSecondary: SIMD4<Float>(0.20, 0.25, 0.33, 0.82),
-            textMuted: SIMD4<Float>(0.35, 0.40, 0.48, 0.62),
+            textSecondary: timeline == .macOS ? SIMD4<Float>(0.20, 0.25, 0.33, 0.82) : SIMD4<Float>(0.18, 0.22, 0.30, 0.96),
+            textMuted: timeline == .macOS ? SIMD4<Float>(0.35, 0.40, 0.48, 0.62) : SIMD4<Float>(0.24, 0.29, 0.37, 0.96),
             accent: SIMD4<Float>(0.08, 0.47, 0.96, 1.0),
             accentSoft: SIMD4<Float>(0.08, 0.47, 0.96, 0.18),
             good: SIMD4<Float>(0.12, 0.68, 0.24, 1.0),
@@ -433,22 +433,22 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let p12 = ZeroKitPalette(
             isLight: isLight,
             light: isLight ? 1.0 : 0.0,
-            canvasBg: isLight ? SIMD4<Float>(0.81, 0.84, 0.88, 1.0) : SIMD4<Float>(0.125, 0.138, 0.162, 1.0),
-            surface: isLight ? SIMD4<Float>(0.97, 0.97, 0.96, 1.0) : SIMD4<Float>(0.175, 0.192, 0.222, 1.0),
-            surfaceElevated: isLight ? SIMD4<Float>(1.0, 1.0, 0.99, 1.0) : SIMD4<Float>(0.215, 0.235, 0.270, 1.0),
-            surfaceSubtle: isLight ? SIMD4<Float>(0.15, 0.24, 0.38, 0.09) : SIMD4<Float>(1.0, 1.0, 1.0, 0.09),
-            border: isLight ? SIMD4<Float>(0.36, 0.40, 0.46, 0.52) : SIMD4<Float>(0.0, 0.0, 0.0, 0.58),
-            borderStrong: isLight ? SIMD4<Float>(0.26, 0.30, 0.38, 0.74) : SIMD4<Float>(0.80, 0.86, 0.96, 0.28),
-            textPrimary: isLight ? SIMD4<Float>(0.09, 0.11, 0.15, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96),
-            textSecondary: isLight ? SIMD4<Float>(0.26, 0.30, 0.38, 0.84) : SIMD4<Float>(0.72, 0.76, 0.84, 0.82),
-            textMuted: isLight ? SIMD4<Float>(0.40, 0.44, 0.50, 0.65) : SIMD4<Float>(0.55, 0.60, 0.68, 0.62),
-            accent: SIMD4<Float>(0.12, 0.42, 0.86, 1.0),
-            accentSoft: SIMD4<Float>(0.12, 0.42, 0.86, 0.18),
+            canvasBg: isLight ? SIMD4<Float>(0.795, 0.825, 0.865, 1.0) : SIMD4<Float>(0.135, 0.148, 0.175, 1.0),
+            surface: isLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.155, 0.170, 0.200, 1.0),
+            surfaceElevated: isLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.195, 0.215, 0.252, 1.0),
+            surfaceSubtle: isLight ? SIMD4<Float>(0.15, 0.24, 0.38, 0.09) : SIMD4<Float>(1.0, 1.0, 1.0, 0.10),
+            border: isLight ? SIMD4<Float>(0.64, 0.68, 0.73, 0.88) : SIMD4<Float>(0.05, 0.06, 0.08, 0.82),
+            borderStrong: isLight ? SIMD4<Float>(0.34, 0.40, 0.49, 0.82) : SIMD4<Float>(0.80, 0.86, 0.96, 0.28),
+            textPrimary: isLight ? SIMD4<Float>(0.07, 0.09, 0.13, 0.98) : SIMD4<Float>(0.96, 0.97, 0.99, 0.97),
+            textSecondary: isLight ? SIMD4<Float>(0.22, 0.27, 0.35, 0.96) : SIMD4<Float>(0.76, 0.80, 0.88, 0.95),
+            textMuted: isLight ? SIMD4<Float>(0.25, 0.29, 0.37, 0.96) : SIMD4<Float>(0.68, 0.72, 0.80, 0.94),
+            accent: isLight ? SIMD4<Float>(0.14, 0.44, 0.88, 1.0) : SIMD4<Float>(0.24, 0.62, 1.0, 1.0),
+            accentSoft: SIMD4<Float>(0.16, 0.48, 0.92, 0.20),
             good: SIMD4<Float>(0.24, 0.72, 0.26, 1.0),
             warn: SIMD4<Float>(0.92, 0.54, 0.06, 1.0),
-            danger: SIMD4<Float>(0.82, 0.15, 0.17, 1.0),
-            glassTint: isLight ? SIMD4<Float>(0.76, 0.81, 0.87, 0.92) : SIMD4<Float>(0.18, 0.20, 0.24, 0.92),
-            glassBorder: isLight ? SIMD4<Float>(0.34, 0.40, 0.50, 0.80) : SIMD4<Float>(0.75, 0.82, 0.92, 0.35)
+            danger: SIMD4<Float>(0.84, 0.18, 0.20, 1.0),
+            glassTint: isLight ? SIMD4<Float>(0.76, 0.81, 0.87, 0.92) : SIMD4<Float>(0.16, 0.18, 0.22, 0.94),
+            glassBorder: isLight ? SIMD4<Float>(0.34, 0.40, 0.50, 0.80) : SIMD4<Float>(0.75, 0.82, 0.92, 0.32)
         )
 
         // 2014 OS X Yosemite / iOS 7 (Ultra-clean flat hairline frosted surfaces, vivid #007AFF blue)
@@ -460,45 +460,59 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             light: yosLight ? 1.0 : 0.0,
             canvasBg: isMac
                 ? (yosLight ? SIMD4<Float>(0.925, 0.925, 0.925, 1.0) : SIMD4<Float>(0.145, 0.148, 0.156, 1.0))
-                : (yosLight ? SIMD4<Float>(0.950, 0.950, 0.968, 1.0) : SIMD4<Float>(0.068, 0.072, 0.086, 1.0)),
-            surface: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : (isMac ? SIMD4<Float>(0.192, 0.196, 0.208, 1.0) : SIMD4<Float>(0.195, 0.198, 0.210, 1.0)),
-            surfaceElevated: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.235, 0.238, 0.252, 1.0),
-            surfaceSubtle: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(1.0, 1.0, 1.0, isMac ? 0.075 : 0.06),
-            border: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14) : SIMD4<Float>(1.0, 1.0, 1.0, 0.14),
-            borderStrong: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(1.0, 1.0, 1.0, 0.22),
-            textPrimary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(0.97, 0.97, 0.99, 0.95),
-            textSecondary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.64) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.76 : 0.62),
-            textMuted: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.52) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.62 : 0.42),
-            accent: (isMac && !yosLight) ? SIMD4<Float>(0.24, 0.64, 1.0, 1.0) : SIMD4<Float>(0.0, 0.478, 1.0, 1.0),
-            accentSoft: SIMD4<Float>(0.0, 0.478, 1.0, (isMac && !yosLight) ? 0.22 : 0.14),
+                : (yosLight ? SIMD4<Float>(0.937, 0.937, 0.957, 1.0) : SIMD4<Float>(0.055, 0.055, 0.067, 1.0)),
+            surface: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : (isMac ? SIMD4<Float>(0.192, 0.196, 0.208, 1.0) : SIMD4<Float>(0.110, 0.110, 0.118, 1.0)),
+            surfaceElevated: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : (isMac ? SIMD4<Float>(0.235, 0.238, 0.252, 1.0) : SIMD4<Float>(0.155, 0.155, 0.165, 1.0)),
+            surfaceSubtle: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(1.0, 1.0, 1.0, isMac ? 0.075 : 0.07),
+            border: isMac
+                ? (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14) : SIMD4<Float>(1.0, 1.0, 1.0, 0.14))
+                : (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.18) : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)),
+            borderStrong: isMac
+                ? (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(1.0, 1.0, 1.0, 0.22))
+                : (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.24) : SIMD4<Float>(1.0, 1.0, 1.0, 0.24)),
+            textPrimary: isMac
+                ? (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(0.97, 0.97, 0.99, 0.95))
+                : (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.96) : SIMD4<Float>(0.97, 0.97, 0.99, 0.96)),
+            textSecondary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.64) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.76 : 0.74),
+            textMuted: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, isMac ? 0.52 : 0.68) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.62 : 0.74),
+            accent: isMac
+                ? (!yosLight ? SIMD4<Float>(0.24, 0.64, 1.0, 1.0) : SIMD4<Float>(0.0, 0.478, 1.0, 1.0))
+                : (!yosLight ? SIMD4<Float>(0.16, 0.60, 1.0, 1.0) : SIMD4<Float>(0.0, 0.412, 0.886, 1.0)),
+            accentSoft: isMac
+                ? SIMD4<Float>(0.0, 0.478, 1.0, !yosLight ? 0.22 : 0.14)
+                : SIMD4<Float>(0.0, 0.478, 1.0, !yosLight ? 0.22 : 0.14),
             good: SIMD4<Float>(0.298, 0.851, 0.392, 1.0),
             warn: SIMD4<Float>(1.0, 0.584, 0.0, 1.0),
             danger: SIMD4<Float>(1.0, 0.231, 0.188, 1.0),
-            glassTint: yosLight ? SIMD4<Float>(0.96, 0.96, 0.97, 0.74) : (isMac ? SIMD4<Float>(0.130, 0.136, 0.152, 0.68) : SIMD4<Float>(0.15, 0.155, 0.17, 0.74)),
-            glassBorder: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, isMac ? 0.18 : 0.16)
+            glassTint: isMac
+                ? (yosLight ? SIMD4<Float>(0.96, 0.96, 0.97, 0.74) : SIMD4<Float>(0.130, 0.136, 0.152, 0.68))
+                : (yosLight ? SIMD4<Float>(0.969, 0.969, 0.969, 0.82) : SIMD4<Float>(0.11, 0.11, 0.12, 0.84)),
+            glassBorder: isMac
+                ? (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, 0.18))
+                : (yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.18) : SIMD4<Float>(1.0, 1.0, 1.0, 0.18))
         )
 
         // 2009 OS X Snow Leopard (Clean bright #EDEDED canvas, crisp #FFFFFF surfaces, luminous Sapphire Aqua #2478E8)
-        // / 2007 iPhone OS 1 (Classic steel-blue glossy chrome + pinstripe slate)
+        // / 2007 iPhone OS 1 (Classic steel-blue glossy chrome + pinstripe slate #C5CCD4 + crisp white grouped cards)
         let p07 = ZeroKitPalette(
             isLight: true,
             light: 1.0,
             canvasBg: timeline == .macOS ? SIMD4<Float>(0.929, 0.929, 0.929, 1.0) : SIMD4<Float>(0.773, 0.800, 0.831, 1.0),
-            surface: timeline == .macOS ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.985, 0.985, 0.988, 1.0),
+            surface: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
             surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
             surfaceSubtle: timeline == .macOS ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(0.0, 0.0, 0.0, 0.065),
-            border: timeline == .macOS ? SIMD4<Float>(0.573, 0.580, 0.604, 0.68) : SIMD4<Float>(0.44, 0.44, 0.46, 0.55),
-            borderStrong: timeline == .macOS ? SIMD4<Float>(0.447, 0.455, 0.482, 0.85) : SIMD4<Float>(0.32, 0.32, 0.35, 0.78),
-            textPrimary: SIMD4<Float>(0.06, 0.06, 0.08, 0.96),
-            textSecondary: SIMD4<Float>(0.24, 0.24, 0.27, 0.85),
-            textMuted: SIMD4<Float>(0.42, 0.42, 0.45, 0.66),
-            accent: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 1.0) : SIMD4<Float>(0.20, 0.39, 0.67, 1.0),
-            accentSoft: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 0.16) : SIMD4<Float>(0.11, 0.43, 0.89, 0.18),
+            border: timeline == .macOS ? SIMD4<Float>(0.573, 0.580, 0.604, 0.68) : SIMD4<Float>(0.663, 0.686, 0.710, 0.92),
+            borderStrong: timeline == .macOS ? SIMD4<Float>(0.447, 0.455, 0.482, 0.85) : SIMD4<Float>(0.44, 0.48, 0.54, 0.85),
+            textPrimary: timeline == .macOS ? SIMD4<Float>(0.06, 0.06, 0.08, 0.96) : SIMD4<Float>(0.0, 0.0, 0.0, 0.98),
+            textSecondary: timeline == .macOS ? SIMD4<Float>(0.24, 0.24, 0.27, 0.85) : SIMD4<Float>(0.22, 0.26, 0.34, 0.96),
+            textMuted: timeline == .macOS ? SIMD4<Float>(0.42, 0.42, 0.45, 0.66) : SIMD4<Float>(0.25, 0.29, 0.37, 0.96),
+            accent: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 1.0) : SIMD4<Float>(0.15, 0.46, 0.88, 1.0),
+            accentSoft: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 0.16) : SIMD4<Float>(0.15, 0.46, 0.88, 0.18),
             good: SIMD4<Float>(0.16, 0.65, 0.24, 1.0),
             warn: SIMD4<Float>(0.92, 0.56, 0.05, 1.0),
             danger: SIMD4<Float>(0.84, 0.15, 0.15, 1.0),
-            glassTint: timeline == .macOS ? SIMD4<Float>(0.839, 0.843, 0.855, 0.96) : SIMD4<Float>(0.44, 0.53, 0.64, 0.96),
-            glassBorder: timeline == .macOS ? SIMD4<Float>(0.455, 0.463, 0.494, 0.82) : SIMD4<Float>(0.34, 0.34, 0.37, 0.85)
+            glassTint: timeline == .macOS ? SIMD4<Float>(0.839, 0.843, 0.855, 0.96) : SIMD4<Float>(0.46, 0.55, 0.67, 0.98),
+            glassBorder: timeline == .macOS ? SIMD4<Float>(0.455, 0.463, 0.494, 0.82) : SIMD4<Float>(0.24, 0.29, 0.36, 0.90)
         )
 
         let p1 = (timeline == .macOS) ? p97 : p01
@@ -506,12 +520,12 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let p3 = (timeline == .macOS) ? p07 : p12
 
         let lightVal = p84.light * w.w0 + p1.light * w.w1 + p2.light * w.w2 + p3.light * w.w3 + p14.light * w.w4 + p26.light * w.w5
-        let isLightNow = (timeline == .macOS) ? (lightVal > 0.5) : (lightVal >= 0.5)
+        let isLightNow = lightVal > 0.5
         // When scrubbing across a light-to-dark era boundary on macOS (Snow Leopard 3.0 -> Yosemite Dark 4.0 at 3.5),
         // linear RGB blending of dark and light ink collapses to low-contrast mid-gray. Preserve crisp text
         // polarity by normalizing ink weights across the eras matching the winning polarity!
         let inkW: (w0: Float, w1: Float, w2: Float, w3: Float, w4: Float, w5: Float) = {
-            guard timeline == .macOS && lightVal > 0.02 && lightVal < 0.98 else { return w }
+            guard lightVal > 0.02 && lightVal < 0.98 else { return w }
             let m0: Float = (p84.isLight == isLightNow) ? w.w0 : 0
             let m1: Float = (p1.isLight == isLightNow) ? w.w1 : 0
             let m2: Float = (p2.isLight == isLightNow) ? w.w2 : 0

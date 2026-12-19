@@ -2308,6 +2308,8 @@ final class ZeroKitTests: XCTestCase {
 
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.999, timeline: .macOS).w26, 1.0, accuracy: 0, "eraProgress >= identityThreshold must resolve to exact 2026 identity")
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.999, timeline: .macOS).w14, 0.0, accuracy: 0, "eraProgress >= identityThreshold must zero out all historical weights")
+        let px4999 = try renderEra(AppleUIEra.identityThreshold)
+        XCTAssertEqual(px4999, pxDefault, "Rendered 4.999 must match 5.0 2026 Liquid Glass bit-for-bit")
 
         // Verify 2014 OS X Yosemite respects Dark Mode vs Light Mode (both palette & GPU pixels!)
         let yosPalDark = AppleUIEra.palette(isLight: false, eraProgress: 4.0, timeline: .macOS)

@@ -36,6 +36,10 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -o "$APP/ZeroKitIOSShowcase"
 
 cp -R "$ROOT/Sources/ZeroKitShowcase/Resources/Photos/"* "$APP/Photos/"
+mkdir -p "$APP/EraIcons"
+for yr in 1984 1997 2001 2007 2014 2026; do
+    cp "$ROOT/Sources/ZeroKitShowcase/Resources/EraIcons/era_${yr}_zerokit.png" "$APP/EraIcons/"
+done
 if [ -f "$ROOT/Examples/iOSShowcase/AppIcon.png" ]; then
     cp "$ROOT/Examples/iOSShowcase/AppIcon.png" "$APP/AppIcon.png"
     sips -z 180 180 "$ROOT/Examples/iOSShowcase/AppIcon.png" --out "$APP/AppIcon60x60@3x.png" >/dev/null
