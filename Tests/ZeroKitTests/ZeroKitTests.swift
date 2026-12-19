@@ -2693,6 +2693,29 @@ final class ZeroKitTests: XCTestCase {
         _ = ctx.finishScene()
         XCTAssertLessThan(cal.lastVisibleEventCount, beforeVis, "Disabling calendars must immediately reduce visible event count")
 
+        // Verify zero-drift log-space preset zoom (7D -> 1D -> 14D) and multi-event pinch hold anchored day rock-steady!
+        let anchorBeforeZoom = cal.currentDayAt(viewportFrac: 0.5)
+        cal.setVisibleDaysPreset(1.0)
+        for i in 1...45 {
+            _ = cal.step(dt: 1.0 / 120.0, now: 0.2 + Double(i) / 120.0)
+            let midDay = cal.currentDayAt(viewportFrac: 0.5)
+            XCTAssertEqual(midDay, anchorBeforeZoom, accuracy: 0.02, "7D->1D preset zoom must keep center day locked (frame \(i))")
+        }
+        cal.setVisibleDaysPreset(14.0)
+        for i in 1...45 {
+            _ = cal.step(dt: 1.0 / 120.0, now: 0.6 + Double(i) / 120.0)
+            let midDay = cal.currentDayAt(viewportFrac: 0.5)
+            XCTAssertEqual(midDay, anchorBeforeZoom, accuracy: 0.02, "1D->14D preset zoom must keep center day locked (frame \(i))")
+        }
+        // Multiple rapid pinch events between frames (simulating 240 Hz trackpad magnify) must not jump!
+        let pinchPt = CGPoint(x: 460, y: 400)
+        let pinchFrac = Float((pinchPt.x - 76.0) / (1280.0 - 36.0 - 58.0 - 11.0))
+        let anchorPinch = cal.currentDayAt(viewportFrac: pinchFrac)
+        cal.handlePinch(delta: 0.18, pointerPt: pinchPt)
+        cal.handlePinch(delta: 0.18, pointerPt: pinchPt)
+        cal.handlePinch(delta: -0.12, pointerPt: pinchPt)
+        XCTAssertEqual(cal.currentDayAt(viewportFrac: pinchFrac), anchorPinch, accuracy: 0.02, "Rapid back-to-back pinch events must stay anchored at cursor")
+
         // Restore all 12 calendars and exercise 14D zoom + 5s Stress Test scrubbing across 100+ days
         XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))
         XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))

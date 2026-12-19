@@ -3374,7 +3374,7 @@ public final class ShowcaseController: ZeroKitPageController {
             return
         }
         if isCalendarActive {
-            lab13Calendar.handlePinch(delta: magnificationDelta)
+            lab13Calendar.handlePinch(delta: magnificationDelta, pointerPt: canvasView?.pointerPt)
             return
         }
         guard activeTab == .virtualFeedPinch else { return }

@@ -116,19 +116,24 @@ public final class Calendar36kLab {
 
     public var scrollX = ScrollAxisState() // horizontal across 365 days
     public var scrollY = ScrollAxisState() // vertical across 24 hours
-    /// Smoothly interpolated number of visible day columns (1.0 ... 14.0)
-    public var visibleDaysSpring = Spring1D.apple(response: 0.30, dampingFraction: 0.86, initial: 7.0)
+    /// Perceptually uniform log2(visibleDays) spring (`0.0` = 1D ... `log2(14)` = 14D)
+    private var logDaysSpring = Spring1D.apple(response: 0.30, dampingFraction: 0.88, initial: log2f(7.0))
     /// Smoothly interpolated hour row height (46pt ... 104pt)
     public var hourHeightSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.86, initial: 76.0)
+    public var currentVisibleDays: Float { max(1.0, min(14.0, exp2f(logDaysSpring.position))) }
+    public var targetVisibleDays: Float { max(1.0, min(14.0, exp2f(logDaysSpring.target))) }
 
     private var hasInitializedScroll = false
     private var lastGridViewport: CGRect = .zero
     private var lastInspectorRectPt: CGRect = .zero
     private var lastDayWidthPt: CGFloat = 140
-    private var lastHourHeightPt: CGFloat = 62
+    private var lastHourHeightPt: CGFloat = 76
     private var lastTimeGutterW: CGFloat = 58
     private var lastHeaderH: CGFloat = 54
     private var lastRenderedSegments: [(PlacedSegment, CGRect)] = []
+    private var isZoomAnchoring = false
+    private var zoomAnchorDay: Float = Float(Calendar36kLab.todayDayIndex) + 3.5
+    private var zoomAnchorFrac: Float = 0.5
     private var isAnimatingToTargetX = false
     private var targetScrollXSpring = Spring1D.apple(response: 0.34, dampingFraction: 0.88, initial: 0)
     private var isAnimatingToTargetY = false
@@ -160,7 +165,7 @@ public final class Calendar36kLab {
     public var isAnimating: Bool {
         abs(scrollX.velocity) > 0.5
             || abs(scrollY.velocity) > 0.5
-            || !visibleDaysSpring.isSettled
+            || !logDaysSpring.isSettled
             || !hourHeightSpring.isSettled
             || isAnimatingToTargetX
             || isAnimatingToTargetY
@@ -444,24 +449,24 @@ public final class Calendar36kLab {
     }
 
     public func setVisibleDaysPreset(_ days: Float) {
+        isStressTestRunning = false
+        isAnimatingToTargetX = false
         let clamped = max(1.0, min(14.0, days))
-        // Preserve center day while smoothly zooming!
-        let oldCenterDay = currentCenterDay()
-        visibleDaysSpring.target = clamped
-        if lastGridViewport.width > 40 {
-            let targetDayW = Float(lastGridViewport.width) / clamped
-            let targetX = max(0, min(Float(Self.totalDays) * targetDayW - Float(lastGridViewport.width), oldCenterDay * targetDayW - Float(lastGridViewport.width) * 0.5))
-            targetScrollXSpring.position = scrollX.offset
-            targetScrollXSpring.velocity = 0
-            targetScrollXSpring.target = targetX
-            isAnimatingToTargetX = true
+        // Lock the exact fractional day at viewport center (0.00 pt drift across entire 1D ↔ 14D zoom!)
+        if !isZoomAnchoring {
+            zoomAnchorFrac = 0.5
+            zoomAnchorDay = currentDayAt(viewportFrac: 0.5)
         }
+        isZoomAnchoring = true
+        logDaysSpring.target = log2f(clamped)
     }
 
     public func jumpToToday() {
         isStressTestRunning = false
-        let dayW = max(24.0, Float(lastDayWidthPt))
-        let targetX = max(0, Float(Self.todayDayIndex) * dayW)
+        isZoomAnchoring = false
+        let vpW = max(80.0, Float(lastGridViewport.width))
+        let dayW = vpW / currentVisibleDays
+        let targetX = max(0, min(scrollX.maxOffset, Float(Self.todayDayIndex) * dayW))
         let targetY = max(0, min(scrollY.maxOffset, 8.0 * Float(hourHeightSpring.position)))
         targetScrollXSpring.position = scrollX.offset
         targetScrollXSpring.velocity = 0
@@ -473,9 +478,20 @@ public final class Calendar36kLab {
         isAnimatingToTargetY = true
     }
 
-    private func currentCenterDay() -> Float {
-        let dayW = max(20.0, Float(lastDayWidthPt))
-        return (scrollX.offset + Float(lastGridViewport.width) * 0.5) / dayW
+    public func currentDayAt(viewportFrac: Float) -> Float {
+        let vpW = max(80.0, Float(lastGridViewport.width))
+        let dayW = vpW / currentVisibleDays
+        return (scrollX.offset + vpW * viewportFrac) / max(1.0, dayW)
+    }
+
+    private func applyZoomAnchor() {
+        guard lastGridViewport.width > 40 else { return }
+        let vpW = Float(lastGridViewport.width)
+        let newDayW = vpW / currentVisibleDays
+        let newTotalW = Float(Self.totalDays) * newDayW
+        scrollX.updateExtents(content: newTotalW, viewport: vpW)
+        scrollX.snapTo(max(0, min(scrollX.maxOffset, zoomAnchorDay * newDayW - vpW * zoomAnchorFrac)))
+        lastDayWidthPt = CGFloat(newDayW)
     }
 
     // MARK: - Step & Input
@@ -502,32 +518,34 @@ public final class Calendar36kLab {
             } else {
                 zoomWave = 3.0 + (7.0 - 3.0) * ((t - 0.72) / 0.28)
             }
-            visibleDaysSpring.snap(to: zoomWave)
-            let dayW = max(30.0, Float(lastGridViewport.width > 40 ? lastGridViewport.width : 1080) / zoomWave)
-            let maxX = max(0, Float(Self.totalDays) * dayW - Float(lastGridViewport.width > 40 ? lastGridViewport.width : 1080))
+            logDaysSpring.snap(to: log2f(zoomWave))
+            let vpW = Float(lastGridViewport.width > 40 ? lastGridViewport.width : 1080)
+            let dayW = max(30.0, vpW / zoomWave)
+            let totalW = Float(Self.totalDays) * dayW
+            scrollX.updateExtents(content: totalW, viewport: vpW)
             let panDays = Float(Self.todayDayIndex) + sinf(t * .pi * 2.0) * 62.0 + t * 48.0
-            let nextX = max(0, min(maxX, panDays * dayW))
-            scrollX.snapTo(nextX)
+            scrollX.snapTo(max(0, min(scrollX.maxOffset, panDays * dayW)))
 
             let hourH = Float(hourHeightSpring.position)
-            let maxY = max(0, 24.0 * hourH - Float(lastGridViewport.height > 40 ? lastGridViewport.height : 560))
-            let nextY = max(0, min(maxY, (7.5 + sinf(t * .pi * 4.0) * 5.2) * hourH))
+            let vpH = Float(lastGridViewport.height > 40 ? lastGridViewport.height : 560)
+            scrollY.updateExtents(content: 24.0 * hourH, viewport: vpH)
+            let nextY = max(0, min(scrollY.maxOffset, (7.5 + sinf(t * .pi * 4.0) * 5.2) * hourH))
             scrollY.snapTo(nextY)
             return true
         }
 
-        let oldDays = visibleDaysSpring.position
-        if !visibleDaysSpring.isSettled {
-            let centerDay = currentCenterDay()
-            visibleDaysSpring.step(dt: dt)
-            if !isAnimatingToTargetX && lastGridViewport.width > 40 && abs(visibleDaysSpring.position - oldDays) > 0.0001 {
-                let newDayW = Float(lastGridViewport.width) / max(1.0, visibleDaysSpring.position)
-                let newTotalW = Float(Self.totalDays) * newDayW
-                let newMaxX = max(0, newTotalW - Float(lastGridViewport.width))
-                scrollX.updateExtents(content: newTotalW, viewport: Float(lastGridViewport.width))
-                scrollX.snapTo(max(0, min(newMaxX, centerDay * newDayW - Float(lastGridViewport.width) * 0.5)))
+        if !logDaysSpring.isSettled {
+            logDaysSpring.step(dt: dt)
+            if isZoomAnchoring {
+                applyZoomAnchor()
+            }
+            if logDaysSpring.isSettled {
+                isZoomAnchoring = false
             }
             active = true
+        } else if isZoomAnchoring {
+            applyZoomAnchor()
+            isZoomAnchoring = false
         }
 
         if !hourHeightSpring.isSettled {
@@ -540,7 +558,7 @@ public final class Calendar36kLab {
             scrollX.snapTo(targetScrollXSpring.position)
             if targetScrollXSpring.isSettled { isAnimatingToTargetX = false }
             active = true
-        } else if scrollX.step(dt: dt) {
+        } else if !isZoomAnchoring && scrollX.step(dt: dt) {
             active = true
         }
 
@@ -565,22 +583,26 @@ public final class Calendar36kLab {
     public func handleScrollX(deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool) {
         isStressTestRunning = false
         isAnimatingToTargetX = false
+        isZoomAnchoring = false
         scrollX.applyDelta(deltaX, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
     }
 
-    public func handlePinch(delta: Float) {
+    public func handlePinch(delta: Float, pointerPt: CGPoint? = nil) {
         isStressTestRunning = false
         isAnimatingToTargetX = false
-        let centerDay = currentCenterDay()
-        let nextDays = max(1.0, min(14.0, visibleDaysSpring.target * expf(-delta * 1.45)))
-        visibleDaysSpring.snap(to: nextDays)
-        if lastGridViewport.width > 40 {
-            let newDayW = Float(lastGridViewport.width) / nextDays
-            let newTotalW = Float(Self.totalDays) * newDayW
-            let newMaxX = max(0, newTotalW - Float(lastGridViewport.width))
-            scrollX.updateExtents(content: newTotalW, viewport: Float(lastGridViewport.width))
-            scrollX.snapTo(max(0, min(newMaxX, centerDay * newDayW - Float(lastGridViewport.width) * 0.5)))
+        isZoomAnchoring = false
+        let frac: Float
+        if let pt = pointerPt, lastGridViewport.width > 40 {
+            frac = max(0.0, min(1.0, Float((pt.x - lastGridViewport.minX) / lastGridViewport.width)))
+        } else {
+            frac = 0.5
         }
+        let anchorDay = currentDayAt(viewportFrac: frac)
+        let nextLog = max(0.0, min(log2f(14.0), logDaysSpring.position - delta * 1.55))
+        logDaysSpring.snap(to: nextLog)
+        zoomAnchorDay = anchorDay
+        zoomAnchorFrac = frac
+        applyZoomAnchor()
     }
 
     @discardableResult
@@ -766,7 +788,7 @@ public final class Calendar36kLab {
             let pw: CGFloat = 38
             if rx - pw < toolbarRightMinX + 6 { break }
             let pr = CGRect(x: rx - pw, y: toolbarRect.minY + 4, width: pw, height: 30)
-            let isSel = abs(visibleDaysSpring.target - daysVal) < 0.45
+            let isSel = abs(targetVisibleDays - daysVal) < 0.45
             ctx.button(
                 id: pid,
                 rect: pr,
@@ -909,20 +931,26 @@ public final class Calendar36kLab {
             width: max(80, cardR.width - gutterW - sbThick),
             height: max(80, cardR.height - headerH - sbThick)
         )
-        lastGridViewport = gridViewport
-        lastTimeGutterW = gutterW
-        lastHeaderH = headerH
-
-        let visDays = max(1.0, min(14.0, visibleDaysSpring.position))
+        let visDays = currentVisibleDays
+        let prevVpW = lastGridViewport.width
         let dayW = gridViewport.width / CGFloat(visDays)
         let hourH = CGFloat(hourHeightSpring.position)
-        lastDayWidthPt = dayW
-        lastHourHeightPt = hourH
-
         let totalW = CGFloat(Self.totalDays) * dayW
         let totalH = 24.0 * hourH
-        scrollX.updateExtents(content: Float(totalW), viewport: Float(gridViewport.width))
+
+        // If viewport width changed (live window resize!), preserve the center day smoothly!
+        if hasInitializedScroll && prevVpW > 40 && abs(prevVpW - gridViewport.width) > 0.5 {
+            let oldDayW = prevVpW / CGFloat(visDays)
+            let centerDay = (CGFloat(scrollX.offset) + prevVpW * 0.5) / max(1.0, oldDayW)
+            scrollX.updateExtents(content: Float(totalW), viewport: Float(gridViewport.width))
+            scrollX.snapTo(max(0, min(scrollX.maxOffset, Float(centerDay * dayW - gridViewport.width * 0.5))))
+        } else {
+            scrollX.updateExtents(content: Float(totalW), viewport: Float(gridViewport.width))
+        }
         scrollY.updateExtents(content: Float(totalH), viewport: Float(gridViewport.height))
+        lastGridViewport = gridViewport
+        lastDayWidthPt = dayW
+        lastHourHeightPt = hourH
 
         if !hasInitializedScroll {
             hasInitializedScroll = true
@@ -1018,8 +1046,9 @@ public final class Calendar36kLab {
         var renderedCards = 0
         let visMinStart = max(0, Int(floor(offY / hourH * 60.0)) - 10)
         let visMinEnd = min(1440, Int(ceil((offY + gridViewport.height) / hourH * 60.0)) + 10)
-        let innerPadX: CGFloat = dayW >= 110 ? 3.0 : 1.5
-        let laneGap: CGFloat = dayW >= 110 ? 2.5 : 1.25
+        let padT = max(0.0, min(1.0, (dayW - 70.0) / 70.0))
+        let innerPadX: CGFloat = 1.5 + 1.5 * padT
+        let laneGap: CGFloat = 1.25 + 1.25 * padT
 
         var draggedOverlay: (PlacedSegment, CGRect, CalendarEvent)? = nil
 
