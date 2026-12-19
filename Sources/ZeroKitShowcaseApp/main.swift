@@ -1149,7 +1149,7 @@ private enum AgentInspectError: Error, CustomStringConvertible {
         case .invalidTab(let t):
             return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine."
         case .invalidSubmode(let s):
-            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
             return "Invalid --actions JSON: \(msg)"
         }
@@ -1252,9 +1252,13 @@ private func runAgentInspect(args: [String]) throws {
         case (.beyondCoreAnimation, "reflow"):
             controller.lab7Motion.mode = .reflow
             controller.lab10Living.set3DMode(false, immediate: true)
+            controller.lab10Living.setARMode(false, immediate: true)
         case (.beyondCoreAnimation, "reflow3d"):
             controller.lab7Motion.mode = .reflow
             controller.lab10Living.set3DMode(true, immediate: true)
+        case (.beyondCoreAnimation, "reflow_ar"), (.beyondCoreAnimation, "ar"):
+            controller.lab7Motion.mode = .reflow
+            controller.lab10Living.setARMode(true, immediate: true)
         case (.beyondCoreAnimation, "swipe"):
             controller.lab7Motion.mode = .springChoreography
         case (.beyondCoreAnimation, "shatter"):

@@ -254,9 +254,9 @@ extension Lab12TimeMachineDesktop {
                 if d07 > 0.01 {
                     let aLed = d07 * d07 * dockVis
                     let ledY = dockR.maxY - 3.6 * uiScale
-                    ctx.addRect(CGRect(x: cx - 9.0 * uiScale, y: ledY - 3.2 * uiScale, width: 18 * uiScale, height: 6.4 * uiScale), radiusPt: Float(3.2 * uiScale), fill: SIMD4(0.18, 0.78, 1.0, 0.56 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                    ctx.addRect(CGRect(x: cx - 5.0 * uiScale, y: ledY - 2.2 * uiScale, width: 10 * uiScale, height: 4.4 * uiScale), radiusPt: Float(2.2 * uiScale), fill: SIMD4(0.48, 0.90, 1.0, 0.88 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                    ctx.addRect(CGRect(x: cx - 2.6 * uiScale, y: ledY - 1.4 * uiScale, width: 5.2 * uiScale, height: 2.8 * uiScale), radiusPt: Float(1.4 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: cx - 7.0 * uiScale, y: ledY - 2.8 * uiScale, width: 14 * uiScale, height: 5.6 * uiScale), radiusPt: Float(2.8 * uiScale), fill: SIMD4(0.18, 0.78, 1.0, 0.56 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: cx - 4.2 * uiScale, y: ledY - 2.0 * uiScale, width: 8.4 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.48, 0.90, 1.0, 0.88 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: ledY - 1.3 * uiScale, width: 4.4 * uiScale, height: 2.6 * uiScale), radiusPt: Float(1.3 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 if d14 > 0.01 {
                     // Authentic 2014 Yosemite crisp small dark dot right beneath running app!

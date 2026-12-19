@@ -49,24 +49,35 @@ public extension RenderContext {
             if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
                 // Authentic historical active/selected button fills with guaranteed crisp contrast (never white-on-light-gray!)
                 let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
-                let c84 = SIMD4<Float>(0.02, 0.02, 0.02, 1.0)
-                let c97 = SIMD4<Float>(0.34, 0.34, 0.40, 1.0)
-                let c01 = SIMD4<Float>(0.06, 0.45, 0.96, 1.0)
-                let c07 = (eraTimeline == .macOS)
-                    ? SIMD4<Float>(0.180, 0.500, 0.930, 1.0) // 2009 Snow Leopard luminous glossy Sapphire Aqua!
-                    : SIMD4<Float>(0.22, 0.36, 0.56, 1.0)    // 2007 iPhone OS 1 steel-blue
-                let c12 = SIMD4<Float>(0.10, 0.40, 0.84, 1.0)
-                let c14 = SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
-                let c26 = palette.isLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
-                let base = c84 * sw.w84 + c97 * sw.w97 + c01 * sw.w01 + c07 * sw.w07 + c12 * sw.w12 + c14 * sw.w14 + c26 * sw.w26
-                let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: 0.05) : base
-                let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
-                let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
-                let primBorder: SIMD4<Float> = isFocused ? focusRing : (sw.w07 > 0.45 && eraTimeline == .macOS ? SIMD4<Float>(0.114, 0.357, 0.749, 0.92) : .zero)
-                let primBorderW: Float = isFocused ? 2.0 : (sw.w07 > 0.45 && eraTimeline == .macOS ? 0.85 : 0)
-                addRect(rect, radiusPt: effR, fill: fill, border: primBorder, borderWidthPt: primBorderW, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
-                let brightModern = !palette.isLight && sw.w26 > 0.55
-                textColor = brightModern ? SIMD4<Float>(0.05, 0.06, 0.08, 1) : SIMD4<Float>(1.0, 1.0, 1.0, 0.98)
+                if sw.w07 > 0.45 && eraTimeline == .macOS {
+                    // Authentic Mac OS X 10.6 Snow Leopard depressed dark-slate textured toolbar button (#5C5C60 -> #6C6C72 + inset top shadow!)
+                    let cr: Float = 3.5
+                    addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.44), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                    let topSlate = isHovered ? SIMD4<Float>(0.39, 0.39, 0.41, 1.0) : SIMD4<Float>(0.353, 0.353, 0.369, 1.0)
+                    let botSlate = isHovered ? SIMD4<Float>(0.46, 0.46, 0.48, 1.0) : SIMD4<Float>(0.424, 0.424, 0.447, 1.0)
+                    let bSlate = isFocused ? focusRing : SIMD4<Float>(0.243, 0.243, 0.259, 0.96)
+                    addRect(rect, radiusPt: cr, fill: topSlate, fillBottom: botSlate, border: bSlate, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                    let inClip = rect.insetBy(dx: 1, dy: 1).intersection(clipPt ?? rect)
+                    addRect(CGRect(x: rect.minX + 1, y: rect.minY + 0.8, width: rect.width - 2, height: 2.8), radiusPt: 1.5, fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0.0), opacity: isEnabled ? 1 : 0.45, clipPt: inClip, layer: layer, bypassEraMorph: true)
+                    textColor = SIMD4<Float>(1.0, 1.0, 1.0, 0.98)
+                } else {
+                    let c84 = SIMD4<Float>(0.02, 0.02, 0.02, 1.0)
+                    let c97 = SIMD4<Float>(0.34, 0.34, 0.40, 1.0)
+                    let c01 = SIMD4<Float>(0.06, 0.45, 0.96, 1.0)
+                    let c07 = (eraTimeline == .macOS)
+                        ? SIMD4<Float>(0.36, 0.36, 0.38, 1.0)
+                        : SIMD4<Float>(0.22, 0.36, 0.56, 1.0)    // 2007 iPhone OS 1 steel-blue
+                    let c12 = SIMD4<Float>(0.10, 0.40, 0.84, 1.0)
+                    let c14 = SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
+                    let c26 = palette.isLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
+                    let base = c84 * sw.w84 + c97 * sw.w97 + c01 * sw.w01 + c07 * sw.w07 + c12 * sw.w12 + c14 * sw.w14 + c26 * sw.w26
+                    let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: 0.05) : base
+                    let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
+                    let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
+                    addRect(rect, radiusPt: effR, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
+                    let brightModern = !palette.isLight && sw.w26 > 0.55
+                    textColor = brightModern ? SIMD4<Float>(0.05, 0.06, 0.08, 1) : SIMD4<Float>(1.0, 1.0, 1.0, 0.98)
+                }
             } else {
                 let effLight = palette.isLight
                 let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
@@ -76,9 +87,29 @@ public extension RenderContext {
             }
 
         case .accent:
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: 0.05) : palette.accent
-            addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
-            textColor = SIMD4<Float>(1, 1, 1, 0.98)
+            if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold && eraTimeline == .macOS {
+                let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
+                if sw.w07 > 0.45 {
+                    // Snow Leopard active toolbar toggle: depressed dark graphite/slate with crisp border + inset top shadow (ZERO borderless Vista cyan!)
+                    let cr: Float = 3.5
+                    addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.44), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                    let topSlate = isHovered ? SIMD4<Float>(0.39, 0.39, 0.41, 1.0) : SIMD4<Float>(0.353, 0.353, 0.369, 1.0)
+                    let botSlate = isHovered ? SIMD4<Float>(0.46, 0.46, 0.48, 1.0) : SIMD4<Float>(0.424, 0.424, 0.447, 1.0)
+                    let bSlate = isFocused ? focusRing : SIMD4<Float>(0.243, 0.243, 0.259, 0.96)
+                    addRect(rect, radiusPt: cr, fill: topSlate, fillBottom: botSlate, border: bSlate, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                    let inClip = rect.insetBy(dx: 1, dy: 1).intersection(clipPt ?? rect)
+                    addRect(CGRect(x: rect.minX + 1, y: rect.minY + 0.8, width: rect.width - 2, height: 2.8), radiusPt: 1.5, fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0.0), opacity: isEnabled ? 1 : 0.45, clipPt: inClip, layer: layer, bypassEraMorph: true)
+                    textColor = SIMD4<Float>(1, 1, 1, 0.98)
+                } else {
+                    let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: 0.05) : palette.accent
+                    addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                    textColor = SIMD4<Float>(1, 1, 1, 0.98)
+                }
+            } else {
+                let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: 0.05) : palette.accent
+                addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                textColor = SIMD4<Float>(1, 1, 1, 0.98)
+            }
 
         case .glass:
             let tint: SIMD4<Float>
@@ -141,19 +172,24 @@ public extension RenderContext {
                 } else if (sw.w01 + sw.w07) > 0.45 {
                     let effHistR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
                     if sw.w07 > 0.45 && eraTimeline == .macOS {
+                        let cr: Float = 3.5
+                        addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.46), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
                         if isSelected {
-                            let selFill = isHovered ? SIMD4<Float>(0.24, 0.56, 0.96, 1.0) : SIMD4<Float>(0.180, 0.500, 0.930, 1.0)
-                            let bSel = isFocused ? focusRing : SIMD4<Float>(0.114, 0.357, 0.749, 0.92)
-                            addRect(rect, radiusPt: effHistR, fill: selFill, border: bSel, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: 7.0, bypassEraMorph: true)
+                            // Authentic 10.6 depressed dark-slate textured toolbar toggle
+                            let topSlate = isHovered ? SIMD4<Float>(0.39, 0.39, 0.41, 1.0) : SIMD4<Float>(0.353, 0.353, 0.369, 1.0)
+                            let botSlate = isHovered ? SIMD4<Float>(0.46, 0.46, 0.48, 1.0) : SIMD4<Float>(0.424, 0.424, 0.447, 1.0)
+                            let bSel = isFocused ? focusRing : SIMD4<Float>(0.243, 0.243, 0.259, 0.96)
+                            addRect(rect, radiusPt: cr, fill: topSlate, fillBottom: botSlate, border: bSel, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                            let inClip = rect.insetBy(dx: 1, dy: 1).intersection(clipPt ?? rect)
+                            addRect(CGRect(x: rect.minX + 1, y: rect.minY + 0.8, width: rect.width - 2, height: 2.8), radiusPt: 1.5, fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0.0), opacity: isEnabled ? 1 : 0.45, clipPt: inClip, layer: layer, bypassEraMorph: true)
                             textColor = SIMD4(1, 1, 1, 0.98)
                         } else {
-                            // Authentic 10.6 Snow Leopard crisp white-to-light-silver push button (NEVER brushed gray metal!)
-                            addSoftShadow(rect, radiusPt: effHistR, sigmaPt: 1.8, offsetYPt: 0.9, color: SIMD4<Float>(0, 0, 0, 0.12), clipPt: clipPt, layer: layer)
-                            let topCol = SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
-                            let botCol = isHovered ? SIMD4<Float>(0.937, 0.937, 0.949, 1.0) : SIMD4<Float>(0.902, 0.902, 0.914, 1.0)
-                            let bHist = isFocused ? focusRing : SIMD4<Float>(0.588, 0.588, 0.612, 0.92)
-                            addRect(rect, radiusPt: effHistR, fill: topCol, fillBottom: botCol, border: bHist, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: 0.0, bypassEraMorph: true)
-                            textColor = SIMD4(0.06, 0.06, 0.09, 0.98)
+                            // Authentic 10.6 NSTexturedRoundedBezelStyle satin-silver toolbar button (#FAFAFA -> #CFCFCF, #68686C border, 1px white bottom catch-light)
+                            let topCol = isHovered ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.980, 0.980, 0.984, 1.0)
+                            let botCol = isHovered ? SIMD4<Float>(0.855, 0.855, 0.867, 1.0) : SIMD4<Float>(0.812, 0.812, 0.824, 1.0)
+                            let bHist = isFocused ? focusRing : SIMD4<Float>(0.408, 0.408, 0.424, 0.94)
+                            addRect(rect, radiusPt: cr, fill: topCol, fillBottom: botCol, border: bHist, borderWidthPt: isFocused ? 2.0 : 0.85, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+                            textColor = SIMD4(0.125, 0.125, 0.135, 0.98)
                         }
                     } else {
                         let selFill = sw.w01 > 0.45 ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.22, 0.36, 0.56, 1)

@@ -26,9 +26,13 @@ public final class LivingTextAndXRayLab {
     // Sub-mode A: Living Text (live editable & selectable text view with pure arithmetic circular-silhouette reflow at 120Hz!)
     public var autoBounce: Bool = true
     public var is3DMode: Bool = false
+    public var isARMode: Bool = false
     public var mode3DSpring = Spring1D.apple(response: 0.54, dampingFraction: 0.80, initial: 0.0)
+    public var modeARSpring = Spring1D.apple(response: 0.58, dampingFraction: 0.80, initial: 0.0)
     private var orbitYawSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
     private var orbitPitchSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
+    private var cachedDevice: MTLDevice?
+    private var arRoomTexture: MTLTexture?
     public private(set) var activeStage3D: StagePerspective3D = .flat
     public private(set) var lastProjectedOrbCenterPt: CGPoint = .zero
     public private(set) var lastProjectedOrbRadiusPt: Float = 52.0
@@ -43,13 +47,36 @@ public final class LivingTextAndXRayLab {
 
     public func set3DMode(_ enabled: Bool, immediate: Bool = false) {
         is3DMode = enabled
+        if enabled && isARMode {
+            isARMode = false
+            if immediate { modeARSpring.snap(to: 0.0) } else { modeARSpring.animate(to: 0.0) }
+        }
         if immediate {
             mode3DSpring.snap(to: enabled ? 1.0 : 0.0)
             orbitYawSpring.snap(to: 0.0)
             orbitPitchSpring.snap(to: 0.0)
         } else {
             mode3DSpring.animate(to: enabled ? 1.0 : 0.0)
-            if !enabled {
+            if !enabled && !isARMode {
+                orbitYawSpring.animate(to: 0.0)
+                orbitPitchSpring.animate(to: 0.0)
+            }
+        }
+    }
+
+    public func setARMode(_ enabled: Bool, immediate: Bool = false) {
+        isARMode = enabled
+        if enabled && is3DMode {
+            is3DMode = false
+            if immediate { mode3DSpring.snap(to: 0.0) } else { mode3DSpring.animate(to: 0.0) }
+        }
+        if immediate {
+            modeARSpring.snap(to: enabled ? 1.0 : 0.0)
+            orbitYawSpring.snap(to: 0.0)
+            orbitPitchSpring.snap(to: 0.0)
+        } else {
+            modeARSpring.animate(to: enabled ? 1.0 : 0.0)
+            if !enabled && !is3DMode {
                 orbitYawSpring.animate(to: 0.0)
                 orbitPitchSpring.animate(to: 0.0)
             }
@@ -178,17 +205,22 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
     public func step(dt: Float, now: CFTimeInterval, device: MTLDevice?) -> Bool {
         var active = false
+        if let dev = device { cachedDevice = dev }
         if subMode == .livingText {
             if mode3DSpring.step(dt: dt) { active = true }
+            if modeARSpring.step(dt: dt) { active = true }
             if orbitYawSpring.step(dt: dt) { active = true }
             if orbitPitchSpring.step(dt: dt) { active = true }
             if textStageRect.width > 120 && !isDraggingOrb && (autoBounce || length(orbVel) > 5.0) {
                 orbCenter += orbVel * dt
                 if !autoBounce { orbVel *= expf(-2.2 * dt) }
-                let minX = Float(textStageRect.minX) + orbRadius + 18
-                let maxX = max(minX + 10, Float(textStageRect.maxX) - orbRadius - 18)
+                let arFrac = max(0.0, min(1.0, modeARSpring.position))
+                let arHalfW = min(Float(textStageRect.width) * 0.34, 340.0)
+                let minX = (Float(textStageRect.minX) + orbRadius + 18) * (1.0 - arFrac) + (Float(textStageRect.midX) - arHalfW) * arFrac
+                let maxX = max(minX + 10, (Float(textStageRect.maxX) - orbRadius - 18) * (1.0 - arFrac) + (Float(textStageRect.midX) + arHalfW) * arFrac)
                 let minY = Float(textStageRect.minY) + 90 + orbRadius
-                let maxY = max(minY + 10, Float(textStageRect.maxY) - orbRadius - 18)
+                let arMaxY = Float(textStageRect.minY + textStageRect.height * 0.74) - orbRadius
+                let maxY = max(minY + 10, (Float(textStageRect.maxY) - orbRadius - 18) * (1.0 - arFrac) + arMaxY * arFrac)
                 if orbCenter.x < minX { orbCenter.x = minX; orbVel.x = abs(orbVel.x) * (autoBounce ? 1.0 : 0.82) }
                 if orbCenter.x > maxX { orbCenter.x = maxX; orbVel.x = -abs(orbVel.x) * (autoBounce ? 1.0 : 0.82) }
                 if orbCenter.y < minY { orbCenter.y = minY; orbVel.y = abs(orbVel.y) * (autoBounce ? 1.0 : 0.82) }
@@ -230,7 +262,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
     }
 
     /// Renders the Living Typography spread cleanly inside Motion's `Reflow` tab (no duplicate sub-mode bar!).
-    public func buildEmbeddedLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, pointerPt: CGPoint? = nil, isResizeTestRunning: Bool = false, showCaret: Bool = true) {
+    public func buildEmbeddedLivingText(ctx: RenderContext, bar: CGRect, stage: CGRect, hoveredID: String?, pointerPt: CGPoint? = nil, isResizeTestRunning: Bool = false, showCaret: Bool = true, device: MTLDevice? = nil) {
+        if let dev = device { cachedDevice = dev }
         subMode = .livingText
         textStageRect = stage
         buildLivingText(ctx: ctx, bar: bar, stage: stage, hoveredID: hoveredID, pointerPt: pointerPt, isResizeTestRunning: isResizeTestRunning, showCaret: showCaret)
@@ -284,7 +317,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             zOrder: 50
         )
 
-        let btn3DW: CGFloat = 64
+        let btn3DW: CGFloat = 62
         let btn3D = CGRect(x: resizeBtn.minX - btn3DW - 6, y: bar.minY + 4, width: btn3DW, height: 30)
         ctx.button(
             id: "lab10_toggle_3d",
@@ -294,42 +327,68 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             style: is3DMode ? .accent : .glass,
             isSelected: is3DMode,
             isHovered: hoveredID == "lab10_toggle_3d",
-            accessibilityLabel: is3DMode ? "Flatten Editorial Spread to 2D" : "Tilt Editorial Spread into 3D",
+            accessibilityLabel: is3DMode ? "Flatten Editorial Spread to 2D" : "Tilt Editorial Spread into 3D Book",
             fontSizePt: 11.5,
             radiusPt: 15,
             layer: .glassChrome,
             zOrder: 50
         )
 
-        // Interactive 3D studio parallax when hovering in 3D mode (wide enough to admire extruded 3D letter walls!)
-        if is3DMode, let ptr = pointerPt, stage.contains(ptr), !isDraggingTextSelection {
+        let btnARW: CGFloat = 78
+        let btnAR = CGRect(x: btn3D.minX - btnARW - 6, y: bar.minY + 4, width: btnARW, height: 30)
+        ctx.button(
+            id: "lab10_toggle_ar",
+            rect: btnAR,
+            label: "3D AR",
+            symbol: "arkit",
+            style: isARMode ? .accent : .glass,
+            isSelected: isARMode,
+            isHovered: hoveredID == "lab10_toggle_ar",
+            accessibilityLabel: isARMode ? "Exit Spatial 3D AR Typography" : "Enter Spatial 3D AR Typography",
+            fontSizePt: 11.5,
+            radiusPt: 15,
+            layer: .glassChrome,
+            zOrder: 50
+        )
+
+        // Interactive 3D parallax (gentle studio tilt in 3D Book; wide spatial look-around in 3D AR!)
+        if (is3DMode || isARMode), let ptr = pointerPt, stage.contains(ptr), !isDraggingTextSelection {
             let nx = Float(max(-1.0, min(1.0, (ptr.x - stage.midX) / max(1, stage.width * 0.5))))
             let ny = Float(max(-1.0, min(1.0, (ptr.y - stage.midY) / max(1, stage.height * 0.5))))
-            orbitYawSpring.animate(to: nx * 0.24)
-            orbitPitchSpring.animate(to: -ny * 0.085)
-        } else if !is3DMode {
+            orbitYawSpring.animate(to: nx * (isARMode ? 0.22 : 0.18))
+            orbitPitchSpring.animate(to: -ny * (isARMode ? 0.09 : 0.07))
+        } else if !is3DMode && !isARMode {
             orbitYawSpring.animate(to: 0.0)
             orbitPitchSpring.animate(to: 0.0)
         }
 
         let t3D = max(0.0, min(1.0, mode3DSpring.position))
+        let tAR = max(0.0, min(1.0, modeARSpring.position))
+        let effective3D = max(t3D, tAR)
+        let deskHorizonY = stage.minY + stage.height * 0.785
         let stageCenterPt = SIMD2<Float>(Float(stage.midX), Float(stage.midY))
-        if t3D > 0.001 {
-            let pitchRad = 0.54 * t3D + orbitPitchSpring.position * t3D
-            let yawRad = orbitYawSpring.position * t3D
+
+        if effective3D > 0.001 {
+            let pitchRad = (0.54 * t3D + 0.03 * tAR) + orbitPitchSpring.position * effective3D
+            let yawRad = (-0.36 * tAR) + orbitYawSpring.position * effective3D
             let foldRad = 0.16 * t3D
-            let scaleF = 1.0 - 0.105 * t3D
-            let perspDist = max(1100.0, Float(stage.width) * 1.12)
+            let scaleF = 1.0 - 0.105 * t3D - 0.05 * tAR
+            let perspDist = max(920.0, Float(stage.width) * (1.12 * (1.0 - tAR) + 0.88 * tAR))
+            let arLayerMask: UInt8 = (tAR > 0.35)
+                ? (1 << RenderLayer.cardOverlays.rawValue)
+                : (1 << RenderLayer.baseChrome.rawValue)
             activeStage3D = StagePerspective3D(
-                amount: t3D,
+                amount: effective3D,
                 centerPt: stageCenterPt,
                 pitchRad: pitchRad,
                 yawRad: yawRad,
                 foldRad: foldRad,
                 scaleFactor: scaleF,
                 perspDistPt: perspDist,
-                glyphExtrudeDepthPt: 5.4 * t3D,
-                layerMask: 1 << RenderLayer.baseChrome.rawValue
+                glyphExtrudeDepthPt: 15.5 * tAR, // Flat crisp ink on 3D Book; deep 3D crystal extrusion strictly in 3D AR!
+                arCrystalStrength: tAR,
+                arDeskHorizonYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
+                layerMask: arLayerMask
             )
             ctx.stage3D = activeStage3D
         } else {
@@ -337,40 +396,89 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             ctx.stage3D = .flat
         }
 
-        let spreadClip: CGRect? = (t3D > 0.001) ? nil : stage
+        // Spatial 3D AR Twilight Study Room Backdrop (rendered flat on `.baseChrome`/`.cards` while 3D AR crystal text floats on `.cardOverlays`!)
+        if tAR > 0.001 {
+            if arRoomTexture == nil {
+                arRoomTexture = ShowcasePhotoLibrary.shared.resourceTexture(named: "ar_twilight_study.jpg", device: cachedDevice ?? MTLCreateSystemDefaultDevice())
+            }
+            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, 0.36 * tAR), layer: .baseChrome)
+            if let roomTex = arRoomTexture {
+                let imgAspect = Float(roomTex.width) / max(1.0, Float(roomTex.height))
+                let viewAspect = Float(stage.width) / max(1.0, Float(stage.height))
+                var uvRect = SIMD4<Float>(0, 0, 1, 1)
+                if viewAspect > imgAspect {
+                    let hFrac = imgAspect / viewAspect
+                    let y0 = (1.0 - hFrac) * 0.55 // anchor slightly toward lower desk so wooden tabletop stays in frame!
+                    uvRect = SIMD4<Float>(0, y0, 1, y0 + hFrac)
+                } else {
+                    let wFrac = viewAspect / imgAspect
+                    let x0 = (1.0 - wFrac) * 0.5
+                    uvRect = SIMD4<Float>(x0, 0, x0 + wFrac, 1)
+                }
+                ctx.addCard(
+                    stage,
+                    radiusPt: 18.0,
+                    border: SIMD4<Float>(1, 1, 1, 0.14 * tAR),
+                    borderWidthPt: 0.75,
+                    shadowStrength: 0.35 * tAR,
+                    rgbaTexture: roomTex,
+                    uvRectOverride: uvRect,
+                    opacity: tAR,
+                    layer: .baseChrome
+                )
+            } else {
+                ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.08, 0.09, 0.12, tAR), fillBottom: SIMD4<Float>(0.15, 0.10, 0.07, tAR), layer: .baseChrome, bypassEraMorph: true)
+            }
+            // Subtle atmospheric dark vignette behind center wall for razor-sharp 3D crystal letter contrast
+            ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.03, 0.04, 0.06, 0.22 * tAR), fillBottom: SIMD4<Float>(0.02, 0.02, 0.03, 0.06 * tAR), border: SIMD4<Float>(1, 1, 1, 0.14 * tAR), borderWidthPt: 0.75, layer: .cards, bypassEraMorph: true)
+
+            // Live caustic shimmer pools on the polished walnut wooden desk below the floating 3D crystal typography & sphere!
+            let deskClip = CGRect(x: stage.minX + 1, y: deskHorizonY, width: stage.width - 2, height: max(20, stage.maxY - deskHorizonY - 1))
+            let orbDeskX = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y))).screenPt.x
+            let coolStreak = CGRect(x: stage.midX - stage.width * 0.28, y: deskHorizonY + 12, width: stage.width * 0.28, height: max(36, (stage.maxY - deskHorizonY) * 0.56))
+            ctx.addSoftShadow(coolStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(0.50, 0.74, 1.0, 0.20 * tAR), clipPt: deskClip, layer: .cards)
+            let warmStreak = CGRect(x: stage.midX - stage.width * 0.08, y: deskHorizonY + 8, width: stage.width * 0.34, height: max(36, (stage.maxY - deskHorizonY) * 0.58))
+            ctx.addSoftShadow(warmStreak, radiusPt: 22, sigmaPt: 34, offsetYPt: 0, color: SIMD4<Float>(1.0, 0.78, 0.50, 0.22 * tAR), clipPt: deskClip, layer: .cards)
+            let sphereCaustic = CGRect(x: orbDeskX - 58, y: deskHorizonY + 6, width: 116, height: 30)
+            ctx.addSoftShadow(sphereCaustic, radiusPt: 15, sigmaPt: 22, offsetYPt: 0, color: SIMD4<Float>(0.76, 0.88, 1.0, 0.28 * tAR), clipPt: deskClip, layer: .cards)
+        }
+
+        let spreadClip: CGRect? = (effective3D > 0.001) ? nil : stage
         let spreadFill = ctx.palette.isLight
             ? SIMD4<Float>(0.975, 0.968, 0.952, 0.98)
             : SIMD4<Float>(0.085, 0.092, 0.115, 0.95)
         let focusBorder = isTextFocused ? ctx.palette.accent : ctx.palette.borderStrong
         let focusBorderW: Float = isTextFocused ? 1.25 : 0.75
+        let paperVis = max(0.0, 1.0 - tAR)
 
-        if t3D > 0.001 {
+        if t3D > 0.001 && paperVis > 0.005 {
             // Hinged 3D Open-Book Spread: two abutting pages meeting cleanly at the center spine (`stage.midX`)
+            // (Hardcover cloth boards & paper-stack extrusion preserved; text remains crisp flat ink on the pages!)
             let halfW = stage.width * 0.5
             let leftPage = CGRect(x: stage.minX, y: stage.minY, width: halfW, height: stage.height)
             let rightPage = CGRect(x: stage.midX, y: stage.minY, width: halfW, height: stage.height)
 
             // Studio desk shadow cast beneath the floating 3D open book
             let floorOffsetY = CGFloat(10.0 + 22.0 * t3D)
-            ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D)), layer: .baseChrome)
-            ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D)), layer: .baseChrome)
+            ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: .baseChrome)
+            ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: .baseChrome)
 
             // Thick hardcover cloth book boards protruding slightly past the open pages
             let boardPad = CGFloat(6.0 * t3D)
             let boardCol = ctx.palette.isLight
-                ? SIMD4<Float>(0.22, 0.24, 0.30, 0.96 * t3D)
-                : SIMD4<Float>(0.04, 0.045, 0.062, 0.98 * t3D)
+                ? SIMD4<Float>(0.22, 0.24, 0.30, 0.96 * t3D * paperVis)
+                : SIMD4<Float>(0.04, 0.045, 0.062, 0.98 * t3D * paperVis)
             let boardBorder = ctx.palette.isLight
-                ? SIMD4<Float>(0.12, 0.14, 0.18, 0.65 * t3D)
-                : SIMD4<Float>(0.28, 0.33, 0.44, 0.45 * t3D)
+                ? SIMD4<Float>(0.12, 0.14, 0.18, 0.65 * t3D * paperVis)
+                : SIMD4<Float>(0.28, 0.33, 0.44, 0.45 * t3D * paperVis)
             ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.6, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: .baseChrome, bypassEraMorph: true)
             ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.6, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: .baseChrome, bypassEraMorph: true)
 
             // Physical paper-stack thickness slab along the lower edges of both open-book pages
             let slabH = CGFloat(7.5 * t3D)
             let slabCol = ctx.palette.isLight
-                ? SIMD4<Float>(0.85, 0.835, 0.80, 0.98 * t3D)
-                : SIMD4<Float>(0.16, 0.175, 0.22, 0.98 * t3D)
+                ? SIMD4<Float>(0.85, 0.835, 0.80, 0.98 * t3D * paperVis)
+                : SIMD4<Float>(0.16, 0.175, 0.22, 0.98 * t3D * paperVis)
             if slabH > 0.4 {
                 ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: .baseChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: .baseChrome, bypassEraMorph: true)
@@ -380,23 +488,23 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let yawShade = orbitYawSpring.position * t3D * 0.08
             let leftTint = ctx.palette.isLight ? (0.010 * t3D + yawShade) : (0.012 * t3D + yawShade)
             let rightTint = ctx.palette.isLight ? (-0.016 * t3D - yawShade) : (-0.008 * t3D - yawShade)
-            let leftFill = SIMD4<Float>(max(0, min(1, spreadFill.x + leftTint)), max(0, min(1, spreadFill.y + leftTint)), max(0, min(1, spreadFill.z + leftTint)), spreadFill.w)
-            let rightFill = SIMD4<Float>(max(0, min(1, spreadFill.x + rightTint)), max(0, min(1, spreadFill.y + rightTint)), max(0, min(1, spreadFill.z + rightTint)), spreadFill.w)
+            let leftFill = SIMD4<Float>(max(0, min(1, spreadFill.x + leftTint)), max(0, min(1, spreadFill.y + leftTint)), max(0, min(1, spreadFill.z + leftTint)), spreadFill.w * paperVis)
+            let rightFill = SIMD4<Float>(max(0, min(1, spreadFill.x + rightTint)), max(0, min(1, spreadFill.y + rightTint)), max(0, min(1, spreadFill.z + rightTint)), spreadFill.w * paperVis)
 
-            ctx.addRect(leftPage, radiusPt: 10, fill: leftFill, border: focusBorder, borderWidthPt: focusBorderW, layer: .baseChrome)
-            ctx.addRect(rightPage, radiusPt: 10, fill: rightFill, border: focusBorder, borderWidthPt: focusBorderW, layer: .baseChrome)
+            ctx.addRect(leftPage, radiusPt: 10, fill: leftFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: .baseChrome)
+            ctx.addRect(rightPage, radiusPt: 10, fill: rightFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: .baseChrome)
 
             // Smooth feathered open-book center spine crease ambient occlusion (zero visible step bands!)
-            let spineBase = (ctx.palette.isLight ? 0.14 : 0.36) * t3D
+            let spineBase = (ctx.palette.isLight ? 0.14 : 0.36) * t3D * paperVis
             let featherWidths: [(CGFloat, Float)] = [(42, 0.08), (28, 0.12), (18, 0.18), (10, 0.28), (4, 0.44)]
             for (fw, weight) in featherWidths {
                 let col = SIMD4<Float>(0, 0, 0, spineBase * weight)
                 ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
             }
-        } else {
-            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.08 : 0.30))
-            ctx.addRect(stage, radiusPt: 18, fill: spreadFill, border: focusBorder, borderWidthPt: focusBorderW)
+        } else if paperVis > 0.005 {
+            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.08 : 0.30) * paperVis))
+            ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(spreadFill.x, spreadFill.y, spreadFill.z, spreadFill.w * paperVis), border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW)
         }
         let editorHitRect: CGRect
         if activeStage3D.amount > 0.001 {
@@ -572,72 +680,197 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         // Clamp orb inside stage before content-fit preset selection
         if orbCenter.x < Float(stage.minX) || orbCenter.x > Float(stage.maxX) || orbCenter.y < Float(stage.minY + 60) || orbCenter.y > Float(stage.maxY) {
-            orbCenter = SIMD2<Float>(Float(stage.midX), Float(stage.minY) + 70 + Float(stage.height - 70) * 0.48)
+            orbCenter = SIMD2<Float>(Float(stage.midX), Float(stage.minY) + 70 + Float(stage.height - 70) * 0.42)
         }
 
-        // Measured content-fit selection: pick the LARGEST editorial typography scale that fits 100% of all words!
-        var chosen = Self.spreadPresets.last!
-        var fullMeasure: (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int)? = nil
-        for candidate in Self.spreadPresets {
-            let m = measureLayout(preset: candidate, col1LimitY: Float(stage.maxY) - candidate.bottomPad, draw: false)
-            if m.nextWord >= cachedWords.count {
-                chosen = candidate
-                fullMeasure = m
-                break
-            }
-        }
-        let resolvedFullMeasure = fullMeasure ?? measureLayout(preset: chosen, col1LimitY: Float(stage.maxY) - chosen.bottomPad, draw: false)
+        let activeOrbR: Float
+        let isCompactHeader: Bool
+        if tAR > 0.35 {
+            // Spatial 3D AR Composition: grand floating 3D crystal serif headline + spacious single-column editable prose above the walnut desk!
+            let arBodyPt: CGFloat = stage.height < 520 ? 17.5 : 21.5
+            let arLineH: Float = Float(arBodyPt) * 1.44
+            let arTitlePt: CGFloat = stage.height < 520 ? 36.0 : 48.0
+            let arColW: Float = min(Float(stage.width) * 0.54, 620.0)
+            let arColX0: Float = Float(stage.midX) - arColW * 0.54
+            let arColX1: Float = arColX0 + arColW
+            let arTitleY: Float = Float(stage.minY) + (stage.height < 520 ? 18.0 : 28.0)
+            let arTextTop: Float = arTitleY + Float(arTitlePt) + 18.0
+            let arTextBot: Float = Float(deskHorizonY) - 34.0
+            activeOrbR = stage.height < 520 ? 44.0 : 52.0
+            isCompactHeader = stage.height < 520
 
-        // Serene editorial magazine spread header (stays cleanly on left page when folded in 3D so zero glyphs straddle the spine!)
-        let isCompactHeader = chosen.headerH < 72
-        let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
-        let titleMaxW = (t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2))
-        ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent)
-        ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, maxWidthPt: titleMaxW)
-        if t3D > 0.001 {
-            // Matching right-page running folio & split page rules in 3D open-book mode
-            let folio = "3D OPEN-BOOK METAL SPREAD · 120 HZ"
-            let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5))
-            ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D)
-            let rightSub = "True 1/w perspective typography with live ray–plane editing."
-            let rsw = Float(ctx.atlas.measureWidth(text: rightSub, role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0)))
-            ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85, maxWidthPt: colW)
+            let arInk = SIMD4<Float>(0.96, 0.98, 1.0, 0.98)
+            ctx.drawText("Living Typography", xPt: arColX0, yPt: arTitleY, role: .serifMedium, sizePt: arTitlePt, color: arInk, clipPt: spreadClip, layer: .cardOverlays)
 
-            let ruleY = stage.minY + CGFloat(chosen.headerH - 16)
-            ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
-            ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
-        } else {
-            ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border)
-        }
+            ensureWordCache(atlas: ctx.atlas, fontSizePt: arBodyPt)
+            laidOutSpans.removeAll(keepingCapacity: true)
+            lastFontSizePt = arBodyPt
+            lastLineHeightPt = arLineH
+            let effR = activeOrbR + 14.0
+            let selRange = textEditor.selectionUTF16
+            let hasSel = !selRange.isEmpty
+            let selCol = SIMD4<Float>(0.36, 0.68, 1.0, 0.34)
+            var caretDrawn = false
+            var wordIdx = 0
+            var renderedWords = 0
+            var y = arTextTop
 
-        let textTop = Float(stage.minY) + chosen.headerH
-        let textBot = Float(stage.maxY) - chosen.bottomPad
-        let lh = chosen.lineH
-
-        // Binary-search balanced column break in 8 tiny arithmetic iterations (< 0.02 ms) so both columns end evenly!
-        var balancedLimitY = textBot
-        if resolvedFullMeasure.nextWord >= cachedWords.count && resolvedFullMeasure.col1EndY > resolvedFullMeasure.col2EndY + lh * 1.5 {
-            var lo = textTop + lh * 4
-            var hi = textBot
-            for _ in 0..<8 {
-                let mid = (lo + hi) * 0.5
-                let res = measureLayout(preset: chosen, col1LimitY: mid, draw: false)
-                if res.nextWord < cachedWords.count || res.col2EndY > res.col1EndY + lh * 0.5 {
-                    lo = mid
+            while y + arLineH <= arTextBot && wordIdx < cachedWords.count {
+                if cachedWords[wordIdx].isParaBreak {
+                    let tok = cachedWords[wordIdx]
+                    wordIdx += 1
+                    let n = max(1, tok.newlineCount)
+                    let startBlankY = y
+                    if n == 2 {
+                        y += arLineH * 0.62
+                    } else if n >= 3 {
+                        y += arLineH * 0.62 + Float(n - 2) * arLineH
+                    }
+                    for nlIdx in 1...n {
+                        let nlUTF16 = tok.utf16Start + nlIdx
+                        let nlY: Float = (nlIdx == 1) ? startBlankY : (startBlankY + Float(nlIdx - 1) * arLineH)
+                        if nlY + arLineH <= arTextBot {
+                            laidOutSpans.append(ReflowSpan(text: "", utf16Start: nlUTF16, utf16End: nlUTF16, xPt: arColX0, yPt: nlY, widthPt: arColW, lineHeightPt: arLineH, fontSizePt: arBodyPt))
+                            if isTextFocused && !hasSel && !caretDrawn && textEditor.caretUTF16 == nlUTF16 {
+                                if showCaret {
+                                    ctx.addRect(CGRect(x: CGFloat(arColX0), y: CGFloat(nlY + 1), width: 2.0, height: CGFloat(arLineH - 4)), radiusPt: 1.0, fill: SIMD4<Float>(0.45, 0.78, 1.0, 0.95), clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
+                                }
+                                caretDrawn = true
+                            }
+                        }
+                    }
+                    continue
+                }
+                let lineMidY = y + arLineH * 0.5
+                let dy = abs(lineMidY - orbCenter.y)
+                var spans: [(Float, Float)] = []
+                if dy < effR {
+                    let halfChord = sqrtf(max(0, effR * effR - dy * dy))
+                    let cutL = orbCenter.x - halfChord
+                    let cutR = orbCenter.x + halfChord
+                    if cutL > arColX0 + 36 { spans.append((arColX0, min(arColX1, cutL))) }
+                    if cutR < arColX1 - 36 { spans.append((max(arColX0, cutR), arColX1)) }
                 } else {
-                    hi = mid
+                    spans.append((arColX0, arColX1))
+                }
+
+                for (sx0, sx1) in spans {
+                    var cursor = sx0
+                    let avail = sx1 - sx0
+                    guard avail > 36 else { continue }
+                    var lineText = ""
+                    var spanStartUTF16 = -1
+                    var spanEndUTF16 = -1
+                    while wordIdx < cachedWords.count {
+                        let w = cachedWords[wordIdx]
+                        if w.isParaBreak { break }
+                        let needed = lineText.isEmpty ? w.widthPt : (spaceWidthPt + w.widthPt)
+                        if cursor - sx0 + needed > avail { break }
+                        if spanStartUTF16 < 0 { spanStartUTF16 = w.utf16Start }
+                        spanEndUTF16 = w.utf16End
+                        lineText += lineText.isEmpty ? w.word : (" " + w.word)
+                        cursor += needed
+                        wordIdx += 1
+                        renderedWords += 1
+                    }
+                    if !lineText.isEmpty {
+                        let spanW = cursor - sx0
+                        laidOutSpans.append(ReflowSpan(text: lineText, utf16Start: spanStartUTF16, utf16End: spanEndUTF16, xPt: sx0, yPt: y, widthPt: spanW, lineHeightPt: arLineH, fontSizePt: arBodyPt))
+                        if hasSel && selRange.lowerBound < spanEndUTF16 && selRange.upperBound > spanStartUTF16 {
+                            let nsLine = lineText as NSString
+                            let localS = max(0, min(nsLine.length, selRange.lowerBound - spanStartUTF16))
+                            let localE = max(localS, min(nsLine.length, selRange.upperBound - spanStartUTF16))
+                            let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: arBodyPt)) : 0
+                            let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: arBodyPt)) : 4.0
+                            let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(arLineH - 3))
+                            ctx.addRect(selR, radiusPt: 3.0, fill: selCol, clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
+                        }
+                        ctx.drawText(lineText, xPt: sx0, yPt: y, role: .serifMedium, sizePt: arBodyPt, color: arInk, clipPt: spreadClip, layer: .cardOverlays)
+                        if isTextFocused && showCaret && !hasSel && !caretDrawn {
+                            let cOff = textEditor.caretUTF16
+                            if cOff >= spanStartUTF16 && cOff <= spanEndUTF16 + 1 {
+                                let nsLine = lineText as NSString
+                                let localC = max(0, min(nsLine.length, cOff - spanStartUTF16))
+                                let cx = sx0 + (localC > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localC), role: .serifMedium, sizePt: arBodyPt)) : 0)
+                                ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.2, height: CGFloat(arBodyPt * 1.25)), radiusPt: 1.0, fill: SIMD4<Float>(0.45, 0.78, 1.0, 0.96), clipPt: spreadClip, layer: .cardOverlays, bypassEraMorph: true)
+                                caretDrawn = true
+                            }
+                        }
+                    }
+                }
+                y += arLineH
+            }
+            lastRenderedWordCount = renderedWords
+
+            // Floating crystalline page folio ("27") hovering gracefully just above the walnut tabletop!
+            let folioStr = "27"
+            let fw = Float(ctx.atlas.measureWidth(text: folioStr, role: .serifMedium, sizePt: 16.0))
+            ctx.drawText(folioStr, xPt: arColX0 + arColW * 0.5 - fw * 0.5, yPt: Float(deskHorizonY) - 22.0, role: .serifMedium, sizePt: 16.0, color: SIMD4<Float>(0.96, 0.97, 1.0, 0.96), clipPt: spreadClip, layer: .cardOverlays)
+        } else {
+            // Measured content-fit selection: pick the LARGEST editorial typography scale that fits 100% of all words!
+            var chosen = Self.spreadPresets.last!
+            var fullMeasure: (col1EndY: Float, col2EndY: Float, nextWord: Int, renderedWords: Int)? = nil
+            for candidate in Self.spreadPresets {
+                let m = measureLayout(preset: candidate, col1LimitY: Float(stage.maxY) - candidate.bottomPad, draw: false)
+                if m.nextWord >= cachedWords.count {
+                    chosen = candidate
+                    fullMeasure = m
+                    break
                 }
             }
-            balancedLimitY = hi
+            let resolvedFullMeasure = fullMeasure ?? measureLayout(preset: chosen, col1LimitY: Float(stage.maxY) - chosen.bottomPad, draw: false)
+
+            // Serene editorial magazine spread header (stays cleanly on left page when folded in 3D so zero glyphs straddle the spine!)
+            isCompactHeader = chosen.headerH < 72
+            let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
+            let titleMaxW = (t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2))
+            ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent)
+            ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, maxWidthPt: titleMaxW)
+            if t3D > 0.001 {
+                // Matching right-page running folio & split page rules in 3D open-book mode
+                let folio = "3D OPEN-BOOK METAL SPREAD · 120 HZ"
+                let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5))
+                ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D)
+                let rightSub = "True 1/w perspective typography with live ray–plane editing."
+                let rsw = Float(ctx.atlas.measureWidth(text: rightSub, role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0)))
+                ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85, maxWidthPt: colW)
+
+                let ruleY = stage.minY + CGFloat(chosen.headerH - 16)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, layer: .baseChrome)
+            } else {
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border)
+            }
+
+            let textTop = Float(stage.minY) + chosen.headerH
+            let textBot = Float(stage.maxY) - chosen.bottomPad
+            let lh = chosen.lineH
+
+            // Binary-search balanced column break in 8 tiny arithmetic iterations (< 0.02 ms) so both columns end evenly!
+            var balancedLimitY = textBot
+            if resolvedFullMeasure.nextWord >= cachedWords.count && resolvedFullMeasure.col1EndY > resolvedFullMeasure.col2EndY + lh * 1.5 {
+                var lo = textTop + lh * 4
+                var hi = textBot
+                for _ in 0..<8 {
+                    let mid = (lo + hi) * 0.5
+                    let res = measureLayout(preset: chosen, col1LimitY: mid, draw: false)
+                    if res.nextWord < cachedWords.count || res.col2EndY > res.col1EndY + lh * 0.5 {
+                        lo = mid
+                    } else {
+                        hi = mid
+                    }
+                }
+                balancedLimitY = hi
+            }
+            let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
+            lastRenderedWordCount = finalPass.renderedWords
+            activeOrbR = chosen.orbR
         }
-        let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
-        lastRenderedWordCount = finalPass.renderedWords
 
         // Analytical Ray-Traced 3D Crystal Sphere — morphs seamlessly from 2D Liquid Glass orb into a physical
-        // Zeiss optical glass sphere refracting the live 3D extruded serif letters underneath with RGB dispersion!
-        let activeOrbR = chosen.orbR
+        // Zeiss optical glass sphere refracting the live typography & twilight study room with RGB dispersion!
         orbRadius = activeOrbR
-        let orbLiftZ: Float = 2.0 * t3D
+        let orbLiftZ: Float = 2.0 * t3D + 12.0 * tAR
         let orbProj = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y)), liftZPt: orbLiftZ)
         let projOrbR = activeOrbR * activeStage3D.scaleFactor / orbProj.w
         lastProjectedOrbCenterPt = orbProj.screenPt
@@ -649,10 +882,11 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             width: CGFloat(projOrbR * 2),
             height: CGFloat(projOrbR * 2)
         )
-        let orbClip: CGRect? = (t3D > 0.001) ? nil : stage
+        let orbClip: CGRect? = (effective3D > 0.001) ? nil : stage
         let is1984Orb = AppleUIEra.semanticWeights(for: ctx.eraProgress).w84 > 0.5
+        let flatOrbVis = max(0.0, 1.0 - effective3D)
         if !is1984Orb {
-            if t3D > 0.01 {
+            if t3D > 0.01 && paperVis > 0.05 {
                 // Tight contact AO + directional cast shadow + luminous focused optical caustic directly on the 3D paper!
                 let aoRect = CGRect(
                     x: CGFloat(orbCenter.x - activeOrbR * 0.94 + 2.0 * t3D),
@@ -660,7 +894,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     width: CGFloat(activeOrbR * 1.88),
                     height: CGFloat(activeOrbR * 1.88)
                 )
-                ctx.addSoftShadow(aoRect, radiusPt: activeOrbR * 0.94, sigmaPt: 11, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.28 : 0.68) * t3D), layer: .baseChrome)
+                ctx.addSoftShadow(aoRect, radiusPt: activeOrbR * 0.94, sigmaPt: 11, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.28 : 0.68) * t3D * paperVis), layer: .baseChrome)
                 let castR = activeOrbR * (1.0 + 0.09 * t3D)
                 let castRect = CGRect(
                     x: CGFloat(orbCenter.x - castR + 14.0 * t3D),
@@ -668,7 +902,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     width: CGFloat(castR * 2),
                     height: CGFloat(castR * 2)
                 )
-                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 18 + 8 * t3D, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * t3D), layer: .baseChrome)
+                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 18 + 8 * t3D, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * t3D * paperVis), layer: .baseChrome)
                 let causticR = activeOrbR * 0.44
                 let causticRect = CGRect(
                     x: CGFloat(orbCenter.x - causticR + 10.0 * t3D),
@@ -677,26 +911,55 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     height: CGFloat(causticR * 2)
                 )
                 let causticCol = ctx.palette.isLight
-                    ? SIMD4<Float>(1.0, 0.96, 0.84, 0.52 * t3D)
-                    : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * t3D)
+                    ? SIMD4<Float>(1.0, 0.96, 0.84, 0.52 * t3D * paperVis)
+                    : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * t3D * paperVis)
                 ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: .baseChrome)
-            } else {
-                ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.18 : 0.44), layer: .cards)
+            } else if flatOrbVis > 0.01 {
+                ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.18 : 0.44) * flatOrbVis), layer: .cards)
             }
-            ctx.addCrystalSphere3D(
-                orbRect,
-                morph3D: t3D,
-                orbitYaw: activeStage3D.yawRad,
-                orbitPitch: activeStage3D.pitchRad,
-                isHovered: hoveredID == "lab10_reflow_orb",
-                clipPt: orbClip,
-                layer: .glassChrome
-            )
+            // Original flat 2D Reflow orb (420v procedural video + Apple Liquid Glass lens), seamlessly morphing into 3D crystal sphere!
+            if flatOrbVis > 0.01 {
+                ctx.addCard(
+                    orbRect,
+                    radiusPt: projOrbR,
+                    border: SIMD4<Float>(1, 1, 1, 0.36 * flatOrbVis),
+                    borderWidthPt: 0.9,
+                    shadowStrength: 0.35 * flatOrbVis,
+                    videoFrame: orbVideoFrame,
+                    proceduralSeed: orbVideoFrame == nil ? (6.35 / 13.7) : nil,
+                    opacity: (ctx.palette.isLight ? 0.38 : 0.54) * flatOrbVis,
+                    clipPt: orbClip,
+                    layer: .cards
+                )
+                ctx.addLiquidGlass(
+                    orbRect,
+                    radiusPt: projOrbR,
+                    tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.14) : SIMD4<Float>(0.16, 0.22, 0.36, 0.14),
+                    border: SIMD4<Float>(1, 1, 1, 0.42),
+                    borderWidthPt: 1.0,
+                    strength: 1.0,
+                    opacity: flatOrbVis,
+                    clipPt: orbClip,
+                    layer: .glassChrome
+                )
+            }
+            if effective3D > 0.01 {
+                ctx.addCrystalSphere3D(
+                    orbRect,
+                    morph3D: effective3D,
+                    orbitYaw: activeStage3D.yawRad,
+                    orbitPitch: activeStage3D.pitchRad,
+                    isHovered: hoveredID == "lab10_reflow_orb",
+                    opacity: effective3D,
+                    clipPt: orbClip,
+                    layer: .glassChrome
+                )
+            }
         } else {
             ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, tint: SIMD4<Float>(0.97, 0.98, 1.0, 0.14), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, strength: 1.0, clipPt: orbClip, layer: .glassChrome)
         }
-        // In 3D mode, fade the drag icon gently out when idle so the unobstructed ray-traced crystal sphere shines!
-        let iconAlpha: Float = is1984Orb ? 1.0 : ((hoveredID == "lab10_reflow_orb" || isDraggingOrb) ? max(0.55, 0.85 * (1.0 - 0.35 * t3D)) : max(0.14, 0.82 * (1.0 - 0.82 * t3D)))
+        // Flat 2D mode shows crisp hand.draw cue; 3D / AR gently fades it when idle so the ray-traced crystal sphere shines!
+        let iconAlpha: Float = is1984Orb ? 1.0 : ((hoveredID == "lab10_reflow_orb" || isDraggingOrb) ? max(0.55, 0.85 * (1.0 - 0.35 * effective3D)) : max(0.14, 0.85 * (1.0 - 0.82 * effective3D)))
         ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: is1984Orb ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, iconAlpha), clipPt: orbClip, layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "lab10_reflow_orb", rectPt: orbRect, clipRectPt: orbClip, zOrder: 10, role: .button, label: "Draggable Glass Sphere"))
     }
@@ -847,6 +1110,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             return true
         case "lab10_toggle_3d":
             set3DMode(!is3DMode)
+            return true
+        case "lab10_toggle_ar":
+            setARMode(!isARMode)
             return true
         case "lab10_reflow_editor":
             isTextFocused = true

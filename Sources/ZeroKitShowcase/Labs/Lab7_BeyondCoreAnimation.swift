@@ -59,12 +59,57 @@ public final class BeyondCoreAnimationLab {
     public var mode: Mode = .metaballs
     public var reduceMotion: Bool = false
 
-    // Sub-mode 1: SDF Liquid Glass Metaballs with throw velocity
+    public enum LiquidBackdrop: Int, CaseIterable, Sendable {
+        case editorial = 0
+        case botanical = 1
+        case prism = 2
+
+        public var label: String {
+            switch self {
+            case .editorial: return "Editorial"
+            case .botanical: return "Botanical"
+            case .prism: return "Prism"
+            }
+        }
+    }
+
+    private struct LiquidToolOrb {
+        let id: String
+        let symbol: String
+        let label: String
+        let dockSlotX: Float
+        let isPermanent: Bool
+        var isDocked: Bool
+        var pos: SIMD2<Float>        // offset from stage center (pt)
+        var vel: SIMD2<Float>
+        var radiusPt: Float
+        var jiggleAmp: Float = 0
+        var jigglePhase: Float = 0
+    }
+
+    private struct LiquidRipple {
+        var centerPt: SIMD2<Float>
+        var age: Float
+        var amplitude: Float
+    }
+
+    // Sub-mode 1: N-Body Liquid-Crystal Toolbar & Mitosis Controls (Mode 10 SDF Field)
     public var autoOrbit: Bool = true
-    public var orbPos = SIMD2<Float>(0, 0) // offset from stage center
+    public var orbPos = SIMD2<Float>(154, -46) // primary satellite offset (kept for public compatibility)
     public var orbVel = SIMD2<Float>(0, 0)
     public var smoothK: Float = 44.0
-    public var liquidFrost: Float = 1.0 // 0 = crystal clear lens .. 1 = 1:1 Apple Regular Liquid Glass
+    public var liquidFrost: Float = 0.18 // 0 = crystal liquid dome .. 1 = calibrated Apple frosted glass
+    public var liquidBackdrop: LiquidBackdrop = .editorial
+    private var liquidOrbs: [LiquidToolOrb] = []
+    private var liquidRipples: [LiquidRipple] = []
+    private var dockOffset = SIMD2<Float>(0, 0)
+    private var dockVel = SIMD2<Float>(0, 0)
+    private var dockJiggleAmp: Float = 0
+    private var dockJigglePhase: Float = 0
+    private var draggingLiquidOrbIndex: Int? = nil
+    private var liquidDragStartPt: CGPoint = .zero
+    private var liquidDragMoved: Bool = false
+    private var liquidBudCounter: Int = 0
     private var frostSliderRect: CGRect = .zero
     private var isDraggingFrostSlider: Bool = false
     private var isDraggingOrb: Bool = false
@@ -137,12 +182,95 @@ public final class BeyondCoreAnimationLab {
     private var lastPointerMoveTime: CFTimeInterval = -10.0
 
     public init() {
+        resetLiquidToolbar(emitRipple: false)
         resetSwipeInbox(animated: false)
         for r in 0..<9 {
             for c in 0..<16 {
                 shards.append(Shard(row: r, col: c, x: 0, y: 0, vx: 0, vy: 0, seed: Float(r * 16 + c) * 0.21))
             }
         }
+    }
+
+    private func resetLiquidToolbar(emitRipple: Bool) {
+        liquidOrbs = [
+            LiquidToolOrb(id: "auto",     symbol: "sparkles",                           label: "Auto",  dockSlotX: -93, isPermanent: true, isDocked: true,  pos: SIMD2<Float>(-93, 0),    vel: .zero, radiusPt: 30),
+            LiquidToolOrb(id: "backdrop", symbol: "photo.on.rectangle.angled",          label: "Scene", dockSlotX: -31, isPermanent: true, isDocked: true,  pos: SIMD2<Float>(-31, 0),    vel: .zero, radiusPt: 30),
+            LiquidToolOrb(id: "mitosis",  symbol: "plus",                               label: "Bud",   dockSlotX:  31, isPermanent: true, isDocked: true,  pos: SIMD2<Float>( 31, 0),    vel: .zero, radiusPt: 30),
+            LiquidToolOrb(id: "fuse",     symbol: "arrow.down.right.and.arrow.up.left", label: "Fuse",  dockSlotX:  93, isPermanent: true, isDocked: true,  pos: SIMD2<Float>( 93, 0),    vel: .zero, radiusPt: 30),
+            // Two live crystal satellite orbs positioned at iconic stretched meniscus bridge distance on Frame 0!
+            LiquidToolOrb(id: "sat_lens", symbol: "wand.and.stars",                     label: "Lens",  dockSlotX: 158, isPermanent: true, isDocked: false, pos: SIMD2<Float>(154, -46),  vel: .zero, radiusPt: 44),
+            LiquidToolOrb(id: "sat_drop", symbol: "drop.fill",                          label: "Drop",  dockSlotX: -162, isPermanent: true, isDocked: false, pos: SIMD2<Float>(-160, 52), vel: .zero, radiusPt: 40)
+        ]
+        orbPos = SIMD2<Float>(154, -46)
+        dockOffset = .zero
+        dockVel = .zero
+        if emitRipple && stageRectPt.width > 20 {
+            emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX), Float(stageRectPt.midY)), amplitude: 1.0)
+            dockJiggleAmp = 0.14
+            dockJigglePhase = 0
+        }
+    }
+
+    private func emitLiquidRipple(at centerPt: SIMD2<Float>, amplitude: Float = 0.85) {
+        if liquidRipples.count >= 3 { liquidRipples.removeFirst() }
+        liquidRipples.append(LiquidRipple(centerPt: centerPt, age: 0.0, amplitude: amplitude))
+    }
+
+    private func spawnMitosisOrb() {
+        let maxTotal = 9 // + 1 central dock = 10 SDF shapes max
+        if liquidOrbs.count >= maxTotal {
+            fuseAllLiquidOrbs()
+            return
+        }
+        let symbols = ["circle.hexagongrid.fill", "sun.max.fill", "waveform", "aperture", "flame.fill"]
+        let idx = liquidBudCounter
+        liquidBudCounter += 1
+        let angle = Float(idx) * 2.09439 + 0.55
+        let launchSpeed: Float = 290.0
+        let startPos = SIMD2<Float>(cosf(angle) * 58.0, sinf(angle) * 34.0)
+        let vel = SIMD2<Float>(cosf(angle) * launchSpeed, sinf(angle) * launchSpeed * 0.72)
+        liquidOrbs.append(LiquidToolOrb(
+            id: "bud_\(idx)",
+            symbol: symbols[idx % symbols.count],
+            label: "Orb",
+            dockSlotX: 0,
+            isPermanent: false,
+            isDocked: false,
+            pos: startPos,
+            vel: vel,
+            radiusPt: 34.0,
+            jiggleAmp: 0.24,
+            jigglePhase: 0
+        ))
+        dockJiggleAmp = 0.14
+        dockJigglePhase = 0
+        if stageRectPt.width > 20 {
+            emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX) + startPos.x, Float(stageRectPt.midY) + startPos.y), amplitude: 1.0)
+        }
+        fireSwipeHaptic()
+    }
+
+    private func fuseAllLiquidOrbs() {
+        autoOrbit = false
+        liquidOrbs.removeAll { !$0.isPermanent }
+        for i in 0..<liquidOrbs.count {
+            if i < 4 {
+                liquidOrbs[i].isDocked = true
+                let target = SIMD2<Float>(liquidOrbs[i].dockSlotX, 0)
+                liquidOrbs[i].vel = (target - liquidOrbs[i].pos) * 5.0
+                liquidOrbs[i].jiggleAmp = 0.18
+            } else {
+                let target = (i == 4) ? SIMD2<Float>(148, -42) : SIMD2<Float>(-152, 48)
+                liquidOrbs[i].vel = (target - liquidOrbs[i].pos) * 4.5
+                liquidOrbs[i].jiggleAmp = 0.18
+            }
+        }
+        dockJiggleAmp = 0.16
+        dockJigglePhase = 0
+        if stageRectPt.width > 20 {
+            emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX), Float(stageRectPt.midY)), amplitude: 1.1)
+        }
+        fireSwipeHaptic()
     }
 
     public func resetSwipeInbox(animated: Bool = true) {
@@ -237,23 +365,99 @@ public final class BeyondCoreAnimationLab {
         var active = false
         switch mode {
         case .metaballs:
-            if autoOrbit && !isDraggingOrb {
-                orbitTime += dt
-                orbPos.x = cosf(orbitTime * 1.35) * 145.0
-                orbPos.y = sinf(orbitTime * 2.05) * 58.0
-                active = true
-            } else if !isDraggingOrb {
-                if length(orbVel) > 4.0 {
-                    orbPos += orbVel * dt
-                    orbVel *= expf(-3.2 * dt)
-                    let maxX = max(120, Float(stageRectPt.width) * 0.42)
-                    let maxY = max(80, Float(stageRectPt.height) * 0.38)
-                    if orbPos.x < -maxX { orbPos.x = -maxX; orbVel.x = abs(orbVel.x) * 0.78 }
-                    if orbPos.x >  maxX { orbPos.x =  maxX; orbVel.x = -abs(orbVel.x) * 0.78 }
-                    if orbPos.y < -maxY { orbPos.y = -maxY; orbVel.y = abs(orbVel.y) * 0.78 }
-                    if orbPos.y >  maxY { orbPos.y =  maxY; orbVel.y = -abs(orbVel.y) * 0.78 }
+            // Advance traveling capillary ripple waves
+            for ri in (0..<liquidRipples.count).reversed() {
+                liquidRipples[ri].age += dt
+                if liquidRipples[ri].age > 1.75 {
+                    liquidRipples.remove(at: ri)
+                } else {
                     active = true
                 }
+            }
+            // Damped elastic parent dock recoil spring
+            let dockF = -dockOffset * 220.0 - dockVel * 17.5
+            dockVel += dockF * dt
+            dockOffset += dockVel * dt
+            if length(dockOffset) > 0.15 || length(dockVel) > 0.5 { active = true } else { dockOffset = .zero; dockVel = .zero }
+            if dockJiggleAmp > 0.002 {
+                dockJigglePhase += dt * 24.0
+                dockJiggleAmp *= expf(-6.2 * dt)
+                active = true
+            } else {
+                dockJiggleAmp = 0
+            }
+
+            let maxX = max(140.0, Float(stageRectPt.width) * 0.43)
+            let maxY = max(90.0, Float(stageRectPt.height) * 0.39)
+
+            if autoOrbit && draggingLiquidOrbIndex == nil {
+                orbitTime += dt
+                active = true
+            }
+
+            for i in 0..<liquidOrbs.count {
+                if liquidOrbs[i].jiggleAmp > 0.002 {
+                    liquidOrbs[i].jigglePhase += dt * 26.0
+                    liquidOrbs[i].jiggleAmp *= expf(-5.8 * dt)
+                    active = true
+                } else {
+                    liquidOrbs[i].jiggleAmp = 0
+                }
+                if draggingLiquidOrbIndex == i {
+                    active = true
+                    continue
+                }
+                if liquidOrbs[i].isDocked {
+                    let target = SIMD2<Float>(liquidOrbs[i].dockSlotX, 0) + dockOffset
+                    let delta = target - liquidOrbs[i].pos
+                    liquidOrbs[i].vel += (delta * 260.0 - liquidOrbs[i].vel * 20.0) * dt
+                    liquidOrbs[i].pos += liquidOrbs[i].vel * dt
+                    if length(delta) > 0.25 || length(liquidOrbs[i].vel) > 0.8 { active = true }
+                } else if autoOrbit && (liquidOrbs[i].id == "sat_lens" || liquidOrbs[i].id == "sat_drop") {
+                    let t = orbitTime
+                    let target: SIMD2<Float>
+                    if liquidOrbs[i].id == "sat_lens" {
+                        target = SIMD2<Float>(154.0 + cosf(t * 1.15) * 48.0 - 24.0, -46.0 + sinf(t * 1.55) * 58.0)
+                    } else {
+                        target = SIMD2<Float>(-160.0 + sinf(t * 0.95) * 44.0 + 18.0, 52.0 + cosf(t * 1.35) * 54.0)
+                    }
+                    let prev = liquidOrbs[i].pos
+                    liquidOrbs[i].pos += (target - liquidOrbs[i].pos) * min(1.0, dt * 6.5)
+                    liquidOrbs[i].vel = (liquidOrbs[i].pos - prev) / max(0.004, dt)
+                    active = true
+                } else {
+                    for j in 0..<liquidOrbs.count where j != i && !liquidOrbs[j].isDocked {
+                        let dVec = liquidOrbs[j].pos - liquidOrbs[i].pos
+                        let dist = length(dVec)
+                        let minSep = liquidOrbs[i].radiusPt + liquidOrbs[j].radiusPt + 12.0
+                        if dist > 4.0 && dist < minSep {
+                            let push = (minSep - dist) / minSep
+                            liquidOrbs[i].vel -= (dVec / dist) * push * 320.0 * dt
+                        } else if dist >= minSep && dist < minSep + 64.0 {
+                            liquidOrbs[i].vel += (dVec / dist) * 28.0 * dt
+                        }
+                    }
+                    liquidOrbs[i].pos += liquidOrbs[i].vel * dt
+                    liquidOrbs[i].vel *= expf(-2.6 * dt)
+                    let rLimX = maxX - liquidOrbs[i].radiusPt
+                    let rLimY = maxY - liquidOrbs[i].radiusPt
+                    var bounced = false
+                    if liquidOrbs[i].pos.x < -rLimX { liquidOrbs[i].pos.x = -rLimX; liquidOrbs[i].vel.x = abs(liquidOrbs[i].vel.x) * 0.78; bounced = true }
+                    if liquidOrbs[i].pos.x >  rLimX { liquidOrbs[i].pos.x =  rLimX; liquidOrbs[i].vel.x = -abs(liquidOrbs[i].vel.x) * 0.78; bounced = true }
+                    if liquidOrbs[i].pos.y < -rLimY { liquidOrbs[i].pos.y = -rLimY; liquidOrbs[i].vel.y = abs(liquidOrbs[i].vel.y) * 0.78; bounced = true }
+                    if liquidOrbs[i].pos.y >  rLimY { liquidOrbs[i].pos.y =  rLimY; liquidOrbs[i].vel.y = -abs(liquidOrbs[i].vel.y) * 0.78; bounced = true }
+                    if bounced {
+                        liquidOrbs[i].jiggleAmp = min(0.24, liquidOrbs[i].jiggleAmp + 0.14)
+                        if stageRectPt.width > 20 {
+                            emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX) + liquidOrbs[i].pos.x, Float(stageRectPt.midY) + liquidOrbs[i].pos.y), amplitude: 0.65)
+                        }
+                    }
+                    if length(liquidOrbs[i].vel) > 3.5 { active = true }
+                }
+            }
+            if liquidOrbs.count > 4 {
+                orbPos = liquidOrbs[4].pos
+                orbVel = liquidOrbs[4].vel
             }
         case .reflow:
             break
@@ -432,17 +636,22 @@ public final class BeyondCoreAnimationLab {
     }
 
     private func buildMetaballs(ctx: RenderContext, bar: CGRect, stage: CGRect, rightControlsMinX: CGFloat, hoveredID: String?, device: MTLDevice?) {
-        let orbitBtn = CGRect(x: bar.maxX - 124, y: bar.minY + 4, width: 124, height: 30)
-        ctx.button(id: "lab7_toggle_orbit", rect: orbitBtn, label: autoOrbit ? "Auto-Orbit" : "Free Drag", symbol: autoOrbit ? "sparkles" : "hand.draw", style: autoOrbit ? .accent : .glass, isSelected: autoOrbit, isHovered: hoveredID == "lab7_toggle_orbit", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        if liquidOrbs.isEmpty { resetLiquidToolbar(emitRipple: false) }
+        let compact = (bar.maxX - rightControlsMinX) < 520
 
-        // Interactive Liquid Glass Frost / Opacity slider right beside Auto-Orbit!
-        let sliderW = min(190.0, max(0.0, orbitBtn.minX - rightControlsMinX - 16.0))
-        if sliderW >= 120 {
-            let sliderBox = CGRect(x: orbitBtn.minX - sliderW - 10, y: bar.minY + 4, width: sliderW, height: 30)
+        // Keep top-right bar ultra-minimal so the Liquid Dock itself is unmistakably the single living toolbar!
+        let sceneW: CGFloat = compact ? 92 : 108
+        let sceneBtn = CGRect(x: bar.maxX - sceneW, y: bar.minY + 4, width: sceneW, height: 30)
+        ctx.button(id: "lab7_liquid_backdrop", rect: sceneBtn, label: liquidBackdrop.label, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "lab7_liquid_backdrop", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+
+        // Interactive Crystal <-> Frost Optics slider
+        let sliderW = min(168.0, max(0.0, sceneBtn.minX - rightControlsMinX - 8.0))
+        if sliderW >= 112 {
+            let sliderBox = CGRect(x: sceneBtn.minX - sliderW - 6, y: bar.minY + 4, width: sliderW, height: 30)
             ctx.addLiquidGlass(sliderBox, radiusPt: 15, layer: .glassChrome)
             let frostLbl = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
-            ctx.drawText("Frost", xPt: Float(sliderBox.minX + 12), yPt: Float(sliderBox.minY + 8), role: .semibold, sizePt: 10.5, color: frostLbl.color, layer: .glassChrome, vibrancy: frostLbl.vibrancy)
-            let trackR = CGRect(x: sliderBox.minX + 48, y: sliderBox.midY - 2, width: sliderBox.width - 62, height: 4)
+            ctx.drawText("Frost", xPt: Float(sliderBox.minX + 11), yPt: Float(sliderBox.minY + 8), role: .semibold, sizePt: 10.5, color: frostLbl.color, layer: .glassChrome, vibrancy: frostLbl.vibrancy)
+            let trackR = CGRect(x: sliderBox.minX + 46, y: sliderBox.midY - 2, width: sliderBox.width - 58, height: 4)
             frostSliderRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
             ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
             let fillW = trackR.width * CGFloat(max(0, min(1, liquidFrost)))
@@ -454,54 +663,148 @@ public final class BeyondCoreAnimationLab {
             frostSliderRect = .zero
         }
 
-        // Full-bleed high-frequency Greenhouse Dew macro photography so crystal meniscus refraction & magnification shine!
-        let posterRect = stage
-        let photoTex = ShowcasePhotoLibrary.shared.texture(named: "04_botanical_macro.jpg", device: device)
-        ctx.addCard(
-            posterRect,
-            radiusPt: 22,
-            border: ctx.palette.borderStrong,
-            borderWidthPt: 0.75,
-            shadowStrength: 0.55,
-            rgbaTexture: photoTex,
-            proceduralSeed: photoTex == nil ? (0.35 / 13.7) : nil,
+        // MARK: High-Contrast Optical Backdrop Canvas (Editorial Swiss Optics / Botanical Dew / Color Prism)
+        switch liquidBackdrop {
+        case .editorial:
+            let bgTop = ctx.palette.isLight ? SIMD4<Float>(0.975, 0.972, 0.962, 1) : SIMD4<Float>(0.055, 0.060, 0.078, 1)
+            let bgBot = ctx.palette.isLight ? SIMD4<Float>(0.935, 0.938, 0.952, 1) : SIMD4<Float>(0.035, 0.038, 0.052, 1)
+            ctx.addRect(stage, radiusPt: 22, fill: bgTop, fillBottom: bgBot, border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+
+            let gridCol = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.065) : SIMD4<Float>(1, 1, 1, 0.065)
+            let step: CGFloat = 44.0
+            var gx = stage.minX + step
+            while gx < stage.maxX - 4 {
+                ctx.addRect(CGRect(x: gx, y: stage.minY + 1, width: 0.75, height: stage.height - 2), fill: gridCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+                gx += step
+            }
+            var gy = stage.minY + step
+            while gy < stage.maxY - 4 {
+                ctx.addRect(CGRect(x: stage.minX + 1, y: gy, width: stage.width - 2, height: 0.75), fill: gridCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+                gy += step
+            }
+
+            let swatches: [SIMD4<Float>] = [
+                SIMD4(1.00, 0.23, 0.19, 0.90),
+                SIMD4(1.00, 0.58, 0.00, 0.90),
+                SIMD4(0.20, 0.78, 0.35, 0.90),
+                SIMD4(0.00, 0.48, 1.00, 0.90),
+                SIMD4(0.69, 0.32, 0.87, 0.90)
+            ]
+
+            let inkHi = ctx.palette.isLight ? SIMD4<Float>(0.07, 0.08, 0.10, 0.94) : SIMD4<Float>(0.96, 0.97, 1.0, 0.94)
+            let inkMid = ctx.palette.isLight ? SIMD4<Float>(0.22, 0.24, 0.30, 0.78) : SIMD4<Float>(0.76, 0.80, 0.88, 0.74)
+            let displaySz: CGFloat = min(92, max(54, stage.width * 0.074))
+            let word1 = "LIQUID"
+            let w1 = Float(ctx.atlas.measureWidth(text: word1, role: .bold, sizePt: displaySz))
+            let headY = Float(stage.minY + max(24, stage.height * 0.045))
+            ctx.drawText(word1, xPt: Float(stage.midX) - w1 * 0.5, yPt: headY, role: .bold, sizePt: displaySz, color: inkHi, clipPt: stage, layer: .baseChrome)
+
+            let word2 = "Optics & Mitosis"
+            let w2Sz: CGFloat = min(44, max(28, stage.width * 0.036))
+            let w2 = Float(ctx.atlas.measureWidth(text: word2, role: .serifMedium, sizePt: w2Sz))
+            ctx.drawText(word2, xPt: Float(stage.midX) - w2 * 0.5, yPt: headY + Float(displaySz * 1.02), role: .serifMedium, sizePt: w2Sz, color: ctx.palette.accent, clipPt: stage, layer: .baseChrome)
+
+            // Crisp horizontal optical specimen band behind the Liquid Dock so curved bevels & meniscus refract rich geometry & color without amputating the headline!
+            let ruleCol = ctx.palette.isLight ? SIMD4<Float>(0.08, 0.10, 0.14, 0.18) : SIMD4<Float>(1, 1, 1, 0.18)
+            ctx.addRect(CGRect(x: stage.minX + 42, y: stage.midY - 36, width: stage.width - 84, height: 1.0), fill: ruleCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: stage.minX + 42, y: stage.midY + 36, width: stage.width - 84, height: 1.0), fill: ruleCol, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+            let swW = min(96.0, (stage.width - 140) / 5.5)
+            let swTotal = swW * 5.0 + 24.0
+            let swX0 = stage.midX - swTotal * 0.5
+            for (si, col) in swatches.enumerated() {
+                let sr = CGRect(x: swX0 + CGFloat(si) * (swW + 6), y: stage.midY - 4, width: swW, height: 8)
+                ctx.addRect(sr, radiusPt: 4, fill: col, clipPt: stage, layer: .baseChrome, bypassEraMorph: true)
+            }
+
+            let stripH = min(116.0, max(70.0, stage.height * 0.195))
+            let stripR = CGRect(x: stage.minX + 26, y: stage.maxY - stripH - 20, width: stage.width - 52, height: stripH)
+            let subLine = "Tear any tool out of the glass dock · Click + to bud live orbs · Fling to fuse at 120 Hz"
+            let swLine = Float(ctx.atlas.measureWidth(text: subLine, role: .medium, sizePt: 13.5))
+            ctx.drawText(subLine, xPt: Float(stage.midX) - swLine * 0.5, yPt: Float(stripR.minY - 30), role: .medium, sizePt: 13.5, color: inkMid, clipPt: stage, layer: .baseChrome)
+
+            if let dewTex = ShowcasePhotoLibrary.shared.texture(named: "04_botanical_macro.jpg", device: device) {
+                ctx.addCard(stripR, radiusPt: 14, border: ctx.palette.border, borderWidthPt: 0.75, shadowStrength: 0.22, rgbaTexture: dewTex, opacity: 0.94, clipPt: stage, layer: .cards)
+            }
+        case .botanical, .prism:
+            let texName = (liquidBackdrop == .botanical) ? "04_botanical_macro.jpg" : "07_color_prism.jpg"
+            let photoTex = ShowcasePhotoLibrary.shared.texture(named: texName, device: device)
+            ctx.addCard(
+                stage,
+                radiusPt: 22,
+                border: ctx.palette.borderStrong,
+                borderWidthPt: 0.75,
+                shadowStrength: 0.55,
+                rgbaTexture: photoTex,
+                proceduralSeed: photoTex == nil ? (0.35 / 13.7) : nil,
+                opacity: 1.0,
+                clipPt: stage,
+                layer: .cards
+            )
+        }
+
+        // MARK: Build N-Body SDF Shape Array (Index 0 = Elastic Central Liquid Toolbar + 1..9 Live Tool/Mitosis Orbs!)
+        let cx = Float(stage.midX)
+        let cy = Float(stage.midY)
+        let dockWobble = 1.0 + sinf(dockJigglePhase) * dockJiggleAmp
+        let dockHalfW: Float = 132.0 * dockWobble
+        let dockHalfH: Float = 38.0 / max(0.85, dockWobble)
+        let dockCenter = SIMD2<Float>(cx + dockOffset.x, cy + dockOffset.y)
+
+        var sdfShapes: [(centerPt: SIMD2<Float>, halfSizePt: SIMD2<Float>, radiusPt: Float, angleRad: Float)] = [
+            (centerPt: dockCenter, halfSizePt: SIMD2<Float>(dockHalfW, dockHalfH), radiusPt: dockHalfH, angleRad: 0.0)
+        ]
+
+        for (idx, orb) in liquidOrbs.enumerated() {
+            let absCenter = SIMD2<Float>(cx + orb.pos.x, cy + orb.pos.y)
+            let speed = length(orb.vel)
+            let stretch = orb.isDocked ? 0.0 : min(0.26, speed / 1250.0)
+            let jig = 1.0 + sinf(orb.jigglePhase) * orb.jiggleAmp
+            let rx = orb.radiusPt * (1.0 + stretch) * jig
+            let ry = orb.radiusPt / max(0.75, (1.0 + stretch) * jig)
+            let ang = (speed > 25.0 && !orb.isDocked) ? atan2f(orb.vel.y, orb.vel.x) : 0.0
+            sdfShapes.append((centerPt: absCenter, halfSizePt: SIMD2<Float>(rx, ry), radiusPt: min(rx, ry), angleRad: ang))
+            if idx == 4 {
+                ctx.recordNamedRect("lab7_metaball_orb", rectPt: CGRect(x: CGFloat(absCenter.x - orb.radiusPt), y: CGFloat(absCenter.y - orb.radiusPt), width: CGFloat(orb.radiusPt * 2), height: CGFloat(orb.radiusPt * 2)))
+            }
+        }
+
+        let rippleTuples = liquidRipples.map { (centerPt: $0.centerPt, age: $0.age, amplitude: $0.amplitude) }
+        ctx.addLiquidField(
+            boundsPt: stage,
+            shapes: sdfShapes,
+            smoothKPt: 46.0,
+            frost: liquidFrost,
+            ripples: rippleTuples,
             opacity: 1.0,
             clipPt: stage,
-            layer: .cards
-        )
-
-        // Two crystal-clear Liquid Glass vessels fusing with smooth polynomial smin meniscus over real lanterns & reflections!
-        let centerPill = CGRect(x: stage.midX - 170, y: stage.midY - 62, width: 280, height: 124)
-        let movingOrb = CGRect(
-            x: stage.midX + CGFloat(orbPos.x) - 66,
-            y: stage.midY + CGFloat(orbPos.y) - 66,
-            width: 132,
-            height: 132
-        )
-        ctx.recordNamedRect("lab7_metaball_orb", rectPt: movingOrb)
-
-        ctx.addSoftShadow(centerPill, radiusPt: 62, sigmaPt: 24, offsetYPt: 12, color: SIMD4<Float>(0, 0, 0, 0.34), layer: .baseChrome)
-        ctx.addSoftShadow(movingOrb, radiusPt: 66, sigmaPt: 24, offsetYPt: 12, color: SIMD4<Float>(0, 0, 0, 0.34), layer: .baseChrome)
-
-        ctx.addLiquidMetaball(
-            rectA: centerPill,
-            radiusAPt: 62,
-            rectB: movingOrb,
-            radiusBPt: 66,
-            smoothKPt: 58.0,
-            tint: ctx.palette.isLight
-                ? SIMD4<Float>(0.96, 0.97, 0.99, liquidFrost)
-                : SIMD4<Float>(0.30, 0.33, 0.38, liquidFrost),
-            strength: 1.0,
             layer: .glassChrome
         )
 
-        let orbPrimary = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-        let orbSecondary = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
-        ctx.drawSymbol("hand.draw.fill", centerXPt: Float(movingOrb.midX), centerYPt: Float(movingOrb.midY - 7), pointSize: 17, role: .semibold, color: orbPrimary.color, layer: .glassChrome, vibrancy: orbPrimary.vibrancy)
-        let dragLbl = "DRAG"
-        let dw = Float(ctx.atlas.measureWidth(text: dragLbl, role: .bold, sizePt: 10))
-        ctx.drawText(dragLbl, xPt: Float(movingOrb.midX) - dw * 0.5, yPt: Float(movingOrb.midY + 12), role: .bold, sizePt: 10, color: orbSecondary.color, layer: .glassChrome, vibrancy: orbSecondary.vibrancy)
+        // MARK: Live Interactive Control Glyphs & Hit Regions Inside Every Docked & Floating Liquid Vessel!
+        let orbIconCol = ctx.palette.isLight ? SIMD4<Float>(0.06, 0.07, 0.10, 0.94) : SIMD4<Float>(0.97, 0.98, 1.0, 0.96)
+        let orbLblCol = ctx.palette.isLight ? SIMD4<Float>(0.12, 0.14, 0.20, 0.88) : SIMD4<Float>(0.90, 0.93, 0.98, 0.86)
+        let orbShadowCol = ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 0.45) : SIMD4<Float>(0, 0, 0, 0.45)
+        for orb in liquidOrbs {
+            let absX = cx + orb.pos.x
+            let absY = cy + orb.pos.y
+            let hitR = CGRect(x: CGFloat(absX - orb.radiusPt), y: CGFloat(absY - orb.radiusPt), width: CGFloat(orb.radiusPt * 2), height: CGFloat(orb.radiusPt * 2))
+            let isHov = (hoveredID == "lab7_orb_\(orb.id)")
+            let isActiveOrb = (orb.id == "auto" && autoOrbit)
+            if isHov || isActiveOrb {
+                let pillFill = isActiveOrb
+                    ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.16 : 0.26)
+                    : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
+                ctx.addRect(hitR.insetBy(dx: 4, dy: 4), radiusPt: max(4, orb.radiusPt - 4), fill: pillFill, clipPt: stage, layer: .glassChrome, bypassEraMorph: true)
+            }
+            let symSz: CGFloat = orb.isDocked ? 15.5 : 17.0
+            let symY = orb.isDocked ? (absY - 6.5) : (absY - 6.5)
+            let symCol = isActiveOrb ? ctx.palette.accent : orbIconCol
+            ctx.drawSymbol(orb.symbol, centerXPt: absX, centerYPt: symY, pointSize: symSz, role: .semibold, color: symCol, clipPt: stage, layer: .glassChrome)
+            let lw = Float(ctx.atlas.measureWidth(text: orb.label, role: .semibold, sizePt: 10.5))
+            ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 9.0, role: .semibold, sizePt: 10.5, color: orbShadowCol, clipPt: stage, layer: .glassChrome)
+            ctx.drawText(orb.label, xPt: absX - lw * 0.5, yPt: absY + 8.5, role: .semibold, sizePt: 10.5, color: isActiveOrb ? ctx.palette.accent : orbLblCol, clipPt: stage, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "lab7_orb_\(orb.id)", rectPt: hitR, clipRectPt: stage, zOrder: 45, role: .button, label: orb.label))
+        }
     }
 
     private func fireSwipeHaptic() {
@@ -1179,6 +1482,32 @@ public final class BeyondCoreAnimationLab {
         case "lab7_toggle_orbit":
             autoOrbit.toggle()
             return true
+        case "lab7_liquid_backdrop":
+            let all = LiquidBackdrop.allCases
+            liquidBackdrop = all[(liquidBackdrop.rawValue + 1) % all.count]
+            if stageRectPt.width > 20 {
+                emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX), Float(stageRectPt.midY)), amplitude: 0.9)
+            }
+            return true
+        case "lab7_liquid_mitosis":
+            spawnMitosisOrb()
+            return true
+        case "lab7_liquid_fuse":
+            fuseAllLiquidOrbs()
+            return true
+        case "lab7_orb_auto":
+            autoOrbit.toggle()
+            return true
+        case "lab7_orb_backdrop":
+            let all = LiquidBackdrop.allCases
+            liquidBackdrop = all[(liquidBackdrop.rawValue + 1) % all.count]
+            return true
+        case "lab7_orb_mitosis":
+            spawnMitosisOrb()
+            return true
+        case "lab7_orb_fuse":
+            fuseAllLiquidOrbs()
+            return true
         case "lab7_cycle_k":
             smoothK = smoothK >= 70 ? 22 : smoothK + 16
             return true
@@ -1204,8 +1533,8 @@ public final class BeyondCoreAnimationLab {
 
     public func isNearOrb(pointPt: CGPoint) -> Bool {
         guard mode == .metaballs, stageRectPt.contains(pointPt) else { return false }
-        let orbCenter = CGPoint(x: stageRectPt.midX + CGFloat(orbPos.x), y: stageRectPt.midY + CGFloat(orbPos.y))
-        return hypot(pointPt.x - orbCenter.x, pointPt.y - orbCenter.y) <= 72
+        let rel = SIMD2<Float>(Float(pointPt.x - stageRectPt.midX), Float(pointPt.y - stageRectPt.midY))
+        return liquidOrbs.contains { length(rel - $0.pos) <= $0.radiusPt + 12.0 }
     }
 
     public func handlePointerDown(pointPt: CGPoint) -> Bool {
@@ -1216,15 +1545,37 @@ public final class BeyondCoreAnimationLab {
             return true
         }
         if mode == .metaballs && stageRectPt.contains(pointPt) {
-            autoOrbit = false
-            isDraggingOrb = true
-            orbVel = .zero
-            if !isNearOrb(pointPt: pointPt) {
-                orbPos = SIMD2<Float>(Float(pointPt.x - stageRectPt.midX), Float(pointPt.y - stageRectPt.midY))
+            let rel = SIMD2<Float>(Float(pointPt.x - stageRectPt.midX), Float(pointPt.y - stageRectPt.midY))
+            var bestIdx: Int? = nil
+            var bestDist: Float = Float.greatestFiniteMagnitude
+            for (i, orb) in liquidOrbs.enumerated() {
+                let d = length(rel - orb.pos)
+                if d <= orb.radiusPt + 14.0 && (d < bestDist || (!orb.isDocked && (bestIdx.map { liquidOrbs[$0].isDocked } ?? false))) {
+                    bestDist = d
+                    bestIdx = i
+                }
             }
-            lastDragPt = pointPt
-            lastDragTime = CACurrentMediaTime()
-            return true
+            if let idx = bestIdx {
+                draggingLiquidOrbIndex = idx
+                isDraggingOrb = true
+                liquidDragStartPt = pointPt
+                liquidDragMoved = false
+                liquidOrbs[idx].vel = .zero
+                liquidOrbs[idx].jiggleAmp = 0.14
+                lastDragPt = pointPt
+                lastDragTime = CACurrentMediaTime()
+                emitLiquidRipple(at: SIMD2<Float>(Float(pointPt.x), Float(pointPt.y)), amplitude: 0.72)
+                return true
+            } else {
+                emitLiquidRipple(at: SIMD2<Float>(Float(pointPt.x), Float(pointPt.y)), amplitude: 0.95)
+                if let satIdx = liquidOrbs.enumerated().filter({ !$0.element.isDocked }).min(by: { length(rel - $0.element.pos) < length(rel - $1.element.pos) })?.offset {
+                    autoOrbit = false
+                    let pull = rel - liquidOrbs[satIdx].pos
+                    liquidOrbs[satIdx].vel = pull * 3.8
+                    liquidOrbs[satIdx].jiggleAmp = 0.18
+                }
+                return true
+            }
         }
         if mode == .springChoreography && swipeListClip.contains(pointPt) {
             // Leave the floating Liquid Glass Undo toast (zOrder 80) clickable above underlying rows!
@@ -1307,19 +1658,70 @@ public final class BeyondCoreAnimationLab {
             swipeRows[idx].fullSwipeMorph.animate(to: isFull ? 1.0 : 0.0)
             return
         }
-        guard isDraggingOrb else { return }
+        guard isDraggingOrb, let idx = draggingLiquidOrbIndex, idx < liquidOrbs.count else { return }
         let now = CACurrentMediaTime()
         let dt = Float(max(0.004, now - lastDragTime))
         let dx = Float(pointPt.x - lastDragPt.x)
         let dy = Float(pointPt.y - lastDragPt.y)
-        orbPos.x += dx
-        orbPos.y += dy
-        orbVel = orbVel * 0.4 + SIMD2<Float>(dx / dt, dy / dt) * 0.6
+        if hypot(pointPt.x - liquidDragStartPt.x, pointPt.y - liquidDragStartPt.y) > 6.0 {
+            liquidDragMoved = true
+            if liquidOrbs[idx].id == "sat_lens" || liquidOrbs[idx].id == "sat_drop" {
+                autoOrbit = false
+            }
+        }
+        liquidOrbs[idx].pos.x += dx
+        liquidOrbs[idx].pos.y += dy
+        liquidOrbs[idx].vel = liquidOrbs[idx].vel * 0.4 + SIMD2<Float>(dx / dt, dy / dt) * 0.6
+
+        if liquidOrbs[idx].isDocked {
+            let slotHome = SIMD2<Float>(liquidOrbs[idx].dockSlotX, 0)
+            let pullVec = liquidOrbs[idx].pos - slotHome
+            let pullDist = length(pullVec)
+            dockOffset = pullVec * 0.18
+            if pullDist > 92.0 {
+                liquidOrbs[idx].isDocked = false
+                liquidOrbs[idx].jiggleAmp = 0.24
+                dockJiggleAmp = 0.16
+                dockVel = -pullVec * 2.2
+                let midPt = SIMD2<Float>(Float(stageRectPt.midX) + (slotHome.x + liquidOrbs[idx].pos.x) * 0.5, Float(stageRectPt.midY) + liquidOrbs[idx].pos.y * 0.5)
+                emitLiquidRipple(at: midPt, amplitude: 1.0)
+                fireSwipeHaptic()
+            }
+        }
+        if idx == 4 { orbPos = liquidOrbs[idx].pos; orbVel = liquidOrbs[idx].vel }
         lastDragPt = pointPt
         lastDragTime = now
     }
 
     public func handlePointerUp() {
+        if let idx = draggingLiquidOrbIndex, idx < liquidOrbs.count {
+            let orb = liquidOrbs[idx]
+            if !liquidDragMoved {
+                let absPt = SIMD2<Float>(Float(stageRectPt.midX) + orb.pos.x, Float(stageRectPt.midY) + orb.pos.y)
+                emitLiquidRipple(at: absPt, amplitude: 0.95)
+                liquidOrbs[idx].jiggleAmp = 0.22
+                switch orb.id {
+                case "auto": autoOrbit.toggle()
+                case "backdrop":
+                    let all = LiquidBackdrop.allCases
+                    liquidBackdrop = all[(liquidBackdrop.rawValue + 1) % all.count]
+                case "mitosis": spawnMitosisOrb()
+                case "fuse": fuseAllLiquidOrbs()
+                default:
+                    fireSwipeHaptic()
+                }
+            } else if idx < 4 && !orb.isDocked {
+                let distToDock = hypotf(orb.pos.x * 0.62, orb.pos.y)
+                if distToDock < 62.0 {
+                    liquidOrbs[idx].isDocked = true
+                    liquidOrbs[idx].jiggleAmp = 0.20
+                    dockJiggleAmp = 0.14
+                    emitLiquidRipple(at: SIMD2<Float>(Float(stageRectPt.midX) + orb.pos.x, Float(stageRectPt.midY) + orb.pos.y), amplitude: 0.9)
+                    fireSwipeHaptic()
+                }
+            }
+        }
+        draggingLiquidOrbIndex = nil
         isDraggingOrb = false
         isDraggingFrostSlider = false
         if let idx = draggingSwipeRowIndex {

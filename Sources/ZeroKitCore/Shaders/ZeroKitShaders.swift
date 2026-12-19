@@ -264,22 +264,28 @@ inline void appleEraWeights(
     }
 }
 
-// 2009 OS X Snow Leopard Unified Satin Silver & Luminous Sapphire Gel / 2007 iPhone OS 1 Steel-Blue Gloss
+// 2009 OS X Snow Leopard Unified Satin Silver & Smooth Translucent Aqua Gel / 2007 iPhone OS 1 Steel-Blue Gloss
 inline float3 leopard2007Shade(float3 baseCol, float2 uvLocal, float2 pxPos, float timeline, float isAccent) {
     float y = saturate(uvLocal.y);
+    float x = saturate(uvLocal.x);
     if (isAccent > 0.5) {
         if (timeline > 0.5) {
-            // 2009 Snow Leopard glossy two-zone Sapphire Aqua Gel (#79B6FA -> #4E98F5 | #2074E6 -> sky-cyan bounce)
-            float3 topT = saturate(baseCol * 1.32 + float3(0.18, 0.20, 0.18));
-            float3 upperMid = saturate(baseCol * 1.08 + float3(0.06));
-            float3 lowerMid = baseCol * 0.88;
-            float3 botT = saturate(baseCol * 1.28 + float3(0.12, 0.24, 0.32));
-            float3 topZone = mix(topT, upperMid, smoothstep(0.0, 0.49, y));
-            float3 botZone = mix(lowerMid, botT, smoothstep(0.49, 1.0, y));
-            float3 col = mix(topZone, botZone, smoothstep(0.46, 0.52, y));
-            float topSheen = (1.0 - smoothstep(0.0, 0.49, y)) * 0.32;
-            float topEdge = (1.0 - smoothstep(0.0, 0.07, y)) * 0.30;
-            return saturate(mix(col, float3(1.0), topSheen) + float3(topEdge));
+            // Authentic Mac OS X 10.6 Snow Leopard hue-preserving wet Aqua water-drop optics:
+            // Deep saturated top rim -> luminous jewel core -> bright internal caustic bounce along lower edge!
+            float3 topRim = baseCol * 0.76;
+            float3 midCore = saturate(baseCol * 1.02);
+            float3 botGlow = saturate(baseCol * 1.24 + float3(0.14, 0.22, 0.28));
+            float3 col = mix(topRim, midCore, smoothstep(0.0, 0.50, y));
+            col = mix(col, botGlow, smoothstep(0.48, 0.98, y) * 0.86);
+            // Wet meniscus upper glass dome: starts just inside dark saturated top rim, peaks at y=0.12, feathers cleanly by y=0.46!
+            float xCurve = smoothstep(0.0, 0.14, x) * smoothstep(1.0, 0.86, x);
+            float meniscusStart = smoothstep(0.02, 0.11, y);
+            float meniscusFade = pow(1.0 - smoothstep(0.10, 0.46, y), 1.35);
+            float domeSpec = meniscusStart * meniscusFade * (0.58 + 0.18 * xCurve);
+            float lowerCaustic = exp(-pow((y - 0.86) / 0.14, 2.0)) * 0.28 * (0.40 + 0.60 * xCurve);
+            col = mix(col, float3(1.0), domeSpec);
+            col += saturate(baseCol * 0.45 + float3(0.55)) * lowerCaustic;
+            return saturate(col);
         }
         // 2007 iPhone OS 1 glossy Sapphire accent
         float3 topT = saturate(baseCol * 1.12 + float3(0.05));
@@ -299,13 +305,13 @@ inline float3 leopard2007Shade(float3 baseCol, float2 uvLocal, float2 pxPos, flo
         float topHi = (1.0 - smoothstep(0.0, 0.06, y)) * 0.28;
         return saturate(mix(col, float3(1.0), halfGloss) + float3(topHi));
     }
-    // 2009 OS X Snow Leopard: Clean satin anodized silver gradient (brighter & less muddy than 10.5!)
-    float grain = (sin(pxPos.y * 1.9 + sin(pxPos.x * 0.07) * 0.4) * 0.005);
-    float3 topAl = saturate(baseCol * 1.08 + float3(0.05));
-    float3 botAl = baseCol * 0.91;
+    // 2009 OS X Snow Leopard: Smooth satin anodized aluminum gradient
+    float grain = (sin(pxPos.y * 1.9 + sin(pxPos.x * 0.07) * 0.4) * 0.0025);
+    float3 topAl = saturate(baseCol * 1.07 + float3(0.04));
+    float3 botAl = baseCol * 0.90;
     float3 col = mix(topAl, botAl, y) + float3(grain);
-    float topHi = (1.0 - smoothstep(0.0, 0.06, y)) * 0.30;
-    float botSh = smoothstep(0.93, 1.0, y) * 0.06;
+    float topHi = (1.0 - smoothstep(0.0, 0.06, y)) * 0.28;
+    float botSh = smoothstep(0.93, 1.0, y) * 0.05;
     return saturate(col + float3(topHi) - float3(botSh));
 }
 
@@ -1471,8 +1477,42 @@ inline float3 appleSupercircleSDF(float2 p, float2 halfSize, float radius) {
     return float3(interiorD + cornerD, n.x, n.y);
 }
 
+struct LiquidFieldUniforms {
+    float4 meta;                // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
+    float4 shapes[10];          // cx, cy, halfW, halfH (pt)
+    float4 radii[10];           // radiusPt, sinA, cosA, jiggleScale
+    float4 ripples[3];          // xy: centerPt, z: age, w: amplitude
+    float4 style;               // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
+};
+
+inline float evalLiquidFieldSDF(float2 pPt, constant LiquidFieldUniforms& lf, thread float& outMeniscus) {
+    int count = min(10, int(lf.meta.x + 0.5));
+    float k = max(lf.meta.y, 1.0);
+    float d = 1e6;
+    float men = 0.0;
+    for (int i = 0; i < count; ++i) {
+        float4 sh = lf.shapes[i];
+        float4 rd = lf.radii[i];
+        float2 q = pPt - sh.xy;
+        if (abs(rd.y) > 1e-4) {
+            q = float2(q.x * rd.z + q.y * rd.y, -q.x * rd.y + q.y * rd.z);
+        }
+        float di = appleSupercircleSDF(q, max(sh.zw, float2(1.0)), rd.x).x;
+        if (i == 0) {
+            d = di;
+        } else {
+            float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
+            men = max(men, 4.0 * h * (1.0 - h));
+            d = mix(di, d, h) - k * h * (1.0 - h);
+        }
+    }
+    outMeniscus = men;
+    return d;
+}
+
 fragment float4 uiSurfaceFragment(
     UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]]
 ) {
@@ -1490,6 +1530,154 @@ fragment float4 uiSurfaceFragment(
     float opacity = in.params0.w;
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
+
+    // Mode 10: N-Body 3D Liquid-Crystal SDF Field (up to 10 live capsules, 3-tap RGB chromatic dispersion,
+    // fused SDF drop shadow + projected caustics, studio dome reflections, and traveling capillary ripple waves!)
+    if (mode > 9.5) {
+        float backing = max(in.params1.w, 1.0);
+        float2 pPt = in.pixelPos / backing;
+        float meniscus = 0.0;
+        float dPt = evalLiquidFieldSDF(pPt, liquidField, meniscus);
+        float aaPt = max(fwidth(dPt), 1e-4);
+        float coverage = saturate(0.5 - dPt / aaPt);
+
+        float userFrost = saturate(liquidField.meta.z);
+        float reduceTransp = in.params2.x;
+
+        // Single fused SDF contact + elevation drop shadow & physically grounded lower-right caustic crescent
+        float shadMen = 0.0;
+        float dShadTight = evalLiquidFieldSDF(pPt - float2(1.5, 4.5), liquidField, shadMen);
+        float dShad = evalLiquidFieldSDF(pPt - float2(4.0, 13.0), liquidField, shadMen);
+        float tightShadow = smoothstep(5.5, -1.0, dShadTight) * mix(0.54, 0.24, lightMode);
+        float wideShadow  = smoothstep(24.0, -2.0, dShad)      * mix(0.42, 0.16, lightMode);
+        float shadAlpha = saturate(max(tightShadow, wideShadow)) * (1.0 - coverage);
+        // Focused bright caustic crescent offset strictly along light ray (zero milky wrap-around halo!)
+        float dCaust = evalLiquidFieldSDF(pPt - float2(6.0, 16.0), liquidField, shadMen);
+        float causticCore = exp(-pow((dCaust + 2.0) / 3.8, 2.0)) * (1.0 - userFrost * 0.80) * (1.0 - coverage);
+
+        if (coverage <= 0.002 && shadAlpha <= 0.002 && causticCore <= 0.004) {
+            discard_fragment();
+        }
+
+        // Smooth SDF gradient + traveling capillary ripple wave perturbation
+        float eps = 0.65;
+        float tmpM = 0.0;
+        float dx = evalLiquidFieldSDF(pPt + float2(eps, 0.0), liquidField, tmpM) - dPt;
+        float dy = evalLiquidFieldSDF(pPt + float2(0.0, eps), liquidField, tmpM) - dPt;
+        float2 nrm = normalize(float2(dx, dy) + float2(1e-5, 0.0));
+
+        int rCount = min(3, int(liquidField.meta.w + 0.5));
+        float2 rippleNrm = float2(0.0);
+        for (int ri = 0; ri < rCount; ++ri) {
+            float4 rp = liquidField.ripples[ri];
+            if (rp.w > 0.002 && rp.z < 1.8) {
+                float2 dv = pPt - rp.xy;
+                float dist = length(dv);
+                float front = rp.z * 210.0;
+                float env = exp(-rp.z * 2.8) * exp(-abs(dist - front) * 0.024) * rp.w;
+                float wave = sin(dist * 0.24 - rp.z * 17.0) * env;
+                rippleNrm += (dv / max(dist, 2.0)) * wave * 0.34;
+            }
+        }
+        float2 pertNrm = normalize(nrm + rippleNrm);
+
+        // Outside glass: pure deep black shadow + subtle directional focal caustic crescent
+        if (coverage <= 0.002) {
+            float causticDir = pow(saturate(dot(nrm, normalize(float2(0.32, 0.94)))), 3.0);
+            float cA = causticCore * causticDir * mix(0.08, 0.26, lightMode);
+            float3 outRGB = mix(float3(0.0), float3(0.95, 0.98, 1.0), saturate(cA / max(shadAlpha + cA, 1e-4)));
+            return float4(outRGB, saturate(shadAlpha + cA) * opacity);
+        }
+
+        // Inside glass: sculpted plano-convex Liquid Glass lozenge (crisp 22pt optical bevel + calm interior plateau!)
+        float domeR = 22.0;
+        float thickness = smoothstep(0.0, domeR, -dPt);
+        float domeZ = sqrt(max(0.04, 1.0 - pow(1.0 - thickness, 2.0)));
+        float3 N = normalize(float3(pertNrm.x * (1.0 - thickness * 0.62), -pertNrm.y * (1.0 - thickness * 0.62), domeZ));
+        float3 V = float3(0.0, 0.0, 1.0);
+        float ndotv = saturate(N.z);
+
+        float2 minUV = float2(0.001);
+        float2 maxUV = max(in.uvScale - float2(0.001), float2(0.002));
+        float3 refracted;
+        if (reduceTransp > 0.5) {
+            refracted = (lightMode > 0.5) ? float3(0.92, 0.94, 0.97) : float3(0.16, 0.19, 0.25);
+        } else {
+            // Physical Zeiss crown-glass lens refraction + razor-delicate 1.5-3.5pt RGB chromatic dispersion in curved bevels & meniscus!
+            float edgeBend = 1.0 + pow(1.0 - domeZ, 1.6) * mix(1.35, 0.55, userFrost);
+            float lensPower = mix(14.0, 8.0, userFrost);
+            float2 baseShift = -float2(N.x, -N.y) * lensPower * edgeBend * backing * in.invRes;
+            float disp = (0.014 + 0.048 * pow(1.0 - domeZ, 1.8) + 0.065 * meniscus) * (1.0 - userFrost * 0.78);
+            float2 uvR = clamp(in.sampleUV + baseShift * (1.0 - disp), minUV, maxUV);
+            float2 uvG = clamp(in.sampleUV + baseShift,                minUV, maxUV);
+            float2 uvB = clamp(in.sampleUV + baseShift * (1.0 + disp), minUV, maxUV);
+
+            float3 sharpRefr = float3(
+                sceneTex.sample(s, uvR).r,
+                sceneTex.sample(s, uvG).g,
+                sceneTex.sample(s, uvB).b
+            );
+            float blurLod = mix(1.15, 3.3, userFrost);
+            float3 blurRefr = float3(
+                glassMipTex.sample(sMip, uvR, level(blurLod)).r,
+                glassMipTex.sample(sMip, uvG, level(blurLod)).g,
+                glassMipTex.sample(sMip, uvB, level(blurLod)).b
+            );
+            // Calm center plateau gets gentle optical frosting for crisp control legibility; curved bevel stays jewel-clear!
+            float frostMix = saturate(userFrost * 0.85 + thickness * mix(0.28, 0.12, userFrost));
+            refracted = mix(sharpRefr, blurRefr, frostMix);
+        }
+
+        // Physical Beer-Lambert optical glass body + Apple-style interior luminance stabilization (zero haze on curved crystal edges!)
+        float3 glassTint = (lightMode > 0.5)
+            ? mix(float3(0.995, 0.998, 1.0), float3(0.92, 0.95, 1.0), pow(1.0 - domeZ, 1.5))
+            : mix(float3(0.985, 0.995, 1.02), float3(0.78, 0.88, 1.04), pow(1.0 - domeZ, 1.4));
+        float3 col = refracted * glassTint;
+        if (lightMode > 0.5) {
+            float3 stabLight = col * 0.66 + float3(0.34, 0.35, 0.37);
+            col = mix(col, stabLight, thickness * mix(0.36, 0.68, userFrost));
+        } else {
+            float3 stabDark = col * 0.56 + float3(0.055, 0.064, 0.085);
+            col = mix(col, stabDark, thickness * mix(0.42, 0.72, userFrost));
+        }
+
+        // Studio skylight reflection + pinpoint specular + Schlick Fresnel + neutral crystal meniscus highlight (zero fake neon tint!)
+        float3 refl = reflect(-V, N);
+        float3 L1 = normalize(float3(-0.36, 0.64, 0.68));
+        float3 H1 = normalize(L1 + V);
+        float3 L2 = normalize(float3(0.52, -0.56, 0.52));
+        float3 H2 = normalize(L2 + V);
+
+        float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.6);
+        float3 envSky = (lightMode > 0.5) ? float3(1.0, 1.0, 1.0) : float3(0.86, 0.93, 1.0);
+        float3 envFloor = (lightMode > 0.5) ? float3(0.88, 0.90, 0.94) : float3(0.10, 0.14, 0.22);
+        float3 envCol = mix(envFloor, envSky, smoothstep(-0.25, 0.55, refl.y));
+
+        float sbX = abs(refl.x + 0.26);
+        float sbY = abs(refl.y - 0.54);
+        float softbox = (1.0 - smoothstep(0.18, 0.34, sbX)) * (1.0 - smoothstep(0.10, 0.22, sbY));
+        float specSharp = pow(saturate(dot(N, H1)), mix(160.0, 52.0, userFrost)) * mix(1.05, 0.40, userFrost);
+        float internalGlow = pow(saturate(dot(N, H2)), 7.5) * (1.0 - ndotv * 0.55) * mix(0.34, 0.16, userFrost);
+        float rimBand = pow(1.0 - ndotv, 4.4);
+        float3 crystalRim = mix(float3(0.95, 0.98, 1.0), float3(1.0, 1.0, 1.0), lightMode);
+        float menRim = meniscus * pow(1.0 - ndotv, 2.2) * 0.55;
+
+        col = mix(col, envCol, fresnel * mix(0.42, 0.26, userFrost));
+        col += float3(1.0, 0.996, 0.992) * (softbox * mix(0.46, 0.20, userFrost) + specSharp);
+        col += mix(float3(0.76, 0.88, 1.0), float3(1.0, 0.97, 0.92), lightMode) * internalGlow;
+        col += crystalRim * (rimBand * mix(0.44, 0.24, userFrost) + menRim);
+
+        // Grazing Total-Internal-Reflection darkening + crisp 1pt optical rim
+        col *= mix(0.84, 1.0, smoothstep(0.0, 0.18, ndotv));
+        float edgeRim = smoothstep(-2.0, -0.35, dPt);
+        col = mix(col, float3(1.0, 1.0, 1.0), edgeRim * mix(0.42, 0.26, userFrost));
+
+        // Smooth AA blend over fused shadow right at the 1px glass edge
+        float outA = saturate(coverage + shadAlpha);
+        float3 finalRGB = (col * coverage) / max(outA, 1e-4);
+        float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
+        return float4(saturate(finalRGB + dither), outA * opacity);
+    }
 
     // Mode 9: True Analytical Ray-Traced 3D Refractive Crystal Sphere (morphs seamlessly 2D Liquid Glass <-> 3D Zeiss Crystal Sphere!)
     if (mode > 8.5) {
@@ -2725,42 +2913,87 @@ vertex GlyphVertexOut glyphQuadVertex(
     }
     float2 uv = mix(g.uvRect.xy, g.uvRect.zw, c);
     float2 resolution = max(frame.resolution, float2(1.0));
+    float backing = max(frame.aux.z, 1.0);
     float liftZPx = frame.stage3D2.x;
     float sliceMode = frame.stage3D2.y;
     float4 outColor = g.color;
-    if (sliceMode < -0.5) {
-        // 3D Paper Cast Shadow pass on z = 0 shifted tightly by studio light direction
+    // Scale 3D crystal extrusion thickness smoothly with glyph height so huge serif headlines extrude deeper than body copy!
+    float glyphHpt = g.rect.w / backing;
+    float depthScale = clamp(glyphHpt / 24.0, 0.72, 1.95);
+    float roomX = clamp(pos.x / resolution.x, 0.0, 1.0);
+    float3 coolWin = float3(0.56, 0.75, 0.99);
+    float3 midQuartz = float3(0.79, 0.85, 0.93);
+    float3 warmLamp = float3(1.00, 0.83, 0.62);
+    float3 roomTint = (roomX < 0.5) ? mix(coolWin, midQuartz, roomX * 2.0) : mix(midQuartz, warmLamp, (roomX - 0.5) * 2.0);
+
+    if (sliceMode < -2.5) {
+        // 3D AR Spatial Ambient Bloom Halo behind floating crystal glyphs
+        float bloomOff = frame.stage3D2.z;
+        float arStr = frame.stage3D2.w;
+        pos += float2(bloomOff, bloomOff * 0.55);
+        liftZPx *= depthScale;
+        outColor = float4(roomTint, g.color.a * 0.095 * arStr);
+    } else if (sliceMode < -1.5) {
+        // 3D AR Live Mirrored Wooden Desk Reflection (foreshortened onto horizontal tabletop with silky wood-grain blur!)
+        float deskYPx = frame.stage3D2.x;
+        float shimmerX = frame.stage3D2.z;
+        float arStr = frame.stage3D2.w;
+        float distAbove = max(0.0, deskYPx - pos.y);
+        float aboveMask = smoothstep(0.0, 12.0 * backing, distAbove);
+        pos.x += shimmerX;
+        pos.y = deskYPx + distAbove * 0.32;
+        liftZPx = 0.0;
+        float distFade = exp(-distAbove / (140.0 * backing)) * aboveMask;
+        float3 deskTint = mix(coolWin * 0.94, warmLamp * 1.08, smoothstep(0.18, 0.82, roomX));
+        outColor = float4(deskTint, g.color.a * 0.048 * distFade * arStr);
+    } else if (sliceMode < -0.5) {
+        // Standard 3D Paper Cast Shadow pass on z = 0 shifted tightly by studio light direction
         pos += frame.stage3D2.zw;
         liftZPx = 0.0;
         float isLight = frame.aux.y;
         float t3D = frame.stage3D1.w;
         outColor = float4(0.0, 0.0, 0.0, g.color.a * mix(0.40, 0.15, isLight) * t3D);
     } else if (sliceMode > 0.001 && sliceMode < 0.999) {
-        // Solid 3D Extruded Letterpress Side-Wall slice (h in 0..1 rising along page normal!)
         float h = sliceMode;
-        float isLight = frame.aux.y;
-        float side = (pos.x >= frame.stage3D0.x) ? 1.0 : -1.0;
-        float yaw = frame.stage3D1.y;
-        float pageLight = clamp(1.0 + (-side) * 0.11 + sin(yaw) * 0.10, 0.84, 1.16);
-        float chroma = max(max(g.color.r, g.color.g), g.color.b) - min(min(g.color.r, g.color.g), g.color.b);
-        float3 wallRGB;
-        if (chroma > 0.18) {
-            // Accent-colored text (e.g. blue headings) extrudes in solid sculpted jewel-tone blocks!
-            wallRGB = g.color.rgb * (0.30 + 0.52 * h) * pageLight;
-        } else if (isLight > 0.5) {
-            // Light mode: sculpted brushed titanium-slate 3D walls contrasting cleanly below dark ink tops!
-            float3 baseWall = float3(0.44, 0.46, 0.52);
-            float3 topWall = float3(0.24, 0.26, 0.33);
-            wallRGB = mix(baseWall, topWall, h) * pageLight;
+        float arStr = frame.stage3D2.z;
+        if (arStr > 0.01) {
+            // 3D AR Translucent Optical Glass / Crystal Extrusion Slice!
+            liftZPx *= depthScale;
+            float backRim = 1.0 - smoothstep(0.0, 0.16, h);
+            float midSpec = exp(-pow((h - 0.52) / 0.16, 2.0));
+            float frontGroove = smoothstep(0.76, 0.92, h) * (1.0 - smoothstep(0.94, 1.0, h));
+            // Subtle vertical skylight gradient along each letter's side wall
+            float vertHi = mix(1.08, 0.90, c.y);
+            float3 wallRGB = roomTint * (0.68 + 0.44 * backRim + 0.38 * midSpec - 0.16 * frontGroove) * vertHi;
+            float sliceA = mix(0.22, 0.46, max(backRim, frontGroove * 0.58)) * (0.86 + 0.14 * midSpec);
+            outColor = float4(saturate(wallRGB), g.color.a * sliceA * arStr);
         } else {
-            // Dark mode: brushed satin titanium / silver-indigo 3D walls with razor contrast below luminous white tops!
-            float3 baseWall = mix(g.color.rgb * 0.18, float3(0.18, 0.22, 0.34), 0.62);
-            float3 topWall = mix(g.color.rgb * 0.60, float3(0.56, 0.66, 0.86), 0.42);
-            wallRGB = mix(baseWall, topWall, pow(h, 0.85)) * pageLight;
+            // Solid 3D Extruded Letterpress Side-Wall slice (non-AR fallback)
+            float isLight = frame.aux.y;
+            float side = (pos.x >= frame.stage3D0.x) ? 1.0 : -1.0;
+            float yaw = frame.stage3D1.y;
+            float pageLight = clamp(1.0 + (-side) * 0.11 + sin(yaw) * 0.10, 0.84, 1.16);
+            float chroma = max(max(g.color.r, g.color.g), g.color.b) - min(min(g.color.r, g.color.g), g.color.b);
+            float3 wallRGB;
+            if (chroma > 0.18) {
+                wallRGB = g.color.rgb * (0.30 + 0.52 * h) * pageLight;
+            } else if (isLight > 0.5) {
+                wallRGB = mix(float3(0.44, 0.46, 0.52), float3(0.24, 0.26, 0.33), h) * pageLight;
+            } else {
+                float3 baseWall = mix(g.color.rgb * 0.18, float3(0.18, 0.22, 0.34), 0.62);
+                float3 topWall = mix(g.color.rgb * 0.60, float3(0.56, 0.66, 0.86), 0.42);
+                wallRGB = mix(baseWall, topWall, pow(h, 0.85)) * pageLight;
+            }
+            outColor = float4(saturate(wallRGB), g.color.a);
         }
-        outColor = float4(saturate(wallRGB), g.color.a);
+    } else if (sliceMode >= 0.999) {
+        // 3D AR Luminous Frosted Pearlescent Crystal Front Face (capped identically at extrudePx * depthScale!)
+        float arStr = frame.stage3D2.z;
+        liftZPx *= depthScale;
+        float3 pearlFace = mix(float3(0.93, 0.97, 1.00), float3(1.00, 0.96, 0.90), smoothstep(0.22, 0.82, roomX));
+        outColor = float4(saturate(mix(g.color.rgb, pearlFace, arStr * 0.92)), g.color.a);
     } else if (liftZPx > 0.5) {
-        // Illuminated top front face of extruded 3D letter!
+        // Illuminated top front face of standard extruded 3D letter
         float isLight = frame.aux.y;
         float t3D = frame.stage3D1.w;
         if (isLight < 0.5) {

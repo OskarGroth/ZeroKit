@@ -1101,6 +1101,8 @@ public final class Compositor {
             let byteOffset = uiRange.start * MemoryLayout<UIInstanceGPU>.stride
             enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            var lf = scene.liquidField
+            enc.setFragmentBytes(&lf, length: MemoryLayout<LiquidFieldUniformsGPU>.stride, index: 0)
             enc.setFragmentTexture(glassMipTex, index: 0)
             enc.setFragmentTexture(sceneTex, index: 1)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: uiRange.count)
@@ -1141,13 +1143,13 @@ public final class Compositor {
         if !pageBatches.isEmpty {
             let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
 
-            func drawGlyphPass(stage3D2: SIMD4<Float>, forceNormalPipeline: Bool) {
+            func drawGlyphPass(stage3D2: SIMD4<Float>, overrideVibrancy: GlyphVibrancy? = nil) {
                 var passU = layerFrameU
                 passU.stage3D2 = stage3D2
                 var activeVibrancy: GlyphVibrancy? = nil
                 enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
                 for batch in pageBatches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                    let targetVib: GlyphVibrancy = forceNormalPipeline ? .none : batch.vibrancy
+                    let targetVib: GlyphVibrancy = overrideVibrancy ?? batch.vibrancy
                     if activeVibrancy != targetVib {
                         switch targetVib {
                         case .none:
@@ -1169,18 +1171,40 @@ public final class Compositor {
 
             if extrudePx > 0.1 {
                 let t3D = s3d.amount
-                // A. Tight, grounded directional cast shadow on the tilted book page (z = 0, zero detached ghost lines!)
-                drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), forceNormalPipeline: true)
-                // B. 12 sculpted 3D letterpress side-wall slices rising smoothly along exact page normal
-                let sliceCount = 12
-                for sIdx in 0..<sliceCount {
-                    let h = Float(sIdx + 1) / Float(sliceCount + 1)
-                    drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, t3D, 0.0), forceNormalPipeline: true)
+                let arStr = s3d.arCrystalStrength
+                if arStr > 0.01 {
+                    // 3D AR Crystal Typography Pipeline (0.00 ms extra CPU — reuses exact live GPU glyph buffer!)
+                    // 1. Live mirrored wooden-desk reflection & anisotropic sheen (5 blurred wood-grain shimmer taps)
+                    if s3d.arDeskHorizonYPt > 1.0 {
+                        let deskYPx = s3d.arDeskHorizonYPt * scene.scale
+                        for shimmer in [-12.0, -6.0, 0.0, 6.0, 12.0] as [Float] {
+                            drawGlyphPass(stage3D2: SIMD4<Float>(deskYPx, -2.0, shimmer * scene.scale, arStr), overrideVibrancy: .plusLighter)
+                        }
+                    }
+                    // 2. Delicate spatial ambient bloom halo around illuminated AR crystal glyphs
+                    for bloomOff in [-1.8, 1.8] as [Float] {
+                        drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * scene.scale, arStr), overrideVibrancy: .plusLighter)
+                    }
+                    // 3. 24 translucent optical crystal/glass depth slices back-to-front along +Z normal
+                    let sliceCount = 24
+                    for sIdx in 0..<sliceCount {
+                        let h = Float(sIdx) / Float(sliceCount)
+                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, h), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
+                    }
+                    // 4. Luminous frosted pearlescent crystal front face at full extrusion depth
+                    drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
+                } else {
+                    // Standard letterpress extrusion (when non-AR depth is requested)
+                    drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)
+                    let sliceCount = 12
+                    for sIdx in 0..<sliceCount {
+                        let h = Float(sIdx + 1) / Float(sliceCount + 1)
+                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, 0.0, 0.0), overrideVibrancy: GlyphVibrancy.none)
+                    }
+                    drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
                 }
-                // C. Razor-sharp illuminated top front face at full extrusion height
-                drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, t3D, 0.0), forceNormalPipeline: false)
             } else {
-                drawGlyphPass(stage3D2: .zero, forceNormalPipeline: false)
+                drawGlyphPass(stage3D2: .zero, overrideVibrancy: nil)
             }
         }
 

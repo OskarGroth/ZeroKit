@@ -54,6 +54,45 @@ public struct UIFrameUniformsGPU {
     }
 }
 
+/// N-Body Liquid-Crystal SDF field uniforms (up to 10 capsules/orbs + 3 capillary ripple impulses, 400 bytes).
+public struct LiquidFieldUniformsGPU: Sendable {
+    public var meta: SIMD4<Float>      // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
+    public var shapes0: SIMD4<Float>   // cx, cy, halfW, halfH (in pt)
+    public var shapes1: SIMD4<Float>
+    public var shapes2: SIMD4<Float>
+    public var shapes3: SIMD4<Float>
+    public var shapes4: SIMD4<Float>
+    public var shapes5: SIMD4<Float>
+    public var shapes6: SIMD4<Float>
+    public var shapes7: SIMD4<Float>
+    public var shapes8: SIMD4<Float>
+    public var shapes9: SIMD4<Float>
+    public var radii0: SIMD4<Float>    // x: radiusPt, y: sinA, z: cosA, w: jiggleScale
+    public var radii1: SIMD4<Float>
+    public var radii2: SIMD4<Float>
+    public var radii3: SIMD4<Float>
+    public var radii4: SIMD4<Float>
+    public var radii5: SIMD4<Float>
+    public var radii6: SIMD4<Float>
+    public var radii7: SIMD4<Float>
+    public var radii8: SIMD4<Float>
+    public var radii9: SIMD4<Float>
+    public var ripple0: SIMD4<Float>   // xy: centerPt, z: ageSeconds, w: amplitude
+    public var ripple1: SIMD4<Float>
+    public var ripple2: SIMD4<Float>
+    public var style: SIMD4<Float>     // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
+
+    public static let empty = LiquidFieldUniformsGPU(
+        meta: .zero,
+        shapes0: .zero, shapes1: .zero, shapes2: .zero, shapes3: .zero, shapes4: .zero,
+        shapes5: .zero, shapes6: .zero, shapes7: .zero, shapes8: .zero, shapes9: .zero,
+        radii0: .zero, radii1: .zero, radii2: .zero, radii3: .zero, radii4: .zero,
+        radii5: .zero, radii6: .zero, radii7: .zero, radii8: .zero, radii9: .zero,
+        ripple0: .zero, ripple1: .zero, ripple2: .zero,
+        style: .zero
+    )
+}
+
 /// Optional homogeneous `1/w` 3D perspective & open-book V-fold camera transform applied on the GPU
 /// to selected render layers (e.g. `.baseChrome`), paired with exact closed-form CPU ray–plane
 /// `project` / `unproject` so live text editing, selection, and orb dragging remain 1:1 in 3D.
@@ -66,6 +105,8 @@ public struct StagePerspective3D: Equatable, Sendable {
     public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
     public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
     public var glyphExtrudeDepthPt: Float // 3D extruded glyph thickness along page normal (0 = flat 2D ink)
+    public var arCrystalStrength: Float   // 0 = standard, 0..1 = translucent 3D AR crystal/glass glyphs with room lighting
+    public var arDeskHorizonYPt: Float    // > 0 = Y horizon (pt) of reflective desk surface for live mirrored reflections
     public var layerMask: UInt8       // Bitmask of affected RenderLayers
 
     public static let flat = StagePerspective3D(
@@ -77,6 +118,8 @@ public struct StagePerspective3D: Equatable, Sendable {
         scaleFactor: 1.0,
         perspDistPt: 1350.0,
         glyphExtrudeDepthPt: 0.0,
+        arCrystalStrength: 0.0,
+        arDeskHorizonYPt: 0.0,
         layerMask: 0
     )
 
@@ -89,6 +132,8 @@ public struct StagePerspective3D: Equatable, Sendable {
         scaleFactor: Float = 1.0,
         perspDistPt: Float = 1350.0,
         glyphExtrudeDepthPt: Float = 0.0,
+        arCrystalStrength: Float = 0.0,
+        arDeskHorizonYPt: Float = 0.0,
         layerMask: UInt8 = 1 << RenderLayer.baseChrome.rawValue
     ) {
         self.amount = amount
@@ -99,6 +144,8 @@ public struct StagePerspective3D: Equatable, Sendable {
         self.scaleFactor = scaleFactor
         self.perspDistPt = max(200.0, perspDistPt)
         self.glyphExtrudeDepthPt = max(0.0, glyphExtrudeDepthPt)
+        self.arCrystalStrength = max(0.0, min(1.0, arCrystalStrength))
+        self.arDeskHorizonYPt = max(0.0, arDeskHorizonYPt)
         self.layerMask = layerMask
     }
 
@@ -739,6 +786,7 @@ public struct RenderScene {
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
     public let stage3D: StagePerspective3D
+    public let liquidField: LiquidFieldUniformsGPU
     public let hitRegions: [HitRegion]
     public let scrollZones: [ScrollZone]
     public let scrollbars: [String: ScrollbarGeometry]
@@ -962,6 +1010,7 @@ public final class RenderContext {
     public var backdrop = BackdropUniformsGPU()
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
     public var stage3D: StagePerspective3D = .flat
+    public var liquidField: LiquidFieldUniformsGPU = .empty
     public var isAnimating: Bool = false
 
     private var layerUI: [[UIInstanceGPU]] = Array(repeating: [], count: RenderLayer.allCases.count)
@@ -1082,6 +1131,7 @@ public final class RenderContext {
         cutouts.removeAll(keepingCapacity: true)
         scrollEdgePocket = nil
         stage3D = .flat
+        liquidField = .empty
         hitRegions.removeAll(keepingCapacity: true)
         scrollZones.removeAll(keepingCapacity: true)
         scrollbars.removeAll(keepingCapacity: true)
@@ -1162,6 +1212,7 @@ public final class RenderContext {
             cutouts: cutouts,
             scrollEdgePocket: scrollEdgePocket,
             stage3D: stage3D,
+            liquidField: liquidField,
             hitRegions: hitRegions,
             scrollZones: scrollZones,
             scrollbars: scrollbars,
@@ -1533,6 +1584,7 @@ public final class RenderContext {
         orbitYaw: Float = 0,
         orbitPitch: Float = 0,
         isHovered: Bool = false,
+        opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome
     ) {
@@ -1547,7 +1599,7 @@ public final class RenderContext {
             fillColor: .zero,
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: SIMD4<Float>(1, 1, 1, 0.45),
-            params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, 1.0),
+            params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
             params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
             params3: .zero,
@@ -1576,6 +1628,65 @@ public final class RenderContext {
             params0: SIMD4<Float>(radiusPt * scale, 0, 2.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
             params2: SIMD4<Float>(featherPt * scale, 0, 0, 0)
+        )
+        layerUI[layer.rawValue].append(inst)
+    }
+
+    /// Mode 10: N-Body 3D Liquid-Crystal SDF Field (up to 10 capsules/orbs with velocity elongation,
+    /// 3-tap RGB chromatic dispersion, fused SDF drop shadow + projected caustics, and traveling capillary ripples).
+    public func addLiquidField(
+        boundsPt: CGRect,
+        shapes: [(centerPt: SIMD2<Float>, halfSizePt: SIMD2<Float>, radiusPt: Float, angleRad: Float)],
+        smoothKPt: Float = 44.0,
+        frost: Float = 0.18,
+        ripples: [(centerPt: SIMD2<Float>, age: Float, amplitude: Float)] = [],
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .glassChrome
+    ) {
+        guard !shapes.isEmpty, boundsPt.width > 2, boundsPt.height > 2 else { return }
+        let bboxPx = toPx(boundsPt)
+        rawGlassRectsPx.append(bboxPx)
+
+        var lf = LiquidFieldUniformsGPU.empty
+        let n = min(10, shapes.count)
+        let rN = min(3, ripples.count)
+        lf.meta = SIMD4<Float>(Float(n), max(2.0, smoothKPt), max(0.0, min(1.0, frost)), Float(rN))
+        lf.style = SIMD4<Float>(isLightMode ? 1.0 : 0.0, backdrop.time, 1.0, 1.0)
+
+        func packShape(_ idx: Int) -> (SIMD4<Float>, SIMD4<Float>) {
+            guard idx < n else { return (.zero, .zero) }
+            let s = shapes[idx]
+            return (
+                SIMD4<Float>(s.centerPt.x, s.centerPt.y, max(2.0, s.halfSizePt.x), max(2.0, s.halfSizePt.y)),
+                SIMD4<Float>(s.radiusPt, sinf(s.angleRad), cosf(s.angleRad), 1.0)
+            )
+        }
+        (lf.shapes0, lf.radii0) = packShape(0)
+        (lf.shapes1, lf.radii1) = packShape(1)
+        (lf.shapes2, lf.radii2) = packShape(2)
+        (lf.shapes3, lf.radii3) = packShape(3)
+        (lf.shapes4, lf.radii4) = packShape(4)
+        (lf.shapes5, lf.radii5) = packShape(5)
+        (lf.shapes6, lf.radii6) = packShape(6)
+        (lf.shapes7, lf.radii7) = packShape(7)
+        (lf.shapes8, lf.radii8) = packShape(8)
+        (lf.shapes9, lf.radii9) = packShape(9)
+        if rN > 0 { lf.ripple0 = SIMD4<Float>(ripples[0].centerPt.x, ripples[0].centerPt.y, ripples[0].age, ripples[0].amplitude) }
+        if rN > 1 { lf.ripple1 = SIMD4<Float>(ripples[1].centerPt.x, ripples[1].centerPt.y, ripples[1].age, ripples[1].amplitude) }
+        if rN > 2 { lf.ripple2 = SIMD4<Float>(ripples[2].centerPt.x, ripples[2].centerPt.y, ripples[2].age, ripples[2].amplitude) }
+        self.liquidField = lf
+
+        let inst = UIInstanceGPU(
+            rect: bboxPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: SIMD4<Float>(1, 1, 1, max(0, min(1, frost))),
+            borderColor: palette.glassBorder,
+            params0: SIMD4<Float>(0, 0, 10.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
+            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, 0, 0, 0),
+            params3: .zero,
+            params4: .zero
         )
         layerUI[layer.rawValue].append(inst)
     }

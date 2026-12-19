@@ -27,7 +27,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 VALID_SUBMODES = [
     "feed", "100k", "10mb", "100mb", "stream", "benchmark",
-    "liquid", "reflow", "reflow3d", "swipe", "shatter", "shatter_window", "sheet",
+    "liquid", "reflow", "reflow3d", "reflow_ar", "swipe", "shatter", "shatter_window", "sheet",
     "1984", "1997", "2001", "2009", "2007", "2014", "2026",
 ]
 

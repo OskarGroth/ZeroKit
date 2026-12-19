@@ -254,19 +254,41 @@ public final class MacOSControlsLab {
             ctx.addRect(CGRect(x: leftW, y: rect.minY, width: 1, height: rect.height), fill: ctx.palette.borderStrong, layer: .overlay)
         }
 
-        // Top floating comparison header strip (matches SwiftUI right header height & geometry)
-        let headerRect = CGRect(x: leftArea.minX + 16, y: leftArea.minY + 6, width: max(180, leftArea.width - 32), height: 36)
-        ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 10, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24), layer: .glassChrome)
-        ctx.addLiquidGlass(headerRect, radiusPt: 18, layer: .glassChrome)
-        ctx.drawSymbol("bolt.fill", centerXPt: Float(headerRect.minX + 20), centerYPt: Float(headerRect.midY), pointSize: 12.5, role: .semibold, color: ctx.palette.accent, layer: .glassChrome)
-        ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary, layer: .glassChrome)
+        // Top comparison header strip: flush edge-to-edge Scope Bar in Snow Leopard & Yosemite, floating Liquid Glass pill in 2026!
+        let ctrlSW = (!ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold)
+            ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
+            : (w84: Float(0), w97: Float(0), w01: Float(0), w07: Float(0), w12: Float(0), w14: Float(0), w26: Float(1))
+        let isSnowHeader = ctrlSW.w07 > 0.45
+        let isYosHeader = ctrlSW.w14 > 0.45
+        let isFlushHeader = isSnowHeader || isYosHeader
+        let headerRect: CGRect = isFlushHeader
+            ? CGRect(x: leftArea.minX, y: leftArea.minY - 8, width: max(180, leftArea.width), height: 38)
+            : CGRect(x: leftArea.minX + 16, y: leftArea.minY + 6, width: max(180, leftArea.width - 32), height: 36)
+        if isSnowHeader {
+            ctx.addRect(headerRect, radiusPt: 0, fill: SIMD4<Float>(0.894, 0.894, 0.900, 1), fillBottom: SIMD4<Float>(0.812, 0.812, 0.820, 1), layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.minY, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassEraMorph: true)
+        } else if isYosHeader {
+            ctx.addRect(headerRect, radiusPt: 0, fill: SIMD4<Float>(0.957, 0.957, 0.965, 1), fillBottom: SIMD4<Float>(0.914, 0.914, 0.925, 1), layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.769, 0.769, 0.784, 1), layer: .glassChrome, bypassEraMorph: true)
+        } else {
+            ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 10, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24), layer: .glassChrome)
+            ctx.addLiquidGlass(headerRect, radiusPt: 18, layer: .glassChrome)
+        }
+        ctx.drawSymbol("bolt.fill", centerXPt: Float(headerRect.minX + 20), centerYPt: Float(headerRect.midY), pointSize: 12.5, role: .semibold, color: isSnowHeader ? SIMD4(0.14, 0.14, 0.16, 0.92) : ctx.palette.accent, layer: .glassChrome)
+        if isSnowHeader {
+            ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5) + 0.9, role: .semibold, sizePt: 13.5, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
+        }
+        ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5), role: .semibold, sizePt: 13.5, color: isSnowHeader ? SIMD4(0.125, 0.125, 0.135, 0.98) : ctx.palette.textPrimary, layer: .glassChrome)
         let subX = headerRect.minX + 128
         let syncBtnW: CGFloat = 92
         let eraBtnW: CGFloat = 68
-        let syncRect = CGRect(x: headerRect.maxX - syncBtnW - 6, y: headerRect.minY + 6, width: syncBtnW, height: 24)
-        let eraBtnRect = CGRect(x: syncRect.minX - eraBtnW - 6, y: headerRect.minY + 6, width: eraBtnW, height: 24)
+        let hBtnInset: CGFloat = isFlushHeader ? 12 : 6
+        let hBtnY: CGFloat = headerRect.midY - 12
+        let syncRect = CGRect(x: headerRect.maxX - syncBtnW - hBtnInset, y: hBtnY, width: syncBtnW, height: 24)
+        let eraBtnRect = CGRect(x: syncRect.minX - eraBtnW - 6, y: hBtnY, width: eraBtnW, height: 24)
         if eraBtnRect.minX - 10 - subX > 60 {
-            ctx.drawText("·  1:1 macOS 27  ·  1 NSView", xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
+            ctx.drawText("·  1:1 macOS 27  ·  1 NSView", xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
         }
         let eraActive = ctx.eraProgress < AppleUIEra.identityThreshold
         ctx.button(
@@ -639,11 +661,12 @@ public final class MacOSControlsLab {
             maxWidthPt: max(40, Float(rect.width - 16)),
             multiline: false
         )
-        // Exact macOS 27 .roundedBorder TextField (or authentic 1984/1997/2001/2014 field when scrubbing eras!)
+        // Exact macOS 27 .roundedBorder TextField (or authentic 1984/1997/2001/2009/2014 field when scrubbing eras!)
         let isHistorical = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold
         let sw = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: ctx.eraTimeline)
-        // Standard NSTextField had sharp 0pt corners from 1984 through Yosemite 2014 (rounded only in modern macOS 26/27!)
-        let fieldR: Float = !isHistorical ? 6.0 : (6.0 * sw.w26)
+        let isSnowSearch = isHistorical && sw.w07 > 0.45 && ctx.eraTimeline == .macOS && id == "ctrl_field_search"
+        // Standard NSTextField had sharp 0pt corners from 1984 through Yosemite 2014; 10.6 NSSearchField is a full capsule pill!
+        let fieldR: Float = isSnowSearch ? Float(rect.height * 0.5) : (!isHistorical ? 6.0 : (6.0 * sw.w26))
         let fieldMat: Float = (isHistorical && (sw.w01 + sw.w97) > 0.4) ? 5.0 : 0.0
         if isFocused && isWindowActive {
             let focusCol = isHistorical ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : m.focusRing
@@ -679,19 +702,27 @@ public final class MacOSControlsLab {
             bypassEraMorph: isHistorical
         )
         if isHistorical && sw.w07 > 0.05 && ctx.eraTimeline == .macOS {
+            // Crisp 10.6 recessed inner top shadow + darker top border edge so NSTextField & NSSearchField look carved into the canvas!
+            let innerInset: CGFloat = isSnowSearch ? 5.0 : 0.0
             ctx.addRect(
-                CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 1.5),
-                radiusPt: 0,
-                fill: SIMD4<Float>(0, 0, 0, 0.14 * sw.w07),
+                CGRect(x: rect.minX + innerInset, y: rect.minY, width: rect.width - innerInset * 2, height: 2.2),
+                radiusPt: isSnowSearch ? 1.2 : 0,
+                fill: SIMD4<Float>(0, 0, 0, 0.18 * sw.w07),
                 fillBottom: SIMD4<Float>(0, 0, 0, 0.0),
                 clipPt: clipPt,
                 layer: .baseChrome,
                 bypassEraMorph: true
             )
+            if !isSnowSearch {
+                ctx.addRect(CGRect(x: rect.minX - 1, y: rect.minY - 1, width: rect.width + 2, height: 1.0), fill: SIMD4<Float>(0.471, 0.471, 0.494, 0.95 * sw.w07), clipPt: clipPt, layer: .baseChrome, bypassEraMorph: true)
+            } else {
+                ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 13.0), centerYPt: Float(rect.midY), pointSize: 10.5, role: .semibold, color: SIMD4<Float>(0.42, 0.42, 0.46, 0.90 * sw.w07), clipPt: clipPt, layer: .baseChrome)
+            }
         }
 
-        let innerClip = rect.insetBy(dx: 7, dy: 2).intersection(clipPt)
-        let innerW = max(20, Float(rect.width - 16))
+        let leftTextPad: CGFloat = isSnowSearch ? 24.0 : 7.0
+        let innerClip = CGRect(x: rect.minX + leftTextPad, y: rect.minY + 2, width: max(10, rect.width - leftTextPad - 7), height: rect.height - 4).intersection(clipPt)
+        let innerW = max(20, Float(rect.width - leftTextPad - 9))
         let caretPrefix = String(editor.text.utf16.prefix(editor.caretUTF16)) ?? ""
         let caretW = Float(ctx.atlas.measureWidth(text: caretPrefix, role: .regular, sizePt: 13.0))
         if isFocused {
@@ -704,10 +735,10 @@ public final class MacOSControlsLab {
             editor.scrollX = 0
         }
         let scrollX = editor.scrollX
-        let textX = Float(rect.minX + 8) - scrollX
+        let textX = Float(rect.minX + leftTextPad + 1) - scrollX
         let textY = Float(rect.midY - 8.0)
         if editor.text.isEmpty {
-            ctx.drawText(placeholder, xPt: Float(rect.minX + 8), yPt: textY, role: .regular, sizePt: 13.0, color: m.labelSecondary, maxWidthPt: max(20, rect.width - 16), clipPt: innerClip, layer: .baseChrome)
+            ctx.drawText(placeholder, xPt: Float(rect.minX + leftTextPad + 1), yPt: textY, role: .regular, sizePt: 13.0, color: m.labelSecondary, maxWidthPt: max(20, rect.width - leftTextPad - 10), clipPt: innerClip, layer: .baseChrome)
         } else {
             // Exact macOS selection highlight (#3F638B dark / #BAD6FB light; graphite when inactive!)
             if isFocused && !editor.selectionUTF16.isEmpty {

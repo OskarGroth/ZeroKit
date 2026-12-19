@@ -1,49 +1,154 @@
 # ZeroKit
 
-> **1 `NSView` (macOS) / 1 `UIView` (iOS). 0 retained view diffing. 0 Hz at idle. Agent-verifiable GPU UI.**
->
-> A **copy-and-own Metal UI substrate** (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`), **46 automated GPU/AX/IME invariant tests**, a headless **`--agent-inspect` semantic inspector (+ MCP wrapper)**, and a lean coding-agent skill — built in 3 days with frontier coding agents ([read the forensic failure & invariant build log](Docs/BUILD_LOG.md)).
+A tiny, copy-and-own Metal UI engine for macOS and iOS — **1 `NSView` on Mac, 1 `UIView` on iPhone, 0 retained view trees, and 0 Hz at idle.**
 
----
+> 🎬 **MEDIA PLACEHOLDER — Hero Reel / Overview Screenshot**
+> *(Drop in a 15–30 s sizzle reel GIF/MP4 or hero screenshot showing ZeroKitShowcase in action — e.g. Liquid Glass + 3D AR Reflow + Shatter Window + Time Machine.)*
+> <!-- ![ZeroKit Showcase Overview](Docs/Media/hero.png) -->
 
-## Architectural Thesis
+For years, most developers treated writing a custom GPU UI engine as completely off-limits — something only massive engineering teams with dozens or hundreds of engineers shipping AAA apps could ever justify. Everyone else stayed inside SwiftUI, AppKit, or UIKit, worked around layout and scrolling ceilings, and waited on the next OS release whenever Apple introduced a new visual material.
 
-ZeroKit is **not** a drop-in replacement for all of AppKit or UIKit. It demonstrates a practical **hybrid ownership** model for high-craft Apple-platform apps:
-
-- **Keep native AppKit/UIKit where OS services win:** menu bars, system settings dialogs, Printing/PDF, Writing Tools, and platform integration.
-- **Own the Metal rendering domain where 120 Hz fluidity and craft define your product:** large documents, streaming agent transcripts, canvases, 2,000-item media grids, custom refractive optics, and multi-touch choreography — embedded directly via `ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`.
-- **Make the GPU canvas machine-verifiable:** custom GPU canvases fail at scale unless agents and CI can inspect semantic hit regions, `NSAccessibility` trees, click occlusions (`diagnoseClick`), and 120 Hz frame budgets deterministically (`--agent-inspect` + `Scripts/zerokit-mcp.py`).
+I spent about 3 days with frontier coding agents testing whether that rule still holds. ZeroKit is the result: a zero-dependency Metal canvas that hits 120 Hz on 100 MB Markdown, replicates Apple's Liquid Glass within `0.31 / 255` MAE, morphs an entire interactive macOS desktop across 40 years of Apple design, floats live editable 3D AR typography over a desk, and shatters its own live window across your desktop — all inside **1 `NSView`** (and **1 `UIView`** on iPhone).
 
 ### Why Frontier Coding Agents Change the Economics
-For decades, owning a custom GPU UI stack was only rational for Figma, games, or browsers. With invariant-driven verification harnesses (46 automated tests, headless Retina snapshot diffing, and [`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):
-- **Zero framework ceiling:** Ship 120 Hz circular text reflow, `smin` Liquid Glass metaballs, `200–800 tok/s` streaming transcripts with `0.0 pt` scroll-anchor drift, and `0.38 ms` 100 MB Markdown reflow across macOS 14+ and iOS 17+.
-- **Fast visual refresh & backporting:** Modern refractive aesthetics aren't gated by Apple's newest OS release, and updating a self-owned Metal shader layer becomes a focused, test-verified agent session rather than a multi-month framework rewrite.
 
-### How to Use This Repo (shadcn-style)
+Two shifts make owning your own Metal rendering layer suddenly practical for a single developer or a small team:
 
-1. **Run the Showcases (macOS `ZeroKitShowcase.app` & iOS `ZeroKitIOSShowcase.app`)** — Side-by-side comparisons against live native **SwiftUI** and **AppKit** across 7 tabs (**Grid, Lists, Glass, Motion, Controls, Text, Time Machine**; extra proofs under `⌘K`), plus a **1-`UIView` iOS Showcase** running the exact same `ZeroKitCore` engine on iPhone.
-2. **Copy & Own the Substrate (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`)** — Zero-dependency MIT building blocks (`Compositor`, `RenderContext`, `ZeroKitShaders`, `GlyphAtlas`, `TexturePool`, `SpringPhysics`, `FlexLayout`, `TextEditorState`, `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, `ZeroKitAccessibilityBridge`) with **zero `import AppKit` / `UIKit` / `SwiftUI`** in `ZeroKitCore`.
-3. **Verify Autonomously (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) + [`skills/zerokit-ui/`](skills/zerokit-ui/))** — Headless offscreen 2× Retina rendering, semantic `HitRegion` + real `NSAccessibility` hierarchy dumps, `click`/`scroll`/`step`/`resize`/`type`/`key` replay, ghost-click occlusion diagnosis, and the 14 core invariants in `skills/zerokit-ui/` pointing straight to canonical source files.
+1. **You don't have to replace the whole OS.** Keep AppKit and UIKit where they shine — menu bars, Settings windows, Printing/PDF, Writing Tools, system dialogs — and drop a `ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable` into the views where 120 Hz fluidity, massive documents, streaming transcripts, or custom optics actually define your product.
+2. **Agents can build and maintain the hard GPU code — if you give them eyes.** Historically, custom GPU UIs rotted because you couldn't inspect them in CI or tell when an invisible rect quietly ate a click. ZeroKit pairs its Metal renderer with **46 automated GPU/AX/IME tests**, headless 2× Retina snapshot diffing, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps semantic `HitRegion` + real `NSAccessibility` trees, replays `click`/`scroll`/`step`/`resize`/`type`/`key` scripts, and catches ghost-click occlusions (`diagnoseClick`).
+
+That also means you aren't tied to Apple's newest OS just to ship modern refractive optics — and you can read [the 3-day forensic build log](Docs/BUILD_LOG.md) to see the 7 real Metal bugs we hit and locked down with regression tests along the way.
+
+### This Is Not a UI Framework
+
+ZeroKit is intentionally **not** a complete drop-in replacement for SwiftUI, AppKit, or UIKit — and after 3 days it isn't pretending to be one. It isn't trying to become another massive black-box framework you add as a dependency and hope keeps up with Apple's next SDK.
+
+The whole point is the opposite: with modern coding agents and a tight GPU/AX verification loop, you can own the pixels directly for the parts of your app where stock frameworks hit a wall — without inheriting 100,000 lines of framework abstraction or waiting for someone else to fix a `LazyVStack` hang or backport a glass material. Every piece of `ZeroKitCore` is small, readable, zero-dependency Swift + Metal that you can understand in an afternoon and bend to your exact app. When your product needs something that isn't built yet (a piece-table rope editor, RTL layout mirroring, a custom shader material), you don't file an issue and wait — you fill in that exact gap using the same pattern and lock it down with `--agent-inspect` and `swift test`.
+
+#### How to Use This Repo
+
+Think of ZeroKit like **shadcn/ui for Metal**: clone it, copy the pieces you want into your own app, and make them yours.
+
+- **Drop a high-speed GPU surface into an existing SwiftUI / AppKit / UIKit app:** Grab `Sources/ZeroKitCore/` plus `Sources/ZeroKitMac/` (for `ZeroKitCanvasRepresentable`) or `Sources/ZeroKitIOS/` (for `ZeroKitIOSCanvasRepresentable`). Keep native macOS/iOS views everywhere else and mount ZeroKit strictly for the feed, editor, canvas, or optical chrome that needs 120 Hz control.
+- **Steal individual subsystems:** Take just the `O(1)` 6-mip Liquid Glass shader + `Compositor`, the generational CoreText `GlyphAtlas`, the `O(N/256)` 100 MB Markdown prefix-sum layout engine, or the `NSAccessibility` / `UIAccessibilityElement` bridge.
+- **Pair it with your coding agent:** Copy [`skills/zerokit-ui/`](skills/zerokit-ui/) into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`, and wire up [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) so your agent can render 2× Retina snapshots, inspect hit regions and accessibility trees, and catch ghost clicks automatically as you keep filling in the gaps for your app.
 
 ---
 
-## Showcase Tabs
+## The Demos
 
-| Tab | What It Proves |
-|---|---|
-| **Grid** | **2,000-item** mixed-aspect Masonry photo/video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, interruptible hero lightbox, live **SwiftUI twin** + unified **Scroll + Resize** 5 s stress test, and nested **1M-Cell Spreadsheet** (`1024×1024` live formula grid) |
-| **Lists** | `100k` variable-height feed · `10 MB` / `100 MB` full-width syntax-highlighted Markdown (`Open .md`) · **120 Hz Streaming Agent Transcript** (`Stream`: deterministic `200–800 tok/s` Markdown + fenced code + out-of-order parallel tool-call cards + live Accept/Reject code diff hunk with **`0.0 pt` scroll-anchor drift** & stable text selection) · native macOS right-click **Look Up / Search / Share / Speech** + `⌘F` multi-core search · live SwiftUI twin · standalone **3-Way Native Benchmark & Live Race** runner |
-| **Glass** | Live side-by-side ZeroKit Metal vs. Apple `.glassEffect(.regular)` A/B comparison, randomized zero-tell **Blind Test**, and behind-window **Desktop Glass** SDF cutouts (App Store–safe `.systemDesktopGlass` + opt-in private `.caBackdropLayer` experiment) |
-| **Motion** | Four GPU-native interaction regimes: **Liquid** (`smin` Liquid Glass metaball fusion over macro photography), **Reflow** (live editable & selectable serif text spread with 120 Hz circular-silhouette reflow around a draggable Liquid Glass orb, plus a seamless **`2D ↔ 3D` open-book perspective toggle** keeping live typing, selection, and orb refraction working in 3D via exact ray–plane unprojection), **Swipe** (tactile Apple Mail-style swipe actions with trackpad/pointer isolation, rubber-banding, Force Touch haptics & spring collapse), and **Shatter** (144-shard photo disintegration + **Shatter Window**, which breaks the window backing into 96 tumbling squares and drops every live, still-clickable & throwable UI component onto a transparent full-screen macOS desktop overlay) |
-| **Controls** | Reference macOS 27 Metal controls side-by-side against live native SwiftUI (`1 NSView` Metal canvas vs. `~59 NSViews` in the SwiftUI pane), bidirectional **Sync: On/Off**, **Eras** 40-year morph toggle, live **Accessibility simulation strip**, macOS 27 `LiftLayer` clear refractive glass lenses (`50×31 pt` switches, `26×21 pt` sliders), proportional segmented control, floating Liquid Glass pop-up menu, and active/inactive window tint transitions |
-| **Text** | Pure-Metal multilingual editor (Swedish dead keys, CJK multi-clause IME, Arabic RTL rendering, Color Emoji, `⌘F` live search highlights & Return next-match jump) + live `NSAccessibility` / VoiceOver inspector |
-| **Time Machine** | Complete interactive macOS desktop inside 1 `NSView` — clickable Menu Bar & dropdowns, draggable desktop icons, draggable & resizable Finder + System Settings windows, and a unified GPU-SDF magnifying Dock — continuously morphing across **1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2009 OS X Snow Leopard → 2014 OS X Yosemite → 2026 Liquid Glass** with optional **Sync Style** spilling the era onto the outer showcase chrome |
+The best way to understand ZeroKit is to play with `ZeroKitShowcase.app` (7 tabs on macOS, plus extra proofs under `⌘K`) and the iOS companion app (`ZeroKitIOSShowcase.app`). Every demo below runs inside a single Metal view — alongside live native SwiftUI and AppKit views where side-by-side comparisons make sense.
 
-Additional developer proofs (global **40-Year Apple UI Era Time-Slider** via `⌘E`, **Interactive Code Diff**, **Inspect Click Layers / 3D Ghost-Click X-Ray**, and **Idle & Snapshot Tools**) are available anytime via **`⌘K`**.
+### 1. 40-Year Apple UI Time Machine (`Time Machine` tab)
 
-### iOS Showcase (`ZeroKitIOS` — Same `ZeroKitCore`, 1 `UIView`)
+> 🎬 **MEDIA PLACEHOLDER — Time Machine Scrubbing Across All 6 Eras**
+> *(Record a smooth scrub from 1984 System 1 through 2009 Snow Leopard to 2026 Liquid Glass, ideally with **Sync Style** turned on so the outer window chrome transforms too.)*
+> <!-- ![40-Year Apple UI Time Machine](Docs/Media/time-machine.gif) -->
 
-The entire `ZeroKitCore` engine (precompiled iOS `.metallib` shaders, shared 6-mip Liquid Glass pyramid, generational glyph atlas with deferred page recycling, textures, spring physics, 40-year Apple UI Era shaders, and layout) compiles unchanged for iOS 17+ and drives a **1-`UIView` iOS app** (`Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift` + `Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion `CADisplayLink` (automatically stepping down to 60 Hz in Low Power Mode), `0 Hz` idle suspend + volatile VRAM reclaim, **simultaneous multi-touch**, `UIImpactFeedbackGenerator` haptics, and lazy `UIAccessibilityElement` VoiceOver projection.
+A complete interactive macOS desktop living inside 1 `NSView`: clickable Menu Bar and dropdowns, draggable desktop icons, draggable and resizable Finder (with working sidebar folders and Icon/List views) and System Settings windows, plus a 120 Hz magnifying GPU-SDF Dock.
+
+Drag the timeline scrubber (or hit `⌘E` from anywhere in the app) and the entire desktop continuously morphs across six eras of Apple design:
+
+**1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2009 OS X Snow Leopard → 2014 OS X Yosemite → 2026 Liquid Glass**
+
+Flip on **Sync Style** and the era leaks out of the desktop frame onto the outer ZeroKit window itself — complete with anodized-silver unified toolbars, jewel-marble traffic lights, and scope bars in 2009 Snow Leopard, and clean unified chrome in 2014 Yosemite. Under the hood, this is all driven by a single continuous era parameter in Metal shaders and layout metrics — showing how fast an entire visual language can change (or backport) when you own the rendering layer.
+
+---
+
+### 2. Shatter Window & 144-Shard Photo Disintegration (`Motion → Shatter`)
+
+> 🎬 **MEDIA PLACEHOLDER — Shatter Window Dropping Live UI Onto the Desktop**
+> *(Capture clicking **Shatter Window**, picking up the fallen tab bar or traffic-light marbles, flinging them across the desktop, and clicking **Reform Window**.)*
+> <!-- ![Shatter Window Demo](Docs/Media/shatter-window.gif) -->
+
+You can explode a photo into 144 UV-mapped shards and swirl them around with your cursor — or you can click **Shatter Window**.
+
+The window's backing surface cracks into 96 tumbling beveled squares while every live UI component (the 7-tab navigation bar, brand pill, buttons, FPS footer, and the three traffic lights as rolling marbles) detaches as an independent 2D rigid body and drops onto a transparent full-screen macOS desktop overlay. The fun part: **nothing turns into a static screenshot.** Every fallen control stays 100% live, clickable, and throwable — you can pick up the tab bar from the bottom of your screen, toss it across your wallpaper, click a tab while it's tilted on the floor, or hit **Reform Window** to snap the whole app back together.
+
+Because every element runs through the exact same `RenderContext` rigid-body transform and hit-testing pipeline, arbitrary 2D physics and live interaction come almost for free.
+
+---
+
+### 3. Editorial Reflow: 2D, 3D Open Book & Spatial 3D AR (`Motion → Reflow`)
+
+> 🎬 **MEDIA PLACEHOLDER — 2D ↔ 3D Book ↔ 3D AR Typography Reflow**
+> *(Show typing/selecting text while the glass orb drifts through the columns, then toggling into **3D** and **3D AR** with cursor parallax look-around.)*
+> <!-- ![Editorial Reflow 2D, 3D, and 3D AR](Docs/Media/reflow-3d-ar.gif) -->
+
+A live, editable, selectable two-column serif editorial spread where text reflows around a drifting (or draggable) Liquid Glass video orb at 120 Hz. Then click two buttons in the toolbar:
+
+- **3D** tilts the spread into a hardcover open-book studio perspective with subtle hover parallax and extruded paper-stack edges.
+- **3D AR** lifts the words off the page into deep-extruded translucent 3D crystal typography floating inside a twilight study room, casting caustic shimmer pools and reflections onto the walnut desk below as you look around with your cursor.
+
+Even tilted in 3D or floating in 3D AR, you can still click into any sentence, drag a text selection, type new paragraphs, and fling the refractive orb through the words — all mapped cleanly through exact ray–plane unprojection into the same glyph layout pass.
+
+---
+
+### 4. Liquid Toolbar & Mitosis Controls (`Motion → Liquid`)
+
+> 🎬 **MEDIA PLACEHOLDER — Liquid Toolbar Stretching, Budding & Fusing**
+> *(Show dragging orbs out of the dock to stretch the glossy meniscus bridge, clicking **Bud** (`+`) to split new orbs via mitosis, and clicking **Fuse** to snap them back.)*
+> <!-- ![Liquid Toolbar and Mitosis Controls](Docs/Media/liquid-mitosis.gif) -->
+
+An elastic Liquid Glass toolbar and floating satellite orbs hovering over editorial typography and photography, rendered from a single `smin` signed-distance field (SDF). Grab any orb and pull it away from the dock to watch a refractive meniscus bridge stretch, thin out, and snap with a traveling surface ripple and Force Touch haptic. Hit **Bud (`+`)** to spawn extra orbs via cellular mitosis, or **Fuse** to pull the whole cluster back together.
+
+Every docked and floating orb is still a real interactive control with hit regions and crisp contrast — the kind of continuous optical geometry that's awkward or impossible to fake with rectangular `CALayer` trees.
+
+---
+
+### 5. 100 MB Markdown & 120 Hz Streaming Agent Transcript (`Lists` tab)
+
+> 🎬 **MEDIA PLACEHOLDER — 100 MB Markdown Scrub + Streaming Agent Transcript**
+> *(Show fast scrubbing / `⌘F` search through 100 MB Markdown, or the `Stream` submode firing tokens + parallel tool cards while reading scrolled up with zero jump.)*
+> <!-- ![100 MB Markdown and 120 Hz Streaming Transcript](Docs/Media/lists-stream.gif) -->
+
+Built for the two list workloads that usually make native frameworks sweat:
+
+- **Massive documents:** A `100k` variable-height feed plus `10 MB` and `100 MB` full-width syntax-highlighted Markdown (and an `Open .md` button for your own files), complete with multi-core `⌘F` search, native macOS right-click **Look Up / Search / Share / Speech**, a live SwiftUI twin, and a standalone 3-way native benchmark runner.
+- **120 Hz Streaming Agent Transcript (`Stream`):** Simulates a fast coding agent streaming `200–800 tok/s` of Markdown, fenced code blocks, out-of-order parallel tool-call cards, and live Accept/Reject code diff hunks. Scroll up to read earlier output or highlight a line of code while blocks expand above and below — ZeroKit holds **`0.0 pt` scroll-anchor drift** and keeps your text selection rock-steady.
+
+---
+
+### 6. 2,000-Item Masonry Grid & 1M-Cell Spreadsheet (`Grid` tab)
+
+> 🎬 **MEDIA PLACEHOLDER — 2,000-Item Masonry Zoom + 1M-Cell Sheet**
+> *(Show smoothly zooming 2–10 columns with spring reflow, opening the interruptible hero lightbox, or running the live side-by-side SwiftUI Scroll + Resize stress test.)*
+> <!-- ![2,000-Item Masonry Grid and 1M-Cell Spreadsheet](Docs/Media/grid-sheet.gif) -->
+
+A 2,000-item mixed-aspect photo and video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, and an interruptible hero lightbox — paired with a live **SwiftUI twin** and a 5-second unified **Scroll + Resize** stress test so you can see the difference in motion. Tucked into the same tab is a nested **1M-Cell Spreadsheet** (`1024×1024` live formula grid) virtualized on the same canvas.
+
+---
+
+### 7. Liquid Glass A/B, Blind Test & Reference macOS 27 Controls (`Glass` & `Controls` tabs)
+
+> 🎬 **MEDIA PLACEHOLDER — Liquid Glass Blind Test & Controls Side-by-Side**
+> *(Show the side-by-side Apple `.glassEffect(.regular)` vs. ZeroKit Metal comparison or the `1 NSView` vs. `~59 NSViews` Controls mirror with bidirectional Sync.)*
+> <!-- ![Liquid Glass Parity and macOS 27 Controls](Docs/Media/glass-controls.gif) -->
+
+- **`Glass`:** Put ZeroKit's pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular)` (`0.21–0.41 / 255` MAE, `0.31 / 255` average across 6 captured macOS 27 Dark & Light scenes), test your eyes in a randomized zero-tell **Blind Test**, and try behind-window **Desktop Glass** SDF cutouts (App Store–safe `.systemDesktopGlass` plus an opt-in `.caBackdropLayer` experiment).
+- **`Controls`:** Reference macOS 27 controls rendered in `1 NSView` right next to live native SwiftUI (`~59 NSViews` in the SwiftUI pane) — with bidirectional **Sync: On/Off**, an **Eras** 40-year morph toggle, a live Accessibility simulation strip, refractive `LiftLayer` glass lenses (`50×31 pt` switches, `26×21 pt` sliders), proportional segmented controls, floating pop-up menus, and active/inactive window tint transitions.
+
+---
+
+### 8. Swipe Inbox, Multilingual Text & `⌘K` Extras (`Motion → Swipe`, `Text`, `⌘K`)
+
+> 🎬 **MEDIA PLACEHOLDER — Swipe Inbox, Multilingual Editor & 3D Ghost-Click X-Ray**
+> *(Optional strip or collage of the tactile Swipe inbox, multilingual text + VoiceOver inspector, or the 3D Ghost-Click X-Ray layer peeler.)*
+> <!-- ![Swipe, Text, and 3D X-Ray Extras](Docs/Media/extras.png) -->
+
+- **Swipe Inbox (`Motion → Swipe`):** Tactile Apple Mail-style swipe actions with trackpad/pointer isolation, rubber-banding, Force Touch haptics, and spring collapse.
+- **Multilingual Metal Text & VoiceOver (`Text` tab):** CoreText-shaped pure-Metal editor handling Swedish dead keys, CJK multi-clause IME, Arabic RTL rendering, Color Emoji, and `⌘F` live search highlights, paired with a live `NSAccessibility` / VoiceOver inspector.
+- **Command Palette Extras (`⌘K`):** Jump anytime to the **Interactive Code Diff**, the **3D Ghost-Click X-Ray** (peels the live UI into depth-separated 3D layers to catch invisible hit-region occlusions), the global **40-Year Era Time-Slider (`⌘E`)**, and **Idle & Snapshot Tools**.
+
+---
+
+### 9. iOS Showcase — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
+
+> 🎬 **MEDIA PLACEHOLDER — iOS Showcase on iPhone / Simulator**
+> *(Side-by-side screenshots or short clip of Swipe, Grid, Glass, and Reflow running on iPhone with multi-touch.)*
+> <!-- ![ZeroKit iOS Showcase](Docs/Media/ios-showcase.gif) -->
+
+`ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`** — the exact same engine (precompiled iOS `.metallib` shaders, shared 6-mip Liquid Glass pyramid, generational glyph atlas with deferred page recycling, spring physics, and 40-year era shaders) compiles unchanged for iOS 17+ and drives a **1-`UIView` iOS app** (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with four tabs (**Swipe, Grid, Glass, Reflow**), 120 Hz ProMotion `CADisplayLink` (automatically stepping down to 60 Hz in Low Power Mode), `0 Hz` idle suspend + volatile VRAM reclaim, simultaneous multi-touch, `UIImpactFeedbackGenerator` haptics, and lazy `UIAccessibilityElement` VoiceOver projection.
 
 ```bash
 ./Scripts/build-ios-sim.sh
@@ -51,23 +156,13 @@ The entire `ZeroKitCore` engine (precompiled iOS `.metallib` shaders, shared 6-m
 
 ---
 
-## Measured Engineering Highlights
+## Benchmarks: 10 MB & 100 MB Markdown
 
-- **Shared `O(1)` Liquid Glass Pipeline in Pure Metal (`0.21–0.41 / 255` MAE, `0.31 / 255` avg vs. macOS 27 captures):**
-  - Calibrated against 6 captured macOS 27 Dark & Light reference scenes of Apple's `.glassEffect(.regular)` via `ZEROKIT_APPLE_GT_DIR=<dir> swift test --filter testAppleLiquidGlassCalibrationAndPixelParity` (`swift test` runs self-contained synthetic calibration invariants out of the box).
-  - **Measured single-frame pipeline cost (`2560×1600` Retina):** **8 total render passes (`O(1)` regardless of glass card count)**, **51.7 MiB** total offscreen + drawable VRAM (`20.4 MiB` offscreen `0.25×` 6-mip `.rgba16Float` pyramid + 2× `.bgra8` drawables), and **1 instanced draw call per glass layer** — avoiding per-view blur pyramids as glass card count scales.
-  - Continuous supercircle SDF + lens refraction, parabolic `MaxLuma` + decoupled luma/chroma `FaceColorMatrix` + edge bleed, specular/diffuse key-fill rim, and hardware-blended `GlyphVibrancy` (`MTLBlendOperation.add` Dark, `reverseSubtract` Light).
-- **100 MB Markdown Virtualization:** `mappedIfSafe` UTF-8 indexing, `O(N/256)` chunk prefix sums (`~0.38 ms` measured live resize reflow across `496k–543k` blocks on M5 Max; automated regression guard `< 5 ms`), synchronous visible-block rendering in the same Metal command buffer, and parallel SIMD search.
-- **True `0 Hz` Idle, App Nap & Startup Hygiene:** `CADisplayLink` pauses completely at rest, the latency-critical App Nap exemption is released after `1.5 s` of idle, focused carets settle after `10.6 s` so the AGX GPU driver can release its ~193 MB idle heap, `Compositor.enterIdleMemoryReclaim()` marks offscreen & glyph atlas pages `MTLPurgeableState.volatile`, and build-time precompiled `.metallib` + **11 lazy PSOs** + disk `MTLBinaryArchive` eliminates cold MSL shader compile stalls.
-- **Agent-Verifiable GPU UI (`--agent-inspect` + MCP):** Render any tab/submode offscreen at 2× Retina, inspect the full semantic `HitRegion` + `NSAccessibility` projection as JSON, replay `click`/`scroll`/`step`/`resize` actions by semantic ID, diagnose Z-order/clip-rect ghost-click occlusions (`diagnoseClick`), and assert 120 Hz encode + `0.0 pt` stream anchor-drift invariants from CLI or MCP ([`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)).
+To keep the numbers honest, this repo builds three standalone, isolated Release apps from scratch (`BenchZeroKit`, `BenchAppKit`, `BenchSwiftUI`) — **zero dylib injection, zero third-party binaries** — opening the exact same seeded synthetic `.md` files (`~497k` blocks at 100 MB). `BenchZeroKit` also records hardware display-scanout `presentedTime` percentiles (`presentedP50Ms` / `presentedP95Ms` / `presentedP99Ms`) straight from `Compositor.timingRing`.
 
----
+Run it yourself with `./Benchmarks/run.sh` or inside **Lists → Benchmark**. Full 60 Hz & 120 Hz methodology and proxy notes live in [`Benchmarks/RESULTS.md`](Benchmarks/RESULTS.md).
 
-## Standalone 3-Way Native Markdown Benchmark (10 MB & 100 MB)
-
-100% compiled native harnesses (`BenchZeroKit`, `BenchAppKit`, `BenchSwiftUI`) built directly from this repo — **zero dylib injection, zero third-party binaries** — opening the exact same seeded synthetic `.md` files (`~497k` blocks at 100 MB) in isolated Release processes. `BenchZeroKit` also records hardware display-scanout `presentedTime` percentiles (`presentedP50Ms` / `presentedP95Ms` / `presentedP99Ms`) directly from `Compositor.timingRing`. Reproducible via `./Benchmarks/run.sh` or inside **Lists → Benchmark**. Full 60 Hz & 120 Hz methodology and proxy definitions in [`Benchmarks/RESULTS.md`](Benchmarks/RESULTS.md).
-
-### 100 MB Synthetic Markdown — 120 Hz ProMotion (Apple Silicon MacBook Pro)
+### 100 MB Synthetic Markdown — 120 Hz ProMotion, MacBook Pro (M1 Max)
 
 | Framework | Cold Open → Frame | Scrub FPS | Blanks | Resize p95 | Drops | Search | Settled RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -75,7 +170,7 @@ The entire `ZeroKitCore` engine (precompiled iOS `.metallib` shaders, shared 6-m
 | AppKit (`NSTableView`) | 225.8 ms | 88.5 | 0 / 266 | 6.94 ms | 130 | 18.5 ms | **77.9 MiB** |
 | SwiftUI (`LazyVStack`) | *Timed out (>38 s UI hang)* | — | — | — | — | — | — |
 
-### 10 MB Synthetic Markdown — 120 Hz ProMotion (Apple Silicon MacBook Pro)
+### 10 MB Synthetic Markdown — 120 Hz ProMotion, MacBook Pro (M1 Max)
 
 | Framework | Cold Open → Frame | Scrub FPS | Blanks | Resize p95 | Drops | Search | Settled RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -83,19 +178,47 @@ The entire `ZeroKitCore` engine (precompiled iOS `.metallib` shaders, shared 6-m
 | AppKit (`NSTableView`) | 163.5 ms | 89.3 | 0 / 268 | 6.82 ms | 125 | 2.0 ms | **47.6 MiB** |
 | SwiftUI (`LazyVStack`) | **140.9 ms** | 11.0 | — | 2.81 ms | 34 | 2.1 ms | 173.5 MiB |
 
-*Note: On a 60 Hz display (`Benchmarks/RESULTS.md`), AppKit `NSTableView` matches ZeroKit at 60 FPS with slightly lower RAM — a useful reminder that AppKit's virtualized table engine is still solid at 60 Hz, while ZeroKit pulls cleanly ahead under 120 Hz ProMotion live resize/scrub and unlocks GPU-native optics and layouts AppKit cannot express. `BenchSwiftUI` uses `ScrollView + LazyVStack` because `SwiftUI.List` over 497k rows eagerly walks row descriptors and exceeds 3 GB RAM before Frame 1.*
+*Honest footnote: On a 60 Hz external display (`Benchmarks/RESULTS.md`), AppKit's `NSTableView` matches ZeroKit at 60 FPS with slightly lower RAM — a good reminder that AppKit's virtualized table engine is still rock-solid at 60 Hz. ZeroKit pulls cleanly ahead under 120 Hz ProMotion live resize and scrubbing, and opens the door to GPU-native optics, physics, and layouts AppKit simply can't express. (`BenchSwiftUI` uses `ScrollView + LazyVStack` because `SwiftUI.List` over 497k rows eagerly walks row descriptors and crosses 3 GB RAM before Frame 1.)*
+
+---
+
+## Under the Hood
+
+A few concrete numbers from the current engine:
+
+- **Shared `O(1)` Liquid Glass Pipeline (`0.21–0.41 / 255` MAE, `0.31 / 255` avg vs. macOS 27 captures):**
+  - Calibrated against 6 captured macOS 27 Dark & Light scenes of Apple's `.glassEffect(.regular)` via `ZEROKIT_APPLE_GT_DIR=<dir> swift test --filter testAppleLiquidGlassCalibrationAndPixelParity` (`swift test` runs self-contained synthetic calibration invariants out of the box).
+  - Measured at **`2560×1600` Retina**: **8 total render passes (`O(1)` regardless of how many glass cards are on screen)**, **51.7 MiB** total offscreen + drawable VRAM (`20.4 MiB` offscreen `0.25×` 6-mip `.rgba16Float` pyramid + 2× `.bgra8` drawables), and **1 instanced draw call per glass layer**.
+  - Continuous supercircle SDF + lens refraction, parabolic `MaxLuma` + decoupled luma/chroma `FaceColorMatrix` + edge bleed, specular/diffuse key-fill rim, and hardware-blended `GlyphVibrancy` (`MTLBlendOperation.add` Dark, `reverseSubtract` Light).
+- **100 MB Markdown Virtualization:** `mappedIfSafe` UTF-8 indexing, `O(N/256)` chunk prefix sums (`~0.38 ms` measured live resize reflow across `496k–543k` blocks on M5 Max; automated regression guard `< 5 ms`), synchronous visible-block rendering in the same Metal command buffer, and parallel SIMD search.
+- **True `0 Hz` Idle, App Nap & Fast Cold Start:** `CADisplayLink` stops completely at rest; the latency-critical App Nap exemption releases after `1.5 s` of idle; focused carets settle after `10.6 s` so the AGX GPU driver can release its `~193 MB` idle heap; `Compositor.enterIdleMemoryReclaim()` marks offscreen & glyph atlas pages `MTLPurgeableState.volatile`; and build-time precompiled `.metallib` + **11 lazy PSOs** + disk `MTLBinaryArchive` avoids cold MSL shader compile stalls.
+- **Zero-Dependency, Copy-and-Own Core:** `Compositor`, `RenderContext`, `ZeroKitShaders`, `GlyphAtlas`, `TexturePool`, `SpringPhysics`, `FlexLayout`, `TextEditorState`, `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, and `ZeroKitAccessibilityBridge` — all small enough to read and adapt directly.
+
+---
+
+## Where Native Still Wins (Honest Boundaries)
+
+ZeroKit was built in 3 days to prove out the hard primitives, not to check every AppKit/UIKit box. If you take this architecture into a shipping app, here is what's already solid vs. what you should either hand off to native views or build next:
+
+| Area | Built in ZeroKit Today | Where to Hand Off or Extend Next |
+|---|---|---|
+| **GPU Compositing & Optics** | Shared `O(1)` 6-mip blur pyramid, 256 px-bucketed render targets, synchronous `presentsWithTransaction` live resize, `0 Hz` idle + App Nap release + volatile VRAM reclaim | Share one cross-window `Compositor` / `GlyphAtlas` pool if your app opens 5+ simultaneous Metal windows |
+| **Virtualization & Streaming** | `O(N/256)` prefix-sum chunk reflow (`0.38 ms` for 100 MB), 120 Hz streaming transcript with `0.0 pt` scroll-anchor preservation, 2,000-item spring masonry, 1M-cell sheet, two-pass `FlexLayout` | Add intrinsic text-measuring layout, `flex-wrap`, RTL layout mirroring, and Dynamic Type scaling for complex localized forms |
+| **Text & IME** | CoreText shaping (Latin, CJK, Arabic, Emoji), Swedish dead keys, multi-clause CJK IME, native macOS Look Up / Share / Speech menus | Swap to a rope / piece-table buffer for huge editable docs, add visual Bidi caret & disjoint selection, wire `UITextInput` on iOS, and delegate Writing Tools / spellcheck to `NSTextView` where needed |
+| **Accessibility** | Lazy on-demand `NSAccessibility` / `UIAccessibilityElement` projection across 22 semantic roles (`AXSlider`, `AXPopUpButton`, `AXTextArea`, etc.) + modal focus trapping + `--agent-inspect` verification | Add VoiceOver document rotors, off-screen virtualized list row announcements, and `accessibilityCustomActions` on iOS swipe rows |
+| **OS Integration** | `ZeroKitCanvasRepresentable` hybrid SwiftUI/AppKit embedding, App Store–safe `.systemDesktopGlass` fallback (`.caBackdropLayer` strictly opt-in) | Delegate cross-app Drag & Drop, Printing/PDF pagination, Services, and window-escaping native `NSMenu`/popovers to AppKit/UIKit |
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
-- **Apple Silicon Mac** running **macOS 14+** (macOS 26/27 SDK + Xcode required to compile the Showcase's `.glassEffect` / `NSGlassEffectView` comparison overlays; `ZeroKitCore` targets macOS 14+ with zero AppKit/SwiftUI imports).
-- **Swift 5.10+ / Xcode** (`swift run` and `swift test` work directly using the committed precompiled shaders).
-- **`./Scripts/build-app.sh`** additionally requires **Python 3** and the **Xcode Metal Toolchain** (`xcrun -sdk macosx metal` / `metallib`).
+- **Apple Silicon Mac** running **macOS 14+** (macOS 26/27 SDK + Xcode required to compile the Showcase's `.glassEffect` / `NSGlassEffectView` comparison overlays; `ZeroKitCore` itself targets macOS 14+ with zero AppKit/SwiftUI imports).
+- **Swift 5.10+ / Xcode** (`swift run` and `swift test` work out of the box using the committed precompiled shaders).
+- **`./Scripts/build-app.sh`** also requires **Python 3** and the **Xcode Metal Toolchain** (`xcrun -sdk macosx metal` / `metallib`).
 
 ```bash
-# Build & package macOS ZeroKitShowcase.app (precompiles .metallib, builds 3 native benchmark helpers, stamps SDK, ad-hoc signs)
+# Build & launch macOS ZeroKitShowcase.app (precompiles .metallib, builds 3 native benchmark helpers, stamps SDK, ad-hoc signs)
 ./Scripts/build-app.sh
 open ZeroKitShowcase.app
 
@@ -105,7 +228,7 @@ open ZeroKitShowcase.app
 # Run all 46 GPU, pixel-parity, 40-year era, 3D reflow, window-shatter, streaming-anchor, physics, swipe, controls, IME, and accessibility tests
 swift test
 
-# Agent-verifiable headless UI inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)
+# Headless 2x Retina inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)
 ./ZeroKitShowcase.app/Contents/MacOS/ZeroKitShowcase --agent-inspect \
   --tab lists --submode stream --assert-invariants \
   --actions '[{"op":"step","frames":180,"dt":0.008333},{"op":"scroll","dy":-200},{"op":"click","id":"stream_trigger_above_expand"}]'
@@ -117,31 +240,17 @@ swift run -c release ZeroKitShowcase --benchmark-markdown
 # Verify live NSAccessibility tree & 1-NSView canvas invariant
 swift run -c release ZeroKitShowcase --verify-ax
 
-# Run standalone 3-way native Markdown benchmark suite
+# Run the standalone 3-way native Markdown benchmark suite
 ./Benchmarks/run.sh
 ```
 
 ---
 
-## Using the Agent Skill & Build Log
+## Build Log, Metal Gotchas & Agent Skill
 
-- **Agent Skill ([`skills/zerokit-ui`](skills/zerokit-ui)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Stays intentionally lean (~100 lines) and directs agents straight to ZeroKit's canonical source files and `--agent-inspect` loop.
-- **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 7 concrete failures surfaced during the 3-day agent-assisted build (`NaN` mip poisoning, 193 MB AGX caret heap, live-resize drawable starvation, SDK 14 fallback, SDF shader fast path, iOS atlas recycling, streaming scroll-anchor drift) and the exact fixes, build guards, and XCTests that locked them down.
-- **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** Deep-dive reference for all 15 macOS/Apple Silicon Metal invariants.
-
----
-
-## Hybrid Production Boundaries
-
-ZeroKit is designed for **hybrid ownership**: keep AppKit/UIKit where OS services win (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`), and own the Metal canvas where 120 Hz fluidity, optics, and virtualization matter. Here is the exact engineering boundary for scaling a production app on this architecture:
-
-| Area | Solved in ZeroKit Today | Production Boundary / Native Handoff |
-|---|---|---|
-| **GPU Compositing & Optics** | Shared `O(1)` 6-mip blur pyramid, 256 px-bucketed render targets, synchronous `presentsWithTransaction` resize, `0 Hz` idle + App Nap release + volatile VRAM reclaim | Share a single cross-window `Compositor` / `GlyphAtlas` pool if an app opens 5+ simultaneous Metal windows (to bound per-window offscreen VRAM) |
-| **Virtualization & Streaming** | `O(N/256)` prefix-sum chunk reflow (`0.38 ms` for 100 MB), 120 Hz streaming transcript with `0.0 pt` scroll-anchor preservation, 2,000-item spring masonry, 1M-cell sheet, two-pass `FlexLayout` | Add intrinsic text-measuring layout, `flex-wrap`, RTL layout mirroring, and Dynamic Type scaling for complex localized form screens |
-| **Text & IME** | CoreText shaping (Latin, CJK, Arabic, Emoji), Swedish dead keys, multi-clause CJK IME, native macOS Look Up / Share / Speech menus | Swap to a rope / piece-table buffer for huge editable docs, add visual Bidi caret/disjoint selection, wire `UITextInput` on iOS, and delegate Writing Tools / spellcheck to `NSTextView` where needed |
-| **Accessibility** | Lazy on-demand `NSAccessibility` / `UIAccessibilityElement` projection across 22 semantic roles (`AXSlider`, `AXPopUpButton`, `AXTextArea`, etc.) + modal focus trapping + `--agent-inspect` verification | Add VoiceOver document rotors, off-screen virtualized list row announcements, and `accessibilityCustomActions` on iOS swipe rows |
-| **OS Integration** | `ZeroKitCanvasRepresentable` hybrid SwiftUI/AppKit embedding, App Store–safe `.systemDesktopGlass` fallback (`.caBackdropLayer` strictly opt-in) | Delegate cross-app Drag & Drop, Printing/PDF pagination, Services, and window-escaping native `NSMenu`/popovers to AppKit/UIKit bridges |
+- **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 7 real bugs that broke during the 3-day build (`NaN` mip poisoning, a 193 MB AGX caret heap leak, live-resize drawable starvation, SDK 14 fallback, SDF shader fast path, iOS atlas recycling, streaming scroll-anchor drift) and the exact fixes, guards, and XCTests that locked them down.
+- **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** Deep-dive reference covering 15 macOS/Apple Silicon Metal UI invariants.
+- **Coding-Agent Skill ([`skills/zerokit-ui/`](skills/zerokit-ui/)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Kept intentionally lean (~100 lines, 14 core invariants) pointing agents straight to ZeroKit's canonical source files and `--agent-inspect` verification loop.
 
 ---
 

@@ -78,12 +78,12 @@ extension Lab12TimeMachineDesktop {
             }
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.52, 0.54, 0.58, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2009 Snow Leopard: bright translucent frosted white menu bar (locked modern glass prevents Mode 1 historical gray wash!)
+        // 2009 Snow Leopard: bright translucent frosted white menu bar letting Aurora nebula softly tint through!
         if w07 > 0.01 {
             ctx.withLockedModernChrome {
-                ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(1.0, 1.0, 1.0, 0.52), border: .zero, borderWidthPt: 0, opacity: w07, clipPt: deskR, layer: overlay)
+                ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(1.0, 1.0, 1.0, 0.46), border: .zero, borderWidthPt: 0, opacity: w07, clipPt: deskR, layer: overlay)
             }
-            ctx.addRect(menuR, fill: SIMD4(1.0, 1.0, 1.0, 0.82), fillBottom: SIMD4(0.925, 0.933, 0.950, 0.74), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(1.0, 1.0, 1.0, 0.68), fillBottom: SIMD4(0.925, 0.933, 0.950, 0.60), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.85), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0, 0, 0, 0.34), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
