@@ -305,41 +305,60 @@ public final class WindowShatterEngine {
         }
     }
 
-    /// Draws the 96 tumbling window backing squares + 3 bouncing traffic-light marbles on `.baseChrome`.
+    /// Draws the intact rounded window surface (during the 1.5s pre-shatter beat) or the 96 tumbling
+    /// window backing squares + 3 traffic-light marbles on `.baseChrome`.
     public func drawBackingSquares(ctx: RenderContext, isLightMode: Bool) {
         guard phase != .intact else { return }
-        let baseFill = isLightMode
-            ? SIMD4<Float>(0.955, 0.957, 0.968, 0.92)
-            : SIMD4<Float>(0.118, 0.122, 0.134, 0.92)
+        let bg = ctx.palette.canvasBg
+        let baseFill = SIMD4<Float>(bg.x, bg.y, bg.z, 0.96)
+        let intactFill = SIMD4<Float>(bg.x, bg.y, bg.z, 1.0)
         let borderCol = isLightMode
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
         let shadowCol = SIMD4<Float>(0, 0, 0, isLightMode ? 0.12 : 0.34)
 
-        for sq in backingSquares {
-            let moved = hypot(sq.x - sq.homeX, sq.y - sq.homeY) > 1.0 || abs(sq.angle) > 0.005
-            let inset: Float = moved ? 1.5 : 0.0
-            let r = CGRect(
-                x: CGFloat(sq.x + inset),
-                y: CGFloat(sq.y + inset),
-                width: CGFloat(max(8, sq.w - inset * 2)),
-                height: CGFloat(max(8, sq.h - inset * 2))
+        let anySquareMoved = backingSquares.contains {
+            hypot($0.x - $0.homeX, $0.y - $0.homeY) > 1.0 || abs($0.angle) > 0.005
+        }
+        if !anySquareMoved {
+            // Pixel-identical rounded macOS window backing while controls detach (t < 1.5s) & right before reform completes!
+            let winRect = CGRect(origin: windowOriginInCanvasPt, size: windowSizePt)
+            ctx.addSoftShadow(winRect, radiusPt: 16, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.18 : 0.44), layer: .baseChrome)
+            ctx.addRect(
+                winRect,
+                radiusPt: 16,
+                fill: intactFill,
+                border: borderCol,
+                borderWidthPt: 0.75,
+                layer: .baseChrome,
+                bypassEraMorph: true
             )
-            let cornerR: Float = moved ? 8.0 : 0.0
-            let piv = CGPoint(x: r.midX, y: r.midY)
-            ctx.withRigidBody(offsetPt: .zero, pivotPt: piv, angleRad: sq.angle) {
-                if moved {
-                    ctx.addSoftShadow(r, radiusPt: cornerR, sigmaPt: 10, offsetYPt: 4, color: shadowCol, layer: .baseChrome)
-                }
-                ctx.addRect(
-                    r,
-                    radiusPt: cornerR,
-                    fill: baseFill,
-                    border: moved ? borderCol : .zero,
-                    borderWidthPt: moved ? 0.75 : 0.0,
-                    layer: .baseChrome,
-                    bypassEraMorph: true
+        } else {
+            for sq in backingSquares {
+                let moved = hypot(sq.x - sq.homeX, sq.y - sq.homeY) > 1.0 || abs(sq.angle) > 0.005
+                let inset: Float = moved ? 1.5 : 0.0
+                let r = CGRect(
+                    x: CGFloat(sq.x + inset),
+                    y: CGFloat(sq.y + inset),
+                    width: CGFloat(max(8, sq.w - inset * 2)),
+                    height: CGFloat(max(8, sq.h - inset * 2))
                 )
+                let cornerR: Float = moved ? 8.0 : 0.0
+                let piv = CGPoint(x: r.midX, y: r.midY)
+                ctx.withRigidBody(offsetPt: .zero, pivotPt: piv, angleRad: sq.angle) {
+                    if moved {
+                        ctx.addSoftShadow(r, radiusPt: cornerR, sigmaPt: 10, offsetYPt: 4, color: shadowCol, layer: .baseChrome)
+                    }
+                    ctx.addRect(
+                        r,
+                        radiusPt: cornerR,
+                        fill: baseFill,
+                        border: moved ? borderCol : .zero,
+                        borderWidthPt: moved ? 0.75 : 0.0,
+                        layer: .baseChrome,
+                        bypassEraMorph: true
+                    )
+                }
             }
         }
 

@@ -817,6 +817,10 @@ private func runAXSelfVerification() throws {
 private final class ShatterOverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    /// Never let AppKit clamp or shift the borderless full-screen overlay below the macOS menu bar / notch.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 @MainActor
@@ -886,10 +890,6 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             guard shatterOverlayWindow == nil else { return }
             let screen = mainWin.screen ?? NSScreen.main
             let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1728, height: 1117)
-            let winFrame = mainWin.frame
-            // Top-left origin of mainWin inside full-screen overlay coordinates (Y grows downward in ZeroKit!)
-            let originX = winFrame.minX - screenFrame.minX
-            let originY = screenFrame.maxY - winFrame.maxY
 
             let overlayWin = ShatterOverlayWindow(
                 contentRect: screenFrame,
@@ -902,9 +902,17 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             overlayWin.hasShadow = false
             overlayWin.level = .floating
             overlayWin.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            overlayWin.setFrame(screenFrame, display: false)
+
+            // Exact pixel-locked screen-space alignment between mainCanvas and overlayWin (works on Notch MBP & multi-monitor!)
+            let overlayFrame = overlayWin.frame
+            let canvasInWin = mainCanvas.convert(mainCanvas.bounds, to: nil)
+            let canvasInScreen = mainWin.convertToScreen(canvasInWin)
+            let originX = (canvasInScreen.minX - overlayFrame.minX).rounded()
+            let originY = (overlayFrame.maxY - canvasInScreen.maxY).rounded()
 
             do {
-                let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: screenFrame.size))
+                let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: overlayFrame.size))
                 overlayCanvas.behindWindowMode = .transparentOverlay
                 overlayCanvas.followSystemAppearance = mainCanvas.followSystemAppearance
                 overlayCanvas.isLightMode = mainCanvas.isLightMode
@@ -914,11 +922,11 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
                 ctrl.canvasView = overlayCanvas
 
                 // Start shatter BEFORE attaching controller/contentView so the very first windowAttach
-                // render is already transparent & shattered and never overwrites cached home rects!
+                // render is already transparent & pixel-aligned at exact mainCanvas screen coordinates!
                 ctrl.beginWindowShatter(
                     windowOriginPt: CGPoint(x: originX, y: originY),
-                    windowSizePt: winFrame.size,
-                    canvasSizePt: screenFrame.size
+                    windowSizePt: canvasInScreen.size,
+                    canvasSizePt: overlayFrame.size
                 )
 
                 overlayCanvas.controller = ctrl
@@ -929,6 +937,8 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
                 overlayWin.ignoresMouseEvents = false
                 overlayWin.makeKeyAndOrderFront(nil)
                 overlayWin.makeFirstResponder(overlayCanvas)
+                // Present the exact pixel-identical first frame synchronously BEFORE hiding mainWin (zero flash/teleport!)
+                overlayCanvas.presentSynchronously()
                 mainWin.alphaValue = 0.0
                 mainWin.ignoresMouseEvents = true
                 CATransaction.commit()
@@ -951,6 +961,8 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             mainWin.ignoresMouseEvents = false
             mainWin.makeKeyAndOrderFront(nil)
             mainWin.makeFirstResponder(mainCanvas)
+            // Present intact mainWin synchronously BEFORE removing overlayWin (zero reform jump/flash!)
+            mainCanvas.presentSynchronously()
             shatterOverlayWindow?.orderOut(nil)
             CATransaction.commit()
             shatterOverlayWindow = nil

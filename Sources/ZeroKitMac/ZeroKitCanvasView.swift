@@ -538,6 +538,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return (pxW, pxH, scale)
     }
 
+    /// Synchronously presents one Metal frame with `presentsWithTransaction` so window swaps (e.g. Shatter overlay) have zero flash.
+    public func presentSynchronously() {
+        presentAtomically(reason: .windowAttach)
+    }
+
     private func presentAtomically(reason: AtomicReason) {
         guard bounds.width > 1, bounds.height > 1, !isRenderingFrame else { return }
         idleReclaimWorkItem?.cancel()
