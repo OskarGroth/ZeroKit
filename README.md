@@ -6,7 +6,7 @@
 > *(Drop in a 15–30 s sizzle reel GIF/MP4 or hero screenshot showing ZeroKitShowcase in action.)*
 > <!-- ![ZeroKit Showcase Overview](Docs/Media/hero.png) -->
 
-Most developers reach for SwiftUI, AppKit, or UIKit because writing and maintaining a custom GPU UI renderer took way too much time for anyone short of a big team. In return, you lived with the platform's view tree, its layout and scrolling ceilings, and whatever abstractions it gave you.
+For decades, UI frameworks existed so developers could leverage them to rapidly build applications without having to write and maintain a renderer, layout engine, and control library from scratch. Going straight to the GPU only made sense for big teams shipping games or AAA apps — everyone else stayed inside SwiftUI, AppKit, or UIKit and lived with their layout and scrolling ceilings.
 
 Coding agents are changing that math. **What if you could just build things directly when you need to?**
 
