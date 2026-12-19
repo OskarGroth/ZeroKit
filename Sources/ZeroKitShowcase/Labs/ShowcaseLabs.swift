@@ -1245,10 +1245,10 @@ public final class ShowcaseController: ZeroKitPageController {
         if hostWindow == nil && desktopBackdropPreset == 0 {
             let pY = deckRect.maxY - 54
             let rightRect = CGRect(x: stage.midX + 14, y: baseY, width: cardW, height: cardH)
-            let frostTint = ctx.isLightMode
+            let frostTint = ctx.palette.isLight
                 ? SIMD4<Float>(0.97, 0.98, 0.995, 0.72)
                 : SIMD4<Float>(0.08, 0.09, 0.12, 0.74)
-            ctx.addSoftShadow(rightRect, radiusPt: 24, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.36), layer: .glassChrome)
+            ctx.addSoftShadow(rightRect, radiusPt: 24, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.16 : 0.36), layer: .glassChrome)
             ctx.addLiquidGlass(rightRect, radiusPt: 24, tint: frostTint, border: ctx.palette.glassBorder, borderWidthPt: 0.9, strength: 1.0, layer: .glassChrome)
             ctx.drawSymbol("square.stack.3d.up.fill", centerXPt: Float(rightRect.minX + 26), centerYPt: Float(rightRect.minY + 29), pointSize: 14, role: .semibold, color: ctx.palette.textPrimary, layer: .glassChrome)
             ctx.drawText("Frosted Sheet", xPt: Float(rightRect.minX + 42), yPt: Float(rightRect.minY + 20), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary, maxWidthPt: rightRect.width - 170, layer: .glassChrome)
@@ -1260,7 +1260,7 @@ public final class ShowcaseController: ZeroKitPageController {
             for (li, wline) in rLines.enumerated() {
                 ctx.drawText(wline.text, xPt: Float(rightRect.minX + 20), yPt: Float(rightRect.minY + 52) + Float(li) * 18.0, role: .regular, sizePt: 12, color: ctx.palette.textSecondary, layer: .glassChrome)
             }
-            ctx.button(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.isLightMode ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+            ctx.button(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.palette.isLight ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
         }
     }
 
@@ -2058,7 +2058,7 @@ public final class ShowcaseController: ZeroKitPageController {
         )
 
         let eraInfo = AppleUIEra.nearest(to: eraProgress)
-        let labelW: CGFloat = compact ? 84 : 112
+        let labelW: CGFloat = compact ? 90 : 118
         let labelX = closeBtnR.minX - labelW - 6
         let sepX = labelX - 12
         ctx.addRect(CGRect(x: sepX, y: barR.minY + 11, width: 1.0, height: barH - 22), fill: ctx.palette.borderStrong, layer: .overlay)

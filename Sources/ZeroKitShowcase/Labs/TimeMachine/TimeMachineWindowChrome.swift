@@ -137,7 +137,7 @@ extension Lab12TimeMachineDesktop {
             let bodyBg = white * o84
                 + platinum * o97
                 + tmHex(0xF6F6F8) * o01
-                + tmHex(0xEAEAEA) * o07
+                + tmHex(0xEDEDED) * o07
                 + tmHex(0xF6F6F6) * o14
             let rimCol = black * o84
                 + black * o97
@@ -189,9 +189,9 @@ extension Lab12TimeMachineDesktop {
             let invO = 1.0 / wOpaque
             let o84 = w84 * invO, o97 = w97 * invO, o01 = w01 * invO, o07 = w07 * invO, o14 = w14 * invO
 
-            // Authentic OS X 10.5 Leopard active dark brushed aluminum (#D3D3D3 -> #BDBDBD) vs bright inactive (#EAEAEA -> #D2D2D2)
-            let top07 = isActive ? (hasUnifiedToolbar ? tmHex(0xD3D3D3) : tmHex(0xD8D8DC)) : tmHex(0xEAEAEA)
-            let bot07 = isActive ? (hasUnifiedToolbar ? tmHex(0xBDBDBD) : tmHex(0xB4B4B8)) : tmHex(0xD2D2D2)
+            // Authentic OS X 10.6 Snow Leopard luminous satin silver (#E3E3E3 -> #D0D0D0 unified / #E5E5E5 -> #C6C6C6 standard) vs bright inactive (#F3F3F3 -> #E6E6E6)
+            let top07 = isActive ? (hasUnifiedToolbar ? tmHex(0xE3E3E3) : tmHex(0xE5E5E5)) : tmHex(0xF3F3F3)
+            let bot07 = isActive ? (hasUnifiedToolbar ? tmHex(0xD0D0D0) : tmHex(0xC6C6C6)) : tmHex(0xE6E6E6)
             let top14 = isActive ? tmHex(0xECECEE) : tmHex(0xF5F5F7)
             let bot14 = isActive ? (hasUnifiedToolbar ? tmHex(0xE4E4E8) : tmHex(0xDCDCE0)) : tmHex(0xF5F5F7)
 
@@ -258,17 +258,17 @@ extension Lab12TimeMachineDesktop {
                 }
             }
 
-            // Soft white top specular catch-light (2001 Aqua + 2007 Leopard + 2014 Yosemite)
-            let topGlossA = 0.90 * w01 + 0.72 * w07 + 0.75 * w14
+            // Soft white top specular catch-light (2001 Aqua + 2009 Snow Leopard + 2014 Yosemite)
+            let topGlossA = 0.90 * w01 + 0.85 * w07 + 0.75 * w14
             if topGlossA > 0.01 {
                 ctx.addRect(CGRect(x: tbR.minX + 3, y: tbR.minY + 0.75, width: tbR.width - 6, height: 1.0), fill: SIMD4(1, 1, 1, topGlossA), clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
 
-            // Titlebar bottom separator line (omitted in 2007 Leopard & 2014 Yosemite unified-toolbar Finder!)
+            // Titlebar bottom separator line (omitted in 2009 Snow Leopard & 2014 Yosemite unified-toolbar Finder!)
             let sepColor = black * o84
                 + tmHex(0x88888E) * o97
                 + tmHex(0x7A808A) * o01
-                + (isActive ? tmHex(0x6E6E74) : tmHex(0xA4A4AA)) * o07
+                + (isActive ? tmHex(0x8B8B90) : tmHex(0xB6B6BA)) * o07
                 + tmHex(0xB8B8BE) * o14
             let sep07H: Float = hasUnifiedToolbar ? 0.0 : 1.0
             let sep14H: Float = hasUnifiedToolbar ? 0.0 : 0.75
@@ -287,8 +287,8 @@ extension Lab12TimeMachineDesktop {
                 }
                 if sw.w07 > 0.01 {
                     let pillR = CGRect(x: tbR.maxX - 31, y: (tbR.midY - 4.5).rounded(), width: 20, height: 9)
-                    ctx.addRect(pillR.offsetBy(dx: 0, dy: 0.75), radiusPt: 4.5, fill: SIMD4(1, 1, 1, 0.50), opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
-                    ctx.addRect(pillR, radiusPt: 4.5, fill: isActive ? tmHex(0xE2E2E5) : tmHex(0xECECEF), fillBottom: isActive ? tmHex(0xC2C2C6) : tmHex(0xD8D8DC), border: isActive ? tmHex(0x828288, 0.88) : tmHex(0xA4A4AA, 0.72), borderWidthPt: 0.75, opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR.offsetBy(dx: 0, dy: 0.75), radiusPt: 4.5, fill: SIMD4(1, 1, 1, 0.65), opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(pillR, radiusPt: 4.5, fill: isActive ? tmHex(0xF0F0F2) : tmHex(0xF5F5F7), fillBottom: isActive ? tmHex(0xCFD0D4) : tmHex(0xE2E2E6), border: isActive ? tmHex(0x8E8E94, 0.88) : tmHex(0xAEAEB4, 0.72), borderWidthPt: 0.75, opacity: sw.w07, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 }
             }
         }
@@ -384,13 +384,13 @@ extension Lab12TimeMachineDesktop {
             struct Dot { let id: String; let enabled: Bool; let label: String; let top: SIMD4<Float>; let bot: SIMD4<Float>; let rim: SIMD4<Float>; let flat: SIMD4<Float>; let flatRim: SIMD4<Float> }
             let dots: [Dot] = [
                 Dot(id: closeID, enabled: isActive, label: "Close",
-                    top: tmHex(0xFF6A5E), bot: tmHex(0xB5120C), rim: tmHex(0x7A0B06, 0.85),
+                    top: tmHex(0xFF7266), bot: tmHex(0xCA1812), rim: tmHex(0x88120C, 0.84),
                     flat: tmHex(0xFF5F57), flatRim: tmHex(0xE0443E)),
                 Dot(id: minID, enabled: canMinZoom, label: "Minimize",
-                    top: tmHex(0xFFD45C), bot: tmHex(0xC77A00), rim: tmHex(0x8A5400, 0.85),
+                    top: tmHex(0xFFDC68), bot: tmHex(0xD88806), rim: tmHex(0x965E06, 0.84),
                     flat: tmHex(0xFEBC2E), flatRim: tmHex(0xDEA123)),
                 Dot(id: zoomID, enabled: canMinZoom, label: "Zoom",
-                    top: tmHex(0x7EE070), bot: tmHex(0x1E8A1E), rim: tmHex(0x0F5A12, 0.85),
+                    top: tmHex(0x8AE67A), bot: tmHex(0x269A26), rim: tmHex(0x166418, 0.84),
                     flat: tmHex(0x28C840), flatRim: tmHex(0x1AAB29))
             ]
 

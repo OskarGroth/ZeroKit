@@ -3,7 +3,7 @@ import Foundation
 import simd
 
 /// Selects the platform-authentic 40-year Apple UI timeline:
-/// - `.macOS`: **1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2007 OS X Leopard → 2014 OS X Yosemite → 2026 Liquid Glass**
+/// - `.macOS`: **1984 System 1 → 1997 Mac OS 8 → 2001 OS X Aqua → 2009 OS X Snow Leopard → 2014 OS X Yosemite → 2026 Liquid Glass**
 /// - `.iOS`:   **1984 System 1 → 2001 OS X Aqua → 2007 iPhone OS 1 → 2012 iOS 6 → 2014 iOS 7 → 2026 Liquid Glass**
 public enum AppleUIEraTimeline: Float, Sendable {
     case iOS = 0.0
@@ -24,7 +24,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
     case era0 = 0 // 1984 System 1 (both)
     case era1 = 1 // 1997 Mac OS 8 Platinum (macOS) / 2001 OS X Aqua (iOS)
     case era2 = 2 // 2001 OS X Aqua (macOS) / 2007 iPhone OS 1 (iOS)
-    case era3 = 3 // 2007 OS X Leopard (macOS) / 2012 iOS 6 (iOS)
+    case era3 = 3 // 2009 OS X Snow Leopard (macOS) / 2012 iOS 6 (iOS)
     case era4 = 4 // 2014 OS X Yosemite (macOS) / 2014 iOS 7 (iOS)
     case era5 = 5 // 2026 Liquid Glass (both)
 
@@ -40,7 +40,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         case (.iOS, .era1): return "2001"
         case (.macOS, .era2): return "2001"
         case (.iOS, .era2): return "2007"
-        case (.macOS, .era3): return "2007"
+        case (.macOS, .era3): return "2009"
         case (.iOS, .era3): return "2012"
         case (_, .era4): return "2014"
         case (_, .era5): return "2026"
@@ -54,7 +54,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         case (.iOS, .era1): return "OS X Aqua"
         case (.macOS, .era2): return "OS X Aqua"
         case (.iOS, .era2): return "iPhone OS 1"
-        case (.macOS, .era3): return "Leopard"
+        case (.macOS, .era3): return "Snow Leopard"
         case (.iOS, .era3): return "iOS 6"
         case (.macOS, .era4): return "Yosemite"
         case (.iOS, .era4): return "iOS 7"
@@ -95,7 +95,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         case "1984", "system1", "classic", "mac128": return 0.0
         case "1997", "os8", "macos8", "platinum": return 1.0
         case "2001", "aqua", "osx", "cheetah": return timeline == .macOS ? 2.0 : 1.0
-        case "2007", "leopard", "iphoneos", "iphoneos1", "mavericks": return timeline == .macOS ? 3.0 : 2.0
+        case "2009", "snowleopard", "snow-leopard", "snow_leopard", "10.6", "2007", "leopard", "iphoneos", "iphoneos1", "mavericks": return timeline == .macOS ? 3.0 : 2.0
         case "2012", "ios6", "skeuo", "skeuomorphic": return 3.0
         case "2014", "yosemite", "ios7", "flat": return 4.0
         case "2026", "2027", "glass", "liquid", "liquidglass": return 5.0
@@ -237,16 +237,16 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             }
         }
 
-        // 2007 OS X Leopard (Brushed Aluminum + Graphite/Sapphire) / 2007 iPhone OS 1 (Steel Blue)
+        // 2009 OS X Snow Leopard (Brighter Unified Satin Silver + Luminous Sapphire Aqua) / 2007 iPhone OS 1 (Steel Blue)
         if sw.w07 > 0.001 {
             if isInvertedPrimaryPill {
                 let target07 = (timeline == .macOS)
-                    ? SIMD4<Float>(0.24, 0.27, 0.32, color.w) // Leopard recessed dark-graphite active tab!
+                    ? SIMD4<Float>(0.141, 0.471, 0.910, color.w) // Snow Leopard luminous Sapphire Aqua active pill!
                     : SIMD4<Float>(0.22, 0.36, 0.56, color.w) // iPhone OS 1 glossy steel-blue active button!
                 out = mix4(out, target07, sw.w07)
             } else if chroma < 0.12 && color.w > 0.72 {
                 let neutral07 = (timeline == .macOS)
-                    ? SIMD4<Float>(0.94, 0.945, 0.952, max(color.w, 0.96))
+                    ? SIMD4<Float>(0.985, 0.988, 0.992, max(color.w, 0.98))
                     : SIMD4<Float>(0.97, 0.975, 0.985, max(color.w, 0.96))
                 out = mix4(out, neutral07, sw.w07 * 0.88)
             }
@@ -465,27 +465,27 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             glassBorder: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
         )
 
-        // 2007 OS X Leopard (Unified Brushed Aluminum chrome + solid #EDEDED canvas + deep refined Sapphire Aqua)
+        // 2009 OS X Snow Leopard (Clean bright #EDEDED canvas, crisp #FFFFFF surfaces, luminous Sapphire Aqua #2478E8)
         // / 2007 iPhone OS 1 (Classic steel-blue glossy chrome + pinstripe slate)
         let p07 = ZeroKitPalette(
             isLight: true,
             light: 1.0,
             canvasBg: timeline == .macOS ? SIMD4<Float>(0.929, 0.929, 0.929, 1.0) : SIMD4<Float>(0.773, 0.800, 0.831, 1.0),
-            surface: SIMD4<Float>(0.985, 0.985, 0.988, 1.0),
+            surface: timeline == .macOS ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.985, 0.985, 0.988, 1.0),
             surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
-            surfaceSubtle: SIMD4<Float>(0.0, 0.0, 0.0, 0.065),
-            border: SIMD4<Float>(0.44, 0.44, 0.46, 0.55),
-            borderStrong: SIMD4<Float>(0.32, 0.32, 0.35, 0.78),
+            surfaceSubtle: timeline == .macOS ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(0.0, 0.0, 0.0, 0.065),
+            border: timeline == .macOS ? SIMD4<Float>(0.573, 0.580, 0.604, 0.68) : SIMD4<Float>(0.44, 0.44, 0.46, 0.55),
+            borderStrong: timeline == .macOS ? SIMD4<Float>(0.447, 0.455, 0.482, 0.85) : SIMD4<Float>(0.32, 0.32, 0.35, 0.78),
             textPrimary: SIMD4<Float>(0.06, 0.06, 0.08, 0.96),
             textSecondary: SIMD4<Float>(0.24, 0.24, 0.27, 0.85),
             textMuted: SIMD4<Float>(0.42, 0.42, 0.45, 0.66),
-            accent: timeline == .macOS ? SIMD4<Float>(0.11, 0.43, 0.89, 1.0) : SIMD4<Float>(0.20, 0.39, 0.67, 1.0),
-            accentSoft: SIMD4<Float>(0.11, 0.43, 0.89, 0.18),
+            accent: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 1.0) : SIMD4<Float>(0.20, 0.39, 0.67, 1.0),
+            accentSoft: timeline == .macOS ? SIMD4<Float>(0.141, 0.471, 0.910, 0.16) : SIMD4<Float>(0.11, 0.43, 0.89, 0.18),
             good: SIMD4<Float>(0.16, 0.65, 0.24, 1.0),
             warn: SIMD4<Float>(0.92, 0.56, 0.05, 1.0),
             danger: SIMD4<Float>(0.84, 0.15, 0.15, 1.0),
-            glassTint: timeline == .macOS ? SIMD4<Float>(0.78, 0.78, 0.79, 0.96) : SIMD4<Float>(0.44, 0.53, 0.64, 0.96),
-            glassBorder: SIMD4<Float>(0.34, 0.34, 0.37, 0.85)
+            glassTint: timeline == .macOS ? SIMD4<Float>(0.839, 0.843, 0.855, 0.96) : SIMD4<Float>(0.44, 0.53, 0.64, 0.96),
+            glassBorder: timeline == .macOS ? SIMD4<Float>(0.455, 0.463, 0.494, 0.82) : SIMD4<Float>(0.34, 0.34, 0.37, 0.85)
         )
 
         let p1 = (timeline == .macOS) ? p97 : p01

@@ -548,11 +548,11 @@ public final class Lab12TimeMachineDesktop {
         )
 
         let eraInfo = AppleUIEra.nearest(to: eraProgress)
-        let badgeW: CGFloat = 148
+        let badgeW: CGFloat = 162
         let badgeX = syncR.minX - badgeW - 8
         ctx.drawText(eraInfo.fullLabel, xPt: Float(badgeX), yPt: Float(barRect.midY - 7.5), role: .semibold, sizePt: 12.5, color: ctx.palette.textPrimary, maxWidthPt: badgeW, layer: .glassChrome)
 
-        // Center: Continuous 6-Stop Scrubber Track (`1984 · 1997 · 2001 · 2007 · 2014 · 2026`)
+        // Center: Continuous 6-Stop Scrubber Track (`1984 · 1997 · 2001 · 2009 · 2014 · 2026`)
         let trackL = tourBtnR.maxX + 20
         let trackRMax = badgeX - 20
         let trackW = max(180, trackRMax - trackL)

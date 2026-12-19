@@ -564,31 +564,53 @@ public final class MacOSControlsLab {
             let menuX = max(leftArea.minX + 6.0, min(leftArea.maxX - menuW - 6.0, idealX))
             popUpMenuRect = CGRect(x: menuX, y: menuY, width: menuW, height: menuH)
 
-            ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.44), layer: .overlay)
-            // Pure Apple Regular Liquid Glass (`tint: nil`, `border: nil` unless High Contrast) — 1:1 with macOS 27 NSMenu!
-            ctx.addLiquidGlass(
-                popUpMenuRect,
-                radiusPt: 14,
-                tint: nil,
-                border: effContrast ? m.highContrastBorder : nil,
-                borderWidthPt: effContrast ? 1.0 : 0.0,
-                layer: .overlay
-            )
+            let isHistMenu = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold
+            let menuSW = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: ctx.eraTimeline)
+            let useSnowMenu = isHistMenu && menuSW.w07 > 0.35 && ctx.eraTimeline == .macOS
+            if useSnowMenu {
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, 0.28), layer: .overlay)
+                ctx.addRect(
+                    popUpMenuRect,
+                    radiusPt: 5,
+                    fill: SIMD4<Float>(1.0, 1.0, 1.0, 0.96),
+                    fillBottom: SIMD4<Float>(0.965, 0.969, 0.980, 0.96),
+                    border: SIMD4<Float>(0, 0, 0, 0.24),
+                    borderWidthPt: 0.65,
+                    layer: .overlay,
+                    bypassEraMorph: true
+                )
+            } else {
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.44), layer: .overlay)
+                // Pure Apple Regular Liquid Glass (`tint: nil`, `border: nil` unless High Contrast) — 1:1 with macOS 27 NSMenu!
+                ctx.addLiquidGlass(
+                    popUpMenuRect,
+                    radiusPt: 14,
+                    tint: nil,
+                    border: effContrast ? m.highContrastBorder : nil,
+                    borderWidthPt: effContrast ? 1.0 : 0.0,
+                    layer: .overlay
+                )
+            }
             let glassLabel = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
             for (i, option) in Self.popUpOptions.enumerated() {
                 let itemID = "ctrl_popup_item_\(i)"
-                let rowR = CGRect(x: popUpMenuRect.minX + menuPad, y: popUpMenuRect.minY + menuPad + CGFloat(i) * itemH, width: menuW - menuPad * 2, height: itemH)
+                let rowR = CGRect(x: popUpMenuRect.minX + (useSnowMenu ? 0 : menuPad), y: popUpMenuRect.minY + menuPad + CGFloat(i) * itemH, width: menuW - (useSnowMenu ? 0 : menuPad * 2), height: itemH)
                 let isHov = (hoveredID == itemID)
                 let isSel = (i == popUpSelectedIndex)
                 if isHov {
-                    ctx.addRect(rowR, radiusPt: 9.0, fill: m.accentBlue, continuous: true, layer: .overlay)
+                    if useSnowMenu {
+                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.361, 0.639, 0.976, 1.0), fillBottom: SIMD4<Float>(0.114, 0.424, 0.902, 1.0), layer: .overlay, bypassEraMorph: true)
+                    } else {
+                        ctx.addRect(rowR, radiusPt: 9.0, fill: m.accentBlue, continuous: true, layer: .overlay)
+                    }
                 }
-                let txtCol = isHov ? SIMD4<Float>(1, 1, 1, 0.98) : glassLabel.color
-                let vib: GlyphVibrancy = isHov ? .none : glassLabel.vibrancy
+                let txtCol = isHov ? SIMD4<Float>(1, 1, 1, 0.98) : (useSnowMenu ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : glassLabel.color)
+                let vib: GlyphVibrancy = (isHov || useSnowMenu) ? .none : glassLabel.vibrancy
+                let xPad: CGFloat = useSnowMenu ? menuPad : 0
                 if isSel {
-                    ctx.drawSymbol("checkmark", centerXPt: Float(rowR.minX + 11), centerYPt: Float(rowR.midY), pointSize: 10.5, role: .semibold, color: txtCol, layer: .overlay, vibrancy: vib)
+                    ctx.drawSymbol("checkmark", centerXPt: Float(rowR.minX + xPad + 11), centerYPt: Float(rowR.midY), pointSize: 10.5, role: .semibold, color: txtCol, layer: .overlay, vibrancy: vib)
                 }
-                ctx.drawText(option, xPt: Float(rowR.minX + 22), yPt: Float(rowR.midY - 7.5), role: .regular, sizePt: 13.0, color: txtCol, layer: .overlay, vibrancy: vib)
+                ctx.drawText(option, xPt: Float(rowR.minX + xPad + 22), yPt: Float(rowR.midY - 7.5), role: .regular, sizePt: 13.0, color: txtCol, layer: .overlay, vibrancy: vib)
                 ctx.registerHit(HitRegion(id: itemID, rectPt: rowR, zOrder: 320, role: .button, label: option, isSelected: isSel))
             }
         } else {
@@ -622,14 +644,14 @@ public final class MacOSControlsLab {
         let sw = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: ctx.eraTimeline)
         // Standard NSTextField had sharp 0pt corners from 1984 through Yosemite 2014 (rounded only in modern macOS 26/27!)
         let fieldR: Float = !isHistorical ? 6.0 : (6.0 * sw.w26)
-        let fieldMat: Float = (isHistorical && (sw.w01 + sw.w97 + sw.w07) > 0.4) ? 5.0 : 0.0
+        let fieldMat: Float = (isHistorical && (sw.w01 + sw.w97) > 0.4) ? 5.0 : 0.0
         if isFocused && isWindowActive {
             let focusCol = isHistorical ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : m.focusRing
             ctx.addRect(rect.insetBy(dx: -3.5, dy: -3.5), radiusPt: fieldR + 3.5, fill: .zero, border: focusCol, borderWidthPt: 3.5, continuous: !isHistorical, clipPt: clipPt, layer: .baseChrome, bypassEraMorph: isHistorical)
         } else {
             let bCol: SIMD4<Float>
             if isHistorical {
-                bCol = sw.w84 > 0.45 ? SIMD4<Float>(0, 0, 0, 1) : (sw.w97 > 0.45 ? SIMD4<Float>(0.22, 0.22, 0.24, 0.95) : ctx.palette.borderStrong)
+                bCol = sw.w84 > 0.45 ? SIMD4<Float>(0, 0, 0, 1) : (sw.w97 > 0.45 ? SIMD4<Float>(0.22, 0.22, 0.24, 0.95) : (sw.w07 > 0.45 ? SIMD4<Float>(0.557, 0.557, 0.580, 0.96) : ctx.palette.borderStrong))
             } else {
                 bCol = m.fieldBorder
             }
@@ -656,6 +678,17 @@ public final class MacOSControlsLab {
             specialMaterial: fieldMat,
             bypassEraMorph: isHistorical
         )
+        if isHistorical && sw.w07 > 0.05 && ctx.eraTimeline == .macOS {
+            ctx.addRect(
+                CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 1.5),
+                radiusPt: 0,
+                fill: SIMD4<Float>(0, 0, 0, 0.14 * sw.w07),
+                fillBottom: SIMD4<Float>(0, 0, 0, 0.0),
+                clipPt: clipPt,
+                layer: .baseChrome,
+                bypassEraMorph: true
+            )
+        }
 
         let innerClip = rect.insetBy(dx: 7, dy: 2).intersection(clipPt)
         let innerW = max(20, Float(rect.width - 16))

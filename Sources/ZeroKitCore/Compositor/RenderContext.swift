@@ -1384,8 +1384,8 @@ public final class RenderContext {
         guard rectPt.width > 0.1, rectPt.height > 0.1, opacity > 0.002 else { return }
         let skipEra = bypassEraMorph || lockModernChrome
         let effRadius = skipEra ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
-        let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode)
-        let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode) }
+        let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
+        let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline) }
         var effBorder = border
         var effBorderW = borderWidthPt
         if !skipEra && eraProgress < 1.0 && rectPt.width >= 16 && rectPt.height >= 16 && fill.w >= 0.45 {
@@ -1894,7 +1894,7 @@ public final class RenderContext {
 
         let shaped = atlas.shapeLine(text: fitted, role: role, sizePt: sizePt, scale: scale, isRTL: isRTL)
         let clipPx = toClipPx(clipPt)
-        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode)
+        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
         let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
         let retroSharp: Float = (!lockModernChrome && eraProgress < 1.0) ? AppleUIEra.weights(for: eraProgress).w0 : 0
         let baselineYPx = floorf((yPt + shaped.ascentPt) * scale + 0.502)
@@ -1955,7 +1955,7 @@ public final class RenderContext {
             return false
         }
         let clipPx = toClipPx(clipPt)
-        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode)
+        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
         let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
         let effVib = morphed.vibrancy
         let effScale = scale * max(0.05, drawScale)

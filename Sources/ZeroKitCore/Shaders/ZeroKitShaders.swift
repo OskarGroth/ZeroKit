@@ -264,11 +264,24 @@ inline void appleEraWeights(
     }
 }
 
-// 2007 OS X Leopard Unified Metallic Aluminum & Sculpted Sapphire Gel / 2007 iPhone OS 1 Steel-Blue Gloss
+// 2009 OS X Snow Leopard Unified Satin Silver & Luminous Sapphire Gel / 2007 iPhone OS 1 Steel-Blue Gloss
 inline float3 leopard2007Shade(float3 baseCol, float2 uvLocal, float2 pxPos, float timeline, float isAccent) {
     float y = saturate(uvLocal.y);
     if (isAccent > 0.5) {
-        // Refined 2007 Leopard glossy Sapphire Aqua (cleaner, less candy-bright than 2001 Cheetah)
+        if (timeline > 0.5) {
+            // 2009 Snow Leopard glossy two-zone Sapphire Aqua Gel (#79B6FA -> #4E98F5 | #2074E6 -> sky-cyan bounce)
+            float3 topT = saturate(baseCol * 1.32 + float3(0.18, 0.20, 0.18));
+            float3 upperMid = saturate(baseCol * 1.08 + float3(0.06));
+            float3 lowerMid = baseCol * 0.88;
+            float3 botT = saturate(baseCol * 1.28 + float3(0.12, 0.24, 0.32));
+            float3 topZone = mix(topT, upperMid, smoothstep(0.0, 0.49, y));
+            float3 botZone = mix(lowerMid, botT, smoothstep(0.49, 1.0, y));
+            float3 col = mix(topZone, botZone, smoothstep(0.46, 0.52, y));
+            float topSheen = (1.0 - smoothstep(0.0, 0.49, y)) * 0.32;
+            float topEdge = (1.0 - smoothstep(0.0, 0.07, y)) * 0.30;
+            return saturate(mix(col, float3(1.0), topSheen) + float3(topEdge));
+        }
+        // 2007 iPhone OS 1 glossy Sapphire accent
         float3 topT = saturate(baseCol * 1.12 + float3(0.05));
         float3 midT = baseCol * 0.90;
         float3 botT = saturate(baseCol * 1.18 + float3(0.04, 0.09, 0.14));
@@ -286,13 +299,13 @@ inline float3 leopard2007Shade(float3 baseCol, float2 uvLocal, float2 pxPos, flo
         float topHi = (1.0 - smoothstep(0.0, 0.06, y)) * 0.28;
         return saturate(mix(col, float3(1.0), halfGloss) + float3(topHi));
     }
-    // 2007 OS X Leopard: Unified brushed aluminum gradient (#DCDCDC -> #ACACAC) with subtle horizontal anodized grain
-    float grain = (sin(pxPos.y * 1.9 + sin(pxPos.x * 0.07) * 0.4) * 0.012);
-    float3 topAl = saturate(baseCol * 1.08 + float3(0.03));
-    float3 botAl = baseCol * 0.84;
+    // 2009 OS X Snow Leopard: Clean satin anodized silver gradient (brighter & less muddy than 10.5!)
+    float grain = (sin(pxPos.y * 1.9 + sin(pxPos.x * 0.07) * 0.4) * 0.005);
+    float3 topAl = saturate(baseCol * 1.08 + float3(0.05));
+    float3 botAl = baseCol * 0.91;
     float3 col = mix(topAl, botAl, y) + float3(grain);
-    float topHi = (1.0 - smoothstep(0.0, 0.07, y)) * 0.24;
-    float botSh = smoothstep(0.92, 1.0, y) * 0.14;
+    float topHi = (1.0 - smoothstep(0.0, 0.06, y)) * 0.30;
+    float botSh = smoothstep(0.93, 1.0, y) * 0.06;
     return saturate(col + float3(topHi) - float3(botSh));
 }
 
@@ -787,11 +800,11 @@ fragment float4 livingBackdropFragment(
         float3 col01 = mix(float3(0.915, 0.928, 0.952), float3(0.985, 0.990, 1.000), stripe);
         col01 *= mix(1.03, 0.95, in.uv.y);
 
-        // 2007 OS X Leopard: Clean unified solid #EDEDED window canvas (pinstripes gone!)
+        // 2009 OS X Snow Leopard: Clean bright unified #F0F0F2 -> #E6E7EA window canvas
         // / 2007 iPhone OS 1: Iconic vertical pinstripe slate (#C5CCD4)!
         float vPin07 = step(0.5, fract(px.x / 7.0));
         float3 col07 = (u.pad1 > 0.5)
-            ? mix(float3(0.935, 0.935, 0.938), float3(0.915, 0.915, 0.920), in.uv.y)
+            ? mix(float3(0.945, 0.945, 0.950), float3(0.910, 0.912, 0.920), in.uv.y)
             : mix(float3(0.765, 0.792, 0.828), float3(0.798, 0.822, 0.855), vPin07);
 
         // 2012 iOS 6: Authentic woven linen / subtle vertical pinstripe canvas!
@@ -2352,6 +2365,9 @@ fragment float4 uiSurfaceFragment(
             appleEraWeights(in.eraProgress, in.eraTimeline, w84, w97, w01, w07, w12, w14, w26);
             float2 uvL = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
             float isAccentTint = smoothstep(0.12, 0.35, max(in.fillColor.r, max(in.fillColor.g, in.fillColor.b)) - min(in.fillColor.r, min(in.fillColor.g, in.fillColor.b))) * step(0.15, in.fillColor.a);
+            float fillLuma = dot(in.fillColor.rgb, float3(0.2126, 0.7152, 0.0722));
+            // Historical macOS eras (2001/2009/2014) are strictly Light Mode: never let a Dark-Mode neutral veil paint charcoal behind dark historical ink!
+            float3 lightSafeTint = (isAccentTint > 0.5 || fillLuma > 0.52) ? in.fillColor.rgb : float3(0.955, 0.960, 0.972);
 
             // 2014 OS X Yosemite (always Light Mode vibrancy on macOS) / iOS 7: Pure flat frosted Gaussian blur + crisp hairline
             float4 flatBlurRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
@@ -2359,7 +2375,10 @@ fragment float4 uiSurfaceFragment(
             float yosLight14 = (in.eraTimeline > 0.5) ? 1.0 : lightMode;
             float3 ios7Veil = mix(float3(0.13, 0.135, 0.150), float3(0.945, 0.950, 0.965), yosLight14);
             float3 col14 = mix(flatBlur, ios7Veil, 0.72);
-            if (in.fillColor.a > 0.05) { col14 = mix(col14, in.fillColor.rgb, saturate(in.fillColor.a * 0.75)); }
+            if (in.fillColor.a > 0.05) {
+                float3 t14 = (in.eraTimeline > 0.5) ? lightSafeTint : in.fillColor.rgb;
+                col14 = mix(col14, t14, saturate(in.fillColor.a * 0.75));
+            }
             float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.45, 0.95, -dPt));
             col14 = mix(col14, mix(float3(1.0), float3(0.0), yosLight14), hair14 * 0.18);
 
@@ -2369,16 +2388,17 @@ fragment float4 uiSurfaceFragment(
             float rim12 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
             col12 = mix(col12, mix(float3(0.05, 0.06, 0.08), float3(0.32, 0.37, 0.45), lightMode), rim12 * 0.75);
 
-            // 2007 OS X Leopard: Unified Brushed-Aluminum Metallic Bar / 2007 iPhone OS 1 Glossy Steel-Blue Bar!
+            // 2009 OS X Snow Leopard: Clean Unified Satin-Silver Bar / 2007 iPhone OS 1 Glossy Steel-Blue Bar!
             float3 base07 = (in.fillColor.a > 0.25)
-                ? in.fillColor.rgb
-                : ((in.eraTimeline > 0.5) ? float3(0.765, 0.765, 0.772) : float3(0.45, 0.54, 0.66));
+                ? ((in.eraTimeline > 0.5) ? lightSafeTint : in.fillColor.rgb)
+                : ((in.eraTimeline > 0.5) ? float3(0.845, 0.848, 0.858) : float3(0.45, 0.54, 0.66));
             float3 col07 = leopard2007Shade(base07, uvL, in.pixelPos, in.eraTimeline, isAccentTint);
             float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
-            col07 = mix(col07, float3(0.32, 0.32, 0.35), rim07 * 0.82);
+            float3 rimCol07 = (in.eraTimeline > 0.5) ? float3(0.46, 0.47, 0.50) : float3(0.32, 0.32, 0.35);
+            col07 = mix(col07, rimCol07, rim07 * ((in.eraTimeline > 0.5) ? 0.72 : 0.82));
 
             // 2001 Mac OS X Aqua: Classic bright Cheetah pinstripes / lickable glowing Aqua gel pill!
-            float3 aquaBase = (in.fillColor.a > 0.25) ? in.fillColor.rgb : float3(0.86, 0.90, 0.96);
+            float3 aquaBase = (in.fillColor.a > 0.25) ? lightSafeTint : float3(0.86, 0.90, 0.96);
             float3 col01 = aquaGelShade(aquaBase, uvL, halfPt, max(isAccentTint, 0.35));
             float stripe01 = step(0.5, fract(in.pixelPos.y / 6.0));
             col01 = mix(col01, col01 * mix(0.95, 1.03, stripe01), (1.0 - isAccentTint) * 0.55);
@@ -2606,16 +2626,20 @@ fragment float4 uiSurfaceFragment(
             float3 col01 = mix(aquaGrad, float3(1.0), stripe01 * 0.24);
             float a01 = mix(0.56, 0.68, y);
 
-            // 2) 2007 OS X Leopard: neutral cool-silver 3D mirror glass table + smoked front glass lip + specular ridge
-            float3 glassTop = mix(float3(0.56, 0.57, 0.60), float3(0.80, 0.81, 0.84), y);
-            float streak = exp(-pow((uvLocal.x - 0.5) * 2.8, 2.0)) * 0.14;
+            // 2) 2009 OS X Snow Leopard: refractive 3D mirror glass shelf blending live aurora wallpaper + bright white bevel lip!
+            float3 glassTop = mix(
+                bg14 * 0.75 + float3(0.28, 0.31, 0.38),
+                mix(float3(0.72, 0.77, 0.86), float3(0.90, 0.93, 0.98), y),
+                0.72
+            );
+            float streak = exp(-pow((uvLocal.x - 0.5) * 2.5, 2.0)) * 0.16;
             float3 col07 = saturate(glassTop + float3(streak));
             float lip = smoothstep(0.84, 0.87, y);
-            float3 frontFace = mix(float3(0.42, 0.43, 0.46), float3(0.22, 0.23, 0.26), saturate((y - 0.86) / 0.14));
+            float3 frontFace = mix(float3(0.46, 0.50, 0.58), float3(0.24, 0.27, 0.34), saturate((y - 0.86) / 0.14));
             col07 = mix(col07, frontFace, lip);
-            float edgeLine = smoothstep(0.82, 0.85, y) * (1.0 - smoothstep(0.86, 0.89, y));
-            col07 = mix(col07, float3(1.0), edgeLine * 0.92);
-            float a07 = mix(0.58, 0.86, lip);
+            float edgeLine = smoothstep(0.825, 0.85, y) * (1.0 - smoothstep(0.86, 0.89, y));
+            col07 = mix(col07, float3(1.0), edgeLine * 0.96);
+            float a07 = mix(0.64, 0.88, lip);
 
             // 3) 2014 OS X Yosemite: live blurred frosted light glass vibrancy matching addLiquidGlass at eraProgress == 4.0!
             float3 col14 = mix(bg14, float3(0.94, 0.95, 0.97), 0.68);
@@ -2629,7 +2653,7 @@ fragment float4 uiSurfaceFragment(
             float notBottom = 1.0 - smoothstep(halfPt.y - 1.6, halfPt.y - 0.4, pPt.y);
             float rimW = 1.0 * d01 + 1.0 * d07 + 0.75 * d14;
             float rimMask = (1.0 - smoothstep(rimW - aaPt, rimW + aaPt, -dDock)) * notBottom;
-            float rimA = 0.80 * d01 + 0.36 * d07 + 0.65 * d14;
+            float rimA = 0.80 * d01 + 0.62 * d07 + 0.65 * d14;
             rgb = mix(rgb, float3(0.98, 0.99, 1.0), rimMask * rimA);
             baseA = max(baseA, rimMask * rimA * 0.92);
 
@@ -2650,8 +2674,15 @@ fragment float4 uiSurfaceFragment(
             rgb = mix(rgb, aquaC, w01 * mix(0.45, 0.92, isAccent));
         }
         if (w07 > 0.001) {
-            float3 leoC = leopard2007Shade(rgb, uvLocal, in.pixelPos, in.eraTimeline, isAccent);
-            rgb = mix(rgb, leoC, w07 * mix(0.75, 0.95, isAccent));
+            float lum07 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            if (in.eraTimeline > 0.5 && isAccent < 0.25 && lum07 > 0.88) {
+                // Keep bright white cards & panels crisp white-to-pale-silver in Snow Leopard (never muddy brushed metal!)
+                float3 crisp07 = mix(float3(1.0), rgb * 0.96, uvLocal.y);
+                rgb = mix(rgb, crisp07, w07 * 0.42);
+            } else {
+                float3 leoC = leopard2007Shade(rgb, uvLocal, in.pixelPos, in.eraTimeline, isAccent);
+                rgb = mix(rgb, leoC, w07 * mix(0.75, 0.95, isAccent));
+            }
         }
         if (w12 > 0.001) {
             float3 ios6C = ios6GlossShade(rgb, uvLocal, in.pixelPos, lightMode, isAccent);

@@ -2264,7 +2264,7 @@ final class ZeroKitTests: XCTestCase {
         }
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 1.0, timeline: .macOS).w97, 1.0, accuracy: 1e-5, "macOS stop 1 must be 1997 Platinum")
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 2.0, timeline: .macOS).w01, 1.0, accuracy: 1e-5, "macOS stop 2 must be 2001 Aqua")
-        XCTAssertEqual(AppleUIEra.semanticWeights(for: 3.0, timeline: .macOS).w07, 1.0, accuracy: 1e-5, "macOS stop 3 must be 2007 Leopard")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 3.0, timeline: .macOS).w07, 1.0, accuracy: 1e-5, "macOS stop 3 must be 2009 Snow Leopard")
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.0, timeline: .macOS).w14, 1.0, accuracy: 1e-5, "macOS stop 4 must be 2014 Yosemite")
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 1.0, timeline: .iOS).w01, 1.0, accuracy: 1e-5, "iOS stop 1 must be 2001 Aqua")
         XCTAssertEqual(AppleUIEra.semanticWeights(for: 2.0, timeline: .iOS).w07, 1.0, accuracy: 1e-5, "iOS stop 2 must be 2007 iPhone OS 1")

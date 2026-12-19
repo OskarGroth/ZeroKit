@@ -78,12 +78,14 @@ extension Lab12TimeMachineDesktop {
             }
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.52, 0.54, 0.58, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2007 Leopard: translucent frosted glass/silver menu bar
+        // 2009 Snow Leopard: bright translucent frosted white menu bar (locked modern glass prevents Mode 1 historical gray wash!)
         if w07 > 0.01 {
-            ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.92, 0.93, 0.96, 0.52), border: .zero, borderWidthPt: 0, opacity: w07, clipPt: deskR, layer: overlay)
-            ctx.addRect(menuR, fill: SIMD4(0.96, 0.96, 0.98, 0.56), fillBottom: SIMD4(0.80, 0.81, 0.85, 0.62), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.65), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.32, 0.33, 0.36, 0.78), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.withLockedModernChrome {
+                ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(1.0, 1.0, 1.0, 0.52), border: .zero, borderWidthPt: 0, opacity: w07, clipPt: deskR, layer: overlay)
+            }
+            ctx.addRect(menuR, fill: SIMD4(1.0, 1.0, 1.0, 0.82), fillBottom: SIMD4(0.925, 0.933, 0.950, 0.74), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.85), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0, 0, 0, 0.34), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
         // 2014 Yosemite: light translucent frosted white vibrancy
         if w14 > 0.01 {
@@ -115,13 +117,13 @@ extension Lab12TimeMachineDesktop {
                 let hiTop = SIMD4<Float>(0, 0, 0, 1) * w84
                     + SIMD4<Float>(0.24, 0.24, 0.62, 1) * w97
                     + SIMD4<Float>(0.42, 0.66, 0.99, 1) * w01
-                    + SIMD4<Float>(0.36, 0.56, 0.96, 1) * w07
+                    + SIMD4<Float>(0.361, 0.639, 0.976, 1) * w07
                     + SIMD4<Float>(0.18, 0.47, 0.98, 1) * w14
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.20)) * w26
                 let hiBot = SIMD4<Float>(0, 0, 0, 1) * w84
                     + SIMD4<Float>(0.24, 0.24, 0.62, 1) * w97
                     + SIMD4<Float>(0.10, 0.40, 0.88, 1) * w01
-                    + SIMD4<Float>(0.16, 0.36, 0.84, 1) * w07
+                    + SIMD4<Float>(0.114, 0.424, 0.902, 1) * w07
                     + SIMD4<Float>(0.18, 0.47, 0.98, 1) * w14
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.20)) * w26
                 ctx.addRect(hiR, radiusPt: 6.0 * w26, fill: hiTop, fillBottom: hiBot, clipPt: deskR, layer: overlay, bypassEraMorph: true)
@@ -223,6 +225,9 @@ extension Lab12TimeMachineDesktop {
             let hitID = "tm_menu_\(item.key)"
             let isOpen = (openMenuID == item.key)
             drawBarHighlight(ir, open: isOpen, hovered: hoveredID == hitID)
+            if w07 > 0.05 && !isOpen {
+                ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 0.9, role: role, sizePt: fontSize, color: SIMD4(1, 1, 1, 0.55 * w07), clipPt: deskR, layer: overlay)
+            }
             if w26 > 0.05 && !isOpen && !isLight {
                 ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.45 * w26), clipPt: deskR, layer: overlay)
             }
@@ -481,11 +486,11 @@ extension Lab12TimeMachineDesktop {
             rowRadius = 0; hiFill = SIMD4(0.42, 0.66, 0.99, 1); hiFillBottom = SIMD4(0.10, 0.40, 0.88, 1)
             rowText = SIMD4(0.02, 0.02, 0.03, 1); shortText = SIMD4(0.02, 0.02, 0.03, 0.85); sepCol = SIMD4(0.72, 0.75, 0.80, 1)
         case 3:
-            // Leopard glossy frosted dropdown.
-            ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 10, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.40), clipPt: deskR, layer: overlay)
-            ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(0.97, 0.97, 0.98, 0.95), fillBottom: SIMD4(0.93, 0.94, 0.96, 0.95), border: SIMD4(0.40, 0.42, 0.46, 0.45), borderWidthPt: 0.75, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            rowRadius = 0; hiFill = SIMD4(0.36, 0.56, 0.96, 1); hiFillBottom = SIMD4(0.16, 0.36, 0.84, 1)
-            rowText = SIMD4(0.02, 0.02, 0.03, 1); shortText = SIMD4(0.02, 0.02, 0.03, 0.80); sepCol = SIMD4(0.80, 0.81, 0.84, 1)
+            // Snow Leopard crisp translucent white dropdown with glossy Sapphire highlight.
+            ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.32), clipPt: deskR, layer: overlay)
+            ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(1.0, 1.0, 1.0, 0.96), fillBottom: SIMD4(0.965, 0.969, 0.980, 0.96), border: SIMD4(0, 0, 0, 0.24), borderWidthPt: 0.65, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            rowRadius = 0; hiFill = SIMD4(0.361, 0.639, 0.976, 1); hiFillBottom = SIMD4(0.114, 0.424, 0.902, 1)
+            rowText = SIMD4(0.05, 0.05, 0.07, 1); shortText = SIMD4(0.05, 0.05, 0.07, 0.72); sepCol = SIMD4(0.84, 0.85, 0.88, 1)
         case 4:
             // Yosemite crisp light translucent rounded dropdown.
             ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.28), clipPt: deskR, layer: overlay)

@@ -442,7 +442,7 @@ private func runEraCaptures(outputDir: String) throws {
         ("00-1984-system1", 0.0),
         ("01-1997-platinum", 1.0),
         ("02-2001-aqua", 2.0),
-        ("03-2007-leopard", 3.0),
+        ("03-2009-snow-leopard", 3.0),
         ("04-2014-yosemite", 4.0),
         ("05-2026-glass", 5.0)
     ]
@@ -463,8 +463,8 @@ private func runEraCaptures(outputDir: String) throws {
     let midEras: [(String, Float)] = [
         ("mid-05-1984-to-1997", 0.5),
         ("mid-15-1997-to-2001", 1.5),
-        ("mid-25-2001-to-2007", 2.5),
-        ("mid-35-2007-to-2014", 3.5),
+        ("mid-25-2001-to-2009", 2.5),
+        ("mid-35-2009-to-2014", 3.5),
         ("mid-45-2014-to-2026", 4.5)
     ]
     for (tag, val) in midEras {
@@ -489,7 +489,7 @@ private func runEraCaptures(outputDir: String) throws {
     controller.showEraScrubber = true
     canvas.isLightMode = false
     controller.activeTab = .virtualFeedPinch
-    for (tag, val) in [("1984", Float(0.0)), ("1997", Float(1.0)), ("2001", Float(2.0)), ("2007", Float(3.0)), ("2014", Float(4.0))] {
+    for (tag, val) in [("1984", Float(0.0)), ("1997", Float(1.0)), ("2001", Float(2.0)), ("2009", Float(3.0)), ("2014", Float(4.0))] {
         controller.eraProgress = val
         _ = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
         let s = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
@@ -1149,7 +1149,7 @@ private enum AgentInspectError: Error, CustomStringConvertible {
         case .invalidTab(let t):
             return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine."
         case .invalidSubmode(let s):
-            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2007, 2014, 2026."
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, swipe, shatter, shatter_window, sheet, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
             return "Invalid --actions JSON: \(msg)"
         }
@@ -1269,7 +1269,7 @@ private func runAgentInspect(args: [String]) throws {
         case (.timeMachine, "1984"): controller.lab12TimeMachine.eraProgress = 0.0
         case (.timeMachine, "1997"): controller.lab12TimeMachine.eraProgress = 1.0
         case (.timeMachine, "2001"): controller.lab12TimeMachine.eraProgress = 2.0
-        case (.timeMachine, "2007"): controller.lab12TimeMachine.eraProgress = 3.0
+        case (.timeMachine, "2009"), (.timeMachine, "snowleopard"), (.timeMachine, "snow-leopard"), (.timeMachine, "2007"), (.timeMachine, "leopard"): controller.lab12TimeMachine.eraProgress = 3.0
         case (.timeMachine, "2014"): controller.lab12TimeMachine.eraProgress = 4.0
         case (.timeMachine, "2026"): controller.lab12TimeMachine.eraProgress = 5.0
         default:
