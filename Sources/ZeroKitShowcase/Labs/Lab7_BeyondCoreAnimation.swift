@@ -230,7 +230,7 @@ public final class BeyondCoreAnimationLab {
             fuseAllLiquidOrbs()
             return
         }
-        let symbols = ["circle.hexagongrid.fill", "sun.max.fill", "waveform", "aperture", "flame.fill"]
+        let symbols = ["circle.hexagongrid.fill", "sun.max.fill", "waveform", "camera.aperture", "flame.fill"]
         let idx = liquidBudCounter
         liquidBudCounter += 1
         let angle = Float(idx) * 2.09439 + 0.55

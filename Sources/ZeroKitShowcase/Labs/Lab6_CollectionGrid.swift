@@ -243,13 +243,36 @@ public final class CollectionGridLab {
         let scrollCbW = ceil(CGFloat(ctx.atlas.measureWidth(text: "Scroll", role: .regular, sizePt: 13.0))) + 24
         let resizeCbW = ceil(CGFloat(ctx.atlas.measureWidth(text: "Resize", role: .regular, sizePt: 13.0))) + 24
         let cbGap: CGFloat = 10
+        let cbsFitRow1 = (rightX - (scrollCbW + cbGap + resizeCbW)) >= (cx + 8)
+
+        if cbsFitRow1 {
+            // Keep [✓ Scroll] [✓ Resize] right next to [▶ Start 5s Test] on Row 1 (matching Lists!)
+            let resizeCbX = rightX - resizeCbW
+            let scrollCbX = resizeCbX - scrollCbW - cbGap
+            _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: scrollCbX, y: barRect.minY + 10), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+            _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: resizeCbX, y: barRect.minY + 10), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+            rightX = scrollCbX - 10
+        }
 
         if useTwoRowBar {
-            // Row 2: [✓ Scroll] [✓ Resize] ... [Thumbnail Size slider]
             let row2Y = barRect.minY + 38
-            _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: barRect.minX, y: row2Y + 6), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-            _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: barRect.minX + scrollCbW + cbGap, y: row2Y + 6), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-            let row2Left = barRect.minX + scrollCbW + cbGap + resizeCbW + 10
+            var row2Left = barRect.minX
+            if cbsFitRow1 {
+                // Row 2 Left: All / Photos / Video filter pills (cleanly balanced opposite Thumbnail Size slider!)
+                for cat in Category.allCases {
+                    let w = CGFloat(ctx.atlas.measureWidth(text: cat.rawValue, role: .medium, sizePt: 11)) + 18
+                    let r = CGRect(x: row2Left, y: row2Y, width: w, height: 30)
+                    let id = "lab6_cat_\(cat.rawValue)"
+                    ctx.button(id: id, rect: r, label: cat.rawValue, style: selectedCategory == cat ? .accent : .glass, isSelected: selectedCategory == cat, isHovered: hoveredID == id, role: .tab, groupID: "lab6_filters", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+                    row2Left += w + 4
+                }
+                row2Left += 6
+            } else {
+                // Super-narrow fallback: [✓ Scroll] [✓ Resize] on Row 2 left
+                _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: barRect.minX, y: row2Y + 6), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+                _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: barRect.minX + scrollCbW + cbGap, y: row2Y + 6), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+                row2Left = barRect.minX + scrollCbW + cbGap + resizeCbW + 10
+            }
             let sliderW = min(176.0, max(0.0, barRect.maxX - row2Left))
             if sliderW >= 96 {
                 let sliderBox = CGRect(x: barRect.maxX - sliderW, y: row2Y, width: sliderW, height: 30)
@@ -273,12 +296,6 @@ public final class CollectionGridLab {
                 sizeSliderTrackRect = .zero
             }
         } else {
-            let resizeCbX = rightX - resizeCbW
-            let scrollCbX = resizeCbX - scrollCbW - cbGap
-            _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: scrollCbX, y: barRect.minY + 10), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-            _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: resizeCbX, y: barRect.minY + 10), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-            rightX = scrollCbX - 10
-
             let sliderW = min(176.0, max(0.0, rightX - cx - 8.0))
             if sliderW >= 96 {
                 let sliderBox = CGRect(x: rightX - sliderW, y: barRect.minY + 4, width: sliderW, height: 30)
