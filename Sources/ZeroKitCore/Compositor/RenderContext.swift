@@ -1458,8 +1458,8 @@ public final class RenderContext {
         guard rectPt.width > 0.1, rectPt.height > 0.1, opacity > 0.002 else { return }
         let skipEra = bypassEraMorph || lockModernChrome
         let effRadius = skipEra ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
-        let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
-        let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline) }
+        let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline, rectPt: rectPt)
+        let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline, rectPt: rectPt) }
         var effBorder = border
         var effBorderW = borderWidthPt
         if !skipEra && eraProgress < 1.0 && rectPt.width >= 16 && rectPt.height >= 16 && fill.w >= 0.45 {

@@ -198,7 +198,8 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         _ color: SIMD4<Float>,
         eraProgress: Float,
         isLightMode: Bool,
-        timeline: AppleUIEraTimeline = .platformDefault
+        timeline: AppleUIEraTimeline = .platformDefault,
+        rectPt: CGRect? = nil
     ) -> SIMD4<Float> {
         guard eraProgress < identityThreshold else { return color }
         let sw = semanticWeights(for: eraProgress, timeline: timeline)
@@ -206,10 +207,12 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let chroma = max(color.x, max(color.y, color.z)) - min(color.x, min(color.y, color.z))
         let lum = color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
 
-        // Primary-pill detector: only genuine dark-ink primary buttons (`lum < 0.095` from `UIPrimitives.button(.primary)`
-        // or Light Mode dark buttons) should invert to black/charcoal/Aqua-blue/Leopard-graphite.
-        // Dark Mode card/panel/code surfaces (`0.10 <= lum <= 0.25`) must ALWAYS map to crisp light era paper!
-        let isInvertedPrimaryPill = (chroma < 0.12 && color.w > 0.88 && (lum < 0.105 || (isLightMode && lum < 0.22)))
+        // Primary-pill detector: only genuine dark-ink primary buttons/controls (`width <= 280, height <= 68`
+        // and `lum < 0.105` from `UIPrimitives.button(.primary)` or Light Mode dark buttons) should invert to
+        // black/charcoal/Aqua-blue/Leopard-sapphire/Yosemite-blue. Large panels, book pages, and cards must NEVER
+        // be misclassified as primary buttons even when directional shading nudges luminance below 0.105!
+        let isSmallControl = rectPt.map { $0.width <= 280 && $0.height <= 68 } ?? true
+        let isInvertedPrimaryPill = isSmallControl && (chroma < 0.12 && color.w > 0.88 && (lum < 0.105 || (isLightMode && lum < 0.22)))
 
         // 1997 Mac OS 8 Platinum: Always crisp Platinum cool gray + depressed charcoal active pills + lavender-indigo accents!
         if sw.w97 > 0.001 {
