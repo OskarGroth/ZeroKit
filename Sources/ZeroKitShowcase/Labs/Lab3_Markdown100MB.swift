@@ -25,6 +25,7 @@ public final class Markdown100MBLab {
         case feed100k = "100k Feed"
         case doc10MB = "10 MB Doc"
         case doc100MB = "100 MB Doc"
+        case stream = "Stream"
         case benchmark = "Benchmark"
     }
 
@@ -104,6 +105,7 @@ public final class Markdown100MBLab {
     public private(set) var listMode: ListMode = .doc10MB
     public var showToolbar: Bool = true
     public let benchmarkRunner = ExternalBenchmarkRunner()
+    public let streamingTranscript = StreamingTranscriptLab()
     public weak var hostWindow: NSWindow?
     public private(set) var sizePreset: SizePreset = .mb10
     public private(set) var documentDisplayName: String = "synthetic-10mb.md"
@@ -312,6 +314,9 @@ public final class Markdown100MBLab {
             loadPreset(.mb10)
         case .doc100MB:
             loadPreset(.mb100)
+        case .stream:
+            documentDisplayName = "120 Hz Streaming Agent Transcript"
+            onRequestRender?()
         case .benchmark:
             isSearchFocused = false
             if rawUTF8.count > 12 * 1024 * 1024 {
@@ -1748,6 +1753,9 @@ public final class Markdown100MBLab {
     // MARK: - 120Hz Physics & Auto-Scrub Torture
 
     public func step(dt: Float) -> Bool {
+        if listMode == .stream {
+            return streamingTranscript.step(dt: dt)
+        }
         var active = false
         if fontScaleSpring.step(dt: dt) { active = true }
         if isAutoScrubbing {
@@ -1793,7 +1801,7 @@ public final class Markdown100MBLab {
 
         // Native macOS segmented control + toolbar (`showToolbar = false` in standalone BenchZeroKit!)
         let isCompact = area.width < 720
-        let useTwoRowToolbar = showToolbar && (listMode != .benchmark) && (area.width < 660)
+        let useTwoRowToolbar = showToolbar && (listMode != .benchmark && listMode != .stream) && (area.width < 660)
         let padX: CGFloat = isCompact ? 12 : 18
         let bar = CGRect(x: area.minX + padX, y: area.minY + 4, width: area.width - padX * 2, height: useTwoRowToolbar ? 66 : 34)
         var cx = bar.minX
@@ -1804,14 +1812,16 @@ public final class Markdown100MBLab {
         if showToolbar {
             let modeButtons: [(ListMode, String, String, CGFloat)] = isCompact ? [
                 (.feed100k, "lab3_mode_feed", "100k", 44),
-                (.doc10MB, "lab3_mode_10mb", "10M", 42),
-                (.doc100MB, "lab3_mode_100mb", "100M", 48),
-                (.benchmark, "lab3_mode_benchmark", "Bench", 50)
+                (.doc10MB, "lab3_mode_10mb", "10M", 40),
+                (.doc100MB, "lab3_mode_100mb", "100M", 46),
+                (.stream, "lab3_mode_stream", "Stream", 52),
+                (.benchmark, "lab3_mode_benchmark", "Bench", 48)
             ] : [
-                (.feed100k, "lab3_mode_feed", "100k Feed", 82),
-                (.doc10MB, "lab3_mode_10mb", "10 MB", 64),
-                (.doc100MB, "lab3_mode_100mb", "100 MB", 70),
-                (.benchmark, "lab3_mode_benchmark", "Benchmark", 84)
+                (.feed100k, "lab3_mode_feed", "100k Feed", 80),
+                (.doc10MB, "lab3_mode_10mb", "10 MB", 60),
+                (.doc100MB, "lab3_mode_100mb", "100 MB", 66),
+                (.stream, "lab3_mode_stream", "Stream", 68),
+                (.benchmark, "lab3_mode_benchmark", "Benchmark", 82)
             ]
             // Recessed NSSegmentedControl track with raised neutral active thumb (and authentic 1-bit inversion in 1984!)
             let is1984List = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
@@ -1828,7 +1838,7 @@ public final class Markdown100MBLab {
             }
 
             let selectedIdx = modeButtons.firstIndex { (mode, _, _, _) in
-                (listMode == mode) && (mode == .feed100k || mode == .benchmark || !isCustomFile)
+                (listMode == mode) && (mode == .feed100k || mode == .stream || mode == .benchmark || !isCustomFile)
             }
             var sx = segTrack.minX + 2
             for (mi, (_, bid, label, w)) in modeButtons.enumerated() {
@@ -1880,6 +1890,15 @@ public final class Markdown100MBLab {
                 sx += w
             }
             cx = segTrack.maxX + 6
+
+            if listMode == .stream {
+                let dividerY = bar.maxY + 6
+                ctx.addRect(CGRect(x: area.minX + padX, y: dividerY, width: area.width - padX * 2, height: 0.5), fill: ctx.palette.border, layer: .glassChrome)
+                let streamClip = CGRect(x: area.minX + padX, y: dividerY + 6, width: area.width - padX * 2, height: max(200, area.maxY - dividerY - 14))
+                lastListClipRect = streamClip
+                streamingTranscript.buildScene(ctx: ctx, area: streamClip, hoveredID: hoveredID)
+                return
+            }
 
             if listMode == .benchmark {
                 let dividerY = bar.maxY + 6
@@ -3373,7 +3392,9 @@ public final class Markdown100MBLab {
         if id == "lab3_mode_feed" { switchMode(.feed100k); return true }
         if id == "lab3_mode_10mb" { switchMode(.doc10MB); return true }
         if id == "lab3_mode_100mb" { switchMode(.doc100MB); return true }
+        if id == "lab3_mode_stream" { switchMode(.stream); return true }
         if id == "lab3_mode_benchmark" { switchMode(.benchmark); return true }
+        if listMode == .stream, streamingTranscript.handleAction(id: id) { return true }
         if id == "lab3_bench_size_10" { benchmarkRunner.setSizeMB(10); return true }
         if id == "lab3_bench_size_100" { benchmarkRunner.setSizeMB(100); return true }
         if id == "lab3_bench_run_all" { benchmarkRunner.runSequentialSuite(anchorWindow: hostWindow); return true }
@@ -3420,6 +3441,7 @@ public final class Markdown100MBLab {
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int = 1) -> Bool {
         if listMode == .benchmark { return false }
+        if listMode == .stream { return streamingTranscript.handlePointerDown(pointPt: pointPt, clickCount: clickCount) }
         if lastScrollTrackRect.insetBy(dx: -8, dy: 0).contains(pointPt) {
             isDraggingThumb = true
             isAutoScrubbing = false
@@ -3462,6 +3484,10 @@ public final class Markdown100MBLab {
     }
 
     public func handlePointerDrag(pointPt: CGPoint) {
+        if listMode == .stream {
+            streamingTranscript.handlePointerDrag(pointPt: pointPt)
+            return
+        }
         if isDraggingThumb {
             updateThumbScrub(pointPt: pointPt)
             return
@@ -3472,6 +3498,10 @@ public final class Markdown100MBLab {
     }
 
     public func handlePointerUp() {
+        if listMode == .stream {
+            streamingTranscript.handlePointerUp()
+            return
+        }
         isDraggingThumb = false
         lastDragPointY = .nan
         if isSelectingText {
@@ -3481,6 +3511,9 @@ public final class Markdown100MBLab {
     }
 
     public func selectedDocumentText() -> String {
+        if listMode == .stream {
+            return streamingTranscript.selectedText()
+        }
         guard textSelection.hasSelection else { return "" }
         return textSelection.selectedText { [weak self] bIdx in
             self?.plainBlockText(at: bIdx)

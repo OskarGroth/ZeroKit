@@ -464,7 +464,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 ctx: ctx,
                 rect: contentRect,
                 hoveredID: hoveredID,
-                showSwiftUITwin: showSwiftUIFeedTwin && hostWindow != nil && lab3Markdown.listMode != .benchmark,
+                showSwiftUITwin: showSwiftUIFeedTwin && hostWindow != nil && lab3Markdown.listMode != .benchmark && lab3Markdown.listMode != .stream,
                 isIdleSuspended: canvasView?.isIdleSuspended ?? false,
                 showCaret: canvasView?.isCaretBlinkVisible ?? true,
                 isScrollTestRunning: isListsScrollTestRunning,
@@ -2066,7 +2066,7 @@ public final class ShowcaseController: ZeroKitPageController {
             mode = .resizeDuelGrid
         } else if activeTab == .liquidGlassMedia && showNativeGlassAB && desktopBackdropPreset == 0 {
             mode = .nativeGlassAB
-        } else if activeTab == .virtualFeedPinch && showSwiftUIFeedTwin && lab3Markdown.listMode != .benchmark {
+        } else if activeTab == .virtualFeedPinch && showSwiftUIFeedTwin && lab3Markdown.listMode != .benchmark && lab3Markdown.listMode != .stream {
             mode = .feed10k
         } else if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin {
             mode = .collectionGrid
@@ -2682,8 +2682,12 @@ public final class ShowcaseController: ZeroKitPageController {
         case .resizeDuel:
             duelScroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
         case .virtualFeedPinch:
-            lab3Markdown.isAutoScrubbing = false
-            lab3Markdown.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+            if lab3Markdown.listMode == .stream {
+                lab3Markdown.streamingTranscript.handleVerticalScroll(deltaY: deltaY, isPrecise: isPrecise, began: began, ended: ended)
+            } else {
+                lab3Markdown.isAutoScrubbing = false
+                lab3Markdown.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+            }
         case .textImeAccessibility:
             if let ctx = editorContexts["lab4_main_editor"] {
                 let innerH = max(20, Float(ctx.rectPt.height) - 20)
@@ -3077,7 +3081,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public var isModalOverlayOpen: Bool { showCommandPalette }
 
     public func canCopyReadOnlySelection() -> Bool {
-        activeTab == .virtualFeedPinch && lab3Markdown.textSelection.hasSelection
+        activeTab == .virtualFeedPinch && (lab3Markdown.textSelection.hasSelection || (lab3Markdown.listMode == .stream && lab3Markdown.streamingTranscript.textSelection.hasSelection))
     }
 
     public func copyReadOnlySelection() -> Bool {

@@ -249,6 +249,7 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private func finishAndExit() {
         guard let ctrl = controller else { exit(1) }
         let settled = BenchTelemetry.physicalFootprintMiB()
+        let ringSummary = canvas?.compositor.timingRing.summary()
         let report = BenchRunReport(
             framework: "ZeroKit",
             fixturePath: fixtureURL.path,
@@ -263,7 +264,11 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             searchMs: searchMs,
             nsViewCount: BenchTelemetry.countNSViews(in: window),
             peakFootprintMiB: max(peakMiB, settled),
-            settledFootprintMiB: settled
+            settledFootprintMiB: settled,
+            presentedP50Ms: ringSummary?.p50PresentedMs,
+            presentedP95Ms: ringSummary?.p95PresentedMs,
+            presentedP99Ms: ringSummary?.p99PresentedMs,
+            presentedDroppedFrames: ringSummary?.droppedFrames
         )
         BenchTelemetry.writeReport(report, to: outputJSON)
         NSApp.terminate(nil)

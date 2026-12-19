@@ -32,10 +32,10 @@ This document captures the non-obvious macOS / Apple Silicon / Metal / CoreText 
   - Creates all **11** `MTLRenderPipelineState`s **lazily on first use**, backed by a disk-cached `MTLBinaryArchive` (`~/Library/Caches/ZeroKit/pso-<hash>.metallibcache`) keyed by `(shader source hash, device.registryID, OS version)`.
   - `GlyphAtlas` starts Page 0 compact (`512×512` `.r8Unorm` = **256 KB**, scaling Page 1+ to `2048×2048` = `4 MB` on demand) and clears new pages with a tiny 1-row scratch slice instead of a 16 MB `[UInt8]` zero array (eliminating a 16 MB dirty `Malloc Large` footprint spike).
 
-## 5. App Nap Cold-Wake Scroll Stutter
-- **Gotcha:** macOS App Nap throttles timers and coalesces wakes after brief inactivity, causing a noticeable hitch on the first trackpad scroll after reading a page.
+## 5. App Nap Cold-Wake Scroll Stutter vs. True Idle Energy
+- **Gotcha:** macOS App Nap throttles timers and coalesces wakes after brief inactivity, causing a noticeable hitch on the first trackpad scroll after reading a page — yet holding a latency-critical App Nap exemption *indefinitely* while visible and idle prevents macOS from saving energy at rest.
 - **ZeroKit fix (`ZeroKitCanvasView.swift`):**
-  - Holds `ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical])` while the window is visible, and ends it cleanly on window hide / occlusion / miniaturize / detach (so system sleep is never blocked).
+  - Acquires `ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical])` on active interaction/wake (`requestRender()`), and **releases it cleanly** `1.5 s` after `CADisplayLink` pauses into `0 Hz` idle (`pauseDisplayLinkForIdle` / `enterIdleMemoryReclaim`) as well as on window hide / occlusion / miniaturize / detach.
 
 ## 6. True macOS CoreGraphics Font Smoothing + 4-Phase Subpixel + Dark-Mode Gamma
 - **Gotcha:** Rasterizing white text onto a transparent RGBA bitmap with `setShouldSmoothFonts(false)` produces thinner, slightly uneven glyphs compared to AppKit/CoreGraphics — because CoreGraphics only engages macOS optical stem smoothing on **opaque RGB surfaces** (`black-on-white`), and naive alpha blending makes light-on-dark text look perceptually underweight.

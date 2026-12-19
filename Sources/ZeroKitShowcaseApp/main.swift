@@ -974,10 +974,277 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+private func runAgentInspect(args: [String]) throws {
+    func argValue(_ flag: String) -> String? {
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    let tabName = (argValue("--tab") ?? "lists").lowercased()
+    let submodeName = (argValue("--submode") ?? "").lowercased()
+    let isLight = args.contains("--light")
+    let assertInvariants = args.contains("--assert-invariants")
+    let screenshotPath = argValue("--screenshot")
+    let actionsJSON = argValue("--actions")
+
+    var vpW: CGFloat = 1280
+    var vpH: CGFloat = 820
+    if let sz = argValue("--size") {
+        let parts = sz.lowercased().split(separator: "x")
+        if parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]), w >= 320, h >= 240 {
+            vpW = CGFloat(w)
+            vpH = CGFloat(h)
+        }
+    }
+
+    guard let device = MTLCreateSystemDefaultDevice() else {
+        throw CompositorError.failedToCreateCommandQueue
+    }
+    let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: vpW, height: vpH), device: device)
+    let swiftUIModel = SwiftUIComparisonModel()
+    let controller = ShowcaseController(swiftUIModel: swiftUIModel)
+    controller.canvasView = canvas
+    canvas.controller = controller
+    canvas.followSystemAppearance = false
+    canvas.isLightMode = isLight
+    controller.showCommandPalette = false
+
+    switch tabName {
+    case "grid": controller.activeTab = .collectionGrid
+    case "lists": controller.activeTab = .virtualFeedPinch
+    case "glass": controller.activeTab = .liquidGlassMedia
+    case "motion": controller.activeTab = .beyondCoreAnimation
+    case "controls": controller.activeTab = .macOSControls
+    case "text": controller.activeTab = .textImeAccessibility
+    case "timemachine", "time-machine": controller.activeTab = .timeMachine
+    default: controller.activeTab = .virtualFeedPinch
+    }
+
+    switch submodeName {
+    case "feed", "100k": controller.lab3Markdown.switchMode(.feed100k)
+    case "10mb": controller.lab3Markdown.switchMode(.doc10MB)
+    case "100mb": controller.lab3Markdown.switchMode(.doc100MB)
+    case "stream": controller.lab3Markdown.switchMode(.stream)
+    case "benchmark": controller.lab3Markdown.switchMode(.benchmark)
+    case "liquid": controller.lab7Motion.mode = .metaballs
+    case "reflow": controller.lab7Motion.mode = .reflow
+    case "swipe": controller.lab7Motion.mode = .springChoreography
+    case "shatter": controller.lab7Motion.mode = .shardDissolve
+    case "sheet": controller.lab6Grid.viewMode = .millionCells
+    case "1984": controller.lab12TimeMachine.eraProgress = 0.0
+    case "1997": controller.lab12TimeMachine.eraProgress = 1.0
+    case "2001": controller.lab12TimeMachine.eraProgress = 2.0
+    case "2007": controller.lab12TimeMachine.eraProgress = 3.0
+    case "2014": controller.lab12TimeMachine.eraProgress = 4.0
+    case "2026": controller.lab12TimeMachine.eraProgress = 5.0
+    default: break
+    }
+
+    var simTime: CFTimeInterval = 1.0
+    var snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+    var actionLog: [[String: Any]] = []
+    var failedDiagnoses: [[String: Any]] = []
+
+    if let actionsJSON, let data = actionsJSON.data(using: .utf8),
+       let parsed = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+        for act in parsed {
+            let op = (act["op"] as? String ?? "").lowercased()
+            switch op {
+            case "step":
+                let frames = max(1, min(600, act["frames"] as? Int ?? 1))
+                let dt = Float(act["dt"] as? Double ?? (1.0 / 120.0))
+                for _ in 0..<frames {
+                    simTime += Double(dt)
+                    _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: simTime)
+                }
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                actionLog.append(["op": "step", "frames": frames, "dt": Double(dt), "ok": true])
+
+            case "resize":
+                let nw = CGFloat(act["width"] as? Double ?? Double(canvas.bounds.width))
+                let nh = CGFloat(act["height"] as? Double ?? Double(canvas.bounds.height))
+                canvas.frame = NSRect(x: 0, y: 0, width: max(320, nw), height: max(240, nh))
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                actionLog.append(["op": "resize", "width": Double(canvas.bounds.width), "height": Double(canvas.bounds.height), "ok": true])
+
+            case "scroll":
+                let dy = Float(act["dy"] as? Double ?? 0)
+                controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: true, viewportPt: canvas.bounds.size)
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                actionLog.append(["op": "scroll", "dy": Double(dy), "ok": true])
+
+            case "click", "diagnose_click":
+                let targetID = act["id"] as? String
+                var clickPt: CGPoint? = nil
+                if let tid = targetID, let region = snap.scene.hitRegions.first(where: { $0.id == tid }) {
+                    let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
+                    if !eff.isNull && eff.width > 0 && eff.height > 0 {
+                        clickPt = CGPoint(x: eff.midX, y: eff.midY)
+                    } else {
+                        clickPt = CGPoint(x: region.rectPt.midX, y: region.rectPt.midY)
+                    }
+                } else if let x = act["x"] as? Double, let y = act["y"] as? Double {
+                    clickPt = CGPoint(x: x, y: y)
+                }
+                guard let pt = clickPt else {
+                    let rec: [String: Any] = ["op": op, "target": targetID ?? "unknown", "ok": false, "reason": "targetNotInScene"]
+                    actionLog.append(rec)
+                    failedDiagnoses.append(rec)
+                    continue
+                }
+                var diagDict: [String: Any] = [:]
+                var reachable = true
+                if let tid = targetID {
+                    let diag = snap.scene.diagnoseClick(at: pt, intendedTargetID: tid)
+                    reachable = diag.reachable
+                    diagDict = [
+                        "target": diag.target,
+                        "pointPt": diag.pointPt,
+                        "visible": diag.visible,
+                        "enabled": diag.enabled,
+                        "reachable": diag.reachable,
+                        "actualWinner": diag.actualWinner as Any,
+                        "interceptedBy": diag.interceptedBy as Any,
+                        "reason": diag.reason,
+                        "candidateCount": diag.candidateCount
+                    ]
+                    if !diag.reachable {
+                        failedDiagnoses.append(diagDict)
+                    }
+                }
+                if op == "click" {
+                    let hit = snap.scene.hitTest(pointPt: pt)
+                    let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
+                    controller.handlePointerUp(pointPt: pt)
+                    if !consumed, let hid = hit?.id ?? targetID {
+                        controller.handleAction(id: hid, pointPt: pt, modifiers: [], clickCount: 1)
+                    }
+                    snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                }
+                actionLog.append([
+                    "op": op,
+                    "target": targetID ?? "\(Int(pt.x)),\(Int(pt.y))",
+                    "ok": reachable,
+                    "diagnostic": diagDict
+                ])
+
+            default:
+                actionLog.append(["op": op, "ok": false, "reason": "unsupportedOp"])
+            }
+        }
+    }
+
+    if let screenshotPath {
+        try savePNG(snap.image, to: URL(fileURLWithPath: screenshotPath))
+    }
+
+    // Query real NSAccessibility projection via ZeroKitAccessibilityBridge
+    let axBridge = ZeroKitAccessibilityBridge(hostView: canvas)
+    let axChildren = axBridge.children()
+    let roleNames = Set(snap.scene.hitRegions.map { ZeroKitAXElement.exportedRoleName(for: $0.role) }).sorted()
+
+    let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
+        [
+            "id": r.id,
+            "role": r.role.rawValue,
+            "axRole": ZeroKitAXElement.exportedRoleName(for: r.role),
+            "label": r.label,
+            "value": r.value ?? "",
+            "rect": [
+                "x": (Double(r.rectPt.origin.x) * 10).rounded() / 10,
+                "y": (Double(r.rectPt.origin.y) * 10).rounded() / 10,
+                "w": (Double(r.rectPt.width) * 10).rounded() / 10,
+                "h": (Double(r.rectPt.height) * 10).rounded() / 10
+            ],
+            "zOrder": r.zOrder,
+            "isSelected": r.isSelected,
+            "isEnabled": r.isEnabled,
+            "isInteractive": r.isInteractive
+        ]
+    }
+
+    var checks: [[String: Any]] = []
+    let hasPixels = snap.image.width > 0 && snap.image.height > 0
+    checks.append(["name": "non_empty_framebuffer", "passed": hasPixels])
+    let hasAX = !axChildren.isEmpty
+    checks.append(["name": "non_empty_ax_projection", "passed": hasAX, "count": axChildren.count])
+    let noGhostFailures = failedDiagnoses.isEmpty
+    checks.append(["name": "zero_ghost_click_occlusions", "passed": noGhostFailures, "failures": failedDiagnoses.count])
+    let gpuWithinBudget = snap.metrics.cpuEncodeMs < 8.33
+    checks.append(["name": "cpu_encode_under_120hz_budget", "passed": gpuWithinBudget, "cpuEncodeMs": snap.metrics.cpuEncodeMs])
+
+    var streamTelemetry: [String: Any]? = nil
+    if controller.activeTab == .virtualFeedPinch && controller.lab3Markdown.listMode == .stream {
+        let st = controller.lab3Markdown.streamingTranscript
+        let diffDecision = st.entries.first(where: { $0.id == "stream_diff_1" })?.diffDecision.rawValue ?? "pending"
+        let anchorOK = st.maxAnchorDriftPt < 0.5
+        checks.append(["name": "stream_scroll_anchor_zero_drift", "passed": anchorOK, "maxAnchorDriftPt": Double(st.maxAnchorDriftPt)])
+        streamTelemetry = [
+            "elapsedSec": (st.elapsedSec * 1000).rounded() / 1000,
+            "totalStreamedTokens": st.totalStreamedTokens,
+            "liveTokensPerSec": st.liveTokensPerSec,
+            "maxAnchorDriftPt": Double(st.maxAnchorDriftPt),
+            "anchorAdjustCount": st.lastAnchorAdjustCount,
+            "isAutoFollow": st.isAutoFollow,
+            "diffDecision": diffDecision
+        ]
+    }
+
+    let allPassed = checks.allSatisfy { ($0["passed"] as? Bool) == true }
+    var out: [String: Any] = [
+        "tab": tabName,
+        "submode": submodeName,
+        "viewportPt": ["w": Double(canvas.bounds.width), "h": Double(canvas.bounds.height)],
+        "pixelSize": ["w": snap.image.width, "h": snap.image.height],
+        "scale": 2.0,
+        "isLightMode": isLight,
+        "metrics": [
+            "cpuEncodeMs": snap.metrics.cpuEncodeMs,
+            "gpuExecMs": snap.metrics.gpuExecMs,
+            "drawCalls": snap.metrics.drawCalls,
+            "uiInstances": snap.metrics.uiInstances,
+            "glyphQuads": snap.metrics.glyphQuads
+        ],
+        "axProjection": [
+            "topLevelCount": axChildren.count,
+            "exportedRoles": roleNames
+        ],
+        "hitRegionCount": hitRegionsDTO.count,
+        "hitRegions": hitRegionsDTO,
+        "actionLog": actionLog,
+        "invariants": [
+            "allPassed": allPassed,
+            "checks": checks
+        ]
+    ]
+    if let streamTelemetry {
+        out["streamTelemetry"] = streamTelemetry
+    }
+    if let screenshotPath {
+        out["screenshotPath"] = screenshotPath
+    }
+
+    let jsonData = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
+    print(String(data: jsonData, encoding: .utf8) ?? "{}")
+    if assertInvariants && !allPassed {
+        fputs("Agent inspect invariant assertion failed.\n", stderr)
+        exit(1)
+    }
+}
+
 // MARK: - Entry Point
 
 let args = CommandLine.arguments
-if args.contains("--benchmark") {
+if args.contains("--agent-inspect") {
+    do {
+        try MainActor.assumeIsolated { try runAgentInspect(args: args) }
+        exit(0)
+    } catch {
+        fputs("Agent inspect failed: \(error)\n", stderr)
+        exit(1)
+    }
+} else if args.contains("--benchmark") {
     do {
         try MainActor.assumeIsolated { try runHeadlessBenchmark() }
         exit(0)

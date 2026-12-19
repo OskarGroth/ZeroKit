@@ -432,6 +432,10 @@ public struct BenchRunReport: Codable, Sendable {
     public let nsViewCount: Int
     public let peakFootprintMiB: Double
     public let settledFootprintMiB: Double
+    public let presentedP50Ms: Double?
+    public let presentedP95Ms: Double?
+    public let presentedP99Ms: Double?
+    public let presentedDroppedFrames: Int?
 
     public init(
         framework: String,
@@ -447,7 +451,11 @@ public struct BenchRunReport: Codable, Sendable {
         searchMs: Double,
         nsViewCount: Int,
         peakFootprintMiB: Double,
-        settledFootprintMiB: Double
+        settledFootprintMiB: Double,
+        presentedP50Ms: Double? = nil,
+        presentedP95Ms: Double? = nil,
+        presentedP99Ms: Double? = nil,
+        presentedDroppedFrames: Int? = nil
     ) {
         self.framework = framework
         self.fixturePath = fixturePath
@@ -463,6 +471,10 @@ public struct BenchRunReport: Codable, Sendable {
         self.nsViewCount = nsViewCount
         self.peakFootprintMiB = peakFootprintMiB
         self.settledFootprintMiB = settledFootprintMiB
+        self.presentedP50Ms = presentedP50Ms
+        self.presentedP95Ms = presentedP95Ms
+        self.presentedP99Ms = presentedP99Ms
+        self.presentedDroppedFrames = presentedDroppedFrames
     }
 }
 

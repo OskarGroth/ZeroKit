@@ -2411,4 +2411,63 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_cs_power"))
         XCTAssertEqual(ctrl.lab12TimeMachine.settingsSegment, 0)
     }
+
+    // 44. 120 Hz Streaming Agent Transcript: deterministic 200+ tok/s replay, zero-drift scroll anchoring on above-viewport tool expansion, and live diff Accept/Reject
+    @MainActor
+    func testStreamingTranscriptZeroDriftAnchorAndDiffActions() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.switchTab(.virtualFeedPinch)
+        ctrl.lab3Markdown.switchMode(.stream)
+        let st = ctrl.lab3Markdown.streamingTranscript
+        let vp = CGSize(width: 1280, height: 820)
+
+        func renderFrame() throws -> RenderScene {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: Float(st.elapsedSec))
+            ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+            let scene = ctx.finishScene()
+            let (_, m) = try comp.encodeOffscreen(scene: scene)
+            XCTAssertTrue(m.wasSubmitted)
+            return scene
+        }
+
+        // Advance replay so Markdown + diff are partially streamed while earlier tool cards are collapsed
+        _ = try renderFrame()
+        for _ in 0..<180 {
+            _ = st.step(dt: 1.0 / 120.0)
+        }
+        _ = try renderFrame()
+        XCTAssertGreaterThan(st.totalStreamedTokens, 80, "Replay must stream tokens deterministically")
+
+        // Scroll partway down past the tool cards so tool_read_comp is ABOVE the viewport, disengaging auto-follow
+        st.isAutoFollow = false
+        st.scroll.snapTo(min(st.scroll.maxOffset, 220))
+        st.captureScrollAnchor()
+        let anchorID = "stream_asst_1"
+        let yBefore = try XCTUnwrap(st.anchorScreenY(for: anchorID))
+
+        // Trigger an out-of-order tool card expansion ABOVE the viewport -> scroll offset must compensate with 0.0 pt drift!
+        XCTAssertTrue(st.triggerAboveViewportExpansion())
+        let yAfter = try XCTUnwrap(st.anchorScreenY(for: anchorID))
+        XCTAssertEqual(yAfter, yBefore, accuracy: 0.25, "Above-viewport tool expansion must preserve anchored message Y to < 0.25 pt")
+        XCTAssertLessThan(st.maxAnchorDriftPt, 0.5)
+
+        // Advance more so diff is revealed and test interactive Accept / Reject buttons with zero ghost-click occlusion
+        for _ in 0..<180 {
+            _ = st.step(dt: 1.0 / 120.0)
+        }
+        st.isAutoFollow = true
+        st.scroll.snapTo(st.scroll.maxOffset)
+        let scene = try renderFrame()
+        let acceptHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "stream_diff_accept" }))
+        let diag = scene.diagnoseClick(at: CGPoint(x: acceptHit.rectPt.midX, y: acceptHit.rectPt.midY), intendedTargetID: "stream_diff_accept")
+        XCTAssertTrue(diag.reachable, "Diff Accept button must be reachable with zero occlusion: \(diag.reason)")
+        XCTAssertTrue(ctrl.lab3Markdown.handleAction(id: "stream_diff_accept"))
+        XCTAssertEqual(st.entries.first(where: { $0.id == "stream_diff_1" })?.diffDecision, .accepted)
+        XCTAssertTrue(ctrl.lab3Markdown.handleAction(id: "stream_diff_reject"))
+        XCTAssertEqual(st.entries.first(where: { $0.id == "stream_diff_1" })?.diffDecision, .rejected)
+    }
 }
