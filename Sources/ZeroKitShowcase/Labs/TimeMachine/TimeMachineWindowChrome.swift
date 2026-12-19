@@ -50,14 +50,15 @@ extension Lab12TimeMachineDesktop {
         let wModern = w01 + w07 + w14 + w26
         let wOpaque = w84 + w97 + w01 + w07 + w14
 
-        // Authentic per-era window corner radii (2026 Liquid Glass uses 24pt continuous on toolbar windows, 16pt on utility dialogs!):
-        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt/0pt · 2007: 5pt/0pt · 2014: 5.5pt all 4 · 2026: 24pt/16pt continuous all 4
+        // Authentic per-era window corner radii (2026 Liquid Glass: exact concentric 18pt on unified-toolbar Finder, 16pt on standard/utility windows!):
+        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt/0pt · 2009: 5pt/0pt · 2014: 5.5pt all 4 · 2026: 18pt/16pt continuous all 4
         let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
-        let rad26: Float = isUtilityDialog ? 16.0 : 24.0
+        let rad26: Float = (hasUnifiedToolbar ? 18.0 : 16.0) * uiScale
         let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14) * uiScale + rad26 * w26
         let botR: Float = (5.5 * w14) * uiScale + rad26 * w26
-        // Authentic per-era titlebar heights: 1984=20, 1997=22, 2001=22, 2007=22, 2014=22, 2026=32 (exact live NSWindow!)
-        let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 32.0 * w26)
+        // Authentic per-era titlebar heights: 1984=20, 1997=22, 2001=22, 2009=22, 2014=22, 2026=36 (toolbar) / 32 (standard) for exact concentric traffic lights!
+        let titleH26: Float = hasUnifiedToolbar ? 36.0 : 32.0
+        let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + titleH26 * w26)
 
         let black = SIMD4<Float>(0, 0, 0, 1)
         let white = SIMD4<Float>(1, 1, 1, 1)
@@ -378,7 +379,8 @@ extension Lab12TimeMachineDesktop {
             let flatW = m14 + m26
             let dotSz: CGFloat = CGFloat(13.0 * m01 + 12.5 * m07 + 12.0 * flatW)
             let spacing: CGFloat = CGFloat(21.0 * m01 + 20.0 * (m07 + flatW))
-            let startX: CGFloat = CGFloat(9.0 * (m01 + m07 + m14) + 14.0 * m26)
+            let startX26: Float = hasUnifiedToolbar ? 12.0 : 10.0
+            let startX: CGFloat = CGFloat(9.0 * (m01 + m07 + m14) + startX26 * m26)
             let canMinZoom = isActive && !isUtilityDialog
 
             struct Dot { let id: String; let enabled: Bool; let label: String; let top: SIMD4<Float>; let bot: SIMD4<Float>; let rim: SIMD4<Float>; let flat: SIMD4<Float>; let flatRim: SIMD4<Float> }

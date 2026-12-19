@@ -87,10 +87,10 @@ extension Lab12TimeMachineDesktop {
             ("tm_dock_5", "trash", "Trash", "trash.fill", SIMD4(0.72, 0.75, 0.80, 1), false)
         ]
 
-        let baseIcon: CGFloat = 42.0 * uiScale
-        let iconGap: CGFloat = 9.0 * uiScale
+        let baseIcon: CGFloat = 50.0 * uiScale
+        let iconGap: CGFloat = 5.0 * uiScale
         let dividerPad: CGFloat = 14.0 * uiScale
-        let sidePad: CGFloat = 14.0 * uiScale
+        let sidePad: CGFloat = 9.0 * uiScale
 
         var iconSizes: [CGFloat] = []
         iconSizes.reserveCapacity(apps.count)
@@ -103,7 +103,7 @@ extension Lab12TimeMachineDesktop {
         }
 
         let dockW = min(deskR.width - 28, sumIconWidths + CGFloat(apps.count - 1) * iconGap + dividerPad + sidePad * 2)
-        let dockH: CGFloat = 58.0 * uiScale
+        let dockH: CGFloat = 60.0 * uiScale
 
         // Smooth continuous elevation & slide-in:
         // - 2001 Aqua, 2007 Leopard, 2014 Yosemite: FLUSH to bottom edge (0pt gap, matching all 3 real references!)
@@ -211,8 +211,8 @@ extension Lab12TimeMachineDesktop {
             let cx = curX + sz * 0.5
             centersX.append(Float(cx))
 
-            // Smooth icon baseline: slightly higher in Leopard so full mirrored reflection shines beneath on the glass table!
-            let baseOffset = CGFloat(9.5 * (1.0 - d07) + 12.5 * d07) * uiScale
+            // Smooth icon baseline: tight plush macOS 26 Dock fill (8pt bottom margin for running dot), slightly higher in Snow Leopard for full glass mirror reflection!
+            let baseOffset = CGFloat(8.0 * (1.0 - d07) + 12.5 * d07) * uiScale
             let baseBottomY = dockR.maxY - baseOffset
             let lift = (sc - 1.0) * 14.0 * uiScale
             let ir = CGRect(x: curX, y: baseBottomY - sz - lift, width: sz, height: sz)
@@ -263,7 +263,7 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(CGRect(x: cx - 2.0 * uiScale, y: dockR.maxY - 5.2 * uiScale, width: 4.0 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.10, 0.11, 0.14, 0.88 * d14 * dockVis), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 if d26 > 0.01 {
-                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: dockR.maxY - 6.2 * uiScale, width: 4.4 * uiScale, height: 4.4 * uiScale), radiusPt: Float(2.2 * uiScale), fill: ctx.palette.textPrimary, opacity: d26 * dockVis * 0.88, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: dockR.maxY - 5.2 * uiScale, width: 4.4 * uiScale, height: 4.4 * uiScale), radiusPt: Float(2.2 * uiScale), fill: ctx.palette.textPrimary, opacity: d26 * dockVis * 0.88, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
             }
 

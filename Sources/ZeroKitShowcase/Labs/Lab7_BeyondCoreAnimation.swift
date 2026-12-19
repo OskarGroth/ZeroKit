@@ -98,7 +98,7 @@ public final class BeyondCoreAnimationLab {
     public var orbPos = SIMD2<Float>(154, -46) // primary satellite offset (kept for public compatibility)
     public var orbVel = SIMD2<Float>(0, 0)
     public var smoothK: Float = 44.0
-    public var liquidFrost: Float = 0.18 // 0 = crystal liquid dome .. 1 = calibrated Apple frosted glass
+    public var liquidFrost: Float = 0.52 // 0 = Apple Clear Glass .. 1 = calibrated Apple Regular Glass
     public var liquidBackdrop: LiquidBackdrop = .editorial
     private var liquidOrbs: [LiquidToolOrb] = []
     private var liquidRipples: [LiquidRipple] = []

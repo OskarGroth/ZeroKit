@@ -1531,10 +1531,13 @@ fragment float4 uiSurfaceFragment(
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
 
-    // Mode 10: N-Body 3D Liquid-Crystal SDF Field (up to 10 live capsules, 3-tap RGB chromatic dispersion,
-    // fused SDF drop shadow + projected caustics, studio dome reflections, and traveling capillary ripple waves!)
+    // Mode 10: N-Body Calibrated Apple Liquid Glass SDF Field (up to 10 live capsules + capillary ripple waves!)
+    // Uses ZeroKit's exact macOS 27 calibrated Apple Liquid Glass optics (0.31/255 MAE): variable-blur inner refraction,
+    // 2-tap BlurFill, outer refraction, MaxLuma + decoupled FaceColorMatrix, edge bleed, erfc ring shadow,
+    // @2 CASDFKeyFillHighlightEffect + vibrant rim + meniscus catch-light, and 0.5pt outer bevel (ZERO fake plastic blobs!).
     if (mode > 9.5) {
         float backing = max(in.params1.w, 1.0);
+        float gs = saturate(glassStrength);
         float2 pPt = in.pixelPos / backing;
         float meniscus = 0.0;
         float dPt = evalLiquidFieldSDF(pPt, liquidField, meniscus);
@@ -1544,27 +1547,12 @@ fragment float4 uiSurfaceFragment(
         float userFrost = saturate(liquidField.meta.z);
         float reduceTransp = in.params2.x;
 
-        // Single fused SDF contact + elevation drop shadow & physically grounded lower-right caustic crescent
-        float shadMen = 0.0;
-        float dShadTight = evalLiquidFieldSDF(pPt - float2(1.5, 4.5), liquidField, shadMen);
-        float dShad = evalLiquidFieldSDF(pPt - float2(4.0, 13.0), liquidField, shadMen);
-        float tightShadow = smoothstep(5.5, -1.0, dShadTight) * mix(0.54, 0.24, lightMode);
-        float wideShadow  = smoothstep(24.0, -2.0, dShad)      * mix(0.42, 0.16, lightMode);
-        float shadAlpha = saturate(max(tightShadow, wideShadow)) * (1.0 - coverage);
-        // Focused bright caustic crescent offset strictly along light ray (zero milky wrap-around halo!)
-        float dCaust = evalLiquidFieldSDF(pPt - float2(6.0, 16.0), liquidField, shadMen);
-        float causticCore = exp(-pow((dCaust + 2.0) / 3.8, 2.0)) * (1.0 - userFrost * 0.80) * (1.0 - coverage);
-
-        if (coverage <= 0.002 && shadAlpha <= 0.002 && causticCore <= 0.004) {
-            discard_fragment();
-        }
-
         // Smooth SDF gradient + traveling capillary ripple wave perturbation
-        float eps = 0.65;
+        float eps = 0.55;
         float tmpM = 0.0;
         float dx = evalLiquidFieldSDF(pPt + float2(eps, 0.0), liquidField, tmpM) - dPt;
         float dy = evalLiquidFieldSDF(pPt + float2(0.0, eps), liquidField, tmpM) - dPt;
-        float2 nrm = normalize(float2(dx, dy) + float2(1e-5, 0.0));
+        float2 baseNrm = normalize(float2(dx, dy) + float2(1e-5, 0.0));
 
         int rCount = min(3, int(liquidField.meta.w + 0.5));
         float2 rippleNrm = float2(0.0);
@@ -1576,104 +1564,170 @@ fragment float4 uiSurfaceFragment(
                 float front = rp.z * 210.0;
                 float env = exp(-rp.z * 2.8) * exp(-abs(dist - front) * 0.024) * rp.w;
                 float wave = sin(dist * 0.24 - rp.z * 17.0) * env;
-                rippleNrm += (dv / max(dist, 2.0)) * wave * 0.34;
+                rippleNrm += (dv / max(dist, 2.0)) * wave * 0.24;
             }
         }
-        float2 pertNrm = normalize(nrm + rippleNrm);
+        float2 nrm = normalize(baseNrm + rippleNrm);
 
-        // Outside glass: pure deep black shadow + subtle directional focal caustic crescent
-        if (coverage <= 0.002) {
-            float causticDir = pow(saturate(dot(nrm, normalize(float2(0.32, 0.94)))), 3.0);
-            float cA = causticCore * causticDir * mix(0.08, 0.26, lightMode);
-            float3 outRGB = mix(float3(0.0), float3(0.95, 0.98, 1.0), saturate(cA / max(shadAlpha + cA, 1e-4)));
-            return float4(outRGB, saturate(shadAlpha + cA) * opacity);
+        // Clean grounded SDF drop shadow outside the fused glass silhouette
+        float shadMen = 0.0;
+        float dShad = evalLiquidFieldSDF(pPt - float2(0.0, 9.0), liquidField, shadMen);
+        float shadAlpha = smoothstep(22.0, -2.0, dShad) * mix(0.42, 0.16, lightMode) * (1.0 - coverage);
+
+        // Exact Apple `glass_background` outer 0.5pt dark bevel (`stroke_mode = 1`, Schlick p = 0.5)
+        float kfhBg = 0.0;
+        if (dPt >= -aaPt && dPt < 0.5 + aaPt) {
+            float bgEdge = saturate(dPt / aaPt + 0.5) * saturate((0.5 - dPt) / aaPt + 0.5);
+            float tB = saturate(dPt / 0.5);
+            float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
+            float cosSpread = mix(0.25881904, -0.10452846, lightMode);
+            float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
+            float ndotlBg = -nrm.y;
+            float lkB = saturate(( ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            float lfB = saturate((-ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
         }
-
-        // Inside glass: sculpted plano-convex Liquid Glass lozenge (crisp 22pt optical bevel + calm interior plateau!)
-        float domeR = 22.0;
-        float thickness = smoothstep(0.0, domeR, -dPt);
-        float domeZ = sqrt(max(0.04, 1.0 - pow(1.0 - thickness, 2.0)));
-        float3 N = normalize(float3(pertNrm.x * (1.0 - thickness * 0.62), -pertNrm.y * (1.0 - thickness * 0.62), domeZ));
-        float3 V = float3(0.0, 0.0, 1.0);
-        float ndotv = saturate(N.z);
+        if (coverage <= 0.002 && kfhBg <= 1e-5 && shadAlpha <= 0.002) discard_fragment();
 
         float2 minUV = float2(0.001);
         float2 maxUV = max(in.uvScale - float2(0.001), float2(0.002));
-        float3 refracted;
-        if (reduceTransp > 0.5) {
-            refracted = (lightMode > 0.5) ? float3(0.92, 0.94, 0.97) : float3(0.16, 0.19, 0.25);
-        } else {
-            // Physical Zeiss crown-glass lens refraction + razor-delicate 1.5-3.5pt RGB chromatic dispersion in curved bevels & meniscus!
-            float edgeBend = 1.0 + pow(1.0 - domeZ, 1.6) * mix(1.35, 0.55, userFrost);
-            float lensPower = mix(14.0, 8.0, userFrost);
-            float2 baseShift = -float2(N.x, -N.y) * lensPower * edgeBend * backing * in.invRes;
-            float disp = (0.014 + 0.048 * pow(1.0 - domeZ, 1.8) + 0.065 * meniscus) * (1.0 - userFrost * 0.78);
-            float2 uvR = clamp(in.sampleUV + baseShift * (1.0 - disp), minUV, maxUV);
-            float2 uvG = clamp(in.sampleUV + baseShift,                minUV, maxUV);
-            float2 uvB = clamp(in.sampleUV + baseShift * (1.0 + disp), minUV, maxUV);
+        float2 dispDir = nrm * backing * in.invRes;
+        float2 texSize0 = float2(float(max(1u, glassMipTex.get_width(0))), float(max(1u, glassMipTex.get_height(0))));
+        float2 quarterTexel = float2(0.25) / texSize0;
 
-            float3 sharpRefr = float3(
-                sceneTex.sample(s, uvR).r,
-                sceneTex.sample(s, uvG).g,
-                sceneTex.sample(s, uvB).b
-            );
-            float blurLod = mix(1.15, 3.3, userFrost);
-            float3 blurRefr = float3(
-                glassMipTex.sample(sMip, uvR, level(blurLod)).r,
-                glassMipTex.sample(sMip, uvG, level(blurLod)).g,
-                glassMipTex.sample(sMip, uvB, level(blurLod)).b
-            );
-            // Calm center plateau gets gentle optical frosting for crisp control legibility; curved bevel stays jewel-clear!
-            float frostMix = saturate(userFrost * 0.85 + thickness * mix(0.28, 0.12, userFrost));
-            refracted = mix(sharpRefr, blurRefr, frostMix);
+        float3 col = float3(0.0);
+        if (coverage > 0.002) {
+            if (reduceTransp > 0.5) {
+                col = (lightMode > 0.5) ? float3(0.92, 0.94, 0.97) : float3(0.16, 0.19, 0.25);
+            } else {
+                float negD = -dPt;
+                float innerDisp = appleRefractionOffset(negD, 1.0 / 20.0, -60.0 * gs);
+                float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
+
+                // Step 1: Variable-blur inner refraction (frost=0 Apple Clear Glass -> frost=1 Apple Regular Glass)
+                float refrD = innerDisp + dPt;
+                float bd0 = -36.0;
+                float bd1 = -1.0;
+                float s0 = saturate((refrD - bd0) / max(bd1 - bd0, 1e-4));
+                float s1 = saturate((refrD - bd1) / 1.0);
+                float blurAlpha = 0.8 - s0 * 0.4 - s1 * (-0.1);
+                float effBlurR = blurAlpha * 5.0 * userFrost;
+                float baseLod = appleBlurRadiusToLod(effBlurR);
+                float4 baseRaw = (effBlurR < 0.25)
+                    ? sceneTex.sample(s, refrUV)
+                    : glassMipTex.sample(sMip, refrUV, level(baseLod));
+                float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
+
+                // Step 2: BlurFill (2-tap diagonal mip lookup at r=8, scaled by frost)
+                float bfLod = appleBlurRadiusToLod(mix(1.5, 8.0, userFrost));
+                float2 bfOff = float2(bfLod) * quarterTexel;
+                float4 bf0 = glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod));
+                float4 bf1 = glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod));
+                float4 bfAvg = (bf0 + bf1) * 0.5;
+                float3 bfRGB = bfAvg.rgb / max(bfAvg.a, 1e-6);
+
+                float3 blendedDark = 0.9 * min(baseRGB, bfRGB) + 0.1 * baseRGB;
+                float3 blendedLight = 0.9 * max(baseRGB, bfRGB) + 0.1 * baseRGB;
+                float3 faceRGB = mix(mix(blendedDark, blendedLight, lightMode), bfRGB, 0.5 * userFrost);
+
+                // Step 3: Outer Refraction (+49/39.2, opacity 0.6 on d in [-1, 0])
+                float outerDisp = appleRefractionOffset(negD, 1.0 / 39.2, 49.0 * gs);
+                float4 outerRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV), level(max(0.0, baseLod - 0.5)));
+                float3 outerRGB = outerRaw.rgb / max(outerRaw.a, 1e-6);
+                float rt = saturate(dPt + 1.0) * 0.6;
+                faceRGB = mix(faceRGB, outerRGB, rt);
+
+                // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
+                float darkMlc = mix(0.25, 0.65, userFrost);
+                float3 darkPre = appleApplyMaxLuma(faceRGB, darkMlc);
+                float3 darkCol = appleApplyGlassMatrix(darkPre, 1.125, mix(0.04, 0.125, userFrost), 1.3, float4(0.0));
+                float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - 0.94);
+                float3 lightCol = appleApplyGlassMatrix(lightPre, 1.03, mix(0.16, 0.40, userFrost), 1.2, float4(1.0, 1.0, 1.0, mix(0.06, 0.20, userFrost)));
+                col = mix(darkCol, lightCol, lightMode);
+
+                // Step 5: Edge Bleed (68.6pt, op=0.8 Dark / 0.5 Light, scaled by frost)
+                float bleedOp = mix(0.8, 0.5, lightMode) * userFrost;
+                if (bleedOp > 0.001) {
+                    float bleedDisp = appleRefractionOffset(negD, 1.0 / 68.6, 68.6 * gs);
+                    float lodBleed = appleBlurRadiusToLod(68.6);
+                    float4 bRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + bleedDisp * dispDir, minUV, maxUV), level(lodBleed));
+                    float3 bRGB = bRaw.rgb / max(bRaw.a, 1e-6);
+                    float3 bCmDark = appleApplyGlassMatrix(bRGB, 0.5, 0.125, 1.0, float4(0.0));
+                    float3 bCmLight = appleApplyGlassMatrix(bRGB, 1.0, 0.9, 1.2, float4(0.0));
+                    float3 bCm = mix(bCmDark, bCmLight, lightMode);
+                    float bDist = saturate(1.0 - dPt);
+                    float fLuma = saturate(dot(col, float3(0.2125, 0.7154, 0.0721)));
+                    float dl = mix(1.0 - fLuma, fLuma, lightMode);
+                    float tm = (dl * dl) * bDist;
+                    float bw = (tm * tm) * bleedOp;
+                    col = mix(col, bCm, bw);
+                }
+
+                // Step 6: Ring Shadow (offset +8pt down along fused N-body SDF, stroke 4pt, blur 5pt, opacity 0.06)
+                float rsMen = 0.0;
+                float rsD = evalLiquidFieldSDF(pPt - float2(0.0, 8.0), liquidField, rsMen);
+                float rd0 = rsD / 5.0;
+                float rsBand = saturate(appleApproxErfcHalf(rd0 * 0.7071) - appleApproxErfcHalf((rd0 + 0.8) * 0.7071));
+                col *= (1.0 - 0.06 * rsBand);
+
+                // Step 7: Exact @2 CASDFKeyFillHighlightEffect + appleVibrantRimColor + meniscus catch-light
+                float ndotl = -nrm.y;
+                float tS = saturate(negD / 1.0);
+                float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
+                float aaS = saturate(negD / aaPt + 0.5) * saturate((1.0 - negD) / aaPt + 0.5);
+                float lkS = saturate(ndotl) * fS * aaS;
+                float lfS = saturate(-ndotl) * fS * aaS;
+
+                float spDiff = cos(1.5707963 * 0.65);
+                float invSpDiff = 1.0 / max(1.0 - spDiff, 1e-6);
+                float tD = saturate(negD / 8.0);
+                float fD = 1.0 - tD;
+                float aaD = saturate(negD / aaPt + 0.5) * saturate((8.0 - negD) / aaPt + 0.5);
+                float lkD = saturate(( ndotl - spDiff) * invSpDiff) * fD * aaD;
+                float lfD = saturate((-ndotl - spDiff) * invSpDiff) * fD * aaD;
+                float dk = lkD / max(1.0 + 11.3333 * (1.0 - lkD), 1e-6);
+                float df = lfD / max(1.0 + 11.3333 * (1.0 - lfD), 1e-6);
+
+                float menRim = meniscus * fS * aaS * 0.35;
+                float rimA = saturate((lkS + lfS + dk + df + menRim) * gs);
+                float3 vDst = appleVibrantRimColor(col);
+                col = saturate(col * (1.0 - rimA) + vDst * rimA);
+            }
         }
 
-        // Physical Beer-Lambert optical glass body + Apple-style interior luminance stabilization (zero haze on curved crystal edges!)
-        float3 glassTint = (lightMode > 0.5)
-            ? mix(float3(0.995, 0.998, 1.0), float3(0.92, 0.95, 1.0), pow(1.0 - domeZ, 1.5))
-            : mix(float3(0.985, 0.995, 1.02), float3(0.78, 0.88, 1.04), pow(1.0 - domeZ, 1.4));
-        float3 col = refracted * glassTint;
-        if (lightMode > 0.5) {
-            float3 stabLight = col * 0.66 + float3(0.34, 0.35, 0.37);
-            col = mix(col, stabLight, thickness * mix(0.36, 0.68, userFrost));
-        } else {
-            float3 stabDark = col * 0.56 + float3(0.055, 0.064, 0.085);
-            col = mix(col, stabDark, thickness * mix(0.42, 0.72, userFrost));
+        // Step 8: Composite fused calibrated Liquid Glass + 0.5pt outer dark bevel + grounded shadow
+        if (in.eraProgress >= 3.999 && kfhBg > 1e-5 && coverage < 0.999) {
+            float4 bgM0Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
+            float3 bgM0 = bgM0Raw.rgb / max(bgM0Raw.a, 1e-6);
+            float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
+            float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+            float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
+            float3 ext = mix(bgM0, bgCm, kfhBg);
+            float3 darkened = saturate(ext * (1.0 + (-0.25 * kfhBg) * (3.0 - 2.0 * ext)));
+            float extA = (1.0 - coverage) * kfhBg;
+            float outA = saturate(coverage + extA + shadAlpha);
+            if (outA <= 0.001) discard_fragment();
+            float3 outRGB = (col * coverage + darkened * extA) / outA;
+            return float4(saturate(outRGB), outA * opacity);
         }
 
-        // Studio skylight reflection + pinpoint specular + Schlick Fresnel + neutral crystal meniscus highlight (zero fake neon tint!)
-        float3 refl = reflect(-V, N);
-        float3 L1 = normalize(float3(-0.36, 0.64, 0.68));
-        float3 H1 = normalize(L1 + V);
-        float3 L2 = normalize(float3(0.52, -0.56, 0.52));
-        float3 H2 = normalize(L2 + V);
+        if (in.eraProgress < 4.999 && coverage > 0.002) {
+            float w84, w97, w01, w07, w12, w14, w26;
+            appleEraWeights(in.eraProgress, in.eraTimeline, w84, w97, w01, w07, w12, w14, w26);
+            float2 uvM = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+            float4 fRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
+            float3 c14 = mix(fRaw.rgb / max(fRaw.a, 1e-6), mix(float3(0.14, 0.15, 0.17), float3(0.96, 0.97, 0.99), lightMode), 0.65);
+            float3 c12 = ios6GlossShade(mix(float3(0.16, 0.38, 0.78), float3(0.24, 0.54, 0.92), lightMode), uvM, in.pixelPos, lightMode, 0.85);
+            float3 c07 = leopard2007Shade(float3(0.14, 0.45, 0.90), uvM, in.pixelPos, in.eraTimeline, 1.0);
+            float3 c01 = aquaGelShade(float3(0.10, 0.46, 0.94), uvM, float2(64.0, 64.0), 1.0);
+            float3 c97 = platinum1997Shade(float3(0.84, 0.84, 0.86), uvM, in.pixelPos, in.rect.zw, backing, 0.0);
+            float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.6, 2.2, -dPt));
+            float3 c84 = mix(float3(1.0, 1.0, 0.98), float3(0.0), rim84);
+            col = saturate(c84 * w84 + c97 * w97 + c01 * w01 + c07 * w07 + c12 * w12 + c14 * w14 + col * w26);
+        }
 
-        float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.6);
-        float3 envSky = (lightMode > 0.5) ? float3(1.0, 1.0, 1.0) : float3(0.86, 0.93, 1.0);
-        float3 envFloor = (lightMode > 0.5) ? float3(0.88, 0.90, 0.94) : float3(0.10, 0.14, 0.22);
-        float3 envCol = mix(envFloor, envSky, smoothstep(-0.25, 0.55, refl.y));
-
-        float sbX = abs(refl.x + 0.26);
-        float sbY = abs(refl.y - 0.54);
-        float softbox = (1.0 - smoothstep(0.18, 0.34, sbX)) * (1.0 - smoothstep(0.10, 0.22, sbY));
-        float specSharp = pow(saturate(dot(N, H1)), mix(160.0, 52.0, userFrost)) * mix(1.05, 0.40, userFrost);
-        float internalGlow = pow(saturate(dot(N, H2)), 7.5) * (1.0 - ndotv * 0.55) * mix(0.34, 0.16, userFrost);
-        float rimBand = pow(1.0 - ndotv, 4.4);
-        float3 crystalRim = mix(float3(0.95, 0.98, 1.0), float3(1.0, 1.0, 1.0), lightMode);
-        float menRim = meniscus * pow(1.0 - ndotv, 2.2) * 0.55;
-
-        col = mix(col, envCol, fresnel * mix(0.42, 0.26, userFrost));
-        col += float3(1.0, 0.996, 0.992) * (softbox * mix(0.46, 0.20, userFrost) + specSharp);
-        col += mix(float3(0.76, 0.88, 1.0), float3(1.0, 0.97, 0.92), lightMode) * internalGlow;
-        col += crystalRim * (rimBand * mix(0.44, 0.24, userFrost) + menRim);
-
-        // Grazing Total-Internal-Reflection darkening + crisp 1pt optical rim
-        col *= mix(0.84, 1.0, smoothstep(0.0, 0.18, ndotv));
-        float edgeRim = smoothstep(-2.0, -0.35, dPt);
-        col = mix(col, float3(1.0, 1.0, 1.0), edgeRim * mix(0.42, 0.26, userFrost));
-
-        // Smooth AA blend over fused shadow right at the 1px glass edge
         float outA = saturate(coverage + shadAlpha);
+        if (outA <= 0.002) discard_fragment();
         float3 finalRGB = (col * coverage) / max(outA, 1e-4);
         float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
         return float4(saturate(finalRGB + dither), outA * opacity);

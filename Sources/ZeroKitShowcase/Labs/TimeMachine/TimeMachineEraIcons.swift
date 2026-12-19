@@ -231,7 +231,7 @@ extension Lab12TimeMachineDesktop {
         let n14 = sw.w14 / wNorm
         let n26 = sw.w26 / wNorm
 
-        let inset = CGFloat(n26 * 0.08 + n14 * 0.04 + n01 * 0.04 + n07 * 0.04 + n97 * 0.08) * sz
+        let inset = CGFloat(n26 * 0.10 + n14 * 0.04 + n01 * 0.04 + n07 * 0.04 + n97 * 0.08) * sz
         let box = ir.insetBy(dx: inset, dy: inset)
         let bsz = min(box.width, box.height)
         let cr = n97 * 2.5 + n01 * Float(bsz * 0.5) + n07 * Float(bsz * 0.22) + n14 * Float(bsz * 0.5) + n26 * Float(bsz * 0.24)
