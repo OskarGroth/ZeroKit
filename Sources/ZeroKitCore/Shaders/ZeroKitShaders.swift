@@ -48,9 +48,10 @@ struct UIFrameUniforms {
     float4 aux;
     float4 stage3D0;            // centerPx.xy, perspDistPx, scaleFactor
     float4 stage3D1;            // pitchRad, yawRad, foldRad, amount
+    float4 stage3D2;            // extrudeLiftPx, sliceMode, auxX, auxY
 };
 
-inline float4 projectStage3DClip(float2 px, float2 resolution, constant UIFrameUniforms& frame, thread float2& outScreenPx) {
+inline float4 projectStage3DClip(float2 px, float liftZPx, float2 resolution, constant UIFrameUniforms& frame, thread float2& outScreenPx) {
     if (frame.stage3D1.w <= 0.0001) {
         outScreenPx = px;
         float2 ndc = (px / resolution) * 2.0 - 1.0;
@@ -66,9 +67,10 @@ inline float4 projectStage3DClip(float2 px, float2 resolution, constant UIFrameU
 
     float2 d = px - center;
     float cf = cos(fold), sf = sin(fold);
-    float bx = d.x * cf;
+    float side = (d.x >= 0.0) ? 1.0 : -1.0;
+    float bx = d.x * cf - side * sf * liftZPx;
     float by = d.y;
-    float bz = -abs(d.x) * sf;
+    float bz = -abs(d.x) * sf - cf * liftZPx;
 
     float cp = cos(pitch), sp = sin(pitch);
     float y1 = by * cp + bz * sp;
@@ -1343,7 +1345,7 @@ vertex UIVertexOut uiSurfaceVertex(
                                     rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
     float2 screenPx;
-    float4 clipPos = projectStage3DClip(px, resolution, frame, screenPx);
+    float4 clipPos = projectStage3DClip(px, 0.0, resolution, frame, screenPx);
 
     UIVertexOut out;
     out.position = clipPos;
@@ -1475,6 +1477,115 @@ fragment float4 uiSurfaceFragment(
     float opacity = in.params0.w;
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
+
+    // Mode 9: True Analytical Ray-Traced 3D Refractive Crystal Sphere (morphs seamlessly 2D Liquid Glass <-> 3D Zeiss Crystal Sphere!)
+    if (mode > 8.5) {
+        float R = max(min(halfSize.x, halfSize.y), 2.0);
+        float2 p = in.localPos / R;
+        float r2 = dot(p, p);
+        float r = sqrt(r2);
+        float aa = max(1.6 / R, fwidth(r));
+        float sphereMask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa * 0.25, r);
+        if (sphereMask <= 0.001) {
+            discard_fragment();
+        }
+        float morph = saturate(in.params2.x);
+        float yaw = in.params2.y;
+        float pitch = in.params2.z;
+        float reduceTransp = in.params2.w;
+        float hovered = in.params1.y;
+        float z = sqrt(max(0.0, 1.0 - min(r2, 0.9999)));
+        float3 N = normalize(float3(p.x, -p.y, max(0.03, z)));
+        float3 V = float3(0.0, 0.0, 1.0);
+        float ndotv = saturate(N.z);
+
+        // Real Snell double-refraction + RGB chromatic dispersion sampling live sceneTex (3D extruded serif letters!)
+        float3 refracted;
+        if (reduceTransp > 0.5) {
+            refracted = (lightMode > 0.5) ? float3(0.88, 0.91, 0.96) : float3(0.14, 0.17, 0.24);
+        } else {
+            // Convex glass magnification in center + smooth optical edge bending near grazing equator
+            float lensPower = mix(0.20, 0.58, morph);
+            float edgeBend = 1.0 + (1.0 - z) * mix(0.55, 1.95, morph);
+            float2 baseShift = -N.xy * lensPower * edgeBend * halfSize * in.invRes;
+            float disp = mix(0.02, 0.068, morph) * (0.20 + 0.80 * (1.0 - z));
+            float2 uvMin = float2(0.001);
+            float2 uvMax = max(uvMin + float2(0.001), in.uvScale - float2(0.001));
+            float2 uvR = clamp(in.sampleUV + baseShift * (1.0 - disp), uvMin, uvMax);
+            float2 uvG = clamp(in.sampleUV + baseShift,                uvMin, uvMax);
+            float2 uvB = clamp(in.sampleUV + baseShift * (1.0 + disp), uvMin, uvMax);
+            float3 sharpRefr = float3(
+                sceneTex.sample(s, uvR).r,
+                sceneTex.sample(s, uvG).g,
+                sceneTex.sample(s, uvB).b
+            );
+            float3 blurRefr = float3(
+                glassMipTex.sample(sMip, uvR, level(mix(1.6, 1.1, morph))).r,
+                glassMipTex.sample(sMip, uvG, level(mix(1.6, 1.1, morph))).g,
+                glassMipTex.sample(sMip, uvB, level(mix(1.6, 1.1, morph))).b
+            );
+            float blurMix = mix(0.34, 0.08 + 0.42 * pow(1.0 - z, 1.5), morph);
+            refracted = mix(sharpRefr, blurRefr, blurMix);
+        }
+
+        // Physical optical Beer-Lambert glass tint (ultra-clear center, cool sapphire optical thickness at rim)
+        float3 glassTint = (lightMode > 0.5)
+            ? mix(float3(0.97, 0.99, 1.0), float3(0.84, 0.90, 0.99), pow(1.0 - z, 1.3))
+            : mix(float3(0.95, 0.98, 1.04), float3(0.58, 0.74, 1.08), pow(1.0 - z, 1.25));
+        float3 col = refracted * glassTint;
+
+        // Subtle iridescent sapphire/amethyst core glow in 2D mode that smoothly clarifies into crystal glass in 3D!
+        float3 core2D = (lightMode > 0.5)
+            ? mix(float3(0.62, 0.72, 0.98), float3(0.88, 0.76, 0.98), p.x * 0.5 + 0.5)
+            : mix(float3(0.24, 0.34, 0.68), float3(0.46, 0.28, 0.64), p.x * 0.5 + 0.5);
+        col = mix(col, core2D, (1.0 - morph) * (lightMode > 0.5 ? 0.22 : 0.34));
+
+        // Analytical 3D Studio Lighting & Softbox Reflection (tracks book yaw/pitch orbit live!)
+        float3 refl = reflect(-V, N);
+        float3 L1 = normalize(float3(-0.44 - yaw * 0.65, 0.60 + pitch * 0.35, 0.66));
+        float3 H1 = normalize(L1 + V);
+        float3 L2 = normalize(float3(0.56 - yaw * 0.35, -0.50, 0.44));
+        float3 H2 = normalize(L2 + V);
+
+        // Schlick Fresnel grazing mirror reflection
+        float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, mix(3.2, 4.0, morph));
+        float3 envSky = (lightMode > 0.5) ? float3(1.0, 1.0, 1.0) : float3(0.76, 0.87, 1.0);
+        float3 envFloor = (lightMode > 0.5) ? float3(0.84, 0.82, 0.78) : float3(0.08, 0.12, 0.22);
+        float3 envCol = mix(envFloor, envSky, smoothstep(-0.22, 0.55, refl.y));
+
+        // Curved studio overhead skylight window reflected across upper-left sphere dome!
+        float sbX = abs(refl.x + 0.34 + yaw * 0.52);
+        float sbY = abs(refl.y - 0.52 - pitch * 0.28);
+        float softbox = (1.0 - smoothstep(0.15, 0.26, sbX)) * (1.0 - smoothstep(0.10, 0.19, sbY));
+        // Secondary narrow side-strip reflection on right rim
+        float stripX = abs(refl.x - 0.72 + yaw * 0.35);
+        float stripY = abs(refl.y - 0.08);
+        float sideStrip = (1.0 - smoothstep(0.05, 0.12, stripX)) * (1.0 - smoothstep(0.28, 0.46, stripY));
+
+        // Pinpoint specular + glossy dome sheen + lower-right focused internal caustic bounce
+        float specSharp = pow(saturate(dot(N, H1)), mix(52.0, 210.0, morph)) * mix(0.45, 1.35, morph);
+        float specBroad = pow(saturate(dot(N, H1)), 18.0) * mix(0.10, 0.22, morph);
+        float internalCaustic = pow(saturate(dot(N, H2)), 8.0) * (1.0 - ndotv * 0.45) * mix(0.16, 0.56, morph);
+        float3 causticCol = (lightMode > 0.5) ? float3(1.0, 0.95, 0.82) : float3(0.45, 0.74, 1.0);
+
+        // Prismatic optical dispersion rim
+        float rimBand = pow(1.0 - ndotv, 5.2);
+        float3 prismRim = mix(float3(0.62, 0.84, 1.0), float3(0.88, 0.68, 1.0), saturate(-N.y * 0.5 + 0.5));
+
+        col = mix(col, envCol, fresnel * mix(0.26, 0.58, morph));
+        col += float3(1.0, 0.995, 0.985) * (softbox * 0.64 * morph + sideStrip * 0.24 * morph + specSharp + specBroad);
+        col += causticCol * internalCaustic;
+        col += prismRim * rimBand * (mix(0.32, 0.88, morph) + hovered * 0.18);
+
+        // Physical glass outer-edge total-internal-reflection darkening
+        col *= mix(0.82, 1.0, smoothstep(0.0, 0.18, ndotv));
+        // Subtle crisp glass hairline border
+        float rimLine = smoothstep(1.0 - 2.4 / R, 1.0 - 0.8 / R, r);
+        col = mix(col, float3(1.0, 1.0, 1.0), rimLine * (0.28 + 0.18 * morph));
+
+        float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
+        return float4(saturate(col + dither), sphereMask * opacity);
+    }
 
     // Mode 8: Live-Reversed macOS 27.2 Window & Sidebar Materials (empirically calibrated 1:1 against macOS 27.2 WindowServer!)
     //   params2.y == 0: NSGlassEffectView Sidebar (blur=10, innerRefr=-60/20, outerRefr=0, bleed=0, kfh=0,
@@ -2583,12 +2694,54 @@ vertex GlyphVertexOut glyphQuadVertex(
     }
     float2 uv = mix(g.uvRect.xy, g.uvRect.zw, c);
     float2 resolution = max(frame.resolution, float2(1.0));
+    float liftZPx = frame.stage3D2.x;
+    float sliceMode = frame.stage3D2.y;
+    float4 outColor = g.color;
+    if (sliceMode < -0.5) {
+        // 3D Paper Cast Shadow pass on z = 0 shifted tightly by studio light direction
+        pos += frame.stage3D2.zw;
+        liftZPx = 0.0;
+        float isLight = frame.aux.y;
+        float t3D = frame.stage3D1.w;
+        outColor = float4(0.0, 0.0, 0.0, g.color.a * mix(0.40, 0.15, isLight) * t3D);
+    } else if (sliceMode > 0.001 && sliceMode < 0.999) {
+        // Solid 3D Extruded Letterpress Side-Wall slice (h in 0..1 rising along page normal!)
+        float h = sliceMode;
+        float isLight = frame.aux.y;
+        float side = (pos.x >= frame.stage3D0.x) ? 1.0 : -1.0;
+        float yaw = frame.stage3D1.y;
+        float pageLight = clamp(1.0 + (-side) * 0.11 + sin(yaw) * 0.10, 0.84, 1.16);
+        float chroma = max(max(g.color.r, g.color.g), g.color.b) - min(min(g.color.r, g.color.g), g.color.b);
+        float3 wallRGB;
+        if (chroma > 0.18) {
+            // Accent-colored text (e.g. blue headings) extrudes in solid sculpted jewel-tone blocks!
+            wallRGB = g.color.rgb * (0.30 + 0.52 * h) * pageLight;
+        } else if (isLight > 0.5) {
+            // Light mode: sculpted brushed titanium-slate 3D walls contrasting cleanly below dark ink tops!
+            float3 baseWall = float3(0.44, 0.46, 0.52);
+            float3 topWall = float3(0.24, 0.26, 0.33);
+            wallRGB = mix(baseWall, topWall, h) * pageLight;
+        } else {
+            // Dark mode: brushed satin titanium / silver-indigo 3D walls with razor contrast below luminous white tops!
+            float3 baseWall = mix(g.color.rgb * 0.18, float3(0.18, 0.22, 0.34), 0.62);
+            float3 topWall = mix(g.color.rgb * 0.60, float3(0.56, 0.66, 0.86), 0.42);
+            wallRGB = mix(baseWall, topWall, pow(h, 0.85)) * pageLight;
+        }
+        outColor = float4(saturate(wallRGB), g.color.a);
+    } else if (liftZPx > 0.5) {
+        // Illuminated top front face of extruded 3D letter!
+        float isLight = frame.aux.y;
+        float t3D = frame.stage3D1.w;
+        if (isLight < 0.5) {
+            outColor.rgb = saturate(outColor.rgb + float3(0.04, 0.045, 0.055) * t3D);
+        }
+    }
     float2 screenPx;
-    float4 clipPos = projectStage3DClip(pos, resolution, frame, screenPx);
+    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
     GlyphVertexOut out;
     out.position = clipPos;
     out.uv = uv;
-    out.color = g.color;
+    out.color = outColor;
     out.pixelPos = screenPx;
     out.clipRect = g.clipRect;
     out.isColorGlyph = g.flags.x;

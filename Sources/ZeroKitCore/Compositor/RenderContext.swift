@@ -35,19 +35,22 @@ public struct UIFrameUniformsGPU {
     public var aux: SIMD4<Float> = .zero
     public var stage3D0: SIMD4<Float> = .zero // (centerPx.x, centerPx.y, perspDistPx, scaleFactor)
     public var stage3D1: SIMD4<Float> = .zero // (pitchRad, yawRad, foldRad, amount)
+    public var stage3D2: SIMD4<Float> = .zero // (extrudeLiftPx, sliceMode, auxX, auxY)
 
     public init(
         resolution: SIMD2<Float>,
         uvScale: SIMD2<Float>,
         aux: SIMD4<Float> = .zero,
         stage3D0: SIMD4<Float> = .zero,
-        stage3D1: SIMD4<Float> = .zero
+        stage3D1: SIMD4<Float> = .zero,
+        stage3D2: SIMD4<Float> = .zero
     ) {
         self.resolution = resolution
         self.uvScale = uvScale
         self.aux = aux
         self.stage3D0 = stage3D0
         self.stage3D1 = stage3D1
+        self.stage3D2 = stage3D2
     }
 }
 
@@ -62,6 +65,7 @@ public struct StagePerspective3D: Equatable, Sendable {
     public var foldRad: Float         // Open-book V-fold angle per side around spine x = centerPt.x
     public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
     public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
+    public var glyphExtrudeDepthPt: Float // 3D extruded glyph thickness along page normal (0 = flat 2D ink)
     public var layerMask: UInt8       // Bitmask of affected RenderLayers
 
     public static let flat = StagePerspective3D(
@@ -72,6 +76,7 @@ public struct StagePerspective3D: Equatable, Sendable {
         foldRad: 0,
         scaleFactor: 1.0,
         perspDistPt: 1350.0,
+        glyphExtrudeDepthPt: 0.0,
         layerMask: 0
     )
 
@@ -83,6 +88,7 @@ public struct StagePerspective3D: Equatable, Sendable {
         foldRad: Float,
         scaleFactor: Float = 1.0,
         perspDistPt: Float = 1350.0,
+        glyphExtrudeDepthPt: Float = 0.0,
         layerMask: UInt8 = 1 << RenderLayer.baseChrome.rawValue
     ) {
         self.amount = amount
@@ -92,6 +98,7 @@ public struct StagePerspective3D: Equatable, Sendable {
         self.foldRad = foldRad
         self.scaleFactor = scaleFactor
         self.perspDistPt = max(200.0, perspDistPt)
+        self.glyphExtrudeDepthPt = max(0.0, glyphExtrudeDepthPt)
         self.layerMask = layerMask
     }
 
@@ -99,7 +106,7 @@ public struct StagePerspective3D: Equatable, Sendable {
         amount > 0.0001 && ((layerMask & (1 << UInt8(layerIndex))) != 0)
     }
 
-    /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection.
+    /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection with page-normal Z-lift.
     /// Returns projected screen point in pt AND homogeneous `w` (for perspective radius scaling).
     public func project(pagePt: CGPoint, liftZPt: Float = 0) -> (screenPt: CGPoint, w: Float) {
         guard amount > 0.0001 else { return (pagePt, 1.0) }
@@ -107,9 +114,10 @@ public struct StagePerspective3D: Equatable, Sendable {
         let dy = Float(pagePt.y) - centerPt.y
 
         let cf = cosf(foldRad), sf = sinf(foldRad)
-        let bx = dx * cf
+        let side: Float = dx >= 0 ? 1.0 : -1.0
+        let bx = dx * cf - side * sf * liftZPt
         let by = dy
-        let bz = -abs(dx) * sf - liftZPt
+        let bz = -abs(dx) * sf - cf * liftZPt
 
         let cp = cosf(pitchRad), sp = sinf(pitchRad)
         let y1 = by * cp + bz * sp
@@ -149,24 +157,26 @@ public struct StagePerspective3D: Equatable, Sendable {
 
         let cf = max(0.1, cosf(foldRad)), sf = sinf(foldRad)
 
-        // Right page plane (dx >= 0): bx*sin(fold) + bz*cos(fold) = -liftZ*cos(fold)
-        let numR = -liftZPt * cf - (ob.x * sf + ob.z * cf)
+        // Right page plane (dx >= 0): bx*sin(fold) + bz*cos(fold) = -liftZ
+        let numR = -liftZPt - (ob.x * sf + ob.z * cf)
         let denR = db.x * sf + db.z * cf
         if abs(denR) > 1e-5 {
             let wR = numR / denR
-            let dxR = (ob.x + wR * db.x) / cf
+            let bxR = ob.x + wR * db.x
+            let dxR = (bxR + sf * liftZPt) / cf
             if dxR >= -0.01 {
                 let dyR = ob.y + wR * db.y
                 return CGPoint(x: CGFloat(centerPt.x + dxR), y: CGFloat(centerPt.y + dyR))
             }
         }
 
-        // Left page plane (dx <= 0): -bx*sin(fold) + bz*cos(fold) = -liftZ*cos(fold)
-        let numL = -liftZPt * cf - (-ob.x * sf + ob.z * cf)
+        // Left page plane (dx <= 0): -bx*sin(fold) + bz*cos(fold) = -liftZ
+        let numL = -liftZPt - (-ob.x * sf + ob.z * cf)
         let denL = -db.x * sf + db.z * cf
         if abs(denL) > 1e-5 {
             let wL = numL / denL
-            let dxL = (ob.x + wL * db.x) / cf
+            let bxL = ob.x + wL * db.x
+            let dxL = (bxL - sf * liftZPt) / cf
             let dyL = ob.y + wL * db.y
             return CGPoint(x: CGFloat(centerPt.x + dxL), y: CGFloat(centerPt.y + dyL))
         }
@@ -1510,6 +1520,38 @@ public final class RenderContext {
             params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, 8.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
+        )
+        layerUI[layer.rawValue].append(inst)
+    }
+
+    /// Analytical ray-traced 3D crystal glass sphere (`mode == 9.0`) that seamlessly morphs from a 2D Liquid Glass orb
+    /// (`morph3D = 0`) into a true solid refractive glass sphere (`morph3D = 1`) with Snell double refraction, RGB chromatic
+    /// dispersion sampling the live Metal scene behind it, Schlick Fresnel mirror rim, and dynamic studio softbox skylight!
+    public func addCrystalSphere3D(
+        _ rectPt: CGRect,
+        morph3D: Float,
+        orbitYaw: Float = 0,
+        orbitPitch: Float = 0,
+        isHovered: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .glassChrome
+    ) {
+        let rPx = toPx(rectPt)
+        let radPx = min(rPx.z, rPx.w) * 0.5
+        if !reduceTransparency {
+            rawGlassRectsPx.append(rPx)
+        }
+        let inst = UIInstanceGPU(
+            rect: rPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: .zero,
+            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
+            borderColor: SIMD4<Float>(1, 1, 1, 0.45),
+            params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, 1.0),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
+            params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
+            params3: .zero,
+            params4: .zero
         )
         layerUI[layer.rawValue].append(inst)
     }
