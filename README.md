@@ -1,8 +1,6 @@
-# ZeroKit
+[![ZeroKit — Direct-to-Metal UI for macOS & iOS](Docs/Media/og-cover.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 *What does software engineering look like when humans are no longer writing the code?*
-
-[![ZeroKit Direct-to-Metal UI Showcase](Docs/Media/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 <details>
 <summary><strong>▶ Watch 60 FPS Hero Reel (26s)</strong></summary>
