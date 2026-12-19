@@ -1254,6 +1254,11 @@ public final class RenderContext {
     @inline(__always)
     public func toClipPx(_ clipPt: CGRect?) -> SIMD4<Float> {
         guard let c = clipPt else { return .zero }
+        // CRITICAL: A non-nil empty/null clip rect (e.g. from `cardRect.intersection(viewport)` when scrolled offscreen)
+        // MUST reject all fragments rather than collapsing to `.zero` (which the shader treats as unclipped!).
+        if c.isNull || c.isEmpty || c.width <= 0 || c.height <= 0 {
+            return SIMD4<Float>(-1_000_000, -1_000_000, 1, 1)
+        }
         return toPx(c)
     }
 

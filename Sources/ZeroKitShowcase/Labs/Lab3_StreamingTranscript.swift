@@ -1484,6 +1484,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
 
             let cardAlpha = max(0.05, min(1.0, e.revealAlpha))
             let cardClip = cardR.intersection(vp)
+            guard !cardClip.isNull, !cardClip.isEmpty else { continue }
             switch e.kind {
             case .userPrompt(let text, _):
                 let userBg = isLight ? SIMD4<Float>(0.0, 0.44, 0.95, 0.09) : SIMD4<Float>(0.10, 0.48, 0.98, 0.14)
@@ -1517,13 +1518,15 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     let bodyH = max(0, cardR.height - 50)
                     let bodyR = CGRect(x: cardR.minX + 10, y: headerR.maxY + 2, width: cardR.width - 20, height: bodyH)
                     let bodyClip = bodyR.intersection(cardClip)
-                    let expandAlpha = min(1.0, max(0.0, (drawH - 44.0) / 24.0)) * cardAlpha
-                    ctx.addRect(bodyR, radiusPt: 6, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome)
-                    var oy = bodyR.minY + 6
-                    for (oi, ol) in outLines.enumerated() {
-                        textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: oi, text: ol, rectPt: CGRect(x: bodyR.minX + 10, y: oy, width: bodyR.width - 20, height: 17.0), role: .mono, sizePt: 11.0))
-                        ctx.drawText(ol, xPt: Float(bodyR.minX + 10), yPt: Float(oy), role: .mono, sizePt: 11.0, color: ctx.palette.textSecondary, opacity: expandAlpha, maxWidthPt: bodyR.width - 20, clipPt: bodyClip, layer: .baseChrome)
-                        oy += 17.0
+                    if !bodyClip.isNull, !bodyClip.isEmpty {
+                        let expandAlpha = min(1.0, max(0.0, (drawH - 44.0) / 24.0)) * cardAlpha
+                        ctx.addRect(bodyR, radiusPt: 6, fill: codeBg, border: ctx.palette.border, borderWidthPt: 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome)
+                        var oy = bodyR.minY + 6
+                        for (oi, ol) in outLines.enumerated() {
+                            textSelection.register(SelectableLine(blockID: e.id, blockIndex: i, lineOrdinal: oi, text: ol, rectPt: CGRect(x: bodyR.minX + 10, y: oy, width: bodyR.width - 20, height: 17.0), role: .mono, sizePt: 11.0))
+                            ctx.drawText(ol, xPt: Float(bodyR.minX + 10), yPt: Float(oy), role: .mono, sizePt: 11.0, color: ctx.palette.textSecondary, opacity: expandAlpha, maxWidthPt: bodyR.width - 20, clipPt: bodyClip, layer: .baseChrome)
+                            oy += 17.0
+                        }
                     }
                 }
 
