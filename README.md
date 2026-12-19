@@ -3,7 +3,7 @@
 *What does software engineering look like when humans are no longer writing the code?*
 
 <details>
-<summary><strong>▶ Watch 60 FPS Hero Reel (26s)</strong></summary>
+<summary><strong>Watch 60 FPS Hero Reel (26s)</strong></summary>
 
 https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 
