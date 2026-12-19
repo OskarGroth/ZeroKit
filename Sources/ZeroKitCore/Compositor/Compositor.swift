@@ -200,8 +200,10 @@ public final class CompositorSharedResources {
     private var _cardPipeline: MTLRenderPipelineState?
     private var _uiPipeline: MTLRenderPipelineState?
     private var _glyphPipeline: MTLRenderPipelineState?
+    private var _glyphDepthPipeline: MTLRenderPipelineState?
     private var _glyphVibrantLighterPipeline: MTLRenderPipelineState?
     private var _glyphVibrantDarkerPipeline: MTLRenderPipelineState?
+    private var _glyphDepthStencilWrite: MTLDepthStencilState?
 
     public var backdropPipeline: MTLRenderPipelineState {
         lazyPipeline(&_backdropPipeline, key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
@@ -229,6 +231,20 @@ public final class CompositorSharedResources {
     }
     public var glyphPipeline: MTLRenderPipelineState {
         lazyPipeline(&_glyphPipeline, key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
+    }
+    public var glyphDepthPipeline: MTLRenderPipelineState {
+        lazyPipeline(&_glyphDepthPipeline, key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, depthFormat: .depth32Float)
+    }
+    public var glyphDepthStencilWrite: MTLDepthStencilState {
+        psoLock.lock()
+        defer { psoLock.unlock() }
+        if let existing = _glyphDepthStencilWrite { return existing }
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = .lessEqual
+        d.isDepthWriteEnabled = true
+        let state = device.makeDepthStencilState(descriptor: d)!
+        _glyphDepthStencilWrite = state
+        return state
     }
     public var glyphVibrantLighterPipeline: MTLRenderPipelineState {
         lazyPipeline(&_glyphVibrantLighterPipeline, key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
@@ -327,7 +343,8 @@ public final class CompositorSharedResources {
         blending: Bool,
         eraseBlend: Bool = false,
         vibrantBlend: GlyphVibrancy = .none,
-        pixelFormat: MTLPixelFormat = .bgra8Unorm
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
+        depthFormat: MTLPixelFormat = .invalid
     ) -> MTLRenderPipelineState {
         psoLock.lock()
         if let existing = slot {
@@ -342,6 +359,9 @@ public final class CompositorSharedResources {
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vf
         desc.fragmentFunction = ff
+        if depthFormat != .invalid {
+            desc.depthAttachmentPixelFormat = depthFormat
+        }
         let att = desc.colorAttachments[0]!
         att.pixelFormat = pixelFormat
         if eraseBlend {
@@ -510,6 +530,7 @@ public final class Compositor {
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
     private var sceneTex: MTLTexture?
+    private var arDepthTex: MTLTexture?
     private var glassMipTex: MTLTexture?
     private var glassMipViews: [MTLTexture] = []
     private var cachedOffscreenDstTex: MTLTexture?
@@ -533,6 +554,7 @@ public final class Compositor {
 
     public func releaseOffscreenTargets() {
         sceneTex = nil
+        arDepthTex = nil
         glassMipTex = nil
         glassMipViews.removeAll(keepingCapacity: false)
         cachedOffscreenDstTex = nil
@@ -907,6 +929,63 @@ public final class Compositor {
             enc.endEncoding()
         }
 
+        // Pass 0.5: Hardware Z-buffered 3D AR Crystal Glyph Extrusion (ONLY active in 3D AR mode; 0 overhead on 2D frames!)
+        let s3dAR = scene.stage3D
+        let arExtrudePx = (s3dAR.isActive(forLayer: 2) && s3dAR.arCrystalStrength > 0.01 && s3dAR.glyphExtrudeDepthPt > 0.05)
+            ? (s3dAR.glyphExtrudeDepthPt * scene.scale)
+            : 0.0
+        if arExtrudePx > 0.1 && !staging.glyphRanges[2].isEmpty {
+            if arDepthTex == nil || arDepthTex?.width != sTex.width || arDepthTex?.height != sTex.height {
+                let dDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: sTex.width, height: sTex.height, mipmapped: false)
+                dDesc.usage = [.renderTarget]
+                dDesc.storageMode = .private
+                arDepthTex = device.makeTexture(descriptor: dDesc)
+            }
+            if let depthTex = arDepthTex {
+                let passAR = MTLRenderPassDescriptor()
+                passAR.colorAttachments[0].texture = sTex
+                passAR.colorAttachments[0].loadAction = .load
+                passAR.colorAttachments[0].storeAction = .store
+                passAR.depthAttachment.texture = depthTex
+                passAR.depthAttachment.loadAction = .clear
+                passAR.depthAttachment.clearDepth = 1.0
+                passAR.depthAttachment.storeAction = .dontCare
+                if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passAR) {
+                    enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                    enc.setRenderPipelineState(resources.glyphDepthPipeline)
+                    enc.setDepthStencilState(resources.glyphDepthStencilWrite)
+                    let baseFrameU = UIFrameUniformsGPU(
+                        resolution: res,
+                        uvScale: uvScale,
+                        aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue),
+                        stage3D0: SIMD4<Float>(s3dAR.centerPt.x * scene.scale, s3dAR.centerPt.y * scene.scale, s3dAR.perspDistPt * scene.scale, s3dAR.scaleFactor),
+                        stage3D1: SIMD4<Float>(s3dAR.pitchRad, s3dAR.yawRad, s3dAR.foldRad, s3dAR.amount)
+                    )
+                    let arStr = s3dAR.arCrystalStrength
+                    let batches = staging.glyphRanges[2]
+                    func drawARDepthSlice(stage3D2: SIMD4<Float>) {
+                        var passU = baseFrameU
+                        passU.stage3D2 = stage3D2
+                        enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+                        for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                            let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                            enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                            enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                            drawCalls += 1
+                        }
+                    }
+                    let sliceCount = min(140, max(72, Int(arExtrudePx * 3.5)))
+                    for sIdx in 0..<sliceCount {
+                        let h = Float(sIdx) / Float(sliceCount)
+                        drawARDepthSlice(stage3D2: SIMD4<Float>(h * arExtrudePx, max(0.002, min(0.996, h)), arStr, arExtrudePx))
+                    }
+                    drawARDepthSlice(stage3D2: SIMD4<Float>(arExtrudePx, 1.0, arStr, arExtrudePx))
+                    enc.endEncoding()
+                }
+            }
+        }
+
         // Pass 1: Apple QuartzCore variable_blur mip pyramid (0.25x base copy + 13-tap Gaussian downsamples)
         drawCalls += encodeAppleBlurPyramid(
             cmdBuf: cmdBuf,
@@ -1185,14 +1264,16 @@ public final class Compositor {
                     for bloomOff in [-1.8, 1.8] as [Float] {
                         drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * scene.scale, arStr), overrideVibrancy: .plusLighter)
                     }
-                    // 3. Dense 120-slice continuous 3D extruded crystal prism (< 0.35px screen step — glass-smooth even on 44pt headlines!)
-                    let sliceCount = min(120, max(60, Int(extrudePx * 2.0)))
-                    for sIdx in 0..<sliceCount {
-                        let h = Float(sIdx) / Float(sliceCount)
-                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
+                    // Steps 3 & 4 (hardware Z-buffered 3D extruded crystal walls + front face) execute in Pass 0.5
+                    // with a `.depth32Float` depth attachment for exact inter-letter and inter-line 3D occlusion!
+                    if layerIdx != 2 {
+                        let sliceCount = min(140, max(72, Int(extrudePx * 3.5)))
+                        for sIdx in 0..<sliceCount {
+                            let h = Float(sIdx) / Float(sliceCount)
+                            drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
+                        }
+                        drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
                     }
-                    // 4. Luminous frosted pearlescent crystal front face at full extrusion depth
-                    drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
                 } else {
                     // Standard letterpress extrusion (when non-AR depth is requested)
                     drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)

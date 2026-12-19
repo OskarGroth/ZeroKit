@@ -86,8 +86,10 @@ inline float4 projectStage3DClip(float2 px, float liftZPx, float2 resolution, co
     outScreenPx = spx;
     float2 ndc = (spx / resolution) * 2.0 - 1.0;
     ndc.y = -ndc.y;
-    // True homogeneous clip-space position (ndc * w, 0, w) gives exact 1/w perspective-correct interpolation!
-    return float4(ndc * w, 0.0, w);
+    // True homogeneous clip-space position (ndc * w, zNdc * w, w) gives exact 1/w perspective-correct interpolation
+    // AND monotonic camera-space depth (closer to camera -> smaller z2 -> smaller zNdc) for hardware Z-buffering!
+    float zNdc = saturate(0.5 + z2 / (2.0 * perspDist));
+    return float4(ndc * w, zNdc * w, w);
 }
 
 struct CutoutUniforms {
@@ -2977,9 +2979,10 @@ vertex GlyphVertexOut glyphQuadVertex(
     float liftZPx = frame.stage3D2.x;
     float sliceMode = frame.stage3D2.y;
     float4 outColor = g.color;
-    // Scale 3D crystal extrusion thickness smoothly with glyph height so huge serif headlines extrude deeper than body copy!
-    float glyphHpt = g.rect.w / backing;
-    float depthScale = clamp(glyphHpt / 21.0, 0.78, 1.85);
+    // Scale 3D crystal extrusion uniformly by RUN font size (NOT per-glyph bbox height!), so every letter in a word
+    // ("L", "i", "v", "i", "n", "g", "T", "y", "p", "o"...) shares an exact razor-flat front & back 3D plane!
+    float runFontPt = (g.flags.w < -0.5) ? (-g.flags.w) : 16.0;
+    float depthScale = clamp(runFontPt / 24.0, 0.42, 1.55);
     float roomX = clamp(pos.x / resolution.x, 0.0, 1.0);
     float3 coolWin = float3(0.56, 0.76, 1.00);
     float3 midQuartz = float3(0.80, 0.86, 0.94);
@@ -3103,13 +3106,23 @@ fragment float4 glyphQuadFragment(
     } else {
         float rawAlpha = (in.isR8Mono > 0.5) ? texel.r : texel.a;
         // Real Per-Pixel 3D Surface-Normal Lighting for Continuous 3D AR Extruded Side Walls!
+        // Uses smooth 4-tap bilinear atlas texel gradients (ZERO 2x2 dfdx/dfdy pixel-quad Moiré!).
         if (in.sliceH > 0.001 && in.sliceH < 0.999) {
-            float covWall = smoothstep(0.18, 0.72, rawAlpha);
-            if (covWall <= 0.004) discard_fragment();
-            float2 gGrad = float2(dfdx(rawAlpha), dfdy(rawAlpha));
+            float covWall = smoothstep(0.32, 0.64, rawAlpha);
+            if (covWall <= 0.12) discard_fragment();
+            float2 texelStep = 1.25 / atlasSz;
+            float4 sL = atlasTex.sample(s, in.uv - float2(texelStep.x, 0.0));
+            float4 sR = atlasTex.sample(s, in.uv + float2(texelStep.x, 0.0));
+            float4 sU = atlasTex.sample(s, in.uv - float2(0.0, texelStep.y));
+            float4 sD = atlasTex.sample(s, in.uv + float2(0.0, texelStep.y));
+            float aL = (in.isR8Mono > 0.5) ? sL.r : sL.a;
+            float aR = (in.isR8Mono > 0.5) ? sR.r : sR.a;
+            float aU = (in.isR8Mono > 0.5) ? sU.r : sU.a;
+            float aD = (in.isR8Mono > 0.5) ? sD.r : sD.a;
+            float2 gGrad = float2(aR - aL, aD - aU);
             float gLen = length(gGrad);
             float2 edgeN = (gLen > 1e-4) ? (-gGrad / gLen) : float2(-0.35, -0.92);
-            float3 wallN = normalize(float3(edgeN.x, edgeN.y, 0.28));
+            float3 wallN = normalize(float3(edgeN.x, edgeN.y, 0.30));
             float3 Lwin = normalize(float3(-0.74, -0.58, 0.34));
             float3 Llamp = normalize(float3(0.84, -0.18, 0.50));
             float3 V = float3(0.0, 0.0, 1.0);
@@ -3119,12 +3132,12 @@ fragment float4 glyphQuadFragment(
             float sLamp = pow(saturate(dot(wallN, normalize(Llamp + V))), 14.0);
             float h = in.sliceH;
             // Smooth monotonic Z-depth shading (deeper smoked quartz in rear -> luminous crystal bevel at front!)
-            float depthRamp = mix(0.42, 0.88, pow(h, 0.75));
-            float frontChamfer = smoothstep(0.90, 0.99, h) * 0.24;
+            float depthRamp = mix(0.42, 0.90, pow(h, 0.72));
+            float frontChamfer = smoothstep(0.90, 0.99, h) * 0.22;
             float backEdge = (1.0 - smoothstep(0.0, 0.06, h)) * 0.14;
-            float3 ambient = in.color.rgb * 0.26;
-            float3 coolLit = float3(0.62, 0.82, 1.00) * (dWin * 0.62 + sWin * 0.42);
-            float3 warmLit = float3(1.00, 0.80, 0.54) * (dLamp * (0.28 + 0.36 * in.arRoomX) + sLamp * 0.30);
+            float3 ambient = in.color.rgb * 0.28;
+            float3 coolLit = float3(0.62, 0.82, 1.00) * (dWin * 0.62 + sWin * 0.40);
+            float3 warmLit = float3(1.00, 0.80, 0.54) * (dLamp * (0.28 + 0.36 * in.arRoomX) + sLamp * 0.28);
             float3 litRGB = (ambient + coolLit + warmLit) * depthRamp + in.color.rgb * (frontChamfer + backEdge);
             return float4(saturate(litRGB), covWall * in.color.a);
         }

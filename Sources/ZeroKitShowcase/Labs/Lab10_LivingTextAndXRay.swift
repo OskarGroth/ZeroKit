@@ -391,7 +391,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 foldRad: foldRad,
                 scaleFactor: scaleF,
                 perspDistPt: perspDist,
-                glyphExtrudeDepthPt: 26.0 * tAREase, // Flat crisp ink on 3D Book; deep 26pt-48pt continuous 3D crystal extrusion in 3D AR!
+                glyphExtrudeDepthPt: 16.0 * tAREase, // Flat crisp ink on 3D Book; uniform per-font-size 3D crystal extrusion in 3D AR (~25pt headline, ~10pt body)!
                 arCrystalStrength: tAREase,
                 arDeskHorizonYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
                 layerMask: arLayerMask
@@ -1122,20 +1122,24 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             }
         }
         guard let sp = bestSpan else { return nil }
-        let relX = max(0, px - sp.xPt)
+        let maxUTF16 = textEditor.text.utf16.count
         let ns = sp.text as NSString
+        guard ns.length > 0 else {
+            return max(0, min(maxUTF16, sp.utf16Start))
+        }
+        let relX = max(0, px - sp.xPt)
         var bestIdx = 0
         var prevW: Float = 0
         for i in 1...ns.length {
             let w = Float(atlas.measureWidth(text: ns.substring(to: i), role: .serifMedium, sizePt: sp.fontSizePt))
             if relX < (prevW + w) * 0.5 {
                 bestIdx = i - 1
-                return sp.utf16Start + bestIdx
+                return max(0, min(maxUTF16, sp.utf16Start + bestIdx))
             }
             prevW = w
             bestIdx = i
         }
-        return sp.utf16Start + bestIdx
+        return max(0, min(maxUTF16, sp.utf16Start + bestIdx))
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int = 1, atlas: GlyphAtlas? = nil) -> Bool {

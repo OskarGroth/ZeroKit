@@ -2012,7 +2012,9 @@ public final class RenderContext {
         let clipPx = toClipPx(clipPt)
         let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
         let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
-        let retroSharp: Float = (!lockModernChrome && eraProgress < 1.0) ? AppleUIEra.weights(for: eraProgress).w0 : 0
+        let retroSharp: Float = (!lockModernChrome && eraProgress < 1.0)
+            ? AppleUIEra.weights(for: eraProgress).w0
+            : -Float(sizePt)
         let baselineYPx = floorf((yPt + shaped.ascentPt) * scale + 0.502)
         let originXPx = floorf(xPt * scale + 0.502)
         let effVib = morphed.vibrancy
