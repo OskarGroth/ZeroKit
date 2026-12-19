@@ -17,7 +17,7 @@ I spent a few days with coding agents testing how far a single developer can pus
 When writing and maintaining low-level code stops being the scarce resource, the calculus around abstractions flips:
 
 1. **You own the pixels.** No fighting a black-box layout engine, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall separating everyday controls from custom shaders, physics, or 3D.
-2. **You don't have to replace the OS.** Keep AppKit and UIKit where they shine — windows, menu bars, dialogs, Printing, Writing Tools — and drop a direct-to-Metal surface (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) strictly into the views where fluidity, scale, or craft defines your product.
+2. **Keep the OS boundary, own the pixels inside it.** Let AppKit and UIKit own the operating system shell — windows, menu bars, file panels, system menus, and printing — and drop a direct-to-Metal surface (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) into the views where fluidity, scale, or craft defines your product.
 3. **Agents can maintain GPU UI — if you give them eyes.** Historically, custom GPU UIs rotted because you couldn't inspect them in CI or tell when an invisible rect quietly ate a click. ZeroKit pairs its renderer with **47 automated GPU/AX/IME tests**, headless 2× Retina snapshots, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics.
 
 ### This Is Not a UI Framework
