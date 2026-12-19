@@ -154,6 +154,7 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingShatterClickCount: Int = 1
     private var pendingTabAfterReform: ShowcaseTab?
     private var pendingMotionModeAfterReform: BeyondCoreAnimationLab.Mode?
+    private var pendingWindowActionAfterReform: String?
 
     public var activeTab: ShowcaseTab = .collectionGrid
     public var showTelemetryHUD: Bool = true
@@ -311,9 +312,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
-    public func beginWindowShatter(windowOriginPt: CGPoint, windowSizePt: CGSize, canvasSizePt: CGSize) {
+    public func beginWindowShatter(windowOriginPt: CGPoint, windowSizePt: CGSize, canvasSizePt: CGSize, trafficLightCentersPt: [CGPoint]? = nil) {
         pendingTabAfterReform = nil
         pendingMotionModeAfterReform = nil
+        pendingWindowActionAfterReform = nil
         activeTab = .beyondCoreAnimation
         lab7Motion.mode = .shardDissolve
         var initialRects: [String: CGRect] = [:]
@@ -336,7 +338,8 @@ public final class ShowcaseController: ZeroKitPageController {
             windowOriginPt: windowOriginPt,
             windowSizePt: windowSizePt,
             canvasSizePt: canvasSizePt,
-            initialBodyRects: initialRects
+            initialBodyRects: initialRects,
+            trafficLightCentersPt: trafficLightCentersPt
         )
         lab7Motion.syncShardsToWindowShatter(active: true, originDelta: windowOriginPt)
         canvasView?.requestRender(immediateWake: true)
@@ -412,7 +415,8 @@ public final class ShowcaseController: ZeroKitPageController {
                 lab10Living.subMode = .livingText
                 if lab10Living.step(dt: dt, now: now, device: canvasView?.compositor.device) { active = true }
             } else {
-                if lab7Motion.step(dt: dt, viewportPt: viewportPt, now: now) { active = true }
+                let physicsViewport = windowShatter.isActive ? windowShatter.canvasSizePt : viewportPt
+            if lab7Motion.step(dt: dt, viewportPt: physicsViewport, now: now) { active = true }
             }
         case .millionCellSheet:
             if lab8Sheet.step(dt: dt) { active = true }
@@ -439,10 +443,14 @@ public final class ShowcaseController: ZeroKitPageController {
             if wsRes.justFinishedReforming {
                 let nextTab = pendingTabAfterReform
                 let nextMotionMode = pendingMotionModeAfterReform
+                let nextWinAction = pendingWindowActionAfterReform
                 pendingTabAfterReform = nil
                 pendingMotionModeAfterReform = nil
+                pendingWindowActionAfterReform = nil
                 onWindowShatterChanged?(false)
-                if let nextTab {
+                if let nextWinAction {
+                    handleAction(id: nextWinAction, pointPt: .zero, modifiers: [], clickCount: 1)
+                } else if let nextTab {
                     switchTab(nextTab)
                 } else if let nextMotionMode {
                     lab7Motion.mode = nextMotionMode
@@ -515,7 +523,6 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let winBounds: CGRect
         if windowShatter.isActive {
-            windowShatter.canvasSizePt = viewportPt
             ctx.setBackdropAlpha(0.0)
             windowShatter.drawBackingSquares(ctx: ctx, isLightMode: isLightMode)
             winBounds = CGRect(origin: windowShatter.windowOriginInCanvasPt, size: windowShatter.windowSizePt)
@@ -635,32 +642,77 @@ public final class ShowcaseController: ZeroKitPageController {
         let barH: CGFloat = 38
         let gap: CGFloat = 10
 
-        // Authentic clickable era-morphing outer window stoplights when Sync Style / ⌘E is active!
+        // Seamless continuously-morphing clickable outer window stoplights when Sync Style / ⌘E is active!
+        // Reads exact live native button frames from ZeroKitWindow so there is 0.0 px jump or double-vision!
         if !windowShatter.isActive && !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold {
             let sw = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
-            let showClassicSingleBox = (sw.w84 + sw.w97) > 0.5
-            let tlY = winBounds.minY + 18
-            if showClassicSingleBox {
-                let boxR = CGRect(x: winBounds.minX + 14, y: tlY - 6, width: 13, height: 13)
-                let fill: SIMD4<Float> = sw.w84 > 0.5 ? SIMD4(1, 1, 1, 1) : SIMD4(0.86, 0.86, 0.88, 1)
-                let bord: SIMD4<Float> = sw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : SIMD4(0.22, 0.22, 0.24, 1)
-                ctx.addRect(boxR, radiusPt: sw.w84 > 0.5 ? 0 : 1, fill: fill, border: bord, borderWidthPt: 1.0, layer: .glassChrome, specialMaterial: sw.w97 > 0.5 ? 6.0 : 0.0, bypassEraMorph: true)
-                ctx.registerHit(HitRegion(id: "outer_win_close", rectPt: boxR.insetBy(dx: -4, dy: -4), zOrder: 120, role: .button, label: "Close Window"))
-            } else {
-                let dots: [(String, String, CGFloat, SIMD4<Float>)] = [
-                    ("outer_win_close", "Close Window", 18, SIMD4(1.0, 0.373, 0.337, 1)),
-                    ("outer_win_mini", "Minimize Window", 38, SIMD4(0.996, 0.737, 0.180, 1)),
-                    ("outer_win_zoom", "Zoom Window", 58, SIMD4(0.157, 0.784, 0.251, 1))
+            let nativeFrames: [CGRect]
+            if let zkWin = hostWindow as? ZeroKitWindow, let cv = canvasView {
+                let f = zkWin.nativeStoplightFrames(in: cv)
+                nativeFrames = (f.count == 3) ? f : [
+                    CGRect(x: winBounds.minX + 14, y: winBounds.minY + 14, width: 12, height: 12),
+                    CGRect(x: winBounds.minX + 34, y: winBounds.minY + 14, width: 12, height: 12),
+                    CGRect(x: winBounds.minX + 54, y: winBounds.minY + 14, width: 12, height: 12)
                 ]
-                let isAqua = sw.w01 > 0.35
-                let isLeopard = sw.w07 > 0.35
-                for (id, lbl, dx, col) in dots {
-                    let dr = CGRect(x: winBounds.minX + dx - 6, y: tlY - 6, width: 12, height: 12)
-                    ctx.addRect(dr, radiusPt: 6, fill: col, border: SIMD4(0, 0, 0, isAqua ? 0.28 : 0.18), borderWidthPt: 0.65, layer: .glassChrome, specialMaterial: isLeopard ? 7.0 : 0.0, bypassEraMorph: !isAqua)
-                    if isAqua || isLeopard {
-                        ctx.addRect(CGRect(x: dr.minX + 2.5, y: dr.minY + 1.5, width: 7, height: 3.5), radiusPt: 1.75, fill: SIMD4(1, 1, 1, isAqua ? 0.65 : 0.42), layer: .glassChrome, bypassEraMorph: true)
+            } else {
+                nativeFrames = [
+                    CGRect(x: winBounds.minX + 14, y: winBounds.minY + 14, width: 12, height: 12),
+                    CGRect(x: winBounds.minX + 34, y: winBounds.minY + 14, width: 12, height: 12),
+                    CGRect(x: winBounds.minX + 54, y: winBounds.minY + 14, width: 12, height: 12)
+                ]
+            }
+            let classicW = max(0, min(1, sw.w84 + sw.w97))
+            let glossW = max(0, min(1, sw.w01 + sw.w07))
+            let modernW = max(0, min(1, sw.w14 + sw.w26))
+            let specs: [(id: String, label: String, color: SIMD4<Float>)] = [
+                ("outer_win_close", "Close Window", SIMD4(1.0, 0.373, 0.337, 1.0)),
+                ("outer_win_mini",  "Minimize Window", SIMD4(0.996, 0.737, 0.180, 1.0)),
+                ("outer_win_zoom",  "Zoom Window", SIMD4(0.157, 0.784, 0.251, 1.0))
+            ]
+            for i in 0..<3 {
+                let baseR = nativeFrames[i]
+                let cx = baseR.midX
+                let cy = baseR.midY
+                let baseD = min(baseR.width, baseR.height)
+                let halfR = Float(baseD * 0.5)
+
+                if i == 0 {
+                    // Close button smoothly morphs from 1984 white square (r=0) -> 1997 platinum bevel (r=1) -> 2001/2007 glossy red orb -> 2014/2026 flat red circle!
+                    let targetFill84 = SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                    let targetFill97 = SIMD4<Float>(0.86, 0.86, 0.89, 1.0)
+                    let classicFill = targetFill84 * (sw.w84 / max(0.001, classicW)) + targetFill97 * (sw.w97 / max(0.001, classicW))
+                    let fill = specs[0].color * (1.0 - classicW) + classicFill * classicW
+                    let classicBord = SIMD4<Float>(0, 0, 0, 1.0) * (sw.w84 / max(0.001, classicW)) + SIMD4<Float>(0.22, 0.22, 0.25, 1.0) * (sw.w97 / max(0.001, classicW))
+                    let orbBord = SIMD4<Float>(0, 0, 0, 0.28 * sw.w01 + 0.22 * sw.w07 + 0.14 * modernW)
+                    let border = orbBord * (1.0 - classicW) + classicBord * classicW
+                    let radius = halfR * (1.0 - classicW) + (1.0 * sw.w97)
+                    let borderW: Float = 0.65 * (1.0 - classicW) + 1.0 * classicW
+                    let specMat: Float = sw.w97 > 0.35 ? 6.0 : (sw.w07 > 0.25 ? 7.0 : 0.0)
+                    let specStr: Float = sw.w97 > 0.35 ? sw.w97 : (sw.w07 > 0.25 ? sw.w07 : 1.0)
+                    ctx.addRect(baseR, radiusPt: radius, fill: fill, border: border, borderWidthPt: borderW, layer: .glassChrome, specialMaterial: specMat, specialStrength: specStr, bypassEraMorph: true)
+                    if glossW > 0.02 {
+                        let sheenA = (0.62 * sw.w01 + 0.40 * sw.w07)
+                        let sheenR = CGRect(x: cx - baseD * 0.28, y: baseR.minY + baseD * 0.12, width: baseD * 0.56, height: baseD * 0.28)
+                        ctx.addRect(sheenR, radiusPt: Float(sheenR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, sheenA), layer: .glassChrome, bypassEraMorph: true)
                     }
-                    ctx.registerHit(HitRegion(id: id, rectPt: dr.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: lbl))
+                    ctx.registerHit(HitRegion(id: specs[0].id, rectPt: baseR.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: specs[0].label))
+                } else {
+                    // Yellow/Green buttons smoothly scale & fade in continuously as classicW drops 1 -> 0 (zero abrupt pop!)
+                    let vis = max(0, min(1, 1.0 - classicW))
+                    if vis > 0.02 {
+                        let scale = CGFloat(0.45 + 0.55 * vis)
+                        let d = baseD * scale
+                        let dr = CGRect(x: cx - d * 0.5, y: cy - d * 0.5, width: d, height: d)
+                        let orbBord = SIMD4<Float>(0, 0, 0, (0.28 * sw.w01 + 0.22 * sw.w07 + 0.14 * modernW) * vis)
+                        let specMat: Float = sw.w07 > 0.25 ? 7.0 : 0.0
+                        ctx.addRect(dr, radiusPt: Float(d * 0.5), fill: specs[i].color, border: orbBord, borderWidthPt: 0.65, opacity: vis, layer: .glassChrome, specialMaterial: specMat, specialStrength: sw.w07, bypassEraMorph: true)
+                        if glossW > 0.02 {
+                            let sheenA = (0.62 * sw.w01 + 0.40 * sw.w07) * vis
+                            let sheenR = CGRect(x: cx - d * 0.28, y: dr.minY + d * 0.12, width: d * 0.56, height: d * 0.28)
+                            ctx.addRect(sheenR, radiusPt: Float(sheenR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, sheenA), layer: .glassChrome, bypassEraMorph: true)
+                        }
+                        ctx.registerHit(HitRegion(id: specs[i].id, rectPt: dr.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: specs[i].label))
+                    }
                 }
             }
         }
@@ -2530,14 +2582,19 @@ public final class ShowcaseController: ZeroKitPageController {
             dismissCommandPalette()
             showTelemetryPopover.toggle()
             syncSwiftUITwin()
-        case "outer_win_close":
-            hostWindow?.performClose(nil)
-            return
-        case "outer_win_mini":
-            hostWindow?.miniaturize(nil)
-            return
-        case "outer_win_zoom":
-            hostWindow?.zoom(nil)
+        case "outer_win_close", "outer_win_mini", "outer_win_zoom":
+            if windowShatter.phase == .shattered {
+                pendingWindowActionAfterReform = id
+                triggerWindowReform()
+                return
+            }
+            if id == "outer_win_close" {
+                hostWindow?.performClose(nil)
+            } else if id == "outer_win_mini" {
+                hostWindow?.miniaturize(nil)
+            } else {
+                hostWindow?.zoom(nil)
+            }
             return
         case "lab7_toggle_shatter_window":
             if windowShatter.phase == .shattered {

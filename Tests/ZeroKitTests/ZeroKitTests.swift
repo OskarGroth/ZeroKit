@@ -2544,12 +2544,22 @@ final class ZeroKitTests: XCTestCase {
         // Frame 0 intact: captures exact home rects of all live pills
         ctx.beginFrame(viewportPt: winSize, scale: 2.0, isLightMode: false, time: 0.0)
         ctrl.buildScene(ctx: ctx, viewportPt: winSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
-        _ = ctx.finishScene()
+        let intactScene = ctx.finishScene()
+        let intactReform = try XCTUnwrap(intactScene.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
 
         // Trigger full-screen live-component window shatter
-        ctrl.beginWindowShatter(windowOriginPt: CGPoint(x: 160, y: 80), windowSizePt: winSize, canvasSizePt: screenSize)
+        let winOrigin = CGPoint(x: 160, y: 80)
+        ctrl.beginWindowShatter(windowOriginPt: winOrigin, windowSizePt: winSize, canvasSizePt: screenSize)
         XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
         XCTAssertEqual(ctrl.windowShatter.backingSquares.count, 96, "Window backing must shatter into 12x8=96 beveled squares")
+
+        // Frame 0 shattered (before any physics step): every control must sit at EXACT screen-locked position (0.0 px teleport!)
+        ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 0.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: screenSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let frame0Shattered = ctx.finishScene()
+        let frame0Reform = try XCTUnwrap(frame0Shattered.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
+        XCTAssertEqual(frame0Reform.rectPt.minX, intactReform.rectPt.minX + winOrigin.x, accuracy: 0.5, "Frame 0 must not teleport horizontally")
+        XCTAssertEqual(frame0Reform.rectPt.minY, intactReform.rectPt.minY + winOrigin.y, accuracy: 0.5, "Frame 0 must not teleport vertically")
 
         // Step calm low-G physics 2.0s (240 frames) so live UI pills float gracefully down toward screen floor
         for i in 0..<240 {
@@ -2569,7 +2579,7 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(winner?.id, "lab7_toggle_shatter_window", "Rotated fallen Reform Window button must remain 100% live & clickable!")
         XCTAssertTrue(reformHit.screenBoundingRectPt.contains(reformHit.screenCenterPt), "Rotated AX screenBoundingRectPt must enclose rotated screenCenterPt")
 
-        // Verify zero-jitter floor settling: stepping further past the 1.5s backing delay settles completely to idle (active == false)!
+        // Verify zero-jitter floor settling & unified floor height (all live bodies settle to screenSize.height - 22 - restFloorLiftY!)
         var settledIdle = false
         for i in 240..<960 {
             if !ctrl.windowShatter.step(dt: 1.0 / 120.0, pointerPt: nil).active {
@@ -2579,12 +2589,34 @@ final class ZeroKitTests: XCTestCase {
             _ = i
         }
         XCTAssertTrue(settledIdle, "Shattered pills & backing squares must settle cleanly to 0 Hz rest with zero floor jitter")
+        let expectedFloorY = Float(screenSize.height) - 22.0
+        for (_, b) in ctrl.windowShatter.bodies {
+            let hw = Float(b.homeRectPt.width) * 0.5
+            let hh = Float(b.homeRectPt.height) * 0.5
+            let effH = abs(hw * sinf(b.angle)) + abs(hh * cosf(b.angle))
+            let bottom = Float(b.homeRectPt.midY) + b.offset.y + effH
+            XCTAssertEqual(bottom + b.restFloorLiftY, expectedFloorY, accuracy: 1.0, "Body \(b.id) must settle on the unified full-screen floor")
+        }
 
-        // Rebuild scene at final settled floor coordinates so drag test hits exact resting Reform Window pill
+        // Rebuild scene at final settled floor coordinates so drag & marble hit tests inspect exact resting coordinates
         ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 6.0)
         ctrl.buildScene(ctx: ctx, viewportPt: screenSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
         let settledScene = ctx.finishScene()
         let settledReformHit = try XCTUnwrap(settledScene.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
+
+        // Verify the 3 detached macOS stoplight marbles are live, hit-testable, and draggable!
+        for marbleActionID in ["outer_win_close", "outer_win_mini", "outer_win_zoom"] {
+            let mHit = try XCTUnwrap(settledScene.hitRegions.first(where: { $0.id == marbleActionID }), "Detached marble \(marbleActionID) must register HitRegion")
+            XCTAssertEqual(settledScene.hitTest(pointPt: mHit.screenCenterPt)?.id, marbleActionID)
+        }
+        let closeMarbleHit = try XCTUnwrap(settledScene.hitRegions.first(where: { $0.id == "outer_win_close" }))
+        let mBefore = try XCTUnwrap(ctrl.windowShatter.trafficMarbles.first(where: { $0.id == "tl_close" }))
+        XCTAssertTrue(ctrl.handlePointerDown(pointPt: closeMarbleHit.screenCenterPt, clickCount: 1, modifiers: []))
+        ctrl.handlePointerDrag(pointPt: CGPoint(x: closeMarbleHit.screenCenterPt.x + 28, y: closeMarbleHit.screenCenterPt.y - 22))
+        ctrl.handlePointerUp(pointPt: CGPoint(x: closeMarbleHit.screenCenterPt.x + 28, y: closeMarbleHit.screenCenterPt.y - 22))
+        let mAfter = try XCTUnwrap(ctrl.windowShatter.trafficMarbles.first(where: { $0.id == "tl_close" }))
+        XCTAssertGreaterThan(hypot(mAfter.x - mBefore.x, mAfter.y - mBefore.y), 15.0, "Detached traffic-light marble must be draggable")
+        XCTAssertEqual(ctrl.windowShatter.phase, .shattered, "Dragging marble > 6pt must fling without firing close")
 
         // Verify transparentOverlay keeps metalLayer & window transparent even when attached to a live NSWindow!
         let overlayWin = NSWindow(contentRect: NSRect(origin: .zero, size: CGSize(width: 400, height: 300)), styleMask: [.borderless], backing: .buffered, defer: false)

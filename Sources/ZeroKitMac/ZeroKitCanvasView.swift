@@ -507,10 +507,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         compositor.enterIdleMemoryReclaim()
     }
 
-    private enum AtomicReason {
-        case windowAttach, liveResize, backingChange
-    }
-
     private func currentBackingScale() -> Float {
         Float(max(1.0, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0))
     }
@@ -539,19 +535,25 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Synchronously presents one Metal frame with `presentsWithTransaction` so window swaps (e.g. Shatter overlay) have zero flash.
-    public func presentSynchronously() {
-        presentAtomically(reason: .windowAttach)
+    @discardableResult
+    public func presentSynchronously(force: Bool = true) -> Bool {
+        presentAtomically(reason: force ? .forcedSync : .windowAttach)
     }
 
-    private func presentAtomically(reason: AtomicReason) {
-        guard bounds.width > 1, bounds.height > 1, !isRenderingFrame else { return }
+    private enum AtomicReason {
+        case windowAttach, liveResize, backingChange, forcedSync
+    }
+
+    @discardableResult
+    private func presentAtomically(reason: AtomicReason) -> Bool {
+        guard bounds.width > 1, bounds.height > 1, !isRenderingFrame else { return false }
         idleReclaimWorkItem?.cancel()
         idleReclaimWorkItem = nil
         let geom = syncLayerGeometry()
         let now = CACurrentMediaTime()
         // Deduplicate back-to-back windowAttach / setFrameSize / updateLayer synchronous presents for the exact same size
         if (reason == .liveResize || reason == .windowAttach) && lastSyncResizeSizePx == (geom.pxW, geom.pxH) && (now - lastSyncResizeTime) < 0.032 {
-            return
+            return false
         }
         // Keep 120 Hz animations (e.g. Reflow Auto-Drift, Orbit, Springs) running smoothly during live window resize!
         let stepDt: Float
@@ -590,6 +592,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 self.metalLayer.maximumDrawableCount = 2
             }
         }
+        return submitted
     }
 
     // MARK: - 120Hz ProMotion CADisplayLink & True 0 Hz Idle Suspension

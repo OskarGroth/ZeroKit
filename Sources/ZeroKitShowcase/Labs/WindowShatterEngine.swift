@@ -65,7 +65,7 @@ public final class WindowShatterEngine {
     public private(set) var phase: Phase = .intact
     public var windowOriginInCanvasPt: CGPoint = .zero
     public var windowSizePt: CGSize = CGSize(width: 1320, height: 840)
-    public var canvasSizePt: CGSize = CGSize(width: 1320, height: 840)
+    public private(set) var canvasSizePt: CGSize = CGSize(width: 1320, height: 840)
     public var elapsedSec: Float = 0
     public private(set) var reformElapsedSec: Float = 0
 
@@ -106,7 +106,8 @@ public final class WindowShatterEngine {
         windowOriginPt: CGPoint,
         windowSizePt: CGSize,
         canvasSizePt: CGSize,
-        initialBodyRects: [String: CGRect]
+        initialBodyRects: [String: CGRect],
+        trafficLightCentersPt: [CGPoint]? = nil
     ) {
         self.windowOriginInCanvasPt = windowOriginPt
         self.windowSizePt = windowSizePt
@@ -196,12 +197,17 @@ public final class WindowShatterEngine {
             }
         }
 
-        // 3. The 3 macOS Traffic Light Marbles drifting loose from top-left!
-        let tlY = Float(windowOriginPt.y + 20)
-        let tlSpecs: [(String, Float, SIMD4<Float>)] = [
-            ("tl_close", Float(windowOriginPt.x + 20), SIMD4<Float>(1.0, 0.373, 0.337, 1)),
-            ("tl_mini",  Float(windowOriginPt.x + 40), SIMD4<Float>(0.996, 0.737, 0.180, 1)),
-            ("tl_zoom",  Float(windowOriginPt.x + 60), SIMD4<Float>(0.157, 0.784, 0.251, 1))
+        // 3. The 3 macOS Traffic Light Marbles drifting loose from their exact live window positions!
+        let defaultTLCenters: [CGPoint] = [
+            CGPoint(x: windowOriginPt.x + 20, y: windowOriginPt.y + 20),
+            CGPoint(x: windowOriginPt.x + 40, y: windowOriginPt.y + 20),
+            CGPoint(x: windowOriginPt.x + 60, y: windowOriginPt.y + 20)
+        ]
+        let tlCenters = (trafficLightCentersPt?.count == 3) ? trafficLightCentersPt! : defaultTLCenters
+        let tlSpecs: [(String, CGPoint, SIMD4<Float>)] = [
+            ("tl_close", tlCenters[0], SIMD4<Float>(1.0, 0.373, 0.337, 1)),
+            ("tl_mini",  tlCenters[1], SIMD4<Float>(0.996, 0.737, 0.180, 1)),
+            ("tl_zoom",  tlCenters[2], SIMD4<Float>(0.157, 0.784, 0.251, 1))
         ]
         trafficMarbles = tlSpecs.enumerated().map { (i, spec) in
             let s = UInt32(i * 401 + 77)
@@ -209,10 +215,10 @@ public final class WindowShatterEngine {
             return TrafficMarble(
                 id: spec.0,
                 color: spec.2,
-                homeX: spec.1,
-                homeY: tlY,
-                x: spec.1,
-                y: tlY,
+                homeX: Float(spec.1.x),
+                homeY: Float(spec.1.y),
+                x: Float(spec.1.x),
+                y: Float(spec.1.y),
                 vx: -48.0 + Float(i) * 36.0 + r1 * 24.0,
                 vy: -88.0 - Float(i) * 18.0,
                 delay: Float(i) * 0.05
@@ -362,11 +368,34 @@ public final class WindowShatterEngine {
             }
         }
 
-        // Bouncing macOS traffic light marbles!
+        // Bouncing, clickable & draggable macOS traffic light marbles!
         for m in trafficMarbles {
             let mr = CGRect(x: CGFloat(m.x - 6), y: CGFloat(m.y - 6), width: 12, height: 12)
-            ctx.addSoftShadow(mr, radiusPt: 6, sigmaPt: 6, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, 0.32), layer: .glassChrome)
-            ctx.addRect(mr, radiusPt: 6, fill: m.color, border: SIMD4<Float>(0, 0, 0, 0.18), borderWidthPt: 0.6, layer: .glassChrome, bypassEraMorph: true)
+            ctx.addSoftShadow(mr, radiusPt: 6, sigmaPt: 6, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, 0.32), layer: .overlay)
+            ctx.addRect(mr, radiusPt: 6, fill: m.color, border: SIMD4<Float>(0, 0, 0, 0.18), borderWidthPt: 0.6, layer: .overlay, bypassEraMorph: true)
+            if phase == .shattered {
+                let actionID: String
+                let label: String
+                switch m.id {
+                case "tl_close":
+                    actionID = "outer_win_close"
+                    label = "Close Window"
+                case "tl_mini":
+                    actionID = "outer_win_mini"
+                    label = "Minimize Window"
+                default:
+                    actionID = "outer_win_zoom"
+                    label = "Zoom Window"
+                }
+                ctx.registerHit(HitRegion(
+                    id: actionID,
+                    rectPt: mr.insetBy(dx: -5, dy: -5),
+                    zOrder: 120,
+                    role: .button,
+                    label: label
+                ))
+                hitToBodyID[actionID] = m.id
+            }
         }
     }
 
@@ -425,8 +454,13 @@ public final class WindowShatterEngine {
                 let maxRestAngle: Float = (halfW > halfH * 1.5) ? 0.16 : 0.28
 
                 if b.settledOnFloor {
-                    // Already smoothly seated on its resting floor lane — zero per-frame oscillation!
-                    continue
+                    // Support-aware sleep: verify floor hasn't moved before skipping integration!
+                    let halfExtentY = abs(halfW * sinf(b.angle)) + abs(halfH * cosf(b.angle))
+                    let currentBottom = Float(b.homeRectPt.midY) + b.offset.y + halfExtentY
+                    if abs(currentBottom - bodyFloorY) <= 0.5 {
+                        continue
+                    }
+                    b.settledOnFloor = false
                 }
 
                 b.vel.y += gravity * dt
@@ -546,8 +580,9 @@ public final class WindowShatterEngine {
                 backingSquares[i] = sq
             }
 
-            // 3. Softly drifting Traffic Light Marbles
+            // 3. Softly drifting, clickable & draggable Traffic Light Marbles
             for i in 0..<trafficMarbles.count {
+                if trafficMarbles[i].id == grabbedBodyID { anyMoving = true; continue }
                 if elapsedSec < trafficMarbles[i].delay { anyMoving = true; continue }
                 var m = trafficMarbles[i]
                 let onFloor = (m.y + 6) >= floorY - 0.5
@@ -646,15 +681,39 @@ public final class WindowShatterEngine {
     public func handlePointerDown(pointPt: CGPoint, preferredBodyID: String? = nil) -> Bool {
         guard phase == .shattered else { return false }
         grabTravelPt = 0
-        if let pref = preferredBodyID, bodies[pref] != nil {
-            grabbedBodyID = pref
-            grabStartScreenPt = pointPt
-            grabLastScreenPt = pointPt
-            grabLastTime = CACurrentMediaTime()
-            bodies[pref]?.vel = .zero
-            bodies[pref]?.omega = 0
-            bodies[pref]?.settledOnFloor = false
-            return true
+        if let pref = preferredBodyID {
+            if bodies[pref] != nil {
+                grabbedBodyID = pref
+                grabStartScreenPt = pointPt
+                grabLastScreenPt = pointPt
+                grabLastTime = CACurrentMediaTime()
+                bodies[pref]?.vel = .zero
+                bodies[pref]?.omega = 0
+                bodies[pref]?.settledOnFloor = false
+                return true
+            }
+            if let mIdx = trafficMarbles.firstIndex(where: { $0.id == pref }) {
+                grabbedBodyID = pref
+                grabStartScreenPt = pointPt
+                grabLastScreenPt = pointPt
+                grabLastTime = CACurrentMediaTime()
+                trafficMarbles[mIdx].vx = 0
+                trafficMarbles[mIdx].vy = 0
+                return true
+            }
+        }
+        // Check traffic light marbles (overlay layer) before pills
+        for i in trafficMarbles.indices {
+            let m = trafficMarbles[i]
+            if hypot(Float(pointPt.x) - m.x, Float(pointPt.y) - m.y) <= 13.0 {
+                grabbedBodyID = m.id
+                grabStartScreenPt = pointPt
+                grabLastScreenPt = pointPt
+                grabLastTime = CACurrentMediaTime()
+                trafficMarbles[i].vx = 0
+                trafficMarbles[i].vy = 0
+                return true
+            }
         }
         // Prioritize Reform Window (overlay layer) first, then reverse draw order so topmost visually drawn pill wins grab
         var searchOrder: [String] = []
@@ -690,18 +749,29 @@ public final class WindowShatterEngine {
     }
 
     public func handlePointerDrag(pointPt: CGPoint) -> Bool {
-        guard phase == .shattered, let id = grabbedBodyID, var b = bodies[id] else { return false }
+        guard phase == .shattered, let id = grabbedBodyID else { return false }
         let now = CACurrentMediaTime()
         let dt = Float(max(0.004, now - grabLastTime))
         let dx = Float(pointPt.x - grabLastScreenPt.x)
         let dy = Float(pointPt.y - grabLastScreenPt.y)
         grabTravelPt += hypot(dx, dy)
-        if grabTravelPt > 6.0 {
-            b.offset.x += dx
-            b.offset.y += dy
-            b.vel = b.vel * 0.4 + SIMD2<Float>(dx / dt, dy / dt) * 0.6
-            b.omega = max(-4.0, min(4.0, dx * 0.015))
-            bodies[id] = b
+        if var b = bodies[id] {
+            if grabTravelPt > 6.0 {
+                b.offset.x += dx
+                b.offset.y += dy
+                b.vel = b.vel * 0.4 + SIMD2<Float>(dx / dt, dy / dt) * 0.6
+                b.omega = max(-4.0, min(4.0, dx * 0.015))
+                bodies[id] = b
+            }
+        } else if let mIdx = trafficMarbles.firstIndex(where: { $0.id == id }) {
+            if grabTravelPt > 6.0 {
+                trafficMarbles[mIdx].x += dx
+                trafficMarbles[mIdx].y += dy
+                trafficMarbles[mIdx].vx = trafficMarbles[mIdx].vx * 0.4 + (dx / dt) * 0.6
+                trafficMarbles[mIdx].vy = trafficMarbles[mIdx].vy * 0.4 + (dy / dt) * 0.6
+            }
+        } else {
+            return false
         }
         grabLastScreenPt = pointPt
         grabLastTime = now

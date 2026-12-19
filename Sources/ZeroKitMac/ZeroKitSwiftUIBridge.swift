@@ -59,6 +59,20 @@ public final class ZeroKitWindow: NSWindow {
         self.center()
     }
 
+    /// Exact live frames of macOS's native close/miniaturize/zoom buttons converted into `view`'s coordinate space,
+    /// so ZeroKit's era-morphing Metal stoplights align to 0.0 px with native macOS chrome (zero double-vision!).
+    public func nativeStoplightFrames(in view: NSView) -> [CGRect] {
+        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        var result: [CGRect] = []
+        result.reserveCapacity(3)
+        for t in types {
+            if let btn = standardWindowButton(t), let sup = btn.superview {
+                result.append(view.convert(btn.frame, from: sup))
+            }
+        }
+        return result
+    }
+
     /// Adapts the real outer macOS `NSWindow` corner radius and native traffic-light visibility
     /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
     public func applyEraChrome(eraProgress: Float, timeline: AppleUIEraTimeline = .macOS) {
@@ -66,7 +80,8 @@ public final class ZeroKitWindow: NSWindow {
         let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
         let isModern = eraProgress >= AppleUIEra.identityThreshold
 
-        let nativeAlpha: Float = isModern ? 1.0 : max(0.0, min(1.0, (w.w26 - 0.85) / 0.15))
+        // Clean instant handoff at identityThreshold (zero double-vision ghosting over native buttons!)
+        let nativeAlpha: Float = isModern ? 1.0 : 0.0
         if abs(nativeAlpha - lastAppliedNativeButtonsAlpha) > 0.01 {
             lastAppliedNativeButtonsAlpha = nativeAlpha
             for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {

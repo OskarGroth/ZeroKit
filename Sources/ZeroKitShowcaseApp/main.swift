@@ -900,51 +900,57 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             overlayWin.isOpaque = false
             overlayWin.backgroundColor = .clear
             overlayWin.hasShadow = false
+            overlayWin.animationBehavior = .none
             overlayWin.level = .floating
             overlayWin.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             overlayWin.setFrame(screenFrame, display: false)
 
-            // Exact pixel-locked screen-space alignment between mainCanvas and overlayWin (works on Notch MBP & multi-monitor!)
-            let overlayFrame = overlayWin.frame
-            let canvasInWin = mainCanvas.convert(mainCanvas.bounds, to: nil)
-            let canvasInScreen = mainWin.convertToScreen(canvasInWin)
-            let originX = (canvasInScreen.minX - overlayFrame.minX).rounded()
-            let originY = (overlayFrame.maxY - canvasInScreen.maxY).rounded()
-
             do {
-                let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: overlayFrame.size))
+                let overlayCanvas = try ZeroKitCanvasView(frame: NSRect(origin: .zero, size: overlayWin.frame.size))
                 overlayCanvas.behindWindowMode = .transparentOverlay
                 overlayCanvas.followSystemAppearance = mainCanvas.followSystemAppearance
                 overlayCanvas.isLightMode = mainCanvas.isLightMode
+                // Attach & lay out overlay canvas WITHOUT controller first so AppKit computes exact flipped view coords!
+                overlayWin.contentView = overlayCanvas
+                overlayCanvas.layoutSubtreeIfNeeded()
 
+                let screenRect = mainWin.convertToScreen(mainCanvas.convert(mainCanvas.bounds, to: nil))
+                let overlayRect = overlayCanvas.convert(overlayWin.convertFromScreen(screenRect), from: nil)
+                let nativeTrafficCenters = mainWin.nativeStoplightFrames(in: mainCanvas).map {
+                    CGPoint(x: $0.midX + overlayRect.origin.x, y: $0.midY + overlayRect.origin.y)
+                }
+
+                // Transfer EXCLUSIVE controller ownership to overlayCanvas so mainCanvas NEVER overwrites
+                // simulation bounds or double-steps physics while hidden!
+                mainCanvas.controller = nil
                 self.shatterOverlayWindow = overlayWin
                 self.shatterOverlayCanvas = overlayCanvas
                 ctrl.canvasView = overlayCanvas
 
-                // Start shatter BEFORE attaching controller/contentView so the very first windowAttach
-                // render is already transparent & pixel-aligned at exact mainCanvas screen coordinates!
                 ctrl.beginWindowShatter(
-                    windowOriginPt: CGPoint(x: originX, y: originY),
-                    windowSizePt: canvasInScreen.size,
-                    canvasSizePt: overlayFrame.size
+                    windowOriginPt: overlayRect.origin,
+                    windowSizePt: mainCanvas.bounds.size,
+                    canvasSizePt: overlayCanvas.bounds.size,
+                    trafficLightCentersPt: nativeTrafficCenters.count == 3 ? nativeTrafficCenters : nil
                 )
 
                 overlayCanvas.controller = ctrl
-                overlayWin.contentView = overlayCanvas
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 overlayWin.ignoresMouseEvents = false
                 overlayWin.makeKeyAndOrderFront(nil)
                 overlayWin.makeFirstResponder(overlayCanvas)
-                // Present the exact pixel-identical first frame synchronously BEFORE hiding mainWin (zero flash/teleport!)
-                overlayCanvas.presentSynchronously()
+                // Force synchronous Metal presentation of exact pixel-identical Frame 0 BEFORE hiding mainWin!
+                _ = overlayCanvas.presentSynchronously(force: true)
                 mainWin.alphaValue = 0.0
                 mainWin.ignoresMouseEvents = true
                 CATransaction.commit()
                 overlayCanvas.requestRender(immediateWake: true)
                 startShatterPassthroughMonitor()
             } catch {
+                mainCanvas.controller = ctrl
+                ctrl.canvasView = mainCanvas
                 ctrl.beginWindowShatter(windowOriginPt: .zero, windowSizePt: mainCanvas.bounds.size, canvasSizePt: mainCanvas.bounds.size)
             }
         } else {
@@ -955,14 +961,15 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
                 overlayCanvas.controller = nil
             }
             ctrl.canvasView = mainCanvas
+            mainCanvas.controller = ctrl
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             mainWin.alphaValue = 1.0
             mainWin.ignoresMouseEvents = false
             mainWin.makeKeyAndOrderFront(nil)
             mainWin.makeFirstResponder(mainCanvas)
-            // Present intact mainWin synchronously BEFORE removing overlayWin (zero reform jump/flash!)
-            mainCanvas.presentSynchronously()
+            // Force synchronous Metal presentation of intact mainWin BEFORE removing overlayWin!
+            _ = mainCanvas.presentSynchronously(force: true)
             shatterOverlayWindow?.orderOut(nil)
             CATransaction.commit()
             shatterOverlayWindow = nil

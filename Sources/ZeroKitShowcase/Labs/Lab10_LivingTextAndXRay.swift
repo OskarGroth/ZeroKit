@@ -586,11 +586,11 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let finalPass = measureLayout(preset: chosen, col1LimitY: balancedLimitY, draw: true)
         lastRenderedWordCount = finalPass.renderedWords
 
-        // Luminous crystal Liquid Glass sphere — lifts off the open book in 3D, casting a perspective shadow
-        // and luminous optical caustic focal glow onto the tilted page below while refracting live 3D text!
+        // Luminous crystal Liquid Glass sphere — rests physically on the tilted 3D page (concentric with text
+        // reflow pocket, zero upper-line clipping!) while casting a directional shadow + caustic glow & 3D dome specular!
         let activeOrbR = chosen.orbR
         orbRadius = activeOrbR
-        let orbLiftZ: Float = 18.0 * t3D
+        let orbLiftZ: Float = 2.0 * t3D
         let orbProj = activeStage3D.project(pagePt: CGPoint(x: CGFloat(orbCenter.x), y: CGFloat(orbCenter.y)), liftZPt: orbLiftZ)
         let projOrbR = activeOrbR * activeStage3D.scaleFactor / orbProj.w
         lastProjectedOrbCenterPt = orbProj.screenPt
@@ -606,43 +606,69 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let is1984Orb = AppleUIEra.semanticWeights(for: ctx.eraProgress).w84 > 0.5
         if !is1984Orb {
             if t3D > 0.01 {
-                // Perspective-projected cast shadow + warm optical caustic focal spot directly on the tilted 3D paper!
-                let castR = activeOrbR * (1.0 + 0.14 * t3D)
+                // Tight contact AO + directional cast shadow + bright optical caustic directly on the tilted 3D page!
+                let aoRect = CGRect(
+                    x: CGFloat(orbCenter.x - activeOrbR * 0.92 + 2.0 * t3D),
+                    y: CGFloat(orbCenter.y - activeOrbR * 0.92 + 4.0 * t3D),
+                    width: CGFloat(activeOrbR * 1.84),
+                    height: CGFloat(activeOrbR * 1.84)
+                )
+                ctx.addSoftShadow(aoRect, radiusPt: activeOrbR * 0.92, sigmaPt: 10, offsetYPt: 2, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.62) * t3D), layer: .baseChrome)
+                let castR = activeOrbR * (1.0 + 0.08 * t3D)
                 let castRect = CGRect(
-                    x: CGFloat(orbCenter.x - castR + 15.0 * t3D),
-                    y: CGFloat(orbCenter.y - castR + 22.0 * t3D),
+                    x: CGFloat(orbCenter.x - castR + 12.0 * t3D),
+                    y: CGFloat(orbCenter.y - castR + 16.0 * t3D),
                     width: CGFloat(castR * 2),
                     height: CGFloat(castR * 2)
                 )
-                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 22 + 12 * t3D, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.24 : 0.56) * t3D), layer: .baseChrome)
-                let causticR = activeOrbR * 0.44
+                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 18 + 8 * t3D, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.22 : 0.52) * t3D), layer: .baseChrome)
+                let causticR = activeOrbR * 0.42
                 let causticRect = CGRect(
-                    x: CGFloat(orbCenter.x - causticR + 11.0 * t3D),
-                    y: CGFloat(orbCenter.y - causticR + 16.0 * t3D),
+                    x: CGFloat(orbCenter.x - causticR + 9.0 * t3D),
+                    y: CGFloat(orbCenter.y - causticR + 13.0 * t3D),
                     width: CGFloat(causticR * 2),
                     height: CGFloat(causticR * 2)
                 )
                 let causticCol = ctx.palette.isLight
-                    ? SIMD4<Float>(1.0, 0.96, 0.86, 0.36 * t3D)
-                    : SIMD4<Float>(0.55, 0.78, 1.0, 0.22 * t3D)
-                ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 14, offsetYPt: 0, color: causticCol, layer: .baseChrome)
+                    ? SIMD4<Float>(1.0, 0.97, 0.88, 0.44 * t3D)
+                    : SIMD4<Float>(0.58, 0.82, 1.0, 0.28 * t3D)
+                ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: .baseChrome)
             } else {
                 ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.18 : 0.44), layer: .cards)
             }
             ctx.addCard(
                 orbRect,
                 radiusPt: projOrbR,
-                border: SIMD4<Float>(1, 1, 1, 0.32),
+                border: SIMD4<Float>(1, 1, 1, 0.36),
                 borderWidthPt: 0.9,
                 shadowStrength: t3D > 0.01 ? 0.15 : 0.35,
                 videoFrame: orbVideoFrame,
                 proceduralSeed: orbVideoFrame == nil ? (6.35 / 13.7) : nil,
-                opacity: ctx.palette.isLight ? 0.42 : 0.62,
+                opacity: ctx.palette.isLight ? 0.38 : 0.54,
                 clipPt: orbClip,
                 layer: .cards
             )
         }
-        ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.16) : SIMD4<Float>(0.16, 0.22, 0.34, 0.16), border: SIMD4<Float>(1, 1, 1, 0.34), borderWidthPt: 1.0, strength: 1.0, clipPt: orbClip, layer: .glassChrome)
+        ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.98, 1.0, 0.14) : SIMD4<Float>(0.16, 0.22, 0.36, 0.14), border: SIMD4<Float>(1, 1, 1, 0.42), borderWidthPt: 1.0, strength: 1.0, clipPt: orbClip, layer: .glassChrome)
+        if !is1984Orb && t3D > 0.01 {
+            // 3D spherical glass dome specular highlight (upper-left studio reflection + lower-right warm internal bounce)
+            let specR = projOrbR * 0.34
+            let specRect = CGRect(
+                x: orbRect.midX - CGFloat(projOrbR * 0.48),
+                y: orbRect.midY - CGFloat(projOrbR * 0.56),
+                width: CGFloat(specR * 2.1),
+                height: CGFloat(specR * 1.35)
+            )
+            ctx.addSoftShadow(specRect, radiusPt: specR * 0.65, sigmaPt: 10, offsetYPt: 0, color: SIMD4<Float>(1.0, 1.0, 1.0, 0.42 * t3D), clipPt: orbRect, layer: .glassChrome)
+            let bounceR = projOrbR * 0.36
+            let bounceRect = CGRect(
+                x: orbRect.midX + CGFloat(projOrbR * 0.04),
+                y: orbRect.midY + CGFloat(projOrbR * 0.20),
+                width: CGFloat(bounceR * 1.9),
+                height: CGFloat(bounceR * 1.2)
+            )
+            ctx.addSoftShadow(bounceRect, radiusPt: bounceR * 0.6, sigmaPt: 12, offsetYPt: 0, color: SIMD4<Float>(0.55, 0.78, 1.0, 0.26 * t3D), clipPt: orbRect, layer: .glassChrome)
+        }
         ctx.drawSymbol("hand.draw", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY), pointSize: isCompactHeader ? 13 : 16, role: .medium, color: is1984Orb ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, 0.82), clipPt: orbClip, layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "lab10_reflow_orb", rectPt: orbRect, clipRectPt: orbClip, zOrder: 10, role: .button, label: "Draggable Glass Sphere"))
     }
@@ -918,7 +944,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             isDraggingOrb = true
             isDraggingTextSelection = false
             orbVel = .zero
-            let orbLiftZ = 18.0 * activeStage3D.amount
+            let orbLiftZ = 2.0 * activeStage3D.amount
             lastDragPagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: orbLiftZ)
             lastDragTime = CACurrentMediaTime()
             return true
@@ -955,7 +981,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         if isDraggingOrb {
             let now = CACurrentMediaTime()
             let dt = Float(max(0.004, now - lastDragTime))
-            let orbLiftZ = 18.0 * activeStage3D.amount
+            let orbLiftZ = 2.0 * activeStage3D.amount
             let pagePt = activeStage3D.unproject(screenPt: pointPt, liftZPt: orbLiftZ)
             let dx = Float(pagePt.x - lastDragPagePt.x)
             let dy = Float(pagePt.y - lastDragPagePt.y)
