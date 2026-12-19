@@ -37,7 +37,7 @@ extension Lab12TimeMachineDesktop {
         for i in 1..<weights.count where weights[i] >= weights[era] { era = i }
         let isLight = ctx.isLightMode
 
-        let menuH: CGFloat = CGFloat(20.0 * w84 + 20.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 24.0 * w26)
+        let menuH: CGFloat = CGFloat(20.0 * w84 + 20.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 22.0 * w26)
         let menuR = CGRect(x: deskR.minX, y: deskR.minY, width: deskR.width, height: menuH)
         let overlay: RenderLayer = .overlay
 
@@ -93,11 +93,34 @@ extension Lab12TimeMachineDesktop {
             ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2026 Liquid Glass: transparent floating macOS 27 menu bar (no dark band — crisp soft text shadow directly over wallpaper!)
-        // (Zero fill rect when w26 == 1.0; Yosemite bar fades out smoothly across 4.0 -> 5.0!)
+        // 2026 Liquid Glass: Authentic macOS 26/27 borderless top progressive blur scrim fading seamlessly into wallpaper!
+        if w26 > 0.01 {
+            let desktopCornerR: Float = (w84 > 0.5) ? 6.0 : 14.0
+            let scrimH: CGFloat = 38.0
+            let scrimR = CGRect(x: deskR.minX, y: deskR.minY, width: deskR.width, height: scrimH + CGFloat(desktopCornerR))
+            let scrimClip = CGRect(x: deskR.minX, y: deskR.minY, width: deskR.width, height: scrimH).intersection(deskR)
+            let scrimTint: SIMD4<Float> = (wallpaperGlass2026 != nil || !isLight)
+                ? SIMD4<Float>(0.02, 0.03, 0.05, 0.34)
+                : SIMD4<Float>(0.96, 0.97, 0.99, 0.30)
+            ctx.withLockedModernChrome {
+                ctx.addAppleWindowMaterial(
+                    scrimR,
+                    radiusPt: desktopCornerR,
+                    variant: .menuBarProgressiveScrim,
+                    tint: scrimTint,
+                    border: .zero,
+                    borderWidthPt: 0,
+                    continuous: false,
+                    opacity: w26,
+                    clipPt: scrimClip,
+                    layer: overlay
+                )
+            }
+        }
 
-        // MARK: Continuous Typography & Highlight Palette (exact live NSFont.menuBarFont sizes per era!)
-        let textCol26: SIMD4<Float> = isLight ? SIMD4(0, 0, 0, 0.88) : SIMD4(1, 1, 1, 0.96)
+        // MARK: Continuous Typography & Highlight Palette (wallpaper-luminance adaptive for 2026 Reinefjord twilight sky!)
+        let whiteMenu26 = (!isLight || wallpaperGlass2026 != nil)
+        let textCol26: SIMD4<Float> = whiteMenu26 ? SIMD4(1, 1, 1, 0.96) : SIMD4(0, 0, 0, 0.88)
         let darkCross = max(0, min(1, (w26 - 0.38) / 0.24))
         let lightText = SIMD4<Float>(0, 0, 0, 1) * (w84 + w97 + w14) + SIMD4<Float>(0.02, 0.02, 0.03, 1) * (w01 + w07)
         let lightNorm = max(0.001, 1.0 - w26)
@@ -106,9 +129,10 @@ extension Lab12TimeMachineDesktop {
         switch era {
         case 0: itemRole = .bold
         case 1: itemRole = .semibold
+        case 5: itemRole = .medium
         default: itemRole = .regular
         }
-        let fontSize: CGFloat = CGFloat(12.0 * w84 + 12.0 * w97 + 13.5 * w01 + 13.5 * w07 + 13.5 * w14 + 13.0 * w26)
+        let fontSize: CGFloat = CGFloat(12.0 * w84 + 12.0 * w97 + 13.5 * w01 + 13.5 * w07 + 13.5 * w14 + 11.5 * w26)
         let textY = Float(menuR.midY) - Float(fontSize) * 0.62
 
         func drawBarHighlight(_ r: CGRect, open: Bool, hovered: Bool) {
@@ -144,13 +168,17 @@ extension Lab12TimeMachineDesktop {
         let btnH = menuH - CGFloat(1.25 * wClassic + 0.75 * wModern)
 
         // MARK: Continuous Apple Menu Logo (1984 black <-> 1997 Rainbow <-> 2001 Glossy Aqua <-> 2007 Glossy Graphite <-> 2014/2026 Flat)
-        var mx = menuR.minX + CGFloat(10.0 * wClassic + 12.0 * wModern)
-        let appleR = CGRect(x: mx - 8, y: btnY, width: 32, height: btnH)
+        var mx = menuR.minX + CGFloat(10.0 * wClassic + 12.0 * (w01 + w07 + w14) + 10.0 * w26)
+        let appleW: CGFloat = CGFloat(32.0 * (1.0 - w26) + 26.0 * w26)
+        let appleR = CGRect(x: mx - CGFloat(8.0 * (1.0 - w26) + 6.0 * w26), y: btnY, width: appleW, height: btnH)
         let appleOpen = (openMenuID == "apple")
         drawBarHighlight(appleR, open: appleOpen, hovered: hoveredID == "tm_menu_apple")
         let appleCX = Float(appleR.midX)
         let appleCY = Float(menuR.midY - 0.5)
-        let appleSize: CGFloat = CGFloat(13.0 * wClassic + 13.5 * wModern)
+        let appleSize: CGFloat = CGFloat(13.0 * wClassic + 13.5 * (w01 + w07 + w14) + 12.0 * w26)
+        if w26 > 0.05 && !appleOpen && whiteMenu26 {
+            ctx.drawSymbol("apple.logo", centerXPt: appleCX, centerYPt: appleCY + 1.0, pointSize: appleSize, role: .semibold, color: SIMD4(0, 0, 0, 0.42 * w26), clipPt: deskR, layer: overlay)
+        }
         if appleOpen && w26 < 0.5 {
             ctx.drawSymbol("apple.logo", centerXPt: appleCX, centerYPt: appleCY, pointSize: appleSize, role: .semibold, color: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay)
         } else {
@@ -197,7 +225,7 @@ extension Lab12TimeMachineDesktop {
         }
         ctx.registerHit(HitRegion(id: "tm_menu_apple", rectPt: appleR, clipRectPt: deskR, zOrder: 200, role: .button, label: "Apple Menu"))
         buttonRects["apple"] = appleR
-        mx = appleR.maxX + CGFloat(6.0 * wClassic + 8.0 * wModern)
+        mx = appleR.maxX + CGFloat(6.0 * wClassic + 8.0 * (w01 + w07 + w14) + 2.0 * w26)
 
         // MARK: App Name + Menu Titles
         let appTitle: String
@@ -217,7 +245,7 @@ extension Lab12TimeMachineDesktop {
         default:
             menuItems = [("finder", appTitle, true), ("file", "File", false), ("edit", "Edit", false), ("view", "View", false), ("go", "Go", false), ("window", "Window", false), ("help", "Help", false)]
         }
-        let padX: CGFloat = CGFloat(7.0 * wClassic + 9.0 * wModern)
+        let padX: CGFloat = CGFloat(7.0 * wClassic + 9.0 * (w01 + w07 + w14) + 7.0 * w26)
         for item in menuItems {
             let role: FontRole = item.bold ? .bold : itemRole
             let tw = CGFloat(ctx.atlas.measureWidth(text: item.title, role: role, sizePt: fontSize))
@@ -228,8 +256,8 @@ extension Lab12TimeMachineDesktop {
             if w07 > 0.05 && !isOpen {
                 ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 0.9, role: role, sizePt: fontSize, color: SIMD4(1, 1, 1, 0.55 * w07), clipPt: deskR, layer: overlay)
             }
-            if w26 > 0.05 && !isOpen && !isLight {
-                ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.45 * w26), clipPt: deskR, layer: overlay)
+            if w26 > 0.05 && !isOpen && whiteMenu26 {
+                ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.42 * w26), clipPt: deskR, layer: overlay)
             }
             ctx.drawText(item.title, xPt: Float(ir.minX + padX), yPt: textY, role: role, sizePt: fontSize, color: isOpen ? openTextColor() : textCol, clipPt: deskR, layer: overlay)
             ctx.registerHit(HitRegion(id: hitID, rectPt: ir, clipRectPt: deskR, zOrder: 200, role: .button, label: item.title, isSelected: isOpen))
@@ -239,27 +267,27 @@ extension Lab12TimeMachineDesktop {
 
         // MARK: Continuous Right Status Cluster (items smoothly fade in/out by era weight!)
         var rx = menuR.maxX - CGFloat(6.0 * wClassic + 10.0 * wModern)
-        let symSize: CGFloat = 12.0
+        let symSize: CGFloat = CGFloat(12.0 * (1.0 - w26) + 11.0 * w26)
         func statusSymbol(_ name: String, width: CGFloat, slotWeight: Float, drawAlpha: Float? = nil) {
             guard slotWeight > 0.01 else { return }
             let alpha = drawAlpha ?? max(0, min(1, (slotWeight - 0.32) / 0.50))
             if alpha > 0.01 {
-                if w26 > 0.05 && !isLight {
-                    ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5) + 1.0, pointSize: symSize, role: .medium, color: SIMD4(0, 0, 0, 0.45 * w26 * alpha), clipPt: deskR, layer: overlay)
+                if w26 > 0.05 && whiteMenu26 {
+                    ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5) + 1.0, pointSize: symSize, role: .medium, color: SIMD4(0, 0, 0, 0.42 * w26 * alpha), clipPt: deskR, layer: overlay)
                 }
                 let col = SIMD4<Float>(textCol.x, textCol.y, textCol.z, textCol.w * alpha)
                 ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5), pointSize: symSize, role: .medium, color: col, clipPt: deskR, layer: overlay)
             }
-            rx -= (width + 8) * CGFloat(slotWeight)
+            rx -= (width + CGFloat(8.0 * (1.0 - w26) + 6.0 * w26)) * CGFloat(slotWeight)
         }
         func statusText(_ s: String, role: FontRole, alpha: Float) {
             guard alpha > 0.01 else { return }
             let w = CGFloat(ctx.atlas.measureWidth(text: s, role: role, sizePt: fontSize))
-            if w26 > 0.05 && !isLight {
-                ctx.drawText(s, xPt: Float(rx - w), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.45 * w26 * alpha), clipPt: deskR, layer: overlay)
+            if w26 > 0.05 && whiteMenu26 {
+                ctx.drawText(s, xPt: Float(rx - w), yPt: textY + 1.0, role: role, sizePt: fontSize, color: SIMD4(0, 0, 0, 0.42 * w26 * alpha), clipPt: deskR, layer: overlay)
             }
             ctx.drawText(s, xPt: Float(rx - w), yPt: textY, role: role, sizePt: fontSize, color: textCol, opacity: alpha, clipPt: deskR, layer: overlay)
-            rx -= (w + 12) * CGFloat(alpha)
+            rx -= (w + CGFloat(12.0 * (1.0 - w26) + 9.0 * w26)) * CGFloat(alpha)
         }
 
         // 1997 Application Switcher (far right) + beveled divider
@@ -290,22 +318,25 @@ extension Lab12TimeMachineDesktop {
         let clockAlpha = w97 + wModern
         if clockAlpha > 0.01 {
             let clockStr = (w97 + w01) >= 0.5 ? "9:41 AM" : "Fri 9:41 AM"
-            let clockRole: FontRole = w97 >= 0.5 ? .semibold : .regular
+            let clockRole: FontRole = w97 >= 0.5 ? .semibold : (w26 >= 0.5 ? .medium : .regular)
             statusText(clockStr, role: clockRole, alpha: clockAlpha)
         }
 
         // Control Center & Spotlight left of clock in 2026 (authentic macOS Big Sur -> macOS 27!)
         if w26 > 0.01 {
             statusSymbol("switch.2", width: 15, slotWeight: w26)
-            statusSymbol("magnifyingglass", width: 14, slotWeight: w26)
+            statusSymbol("magnifyingglass", width: 13, slotWeight: w26)
         }
         // Volume speaker (2001 Aqua + 2007 Leopard)
         if (w01 + w07) > 0.01 {
             statusSymbol("speaker.wave.2.fill", width: 16, slotWeight: w01 + w07)
         }
-        // Wi-Fi (2007 Leopard + 2014 Yosemite + 2026 Liquid Glass)
+        // Wi-Fi (2007 Leopard + 2014 Yosemite + 2026 Liquid Glass) + Battery (2026 macOS laptop cluster)
         if (w07 + w14 + w26) > 0.01 {
-            statusSymbol("wifi", width: 15, slotWeight: w07 + w14 + w26)
+            statusSymbol("wifi", width: 14, slotWeight: w07 + w14 + w26)
+        }
+        if w26 > 0.01 {
+            statusSymbol("battery.100percent", width: 18, slotWeight: w26)
         }
 
         // MARK: Active Dropdown

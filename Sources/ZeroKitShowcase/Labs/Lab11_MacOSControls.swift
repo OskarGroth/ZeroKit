@@ -281,7 +281,7 @@ public final class MacOSControlsLab {
         }
         ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5), role: .semibold, sizePt: 13.5, color: isSnowHeader ? SIMD4(0.125, 0.125, 0.135, 0.98) : ctx.palette.textPrimary, layer: .glassChrome)
         let subX = headerRect.minX + 128
-        let syncBtnW: CGFloat = 92
+        let syncBtnW: CGFloat = 102
         let eraBtnW: CGFloat = 68
         let hBtnInset: CGFloat = isFlushHeader ? 12 : 6
         let hBtnY: CGFloat = headerRect.midY - 12
@@ -308,11 +308,12 @@ public final class MacOSControlsLab {
         ctx.button(
             id: "ctrl_toggle_sync",
             rect: syncRect,
-            label: syncWithSwiftUI ? "Sync: On" : "Sync: Off",
-            symbol: "arrow.triangle.2.circlepath",
+            label: "Link SwiftUI",
+            symbol: "link",
             style: syncWithSwiftUI ? .accent : .subtle,
             isSelected: syncWithSwiftUI,
             isHovered: hoveredID == "ctrl_toggle_sync",
+            accessibilityLabel: "Link Control State With Native SwiftUI Panel",
             fontSizePt: 11,
             radiusPt: 12,
             layer: .glassChrome,

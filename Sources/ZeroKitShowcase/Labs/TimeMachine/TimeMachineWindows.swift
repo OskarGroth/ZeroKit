@@ -66,17 +66,17 @@ extension Lab12TimeMachineDesktop {
 
         let uiScale = CGFloat(min(1.0, max(0.72, min(deskR.width / 1000.0, deskR.height / 560.0))))
 
-        // Authentic per-era macOS Desktop icon dimensions (32px classic -> 48pt Aqua -> 58–60pt Leopard/Yosemite/macOS 27),
-        // tightly matched label gap (1.5pt 1984 -> 2pt 1997 -> 3pt 2001 -> 3.5-4pt modern), and vertical grid pitch.
-        let iconSz: CGFloat = (32.0 * CGFloat(w84) + 32.0 * CGFloat(w97) + 48.0 * CGFloat(w01) + 58.0 * CGFloat(w07) + 58.0 * CGFloat(w14) + 60.0 * CGFloat(w26)) * uiScale
-        let labelGap: CGFloat = 1.5 * CGFloat(w84) + 2.0 * CGFloat(w97) + 3.0 * CGFloat(w01) + 3.5 * CGFloat(w07) + 4.0 * CGFloat(w14) + 4.0 * CGFloat(w26)
-        let pitch: CGFloat = (68.0 * CGFloat(w84) + 72.0 * CGFloat(w97) + 86.0 * CGFloat(w01) + 96.0 * CGFloat(w07) + 98.0 * CGFloat(w14) + 100.0 * CGFloat(w26)) * uiScale
-        let lblSz: CGFloat = CGFloat(10.0 * w84 + 10.0 * w97 + 12.0 * w01 + 12.0 * w07 + 12.0 * w14 + 12.0 * w26)
-        let lblRole: FontRole = w84 >= 0.5 ? .regular : (w97 >= 0.5 ? .medium : .regular)
+        // Authentic per-era macOS Desktop icon dimensions (32px classic -> 48pt Aqua -> 58pt Leopard/Yosemite -> cleanly scaled 48pt macOS 27),
+        // tightly matched label gap and vertical grid pitch.
+        let iconSz: CGFloat = (32.0 * CGFloat(w84) + 32.0 * CGFloat(w97) + 48.0 * CGFloat(w01) + 58.0 * CGFloat(w07) + 58.0 * CGFloat(w14) + 48.0 * CGFloat(w26)) * uiScale
+        let labelGap: CGFloat = 1.5 * CGFloat(w84) + 2.0 * CGFloat(w97) + 3.0 * CGFloat(w01) + 3.5 * CGFloat(w07) + 4.0 * CGFloat(w14) + 3.5 * CGFloat(w26)
+        let pitch: CGFloat = (68.0 * CGFloat(w84) + 72.0 * CGFloat(w97) + 86.0 * CGFloat(w01) + 96.0 * CGFloat(w07) + 98.0 * CGFloat(w14) + 84.0 * CGFloat(w26)) * uiScale
+        let lblSz: CGFloat = CGFloat(10.0 * w84 + 10.0 * w97 + 12.0 * w01 + 12.0 * w07 + 12.0 * w14 + 11.0 * w26)
+        let lblRole: FontRole = w84 >= 0.5 ? .regular : ((w97 >= 0.5 || w26 >= 0.5) ? .medium : .regular)
 
         for (idx, icon) in desktopIcons.enumerated() {
             let cx = deskR.maxX - icon.relPos.x
-            let y = deskR.minY + (icon.userMoved ? icon.relPos.y : (40.0 + CGFloat(idx) * pitch))
+            let y = deskR.minY + (icon.userMoved ? icon.relPos.y : (42.0 + CGFloat(idx) * pitch))
             let iconBox = CGRect(x: (cx - iconSz * 0.5).rounded(), y: y.rounded(), width: iconSz.rounded(), height: iconSz.rounded())
             let isSel = (selectedDesktopIconID == icon.id)
             let isHov = (hoveredID == icon.id)
@@ -128,7 +128,8 @@ extension Lab12TimeMachineDesktop {
                     let pillR: Float = 8.5 * (m01 + m07 + m26) + 4.0 * m14
                     ctx.addRect(lblR, radiusPt: pillR, fill: pillTop, fillBottom: pillBot, opacity: wModern, clipPt: deskR, layer: .cardOverlays, bypassEraMorph: true)
                 } else {
-                    ctx.drawText(titleText, xPt: Float(lblR.minX + padH), yPt: Float(lblR.midY - lblSz * 0.55) + 1.0, role: lblRole, sizePt: lblSz, color: SIMD4(0, 0, 0, 0.62 * wModern), clipPt: deskR, layer: .cardOverlays)
+                    ctx.drawText(titleText, xPt: Float(lblR.minX + padH), yPt: Float(lblR.midY - lblSz * 0.55) + 1.6, role: lblRole, sizePt: lblSz, color: SIMD4(0, 0, 0, 0.28 * wModern), clipPt: deskR, layer: .cardOverlays)
+                    ctx.drawText(titleText, xPt: Float(lblR.minX + padH), yPt: Float(lblR.midY - lblSz * 0.55) + 0.8, role: lblRole, sizePt: lblSz, color: SIMD4(0, 0, 0, 0.60 * wModern), clipPt: deskR, layer: .cardOverlays)
                 }
             }
 
@@ -294,12 +295,12 @@ extension Lab12TimeMachineDesktop {
         let bodyLightFrac: Float = 1.0 - darkCross * (ctx.isLightMode ? 0.0 : 1.0)
 
         let contentX = bodyR.minX + sbW
-        // Top strip height (declared BEFORE sidebar so Snow Leopard 2009 & Yosemite 2014 unified full-width toolbars sit cleanly ABOVE the sidebar!)
-        let topBarH: CGFloat = CGFloat(21.0 * w84 + 24.0 * w97 + 28.0 * w01 + 28.0 * w07 + 28.0 * (w14 + w26))
+        // Top strip height: 2026 unifies title + view-mode pill directly into the 34pt titlebar (0pt extra second row!)
+        let topBarH: CGFloat = CGFloat(21.0 * w84 + 24.0 * w97 + 28.0 * w01 + 28.0 * w07 + 28.0 * w14 + 0.0 * w26)
         let unifiedToolFrac: CGFloat = CGFloat(w07 + w14)
         let sbTopY: CGFloat = bodyR.minY + topBarH * unifiedToolFrac
-        let statusH: CGFloat = CGFloat(21.0 * w07)
-        let sbH: CGFloat = max(40, bodyR.maxY - sbTopY - statusH)
+        let statusH: CGFloat = CGFloat(21.0 * w07 + 20.0 * w26)
+        let sbH: CGFloat = max(40, bodyR.maxY - sbTopY - CGFloat(21.0 * w07))
 
         // Pure-white Finder DETAIL canvas for 2001 Aqua, 2009 Snow Leopard, and 2014 Yosemite (clipped STRICTLY right of sidebar, below toolbar, above status bar!)
         let detailWhiteA = (w01 + w07 + w14) * (1.0 - w26)
@@ -318,9 +319,10 @@ extension Lab12TimeMachineDesktop {
             )
         }
 
-        // MARK: Continuous Finder Sidebar (Aqua -> Snow Leopard #DCE2EB->#D1D7E2 below unified toolbar -> Yosemite REAL Vibrancy -> 2026 Full-Height Glass!)
+        // MARK: Continuous Finder Sidebar (Aqua -> Snow Leopard -> Yosemite Vibrancy -> 2026 Floating Rounded Tahoe Glass Card!)
         if sbW > 1.0 && wModern > 0.01 {
-            let sbR = CGRect(x: bodyR.minX, y: sbTopY, width: sbW, height: sbH)
+            let sbInset26: CGFloat = 6.0 * CGFloat(w26)
+            let sbR = CGRect(x: bodyR.minX + sbInset26, y: sbTopY, width: max(20, sbW - sbInset26 * 2), height: max(40, sbH - sbInset26))
             let sbClip = sbR.intersection(bodyClip)
 
             // 2001 Aqua & 2009 Snow Leopard opaque sidebar fills (#EBF0F7 -> Snow Leopard icy blue-slate #DCE2EB -> #D1D7E2 active / #E8E8E8 inactive)
@@ -358,15 +360,15 @@ extension Lab12TimeMachineDesktop {
                 + SIMD4<Float>(0.369, 0.420, 0.482, 1) * m07
                 + SIMD4<Float>(0.36, 0.36, 0.40, 1) * m14
                 + s26 * m26
-            let headerSz: CGFloat = CGFloat(9.5 * (m01 + m07) + 11.0 * (m14 + m26))
+            let headerSz: CGFloat = CGFloat(9.5 * (m01 + m07) + 11.0 * m14 + 10.5 * m26)
             if w07 > 0.05 {
                 ctx.drawText(sbHeaderTitle, xPt: Float(sbR.minX + 10), yPt: Float(sbR.minY + 10), role: .bold, sizePt: headerSz, color: SIMD4(1, 1, 1, 0.82 * w07), clipPt: sbClip, layer: layer)
             }
             ctx.drawText(sbHeaderTitle, xPt: Float(sbR.minX + 10), yPt: Float(sbR.minY + 9), role: .bold, sizePt: headerSz, color: headerCol, opacity: wModern, clipPt: sbClip, layer: layer)
 
-            let rowStep: CGFloat = CGFloat(28.0 * m01 + 24.0 * (m07 + m14) + 28.0 * m26)
+            let rowStep: CGFloat = CGFloat(28.0 * m01 + 24.0 * (m07 + m14) + 26.0 * m26)
             let rowInsetX: CGFloat = CGFloat(6.0 * (m01 + m26))
-            let rowH: CGFloat = CGFloat(24.0 * (m01 + m26) + 22.0 * (m07 + m14))
+            let rowH: CGFloat = CGFloat(24.0 * m01 + 22.0 * (m07 + m14) + 23.0 * m26)
             let rowRad: Float = 4.0 * m01 + 0.0 * (m07 + m14) + 7.0 * m26
 
             for (i, folder) in SidebarFolder.allCases.enumerated() {
@@ -421,28 +423,31 @@ extension Lab12TimeMachineDesktop {
 
         let currentFiles = files(for: selectedFolder)
 
-        // Working Icon / List View Switcher (glides cleanly from right -> Snow Leopard left-toolbar -> right Yosemite/2026 Liquid Glass Capsule!)
-        func drawViewToggles(in strip: CGRect, btnW: CGFloat, btnH: CGFloat, opacity: Float) {
+        // Working Icon / List View Switcher (glides cleanly from right -> Snow Leopard left-toolbar -> right Yosemite / 2026 Unified Titlebar Capsule!)
+        func drawViewToggles(in strip: CGRect, btnW: CGFloat, btnH: CGFloat, opacity: Float, clip: CGRect) {
             guard opacity > 0.01 else { return }
             let invM = 1.0 / max(0.001, wModern)
             let m01 = w01 * invM, m07 = w07 * invM, m14 = w14 * invM, m26 = w26 * invM
             let mHist = m01 + m07 + m14
-            let rightIconsX = strip.maxX - btnW * 2 - 8
+            let rightIconsX = strip.maxX - btnW * 2 - CGFloat(8.0 * (1.0 - m26) + 10.0 * m26)
             let snowIconsX = bodyR.minX + 74
             let iconsX = rightIconsX + (snowIconsX - rightIconsX) * CGFloat(m07)
             let gapX: CGFloat = CGFloat(2.0 * (1.0 - m07))
             let viewIconsR = CGRect(x: iconsX.rounded(), y: (strip.midY - btnH * 0.5).rounded(), width: btnW, height: btnH)
             let viewListR = CGRect(x: viewIconsR.maxX + gapX, y: viewIconsR.minY, width: btnW, height: btnH)
 
-            // 2026 Liquid Glass unified toolbar capsule with neutral translucent selected pill (no Big Sur blue square!)
+            // 2026 Liquid Glass toolbar segmented capsule (rendered directly in window-local chrome so it never punches through to desktop wallpaper!)
             if m26 > 0.01 {
-                let capR = CGRect(x: viewIconsR.minX - 2, y: strip.midY - 12, width: (viewListR.maxX - viewIconsR.minX) + 4, height: 24)
-                ctx.withLockedModernChrome {
-                    ctx.addLiquidGlass(capR, radiusPt: 12.0, opacity: m26 * opacity, clipPt: bodyClip, layer: layer)
-                }
-                let selR = (isListView ? viewListR : viewIconsR).insetBy(dx: 0.5, dy: -0.5)
-                let selPillCol = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.09) : SIMD4<Float>(1, 1, 1, 0.14)
-                ctx.addRect(selR, radiusPt: Float(selR.height * 0.5), fill: selPillCol, opacity: m26 * opacity, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                let capH: CGFloat = 22.0
+                let capR = CGRect(x: viewIconsR.minX - 2, y: round(strip.midY - capH * 0.5), width: (viewListR.maxX - viewIconsR.minX) + 4, height: capH)
+                let capFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.085)
+                let capBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.11) : SIMD4<Float>(1, 1, 1, 0.16)
+                ctx.addRect(capR, radiusPt: Float(capH * 0.5), fill: capFill, border: capBord, borderWidthPt: 0.65, opacity: m26 * opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+                let selBase = isListView ? viewListR : viewIconsR
+                let selR = CGRect(x: selBase.minX, y: capR.minY + 2, width: selBase.width, height: capR.height - 4)
+                let selPillCol = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.88) : SIMD4<Float>(1, 1, 1, 0.16)
+                let selPillBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)
+                ctx.addRect(selR, radiusPt: Float(selR.height * 0.5), fill: selPillCol, border: selPillBord, borderWidthPt: 0.5, opacity: m26 * opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
             }
             if mHist > 0.01 {
                 let invH = 1.0 / mHist
@@ -493,9 +498,9 @@ extension Lab12TimeMachineDesktop {
                 let unselGlyph = tmLerp4(txtPrimary, s26, m26)
                 let gc = sel ? selGlyph : unselGlyph
                 let symCol = SIMD4<Float>(gc.x, gc.y, gc.z, gc.w * opacity)
-                ctx.drawSymbol(sym, centerXPt: Float(r.midX), centerYPt: Float(r.midY), pointSize: 10.5, role: .medium, color: symCol, clipPt: bodyClip, layer: layer)
+                ctx.drawSymbol(sym, centerXPt: Float(r.midX), centerYPt: Float(r.midY), pointSize: 10.5, role: .medium, color: symCol, clipPt: clip, layer: layer)
                 if wModern >= wClassic {
-                    ctx.registerHit(HitRegion(id: hid, rectPt: r, clipRectPt: bodyClip, zOrder: zBase + 8, role: .button, label: lbl, isSelected: sel))
+                    ctx.registerHit(HitRegion(id: hid, rectPt: r, clipRectPt: clip, zOrder: zBase + 16, role: .button, label: lbl, isSelected: sel))
                 }
             }
         }
@@ -503,21 +508,21 @@ extension Lab12TimeMachineDesktop {
         // MARK: Continuous Top Info / Subheader Strip + 2009 Snow Leopard & 2014 Yosemite Unified Full-Width Toolbar + Sliding Bottom Status Bar!
         let gutter97: CGFloat = 0.0
 
-        // 1984 System 1 3-column info bar (Geneva 9 regular) + crisp 1px/1px/1px double rule!
+        // 1984 System 1 3-column info bar (Geneva 9 regular) + crisp 1px/1px/1px double rule (inset 1pt so outer 1px black frame stays unbroken!)
         if w84 > 0.01 {
-            let infoR = CGRect(x: bodyR.minX, y: bodyR.minY, width: bodyR.width, height: 18)
+            let infoR = CGRect(x: bodyR.minX + 1, y: bodyR.minY, width: max(0, bodyR.width - 2), height: 18)
             ctx.addRect(infoR, fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
             let leftS = "\(currentFiles.count) items"
             let midS = "312K in disk"
             let rightS = "88K available"
             let midW = Float(ctx.atlas.measureWidth(text: midS, role: .regular, sizePt: 9.5))
             let rightW = Float(ctx.atlas.measureWidth(text: rightS, role: .regular, sizePt: 9.5))
-            ctx.drawText(leftS, xPt: Float(infoR.minX + 10), yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
+            ctx.drawText(leftS, xPt: Float(infoR.minX + 9), yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
             ctx.drawText(midS, xPt: Float(infoR.midX) - midW * 0.5, yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
-            ctx.drawText(rightS, xPt: Float(infoR.maxX - 10) - rightW, yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
-            ctx.addRect(CGRect(x: bodyR.minX, y: infoR.maxY, width: bodyR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: bodyR.minX, y: infoR.maxY + 1.0, width: bodyR.width, height: 1.0), fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: bodyR.minX, y: infoR.maxY + 2.0, width: bodyR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.drawText(rightS, xPt: Float(infoR.maxX - 9) - rightW, yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 1.0, width: infoR.width, height: 1.0), fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 2.0, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
         }
 
         // 1997 Platinum centered status strip (Geneva 10 regular) + crisp 1px beveled divider
@@ -574,17 +579,27 @@ extension Lab12TimeMachineDesktop {
                 ctx.addRect(CGRect(x: yosToolR.minX, y: yosToolR.maxY - 1, width: yosToolR.width, height: 1), fill: SIMD4(0.74, 0.74, 0.77, 1), opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
             }
             let subR = CGRect(x: contentX, y: bodyR.minY, width: max(40, bodyR.maxX - contentX), height: topBarH)
-            let subLabelW = wModern * (1.0 - w07 - w14)
+            let subLabelW = wModern * (1.0 - w07 - w14 - w26)
             if subLabelW > 0.01 {
-                let subLabel = w26 >= 0.5 ? "\(currentFiles.count) items" : "\(currentFiles.count) items · \(selectedFolder.title)"
+                let subLabel = "\(currentFiles.count) items · \(selectedFolder.title)"
                 ctx.drawText(subLabel, xPt: Float(subR.minX + 12), yPt: Float(subR.midY - 6.5), role: .regular, sizePt: 11.0, color: txtSecondary, opacity: subLabelW, maxWidthPt: max(20, subR.width - 94), clipPt: bodyClip, layer: layer)
-                // Omit hard toolbar hairline in 2026 Liquid Glass (borderless scroll-edge surface!)
-                let ruleA = subLabelW * (1.0 - w26)
-                if ruleA > 0.01 {
-                    ctx.addRect(CGRect(x: subR.minX, y: subR.maxY - 1, width: subR.width, height: 1), fill: hairline, opacity: ruleA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                }
+                ctx.addRect(CGRect(x: subR.minX, y: subR.maxY - 1, width: subR.width, height: 1), fill: hairline, opacity: subLabelW, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
             }
-            drawViewToggles(in: subR, btnW: CGFloat(29.0 * w07 + 28.0 * (1.0 - w07)), btnH: CGFloat(20.0 * (w07 + w14) + 22.0 * (1.0 - w07 - w14)), opacity: wModern)
+            // In 2026 Tahoe, view-mode capsule glides up into the unified 34pt titlebar opposite "Applications"!
+            let titleStripR = CGRect(x: contentX, y: rect.minY, width: max(40, rect.maxX - contentX), height: max(28, bodyR.minY - rect.minY))
+            let toggleY = subR.minY + (titleStripR.minY - subR.minY) * CGFloat(w26)
+            let toggleH = max(24, subR.height + (titleStripR.height - subR.height) * CGFloat(w26))
+            let toggleStrip = CGRect(x: contentX, y: toggleY, width: max(40, bodyR.maxX - contentX), height: toggleH)
+            let toggleClip = (w26 > 0.05) ? rect.intersection(deskClip) : bodyClip
+            drawViewToggles(in: toggleStrip, btnW: CGFloat(29.0 * w07 + 28.0 * (w01 + w14) + 26.0 * w26), btnH: CGFloat(20.0 * (w07 + w14) + 22.0 * w01 + 18.0 * w26), opacity: wModern, clip: toggleClip)
+
+            // Subtle 2026 Finder bottom status caption (zero wasted top row!)
+            if w26 > 0.05 {
+                let footTxt = "\(currentFiles.count) items, 412 GB available"
+                let fw = Float(ctx.atlas.measureWidth(text: footTxt, role: .regular, sizePt: 10.0))
+                let footMidX = Float(contentX + max(40, bodyR.maxX - contentX) * 0.5)
+                ctx.drawText(footTxt, xPt: footMidX - fw * 0.5, yPt: Float(bodyR.maxY - 17.0), role: .regular, sizePt: 10.0, color: txtSecondary, opacity: w26 * 0.80, clipPt: bodyClip, layer: layer)
+            }
         }
 
         // Content frame continuously tracks sidebar, header, Platinum gutter, and sliding Leopard footer!
@@ -742,25 +757,32 @@ extension Lab12TimeMachineDesktop {
                 ctx.registerHit(HitRegion(id: "tm_file_\(f.id)", rectPt: rowR, clipRectPt: filesClip, zOrder: zBase + 6, role: .row, label: f.name, isSelected: isSel))
             }
         } else {
-            let cellWTarget: CGFloat = CGFloat(92.0 * wClassic + 104.0 * wModern)
+            let cellWTarget: CGFloat = CGFloat(92.0 * wClassic + 104.0 * (w01 + w07 + w14) + 102.0 * w26)
             let cols = max(2, Int(floor(filesArea.width / cellWTarget)))
             let cellW = filesArea.width / CGFloat(cols)
-            let cellH: CGFloat = CGFloat(78.0 * wClassic + 86.0 * wModern)
-            let iconSz: CGFloat = CGFloat(36.0 * wClassic + 44.0 * wModern)
+            let cellH: CGFloat = CGFloat(78.0 * wClassic + 86.0 * (w01 + w07 + w14) + 88.0 * w26)
+            let iconSz: CGFloat = CGFloat(36.0 * wClassic + 44.0 * (w01 + w07 + w14) + 42.0 * w26)
             for (i, f) in currentFiles.enumerated() {
                 let col = i % cols
                 let row = i / cols
                 let cellR = CGRect(x: filesArea.minX + CGFloat(col) * cellW, y: filesArea.minY + CGFloat(row) * cellH, width: cellW, height: cellH)
                 if cellR.minY > filesClip.maxY { break }
                 let isSel = (selectedFileID == f.id)
-                let iconR = CGRect(x: (cellR.midX - iconSz * 0.5).rounded(), y: cellR.minY + 4, width: iconSz, height: iconSz)
+                let iconR = CGRect(x: (cellR.midX - iconSz * 0.5).rounded(), y: cellR.minY + CGFloat(4.0 * (1.0 - w26) + 8.0 * w26), width: iconSz, height: iconSz)
                 if isSel && wModern > 0.01 {
                     let invM = 1.0 / wModern
+                    let selBox26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.11)
                     let boxFill = SIMD4<Float>(0, 0, 0, 0.14) * ((w01 + w07) * invM)
                         + SIMD4<Float>(0.863, 0.863, 0.886, 1) * (w14 * invM)
-                        + SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.22) * (w26 * invM)
-                    let boxR: Float = 6.0 * ((w01 + w07) * invM) + 5.0 * (w14 * invM) + 12.0 * (w26 * invM)
-                    ctx.addRect(iconR.insetBy(dx: -5, dy: -5), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                        + selBox26 * (w26 * invM)
+                    let boxR: Float = 6.0 * ((w01 + w07) * invM) + 5.0 * (w14 * invM) + 10.0 * (w26 * invM)
+                    let padSel: CGFloat = CGFloat(5.0 * (1.0 - w26) + 4.0 * w26)
+                    ctx.addRect(iconR.insetBy(dx: -padSel, dy: -padSel), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                }
+                if ctx.isLightMode && w26 > 0.5 {
+                    ctx.withLockedModernChrome {
+                        ctx.addSoftShadow(iconR, radiusPt: 9.5, sigmaPt: 3.0, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.13 * w26), clipPt: filesClip, layer: layer)
+                    }
                 }
                 let finderAppKey: String
                 switch f.id {
@@ -795,7 +817,7 @@ extension Lab12TimeMachineDesktop {
                 let lblSz: CGFloat = CGFloat(10.5 * wClassic + 11.0 * wModern)
                 let padL: CGFloat = CGFloat(3.0 * wClassic + 5.0 * wModern)
                 let lw = min(cellW - 4, CGFloat(ctx.atlas.measureWidth(text: displayName, role: lblRole, sizePt: lblSz)) + padL * 2)
-                let lblGap: CGFloat = CGFloat(2.5 * wClassic + 5.5 * wModern)
+                let lblGap: CGFloat = CGFloat(2.5 * wClassic + 5.5 * (w01 + w07 + w14) + 8.0 * w26)
                 let lblH: CGFloat = CGFloat(15.0 * wClassic + 17.0 * wModern)
                 let lblR = CGRect(x: (cellR.midX - lw * 0.5).rounded(), y: iconR.maxY + lblGap, width: lw.rounded(), height: lblH)
                 if isSel {
@@ -863,8 +885,8 @@ extension Lab12TimeMachineDesktop {
         let x = bodyR.minX + 18.0
         let w = bodyR.width - 36.0
         let topPad: CGFloat = CGFloat(12.0 * (1.0 - w26) + 14.0 * w26)
-        let bottomClearance: CGFloat = CGFloat(14.0 * (1.0 - w26) + 26.0 * w26)
-        let flexTotal: CGFloat = 15.5 * 5 + 34 + 33 + 22 + 27 + 34 + 26 + 24
+        let bottomClearance: CGFloat = CGFloat(14.0 * (1.0 - w26) + 18.0 * w26)
+        let flexTotal: CGFloat = 15.5 * 5 + 34 + 33 + 22 + 27 + 34 + 30 + 24
         let k = max(0.74, min(1.0, (bodyR.height - topPad - 24 - bottomClearance) / flexTotal))
         var y = bodyR.minY + topPad
 
@@ -949,16 +971,16 @@ extension Lab12TimeMachineDesktop {
 
         // 4. Segmented Control
         section("SEGMENTED CONTROL")
-        _ = ctx.macSegmentedControl(idPrefix: "tm_set_seg", rect: CGRect(x: x, y: y, width: min(w, 300), height: 24), segments: ["General", "Display", "Sound"], selectedIndex: settingsSegment, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.macSegmentedControl(idPrefix: "tm_set_seg", rect: CGRect(x: x, y: y, width: min(w, 344), height: 24), segments: ["General", "Display", "Sound"], selectedIndex: settingsSegment, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         y += 34.0 * k
 
         // 5. Slider & Progress Bar
         section("SLIDER & PROGRESS")
-        let slW = min(w - 52, 260)
+        let slW = min(w - 46, 308)
         settingsSliderRect = CGRect(x: x, y: y, width: slW, height: 18)
         _ = ctx.macSlider(id: "tm_set_slider", rect: settingsSliderRect, value: settingsSlider, tickCount: 5, isDragging: false, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         ctx.drawText("\(Int((settingsSlider * 100).rounded()))%", xPt: Float(settingsSliderRect.maxX + 12), yPt: Float(y + 1), role: readoutRole, sizePt: readoutSz, color: valueCol, clipPt: bodyClip, layer: layer)
-        y += 26.0 * k
+        y += 30.0 * k
         ctx.macProgressBar(rect: CGRect(x: x, y: y, width: slW, height: 14), progress: settingsSlider, isWindowActive: isActive, clipPt: bodyClip, layer: layer)
         y += 24.0 * k
 
@@ -1051,10 +1073,11 @@ extension Lab12TimeMachineDesktop {
         )
         let bodyClip = bodyR.intersection(deskClip)
 
-        if w14 > 0.01 {
+        let aboutYosA = w14 * (1.0 - w26)
+        if aboutYosA > 0.01 {
             let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
-            let botR: Float = (5.5 * w14 + 16.0 * w26) * uiScale
-            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: SIMD4(0.925, 0.925, 0.933, 1), opacity: w14, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            let botR: Float = (5.5 * w14 + 15.0 * w26) * uiScale
+            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: SIMD4(0.925, 0.925, 0.933, 1), opacity: aboutYosA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
         }
 
         if w01 > 0.01 {

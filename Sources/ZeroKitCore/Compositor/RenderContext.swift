@@ -1549,6 +1549,8 @@ public final class RenderContext {
         case windowBackground = 1.0
         /// Exact macOS 27.2 `NSVisualEffectView.Material.underWindowBackground` / `.sidebar` (`blur=30`, `sat=2.4`, `#282828@0.80`, `lightenBlend 0.140`, `Chameleon=0.05`).
         case underWindowBackground = 2.0
+        /// Authentic macOS 26/27 borderless top menu bar progressive blur & tonal scrim fading seamlessly into the wallpaper (zero bottom edge!).
+        case menuBarProgressiveScrim = 3.0
     }
 
     /// Mode 8: Live-reversed macOS 27.2 window/sidebar material sampling the shared blur pyramid.

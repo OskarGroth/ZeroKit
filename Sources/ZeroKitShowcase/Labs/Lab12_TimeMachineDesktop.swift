@@ -300,7 +300,7 @@ public final class Lab12TimeMachineDesktop {
 
         let dockCount = dockIconScales.count
         let uiScale = Float(min(1.0, max(0.72, min(desktopRect.width / 1000.0, desktopRect.height / 560.0))))
-        let baseStep: Float = 50.0 * uiScale
+        let baseStep: Float = 42.0 * uiScale
         let totalW = Float(dockCount) * baseStep
         let fallbackStartX = Float(dockBarRect.midX) - totalW * 0.5 + baseStep * 0.5
         for i in 0..<dockCount {
@@ -323,18 +323,21 @@ public final class Lab12TimeMachineDesktop {
             }
         }
 
-        if let dev = device { iconDevice = dev }
-        if !wallpapersUploaded, let dev = device {
-            wallpapersUploaded = true
-            wallpaperAqua2001 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2001_aqua.jpg", device: dev)
-            wallpaperLeopard2007 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2007_leopard.jpg", device: dev)
-            wallpaperYosemite2014 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2014_yosemite.jpg", device: dev)
-            let assets = ShowcasePhotoLibrary.shared.assets
-            let idx = assets.firstIndex(where: { $0.title.localizedCaseInsensitiveContains("Reinefjord") }) ?? 0
-            wallpaperGlass2026 = ShowcasePhotoLibrary.shared.texture(at: idx, device: dev)
-        }
+        ensureWallpapersLoaded(device: device)
 
         return active
+    }
+
+    private func ensureWallpapersLoaded(device: MTLDevice?) {
+        if let dev = device { iconDevice = dev }
+        guard !wallpapersUploaded, let dev = device ?? iconDevice else { return }
+        wallpapersUploaded = true
+        wallpaperAqua2001 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2001_aqua.jpg", device: dev)
+        wallpaperLeopard2007 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2007_leopard.jpg", device: dev)
+        wallpaperYosemite2014 = ShowcasePhotoLibrary.shared.resourceTexture(named: "era_2014_yosemite.jpg", device: dev)
+        let assets = ShowcasePhotoLibrary.shared.assets
+        let idx = assets.firstIndex(where: { $0.title.localizedCaseInsensitiveContains("Reinefjord") }) ?? 0
+        wallpaperGlass2026 = ShowcasePhotoLibrary.shared.texture(at: idx, device: dev)
     }
 
 
@@ -347,7 +350,7 @@ public final class Lab12TimeMachineDesktop {
         pointerPt: CGPoint?,
         device: MTLDevice? = nil
     ) {
-        if let dev = device { iconDevice = dev }
+        ensureWallpapersLoaded(device: device)
         let pad: CGFloat = 14.0
         let syncSW = (temporalVortexEnabled && !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold)
             ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
@@ -384,7 +387,7 @@ public final class Lab12TimeMachineDesktop {
         let finderH: CGFloat = min(deskR.height - 96, max(220, finderZoomed ? defaultFinderH : (finderCustomSize?.height ?? defaultFinderH)))
 
         let defaultSettingsW: CGFloat = min(deskR.width - 40, 412)
-        let defaultSettingsH: CGFloat = min(deskR.height - 108, 356)
+        let defaultSettingsH: CGFloat = min(deskR.height - 96, 388)
         let settingsW: CGFloat = min(deskR.width - 28, max(370, settingsCustomSize?.width ?? defaultSettingsW))
         let settingsH: CGFloat = min(deskR.height - 96, max(330, settingsCustomSize?.height ?? defaultSettingsH))
 
@@ -446,8 +449,6 @@ public final class Lab12TimeMachineDesktop {
                 layer: .baseChrome
             )
         }
-        // Subtle crisp desktop bezel border
-        ctx.addRect(deskR, radiusPt: desktopCornerR, fill: .zero, border: sw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 0.18), borderWidthPt: sw.w84 > 0.5 ? 1.5 : 1.0, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
         ctx.registerHit(HitRegion(id: "tm_desktop_bg", rectPt: deskR, clipRectPt: deskR, zOrder: 1, role: .group, label: "macOS Desktop"))
 
         // 2B. DESKTOP ICONS (Right edge — clickable & draggable!)
@@ -495,6 +496,12 @@ public final class Lab12TimeMachineDesktop {
 
         // 2E. TOP macOS MENU BAR & LIVE DROPDOWN MENUS
         buildMenuBar(ctx: ctx, deskR: deskR, sw: sw, hoveredID: hoveredID)
+
+        // Crisp outer desktop stage bezel drawn on top of menu bar & wallpaper (adaptive for Dark & Light Mode!)
+        let bezelCol: SIMD4<Float> = (sw.w84 > 0.5)
+            ? SIMD4(0, 0, 0, 1)
+            : (ctx.isLightMode ? SIMD4(0, 0, 0, 0.14) : SIMD4(1, 1, 1, 0.16))
+        ctx.addRect(deskR, radiusPt: desktopCornerR, fill: .zero, border: bezelCol, borderWidthPt: sw.w84 > 0.5 ? 1.5 : 1.0, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
     }
 
     // MARK: - Top Locked-Modern Time Machine Scrubber

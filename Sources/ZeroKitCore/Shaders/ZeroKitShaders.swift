@@ -1880,7 +1880,21 @@ fragment float4 uiSurfaceFragment(
         float variant = in.params2.y;
         float3 col = float3(0.0);
 
-        if (variant < 0.5) {
+        if (variant > 2.5) {
+            // Variant 3: Authentic macOS 26/27 borderless top menu bar progressive blur scrim (zero hard bottom edge!)
+            float yPt = max(0.0, in.localTopLeft.y / backing);
+            float hPt = max(24.0, (in.rect.w / backing) - rPt);
+            float t = saturate(yPt / hPt);
+            float erfcMask = 0.5 * approxErfc((yPt - hPt * 0.48) / (1.41421356 * (hPt * 0.22)));
+            float mask = saturate(erfcMask * smoothstep(1.0, 0.80, t));
+            if (mask <= 0.002) discard_fragment();
+            float lod = mix(0.0, 2.35, mask);
+            float4 bRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(lod));
+            float3 bRGB = (bRaw.a > 1e-4) ? saturate(bRaw.rgb / bRaw.a) : chamRGB;
+            float3 scrimRGB = (in.fillColor.a > 0.001) ? mix(bRGB, in.fillColor.rgb, saturate(in.fillColor.a * mask)) : bRGB;
+            float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
+            return float4(saturate(scrimRGB + dither), coverage * mask * opacity);
+        } else if (variant < 0.5) {
             // Variant 0: EXACT macOS 27.2 NSGlassEffectView Sidebar (White=0.50, Black=0.10, Sat=0.60, Blur=10, OuterRefr=0, Bleed=0!)
             float negD = max(-dPt, 0.0);
             float innerDisp = appleRefractionOffset(negD, 1.0 / 20.0, -60.0 * saturate(glassStrength));
@@ -3021,10 +3035,11 @@ vertex GlyphVertexOut glyphQuadVertex(
         float h = sliceMode;
         float arStr = frame.stage3D2.z;
         if (arStr > 0.01) {
-            // 3D AR Continuous Solid/Crystal Extrusion Slice (per-pixel normal lighting in glyphQuadFragment — ZERO "3 layers"!)
+            // 3D AR Continuous Solid/Crystal Extrusion Slice (smooth dissolve to 0 before arStr=0.01 -> zero exit flash!)
             liftZPx *= depthScale;
             outSliceH = h;
-            outColor = float4(roomTint, g.color.a * mix(0.92, 0.98, smoothstep(0.0, 0.25, h)) * arStr);
+            float wallFade = smoothstep(0.04, 0.28, arStr);
+            outColor = float4(roomTint, g.color.a * mix(0.92, 0.98, smoothstep(0.0, 0.25, h)) * wallFade);
         } else {
             // Solid 3D Extruded Letterpress Side-Wall slice (non-AR fallback)
             float isLight = frame.aux.y;

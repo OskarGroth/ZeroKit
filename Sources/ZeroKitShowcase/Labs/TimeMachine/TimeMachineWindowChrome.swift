@@ -50,14 +50,14 @@ extension Lab12TimeMachineDesktop {
         let wModern = w01 + w07 + w14 + w26
         let wOpaque = w84 + w97 + w01 + w07 + w14
 
-        // Authentic per-era window corner radii (2026 Liquid Glass: exact concentric 18pt on unified-toolbar Finder, 16pt on standard/utility windows!):
-        // 1984: 0/0 · 1997: 0/0 · 2001: 5pt/0pt · 2009: 5pt/0pt · 2014: 5.5pt all 4 · 2026: 18pt/16pt continuous all 4
+        // Authentic per-era window corner radii & exact concentric 2026 miniature Tahoe proportions:
+        // Finder: 17pt corner radius + 34pt unified titlebar + 10pt traffic lights at startX=12 -> center (17, 17)!
+        // Settings/Utility: 15pt corner radius + 30pt titlebar + 10pt traffic lights at startX=10 -> center (15, 15)!
         let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
-        let rad26: Float = (hasUnifiedToolbar ? 18.0 : 16.0) * uiScale
+        let rad26: Float = (hasUnifiedToolbar ? 17.0 : 15.0) * uiScale
         let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14) * uiScale + rad26 * w26
         let botR: Float = (5.5 * w14) * uiScale + rad26 * w26
-        // Authentic per-era titlebar heights: 1984=20, 1997=22, 2001=22, 2009=22, 2014=22, 2026=36 (toolbar) / 32 (standard) for exact concentric traffic lights!
-        let titleH26: Float = hasUnifiedToolbar ? 36.0 : 32.0
+        let titleH26: Float = hasUnifiedToolbar ? 34.0 : 30.0
         let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + titleH26 * w26)
 
         let black = SIMD4<Float>(0, 0, 0, 1)
@@ -115,7 +115,7 @@ extension Lab12TimeMachineDesktop {
             let blend14: Float = w14 / max(0.001, w14 + w26)
             let blendTint: SIMD4<Float>? = blend14 > 0.005 ? tmHex(0xF6F6F6, blend14) : nil
             let rim14 = SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
-            let rim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.14)
+            let rim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
             let outerRim = lerpColor(rim26, rim14, blend14)
             ctx.addAppleWindowMaterial(
                 rect,
@@ -124,7 +124,7 @@ extension Lab12TimeMachineDesktop {
                 tint: blendTint,
                 border: outerRim,
                 borderWidthPt: 0.75,
-                continuous: true,
+                continuous: false,
                 clipPt: deskClip,
                 layer: layer
             )
@@ -294,36 +294,58 @@ extension Lab12TimeMachineDesktop {
             }
         }
 
-        // MARK: 4. 2026 Full-Height NSGlassEffectView Sidebar (smoothly rises up behind traffic lights from 2014 -> 2026!)
+        // MARK: 4. 2026 Tahoe Floating Rounded Liquid Glass Sidebar Card (concentric 6pt inset inside window frame!)
         if w26 > 0.005 {
-            let outerRim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.14)
             if sidebarWidth > 10 {
-                // Sidebar rises smoothly from below the Yosemite titlebar (tbR.maxY) up to full window height (rect.minY)!
+                // Smoothly morphs from flush Yosemite sidebar (0pt inset) to 6pt-inset floating rounded Tahoe Liquid Glass card!
+                let sbInset: CGFloat = 6.0 * CGFloat(w26)
                 let sbTopY = rect.minY + (tbR.maxY - rect.minY) * CGFloat(1.0 - w26)
-                let sbFullClip = CGRect(x: rect.minX, y: sbTopY, width: sidebarWidth, height: max(0, rect.maxY - sbTopY)).intersection(deskClip)
+                let sbCardR = CGRect(
+                    x: rect.minX + sbInset,
+                    y: sbTopY + sbInset,
+                    width: max(20, sidebarWidth - sbInset * 2),
+                    height: max(40, rect.maxY - sbTopY - sbInset * 2)
+                )
+                let sbRad: Float = max(6.0, topR - Float(sbInset))
                 let blend14: Float = w14 / max(0.001, w14 + w26)
                 let sbTint: SIMD4<Float>? = blend14 > 0.005 ? SIMD4<Float>(0.918, 0.925, 0.937, blend14 * 0.92) : nil
+                let sbBorder26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
+                ctx.withLockedModernChrome {
+                    ctx.addSoftShadow(
+                        sbCardR,
+                        radiusPt: sbRad,
+                        sigmaPt: 6.0,
+                        offsetYPt: 2.0,
+                        color: SIMD4<Float>(0, 0, 0, (bodyIsDark26 ? 0.24 : 0.08) * w26),
+                        clipPt: deskClip,
+                        layer: layer
+                    )
+                }
                 ctx.addAppleWindowMaterial(
-                    rect,
-                    radiusPt: topR,
+                    sbCardR,
+                    radiusPt: sbRad,
                     variant: .sidebarGlass,
                     tint: sbTint,
-                    border: outerRim26,
-                    borderWidthPt: 0.75,
-                    continuous: true,
+                    border: sbBorder26,
+                    borderWidthPt: 0.65,
+                    continuous: false,
                     opacity: w26,
-                    clipPt: sbFullClip,
+                    clipPt: deskClip,
                     layer: layer
                 )
-                let sepCol = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.098 * w26) : SIMD4<Float>(0, 0, 0, 0.098 * w26)
-                ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                // Fade out flush vertical divider as floating Tahoe sidebar card separates from outer border
+                let flushDivA = (1.0 - w26) * w26 * 2.0
+                if flushDivA > 0.01 {
+                    let sepCol = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.098 * flushDivA) : SIMD4<Float>(0, 0, 0, 0.098 * flushDivA)
+                    ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                }
 
-                // Circular frosted sidebar-toggle glyph fades in cleanly once the rising sidebar reaches the titlebar
+                // Circular frosted sidebar-toggle glyph: exact concentric 16x16pt (3pt top & right inset matching 11pt sidebar corner radius!)
                 let togA = max(0, min(1, (w26 - 0.45) / 0.40))
                 if togA > 0.01 {
-                    let togR = CGRect(x: rect.minX + sidebarWidth - 30, y: tbR.midY - 11, width: 22, height: 22)
-                    ctx.addRect(togR, radiusPt: 11, fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.08 * togA) : SIMD4(0, 0, 0, 0.05 * togA), border: bodyIsDark26 ? SIMD4(1, 1, 1, 0.14 * togA) : SIMD4(0, 0, 0, 0.10 * togA), borderWidthPt: 0.6, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                    ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 10.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.78 * togA) : SIMD4(0, 0, 0, 0.68 * togA), clipPt: deskClip, layer: layer)
+                    let togR = CGRect(x: sbCardR.maxX - 19.0, y: tbR.midY - 8.0, width: 16, height: 16)
+                    ctx.addRect(togR, radiusPt: 8, fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.08 * togA) : SIMD4(0, 0, 0, 0.05 * togA), border: bodyIsDark26 ? SIMD4(1, 1, 1, 0.14 * togA) : SIMD4(0, 0, 0, 0.09 * togA), borderWidthPt: 0.6, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                    ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 8.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.78 * togA) : SIMD4(0, 0, 0, 0.68 * togA), clipPt: deskClip, layer: layer)
                 }
             }
             // Note: 2026 Liquid Glass removes hard horizontal titlebar hairlines in favor of clean borderless scroll-edge surfaces!
@@ -377,8 +399,8 @@ extension Lab12TimeMachineDesktop {
             let m01 = w01 * invM, m07 = w07 * invM, m14 = w14 * invM, m26 = w26 * invM
             let glossW = m01 + m07
             let flatW = m14 + m26
-            let dotSz: CGFloat = CGFloat(13.0 * m01 + 12.5 * m07 + 12.0 * flatW)
-            let spacing: CGFloat = CGFloat(21.0 * m01 + 20.0 * (m07 + flatW))
+            let dotSz: CGFloat = CGFloat(13.0 * m01 + 12.5 * m07 + 12.0 * m14 + 10.0 * m26)
+            let spacing: CGFloat = CGFloat(21.0 * m01 + 20.0 * (m07 + m14) + 17.0 * m26)
             let startX26: Float = hasUnifiedToolbar ? 12.0 : 10.0
             let startX: CGFloat = CGFloat(9.0 * (m01 + m07 + m14) + startX26 * m26)
             let canMinZoom = isActive && !isUtilityDialog
@@ -453,9 +475,9 @@ extension Lab12TimeMachineDesktop {
             }
         }
 
-        // MARK: 6. Continuous Window Title (Centered -> smoothly glides right of full-height 2026 sidebar!)
-        let titleRole: FontRole = (w84 >= 0.5) ? .bold : (w97 >= 0.5 ? .semibold : (w26 >= 0.5 ? .bold : .regular))
-        let titleSz: CGFloat = CGFloat(12.0 * wClassic + 13.0 * wModern)
+        // MARK: 6. Continuous Window Title (Centered -> smoothly glides right of floating 2026 sidebar!)
+        let titleRole: FontRole = (w84 >= 0.5) ? .bold : ((w97 >= 0.5 || w26 >= 0.5) ? .semibold : .regular)
+        let titleSz: CGFloat = CGFloat(12.0 * wClassic + 13.0 * (w01 + w07 + w14) + 12.0 * w26)
         let tw = Float(ctx.atlas.measureWidth(text: title, role: titleRole, sizePt: titleSz))
         if wClassic > 0.01 && isActive {
             // Crisp title plate interrupting the 1984 stripes / 1997 Platinum 6 grooves (16pt aligns evenly with Platinum grooves!)
@@ -495,7 +517,8 @@ extension Lab12TimeMachineDesktop {
         }
         ctx.drawText(title, xPt: titleX, yPt: titleY, role: titleRole, sizePt: titleSz, color: titleCol, clipPt: tbClip, layer: layer)
 
-        ctx.registerHit(HitRegion(id: titlebarHitID, rectPt: CGRect(x: tbR.minX + 66, y: tbR.minY, width: max(40, tbR.width - 130), height: tbR.height), clipRectPt: deskClip, zOrder: zBase + 10, role: .group, label: "\(title) Titlebar"))
+        // Full-width titlebar drag region (zBase + 10); close/min/zoom buttons sit above at zBase + 15!
+        ctx.registerHit(HitRegion(id: titlebarHitID, rectPt: tbR, clipRectPt: deskClip, zOrder: zBase + 10, role: .group, label: "\(title) Titlebar"))
         ctx.registerHit(HitRegion(id: "\(titlebarHitID)_body", rectPt: rect, clipRectPt: deskClip, zOrder: zBase, role: .group, label: title))
 
         return contentR

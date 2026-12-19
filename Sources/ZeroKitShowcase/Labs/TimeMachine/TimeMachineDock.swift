@@ -87,10 +87,10 @@ extension Lab12TimeMachineDesktop {
             ("tm_dock_5", "trash", "Trash", "trash.fill", SIMD4(0.72, 0.75, 0.80, 1), false)
         ]
 
-        let baseIcon: CGFloat = 50.0 * uiScale
-        let iconGap: CGFloat = 5.0 * uiScale
+        let baseIcon: CGFloat = 42.0 * uiScale
+        let iconGap: CGFloat = 5.5 * uiScale
         let dividerPad: CGFloat = 14.0 * uiScale
-        let sidePad: CGFloat = 9.0 * uiScale
+        let sidePad: CGFloat = 10.0 * uiScale
 
         var iconSizes: [CGFloat] = []
         iconSizes.reserveCapacity(apps.count)
@@ -103,12 +103,12 @@ extension Lab12TimeMachineDesktop {
         }
 
         let dockW = min(deskR.width - 28, sumIconWidths + CGFloat(apps.count - 1) * iconGap + dividerPad + sidePad * 2)
-        let dockH: CGFloat = 60.0 * uiScale
+        let dockH: CGFloat = 56.0 * uiScale
 
         // Smooth continuous elevation & slide-in:
         // - 2001 Aqua, 2007 Leopard, 2014 Yosemite: FLUSH to bottom edge (0pt gap, matching all 3 real references!)
-        // - 2026 Liquid Glass: smoothly floats 10pt above the bottom edge!
-        let floatGap = CGFloat(d26) * 10.0 * uiScale
+        // - 2026 Liquid Glass: smoothly floats 8pt above the bottom edge!
+        let floatGap = CGFloat(d26) * 8.0 * uiScale
         let slideInY = CGFloat(1.0 - dockVis) * 52.0 * uiScale
         let dockY = deskR.maxY - dockH - floatGap + slideInY
         let dockR = CGRect(x: deskR.midX - dockW * 0.5, y: dockY, width: dockW, height: dockH)
@@ -120,7 +120,7 @@ extension Lab12TimeMachineDesktop {
         // Across 2001 -> 2007 -> 2014 -> 2026, ONE continuous physical Dock shape morphs its width,
         // horizon height, 3D perspective trapezoid slant, top/bottom corner radii, bottom lift, and material!
         let sideExt: CGFloat = (6.0 * CGFloat(d01) + 26.0 * CGFloat(d07) + 2.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
-        let topInset: CGFloat = (4.0 * CGFloat(d01) + 20.0 * CGFloat(d07) + 3.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
+        let topInset: CGFloat = (2.0 * CGFloat(d01) + 22.0 * CGFloat(d07) + 0.0 * CGFloat(d14) + 0.0 * CGFloat(d26)) * uiScale
 
         if d26 <= 0.005 {
             // 2001 Aqua (5pt top corners) <-> 2007 Leopard 3D Perspective Mirror Shelf <-> 2014 Yosemite Frosted Slab (5.5pt top corners):
@@ -154,10 +154,10 @@ extension Lab12TimeMachineDesktop {
                 width: dockR.width + sideExt * 2,
                 height: dockR.height - topInset + flushExt
             )
-            let morphRad = Float(5.5 * (1.0 - t26) + 18.0 * t26) * Float(uiScale)
+            let morphRad = Float(5.5 * (1.0 - t26) + 16.5 * t26) * Float(uiScale)
             if t26 > 0.02 {
                 ctx.withLockedModernChrome {
-                    ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
+                    ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.18 : 0.38), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
                 }
             }
             ctx.withLockedModernChrome {
@@ -186,8 +186,8 @@ extension Lab12TimeMachineDesktop {
                 if straightW > 0.01 {
                     let divCol: SIMD4<Float> = (d01 > 0.5 || d14 > 0.5)
                         ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW)
-                        : SIMD4<Float>(1, 1, 1, 0.38 * straightW)
-                    ctx.addRect(CGRect(x: divX, y: dockR.minY + 11 * uiScale, width: 1.0, height: dockH - 22 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                        : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW))
+                    ctx.addRect(CGRect(x: divX, y: dockR.minY + 9 * uiScale, width: 1.0, height: dockH - 18 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 let crossW = d07 * dockVis
                 if crossW > 0.01 {
@@ -211,8 +211,9 @@ extension Lab12TimeMachineDesktop {
             let cx = curX + sz * 0.5
             centersX.append(Float(cx))
 
-            // Smooth icon baseline: tight plush macOS 26 Dock fill (8pt bottom margin for running dot), slightly higher in Snow Leopard for full glass mirror reflection!
-            let baseOffset = CGFloat(8.0 * (1.0 - d07) + 12.5 * d07) * uiScale
+            // Smooth icon baseline: balanced top & bottom breathing room across Aqua (8.5pt), Snow Leopard 3D glass table (11.5pt),
+            // Yosemite frosted slab (8.5pt), and 2026 Liquid Glass capsule (8.5pt) so 42pt icons sit plushly centered inside 56pt dock!
+            let baseOffset = CGFloat(8.5 * (1.0 - d07) + 11.5 * d07) * uiScale
             let baseBottomY = dockR.maxY - baseOffset
             let lift = (sc - 1.0) * 14.0 * uiScale
             let ir = CGRect(x: curX, y: baseBottomY - sz - lift, width: sz, height: sz)
@@ -259,11 +260,12 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: ledY - 1.3 * uiScale, width: 4.4 * uiScale, height: 2.6 * uiScale), radiusPt: Float(1.3 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 if d14 > 0.01 {
-                    // Authentic 2014 Yosemite crisp small dark dot right beneath running app!
-                    ctx.addRect(CGRect(x: cx - 2.0 * uiScale, y: dockR.maxY - 5.2 * uiScale, width: 4.0 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.10, 0.11, 0.14, 0.88 * d14 * dockVis), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    // Authentic 2014 Yosemite crisp small dark dot cleanly centered beneath running app!
+                    ctx.addRect(CGRect(x: cx - 1.8 * uiScale, y: dockR.maxY - 5.6 * uiScale, width: 3.6 * uiScale, height: 3.6 * uiScale), radiusPt: Float(1.8 * uiScale), fill: SIMD4(0.10, 0.11, 0.14, 0.88 * d14 * dockVis), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 if d26 > 0.01 {
-                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: dockR.maxY - 5.2 * uiScale, width: 4.4 * uiScale, height: 4.4 * uiScale), radiusPt: Float(2.2 * uiScale), fill: ctx.palette.textPrimary, opacity: d26 * dockVis * 0.88, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    // Cleanly centered 3.4pt Liquid Glass running dot (3.0pt above bottom specular glass bevel, zero clipping!)
+                    ctx.addRect(CGRect(x: cx - 1.7 * uiScale, y: dockR.maxY - 6.4 * uiScale, width: 3.4 * uiScale, height: 3.4 * uiScale), radiusPt: Float(1.7 * uiScale), fill: ctx.palette.textPrimary, opacity: d26 * dockVis * 0.88, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
             }
 

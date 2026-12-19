@@ -718,41 +718,46 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let isCompactHeader = chosen.headerH < 72
         let colW = (stage.width - CGFloat(chosen.marginX * 2) - CGFloat(chosen.colGap)) * 0.5
         let header2DAlpha = max(0.0, 1.0 - tAR * 2.5)
+        let unifiedHeadPt: CGFloat = isCompactHeader ? max(22.0, chosen.titlePt + 4.0) : (stage.height < 520 ? 30.0 : 35.0)
         if header2DAlpha > 0.01 {
-            let titleMaxW = (t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2))
-            ctx.drawText("EDITORIAL REFLOW · CLICK TO EDIT & SELECT", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.accent, opacity: header2DAlpha, layer: textLayer)
-            ctx.drawText("Drag the glass sphere, or type right into the live spread.", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 23 : 40), role: .serifMedium, sizePt: chosen.titlePt, color: ctx.palette.textPrimary, opacity: header2DAlpha, maxWidthPt: titleMaxW, layer: textLayer)
+            ctx.drawText("EDITORIAL REFLOW · DRAG THE ORB OR TYPE LIVE", xPt: Float(stage.minX) + chosen.marginX, yPt: Float(stage.minY) + (isCompactHeader ? 8 : 16), role: .semibold, sizePt: isCompactHeader ? 9.0 : 10.0, color: ctx.palette.accent, opacity: header2DAlpha, layer: textLayer)
             if t3D > 0.001 {
                 let folio = "3D OPEN-BOOK METAL SPREAD · 120 HZ"
-                let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5))
-                ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 10 : 22), role: .semibold, sizePt: isCompactHeader ? 9.5 : 10.5, color: ctx.palette.textMuted, opacity: t3D * header2DAlpha, layer: textLayer)
+                let fw = Float(ctx.atlas.measureWidth(text: folio, role: .semibold, sizePt: isCompactHeader ? 9.0 : 10.0))
+                ctx.drawText(folio, xPt: Float(stage.maxX) - chosen.marginX - fw, yPt: Float(stage.minY) + (isCompactHeader ? 8 : 16), role: .semibold, sizePt: isCompactHeader ? 9.0 : 10.0, color: ctx.palette.textMuted, opacity: t3D * header2DAlpha, layer: textLayer)
                 let rightSub = "True 1/w perspective typography with live ray–plane editing."
                 let rsw = Float(ctx.atlas.measureWidth(text: rightSub, role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0)))
-                ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 43), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85 * header2DAlpha, maxWidthPt: colW, layer: textLayer)
+                ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 42), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85 * header2DAlpha, maxWidthPt: colW, layer: textLayer)
 
-                let ruleY = stage.minY + CGFloat(chosen.headerH - 16)
+                let ruleY = stage.minY + CGFloat(chosen.headerH - 12)
                 ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
                 ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
             } else {
-                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 16), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 12), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
             }
         }
-        // Seamless AR sculptural headline & desk folio fading in cleanly aligned above Column 1 (zero overlap at any mid-morph frame!)
-        let arHeadAlpha = max(0.0, min(1.0, (tAR - 0.14) / 0.55))
-        if arHeadAlpha > 0.01 {
-            let arCol0X = Float(stage.midX) - Float(colW) * 0.56
+        // Single unified editorial title across 2D, 3D Book, and 3D AR: smoothly lifts off the page and extrudes into 3D crystal with ZERO text swap!
+        do {
             let baseCol0X = Float(stage.minX) + chosen.marginX
+            let arCol0X = Float(stage.midX) - Float(colW) * 0.56
             let headX = baseCol0X + (arCol0X - baseCol0X) * tAREase
-            let headPt: CGFloat = stage.height < 520 ? 34.0 : 42.0
+            let baseTitleY = Float(stage.minY) + (isCompactHeader ? 18.0 : 30.0)
             let baseTextTop = Float(stage.minY) + chosen.headerH
             let arTopTarget = Float(stage.minY) + (stage.height < 520 ? 112.0 : 128.0)
             let curTextTop = baseTextTop * (1.0 - tAREase) + arTopTarget * tAREase
-            let headY = curTextTop - (stage.height < 520 ? 48.0 : 54.0)
-            ctx.drawText("Living Typography", xPt: headX, yPt: headY, role: .serifMedium, sizePt: headPt, color: SIMD4<Float>(0.96, 0.98, 1.0, 0.99), opacity: arHeadAlpha, clipPt: spreadClip, layer: textLayer)
+            let arHeadY = curTextTop - (stage.height < 520 ? 44.0 : 50.0)
+            let headY = baseTitleY * (1.0 - tAREase) + arHeadY * tAREase
+            let pearlInk = SIMD4<Float>(0.96, 0.98, 1.0, 0.99)
+            let headColor = ctx.palette.textPrimary * (1.0 - tAREase) + pearlInk * tAREase
+            let titleMaxW: CGFloat? = (tAR > 0.01) ? nil : ((t3D > 0.001) ? colW : (stage.width - CGFloat(chosen.marginX * 2)))
+            ctx.drawText("Living Typography", xPt: headX, yPt: headY, role: .serifMedium, sizePt: unifiedHeadPt, color: headColor, maxWidthPt: titleMaxW, clipPt: spreadClip, layer: textLayer)
 
-            let folioStr = "27"
-            let fw = Float(ctx.atlas.measureWidth(text: folioStr, role: .serifMedium, sizePt: 15.0))
-            ctx.drawText(folioStr, xPt: headX + Float(colW) * 0.5 - fw * 0.5, yPt: Float(deskHorizonY) - 30.0, role: .serifMedium, sizePt: 15.0, color: SIMD4<Float>(0.96, 0.97, 1.0, 0.96), opacity: arHeadAlpha, clipPt: spreadClip, layer: textLayer)
+            let arFolioAlpha = max(0.0, min(1.0, (tAR - 0.18) / 0.50))
+            if arFolioAlpha > 0.01 {
+                let folioStr = "27"
+                let fw = Float(ctx.atlas.measureWidth(text: folioStr, role: .serifMedium, sizePt: 15.0))
+                ctx.drawText(folioStr, xPt: headX + Float(colW) * 0.5 - fw * 0.5, yPt: Float(deskHorizonY) - 30.0, role: .serifMedium, sizePt: 15.0, color: SIMD4<Float>(0.96, 0.97, 1.0, 0.96), opacity: arFolioAlpha, clipPt: spreadClip, layer: textLayer)
+            }
         }
 
         let textTop = Float(stage.minY) + chosen.headerH

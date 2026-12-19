@@ -975,9 +975,9 @@ public final class Compositor {
                             drawCalls += 1
                         }
                     }
-                    let sliceCount = min(140, max(72, Int(arExtrudePx * 3.5)))
+                    let sliceCount = min(140, max(0, Int(ceilf(arExtrudePx * 3.5))))
                     for sIdx in 0..<sliceCount {
-                        let h = Float(sIdx) / Float(sliceCount)
+                        let h = Float(sIdx) / Float(max(1, sliceCount))
                         drawARDepthSlice(stage3D2: SIMD4<Float>(h * arExtrudePx, max(0.002, min(0.996, h)), arStr, arExtrudePx))
                     }
                     drawARDepthSlice(stage3D2: SIMD4<Float>(arExtrudePx, 1.0, arStr, arExtrudePx))
@@ -1267,9 +1267,9 @@ public final class Compositor {
                     // Steps 3 & 4 (hardware Z-buffered 3D extruded crystal walls + front face) execute in Pass 0.5
                     // with a `.depth32Float` depth attachment for exact inter-letter and inter-line 3D occlusion!
                     if layerIdx != 2 {
-                        let sliceCount = min(140, max(72, Int(extrudePx * 3.5)))
+                        let sliceCount = min(140, max(0, Int(ceilf(extrudePx * 3.5))))
                         for sIdx in 0..<sliceCount {
-                            let h = Float(sIdx) / Float(sliceCount)
+                            let h = Float(sIdx) / Float(max(1, sliceCount))
                             drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
                         }
                         drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
