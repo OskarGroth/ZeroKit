@@ -449,7 +449,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             ctx.addSoftShadow(sphereCaustic, radiusPt: 15, sigmaPt: 22, offsetYPt: 0, color: SIMD4<Float>(0.76, 0.88, 1.0, 0.28 * tAR), clipPt: deskClip, layer: .cards)
         }
 
-        let spreadClip: CGRect? = (tAR > 0.001) ? stage : ((effective3D > 0.001) ? nil : stage)
+        let spreadClip: CGRect? = (tAR > 0.05 && t3D < 0.05) ? stage : ((effective3D > 0.001) ? nil : stage)
         let spreadFill = ctx.palette.isLight
             ? SIMD4<Float>(0.975, 0.968, 0.952, 0.98)
             : SIMD4<Float>(0.085, 0.092, 0.115, 0.95)
@@ -459,15 +459,15 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         if t3D > 0.001 && paperVis > 0.005 {
             // Hinged 3D Open-Book Spread: two abutting pages meeting cleanly at the center spine (`stage.midX`)
-            // (Hardcover cloth boards & paper-stack extrusion preserved; text remains crisp flat ink on the pages!)
+            // Rendered on `textLayer` so book pages, boards, and text always transform in exact 3D lockstep across 2D <-> 3D Book <-> 3D AR!
             let halfW = stage.width * 0.5
             let leftPage = CGRect(x: stage.minX, y: stage.minY, width: halfW, height: stage.height)
             let rightPage = CGRect(x: stage.midX, y: stage.minY, width: halfW, height: stage.height)
 
             // Studio desk shadow cast beneath the floating 3D open book
             let floorOffsetY = CGFloat(10.0 + 22.0 * t3D)
-            ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: .baseChrome)
-            ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: .baseChrome)
+            ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: textLayer)
+            ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOffsetY), radiusPt: 14, sigmaPt: 26 + 14 * t3D, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.14 : 0.46) * (0.6 + 0.4 * t3D) * paperVis), layer: textLayer)
 
             // Thick hardcover cloth book boards protruding slightly past the open pages
             let boardPad = CGFloat(6.0 * t3D)
@@ -477,8 +477,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let boardBorder = ctx.palette.isLight
                 ? SIMD4<Float>(0.12, 0.14, 0.18, 0.65 * t3D * paperVis)
                 : SIMD4<Float>(0.28, 0.33, 0.44, 0.45 * t3D * paperVis)
-            ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.6, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: .baseChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.6, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: .baseChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.6, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.6, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
 
             // Physical paper-stack thickness slab along the lower edges of both open-book pages
             let slabH = CGFloat(7.5 * t3D)
@@ -486,8 +486,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 ? SIMD4<Float>(0.85, 0.835, 0.80, 0.98 * t3D * paperVis)
                 : SIMD4<Float>(0.16, 0.175, 0.22, 0.98 * t3D * paperVis)
             if slabH > 0.4 {
-                ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: .baseChrome, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: textLayer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: textLayer, bypassEraMorph: true)
             }
 
             // Directional studio lighting across left vs right hinged book pages
@@ -497,20 +497,20 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let leftFill = SIMD4<Float>(max(0, min(1, spreadFill.x + leftTint)), max(0, min(1, spreadFill.y + leftTint)), max(0, min(1, spreadFill.z + leftTint)), spreadFill.w * paperVis)
             let rightFill = SIMD4<Float>(max(0, min(1, spreadFill.x + rightTint)), max(0, min(1, spreadFill.y + rightTint)), max(0, min(1, spreadFill.z + rightTint)), spreadFill.w * paperVis)
 
-            ctx.addRect(leftPage, radiusPt: 10, fill: leftFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: .baseChrome)
-            ctx.addRect(rightPage, radiusPt: 10, fill: rightFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: .baseChrome)
+            ctx.addRect(leftPage, radiusPt: 10, fill: leftFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: textLayer)
+            ctx.addRect(rightPage, radiusPt: 10, fill: rightFill, border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: textLayer)
 
             // Smooth feathered open-book center spine crease ambient occlusion (zero visible step bands!)
             let spineBase = (ctx.palette.isLight ? 0.14 : 0.36) * t3D * paperVis
             let featherWidths: [(CGFloat, Float)] = [(42, 0.08), (28, 0.12), (18, 0.18), (10, 0.28), (4, 0.44)]
             for (fw, weight) in featherWidths {
                 let col = SIMD4<Float>(0, 0, 0, spineBase * weight)
-                ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
             }
         } else if paperVis > 0.005 {
-            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.08 : 0.30) * paperVis))
-            ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(spreadFill.x, spreadFill.y, spreadFill.z, spreadFill.w * paperVis), border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW)
+            ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.08 : 0.30) * paperVis), layer: textLayer)
+            ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(spreadFill.x, spreadFill.y, spreadFill.z, spreadFill.w * paperVis), border: focusBorder * SIMD4<Float>(1, 1, 1, paperVis), borderWidthPt: focusBorderW, layer: textLayer)
         }
         let editorHitRect: CGRect
         if activeStage3D.amount > 0.001 {
@@ -730,10 +730,10 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 ctx.drawText(rightSub, xPt: max(Float(stage.midX) + chosen.colGap * 0.5, Float(stage.maxX) - chosen.marginX - rsw), yPt: Float(stage.minY) + (isCompactHeader ? 24 : 42), role: .serifMedium, sizePt: max(12.0, chosen.titlePt - 5.0), color: ctx.palette.textSecondary, opacity: t3D * 0.85 * header2DAlpha, maxWidthPt: colW, layer: textLayer)
 
                 let ruleY = stage.minY + CGFloat(chosen.headerH - 12)
-                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
-                ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: textLayer)
+                ctx.addRect(CGRect(x: stage.midX + CGFloat(chosen.colGap * 0.5), y: ruleY, width: colW, height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: textLayer)
             } else {
-                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 12), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: .baseChrome)
+                ctx.addRect(CGRect(x: stage.minX + CGFloat(chosen.marginX), y: stage.minY + CGFloat(chosen.headerH - 12), width: stage.width - CGFloat(chosen.marginX * 2), height: 0.75), fill: ctx.palette.border, opacity: header2DAlpha, layer: textLayer)
             }
         }
         // Single unified editorial title across 2D, 3D Book, and 3D AR: smoothly lifts off the page and extrudes into 3D crystal with ZERO text swap!
