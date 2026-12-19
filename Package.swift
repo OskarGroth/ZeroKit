@@ -55,6 +55,9 @@ let package = Package(
             name: "ZeroKitShowcaseKit",
             dependencies: ["ZeroKitCore", "ZeroKitMac"],
             path: "Sources/ZeroKitShowcase",
+            exclude: [
+                "Resources/AppIcon.icns"
+            ],
             resources: [
                 .copy("Resources/Photos"),
                 .copy("Resources/EraIcons")

@@ -35,6 +35,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleExecutable</key>
     <string>ZeroKitShowcase</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.zerokit.showcase</string>
     <key>CFBundleName</key>
@@ -61,7 +63,10 @@ if command -v vtool >/dev/null 2>&1; then
         "$APP/Contents/MacOS/ZeroKitShowcase"
 fi
 
-# Bundle SwiftPM resources
+# Bundle AppIcon + SwiftPM resources
+if [ -f "$ROOT/Sources/ZeroKitShowcase/Resources/AppIcon.icns" ]; then
+    cp "$ROOT/Sources/ZeroKitShowcase/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+fi
 rm -rf "$APP/Contents/Resources/ZeroKit_ZeroKitShowcaseKit.bundle"
 cp -R "$ROOT/.build/release/ZeroKit_ZeroKitShowcaseKit.bundle" "$APP/Contents/Resources/"
 

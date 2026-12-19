@@ -36,6 +36,11 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -o "$APP/ZeroKitIOSShowcase"
 
 cp -R "$ROOT/Sources/ZeroKitShowcase/Resources/Photos/"* "$APP/Photos/"
+if [ -f "$ROOT/Examples/iOSShowcase/AppIcon.png" ]; then
+    cp "$ROOT/Examples/iOSShowcase/AppIcon.png" "$APP/AppIcon.png"
+    sips -z 180 180 "$ROOT/Examples/iOSShowcase/AppIcon.png" --out "$APP/AppIcon60x60@3x.png" >/dev/null
+    sips -z 120 120 "$ROOT/Examples/iOSShowcase/AppIcon.png" --out "$APP/AppIcon60x60@2x.png" >/dev/null
+fi
 
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -44,6 +49,17 @@ cat > "$APP/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleExecutable</key>
     <string>ZeroKitIOSShowcase</string>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>AppIcon60x60</string>
+                <string>AppIcon</string>
+            </array>
+        </dict>
+    </dict>
     <key>CFBundleIdentifier</key>
     <string>dev.zerokit.ios.showcase</string>
     <key>CFBundleName</key>
