@@ -159,6 +159,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
     public var activeTab: ShowcaseTab = .collectionGrid
     public var showTelemetryHUD: Bool = true
+    public var showHeadlessWindowChrome: Bool = false
     public var showTelemetryPopover: Bool = false
     private var cachedMemUsage: (rssMB: Double, footprintMB: Double) = (0, 0)
     private var lastMemSampleTime: CFTimeInterval = 0
@@ -172,6 +173,7 @@ public final class ShowcaseController: ZeroKitPageController {
     private var eraTour = AppleUIEraTour()
     private var isDraggingEraScrubber: Bool = false
     private var eraTrackRect: CGRect = .zero
+    private var eraBarRect: CGRect = .zero
     public let lab12TimeMachine = Lab12TimeMachineDesktop()
     private var lastPointerPt: CGPoint? = nil
 
@@ -642,6 +644,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 self.buildEraScrubberBar(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID)
             } else {
                 self.eraTrackRect = .zero
+                self.eraBarRect = .zero
             }
             if self.showCommandPalette {
                 self.buildCommandPalette(ctx: ctx, viewportPt: viewportPt, hoveredID: hoveredID)
@@ -697,7 +700,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Seamless continuously-morphing clickable outer window stoplights when Sync Style / ⌘E is active!
         // Reads exact live native button frames from ZeroKitWindow so there is 0.0 px jump or double-vision!
-        if !windowShatter.isActive && isHistoricalTop {
+        if !windowShatter.isActive && (isHistoricalTop || (hostWindow == nil && showHeadlessWindowChrome)) {
             let sw = topSW
             let nativeFrames: [CGRect]
             if let zkWin = hostWindow as? ZeroKitWindow, let cv = canvasView {
@@ -1902,8 +1905,8 @@ public final class ShowcaseController: ZeroKitPageController {
             stateLabel = String(format: "Scrolling %.1f/%.1fs · %.0f FPS", elapsed, scrollTestDuration, fps)
             stateCol = ctx.palette.accent
         } else if isHeadless {
-            stateLabel = "Offscreen"
-            stateCol = ctx.palette.textSecondary
+            stateLabel = showHeadlessWindowChrome ? "Direct Metal" : "Offscreen"
+            stateCol = showHeadlessWindowChrome ? ctx.palette.good : ctx.palette.textSecondary
         } else if paused {
             stateLabel = "Idle · 0 Hz"
             stateCol = ctx.palette.good
@@ -2321,6 +2324,7 @@ public final class ShowcaseController: ZeroKitPageController {
             width: barW,
             height: barH
         )
+        eraBarRect = barR
         ctx.addSoftShadow(barR, radiusPt: 24, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.46), layer: .overlay)
         ctx.addLiquidGlass(barR, radiusPt: 24, layer: .overlay)
         ctx.registerHit(HitRegion(id: "era_bar_bg", rectPt: barR, zOrder: 150, role: .group, label: "40-Year Apple UI Era Time-Slider"))
@@ -3029,6 +3033,9 @@ public final class ShowcaseController: ZeroKitPageController {
             let frac = max(0, min(1, Float((pointPt.x - eraTrackRect.minX) / eraTrackRect.width)))
             eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
             return true
+        }
+        if showEraScrubber && eraBarRect.contains(pointPt) {
+            return false // Let Tour, Close, and Year tick HitRegions above the active lab win cleanly!
         }
         if showCommandPalette {
             if let ctx = editorContexts["cmd_palette_input"], ctx.rectPt.contains(pointPt), let atlas = canvasView?.compositor.atlas {

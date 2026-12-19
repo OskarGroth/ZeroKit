@@ -1199,6 +1199,7 @@ private func runAgentInspect(args: [String]) throws {
     let submodeName = (argValue("--submode") ?? "").lowercased()
     let isLight = args.contains("--light")
     let assertInvariants = args.contains("--assert-invariants")
+    let recordChrome = args.contains("--record-chrome")
     let screenshotPath = argValue("--screenshot")
     let actionsJSON = argValue("--actions")
 
@@ -1223,6 +1224,7 @@ private func runAgentInspect(args: [String]) throws {
     canvas.followSystemAppearance = false
     canvas.isLightMode = isLight
     controller.showCommandPalette = false
+    controller.showHeadlessWindowChrome = recordChrome
 
     switch tabName {
     case "grid": controller.activeTab = .collectionGrid
@@ -1295,6 +1297,16 @@ private func runAgentInspect(args: [String]) throws {
     var failedDiagnoses: [[String: Any]] = []
     var failedActions: [[String: Any]] = []
     var exercisedStreamAnchor = false
+    var recordFrameIndex = 0
+
+    func writeFramePNG(_ img: CGImage, to dir: String, index: Int) throws {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: dir) {
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        }
+        let path = String(format: "%@/frame_%05d.png", dir, index)
+        try savePNG(img, to: URL(fileURLWithPath: path))
+    }
 
     if let actionsJSON {
         guard let data = actionsJSON.data(using: .utf8),
@@ -1304,6 +1316,107 @@ private func runAgentInspect(args: [String]) throws {
         for act in parsed {
             let op = (act["op"] as? String ?? "").lowercased()
             switch op {
+            case "set_era":
+                let era = Float(act["era"] as? Double ?? 5.0)
+                let sync = (act["sync"] as? Bool) ?? false
+                controller.lab12TimeMachine.eraProgress = era
+                controller.lab12TimeMachine.temporalVortexEnabled = sync
+                controller.eraProgress = sync ? era : AppleUIEra.maxProgress
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                actionLog.append(["op": "set_era", "era": Double(era), "sync": sync, "ok": true])
+
+            case "record":
+                guard let dir = act["dir"] as? String, !dir.isEmpty else {
+                    let rec: [String: Any] = ["op": "record", "ok": false, "reason": "missingDir"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                    continue
+                }
+                let frames = max(1, min(1800, act["frames"] as? Int ?? 60))
+                let dt = Float(act["dt"] as? Double ?? (1.0 / 30.0))
+                let recScale = Float(act["scale"] as? Double ?? 2.0)
+                let eraFrom = act["eraFrom"] as? Double
+                let eraTo = act["eraTo"] as? Double
+                let syncEra = (act["syncEra"] as? Bool) ?? false
+                let fromX = act["fromX"] as? Double
+                let fromY = act["fromY"] as? Double
+                let toX = act["toX"] as? Double
+                let toY = act["toY"] as? Double
+                for f in 0..<frames {
+                    let u = frames > 1 ? Double(f) / Double(frames - 1) : 1.0
+                    let smooth = u * u * (3.0 - 2.0 * u)
+                    if let ef = eraFrom, let et = eraTo {
+                        let e = Float(ef + (et - ef) * smooth)
+                        controller.lab12TimeMachine.eraProgress = e
+                        controller.lab12TimeMachine.temporalVortexEnabled = syncEra
+                        controller.eraProgress = syncEra ? e : AppleUIEra.maxProgress
+                    }
+                    if let fx = fromX, let fy = fromY, let tx = toX, let ty = toY {
+                        let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
+                        let hit = snap.scene.hitTest(pointPt: pt)
+                        canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
+                        controller.handleHover(id: hit?.id, pointerPt: pt)
+                    }
+                    simTime += Double(dt)
+                    _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: simTime)
+                    snap = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                    try writeFramePNG(snap.image, to: dir, index: recordFrameIndex)
+                    recordFrameIndex += 1
+                }
+                actionLog.append(["op": "record", "frames": frames, "totalFrames": recordFrameIndex, "ok": true])
+
+            case "hover":
+                if let clear = act["clear"] as? Bool, clear {
+                    canvas.setSyntheticPointer(nil, hoveredID: nil)
+                    controller.handleHover(id: nil, pointerPt: nil)
+                } else if let x = act["x"] as? Double, let y = act["y"] as? Double {
+                    let pt = CGPoint(x: x, y: y)
+                    let hit = snap.scene.hitTest(pointPt: pt)
+                    canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
+                    controller.handleHover(id: hit?.id, pointerPt: pt)
+                } else if let targetID = act["id"] as? String,
+                          let hit = snap.scene.hitRegions.last(where: { $0.id == targetID }) {
+                    let pt = hit.screenCenterPt
+                    canvas.setSyntheticPointer(pt, hoveredID: targetID)
+                    controller.handleHover(id: targetID, pointerPt: pt)
+                }
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+                actionLog.append(["op": "hover", "ok": true])
+
+            case "drag":
+                guard let fx = act["fromX"] as? Double, let fy = act["fromY"] as? Double,
+                      let tx = act["toX"] as? Double, let ty = act["toY"] as? Double else {
+                    let rec: [String: Any] = ["op": "drag", "ok": false, "reason": "missingCoords"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                    continue
+                }
+                let frames = max(2, min(600, act["frames"] as? Int ?? 30))
+                let dt = Float(act["dt"] as? Double ?? (1.0 / 30.0))
+                let dir = act["dir"] as? String
+                let recScale = Float(act["scale"] as? Double ?? 2.0)
+                let startPt = CGPoint(x: fx, y: fy)
+                canvas.setSyntheticPointer(startPt, hoveredID: nil)
+                _ = controller.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: [])
+                for f in 0..<frames {
+                    let u = Double(f) / Double(frames - 1)
+                    let smooth = u * u * (3.0 - 2.0 * u)
+                    let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
+                    canvas.setSyntheticPointer(pt, hoveredID: nil)
+                    controller.handlePointerDrag(pointPt: pt)
+                    simTime += Double(dt)
+                    _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: simTime)
+                    snap = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                    if let dir, !dir.isEmpty {
+                        try writeFramePNG(snap.image, to: dir, index: recordFrameIndex)
+                        recordFrameIndex += 1
+                    }
+                }
+                let endPt = CGPoint(x: tx, y: ty)
+                controller.handlePointerUp(pointPt: endPt)
+                snap = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                actionLog.append(["op": "drag", "frames": frames, "ok": true])
+
             case "step":
                 let frames = max(1, min(600, act["frames"] as? Int ?? 1))
                 let dt = Float(act["dt"] as? Double ?? (1.0 / 120.0))

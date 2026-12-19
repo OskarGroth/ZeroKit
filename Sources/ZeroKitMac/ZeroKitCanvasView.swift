@@ -75,6 +75,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
     public private(set) var pointerPt: CGPoint?
+    public func setSyntheticPointer(_ pt: CGPoint?, hoveredID: String? = nil) {
+        self.pointerPt = pt
+        self.hoveredElementID = hoveredID
+    }
     public private(set) var renderedFrameCount: Int = 0
     public private(set) var lastStepMs: Double = 0
     public private(set) var lastSceneBuildMs: Double = 0
