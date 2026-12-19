@@ -6,9 +6,9 @@
 > *(Drop in a 15–30 s sizzle reel GIF/MP4 or hero screenshot showing ZeroKitShowcase in action.)*
 > <!-- ![ZeroKit Showcase Overview](Docs/Media/hero.png) -->
 
-For decades, UI frameworks existed for one reason: human time was the bottleneck. Writing a custom GPU renderer from scratch was completely off-limits unless you had dozens or hundreds of engineers shipping AAA apps. Everyone else stayed inside SwiftUI, AppKit, or UIKit, built elaborate cell-recycling and caching workarounds whenever lists or canvases hit a wall, and accepted whatever limits the platform's view tree came with.
+Writing a custom GPU UI renderer from scratch used to be off-limits unless you had a big team shipping something like a game or a AAA app. Everyone else stayed inside SwiftUI, AppKit, or UIKit, worked around layout and scrolling ceilings, and lived inside whatever abstractions the platform gave them.
 
-That trade-off is starting to break. **What if you could just build things directly again?**
+That trade-off is starting to change. **What if you could just build things directly when you need to?**
 
 I spent a few days with coding agents testing how far a single developer can push that idea on Apple Silicon. ZeroKit is the result: native-feeling macOS and iOS UI rendered straight to Metal inside **1 `NSView`** (and **1 `UIView`** on iPhone), with 0 retained view trees and 0 Hz at idle.
 
