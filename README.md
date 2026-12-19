@@ -2,7 +2,14 @@
 
 *What does software engineering look like when humans are no longer writing the code?*
 
+[![ZeroKit Direct-to-Metal UI Showcase](Docs/Media/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+
+<details>
+<summary><strong>▶ Watch 60 FPS Hero Reel (26s)</strong></summary>
+
 https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
+
+</details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
 > **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` (`v0.1.0`) →](https://github.com/OskarGroth/ZeroKit/releases/tag/v0.1.0)
