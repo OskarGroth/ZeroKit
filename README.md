@@ -216,3 +216,7 @@ swift test
 
 - **Source Code & Skill — MIT License:** All source code in `Sources/`, `Examples/`, `Benchmarks/`, `Tests/`, `Scripts/`, `Docs/`, and `skills/`, as well as the original gallery and AR study photos in `Sources/ZeroKitShowcase/Resources/Photos/` (excluding `era_*.jpg`), are licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
 - **Time Machine Showcase Tribute Assets (Excluded from MIT):** The `Time Machine` tab in `ZeroKitShowcase` is a non-commercial educational tribute to 40 years of Apple UI history. Historical macOS desktop icons in `Sources/ZeroKitShowcase/Resources/EraIcons/`, era wallpaper tributes (`era_*.jpg`), and Apple marks/trademarks remain the property of Apple Inc. and are **not** covered by the MIT grant. The reusable engine modules (`ZeroKitCore`, `ZeroKitMac`, `ZeroKitIOS`) contain **zero** Apple assets.
+
+---
+
+Built by [Oskar Groth](https://oskargroth.com) · [Superspace](https://superspace.sh) · [@oskargroth](https://x.com/oskargroth)
