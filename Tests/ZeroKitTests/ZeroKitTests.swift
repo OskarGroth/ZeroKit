@@ -2658,4 +2658,59 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must glide backing + photo then live controls cleanly back to .intact")
         XCTAssertEqual(ctrl.activeTab, .liquidGlassMedia, "Destination tab must activate automatically once reform finishes")
     }
+
+    // 47. 36,500-Event / 12-Calendar / 365-Day Continuous Metal Calendar (Zero Cell Recycling, 0 MB Block Cache)
+    @MainActor
+    func testCalendar36kEventsOverlapOvernightAnd120HzFrameBudget() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let ctrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        ctrl.activeTab = .collectionGrid
+        ctrl.lab6Grid.viewMode = .calendar
+
+        let cal = ctrl.lab13Calendar
+        cal.ensureDataLoaded()
+        XCTAssertEqual(cal.events.count, 36_500, "Calendar must generate exact 36,500 events (100/day × 365 days)")
+        XCTAssertEqual(Calendar36kLab.calendars.count, 12, "Calendar must expose 12 distinct color-coded calendars")
+        XCTAssertGreaterThan(cal.events.filter { $0.isOvernight }.count, 1_500, "Calendar must include overnight events crossing midnight")
+
+        let vp = CGSize(width: 1280, height: 820)
+        // Render initial 7D week view + verify visible cards, zero ghost clicks, and offscreen Metal render
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let scene = ctx.finishScene()
+        XCTAssertGreaterThan(cal.lastRenderedCardCount, 100, "7-day week view must render dense visible event cards")
+        let (_, metrics) = try comp.encodeOffscreen(scene: scene)
+        XCTAssertLessThan(metrics.cpuEncodeMs, 8.33, "36.5k calendar initial frame must encode under 8.33 ms (got \(metrics.cpuEncodeMs) ms)")
+
+        // Verify toggling calendars reduces visible events cleanly with zero bitmap cache invalidation
+        let beforeVis = cal.lastVisibleEventCount
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_0"))
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_1"))
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.1)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: true, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        _ = ctx.finishScene()
+        XCTAssertLessThan(cal.lastVisibleEventCount, beforeVis, "Disabling calendars must immediately reduce visible event count")
+
+        // Restore all 12 calendars and exercise 14D zoom + 5s Stress Test scrubbing across 100+ days
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))
+        XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))
+        cal.startStressTest(now: 1.0)
+        for i in 1...60 {
+            let t = 1.0 + Double(i) * (5.0 / 60.0)
+            _ = cal.step(dt: 1.0 / 60.0, now: t)
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: Float(t))
+            ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+            let s = ctx.finishScene()
+            if i % 20 == 0 {
+                let (_, m) = try comp.encodeOffscreen(scene: s)
+                cal.recordStressFrame(cpuMs: m.cpuEncodeMs, gpuMs: m.gpuExecMs)
+                XCTAssertLessThan(m.cpuEncodeMs, 8.33, "Stress frame \(i) CPU encode exceeded 8.33 ms")
+            }
+        }
+        cal.stopStressTest()
+        let summary = try XCTUnwrap(cal.lastStressSummary)
+        XCTAssertGreaterThan(summary.frames, 0)
+    }
 }

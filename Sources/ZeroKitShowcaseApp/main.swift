@@ -1271,6 +1271,8 @@ private func runAgentInspect(args: [String]) throws {
             controller.beginWindowShatter(windowOriginPt: .zero, windowSizePt: canvas.bounds.size, canvasSizePt: canvas.bounds.size)
         case (.collectionGrid, "sheet"):
             controller.lab6Grid.viewMode = .millionCells
+        case (.collectionGrid, "calendar"):
+            controller.lab6Grid.viewMode = .calendar
         case (.timeMachine, "1984"): controller.lab12TimeMachine.eraProgress = 0.0
         case (.timeMachine, "1997"): controller.lab12TimeMachine.eraProgress = 1.0
         case (.timeMachine, "2001"): controller.lab12TimeMachine.eraProgress = 2.0

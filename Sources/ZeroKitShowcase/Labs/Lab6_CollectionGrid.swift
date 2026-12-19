@@ -24,6 +24,7 @@ public final class CollectionGridLab {
     public enum ViewMode: String, CaseIterable, Sendable {
         case gallery = "Gallery"
         case millionCells = "Million Cells"
+        case calendar = "Calendar 36.5k"
     }
 
     public struct Item: Sendable {
@@ -56,6 +57,8 @@ public final class CollectionGridLab {
         max(2, min(10, Int(round(10.0 - thumbnailSizeNorm * 8.0))))
     }
     public var sortByAspect: Bool = false
+    public private(set) var lastToolbarRectPt: CGRect = .zero
+    public private(set) var lastModePillsMaxXPt: CGFloat = 0
     private var sizeSliderTrackRect: CGRect = .zero
     private var isDraggingSizeSlider: Bool = false
     private var cachedLayoutKey: (widthBucket: Int, cols: Int, cat: Category, sort: Bool) = (-1, -1, .all, false)
@@ -197,21 +200,32 @@ public final class CollectionGridLab {
         let useTwoRowBar = (viewMode == .gallery) && (area.width - pad * 2 < 780)
         let barH: CGFloat = useTwoRowBar ? 70 : 38
         let barRect = CGRect(x: area.minX + pad, y: area.minY + 4, width: area.width - pad * 2, height: barH)
+        lastToolbarRectPt = barRect
         ctx.recordNamedRect("lab6_toolbar", rectPt: barRect)
 
         let isCompactBar = barRect.width < 520
 
-        // Row 1 Left: Gallery / Million Cells mode + clean All / Photos / Video filter pills
+        // Row 1 Left: Gallery / Million Cells / Calendar 36.5k mode + clean All / Photos / Video filter pills
         var cx = barRect.minX
         for vm in ViewMode.allCases {
-            let lbl = ((showSwiftUITwin || isCompactBar) && vm == .millionCells) ? "1M Sheet" : vm.rawValue
+            let lbl: String
+            if showSwiftUITwin || isCompactBar {
+                switch vm {
+                case .millionCells: lbl = "1M Sheet"
+                case .calendar: lbl = "Calendar"
+                case .gallery: lbl = vm.rawValue
+                }
+            } else {
+                lbl = vm.rawValue
+            }
             let w = CGFloat(ctx.atlas.measureWidth(text: lbl, role: .semibold, sizePt: 11.5)) + 20
             let r = CGRect(x: cx, y: barRect.minY + 4, width: w, height: 30)
             let id = "lab6_vm_\(vm.rawValue)"
             ctx.button(id: id, rect: r, label: lbl, style: viewMode == vm ? .primary : .glass, isSelected: viewMode == vm, isHovered: hoveredID == id, role: .tab, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             cx += w + 5
         }
-        if viewMode == .millionCells {
+        lastModePillsMaxXPt = cx
+        if viewMode != .gallery {
             return
         }
         if barRect.width >= 560 && !useTwoRowBar {

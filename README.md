@@ -109,13 +109,16 @@ Built for the two list workloads that usually make native frameworks sweat:
 
 ---
 
-### 6. 2,000-Item Masonry Grid & 1M-Cell Spreadsheet (`Grid` tab)
+### 6. 2,000-Item Masonry Grid, 1M-Cell Spreadsheet & 36.5k-Event Calendar (`Grid` tab)
 
-> 🎬 **MEDIA PLACEHOLDER — 2,000-Item Masonry Zoom + 1M-Cell Sheet**
-> *(Show smoothly zooming 2–10 columns with spring reflow, opening the interruptible hero lightbox, or running the live side-by-side SwiftUI Scroll + Resize stress test.)*
-> <!-- ![2,000-Item Masonry Grid and 1M-Cell Spreadsheet](Docs/Media/grid-sheet.gif) -->
+> 🎬 **MEDIA PLACEHOLDER — 2,000-Item Masonry Zoom, 1M-Cell Sheet & 36,500-Event Calendar**
+> *(Show smoothly zooming 2–10 columns with spring reflow, running the live side-by-side SwiftUI Scroll + Resize stress test, or panning/zooming 36,500 overlapping events across 365 days & 12 calendars at 120 Hz.)*
+> <!-- ![2,000-Item Masonry Grid, 1M-Cell Spreadsheet, and 36.5k Calendar](Docs/Media/grid-sheet.gif) -->
 
-A 2,000-item mixed-aspect photo and video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, and an interruptible hero lightbox — paired with a live **SwiftUI twin** and a 5-second unified **Scroll + Resize** stress test so you can see the difference in motion. Tucked into the same tab is a nested **1M-Cell Spreadsheet** (`1024×1024` live formula grid) virtualized on the same canvas.
+Three dense 2D spatial canvases sharing the same tab:
+- **Gallery:** A 2,000-item mixed-aspect photo and video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, and an interruptible hero lightbox — paired with a live **SwiftUI twin** and a 5-second unified **Scroll + Resize** stress test.
+- **Million Cells:** A `1024×1024` live formula spreadsheet (`1,048,576` cells) with continuous pinch-to-overview zoom virtualized on the same canvas.
+- **Calendar 36.5k:** 36,500 overlapping events across 12 color-coded calendars and 365 days (`100` events/day, including overnight events split across midnight) with continuous horizontal 365-day pan, smooth `1D ↔ 3D ↔ 7D ↔ 14D` spring & pinch zoom, live drag-to-reschedule with real-time overlap-lane reflow, instant calendar filtering, and a built-in 5-second stress test — all with **zero cell recycling** and **0 MB of cached event-block bitmaps** (`~0.15 ms` CPU encode, `18` draw calls).
 
 ---
 

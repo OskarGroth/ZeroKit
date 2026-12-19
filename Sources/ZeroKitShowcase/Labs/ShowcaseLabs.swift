@@ -281,6 +281,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public let lab9Zipper = ZipperDiffLab()
     public let lab10Living = LivingTextAndXRayLab()
     public let lab11Controls = MacOSControlsLab()
+    public let lab13Calendar = Calendar36kLab()
 
     public init(swiftUIModel: SwiftUIComparisonModel) {
         self.swiftUIModel = swiftUIModel
@@ -302,6 +303,10 @@ public final class ShowcaseController: ZeroKitPageController {
 
     private var isMillionCellsActive: Bool {
         activeTab == .millionCellSheet || (activeTab == .collectionGrid && lab6Grid.viewMode == .millionCells)
+    }
+
+    private var isCalendarActive: Bool {
+        activeTab == .collectionGrid && lab6Grid.viewMode == .calendar
     }
 
     private var isEmbeddedReflowActive: Bool {
@@ -405,6 +410,8 @@ public final class ShowcaseController: ZeroKitPageController {
         case .collectionGrid:
             if lab6Grid.viewMode == .millionCells {
                 if lab8Sheet.step(dt: dt) { active = true }
+            } else if lab6Grid.viewMode == .calendar {
+                if lab13Calendar.step(dt: dt, now: now) { active = true }
             } else {
                 if isGridScrollTestRunning {
                     let elapsed = now - gridScrollTestStart
@@ -593,6 +600,16 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab6Grid.viewMode == .millionCells {
                 let sheetRect = CGRect(x: contentRect.minX, y: contentRect.minY + 46, width: contentRect.width, height: max(180, contentRect.height - 46))
                 lab8Sheet.buildScene(ctx: ctx, rect: sheetRect, hoveredID: hoveredID, pointerPt: pointerPt, showCaret: canvasView?.isCaretBlinkVisible ?? true, device: canvasView?.compositor.device)
+            } else if lab6Grid.viewMode == .calendar {
+                let calBodyRect = CGRect(x: contentRect.minX, y: contentRect.minY + 46, width: contentRect.width, height: max(180, contentRect.height - 46))
+                lab13Calendar.buildScene(
+                    ctx: ctx,
+                    toolbarRightMinX: lab6Grid.lastModePillsMaxXPt,
+                    toolbarRect: lab6Grid.lastToolbarRectPt,
+                    bodyRect: calBodyRect,
+                    hoveredID: hoveredID,
+                    pointerPt: pointerPt
+                )
             }
         case .beyondCoreAnimation:
             lab7Motion.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
@@ -1820,6 +1837,9 @@ public final class ShowcaseController: ZeroKitPageController {
                 gridScrollTestGpuSamples += 1
             }
         }
+        if isCalendarActive && lab13Calendar.isStressTestRunning {
+            lab13Calendar.recordStressFrame(cpuMs: m.cpuEncodeMs, gpuMs: m.gpuTimingValid ? m.gpuExecMs : 0)
+        }
 
         let nowWall = CACurrentMediaTime()
         if (nowWall - lastMemSampleTime) >= 0.5 || cachedMemUsage.rssMB <= 0 {
@@ -2936,6 +2956,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             if lab7Motion.handleAction(id: id) { return }
             if lab8Sheet.handleAction(id: id) { return }
+            if isCalendarActive && lab13Calendar.handleAction(id: id) { return }
             if lab9Zipper.handleAction(id: id) { return }
             if lab10Living.handleAction(id: id) { return }
             if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
@@ -2970,6 +2991,8 @@ public final class ShowcaseController: ZeroKitPageController {
         case "sb_lab6_grid": lab6Grid.scroll.snapTo(clamped)
         case "sb_lab8_y": lab8Sheet.scrollY.snapTo(clamped)
         case "sb_lab8_x": lab8Sheet.scrollX.snapTo(clamped)
+        case "sb_lab13_y": lab13Calendar.scrollY.snapTo(clamped)
+        case "sb_lab13_x": lab13Calendar.scrollX.snapTo(clamped)
         case "sb_lab9_zipper": lab9Zipper.scroll.snapTo(clamped)
         case "sb_lab11_controls": lab11Controls.scroll.snapTo(clamped)
         default: break
@@ -3107,6 +3130,9 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab6Grid.viewMode == .millionCells {
                 return lab8Sheet.handlePointerDown(pointPt: pointPt, clickCount: clickCount)
             }
+            if lab6Grid.viewMode == .calendar {
+                return lab13Calendar.handlePointerDown(pointPt: pointPt)
+            }
             let handled = lab6Grid.handlePointerDown(pointPt: pointPt)
             if handled { syncSwiftUITwin() }
             return handled
@@ -3194,6 +3220,8 @@ public final class ShowcaseController: ZeroKitPageController {
                 if swiftUIModel.gridThumbnailSizeNorm != lab6Grid.thumbnailSizeNorm {
                     swiftUIModel.gridThumbnailSizeNorm = lab6Grid.thumbnailSizeNorm
                 }
+            } else if lab6Grid.viewMode == .calendar {
+                lab13Calendar.handlePointerDrag(pointPt: pointPt)
             }
         case .beyondCoreAnimation:
             if lab7Motion.mode == .reflow { lab10Living.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas) }
@@ -3231,6 +3259,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case .virtualFeedPinch: lab3Markdown.handlePointerUp()
         case .collectionGrid:
             if lab6Grid.viewMode == .gallery { lab6Grid.handlePointerUp() }
+            else if lab6Grid.viewMode == .calendar { lab13Calendar.handlePointerUp() }
         case .beyondCoreAnimation:
             if lab7Motion.mode == .reflow { lab10Living.handlePointerUp() }
             else { lab7Motion.handlePointerUp() }
@@ -3308,6 +3337,8 @@ public final class ShowcaseController: ZeroKitPageController {
         case .collectionGrid:
             if lab6Grid.viewMode == .millionCells {
                 lab8Sheet.scrollY.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+            } else if lab6Grid.viewMode == .calendar {
+                lab13Calendar.handleScrollY(deltaY: deltaY, isPrecise: isPrecise, began: began, ended: ended)
             } else {
                 lab6Grid.scroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
             }
@@ -3330,6 +3361,8 @@ public final class ShowcaseController: ZeroKitPageController {
         guard !showCommandPalette else { return }
         if zoneID == "lab8_hscroll" && isMillionCellsActive {
             lab8Sheet.scrollX.applyDelta(deltaX, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended || cancelled)
+        } else if zoneID == "lab13_cal_hscroll" && isCalendarActive {
+            lab13Calendar.handleScrollX(deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended || cancelled)
         } else if zoneID == "lab7_swipe_hscroll" && activeTab == .beyondCoreAnimation && lab7Motion.mode == .springChoreography {
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
         }
@@ -3338,6 +3371,10 @@ public final class ShowcaseController: ZeroKitPageController {
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
         if isMillionCellsActive {
             lab8Sheet.handlePinch(delta: magnificationDelta, phase: phase, timestamp: timestamp)
+            return
+        }
+        if isCalendarActive {
+            lab13Calendar.handlePinch(delta: magnificationDelta)
             return
         }
         guard activeTab == .virtualFeedPinch else { return }
