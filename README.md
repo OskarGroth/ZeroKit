@@ -64,6 +64,8 @@ Crack the app's own window apart and drop every live control — tabs, buttons, 
 
 ### 3. 2D, 3D Open Book & 3D AR Typography (`Motion → Reflow`)
 
+[![Editorial Reflow 2D, 3D Book, and 3D AR](Docs/Media/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+
 Live editable editorial typography that reflows around a refractive glass orb at 120 Hz — and seamlessly morphs into a 3D open book or hardware Z-buffered 3D AR letters floating over a desk, while staying fully clickable, selectable, and editable the entire time. (Scrub the era slider and the crystal sphere morphs into each era's spinning Apple beachball.)
 
 ---
