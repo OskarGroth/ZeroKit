@@ -24,7 +24,7 @@ When writing and maintaining low-level code stops being the scarce resource, the
 
 ZeroKit is intentionally **not** a drop-in replacement for SwiftUI, AppKit, or UIKit, and it isn't trying to become another giant black-box dependency you wait on for bug fixes.
 
-The point is the opposite: every piece of `ZeroKitCore` is small, readable, zero-dependency Swift + Metal that you can understand in an afternoon and bend to your exact product. When your app needs something that isn't here yet, you don't file an issue and wait — you build that exact primitive directly and lock it down with `--agent-inspect` and `swift test`.
+The point is the opposite: every piece of `ZeroKitCore` is small, readable, zero-dependency Swift + Metal that your AI agent can understand in seconds and bend to your exact product. When your app needs something that isn't here yet, you don't file an issue and wait — you build that exact primitive directly and lock it down with `--agent-inspect` and `swift test`.
 
 #### How to Use This Repo
 
