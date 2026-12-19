@@ -6,3 +6,7 @@ DerivedData/
 captures/
 benchmark.json
 ZeroKitShowcase.app/
+
+# Large local media exports (keep lightweight README stills only)
+Docs/Media/*.mp4
+Docs/Media/*.png

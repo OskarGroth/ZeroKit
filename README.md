@@ -2,7 +2,7 @@
 
 *What does software engineering look like when humans are no longer writing the code?*
 
-[![ZeroKit Direct-to-Metal UI Showcase](https://oskargroth.com/blog/zerokit-metal-ui/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![ZeroKit Direct-to-Metal UI Showcase](Docs/Media/social.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)
 
@@ -42,7 +42,7 @@ The best way to get a feel for it is to open `ZeroKitShowcase.app` (8 tabs on ma
 
 ### 1. 40-Year Apple UI Time Machine (`Time Machine`)
 
-[![40-Year Apple UI Time Machine](https://oskargroth.com/blog/zerokit-metal-ui/readme-time-machine.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![40-Year Apple UI Time Machine](Docs/Media/readme-time-machine.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 An entire interactive macOS desktop living inside 1 `NSView` that continuously morphs across six eras — **1984 System 1 → 1997 Mac OS 8 → 2001 Aqua → 2009 Snow Leopard → 2014 Yosemite → 2026 Liquid Glass** — including an option to morph the outer app window itself.
 
@@ -50,7 +50,7 @@ An entire interactive macOS desktop living inside 1 `NSView` that continuously m
 
 ### 2. Shatter Window (`Motion → Shatter`)
 
-[![Shatter Window Demo](https://oskargroth.com/blog/zerokit-metal-ui/readme-shatter.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![Shatter Window Demo](Docs/Media/readme-shatter.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Crack the app's own window apart and drop every live control — tabs, buttons, footer, even the traffic lights — onto your macOS desktop as rigid bodies. Nothing turns into a static screenshot: you can pick up, fling, and click controls while they're tumbling across your wallpaper, then snap the window back together.
 
@@ -64,7 +64,7 @@ Live editable editorial typography that reflows around a refractive glass orb at
 
 ### 4. Liquid Toolbar & Mitosis (`Motion → Liquid`)
 
-[![Liquid Toolbar and Mitosis Controls](https://oskargroth.com/blog/zerokit-metal-ui/readme-liquid.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![Liquid Toolbar and Mitosis Controls](Docs/Media/readme-liquid.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 An elastic Liquid Glass toolbar and satellite controls rendered from a single smooth-minimum signed-distance field. Pull orbs out to stretch and snap a refractive meniscus bridge, bud new controls via mitosis, or fuse them back — continuous optical geometry that rectangular layer trees can't really express.
 
@@ -72,7 +72,7 @@ An elastic Liquid Glass toolbar and satellite controls rendered from a single sm
 
 ### 5. 100 MB Markdown & 120 Hz Streaming Transcript (`Lists`)
 
-[![100 MB Markdown and 120 Hz Streaming Transcript](https://oskargroth.com/blog/zerokit-metal-ui/readme-lists.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![100 MB Markdown and 120 Hz Streaming Transcript](Docs/Media/readme-lists.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Built for the two list workloads that usually make native frameworks sweat: instant scrubbing and live resize on `100 MB` Markdown (`~497k` blocks, alongside a live SwiftUI twin and a 3-way native benchmark), plus a `Stream` coding-agent transcript that streams tokens and expanding tool/diff cards while holding **`0.0 pt` scroll-anchor drift** as you read or select text above.
 
@@ -80,7 +80,7 @@ Built for the two list workloads that usually make native frameworks sweat: inst
 
 ### 6. Masonry Grid, 1M-Cell Sheet & 36.5k-Event Calendar (`Grid`)
 
-[![Calendar 36.5k in ZeroKit](https://oskargroth.com/blog/zerokit-metal-ui/readme-calendar.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![Calendar 36.5k in ZeroKit](Docs/Media/readme-calendar.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Three dense 2D spatial canvases on the same tab: a **2,000-item** spring-reflowing photo/video gallery with a live SwiftUI Scroll + Resize duel, a **1,048,576-cell** live formula spreadsheet, and **Calendar 36.5k** — 36,500 overlapping events across 12 calendars and 365 days with continuous pan, `1D ↔ 14D` zoom, animated filter reflow, and live drag-to-reschedule with **zero cell recycling** and **0 MB of cached event-block bitmaps**.
 
@@ -88,7 +88,7 @@ Three dense 2D spatial canvases on the same tab: a **2,000-item** spring-reflowi
 
 ### 7. Liquid Glass Blind Test & macOS 27 Controls (`Glass` & `Controls`)
 
-[![ZeroKit Metal vs Apple SwiftUI Liquid Glass](https://oskargroth.com/blog/zerokit-metal-ui/glass-parity.png)](https://oskargroth.com/blog/zerokit-metal-ui)
+[![ZeroKit Metal vs Apple SwiftUI Liquid Glass](Docs/Media/readme-glass-parity.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular)` in a randomized **Blind Test** (`0.31 / 255` avg MAE across 6 captured macOS 27 scenes), and inspect a full set of reference macOS 27 controls rendered in `1 NSView` mirrored live against native SwiftUI (`~59 NSViews`).
 
@@ -103,7 +103,7 @@ Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular
 
 ### 9. iOS Companion — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
 
-<img src="https://oskargroth.com/blog/zerokit-metal-ui/ios-showcase.png" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
+<img src="Docs/Media/readme-ios.jpg" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
 
 `ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a 1-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection.
 
