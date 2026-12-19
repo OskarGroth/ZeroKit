@@ -37,7 +37,7 @@ Think of ZeroKit like **shadcn/ui for Metal**: clone it, copy the pieces you wan
 
 ## The Demos
 
-The best way to understand ZeroKit is to play with `ZeroKitShowcase.app` (7 tabs on macOS, plus extra proofs under `⌘K`) and the iOS companion app (`ZeroKitIOSShowcase.app`). Every demo below runs inside a single Metal view — alongside live native SwiftUI and AppKit views where side-by-side comparisons make sense.
+The best way to understand ZeroKit is to play with `ZeroKitShowcase.app` (8 tabs on macOS, plus extra proofs under `⌘K`) and the iOS companion app (`ZeroKitIOSShowcase.app`). Every demo below runs inside a single Metal view — alongside live native SwiftUI and AppKit views where side-by-side comparisons make sense.
 
 ### 1. 40-Year Apple UI Time Machine (`Time Machine` tab)
 
@@ -63,7 +63,7 @@ Flip on **Sync Style** and the era leaks out of the desktop frame onto the outer
 
 You can explode a photo into 144 UV-mapped shards and swirl them around with your cursor — or you can click **Shatter Window**.
 
-The window's backing surface cracks into 96 tumbling beveled squares while every live UI component (the 7-tab navigation bar, brand pill, buttons, FPS footer, and the three traffic lights as rolling marbles) detaches as an independent 2D rigid body and drops onto a transparent full-screen macOS desktop overlay. The fun part: **nothing turns into a static screenshot.** Every fallen control stays 100% live, clickable, and throwable — you can pick up the tab bar from the bottom of your screen, toss it across your wallpaper, click a tab while it's tilted on the floor, or hit **Reform Window** to snap the whole app back together.
+The window's backing surface cracks into 96 tumbling beveled squares while every live UI component (the 8-tab navigation bar, brand pill, buttons, FPS footer, and the three traffic lights as rolling marbles) detaches as an independent 2D rigid body and drops onto a transparent full-screen macOS desktop overlay. The fun part: **nothing turns into a static screenshot.** Every fallen control stays 100% live, clickable, and throwable — you can pick up the tab bar from the bottom of your screen, toss it across your wallpaper, click a tab while it's tilted on the floor, or hit **Reform Window** to snap the whole app back together.
 
 Because every element runs through the exact same `RenderContext` rigid-body transform and hit-testing pipeline, arbitrary 2D physics and live interaction come almost for free.
 
@@ -77,8 +77,8 @@ Because every element runs through the exact same `RenderContext` rigid-body tra
 
 A live, editable, selectable two-column serif editorial spread where text reflows around a drifting (or draggable) Liquid Glass video orb at 120 Hz. Then click two buttons in the toolbar:
 
-- **3D** tilts the spread into a hardcover open-book studio perspective with subtle hover parallax and extruded paper-stack edges.
-- **3D AR** lifts the words off the page into deep-extruded translucent 3D crystal typography floating inside a twilight study room, casting caustic shimmer pools and reflections onto the walnut desk below as you look around with your cursor.
+- **3D** tilts the spread into a hardcover open-book studio perspective with subtle hover parallax, extruded paper-stack edges, and a ray-traced refractive crystal sphere.
+- **3D AR** lifts the words straight off the page into hardware Z-buffered, normal-lit 3D crystal typography floating inside a twilight study room, casting caustic shimmer pools and reflections onto the walnut desk below as you look around with your cursor.
 
 Even tilted in 3D or floating in 3D AR, you can still click into any sentence, drag a text selection, type new paragraphs, and fling the refractive orb through the words — all mapped cleanly through exact ray–plane unprojection into the same glyph layout pass.
 
@@ -90,7 +90,7 @@ Even tilted in 3D or floating in 3D AR, you can still click into any sentence, d
 > *(Show dragging orbs out of the dock to stretch the glossy meniscus bridge, clicking **Bud** (`+`) to split new orbs via mitosis, and clicking **Fuse** to snap them back.)*
 > <!-- ![Liquid Toolbar and Mitosis Controls](Docs/Media/liquid-mitosis.gif) -->
 
-An elastic Liquid Glass toolbar and floating satellite orbs hovering over editorial typography and photography, rendered from a single `smin` signed-distance field (SDF). Grab any orb and pull it away from the dock to watch a refractive meniscus bridge stretch, thin out, and snap with a traveling surface ripple and Force Touch haptic. Hit **Bud (`+`)** to spawn extra orbs via cellular mitosis, or **Fuse** to pull the whole cluster back together.
+An elastic Liquid Glass toolbar and floating satellite orbs hovering over full-bleed photography (Botanical, Prism, and Reinefjord), rendered from a single `smin` signed-distance field (SDF). Grab any orb and pull it away from the dock to watch a refractive meniscus bridge stretch, thin out, and snap with a traveling surface ripple and Force Touch haptic. Hit **Bud (`+`)** to spawn extra orbs via cellular mitosis, or **Fuse** to pull the whole cluster back together.
 
 Every docked and floating orb is still a real interactive control with hit regions and crisp contrast — the kind of continuous optical geometry that's awkward or impossible to fake with rectangular `CALayer` trees.
 
@@ -126,19 +126,22 @@ A 2,000-item mixed-aspect photo and video gallery with 2–10 column contact-she
 > <!-- ![Liquid Glass Parity and macOS 27 Controls](Docs/Media/glass-controls.gif) -->
 
 - **`Glass`:** Put ZeroKit's pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular)` (`0.21–0.41 / 255` MAE, `0.31 / 255` average across 6 captured macOS 27 Dark & Light scenes), test your eyes in a randomized zero-tell **Blind Test**, and try behind-window **Desktop Glass** SDF cutouts (App Store–safe `.systemDesktopGlass` plus an opt-in `.caBackdropLayer` experiment).
-- **`Controls`:** Reference macOS 27 controls rendered in `1 NSView` right next to live native SwiftUI (`~59 NSViews` in the SwiftUI pane) — with bidirectional **Sync: On/Off**, an **Eras** 40-year morph toggle, a live Accessibility simulation strip, refractive `LiftLayer` glass lenses (`50×31 pt` switches, `26×21 pt` sliders), proportional segmented controls, floating pop-up menus, and active/inactive window tint transitions.
+- **`Controls`:** Reference macOS 27 controls rendered in `1 NSView` right next to live native SwiftUI (`~59 NSViews` in the SwiftUI pane) — with bidirectional **Link SwiftUI**, an **Eras** 40-year morph toggle, a live Accessibility simulation strip, refractive `LiftLayer` glass lenses (`50×31 pt` switches, `26×21 pt` sliders), proportional segmented controls, floating pop-up menus, and active/inactive window tint transitions.
 
 ---
 
-### 8. Swipe Inbox, Multilingual Text & `⌘K` Extras (`Motion → Swipe`, `Text`, `⌘K`)
+### 8. Agent Verification, Swipe Inbox & Multilingual Text (`Agent`, `Motion → Swipe`, `Text`)
 
-> 🎬 **MEDIA PLACEHOLDER — Swipe Inbox, Multilingual Editor & 3D Ghost-Click X-Ray**
-> *(Optional strip or collage of the tactile Swipe inbox, multilingual text + VoiceOver inspector, or the 3D Ghost-Click X-Ray layer peeler.)*
-> <!-- ![Swipe, Text, and 3D X-Ray Extras](Docs/Media/extras.png) -->
+> 🎬 **MEDIA PLACEHOLDER — 3D Click X-Ray, Swipe Inbox & Multilingual Editor**
+> *(Show peeling the live UI into 3D layers in `Agent → Click X-Ray` to catch an invisible click blocker and apply the fix, or running a live headless 2× Retina snapshot in `Agent → Headless & 0 Hz`.)*
+> <!-- ![Agent Verification, Swipe, and Multilingual Text](Docs/Media/extras.png) -->
 
+- **Agent Verification (`Agent` tab):** Two sub-modes built to give coding agents deterministic eyes on Metal UI:
+  - **`Click X-Ray`:** Peels the live UI into depth-separated 3D layers with projection rails and runs `RenderScene.diagnoseClick(...)` to catch invisible `zOrder` hit-region blockers and verify fixes live — no screenshot guessing.
+  - **`Headless & 0 Hz`:** Live `CADisplayLink` 0 Hz suspension telemetry + 1-click **Run Agent Snapshot** executing an offscreen 2× Retina Display P3 pass and dumping the exact layout, `HitRegion`, and `NSAccessibility` JSON tree.
 - **Swipe Inbox (`Motion → Swipe`):** Tactile Apple Mail-style swipe actions with trackpad/pointer isolation, rubber-banding, Force Touch haptics, and spring collapse.
 - **Multilingual Metal Text & VoiceOver (`Text` tab):** CoreText-shaped pure-Metal editor handling Swedish dead keys, CJK multi-clause IME, Arabic RTL rendering, Color Emoji, and `⌘F` live search highlights, paired with a live `NSAccessibility` / VoiceOver inspector.
-- **Command Palette Extras (`⌘K`):** Jump anytime to the **Interactive Code Diff**, the **3D Ghost-Click X-Ray** (peels the live UI into depth-separated 3D layers to catch invisible hit-region occlusions), the global **40-Year Era Time-Slider (`⌘E`)**, and **Idle & Snapshot Tools**.
+- **Command Palette (`⌘K`):** Jump to any tab, the **Interactive Code Diff**, or the global **40-Year Era Time-Slider (`⌘E`)**.
 
 ---
 
@@ -191,7 +194,7 @@ A few concrete numbers from the current engine:
   - Measured at **`2560×1600` Retina**: **8 total render passes (`O(1)` regardless of how many glass cards are on screen)**, **51.7 MiB** total offscreen + drawable VRAM (`20.4 MiB` offscreen `0.25×` 6-mip `.rgba16Float` pyramid + 2× `.bgra8` drawables), and **1 instanced draw call per glass layer**.
   - Continuous supercircle SDF + lens refraction, parabolic `MaxLuma` + decoupled luma/chroma `FaceColorMatrix` + edge bleed, specular/diffuse key-fill rim, and hardware-blended `GlyphVibrancy` (`MTLBlendOperation.add` Dark, `reverseSubtract` Light).
 - **100 MB Markdown Virtualization:** `mappedIfSafe` UTF-8 indexing, `O(N/256)` chunk prefix sums (`~0.38 ms` measured live resize reflow across `496k–543k` blocks on M5 Max; automated regression guard `< 5 ms`), synchronous visible-block rendering in the same Metal command buffer, and parallel SIMD search.
-- **True `0 Hz` Idle, App Nap & Fast Cold Start:** `CADisplayLink` stops completely at rest; the latency-critical App Nap exemption releases after `1.5 s` of idle; focused carets settle after `10.6 s` so the AGX GPU driver can release its `~193 MB` idle heap; `Compositor.enterIdleMemoryReclaim()` marks offscreen & glyph atlas pages `MTLPurgeableState.volatile`; and build-time precompiled `.metallib` + **11 lazy PSOs** + disk `MTLBinaryArchive` avoids cold MSL shader compile stalls.
+- **True `0 Hz` Idle, App Nap & Fast Cold Start:** `CADisplayLink` stops completely at rest; the latency-critical App Nap exemption releases after `1.5 s` of idle; focused carets settle after `10.6 s` so the AGX GPU driver can release its `~193 MB` idle heap; `Compositor.enterIdleMemoryReclaim()` marks offscreen & glyph atlas pages `MTLPurgeableState.volatile`; and build-time precompiled `.metallib` + **12 lazy PSOs** + disk `MTLBinaryArchive` avoids cold MSL shader compile stalls.
 - **Zero-Dependency, Copy-and-Own Core:** `Compositor`, `RenderContext`, `ZeroKitShaders`, `GlyphAtlas`, `TexturePool`, `SpringPhysics`, `FlexLayout`, `TextEditorState`, `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, and `ZeroKitAccessibilityBridge` — all small enough to read and adapt directly.
 
 ---
