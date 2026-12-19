@@ -258,8 +258,8 @@ public final class MacOSControlsLab {
         let ctrlSW = (!ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold)
             ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
             : (w84: Float(0), w97: Float(0), w01: Float(0), w07: Float(0), w12: Float(0), w14: Float(0), w26: Float(1))
-        let isSnowHeader = ctrlSW.w07 > 0.45
-        let isYosHeader = ctrlSW.w14 > 0.45
+        let isSnowHeader = ctrlSW.w07 > 0.45 && ctrlSW.w07 > ctrlSW.w14
+        let isYosHeader = ctrlSW.w14 > 0.45 && ctrlSW.w14 >= ctrlSW.w07
         let isFlushHeader = isSnowHeader || isYosHeader
         let headerRect: CGRect = isFlushHeader
             ? CGRect(x: leftArea.minX, y: leftArea.minY - 8, width: max(180, leftArea.width), height: 38)
@@ -269,8 +269,11 @@ public final class MacOSControlsLab {
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.minY, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassEraMorph: true)
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassEraMorph: true)
         } else if isYosHeader {
-            ctx.addRect(headerRect, radiusPt: 0, fill: SIMD4<Float>(0.957, 0.957, 0.965, 1), fillBottom: SIMD4<Float>(0.914, 0.914, 0.925, 1), layer: .glassChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.769, 0.769, 0.784, 1), layer: .glassChrome, bypassEraMorph: true)
+            let yHdrTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
+            let yHdrBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
+            let yHdrRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
+            ctx.addRect(headerRect, radiusPt: 0, fill: yHdrTop, fillBottom: yHdrBot, layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: yHdrRule, layer: .glassChrome, bypassEraMorph: true)
         } else {
             ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 10, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24), layer: .glassChrome)
             ctx.addLiquidGlass(headerRect, radiusPt: 18, layer: .glassChrome)
@@ -288,7 +291,10 @@ public final class MacOSControlsLab {
         let syncRect = CGRect(x: headerRect.maxX - syncBtnW - hBtnInset, y: hBtnY, width: syncBtnW, height: 24)
         let eraBtnRect = CGRect(x: syncRect.minX - eraBtnW - 6, y: hBtnY, width: eraBtnW, height: 24)
         if eraBtnRect.minX - 10 - subX > 60 {
-            ctx.drawText("·  1:1 macOS 27  ·  1 NSView", xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
+            let subTxt = isYosHeader
+                ? "·  OS X 10.10 Yosemite  ·  1 NSView"
+                : (isSnowHeader ? "·  OS X 10.6 Snow Leopard  ·  1 NSView" : "·  1:1 macOS 27  ·  1 NSView")
+            ctx.drawText(subTxt, xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
         }
         let eraActive = ctx.eraProgress < AppleUIEra.identityThreshold
         ctx.button(
@@ -589,7 +595,8 @@ public final class MacOSControlsLab {
 
             let isHistMenu = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold
             let menuSW = AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: ctx.eraTimeline)
-            let useSnowMenu = isHistMenu && menuSW.w07 > 0.35 && ctx.eraTimeline == .macOS
+            let useSnowMenu = isHistMenu && menuSW.w07 > 0.35 && menuSW.w07 > menuSW.w14 && ctx.eraTimeline == .macOS
+            let useYosMenu = isHistMenu && menuSW.w14 > 0.45 && menuSW.w14 >= menuSW.w07 && ctx.eraTimeline == .macOS
             if useSnowMenu {
                 ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, 0.28), layer: .overlay)
                 ctx.addRect(
@@ -601,6 +608,16 @@ public final class MacOSControlsLab {
                     borderWidthPt: 0.65,
                     layer: .overlay,
                     bypassEraMorph: true
+                )
+            } else if useYosMenu {
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.26 : 0.48), layer: .overlay)
+                ctx.addLiquidGlass(
+                    popUpMenuRect,
+                    radiusPt: 5,
+                    tint: ctx.isLightMode ? SIMD4<Float>(0.97, 0.97, 0.98, 0.86) : SIMD4<Float>(0.115, 0.122, 0.142, 0.54),
+                    border: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18),
+                    borderWidthPt: 0.6,
+                    layer: .overlay
                 )
             } else {
                 ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.44), layer: .overlay)
@@ -614,22 +631,26 @@ public final class MacOSControlsLab {
                     layer: .overlay
                 )
             }
+            let flatHistMenu = useSnowMenu || useYosMenu
             let glassLabel = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
             for (i, option) in Self.popUpOptions.enumerated() {
                 let itemID = "ctrl_popup_item_\(i)"
-                let rowR = CGRect(x: popUpMenuRect.minX + (useSnowMenu ? 0 : menuPad), y: popUpMenuRect.minY + menuPad + CGFloat(i) * itemH, width: menuW - (useSnowMenu ? 0 : menuPad * 2), height: itemH)
+                let rowR = CGRect(x: popUpMenuRect.minX + (flatHistMenu ? 0 : menuPad), y: popUpMenuRect.minY + menuPad + CGFloat(i) * itemH, width: menuW - (flatHistMenu ? 0 : menuPad * 2), height: itemH)
                 let isHov = (hoveredID == itemID)
                 let isSel = (i == popUpSelectedIndex)
                 if isHov {
                     if useSnowMenu {
                         ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.361, 0.639, 0.976, 1.0), fillBottom: SIMD4<Float>(0.114, 0.424, 0.902, 1.0), layer: .overlay, bypassEraMorph: true)
+                    } else if useYosMenu {
+                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.0, 0.478, 1.0, 1.0), layer: .overlay, bypassEraMorph: true)
                     } else {
                         ctx.addRect(rowR, radiusPt: 9.0, fill: m.accentBlue, continuous: true, layer: .overlay)
                     }
                 }
-                let txtCol = isHov ? SIMD4<Float>(1, 1, 1, 0.98) : (useSnowMenu ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : glassLabel.color)
-                let vib: GlyphVibrancy = (isHov || useSnowMenu) ? .none : glassLabel.vibrancy
-                let xPad: CGFloat = useSnowMenu ? menuPad : 0
+                let yosTxt = ctx.isLightMode ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.95)
+                let txtCol = isHov ? SIMD4<Float>(1, 1, 1, 0.98) : (useSnowMenu ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : (useYosMenu ? yosTxt : glassLabel.color))
+                let vib: GlyphVibrancy = (isHov || flatHistMenu) ? .none : glassLabel.vibrancy
+                let xPad: CGFloat = flatHistMenu ? menuPad : 0
                 if isSel {
                     ctx.drawSymbol("checkmark", centerXPt: Float(rowR.minX + xPad + 11), centerYPt: Float(rowR.midY), pointSize: 10.5, role: .semibold, color: txtCol, layer: .overlay, vibrancy: vib)
                 }

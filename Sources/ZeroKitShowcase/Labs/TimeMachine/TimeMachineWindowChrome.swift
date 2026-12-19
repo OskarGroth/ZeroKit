@@ -108,14 +108,17 @@ extension Lab12TimeMachineDesktop {
         )
 
         // MARK: 2. Continuous Window Body + Titlebar Backgrounds
-        let bodyIsDark26 = !ctx.isLightMode && w14 < 0.50
+        let yosIsDark = !ctx.isLightMode
+        let bodyIsDark26 = !ctx.isLightMode
 
         if w26 > 0.005 {
             // 2014 -> 2026 continuous morph: topR == botR across [4.0, 5.0], so Mode 8 smoothly blends
-            // Yosemite #F6F6F6 (via tint = w14) into live-reversed macOS 27.2 CUIWindowFrameLayer (#1E1E1E + 10% CAChameleon)!
+            // Yosemite (#F6F6F6 Light / #242529 Dark) into live-reversed macOS 27.2 CUIWindowFrameLayer!
             let blend14: Float = w14 / max(0.001, w14 + w26)
-            let blendTint: SIMD4<Float>? = blend14 > 0.005 ? tmHex(0xF6F6F6, blend14) : nil
-            let rim14 = SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
+            let blendTint: SIMD4<Float>? = blend14 > 0.005 ? (yosIsDark ? tmHex(0x242529, blend14) : tmHex(0xF6F6F6, blend14)) : nil
+            let rim14 = yosIsDark
+                ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11)
+                : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
             let rim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
             let outerRim = lerpColor(rim26, rim14, blend14)
             ctx.addAppleWindowMaterial(
@@ -140,12 +143,12 @@ extension Lab12TimeMachineDesktop {
                 + platinum * o97
                 + tmHex(0xF6F6F8) * o01
                 + tmHex(0xEDEDED) * o07
-                + tmHex(0xF6F6F6) * o14
+                + (yosIsDark ? tmHex(0x242529) : tmHex(0xF6F6F6)) * o14
             let rimCol = black * o84
                 + black * o97
                 + SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
                 + SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26) * o07
-                + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
+                + (yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)) * o14
             let rimW: Float = 1.0 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.65 * o14
 
             let yosVibrancySb = (w14 > 0.01 && sidebarWidth > 10)
@@ -179,14 +182,18 @@ extension Lab12TimeMachineDesktop {
             // Authentic OS X 10.6 Snow Leopard luminous satin silver (#E3E3E3 -> #D0D0D0 unified / #E5E5E5 -> #C6C6C6 standard) vs bright inactive (#F3F3F3 -> #E6E6E6)
             let top07 = isActive ? (hasUnifiedToolbar ? tmHex(0xE3E3E3) : tmHex(0xE5E5E5)) : tmHex(0xF3F3F3)
             let bot07 = isActive ? (hasUnifiedToolbar ? tmHex(0xD0D0D0) : tmHex(0xC6C6C6)) : tmHex(0xE6E6E6)
-            let top14 = isActive ? tmHex(0xECECEE) : tmHex(0xF5F5F7)
-            let bot14 = isActive ? (hasUnifiedToolbar ? tmHex(0xE4E4E8) : tmHex(0xDCDCE0)) : tmHex(0xF5F5F7)
+            let top14 = yosIsDark
+                ? (isActive ? tmHex(0x36373C) : tmHex(0x2D2E33))
+                : (isActive ? tmHex(0xECECEE) : tmHex(0xF5F5F7))
+            let bot14 = yosIsDark
+                ? (isActive ? (hasUnifiedToolbar ? tmHex(0x323338) : tmHex(0x2B2C31)) : tmHex(0x2D2E33))
+                : (isActive ? (hasUnifiedToolbar ? tmHex(0xE4E4E8) : tmHex(0xDCDCE0)) : tmHex(0xF5F5F7))
 
             let tbTop = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + top07 * o07 + top14 * o14
             let tbBot = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + bot07 * o07 + bot14 * o14
             let tbRim = black * o84 + black * o97 + SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
                 + SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26) * o07
-                + SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16) * o14
+                + (yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)) * o14
             let tbRimW: Float = 1.0 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.60 * o14
 
             let tbShape = CGRect(x: tbR.minX, y: tbR.minY, width: tbR.width, height: tbR.height + CGFloat(topR) * 2 + 2)
@@ -267,7 +274,7 @@ extension Lab12TimeMachineDesktop {
             }
 
             // Soft white top specular catch-light (2001 Aqua + 2009 Snow Leopard + 2014 Yosemite)
-            let topGlossA = 0.90 * w01 + 0.85 * w07 + 0.75 * w14
+            let topGlossA = 0.90 * w01 + 0.85 * w07 + (yosIsDark ? 0.14 : 0.75) * w14
             if topGlossA > 0.01 {
                 ctx.addRect(CGRect(x: tbR.minX + 3, y: tbR.minY + 0.75, width: tbR.width - 6, height: 1.0), fill: SIMD4(1, 1, 1, topGlossA), clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
@@ -277,7 +284,7 @@ extension Lab12TimeMachineDesktop {
                 + tmHex(0x88888E) * o97
                 + tmHex(0x7A808A) * o01
                 + (isActive ? tmHex(0x8B8B90) : tmHex(0xB6B6BA)) * o07
-                + tmHex(0xB8B8BE) * o14
+                + (yosIsDark ? tmHex(0x141518) : tmHex(0xB8B8BE)) * o14
             let sep07H: Float = hasUnifiedToolbar ? 0.0 : 1.0
             let sep14H: Float = hasUnifiedToolbar ? 0.0 : 0.75
             let sepH = CGFloat(1.0 * o84 + 0.0 * o97 + 0.75 * o01 + sep07H * o07 + sep14H * o14)
@@ -315,7 +322,9 @@ extension Lab12TimeMachineDesktop {
                 )
                 let sbRad: Float = max(6.0, topR - Float(sbInset))
                 let blend14: Float = w14 / max(0.001, w14 + w26)
-                let sbTint: SIMD4<Float>? = blend14 > 0.005 ? SIMD4<Float>(0.918, 0.925, 0.937, blend14 * 0.92) : nil
+                let sbTint: SIMD4<Float>? = blend14 > 0.005
+                    ? (yosIsDark ? SIMD4<Float>(0.135, 0.142, 0.162, blend14 * 0.84) : SIMD4<Float>(0.918, 0.925, 0.937, blend14 * 0.92))
+                    : nil
                 let sbBorder26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
                 ctx.withLockedModernChrome {
                     ctx.addSoftShadow(
@@ -347,8 +356,8 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
                 }
 
-                // Circular frosted sidebar-toggle button: exact 20x20pt matching right toolbar capsule height & glass treatment (3pt top & right inset -> 13 - 3 = 10pt concentric radius!)
-                let togA = max(0, min(1, (w26 - 0.45) / 0.40))
+                // Circular frosted sidebar-toggle button: fades in cleanly past 4.55 so no ghost icon sits over Yosemite chrome!
+                let togA = max(0, min(1, (w26 - 0.58) / 0.32))
                 if togA > 0.01 {
                     let togSz: CGFloat = 20.0
                     let togR = CGRect(x: sbCardR.maxX - togSz - 3.0, y: round(tbR.midY - togSz * 0.5), width: togSz, height: togSz)
@@ -430,9 +439,9 @@ extension Lab12TimeMachineDesktop {
 
             let offLight = tmHex(0xD8D8DA), offLightRim = tmHex(0xC4C4C8)
             let offDark = tmHex(0x4A4A50), offDarkRim = tmHex(0x3A3A3F)
-            let darkFrac26: Float = ctx.isLightMode ? 0.0 : m26
-            let flatOff = lerpColor(offLight, offDark, darkFrac26)
-            let flatOffRim = lerpColor(offLightRim, offDarkRim, darkFrac26)
+            let darkFracFlat: Float = ctx.isLightMode ? 0.0 : (m14 + m26)
+            let flatOff = lerpColor(offLight, offDark, darkFracFlat)
+            let flatOffRim = lerpColor(offLightRim, offDarkRim, darkFracFlat)
 
             for (i, d) in dots.enumerated() {
                 let dr = CGRect(x: tbR.minX + startX + CGFloat(i) * spacing, y: tbR.midY - dotSz * 0.5, width: dotSz, height: dotSz)
@@ -503,17 +512,24 @@ extension Lab12TimeMachineDesktop {
             ctx.addRect(plate, fill: plateCol, opacity: wClassic, clipPt: tbClip, layer: layer, bypassEraMorph: true)
         }
 
-        // Live-measured macOS 27.2 DarkAqua labelColor=#FFFFFF@0.847 (active), dimmed 0.35 (inactive)
+        // Live-measured macOS 27.2 DarkAqua labelColor=#FFFFFF@0.847 (active), dimmed 0.35 (inactive);
+        // Yosemite Dark Mode (NSAppearanceNameVibrantDark) uses crisp light title ink — switch polarity cleanly at 0.50 (never mid-gray at 3.5!).
         let col26 = ctx.isLightMode
             ? (isActive ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(0, 0, 0, 0.35))
             : (isActive ? SIMD4<Float>(1, 1, 1, 0.847) : SIMD4<Float>(1, 1, 1, 0.35))
-        let lightTitle = (black * w84
+        let col14 = ctx.isLightMode
+            ? (isActive ? tmHex(0x222226) : tmHex(0x76767C))
+            : (isActive ? SIMD4<Float>(0.94, 0.95, 0.97, 0.94) : SIMD4<Float>(0.92, 0.93, 0.96, 0.56))
+        let wHistTitle = w84 + w97 + w01 + w07
+        let wAdaptTitle = w14 + w26
+        let crossDark35 = !ctx.isLightMode && w07 > 0.1 && w14 > 0.1
+        let histTitle = (black * w84
             + (isActive ? black : tmHex(0x6E6E74)) * w97
             + (isActive ? tmHex(0x101218) : tmHex(0x8A8E98)) * w01
-            + (isActive ? tmHex(0x1C1C1E) : tmHex(0x6E6E74)) * w07
-            + (isActive ? tmHex(0x222226) : tmHex(0x76767C)) * w14) / max(0.001, 1.0 - w26)
-        let titleDarkCross = max(0, min(1, (w26 - 0.42) / 0.20))
-        let titleCol = lerpColor(lightTitle, col26, titleDarkCross)
+            + (isActive ? tmHex(0x141416) : (crossDark35 ? tmHex(0x18181C) : tmHex(0x6E6E74))) * w07) / max(0.001, wHistTitle)
+        let adaptTitle = (col14 * w14 + col26 * w26) / max(0.001, wAdaptTitle)
+        // Keep dark ink while Snow Leopard satin-silver still holds titlebar luminance above 0.46 sRGB (crosses at ~0.62)
+        let titleCol: SIMD4<Float> = (wAdaptTitle > 0.62) ? adaptTitle : histTitle
         let titleMid = tbR.midY - CGFloat(0.6 * w84)
         let centeredX = Float(tbR.midX) - tw * 0.5
         let detailX = Float(tbR.minX + sidebarWidth + 14.0)

@@ -102,11 +102,16 @@ extension RenderContext {
     }
 
     /// Ink for text/glyphs sitting on historically light chrome (1984–2007 control faces are always light).
+    /// When `faceLum` is provided during a light-to-dark era crossfade (e.g. Snow Leopard 3.0 -> Yosemite Dark 4.0),
+    /// snaps cleanly to high-contrast dark or light ink so text never collapses to mid-gray on a mid-gray button face.
     @inline(__always)
-    private func historicalChromeInk(_ sw: EraSW, _ m: MacOSControlMetrics, isWindowActive: Bool = true) -> SIMD4<Float> {
+    private func historicalChromeInk(_ sw: EraSW, _ m: MacOSControlMetrics, isWindowActive: Bool = true, faceLum: Float? = nil) -> SIMD4<Float> {
         let ink97 = isWindowActive ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.45, 0.45, 0.47, 1)
         let ink01 = isWindowActive ? SIMD4<Float>(0.03, 0.06, 0.12, 0.98) : SIMD4<Float>(0.06, 0.08, 0.12, 0.65)
         let ink07 = isWindowActive ? SIMD4<Float>(0.08, 0.08, 0.10, 0.98) : SIMD4<Float>(0.10, 0.10, 0.12, 0.65)
+        if let lum = faceLum, eraTimeline == .macOS, !palette.isLight, (sw.w84 + sw.w97 + sw.w01 + sw.w07) > 0.05, (sw.w12 + sw.w14 + sw.w26) > 0.05 {
+            return lum > 0.46 ? SIMD4<Float>(0.05, 0.05, 0.07, 0.96) : m.labelPrimary
+        }
         return blendEra4(
             SIMD4<Float>(0, 0, 0, 1),
             ink97,
@@ -249,19 +254,47 @@ extension RenderContext {
             : (down ? SIMD4<Float>(0.32, 0.325, 0.34, 1.0) : SIMD4<Float>(0.24, 0.245, 0.26, 1.0))
         let fill14: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? yosBlueTop : (activeDest ? yosRed : yosSec))
         let fill14Bot: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? yosBlueBot : (activeDest ? yosRed : yosSec))
-        let text14: SIMD4<Float> = !isEnabled ? m.labelDisabled : ((style == .bordered || (!activeProm && !activeDest)) ? (eraTimeline == .iOS ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : (isDestructive ? SIMD4<Float>(0.78, 0.24, 0.22, 0.78) : m.labelPrimary)) : SIMD4<Float>(1, 1, 1, 0.98))
+        let text14: SIMD4<Float> = !isEnabled ? m.labelDisabled : ((style == .bordered || (!activeProm && !activeDest)) ? (eraTimeline == .iOS ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : (isDestructive ? (palette.isLight ? SIMD4<Float>(0.78, 0.24, 0.22, 0.78) : SIMD4<Float>(1.0, 0.56, 0.52, 0.98)) : m.labelPrimary)) : SIMD4<Float>(1, 1, 1, 0.98))
 
         // 2026 Liquid Glass (prominent & destructive dim to neutral control surface when window is inactive!)
         let fill26: SIMD4<Float> = !isEnabled ? m.controlFillDisabled : (activeProm ? (isPressed ? m.accentBluePressed : m.accentBlue) : (activeDest ? (isPressed ? m.destructiveRedPressed : m.destructiveRed) : (isPressed ? m.controlFillPressed : m.controlFill)))
         let text26: SIMD4<Float> = !isEnabled ? m.labelDisabled : ((style == .bordered || (!activeProm && !activeDest)) ? (isDestructive ? SIMD4<Float>(1.0, 0.38, 0.34, 0.72) : m.labelPrimary) : SIMD4<Float>(1, 1, 1, 0.98))
 
-        let finalFill = blendEra4(fill84, fill97, aqua.top, leo.top, fill12, fill14, fill26, sw: sw)
-        let finalFillBottom = blendEra4(fill84, fill97, aqua.bot, leo.bot, fill12, fill14Bot, fill26, sw: sw)
+        let crossMac35 = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
+        let rawFill = blendEra4(fill84, fill97, aqua.top, leo.top, fill12, fill14, fill26, sw: sw)
+        let rawFillBottom = blendEra4(fill84, fill97, aqua.bot, leo.bot, fill12, fill14Bot, fill26, sw: sw)
+        let finalFill: SIMD4<Float> = {
+            if crossMac35 && isEnabled {
+                if activeProm { return down ? SIMD4<Float>(0.02, 0.26, 0.72, 1.0) : SIMD4<Float>(0.03, 0.35, 0.82, 1.0) }
+                if activeDest { return down ? SIMD4<Float>(0.56, 0.06, 0.07, 1.0) : SIMD4<Float>(0.70, 0.08, 0.09, 1.0) }
+            }
+            return rawFill
+        }()
+        let finalFillBottom: SIMD4<Float> = {
+            if crossMac35 && isEnabled {
+                if activeProm { return down ? SIMD4<Float>(0.01, 0.22, 0.66, 1.0) : SIMD4<Float>(0.01, 0.28, 0.74, 1.0) }
+                if activeDest { return down ? SIMD4<Float>(0.50, 0.05, 0.06, 1.0) : SIMD4<Float>(0.62, 0.07, 0.08, 1.0) }
+            }
+            return rawFillBottom
+        }()
         // Avoid mid-grey pale text at 1.5 (1997 dark ink -> 2001 white ink on colored Aqua pills)
+        // and at 3.5 in Dark Mode (2009 Snow Leopard light porcelain -> 2014 Yosemite dark push buttons).
         let midFillLum = finalFill.x * 0.2126 + finalFill.y * 0.7152 + finalFill.z * 0.0722
-        let finalText: SIMD4<Float> = (sw.w97 > 0.1 && sw.w01 > 0.1 && (activeProm || activeDest) && isEnabled)
-            ? (midFillLum < 0.62 ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.02, 0.03, 0.05, 0.98))
-            : blendEra4(text84, text97, text01, text07, text12, text14, text26, sw: sw)
+        let finalText: SIMD4<Float> = {
+            if sw.w97 > 0.1 && sw.w01 > 0.1 && (activeProm || activeDest) && isEnabled {
+                return midFillLum < 0.62 ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.02, 0.03, 0.05, 0.98)
+            }
+            if crossMac35 && isEnabled {
+                if activeProm || activeDest {
+                    return SIMD4<Float>(1, 1, 1, 0.98)
+                }
+                if isDestructive {
+                    return midFillLum > 0.46 ? SIMD4<Float>(0.30, 0.01, 0.01, 0.98) : text14
+                }
+                return midFillLum > 0.46 ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : text14
+            }
+            return blendEra4(text84, text97, text01, text07, text12, text14, text26, sw: sw)
+        }()
 
         let b84 = SIMD4<Float>(0, 0, 0, isEnabled ? 1.0 : 0.45)
         let b97 = SIMD4<Float>(0.18, 0.18, 0.20, isEnabled ? 0.92 : 0.45)
@@ -290,7 +323,7 @@ extension RenderContext {
             }
         } else if sw.w07 > 0.45 {
             bypass = true
-            if isEnabled && (activeProm || activeDest) {
+            if isEnabled && (activeProm || activeDest) && !crossMac35 {
                 mat = 7.0; matStr = sw.w07
             }
         } else if sw.w84 > 0.45 || sw.w14 > 0.45 {
@@ -377,7 +410,7 @@ extension RenderContext {
             isWindowActive ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.68, 0.71, 0.76, 1),
             isWindowActive ? SIMD4<Float>(0.188, 0.518, 0.933, 1) : SIMD4<Float>(0.72, 0.73, 0.76, 1), // 2009 Snow Leopard luminous Sapphire / inactive silver!
             isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.64, 0.66, 0.70, 1),
-            isWindowActive ? SIMD4<Float>(0.298, 0.851, 0.392, 1) : SIMD4<Float>(0.76, 0.76, 0.79, 1),
+            isWindowActive ? SIMD4<Float>(0.298, 0.851, 0.392, 1) : ((eraTimeline == .macOS && !palette.isLight) ? SIMD4<Float>(0.32, 0.33, 0.36, 1) : SIMD4<Float>(0.76, 0.76, 0.79, 1)),
             m.switchTrackOn,
             sw: sw
         )
@@ -500,6 +533,7 @@ extension RenderContext {
 
         let cbActive = isFilled && isWindowActive
         let cbInactiveGrey: SIMD4<Float> = palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.81, 1.0) : SIMD4<Float>(0.34, 0.34, 0.37, 1.0)
+        let yosCbInactiveGrey: SIMD4<Float> = (eraTimeline == .macOS && !palette.isLight) ? SIMD4<Float>(0.34, 0.35, 0.38, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)
         let cb07Top: SIMD4<Float> = isFilled
             ? (isWindowActive ? SIMD4<Float>(0.369, 0.655, 0.973, 1) : SIMD4<Float>(0.910, 0.910, 0.925, 1))
             : SIMD4<Float>(1.000, 1.000, 1.000, 1)
@@ -512,7 +546,7 @@ extension RenderContext {
             isFilled ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
             cb07Top,
             isFilled ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isFilled ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : yosCbInactiveGrey) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
             cbActive ? m.checkboxOnFill : (isFilled ? cbInactiveGrey : m.trackOff),
             sw: sw
         ) * (isEnabled ? 1.0 : 0.55)
@@ -522,7 +556,7 @@ extension RenderContext {
             isFilled ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
             cb07Bot,
             isFilled ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isFilled ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            isFilled ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : yosCbInactiveGrey) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
             cbActive ? m.checkboxOnFill : (isFilled ? cbInactiveGrey : m.trackOff),
             sw: sw
         ) * (isEnabled ? 1.0 : 0.55)
@@ -541,13 +575,16 @@ extension RenderContext {
         addRect(boxRect, radiusPt: r, fill: fill, fillBottom: fillBottom, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 0.90, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w01 < 0.45)
 
         // Authentic OS X 10.0-10.6 Aqua & Leopard drew crisp BLACK checkmarks on translucent sky-blue gel (white marks arrived in Yosemite 2014!)
-        let darkMark = (sw.w84 + sw.w97 + sw.w01 + sw.w07) + (!isWindowActive ? sw.w14 : 0)
+        let darkMark = (sw.w84 + sw.w97 + sw.w01 + sw.w07) + ((!isWindowActive && (palette.isLight || eraTimeline != .macOS)) ? sw.w14 : 0)
         let darkMarkInk: SIMD4<Float> = {
             if sw.w84 > 0.5 { return SIMD4<Float>(0, 0, 0, isEnabled ? 1.0 : 0.45) }
             if sw.w97 > 0.5 && !isWindowActive { return SIMD4<Float>(0.45, 0.45, 0.47, 1.0) }
             return SIMD4<Float>(0.04, 0.05, 0.08, isEnabled ? (isWindowActive ? 0.96 : 0.62) : 0.45)
         }()
-        let markCol = mix4(SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.55), darkMarkInk, min(1.0, darkMark))
+        let boxLum = fill.x * 0.2126 + fill.y * 0.7152 + fill.z * 0.0722
+        let markCol: SIMD4<Float> = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
+            ? (boxLum > 0.46 ? SIMD4<Float>(0.04, 0.05, 0.08, isEnabled ? 0.96 : 0.45) : SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.55))
+            : mix4(SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.55), darkMarkInk, min(1.0, darkMark))
         if state == .on {
             let sym = sw.w84 > 0.5 ? "xmark" : "checkmark"
             drawSymbol(sym, centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY + 0.2), pointSize: sw.w84 > 0.5 ? 9.0 : 10.0, role: .bold, color: markCol, clipPt: clipPt, layer: layer)
@@ -585,6 +622,7 @@ extension RenderContext {
 
         let radActive = isSelected && isWindowActive
         let radInactiveGrey: SIMD4<Float> = palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.81, 1.0) : SIMD4<Float>(0.34, 0.34, 0.37, 1.0)
+        let yosRadInactiveGrey: SIMD4<Float> = (eraTimeline == .macOS && !palette.isLight) ? SIMD4<Float>(0.34, 0.35, 0.38, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)
         let rad07Top: SIMD4<Float> = isSelected
             ? (isWindowActive ? SIMD4<Float>(0.369, 0.655, 0.973, 1) : SIMD4<Float>(0.910, 0.910, 0.925, 1))
             : SIMD4<Float>(1.000, 1.000, 1.000, 1)
@@ -597,7 +635,7 @@ extension RenderContext {
             isSelected ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
             rad07Top,
             isSelected ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isSelected ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : yosRadInactiveGrey) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
             radActive ? m.checkboxOnFill : (isSelected ? radInactiveGrey : m.trackOff),
             sw: sw
         )
@@ -607,7 +645,7 @@ extension RenderContext {
             isSelected ? (isWindowActive ? SIMD4<Float>(0.44, 0.74, 1.00, 1) : SIMD4<Float>(0.82, 0.84, 0.88, 1)) : SIMD4<Float>(0.96, 0.975, 1, 1),
             rad07Bot,
             isSelected ? (isWindowActive ? SIMD4<Float>(0.14, 0.46, 0.88, 1) : SIMD4<Float>(0.68, 0.70, 0.74, 1)) : SIMD4<Float>(0.92, 0.93, 0.95, 1),
-            isSelected ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.76, 0.76, 0.79, 1.0)) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
+            isSelected ? (isWindowActive ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : yosRadInactiveGrey) : (palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.24, 0.25, 0.28, 1.0)),
             radActive ? m.checkboxOnFill : (isSelected ? radInactiveGrey : m.trackOff),
             sw: sw
         )
@@ -629,13 +667,16 @@ extension RenderContext {
             let dotSz = CGFloat(blendEraF(6.0, 6.0, 5.5, 5.5, 5.5, 5.5, 5.0, sw: sw))
             let dotRect = CGRect(x: circleRect.midX - dotSz * 0.5, y: circleRect.midY - dotSz * 0.5, width: dotSz, height: dotSz)
             // Authentic OS X 10.0-10.6 Aqua & Leopard drew crisp BLACK radio dots on glowing sky-blue gel!
-            let darkDot = min(1.0, sw.w84 + sw.w97 + sw.w01 + sw.w07 + (!isWindowActive ? sw.w14 : 0))
+            let darkDot = min(1.0, sw.w84 + sw.w97 + sw.w01 + sw.w07 + ((!isWindowActive && (palette.isLight || eraTimeline != .macOS)) ? sw.w14 : 0))
             let darkDotInk: SIMD4<Float> = {
                 if sw.w84 > 0.5 { return SIMD4<Float>(0, 0, 0, 1) }
                 if sw.w97 > 0.5 && !isWindowActive { return SIMD4<Float>(0.45, 0.45, 0.47, 1) }
                 return SIMD4<Float>(0.04, 0.05, 0.08, isWindowActive ? 0.96 : 0.62)
             }()
-            let dotCol = mix4(SIMD4<Float>(1, 1, 1, 1), darkDotInk, darkDot)
+            let radLum = fill.x * 0.2126 + fill.y * 0.7152 + fill.z * 0.0722
+            let dotCol: SIMD4<Float> = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
+                ? (radLum > 0.46 ? SIMD4<Float>(0.04, 0.05, 0.08, 0.96) : SIMD4<Float>(1, 1, 1, 1))
+                : mix4(SIMD4<Float>(1, 1, 1, 1), darkDotInk, darkDot)
             addRect(dotRect, radiusPt: Float(dotSz * 0.5), fill: dotCol, clipPt: clipPt, layer: layer, bypassEraMorph: true)
         }
 
@@ -726,7 +767,7 @@ extension RenderContext {
             selActive ? SIMD4<Float>(0.08, 0.44, 0.92, 1) : SIMD4<Float>(0.80, 0.81, 0.84, 1),
             selActive ? SIMD4<Float>(0.431, 0.690, 0.980, 1) : SIMD4<Float>(0.847, 0.847, 0.863, 1), // 2009 Snow Leopard glossy Sapphire / inactive silver
             selActive ? SIMD4<Float>(0.12, 0.40, 0.82, 1) : SIMD4<Float>(0.76, 0.77, 0.80, 1),
-            selActive ? yosBlue : SIMD4<Float>(0.84, 0.84, 0.86, 1),
+            selActive ? yosBlue : ((eraTimeline == .macOS && !palette.isLight) ? selInactiveDark : SIMD4<Float>(0.84, 0.84, 0.86, 1)),
             selActive ? m.accentBlue : (palette.isLight ? SIMD4<Float>(0.84, 0.84, 0.86, 1) : selInactiveDark),
             sw: sw
         )
@@ -736,7 +777,7 @@ extension RenderContext {
             selActive ? SIMD4<Float>(0.30, 0.64, 1.00, 1) : SIMD4<Float>(0.80, 0.81, 0.84, 1),
             selActive ? SIMD4<Float>(0.14, 0.49, 0.94, 1) : SIMD4<Float>(0.769, 0.769, 0.784, 1),
             selActive ? SIMD4<Float>(0.12, 0.40, 0.82, 1) : SIMD4<Float>(0.76, 0.77, 0.80, 1),
-            selActive ? yosBlue : SIMD4<Float>(0.84, 0.84, 0.86, 1),
+            selActive ? yosBlue : ((eraTimeline == .macOS && !palette.isLight) ? selInactiveDark : SIMD4<Float>(0.84, 0.84, 0.86, 1)),
             selActive ? m.accentBlue : (palette.isLight ? SIMD4<Float>(0.84, 0.84, 0.86, 1) : selInactiveDark),
             sw: sw
         )
@@ -748,13 +789,19 @@ extension RenderContext {
         let extR: CGFloat = isLast ? 0 : CGFloat(r) * 2.0
         let selShape = CGRect(x: selRect.minX - extL, y: selRect.minY, width: selRect.width + extL + extR, height: selRect.height)
         let selClip = selRect.intersection(clipPt ?? selRect)
-        let selMat: Float = (sw.w07 > 0.45 && selActive) ? 7.0 : 0.0
-        let selFillFinal = (sw.w07 > 0.45 && selActive) ? SIMD4<Float>(0.14, 0.49, 0.94, 1) : selFill
-        addRect(selShape, radiusPt: r, fill: selFillFinal, fillBottom: selFillBottom, clipPt: selClip, layer: layer, specialMaterial: selMat, specialStrength: sw.w07, bypassEraMorph: true)
+        let crossSeg35 = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
+        let selMat: Float = (sw.w07 > 0.45 && selActive && !crossSeg35) ? 7.0 : 0.0
+        let selFillFinal: SIMD4<Float> = (crossSeg35 && selActive)
+            ? SIMD4<Float>(0.03, 0.34, 0.80, 1.0)
+            : ((sw.w07 > 0.45 && selActive) ? SIMD4<Float>(0.14, 0.49, 0.94, 1) : selFill)
+        let selFillFinalBot: SIMD4<Float> = (crossSeg35 && selActive)
+            ? SIMD4<Float>(0.01, 0.27, 0.72, 1.0)
+            : selFillBottom
+        addRect(selShape, radiusPt: r, fill: selFillFinal, fillBottom: selFillFinalBot, clipPt: selClip, layer: layer, specialMaterial: selMat, specialStrength: sw.w07, bypassEraMorph: true)
         if sw.w01 > 0.05 && selActive {
             drawAquaGelOptics(selShape, radiusPt: r, strength: sw.w01, pressed: pressedIndex == clampedSel, clipPt: selClip, layer: layer)
         }
-        if sw.w07 > 0.05 && selActive && selMat == 0 {
+        if sw.w07 > 0.05 && selActive && selMat == 0 && !crossSeg35 {
             drawLeopardSheen(selShape, radiusPt: r, strength: sw.w07, pressed: pressedIndex == clampedSel, clipPt: selClip, layer: layer)
         }
         // Subtle porcelain lower bounce on unselected Snow Leopard segments
@@ -786,7 +833,8 @@ extension RenderContext {
         if sw.w07 > 0.45 && selActive {
             addRect(selShape, radiusPt: r, fill: .zero, border: SIMD4<Float>(0.125, 0.345, 0.675, 0.96), borderWidthPt: 0.90, clipPt: selClip, layer: layer, bypassEraMorph: true)
         }
-        let unselInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive)
+        let segBgLum = bgFill.x * 0.2126 + bgFill.y * 0.7152 + bgFill.z * 0.0722
+        let unselInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive, faceLum: segBgLum)
 
         for (i, title) in segments.enumerated() {
             let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
@@ -799,18 +847,28 @@ extension RenderContext {
             let selInactiveLightInk = SIMD4<Float>(0.10, 0.10, 0.12, 0.82)
             let selInactiveDarkInk = SIMD4<Float>(1, 1, 1, 0.85)
             let sel07ActiveInk: SIMD4<Float> = (eraTimeline == .macOS) ? SIMD4<Float>(0.04, 0.05, 0.07, 0.98) : SIMD4<Float>(1, 1, 1, 0.98)
-            let selInk: SIMD4<Float> = selActive
-                ? mix4(SIMD4<Float>(1, 1, 1, 0.98), sel07ActiveInk, sw.w07)
-                : blendEra4(
+            let selFillLum = selFillFinal.x * 0.2126 + selFillFinal.y * 0.7152 + selFillFinal.z * 0.0722
+            let selInk: SIMD4<Float> = {
+                if selActive {
+                    if eraTimeline == .macOS && sw.w07 > 0.05 && sw.w14 > 0.05 {
+                        return sw.w07 > 0.55 ? sel07ActiveInk : SIMD4<Float>(1, 1, 1, 0.98)
+                    }
+                    return mix4(SIMD4<Float>(1, 1, 1, 0.98), sel07ActiveInk, sw.w07)
+                }
+                if eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05 {
+                    return selFillLum > 0.46 ? SIMD4<Float>(0.05, 0.05, 0.07, 0.96) : selInactiveDarkInk
+                }
+                return blendEra4(
                     SIMD4<Float>(1, 1, 1, 1),
                     selInactive97Ink,
                     selInactiveLightInk,
                     selInactiveLightInk,
                     selInactiveLightInk,
-                    selInactiveLightInk,
+                    (eraTimeline == .macOS && !palette.isLight) ? selInactiveDarkInk : selInactiveLightInk,
                     palette.isLight ? selInactiveLightInk : selInactiveDarkInk,
                     sw: sw
                 )
+            }()
             let col = isSel ? selInk : unselCol
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
             registerHit(HitRegion(id: "\(idPrefix)_\(i)", rectPt: segRect, clipRectPt: clipPt, zOrder: zOrder, role: .tab, label: title, groupID: idPrefix, isSelected: isSel))
@@ -849,7 +907,9 @@ extension RenderContext {
             SIMD4<Float>(0.76, 0.78, 0.82, 1),
             SIMD4<Float>(0.831, 0.831, 0.855, 1), // 2009 Snow Leopard #D4D4DA track
             SIMD4<Float>(0.78, 0.80, 0.84, 1),
-            palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.80, 1) : SIMD4<Float>(0.34, 0.35, 0.38, 1),
+            (eraTimeline == .macOS)
+                ? (palette.isLight ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1))
+                : (palette.isLight ? SIMD4<Float>(0.78, 0.78, 0.80, 1) : SIMD4<Float>(0.34, 0.35, 0.38, 1)),
             m.trackOff,
             sw: sw
         )
@@ -1003,14 +1063,19 @@ extension RenderContext {
         addRect(rect, radiusPt: r, fill: fill, fillBottom: fillBottom, border: border, borderWidthPt: blendEraF(1.0, 1.0, 0.85, 0.90, 0.85, 1.0, m.highContrastBorderWidth, sw: sw), clipPt: clipPt, layer: layer, specialMaterial: mat, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
         // Iconic blue right-end chevron cap in active 2001 Aqua, 2009 Snow Leopard, and 2014 Yosemite (dims to neutral silver/grey when inactive!)
+        let crossPop35 = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
         let blueCapOpacity = sw.w01 + (eraTimeline == .macOS ? (sw.w07 + sw.w14) : 0)
+        var popCapLum: Float? = nil
         if blueCapOpacity > 0.05 {
             let capW: CGFloat = 22.0
             let capR = CGRect(x: rect.maxX - capW, y: rect.minY, width: capW, height: rect.height)
-            let capColActive = (SIMD4<Float>(0.08, 0.42, 0.90, 1.0) * sw.w01 + SIMD4<Float>(0.14, 0.49, 0.94, 1.0) * sw.w07 + SIMD4<Float>(0.0, 0.478, 1.0, 1.0) * sw.w14) / max(0.001, sw.w01 + sw.w07 + sw.w14)
-            let capColInactive = SIMD4<Float>(0.84, 0.85, 0.88, 1.0)
+            let capColActive = crossPop35
+                ? SIMD4<Float>(0.02, 0.32, 0.78, 1.0)
+                : (SIMD4<Float>(0.08, 0.42, 0.90, 1.0) * sw.w01 + SIMD4<Float>(0.14, 0.49, 0.94, 1.0) * sw.w07 + SIMD4<Float>(0.0, 0.478, 1.0, 1.0) * sw.w14) / max(0.001, sw.w01 + sw.w07 + sw.w14)
+            let capColInactive = (eraTimeline == .macOS && sw.w14 > 0.45 && !palette.isLight) ? SIMD4<Float>(0.32, 0.33, 0.36, 1.0) : SIMD4<Float>(0.84, 0.85, 0.88, 1.0)
             let capCol = isWindowActive ? capColActive : capColInactive
-            let capMat: Float = (sw.w07 > 0.45 && isWindowActive) ? 7.0 : 0.0
+            popCapLum = capCol.x * 0.2126 + capCol.y * 0.7152 + capCol.z * 0.0722
+            let capMat: Float = (sw.w07 > 0.45 && isWindowActive && !crossPop35) ? 7.0 : 0.0
             let capShape = CGRect(x: capR.minX - CGFloat(r) * 2.0, y: capR.minY, width: capR.width + CGFloat(r) * 2.0, height: capR.height)
             let capClip = capR.intersection(clipPt ?? capR)
             addRect(capShape, radiusPt: r, fill: capCol, opacity: blueCapOpacity, clipPt: capClip, layer: layer, specialMaterial: capMat, bypassEraMorph: !isWindowActive || sw.w01 < 0.35)
@@ -1027,8 +1092,17 @@ extension RenderContext {
         }
 
         // Authentic Mac OS 8 & System 1 pop-ups used a single downward triangle ▼; OS X 10.0-10.6 Aqua & Snow Leopard drew CRISP BLACK double chevrons ⌃⌄ on the blue cap (white chevrons arrived in Yosemite 2014!)
-        let popInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive)
-        let chevronCol: SIMD4<Float> = (sw.w14 > 0.45 && eraTimeline == .macOS && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : popInk
+        let popFillLum = fill.x * 0.2126 + fill.y * 0.7152 + fill.z * 0.0722
+        let popInk = historicalChromeInk(sw, m, isWindowActive: isWindowActive, faceLum: popFillLum)
+        let chevronCol: SIMD4<Float> = {
+            if sw.w14 > 0.45 && eraTimeline == .macOS && isWindowActive {
+                return SIMD4<Float>(1, 1, 1, 0.98)
+            }
+            if let cLum = popCapLum, eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05 {
+                return cLum < 0.46 ? SIMD4<Float>(1, 1, 1, 0.96) : SIMD4<Float>(0.05, 0.05, 0.07, 0.96)
+            }
+            return popInk
+        }()
         drawText(selectedTitle, xPt: Float(rect.minX + 10.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: popInk, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
         let classicPop = (sw.w84 + sw.w97) > 0.5
         let sym = classicPop ? "arrowtriangle.down.fill" : "chevron.up.chevron.down"
@@ -1061,7 +1135,7 @@ extension RenderContext {
             SIMD4<Float>(0.88, 0.90, 0.94, 1),
             SIMD4<Float>(0.902, 0.902, 0.918, 1), // 2009 Snow Leopard crisp #E6E6EA track
             SIMD4<Float>(0.82, 0.84, 0.88, 1),
-            palette.isLight ? SIMD4<Float>(0.82, 0.82, 0.85, 1) : SIMD4<Float>(0.30, 0.31, 0.34, 1),
+            palette.isLight ? SIMD4<Float>(0.82, 0.82, 0.85, 1) : (eraTimeline == .macOS ? SIMD4<Float>(0.26, 0.27, 0.30, 1) : SIMD4<Float>(0.30, 0.31, 0.34, 1)),
             m.trackOff,
             sw: sw
         )
@@ -1092,9 +1166,20 @@ extension RenderContext {
                 sw: sw
             )
             // 2001 Aqua pulsing water-wave barber-pole; 2007 Leopard smooth glossy Sapphire gel tube (no barber-pole on determinate bars!)
-            let fillMat: Float = sw.w01 > 0.35 ? 2.0 : (sw.w07 > 0.35 ? 7.0 : 0.0)
+            let crossProg35 = (eraTimeline == .macOS && !palette.isLight && sw.w07 > 0.05 && sw.w14 > 0.05)
+            let fillMat: Float = sw.w01 > 0.35 ? 2.0 : ((sw.w07 > 0.35 && !crossProg35) ? 7.0 : 0.0)
             let fillStr: Float = sw.w01 > 0.35 ? sw.w01 : (sw.w07 > 0.35 ? sw.w07 : 1.0)
-            let finalFillCol = isWindowActive ? fillCol : mix4(fillCol, SIMD4<Float>(0.64, 0.65, 0.68, 1.0), 1.0 - sw.w84)
+            let troughLum = trackFill.x * 0.2126 + trackFill.y * 0.7152 + trackFill.z * 0.0722
+            let inactiveProgressCol: SIMD4<Float> = {
+                if crossProg35 {
+                    return troughLum > 0.44 ? SIMD4<Float>(0.20, 0.22, 0.26, 1.0) : SIMD4<Float>(0.76, 0.78, 0.84, 1.0)
+                }
+                return (eraTimeline == .macOS && sw.w14 > 0.45 && !palette.isLight) ? SIMD4<Float>(0.58, 0.60, 0.66, 1.0) : SIMD4<Float>(0.64, 0.65, 0.68, 1.0)
+            }()
+            let activeProgressCol: SIMD4<Float> = crossProg35
+                ? (troughLum > 0.44 ? SIMD4<Float>(0.01, 0.18, 0.56, 1.0) : fillCol)
+                : fillCol
+            let finalFillCol = isWindowActive ? activeProgressCol : mix4(fillCol, inactiveProgressCol, 1.0 - sw.w84)
             addRect(fillR, radiusPt: r, fill: finalFillCol, clipPt: clipPt, layer: layer, specialMaterial: isWindowActive ? fillMat : 0.0, specialStrength: fillStr, bypassEraMorph: sw.w84 > 0.45 || sw.w97 > 0.45 || sw.w01 > 0.35 || sw.w07 > 0.45 || sw.w14 > 0.45)
 
             // 1997 Mac OS 8 'About This Computer' glossy lavender-blue metallic tube (dims to neutral silver-grey when inactive):

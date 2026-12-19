@@ -824,12 +824,12 @@ fragment float4 livingBackdropFragment(
         float3 ios6Dark  = mix(float3(0.115, 0.128, 0.152), float3(0.145, 0.160, 0.188), vPin) + float3(linenGrain * 0.7);
         float3 col12 = saturate(mix(ios6Dark, ios6Light, u.lightMode));
 
-        // 2014 OS X Yosemite (ALWAYS Light Mode on macOS!) / iOS 7
+        // 2014 OS X Yosemite (Light Mode & NSAppearanceNameVibrantDark) / iOS 7
         float3 col14Light = (u.pad1 > 0.5)
             ? float3(0.925, 0.925, 0.928)
             : mix(float3(0.945, 0.950, 0.972), float3(0.968, 0.965, 0.982), in.uv.y);
         float3 col14Dark = (u.pad1 > 0.5)
-            ? float3(0.925, 0.925, 0.928)
+            ? float3(0.145, 0.148, 0.156)
             : mix(float3(0.062, 0.068, 0.088), float3(0.085, 0.088, 0.106), in.uv.y);
         float3 col14 = mix(col14Dark, col14Light, u.lightMode);
 
@@ -2781,15 +2781,18 @@ fragment float4 uiSurfaceFragment(
             // Historical macOS eras (2001/2009/2014) are strictly Light Mode: never let a Dark-Mode neutral veil paint charcoal behind dark historical ink!
             float3 lightSafeTint = (isAccentTint > 0.5 || fillLuma > 0.52) ? in.fillColor.rgb : float3(0.955, 0.960, 0.972);
 
-            // 2014 OS X Yosemite (always Light Mode vibrancy on macOS) / iOS 7: Pure flat frosted Gaussian blur + crisp hairline
+            // 2014 OS X Yosemite (NSVisualEffectMaterial.light / .dark vibrancy) / iOS 7: Pure flat frosted Gaussian blur + crisp hairline
             float4 flatBlurRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
             float3 flatBlur = flatBlurRaw.rgb / max(flatBlurRaw.a, 1e-6);
-            float yosLight14 = (in.eraTimeline > 0.5) ? 1.0 : lightMode;
-            float3 ios7Veil = mix(float3(0.13, 0.135, 0.150), float3(0.945, 0.950, 0.965), yosLight14);
-            float3 col14 = mix(flatBlur, ios7Veil, 0.72);
+            float yosLight14 = lightMode;
+            float isMac14 = step(0.5, in.eraTimeline);
+            float3 darkVeil14 = mix(float3(0.13, 0.135, 0.150), float3(0.115, 0.122, 0.140), isMac14);
+            float3 ios7Veil = mix(darkVeil14, float3(0.945, 0.950, 0.965), yosLight14);
+            float veilMix14 = mix(mix(0.72, 0.56, isMac14), 0.72, yosLight14);
+            float3 col14 = mix(flatBlur, ios7Veil, veilMix14);
             if (in.fillColor.a > 0.05) {
-                float3 t14 = (in.eraTimeline > 0.5) ? lightSafeTint : in.fillColor.rgb;
-                col14 = mix(col14, t14, saturate(in.fillColor.a * 0.75));
+                float3 t14 = (in.eraTimeline > 0.5 && yosLight14 > 0.5) ? lightSafeTint : in.fillColor.rgb;
+                col14 = mix(col14, t14, saturate(in.fillColor.a * (isMac14 > 0.5 && yosLight14 < 0.5 ? 0.55 : 0.75)));
             }
             float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.45, 0.95, -dPt));
             col14 = mix(col14, mix(float3(1.0), float3(0.0), yosLight14), hair14 * 0.18);
@@ -3053,8 +3056,10 @@ fragment float4 uiSurfaceFragment(
             col07 = mix(col07, float3(1.0), edgeLine * 0.96);
             float a07 = mix(0.64, 0.88, lip);
 
-            // 3) 2014 OS X Yosemite: live blurred frosted light glass vibrancy matching addLiquidGlass at eraProgress == 4.0!
-            float3 col14 = mix(bg14, float3(0.94, 0.95, 0.97), 0.68);
+            // 3) 2014 OS X Yosemite: live blurred frosted glass vibrancy matching addLiquidGlass at eraProgress == 4.0 (Light & Dark Mode!)
+            float3 yosDockVeil = mix(float3(0.118, 0.125, 0.145), float3(0.94, 0.95, 0.97), lightMode);
+            float yosDockMix = mix(0.56, 0.68, lightMode);
+            float3 col14 = mix(bg14, yosDockVeil, yosDockMix);
             float a14 = 0.98;
 
             // Continuous material blend on ONE single unified silhouette!
@@ -3065,7 +3070,8 @@ fragment float4 uiSurfaceFragment(
             float notBottom = 1.0 - smoothstep(halfPt.y - 1.6, halfPt.y - 0.4, pPt.y);
             float rimW = 1.0 * d01 + 1.0 * d07 + 0.75 * d14;
             float rimMask = (1.0 - smoothstep(rimW - aaPt, rimW + aaPt, -dDock)) * notBottom;
-            float rimA = 0.80 * d01 + 0.62 * d07 + 0.65 * d14;
+            float rimA14 = mix(0.22, 0.65, lightMode);
+            float rimA = 0.80 * d01 + 0.62 * d07 + rimA14 * d14;
             rgb = mix(rgb, float3(0.98, 0.99, 1.0), rimMask * rimA);
             baseA = max(baseA, rimMask * rimA * 0.92);
 

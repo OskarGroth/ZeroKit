@@ -164,8 +164,11 @@ extension Lab12TimeMachineDesktop {
                 if t26 >= 0.995 {
                     ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: dockVis, clipPt: deskR, layer: .overlay)
                 } else {
-                    let tint = SIMD4<Float>(0.94, 0.95, 0.97, 0.68 * (1.0 - t26))
-                    let bord = SIMD4<Float>(1, 1, 1, 0.65 * (1.0 - t26) + 0.16 * t26)
+                    let tint = ctx.isLightMode
+                        ? SIMD4<Float>(0.94, 0.95, 0.97, 0.68 * (1.0 - t26))
+                        : SIMD4<Float>(0.118, 0.125, 0.145, 0.58 * (1.0 - t26))
+                    let bordA14: Float = ctx.isLightMode ? 0.65 : 0.22
+                    let bord = SIMD4<Float>(1, 1, 1, bordA14 * (1.0 - t26) + 0.16 * t26)
                     ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: dockVis, clipPt: deskR, layer: .overlay)
                 }
             }
@@ -184,9 +187,11 @@ extension Lab12TimeMachineDesktop {
                 let divX = curX + dividerPad * 0.35
                 let straightW = (1.0 - d07) * dockVis
                 if straightW > 0.01 {
-                    let divCol: SIMD4<Float> = (d01 > 0.5 || d14 > 0.5)
+                    let divCol: SIMD4<Float> = (d01 > 0.5)
                         ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW)
-                        : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW))
+                        : ((d14 > 0.5)
+                            ? (ctx.isLightMode ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW) : SIMD4<Float>(1, 1, 1, 0.24 * straightW))
+                            : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW)))
                     ctx.addRect(CGRect(x: divX, y: dockR.minY + 9 * uiScale, width: 1.0, height: dockH - 18 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
                 let crossW = d07 * dockVis
@@ -259,13 +264,26 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(CGRect(x: cx - 4.2 * uiScale, y: ledY - 2.0 * uiScale, width: 8.4 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.48, 0.90, 1.0, 0.88 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                     ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: ledY - 1.3 * uiScale, width: 4.4 * uiScale, height: 2.6 * uiScale), radiusPt: Float(1.3 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
                 }
-                if d14 > 0.01 {
-                    // Authentic 2014 Yosemite crisp small dark dot cleanly centered beneath running app!
-                    ctx.addRect(CGRect(x: cx - 1.8 * uiScale, y: dockR.maxY - 5.6 * uiScale, width: 3.6 * uiScale, height: 3.6 * uiScale), radiusPt: Float(1.8 * uiScale), fill: SIMD4(0.10, 0.11, 0.14, 0.88 * d14 * dockVis), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                }
-                if d26 > 0.01 {
-                    // Cleanly centered 3.4pt Liquid Glass running dot (3.0pt above bottom specular glass bevel, zero clipping!)
-                    ctx.addRect(CGRect(x: cx - 1.7 * uiScale, y: dockR.maxY - 6.4 * uiScale, width: 3.4 * uiScale, height: 3.4 * uiScale), radiusPt: Float(1.7 * uiScale), fill: ctx.palette.textPrimary, opacity: d26 * dockVis * 0.88, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                let dDot = d14 + d26
+                if dDot > 0.01 {
+                    // Single continuous running dot across 2014 Yosemite <-> 2026 Liquid Glass (zero vertical doubling at 4.5!):
+                    // Yosemite Light = dark charcoal; Yosemite Dark = crisp pure white #FFFFFF!
+                    let tDot26 = d26 / max(0.001, dDot)
+                    let dotSz = (3.6 * (1.0 - tDot26) + 3.4 * tDot26) * Float(uiScale)
+                    let dotOffY = (5.6 * (1.0 - tDot26) + 6.4 * tDot26) * Float(uiScale)
+                    let yosDotCol = ctx.isLightMode
+                        ? SIMD4<Float>(0.10, 0.11, 0.14, 0.88)
+                        : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                    let modDotCol = SIMD4<Float>(ctx.palette.textPrimary.x, ctx.palette.textPrimary.y, ctx.palette.textPrimary.z, ctx.palette.textPrimary.w * 0.88)
+                    let cDot = yosDotCol * (1.0 - tDot26) + modDotCol * tDot26
+                    ctx.addRect(
+                        CGRect(x: cx - CGFloat(dotSz * 0.5), y: dockR.maxY - CGFloat(dotOffY), width: CGFloat(dotSz), height: CGFloat(dotSz)),
+                        radiusPt: dotSz * 0.5,
+                        fill: SIMD4<Float>(cDot.x, cDot.y, cDot.z, cDot.w * dDot * dockVis),
+                        clipPt: deskR,
+                        layer: .overlay,
+                        bypassEraMorph: true
+                    )
                 }
             }
 

@@ -49,7 +49,7 @@ public extension RenderContext {
             if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
                 // Authentic historical active/selected button fills with guaranteed crisp contrast (never white-on-light-gray!)
                 let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
-                if sw.w07 > 0.45 && eraTimeline == .macOS {
+                if sw.w07 > 0.50 && eraTimeline == .macOS {
                     // Authentic Mac OS X 10.6 Snow Leopard depressed dark-slate textured toolbar button (#5C5C60 -> #6C6C72 + inset top shadow!)
                     let cr: Float = 3.5
                     addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.44), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
@@ -89,7 +89,7 @@ public extension RenderContext {
         case .accent:
             if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold && eraTimeline == .macOS {
                 let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
-                if sw.w07 > 0.45 {
+                if sw.w07 > 0.50 {
                     // Snow Leopard active toolbar toggle: depressed dark graphite/slate with crisp border + inset top shadow (ZERO borderless Vista cyan!)
                     let cr: Float = 3.5
                     addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.44), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
@@ -169,9 +169,9 @@ public extension RenderContext {
                     let border97 = isFocused ? focusRing : SIMD4<Float>(0.18, 0.18, 0.20, 0.95)
                     addRect(rect, radiusPt: 2.0, fill: fill97, border: border97, borderWidthPt: isFocused ? 2.0 : 1.0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, specialMaterial: 6.0, bypassEraMorph: true)
                     textColor = isSelected ? SIMD4(1, 1, 1, 1) : SIMD4(0.04, 0.04, 0.06, 0.98)
-                } else if (sw.w01 + sw.w07) > 0.45 {
+                } else if (sw.w01 + sw.w07) > (eraTimeline == .macOS ? 0.50 : 0.45) {
                     let effHistR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
-                    if sw.w07 > 0.45 && eraTimeline == .macOS {
+                    if sw.w07 > 0.50 && eraTimeline == .macOS {
                         let cr: Float = 3.5
                         addRect(rect.offsetBy(dx: 0, dy: 0.85), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.46), opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, bypassEraMorph: true)
                         if isSelected {
@@ -297,11 +297,15 @@ public extension RenderContext {
         let c84 = isOverlay ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
         let c97 = SIMD4<Float>(0.702, 0.702, 0.855, isOverlay ? 0.48 : 0.88) // Mac OS 8 Platinum #B3B3DA
         let c01 = SIMD4<Float>(0.55, 0.78, 1.0, isOverlay ? 0.42 : 0.65)     // OS X Aqua #B5D5FF
-        let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)     // Snow Leopard / Yosemite #B4D5FE
+        let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)     // Snow Leopard #B4D5FE
+        let c14 = (palette.isLight || eraTimeline != .macOS)
+            ? cSL
+            : SIMD4<Float>(0.16, 0.40, 0.72, isOverlay ? 0.42 : 0.58)        // Yosemite Dark Mode crisp blue selection
         let fill = c84 * sw.w84
             + c97 * sw.w97
             + c01 * sw.w01
-            + cSL * (sw.w07 + sw.w12 + sw.w14)
+            + cSL * (sw.w07 + sw.w12)
+            + c14 * sw.w14
             + modernFill * sw.w26
         let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
         return (fill, radius, !isOverlay && sw.w84 > 0.5)
@@ -635,9 +639,10 @@ public extension RenderContext {
                 ? SIMD4<Float>(0.10, 0.12, 0.18, 0.54)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.52)
         } else {
+            let isYosDark = !lockModernChrome && eraProgress < AppleUIEra.identityThreshold && eraTimeline == .macOS && !isLightMode && AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS).w14 > 0.45
             thumbColor = isLightMode
                 ? SIMD4<Float>(0.10, 0.12, 0.16, 0.36)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
+                : SIMD4<Float>(1.0, 1.0, 1.0, isYosDark ? 0.46 : 0.34)
         }
 
         let thick: CGFloat = active ? 9.0 : 7.0

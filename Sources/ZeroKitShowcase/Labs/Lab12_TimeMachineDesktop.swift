@@ -510,8 +510,8 @@ public final class Lab12TimeMachineDesktop {
         let syncSW = (!ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold)
             ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
             : (w84: Float(0), w97: Float(0), w01: Float(0), w07: Float(0), w12: Float(0), w14: Float(0), w26: Float(1))
-        let isSnowScope = syncSW.w07 > 0.45
-        let isYosScope = syncSW.w14 > 0.45
+        let isSnowScope = syncSW.w07 > 0.45 && syncSW.w07 > syncSW.w14
+        let isYosScope = syncSW.w14 > 0.45 && syncSW.w14 >= syncSW.w07
         let isFlushScope = isSnowScope || isYosScope
 
         if isSnowScope {
@@ -520,9 +520,12 @@ public final class Lab12TimeMachineDesktop {
             ctx.addRect(CGRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassEraMorph: true)
             ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassEraMorph: true)
         } else if isYosScope {
-            // Authentic OS X 10.10 Yosemite Scope Bar: 100% FLUSH edge-to-edge directly under the 54pt unified toolbar hairline!
-            ctx.addRect(barRect, radiusPt: 0, fill: SIMD4<Float>(0.957, 0.957, 0.965, 1), fillBottom: SIMD4<Float>(0.914, 0.914, 0.925, 1), layer: .glassChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: SIMD4<Float>(0.769, 0.769, 0.784, 1), layer: .glassChrome, bypassEraMorph: true)
+            // Authentic OS X 10.10 Yosemite Scope Bar (Light Mode & NSAppearanceNameVibrantDark): 100% FLUSH edge-to-edge directly under the 54pt unified toolbar hairline!
+            let yosScopeTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
+            let yosScopeBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
+            let yosScopeRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
+            ctx.addRect(barRect, radiusPt: 0, fill: yosScopeTop, fillBottom: yosScopeBot, layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: yosScopeRule, layer: .glassChrome, bypassEraMorph: true)
         } else {
             ctx.addSoftShadow(barRect, radiusPt: 23, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.10 : 0.32), layer: .glassChrome)
             ctx.addLiquidGlass(barRect, radiusPt: 23, layer: .glassChrome)
@@ -600,15 +603,17 @@ public final class Lab12TimeMachineDesktop {
         let trackH: CGFloat = isSnowScope ? 4.5 : (isYosScope ? 3.0 : 5.0)
         let trackR = CGRect(x: trackL, y: trackY - trackH * 0.5, width: trackW, height: trackH)
         eraTrackRect = trackR
-        let frac = CGFloat(max(0, min(1, eraProgress / AppleUIEra.maxProgress)))
+        let displayEra: Float = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
+        let frac = CGFloat(max(0, min(1, displayEra / AppleUIEra.maxProgress)))
 
         if isSnowScope {
             // Authentic 10.6 NSSlider recessed metallic groove (ZERO blue fill!)
             ctx.addRect(trackR.offsetBy(dx: 0, dy: 0.9), radiusPt: 2.25, fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .glassChrome, bypassEraMorph: true)
             ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, layer: .glassChrome, bypassEraMorph: true)
         } else if isYosScope {
-            // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (no blue track fill on macOS 10.10!)
-            ctx.addRect(trackR, radiusPt: 1.5, fill: SIMD4<Float>(0.76, 0.76, 0.79, 1), layer: .glassChrome, bypassEraMorph: true)
+            // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (Light & Dark Mode; no blue track fill on macOS 10.10!)
+            let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+            ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassEraMorph: true)
         } else {
             ctx.addRect(trackR, radiusPt: 2.5, fill: ctx.palette.borderStrong, layer: .glassChrome)
             ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(6, trackW * frac), height: 5), radiusPt: 2.5, fill: ctx.palette.accent, layer: .glassChrome)
@@ -622,7 +627,8 @@ public final class Lab12TimeMachineDesktop {
                 ctx.addRect(CGRect(x: tx + 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), layer: .glassChrome, bypassEraMorph: true)
             } else if isYosScope {
-                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: SIMD4<Float>(0.62, 0.62, 0.65, 1), layer: .glassChrome, bypassEraMorph: true)
+                let yosTick = ctx.isLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
+                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, layer: .glassChrome, bypassEraMorph: true)
             } else {
                 ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 4.5, width: 2, height: 9), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, layer: .glassChrome)
             }

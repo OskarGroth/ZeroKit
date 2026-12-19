@@ -109,6 +109,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
     @inline(__always)
     public static func weights(for progress: Float) -> (w0: Float, w1: Float, w2: Float, w3: Float, w4: Float, w5: Float) {
         let p = max(0.0, min(5.0, progress))
+        if p >= identityThreshold { return (0, 0, 0, 0, 0, 1) }
         @inline(__always)
         func smooth(_ x: Float) -> Float {
             let t = max(0, min(1, x))
@@ -187,7 +188,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let r01: Float = isCircle ? (minSide * 0.5) : (isPill ? (minSide * 0.5) : min(radiusPt, 5.5))
         let r07: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 4.0) : (isTinyDot ? radiusPt : min(radiusPt, 8.0)))
         let r12: Float = isCircle ? (minSide * 0.5) : (isTinyDot ? radiusPt : (isPill ? min(radiusPt, 9.0) : min(radiusPt, 10.0)))
-        let r14: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 4.5) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
+        let r14: Float = isCircle ? (minSide * 0.5) : (timeline == .macOS ? min(radiusPt, 5.0) : (isPill ? radiusPt : min(radiusPt, max(9.0, radiusPt * 0.82))))
         let r26: Float = radiusPt
         return r84 * sw.w84 + r97 * sw.w97 + r01 * sw.w01 + r07 * sw.w07 + r12 * sw.w12 + r14 * sw.w14 + r26 * sw.w26
     }
@@ -264,15 +265,23 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             }
         }
 
-        // 2014 OS X Yosemite: ALWAYS authentic Light Mode chrome & cards on macOS!
+        // 2014 OS X Yosemite: crisp Light Mode chrome & cards OR authentic NSAppearanceNameVibrantDark surfaces!
         if sw.w14 > 0.001 && timeline == .macOS {
             if isInvertedPrimaryPill {
                 out = mix4(out, SIMD4<Float>(0.0, 0.478, 1.0, color.w), sw.w14)
-            } else if chroma < 0.12 && color.w > 0.72 {
-                let yosCard = SIMD4<Float>(0.975, 0.975, 0.980, max(color.w, 0.96))
-                out = mix4(out, yosCard, sw.w14 * 0.90)
-            } else if chroma < 0.12 && color.w > 0.18 && lum < 0.25 {
-                out = mix4(out, SIMD4<Float>(0.92, 0.925, 0.94, max(color.w, 0.82)), sw.w14 * 0.85)
+            } else if isLightMode {
+                if chroma < 0.12 && color.w > 0.72 {
+                    let yosCard = SIMD4<Float>(0.975, 0.975, 0.980, max(color.w, 0.96))
+                    out = mix4(out, yosCard, sw.w14 * 0.90)
+                } else if chroma < 0.12 && color.w > 0.18 && lum < 0.25 {
+                    out = mix4(out, SIMD4<Float>(0.92, 0.925, 0.94, max(color.w, 0.82)), sw.w14 * 0.85)
+                }
+            } else {
+                // Dark Mode Yosemite (NSAppearanceNameVibrantDark): unify neutral dark panels without darkening bright thumbs/icons!
+                if chroma < 0.12 && color.w > 0.72 && lum < 0.35 {
+                    let yosDarkCard = SIMD4<Float>(0.188, 0.192, 0.204, max(color.w, 0.96))
+                    out = mix4(out, yosDarkCard, sw.w14 * 0.65)
+                }
             }
         }
 
@@ -308,13 +317,13 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
 
         var outColor = color
         var outVib = vibrancy
-        let forceLightChrome = max(sw.w84, max(sw.w97, max(sw.w01, max(sw.w07, timeline == .macOS ? sw.w14 : 0))))
+        let forceLightChrome = max(sw.w84, max(sw.w97, max(sw.w01, sw.w07)))
         if vibrancy != .none && eraProgress < 4.55 {
             outVib = .none
             let isSecondary = (color.x < 0.65)
             let darkInk = isSecondary ? SIMD4<Float>(0.24, 0.26, 0.30, 0.92) : SIMD4<Float>(0.06, 0.07, 0.09, 0.96)
             let lightInk = isSecondary ? SIMD4<Float>(0.80, 0.83, 0.88, 0.90) : SIMD4<Float>(0.97, 0.98, 1.0, 0.98)
-            let eraInk = (isLightMode || (timeline == .macOS && sw.w14 > 0.35)) ? darkInk : lightInk
+            let eraInk = isLightMode ? darkInk : lightInk
             outColor = mix4(eraInk, SIMD4<Float>(0, 0, 0, isSecondary ? 0.82 : 1.0), forceLightChrome)
         }
 
@@ -440,29 +449,30 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         )
 
         // 2014 OS X Yosemite / iOS 7 (Ultra-clean flat hairline frosted surfaces, vivid #007AFF blue)
-        // Historically, OS X 10.10 Yosemite app windows were ALWAYS Light Mode (macOS Dark Mode for windows arrived in 10.14 Mojave!).
-        let yosLight = (timeline == .macOS) ? true : isLight
+        // Supports BOTH authentic Yosemite Light Mode AND Yosemite Dark Mode / NSAppearanceNameVibrantDark!
+        let yosLight = isLight
+        let isMac = (timeline == .macOS)
         let p14 = ZeroKitPalette(
             isLight: yosLight,
             light: yosLight ? 1.0 : 0.0,
-            canvasBg: timeline == .macOS
+            canvasBg: isMac
                 ? (yosLight ? SIMD4<Float>(0.925, 0.925, 0.925, 1.0) : SIMD4<Float>(0.145, 0.148, 0.156, 1.0))
                 : (yosLight ? SIMD4<Float>(0.950, 0.950, 0.968, 1.0) : SIMD4<Float>(0.068, 0.072, 0.086, 1.0)),
-            surface: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.195, 0.198, 0.210, 1.0),
+            surface: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : (isMac ? SIMD4<Float>(0.192, 0.196, 0.208, 1.0) : SIMD4<Float>(0.195, 0.198, 0.210, 1.0)),
             surfaceElevated: yosLight ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0) : SIMD4<Float>(0.235, 0.238, 0.252, 1.0),
-            surfaceSubtle: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(1.0, 1.0, 1.0, 0.06),
+            surfaceSubtle: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.045) : SIMD4<Float>(1.0, 1.0, 1.0, isMac ? 0.075 : 0.06),
             border: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14) : SIMD4<Float>(1.0, 1.0, 1.0, 0.14),
             borderStrong: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(1.0, 1.0, 1.0, 0.22),
             textPrimary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(0.97, 0.97, 0.99, 0.95),
-            textSecondary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.64) : SIMD4<Float>(0.92, 0.93, 0.98, 0.62),
-            textMuted: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.52) : SIMD4<Float>(0.92, 0.93, 0.98, 0.42),
-            accent: SIMD4<Float>(0.0, 0.478, 1.0, 1.0),
-            accentSoft: SIMD4<Float>(0.0, 0.478, 1.0, 0.14),
+            textSecondary: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.64) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.76 : 0.62),
+            textMuted: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.52) : SIMD4<Float>(0.92, 0.93, 0.98, isMac ? 0.62 : 0.42),
+            accent: (isMac && !yosLight) ? SIMD4<Float>(0.24, 0.64, 1.0, 1.0) : SIMD4<Float>(0.0, 0.478, 1.0, 1.0),
+            accentSoft: SIMD4<Float>(0.0, 0.478, 1.0, (isMac && !yosLight) ? 0.22 : 0.14),
             good: SIMD4<Float>(0.298, 0.851, 0.392, 1.0),
             warn: SIMD4<Float>(1.0, 0.584, 0.0, 1.0),
             danger: SIMD4<Float>(1.0, 0.231, 0.188, 1.0),
-            glassTint: yosLight ? SIMD4<Float>(0.96, 0.96, 0.97, 0.74) : SIMD4<Float>(0.15, 0.155, 0.17, 0.74),
-            glassBorder: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
+            glassTint: yosLight ? SIMD4<Float>(0.96, 0.96, 0.97, 0.74) : (isMac ? SIMD4<Float>(0.130, 0.136, 0.152, 0.68) : SIMD4<Float>(0.15, 0.155, 0.17, 0.74)),
+            glassBorder: yosLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, isMac ? 0.18 : 0.16)
         )
 
         // 2009 OS X Snow Leopard (Clean bright #EDEDED canvas, crisp #FFFFFF surfaces, luminous Sapphire Aqua #2478E8)
@@ -493,8 +503,24 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let p3 = (timeline == .macOS) ? p07 : p12
 
         let lightVal = p84.light * w.w0 + p1.light * w.w1 + p2.light * w.w2 + p3.light * w.w3 + p14.light * w.w4 + p26.light * w.w5
+        let isLightNow = (timeline == .macOS) ? (lightVal > 0.5) : (lightVal >= 0.5)
+        // When scrubbing across a light-to-dark era boundary on macOS (Snow Leopard 3.0 -> Yosemite Dark 4.0 at 3.5),
+        // linear RGB blending of dark and light ink collapses to low-contrast mid-gray. Preserve crisp text
+        // polarity by normalizing ink weights across the eras matching the winning polarity!
+        let inkW: (w0: Float, w1: Float, w2: Float, w3: Float, w4: Float, w5: Float) = {
+            guard timeline == .macOS && lightVal > 0.02 && lightVal < 0.98 else { return w }
+            let m0: Float = (p84.isLight == isLightNow) ? w.w0 : 0
+            let m1: Float = (p1.isLight == isLightNow) ? w.w1 : 0
+            let m2: Float = (p2.isLight == isLightNow) ? w.w2 : 0
+            let m3: Float = (p3.isLight == isLightNow) ? w.w3 : 0
+            let m4: Float = (p14.isLight == isLightNow) ? w.w4 : 0
+            let m5: Float = (p26.isLight == isLightNow) ? w.w5 : 0
+            let sum = m0 + m1 + m2 + m3 + m4 + m5
+            guard sum > 0.001 else { return w }
+            return (m0 / sum, m1 / sum, m2 / sum, m3 / sum, m4 / sum, m5 / sum)
+        }()
         return ZeroKitPalette(
-            isLight: lightVal >= 0.5,
+            isLight: isLightNow,
             light: lightVal,
             canvasBg: blend6(p84.canvasBg, p1.canvasBg, p2.canvasBg, p3.canvasBg, p14.canvasBg, p26.canvasBg, w: w),
             surface: blend6(p84.surface, p1.surface, p2.surface, p3.surface, p14.surface, p26.surface, w: w),
@@ -502,9 +528,9 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             surfaceSubtle: blend6(p84.surfaceSubtle, p1.surfaceSubtle, p2.surfaceSubtle, p3.surfaceSubtle, p14.surfaceSubtle, p26.surfaceSubtle, w: w),
             border: blend6(p84.border, p1.border, p2.border, p3.border, p14.border, p26.border, w: w),
             borderStrong: blend6(p84.borderStrong, p1.borderStrong, p2.borderStrong, p3.borderStrong, p14.borderStrong, p26.borderStrong, w: w),
-            textPrimary: blend6(p84.textPrimary, p1.textPrimary, p2.textPrimary, p3.textPrimary, p14.textPrimary, p26.textPrimary, w: w),
-            textSecondary: blend6(p84.textSecondary, p1.textSecondary, p2.textSecondary, p3.textSecondary, p14.textSecondary, p26.textSecondary, w: w),
-            textMuted: blend6(p84.textMuted, p1.textMuted, p2.textMuted, p3.textMuted, p14.textMuted, p26.textMuted, w: w),
+            textPrimary: blend6(p84.textPrimary, p1.textPrimary, p2.textPrimary, p3.textPrimary, p14.textPrimary, p26.textPrimary, w: inkW),
+            textSecondary: blend6(p84.textSecondary, p1.textSecondary, p2.textSecondary, p3.textSecondary, p14.textSecondary, p26.textSecondary, w: inkW),
+            textMuted: blend6(p84.textMuted, p1.textMuted, p2.textMuted, p3.textMuted, p14.textMuted, p26.textMuted, w: inkW),
             accent: blend6(p84.accent, p1.accent, p2.accent, p3.accent, p14.accent, p26.accent, w: w),
             accentSoft: blend6(p84.accentSoft, p1.accentSoft, p2.accentSoft, p3.accentSoft, p14.accentSoft, p26.accentSoft, w: w),
             good: blend6(p84.good, p1.good, p2.good, p3.good, p14.good, p26.good, w: w),

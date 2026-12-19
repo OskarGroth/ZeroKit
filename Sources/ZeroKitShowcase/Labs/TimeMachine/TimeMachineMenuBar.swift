@@ -87,11 +87,17 @@ extension Lab12TimeMachineDesktop {
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.85), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0, 0, 0, 0.34), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
         }
-        // 2014 Yosemite: light translucent frosted white vibrancy
+        // 2014 Yosemite: frosted vibrancy (Light Mode translucent white <-> Dark Mode NSVisualEffectMaterial.dark!)
         if w14 > 0.01 {
-            ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.96, 0.96, 0.98, 0.54), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
-            ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            if isLight {
+                ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.96, 0.96, 0.98, 0.54), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
+                ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            } else {
+                // Single genuine dark frosted vibrancy pass so the Yosemite sky & granite subtly glow through!
+                ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.105, 0.112, 0.132, 0.38), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
+                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(1, 1, 1, 0.14), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            }
         }
         // 2026 Liquid Glass: Authentic macOS 26/27 borderless top progressive blur scrim fading seamlessly into wallpaper!
         if w26 > 0.01 {
@@ -118,13 +124,19 @@ extension Lab12TimeMachineDesktop {
             }
         }
 
-        // MARK: Continuous Typography & Highlight Palette (wallpaper-luminance adaptive for 2026 Reinefjord twilight sky!)
+        // MARK: Continuous Typography & Highlight Palette (never interpolates black -> white through low-contrast middle gray!)
         let whiteMenu26 = (!isLight || wallpaperGlass2026 != nil)
         let textCol26: SIMD4<Float> = whiteMenu26 ? SIMD4(1, 1, 1, 0.96) : SIMD4(0, 0, 0, 0.88)
-        let darkCross = max(0, min(1, (w26 - 0.38) / 0.24))
-        let lightText = SIMD4<Float>(0, 0, 0, 1) * (w84 + w97 + w14) + SIMD4<Float>(0.02, 0.02, 0.03, 1) * (w01 + w07)
-        let lightNorm = max(0.001, 1.0 - w26)
-        let textCol = (lightText / lightNorm) * (1.0 - darkCross) + textCol26 * darkCross
+        let textCol14: SIMD4<Float> = isLight ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 0.96)
+        let wHistLight = w84 + w97 + w01 + w07
+        let wAdaptive = w14 + w26
+        let histText = (SIMD4<Float>(0, 0, 0, 1) * (w84 + w97) + SIMD4<Float>(0.02, 0.02, 0.03, 1) * (w01 + w07)) / max(0.001, wHistLight)
+        // Avoid black+white 50/50 gray collapse at 4.5 in Light Mode (black Yosemite text -> white wallpaper-glass 2026 text)
+        // AND keep dark ink at 3.5 in Dark Mode while the Snow Leopard frosted white bar still dominates surface luminance (>0.46 sRGB)!
+        let adaptiveText: SIMD4<Float> = (isLight && whiteMenu26)
+            ? (w26 > 0.62 ? textCol26 : textCol14)
+            : (textCol14 * w14 + textCol26 * w26) / max(0.001, wAdaptive)
+        let textCol: SIMD4<Float> = (wAdaptive > 0.62) ? adaptiveText : histText
         let itemRole: FontRole
         switch era {
         case 0: itemRole = .bold
@@ -153,7 +165,8 @@ extension Lab12TimeMachineDesktop {
                 ctx.addRect(hiR, radiusPt: 6.0 * w26, fill: hiTop, fillBottom: hiBot, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             } else if hovered {
                 let hr = r.insetBy(dx: 0, dy: CGFloat(2.0 * w26))
-                let hc = SIMD4<Float>(0, 0, 0, 0.08) * (1.0 - w26)
+                let hc = SIMD4<Float>(0, 0, 0, 0.08) * wHistLight
+                    + (isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)) * w14
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.12)) * w26
                 ctx.addRect(hr, radiusPt: 6.0 * w26, fill: hc, clipPt: deskR, layer: overlay, bypassEraMorph: true)
             }
@@ -185,11 +198,15 @@ extension Lab12TimeMachineDesktop {
             // Flat / glossy base Apple logo (all eras except pure 1997 Rainbow)
             let wNonRainbow = w84 + w01 + w07 + w14 + w26
             if wNonRainbow > 0.01 {
-                let invN = 1.0 / wNonRainbow
-                let baseCol = SIMD4<Float>(0, 0, 0, 1) * ((w84 + w14) * invN)
-                    + SIMD4<Float>(0.06, 0.36, 0.88, 1) * (w01 * invN)
-                    + SIMD4<Float>(0.10, 0.10, 0.12, 1) * (w07 * invN)
-                    + textCol26 * (w26 * invN)
+                let baseCol: SIMD4<Float>
+                if wAdaptive > 0.62 {
+                    baseCol = adaptiveText
+                } else {
+                    let invH = 1.0 / max(0.001, w84 + w01 + w07)
+                    baseCol = SIMD4<Float>(0, 0, 0, 1) * (w84 * invH)
+                        + SIMD4<Float>(0.06, 0.36, 0.88, 1) * (w01 * invH)
+                        + SIMD4<Float>(0.10, 0.10, 0.12, 1) * (w07 * invH)
+                }
                 ctx.drawSymbol("apple.logo", centerXPt: appleCX, centerYPt: appleCY, pointSize: appleSize, role: .semibold, color: SIMD4(baseCol.x, baseCol.y, baseCol.z, baseCol.w * wNonRainbow), clipPt: deskR, layer: overlay)
 
                 // Top-half glossy highlight for 2001 Aqua & 2007 Leopard
@@ -270,7 +287,8 @@ extension Lab12TimeMachineDesktop {
         let symSize: CGFloat = CGFloat(12.0 * (1.0 - w26) + 11.0 * w26)
         func statusSymbol(_ name: String, width: CGFloat, slotWeight: Float, drawAlpha: Float? = nil) {
             guard slotWeight > 0.01 else { return }
-            let alpha = drawAlpha ?? max(0, min(1, (slotWeight - 0.32) / 0.50))
+            // Fade outgoing symbols completely out before 0.50 and fade incoming symbols in after 0.56 so 4.5 never collides!
+            let alpha = drawAlpha ?? max(0, min(1, (slotWeight - 0.56) / 0.34))
             if alpha > 0.01 {
                 if w26 > 0.05 && whiteMenu26 {
                     ctx.drawSymbol(name, centerXPt: Float(rx - width * 0.5), centerYPt: Float(menuR.midY - 0.5) + 1.0, pointSize: symSize, role: .medium, color: SIMD4(0, 0, 0, 0.42 * w26 * alpha), clipPt: deskR, layer: overlay)
@@ -523,12 +541,20 @@ extension Lab12TimeMachineDesktop {
             rowRadius = 0; hiFill = SIMD4(0.361, 0.639, 0.976, 1); hiFillBottom = SIMD4(0.114, 0.424, 0.902, 1)
             rowText = SIMD4(0.05, 0.05, 0.07, 1); shortText = SIMD4(0.05, 0.05, 0.07, 0.72); sepCol = SIMD4(0.84, 0.85, 0.88, 1)
         case 4:
-            // Yosemite crisp light translucent rounded dropdown.
-            ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.28), clipPt: deskR, layer: overlay)
-            ctx.addLiquidGlass(ddR, radiusPt: 5, tint: SIMD4(0.97, 0.97, 0.98, 0.86), border: SIMD4(0, 0, 0, 0.14), borderWidthPt: 0.5, clipPt: deskR, layer: overlay)
-            ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(0.97, 0.97, 0.98, 0.62), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            rowRadius = 0; hiFill = SIMD4(0.18, 0.47, 0.98, 1)
-            rowText = SIMD4(0, 0, 0, 0.92); shortText = SIMD4(0, 0, 0, 0.55); sepCol = SIMD4(0, 0, 0, 0.12)
+            if isLight {
+                // Yosemite Light Mode frosted translucent rounded dropdown.
+                ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.28), clipPt: deskR, layer: overlay)
+                ctx.addLiquidGlass(ddR, radiusPt: 5, tint: SIMD4(0.97, 0.97, 0.98, 0.86), border: SIMD4(0, 0, 0, 0.14), borderWidthPt: 0.5, clipPt: deskR, layer: overlay)
+                ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(0.97, 0.97, 0.98, 0.62), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                rowRadius = 0; hiFill = SIMD4(0.18, 0.47, 0.98, 1)
+                rowText = SIMD4(0, 0, 0, 0.92); shortText = SIMD4(0, 0, 0, 0.55); sepCol = SIMD4(0, 0, 0, 0.12)
+            } else {
+                // Yosemite Dark Mode frosted dark vibrancy dropdown (NSVisualEffectMaterial.dark — single translucent pass!).
+                ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.48), clipPt: deskR, layer: overlay)
+                ctx.addLiquidGlass(ddR, radiusPt: 5, tint: SIMD4(0.110, 0.118, 0.138, 0.52), border: SIMD4(1, 1, 1, 0.18), borderWidthPt: 0.6, clipPt: deskR, layer: overlay)
+                rowRadius = 0; hiFill = SIMD4(0.0, 0.478, 1.0, 1)
+                rowText = SIMD4(1, 1, 1, 0.94); shortText = SIMD4(1, 1, 1, 0.58); sepCol = SIMD4(1, 1, 1, 0.15)
+            }
         default:
             // 2026 Liquid Glass dropdown.
             ctx.addSoftShadow(ddR, radiusPt: 12, sigmaPt: 16, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.30), clipPt: deskR, layer: overlay)

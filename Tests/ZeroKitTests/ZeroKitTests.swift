@@ -2305,6 +2305,29 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertNotEqual(px2007, pxDefault)
         XCTAssertNotEqual(px2014, pxDefault)
         XCTAssertNotEqual(px2001, px2007)
+
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.999, timeline: .macOS).w26, 1.0, accuracy: 0, "eraProgress >= identityThreshold must resolve to exact 2026 identity")
+        XCTAssertEqual(AppleUIEra.semanticWeights(for: 4.999, timeline: .macOS).w14, 0.0, accuracy: 0, "eraProgress >= identityThreshold must zero out all historical weights")
+
+        // Verify 2014 OS X Yosemite respects Dark Mode vs Light Mode (both palette & GPU pixels!)
+        let yosPalDark = AppleUIEra.palette(isLight: false, eraProgress: 4.0, timeline: .macOS)
+        let yosPalLight = AppleUIEra.palette(isLight: true, eraProgress: 4.0, timeline: .macOS)
+        XCTAssertFalse(yosPalDark.isLight, "Yosemite Dark Mode palette must report isLight == false")
+        XCTAssertTrue(yosPalLight.isLight, "Yosemite Light Mode palette must report isLight == true")
+        XCTAssertLessThan(yosPalDark.canvasBg.x, 0.25, "Yosemite Dark Mode canvasBg must be dark")
+        XCTAssertGreaterThan(yosPalDark.textPrimary.x, 0.85, "Yosemite Dark Mode textPrimary must be bright")
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: 4.0)
+        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
+        ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
+        let (imgYosDark, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let pxYosDark = extractRGBA(imgYosDark)
+        XCTAssertNotEqual(pxYosDark, px2014, "Yosemite Dark Mode pixels must differ from Yosemite Light Mode")
+        // Average luminance of Yosemite Dark Mode frame must be significantly darker than Yosemite Light Mode!
+        let darkMean = Double(stride(from: 0, to: pxYosDark.count, by: 4).reduce(0) { $0 + Int(pxYosDark[$1]) }) / Double(pxYosDark.count / 4)
+        let lightMean = Double(stride(from: 0, to: px2014.count, by: 4).reduce(0) { $0 + Int(px2014[$1]) }) / Double(px2014.count / 4)
+        XCTAssertLessThan(darkMean, 70.0, "Yosemite Dark Mode average red channel should be dark (<70)")
+        XCTAssertGreaterThan(lightMean, 180.0, "Yosemite Light Mode average red channel should be bright (>180)")
     }
 
     // 43. Time Machine: 100% clickability (push buttons, pop-up over slider, all 8 menu bar dropdowns, year stops, dock) + seamless continuous 6-era & mid-transition rendering

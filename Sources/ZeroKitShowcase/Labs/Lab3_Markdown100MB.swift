@@ -2262,9 +2262,10 @@ public final class Markdown100MBLab {
         let thumbY = trackRect.minY + frac * max(0, trackRect.height - thumbH)
         let thumbRect = CGRect(x: trackRect.minX + 1.0, y: thumbY, width: 6, height: thumbH)
         lastScrollThumbRect = thumbRect
+        let yosDarkScroll = !ctx.palette.isLight && ctx.eraProgress < AppleUIEra.identityThreshold && ctx.eraTimeline == .macOS
         let thumbFill = ctx.palette.isLight
             ? SIMD4<Float>(0, 0, 0, isDraggingThumb ? 0.50 : 0.28)
-            : SIMD4<Float>(1, 1, 1, isDraggingThumb ? 0.52 : 0.28)
+            : SIMD4<Float>(1, 1, 1, isDraggingThumb ? 0.56 : (yosDarkScroll ? 0.46 : 0.28))
         ctx.addRect(thumbRect, radiusPt: 3.0, fill: thumbFill, layer: .overlay)
 
         if showSwiftUITwin {
@@ -2452,9 +2453,10 @@ public final class Markdown100MBLab {
         let thumbY = trackRect.minY + frac * max(0, trackRect.height - thumbH)
         let thumbRect = CGRect(x: trackRect.minX + 1.0, y: thumbY, width: 6, height: thumbH)
         lastScrollThumbRect = thumbRect
+        let yosDarkScrollFeed = !ctx.palette.isLight && ctx.eraProgress < AppleUIEra.identityThreshold && ctx.eraTimeline == .macOS
         let thumbFill = ctx.palette.isLight
             ? SIMD4<Float>(0, 0, 0, isDraggingThumb ? 0.50 : 0.28)
-            : SIMD4<Float>(1, 1, 1, isDraggingThumb ? 0.52 : 0.28)
+            : SIMD4<Float>(1, 1, 1, isDraggingThumb ? 0.56 : (yosDarkScrollFeed ? 0.46 : 0.28))
         ctx.addRect(thumbRect, radiusPt: 3.0, fill: thumbFill, layer: .overlay)
 
         if showSwiftUITwin {

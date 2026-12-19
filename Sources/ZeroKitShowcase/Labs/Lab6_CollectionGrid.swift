@@ -293,11 +293,20 @@ public final class CollectionGridLab {
                 ctx.addLiquidGlass(sliderBox, radiusPt: 15, layer: .glassChrome)
                 ctx.drawSymbol("square.grid.3x3.fill", centerXPt: Float(sliderBox.minX + 16), centerYPt: Float(sliderBox.midY), pointSize: 10, role: .medium, color: ctx.palette.textMuted, layer: .glassChrome)
                 ctx.drawSymbol("square.grid.2x2.fill", centerXPt: Float(sliderBox.maxX - 16), centerYPt: Float(sliderBox.midY), pointSize: 11, role: .medium, color: ctx.palette.textSecondary, layer: .glassChrome)
-                let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - 2, width: sliderBox.width - 60, height: 4)
+                let isYosGrid = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold && ctx.eraTimeline == .macOS && AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS).w14 > 0.45
+                let trackH: CGFloat = isYosGrid ? 3 : 4
+                let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - trackH * 0.5, width: sliderBox.width - 60, height: trackH)
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
-                ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
+                if isYosGrid {
+                    let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassEraMorph: true)
+                } else {
+                    ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
+                }
                 let fillW = trackR.width * CGFloat(max(0, min(1, thumbnailSizeNorm)))
-                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
+                if !isYosGrid {
+                    ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
+                }
                 let knobX = trackR.minX + fillW
                 let is1984Grid = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
                 if is1984Grid {
@@ -316,11 +325,20 @@ public final class CollectionGridLab {
                 ctx.addLiquidGlass(sliderBox, radiusPt: 15, layer: .glassChrome)
                 ctx.drawSymbol("square.grid.3x3.fill", centerXPt: Float(sliderBox.minX + 16), centerYPt: Float(sliderBox.midY), pointSize: 10, role: .medium, color: ctx.palette.textMuted, layer: .glassChrome)
                 ctx.drawSymbol("square.grid.2x2.fill", centerXPt: Float(sliderBox.maxX - 16), centerYPt: Float(sliderBox.midY), pointSize: 11, role: .medium, color: ctx.palette.textSecondary, layer: .glassChrome)
-                let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - 2, width: sliderBox.width - 60, height: 4)
+                let isYosGrid = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold && ctx.eraTimeline == .macOS && AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS).w14 > 0.45
+                let trackH: CGFloat = isYosGrid ? 3 : 4
+                let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - trackH * 0.5, width: sliderBox.width - 60, height: trackH)
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
-                ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
+                if isYosGrid {
+                    let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassEraMorph: true)
+                } else {
+                    ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
+                }
                 let fillW = trackR.width * CGFloat(max(0, min(1, thumbnailSizeNorm)))
-                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
+                if !isYosGrid {
+                    ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
+                }
                 let knobX = trackR.minX + fillW
                 let is1984Grid = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
                 if is1984Grid {
