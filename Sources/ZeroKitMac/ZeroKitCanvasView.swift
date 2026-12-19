@@ -76,6 +76,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     public private(set) var pointerPt: CGPoint?
     public private(set) var renderedFrameCount: Int = 0
+    public private(set) var lastStepMs: Double = 0
+    public private(set) var lastSceneBuildMs: Double = 0
+    /// Total main-thread app work for the most recent frame (`step + layout + buildScene + finishScene + Metal encode`).
+    public var lastTotalAppWorkMs: Double { lastStepMs + lastSceneBuildMs + compositor.lastMetrics.cpuEncodeMs }
     public private(set) var synchronousResizeFrames: Int = 0
     public private(set) var idleSuspensionCount: Int = 0
     public private(set) var isIdleSuspended: Bool = false
@@ -823,7 +827,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         let physDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
         lastPhysicsStepTime = now
+        let tStep0 = CACurrentMediaTime()
         let ctrlAnimating = controller?.step(dt: physDt, viewportPt: bounds.size, now: now) ?? false
+        lastStepMs = (CACurrentMediaTime() - tStep0) * 1000.0
         let hasVideo = controller?.hasActiveVideo ?? false
         let needsFrame = isDirty || ctrlAnimating || (lastScene?.isAnimating ?? false)
 
@@ -854,6 +860,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         defer { isRenderingFrame = false }
         let effectiveSyncPresent = presentsWithTransaction || metalLayer.presentsWithTransaction
         let now = CACurrentMediaTime()
+        let tBuild0 = CACurrentMediaTime()
         compositor.atlas.beginFrame(now: now)
 
         renderContext.beginFrame(
@@ -874,6 +881,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             pointerPt: pointerPt
         )
         let scene = renderContext.finishScene()
+        lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()

@@ -1838,7 +1838,8 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
         if isCalendarActive && lab13Calendar.isStressTestRunning {
-            lab13Calendar.recordStressFrame(cpuMs: m.cpuEncodeMs, gpuMs: m.gpuTimingValid ? m.gpuExecMs : 0)
+            let totalAppMs = canvasView?.lastTotalAppWorkMs ?? m.cpuEncodeMs
+            lab13Calendar.recordStressFrame(cpuMs: totalAppMs, gpuMs: m.gpuTimingValid ? m.gpuExecMs : 0)
         }
 
         let nowWall = CACurrentMediaTime()

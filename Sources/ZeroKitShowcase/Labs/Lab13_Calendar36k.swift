@@ -837,7 +837,7 @@ public final class Calendar36kLab {
             summaryStr = String(format: "Stress %.1fs · %d frames · %d > 8.3ms · 0 MB cache", rem, stressCPUSamples.count, stressOverBudget)
             summaryColor = ctx.palette.accent
         } else if let s = lastStressSummary {
-            summaryStr = String(format: "%.0f FPS · CPU p50 %.2f / p95 %.2f / max %.2f ms · %d > 8.3ms · 0 MB cache",
+            summaryStr = String(format: "%.0f FPS · App p50 %.2f / p95 %.2f / max %.2f ms · %d > 8.3ms · 0 MB cache",
                                 s.avgFPS, s.cpuP50Ms, s.cpuP95Ms, s.cpuMaxMs, s.overBudgetCount)
             summaryColor = s.overBudgetCount == 0 ? ctx.palette.good : ctx.palette.warn
         } else {
