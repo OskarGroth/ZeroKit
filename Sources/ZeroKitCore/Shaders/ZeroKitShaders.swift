@@ -1932,50 +1932,52 @@ fragment float4 uiSurfaceFragment(
                     eraAccum += saturate(col97) * w97;
                 }
 
-                // 3) 2001 OS X Aqua: Iconic Candy-Gel Rainbow Beachball ("SBOD") with top white glass dome + bottom inner glow!
+                // 3) 2001 OS X Aqua: Iconic Candy-Gel Rainbow Beachball ("SBOD") with clean smooth top white glass dome + bottom inner glow!
                 if (w01 > 0.001) {
-                    float3 col01 = mix(cAqua, refracted * 0.45 + cAqua * 0.65, 0.18 * morph);
-                    // Subtle spherical darkening near edge + luminous backlit lower crescent (classic Aqua marble!)
-                    col01 *= mix(0.80, 1.08, smoothstep(0.0, 0.65, ndotv));
-                    float lowerGlow = smoothstep(-0.05, 0.75, p.y) * smoothstep(0.98, 0.42, r) * 0.32;
+                    float3 col01 = mix(cAqua, refracted * 0.35 + cAqua * 0.72, 0.12 * morph);
+                    // Spherical marble shading + luminous backlit lower crescent (classic Aqua candy-glass!)
+                    col01 *= mix(0.76, 1.06, smoothstep(0.0, 0.65, ndotv));
+                    float lowerGlow = smoothstep(0.0, 0.78, p.y) * smoothstep(0.96, 0.42, r) * 0.28;
                     col01 = saturate(col01 + mix(cAqua, float3(1.0), 0.45) * lowerGlow);
-                    // Signature 2001 Aqua top white oval glass gel reflection (strictly inside circle!)
-                    float2 gp = (p - float2(0.0, -0.40)) / float2(0.56, 0.32);
-                    float gelDome = (1.0 - smoothstep(0.52, 1.0, dot(gp, gp))) * smoothstep(0.28, 0.58, ndotv);
-                    float gelFade = saturate((-p.y - 0.08) * 1.45);
-                    col01 = mix(col01, float3(1.0), gelDome * mix(0.68, 0.58, morph) * (0.45 + 0.55 * gelFade));
-                    // 3D glass marble optics (softbox + specular + Fresnel)
-                    col01 += float3(1.0) * (softbox * 0.48 * morph + specSharp * 0.62 + specBroad * 0.35);
-                    col01 = mix(col01, envCol, fresnel * 0.34 * morph);
+                    // Signature 2001 Aqua top white oval glass gel reflection (smooth, NO harsh rectangular softbox!)
+                    float2 gp = (p - float2(0.0, -0.42)) / float2(0.58, 0.32);
+                    float gelDome = (1.0 - smoothstep(0.45, 1.0, dot(gp, gp))) * smoothstep(0.32, 0.62, ndotv);
+                    float gelFade = saturate((-p.y - 0.06) * 1.40);
+                    col01 = mix(col01, float3(1.0), gelDome * mix(0.64, 0.56, morph) * (0.40 + 0.60 * gelFade));
+                    // Silky spherical 3D specular + subtle Fresnel glass rim
+                    float spec01 = pow(saturate(dot(N, H1)), 36.0) * 0.28 * morph;
+                    col01 += float3(1.0) * spec01;
+                    col01 = mix(col01, envCol, fresnel * 0.18 * morph);
                     float border01 = smoothstep(1.0 - 2.0 * backing / R, 1.0 - 0.5 * backing / R, r);
-                    col01 = mix(col01, float3(0.08, 0.14, 0.24), border01 * 0.55);
+                    col01 = mix(col01, float3(0.08, 0.14, 0.24), border01 * 0.52);
                     eraAccum += saturate(col01) * w01;
                 }
 
                 // 4) 2009 Snow Leopard: Glossy High-Contrast Jewel-Tone Rainbow Beachball!
                 if (wSL > 0.001) {
-                    float3 col07 = mix(cSL, refracted * 0.30 + cSL * 0.78, 0.16 * morph);
-                    col07 *= mix(0.70, 1.08, smoothstep(0.0, 0.55, ndotv));
-                    // Crisp Snow Leopard curved upper glass dome sheen
-                    float2 sp07 = (p - float2(0.0, -0.44)) / float2(0.58, 0.30);
-                    float dome07 = (1.0 - smoothstep(0.60, 1.0, dot(sp07, sp07))) * smoothstep(0.22, 0.52, ndotv);
-                    col07 = mix(col07, float3(1.0), dome07 * mix(0.46, 0.36, morph));
-                    col07 += float3(1.0) * (softbox * 0.52 * morph + specSharp * 0.72 + specBroad * 0.25);
-                    col07 = mix(col07, envCol, fresnel * 0.38 * morph);
+                    float3 col07 = mix(cSL, refracted * 0.25 + cSL * 0.80, 0.12 * morph);
+                    col07 *= mix(0.68, 1.06, smoothstep(0.0, 0.58, ndotv));
+                    // Crisp Snow Leopard curved upper glass dome sheen (smooth, zero blocky softbox!)
+                    float2 sp07 = (p - float2(0.0, -0.45)) / float2(0.56, 0.28);
+                    float dome07 = (1.0 - smoothstep(0.52, 1.0, dot(sp07, sp07))) * smoothstep(0.28, 0.58, ndotv);
+                    col07 = mix(col07, float3(1.0), dome07 * mix(0.42, 0.36, morph));
+                    float spec07 = pow(saturate(dot(N, H1)), 48.0) * 0.26 * morph;
+                    col07 += float3(1.0) * spec07;
+                    col07 = mix(col07, envCol, fresnel * 0.20 * morph);
                     float border07 = smoothstep(1.0 - 1.8 * backing / R, 1.0 - 0.5 * backing / R, r);
-                    col07 = mix(col07, float3(0.14, 0.16, 0.20), border07 * 0.60);
-                    col07 = mix(col07, float3(1.0), rimLine * 0.28);
+                    col07 = mix(col07, float3(0.14, 0.16, 0.20), border07 * 0.56);
+                    col07 = mix(col07, float3(1.0), rimLine * 0.22);
                     eraAccum += saturate(col07) * wSL;
                 }
 
-                // 5) 2014 Yosemite / El Capitan: Clean Flat Modern Rainbow Pinwheel (satin-matte 3D sculpture in 3D/AR!)
+                // 5) 2014 Yosemite / El Capitan: Clean Flat Modern Rainbow Pinwheel (clean satin-matte 3D sphere, ZERO glare!)
                 if (w14 > 0.001) {
                     float3 col14 = cYos;
-                    float diff14 = mix(1.0, 0.72 + 0.32 * ndotl, morph);
+                    float diff14 = mix(1.0, 0.74 + 0.30 * ndotl, morph);
                     col14 *= diff14;
-                    col14 += float3(1.0) * (specBroad * 0.55 * morph + softbox * 0.16 * morph);
-                    col14 = mix(col14, envCol, fresnel * 0.22 * morph);
-                    col14 = mix(col14, float3(1.0), rimLine * (0.14 + 0.14 * morph));
+                    col14 += float3(1.0) * (pow(saturate(dot(N, H1)), 14.0) * 0.10 * morph);
+                    col14 = mix(col14, envCol, fresnel * 0.12 * morph);
+                    col14 = mix(col14, float3(1.0), rimLine * (0.12 + 0.10 * morph));
                     eraAccum += saturate(col14) * w14;
                 }
 
