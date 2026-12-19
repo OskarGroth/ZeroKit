@@ -825,6 +825,7 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     private var canvasView: ZeroKitCanvasView?
     private var shatterOverlayWindow: ShatterOverlayWindow?
     private var shatterOverlayCanvas: ZeroKitCanvasView?
+    private var shatterPassthroughTimer: Timer?
     private var controller: ShowcaseController?
     private var swiftUIModel = SwiftUIComparisonModel()
     private var swiftUIHosting: NSHostingView<SwiftUIComparisonView>?
@@ -925,16 +926,19 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
+                overlayWin.ignoresMouseEvents = false
                 overlayWin.makeKeyAndOrderFront(nil)
                 overlayWin.makeFirstResponder(overlayCanvas)
                 mainWin.alphaValue = 0.0
                 mainWin.ignoresMouseEvents = true
                 CATransaction.commit()
                 overlayCanvas.requestRender(immediateWake: true)
+                startShatterPassthroughMonitor()
             } catch {
                 ctrl.beginWindowShatter(windowOriginPt: .zero, windowSizePt: mainCanvas.bounds.size, canvasSizePt: mainCanvas.bounds.size)
             }
         } else {
+            stopShatterPassthroughMonitor()
             if let overlayCanvas = shatterOverlayCanvas {
                 mainCanvas.followSystemAppearance = overlayCanvas.followSystemAppearance
                 mainCanvas.isLightMode = overlayCanvas.isLightMode
@@ -952,6 +956,60 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             shatterOverlayWindow = nil
             shatterOverlayCanvas = nil
             mainCanvas.requestRender(immediateWake: true)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    /// Dynamically toggles `ignoresMouseEvents` on the transparent full-screen shatter overlay so every
+    /// click, drag, and scroll outside an actual interactive ZeroKit control passes straight through to
+    /// macOS windows and desktop icons behind it — while hovering any fallen control captures mouse cleanly!
+    private func startShatterPassthroughMonitor() {
+        stopShatterPassthroughMonitor()
+        shatterPassthroughTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateShatterOverlayPassthrough()
+            }
+        }
+        if let timer = shatterPassthroughTimer {
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        updateShatterOverlayPassthrough()
+    }
+
+    private func stopShatterPassthroughMonitor() {
+        shatterPassthroughTimer?.invalidate()
+        shatterPassthroughTimer = nil
+    }
+
+    private func updateShatterOverlayPassthrough() {
+        guard let overlayWin = shatterOverlayWindow,
+              let overlayCanvas = shatterOverlayCanvas,
+              let ctrl = controller else { return }
+
+        // While actively dragging a fallen pill or when a modal palette/popover is open, keep capturing mouse.
+        if ctrl.windowShatter.isDraggingBody || ctrl.showCommandPalette || ctrl.showTelemetryPopover {
+            if overlayWin.ignoresMouseEvents { overlayWin.ignoresMouseEvents = false }
+            return
+        }
+
+        // Convert global Cocoa screen cursor (NSEvent.mouseLocation requires zero TCC permissions!) to ZeroKit pt.
+        let mouseScreen = NSEvent.mouseLocation
+        let frame = overlayWin.frame
+        let overControl: Bool
+        if frame.contains(mouseScreen) {
+            let localPt = CGPoint(x: mouseScreen.x - frame.minX, y: frame.maxY - mouseScreen.y)
+            if let hit = overlayCanvas.lastScene?.hitTest(pointPt: localPt), hit.isInteractive {
+                overControl = true
+            } else {
+                overControl = false
+            }
+        } else {
+            overControl = false
+        }
+
+        let shouldIgnore = !overControl
+        if overlayWin.ignoresMouseEvents != shouldIgnore {
+            overlayWin.ignoresMouseEvents = shouldIgnore
         }
     }
 
@@ -1057,6 +1115,7 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopShatterPassthroughMonitor()
         controller?.lab3Markdown.benchmarkRunner.stop()
     }
 }

@@ -298,11 +298,12 @@ public final class BeyondCoreAnimationLab {
                 pointerMovedRecently = false
             }
             let fullWinShatter = (windowShatter?.phase == .shattered)
+            let fullWinReforming = (windowShatter?.phase == .reforming)
             let floorY = fullWinShatter ? (Float(viewportPt.height) - cellH - 22.0) : (Float(stageRectPt.maxY) - cellH - 12.0)
             let minXBound: Float = fullWinShatter ? 14.0 : (Float(stageRectPt.minX) + 8.0)
             let maxXBound: Float = fullWinShatter ? (Float(viewportPt.width) - cellW - 14.0) : (Float(stageRectPt.maxX) - cellW - 8.0)
             let minYBound: Float = fullWinShatter ? 8.0 : (Float(stageRectPt.minY) + 8.0)
-            let grav: Float = fullWinShatter ? 2050.0 : 90.0
+            let grav: Float = fullWinShatter ? 350.0 : 90.0
             for i in 0..<shards.count {
                 let homeX = originX + Float(shards[i].col) * cellW
                 let homeY = originY + Float(shards[i].row) * cellH
@@ -312,9 +313,9 @@ public final class BeyondCoreAnimationLab {
                     if pointerMovedRecently, let pt = latestPointerPt {
                         let dx = (shards[i].x + cellW * 0.5) - Float(pt.x)
                         let dy = (shards[i].y + cellH * 0.5) - Float(pt.y)
-                        let dist2 = dx * dx + dy * dy + 220.0
-                        if dist2 < 26000 {
-                            let force: Float = fullWinShatter ? (260000.0 / dist2) : (160000.0 / dist2)
+                        let dist2 = dx * dx + dy * dy + 260.0
+                        if dist2 < 22000 {
+                            let force: Float = fullWinShatter ? (85000.0 / dist2) : (160000.0 / dist2)
                             shards[i].vx += (dx / sqrtf(dist2)) * force * dt
                             shards[i].vy += (dy / sqrtf(dist2)) * force * dt
                             pushedByCursor = true
@@ -322,41 +323,43 @@ public final class BeyondCoreAnimationLab {
                     }
                     let onFloor = shards[i].y >= floorY - 0.5
                     let speed = hypotf(shards[i].vx, shards[i].vy)
-                    if onFloor && !pushedByCursor && speed < 8.0 {
+                    if onFloor && !pushedByCursor && speed < 5.0 {
                         // Cleanly settle on floor so display link can drop to 0 Hz at rest!
                         shards[i].y = floorY
                         shards[i].vx = 0
                         shards[i].vy = 0
                     } else {
-                        // Gravity + boundary bounce (falls to bottom of entire macOS display in Window Shatter mode!)
+                        // Calm Shatter Photo-style low-G drift & soft floor settle
                         shards[i].vy += grav * dt
-                        shards[i].vx *= expf((fullWinShatter ? -0.45 : -1.2) * dt)
-                        shards[i].vy *= expf((fullWinShatter ? -0.25 : -1.2) * dt)
+                        shards[i].vx *= expf(-1.25 * dt)
+                        shards[i].vy *= expf(-1.25 * dt)
                         shards[i].x += shards[i].vx * dt
                         shards[i].y += shards[i].vy * dt
                         if shards[i].y < minYBound {
                             shards[i].y = minYBound
-                            shards[i].vy = abs(shards[i].vy) * 0.45
+                            shards[i].vy = abs(shards[i].vy) * 0.35
                         } else if shards[i].y > floorY {
                             shards[i].y = floorY
-                            shards[i].vy = abs(shards[i].vy) < (fullWinShatter ? 65.0 : 12.0) ? 0 : -abs(shards[i].vy) * (fullWinShatter ? 0.42 : 0.58)
-                            shards[i].vx *= 0.84
+                            shards[i].vy = abs(shards[i].vy) < (fullWinShatter ? 42.0 : 12.0) ? 0 : -abs(shards[i].vy) * (fullWinShatter ? 0.24 : 0.58)
+                            shards[i].vx *= 0.82
                         }
                         if shards[i].x < minXBound {
                             shards[i].x = minXBound
-                            shards[i].vx = abs(shards[i].vx) * 0.65
+                            shards[i].vx = abs(shards[i].vx) * 0.45
                         } else if shards[i].x > maxXBound {
                             shards[i].x = maxXBound
-                            shards[i].vx = -abs(shards[i].vx) * 0.65
+                            shards[i].vx = -abs(shards[i].vx) * 0.45
                         }
                         active = true
                     }
                 } else {
-                    // Spring back tightly into the solid card
+                    // Silky magnetic spring back into the solid card (matches calm ~1.3s Window Shatter reform!)
                     let dx = homeX - shards[i].x
                     let dy = homeY - shards[i].y
-                    shards[i].vx = (shards[i].vx + dx * 220.0 * dt) * expf(-14.0 * dt)
-                    shards[i].vy = (shards[i].vy + dy * 220.0 * dt) * expf(-14.0 * dt)
+                    let springK: Float = fullWinReforming ? 28.0 : 75.0
+                    let springDamp: Float = fullWinReforming ? 10.6 : 12.0
+                    shards[i].vx += (dx * springK - shards[i].vx * springDamp) * dt
+                    shards[i].vy += (dy * springK - shards[i].vy * springDamp) * dt
                     shards[i].x += shards[i].vx * dt
                     shards[i].y += shards[i].vy * dt
                     if abs(dx) > 0.35 || abs(dy) > 0.35 || abs(shards[i].vx) > 2 || abs(shards[i].vy) > 2 {

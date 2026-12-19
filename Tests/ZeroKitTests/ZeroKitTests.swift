@@ -2551,11 +2551,11 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
         XCTAssertEqual(ctrl.windowShatter.backingSquares.count, 96, "Window backing must shatter into 12x8=96 beveled squares")
 
-        // Step physics 1.0s (120 frames) so live UI pills fall past original window bottom toward screen floor
-        for i in 0..<120 {
+        // Step calm low-G physics 2.0s (240 frames) so live UI pills float gracefully down toward screen floor
+        for i in 0..<240 {
             _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: Double(i) / 120.0)
         }
-        ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 1.0)
+        ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 2.0)
         ctrl.buildScene(ctx: ctx, viewportPt: screenSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
         let shatteredScene = ctx.finishScene()
         let (_, metrics) = try comp.encodeOffscreen(scene: shatteredScene)
@@ -2564,10 +2564,27 @@ final class ZeroKitTests: XCTestCase {
 
         // Verify the real live Reform Window button fell down AND rotated AND its rotated screenCenterPt + AX bounds match!
         let reformHit = try XCTUnwrap(shatteredScene.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
-        XCTAssertGreaterThan(reformHit.screenCenterPt.y, 400, "Live Reform Window button must fall down toward bottom of screen")
+        XCTAssertGreaterThan(reformHit.screenCenterPt.y, 400, "Live Reform Window button must float down toward bottom of screen")
         let winner = shatteredScene.hitTest(pointPt: reformHit.screenCenterPt)
         XCTAssertEqual(winner?.id, "lab7_toggle_shatter_window", "Rotated fallen Reform Window button must remain 100% live & clickable!")
         XCTAssertTrue(reformHit.screenBoundingRectPt.contains(reformHit.screenCenterPt), "Rotated AX screenBoundingRectPt must enclose rotated screenCenterPt")
+
+        // Verify zero-jitter floor settling: stepping further with stationary pointer settles completely to idle (active == false)!
+        var settledIdle = false
+        for i in 240..<720 {
+            if !ctrl.windowShatter.step(dt: 1.0 / 120.0, pointerPt: nil).active {
+                settledIdle = true
+                break
+            }
+            _ = i
+        }
+        XCTAssertTrue(settledIdle, "Shattered pills & backing squares must settle cleanly to 0 Hz rest with zero floor jitter")
+
+        // Rebuild scene at final settled floor coordinates so drag test hits exact resting Reform Window pill
+        ctx.beginFrame(viewportPt: screenSize, scale: 2.0, isLightMode: false, time: 6.0)
+        ctrl.buildScene(ctx: ctx, viewportPt: screenSize, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let settledScene = ctx.finishScene()
+        let settledReformHit = try XCTUnwrap(settledScene.hitRegions.first(where: { $0.id == "lab7_toggle_shatter_window" }))
 
         // Verify transparentOverlay keeps metalLayer & window transparent even when attached to a live NSWindow!
         let overlayWin = NSWindow(contentRect: NSRect(origin: .zero, size: CGSize(width: 400, height: 300)), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -2576,9 +2593,10 @@ final class ZeroKitTests: XCTestCase {
         overlayWin.contentView = overlayCanvas
         XCTAssertFalse(overlayCanvas.metalLayer.isOpaque, "transparentOverlay must keep CAMetalLayer transparent after viewDidMoveToWindow")
         XCTAssertFalse(overlayWin.isOpaque, "transparentOverlay must keep overlay NSWindow transparent over macOS desktop")
+        XCTAssertTrue(overlayCanvas.acceptsFirstMouse(for: nil), "transparentOverlay must accept first mouse click when backgrounded")
 
         // Verify grab-and-fling drag moves a fallen pill and releases cleanly without freezing grabbedBodyID!
-        let dragStart = reformHit.screenCenterPt
+        let dragStart = settledReformHit.screenCenterPt
         let bodyBeforeDrag = try XCTUnwrap(ctrl.windowShatter.bodies["btn_shatter_window"])
         XCTAssertTrue(ctrl.handlePointerDown(pointPt: dragStart, clickCount: 1, modifiers: []), "Pointer down on fallen pill must capture drag")
         XCTAssertTrue(ctrl.windowShatter.isDraggingBody)
@@ -2597,12 +2615,15 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertFalse(ctrl.windowShatter.isDraggingBody, "cancelActiveGestures must clear grabbedBodyID so interrupted drags never freeze a body")
         XCTAssertEqual(ctrl.windowShatter.phase, .shattered)
 
-        // Clicking Reform Window transitions smoothly into .reforming and returns cleanly to .intact
-        ctrl.handleAction(id: "lab7_toggle_shatter_window", pointPt: reformHit.screenCenterPt, modifiers: [], clickCount: 1)
-        XCTAssertEqual(ctrl.windowShatter.phase, .reforming)
-        for i in 0..<180 {
-            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: 1.0 + Double(i) / 120.0)
+        // Clicking another fallen tab while shattered must trigger smooth reform first (no floating broken content!)
+        // and switch to the requested tab the instant the window finishes reforming!
+        ctrl.handleAction(id: "tab_glass", pointPt: settledReformHit.screenCenterPt, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ctrl.windowShatter.phase, .reforming, "Navigating to another tab while shattered must auto-reform")
+        XCTAssertEqual(ctrl.activeTab, .beyondCoreAnimation, "Destination tab content must wait until reform completes")
+        for i in 0..<300 {
+            _ = ctrl.step(dt: 1.0 / 120.0, viewportPt: screenSize, now: 6.0 + Double(i) / 120.0)
         }
-        XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must spring all components cleanly back to .intact")
+        XCTAssertEqual(ctrl.windowShatter.phase, .intact, "Reforming must glide all components cleanly back to .intact")
+        XCTAssertEqual(ctrl.activeTab, .liquidGlassMedia, "Destination tab must activate automatically once reform finishes")
     }
 }

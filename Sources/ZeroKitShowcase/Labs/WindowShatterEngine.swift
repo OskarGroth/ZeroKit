@@ -28,6 +28,7 @@ public final class WindowShatterEngine {
         public var angle: Float = 0
         public var omega: Float = 0
         public var delay: Float = 0
+        public var restFloorLiftY: Float = 0
         public var settledOnFloor: Bool = false
     }
 
@@ -77,6 +78,8 @@ public final class WindowShatterEngine {
     private var grabLastTime: CFTimeInterval = 0
     private var grabTravelPt: Float = 0
     private var hitToBodyID: [String: String] = [:]
+    private var lastSwirlPointerPt: CGPoint?
+    private var lastSwirlMoveElapsed: Float = -10.0
     public var didDragBody: Bool { grabTravelPt > 6.0 }
     public var isDraggingBody: Bool { grabbedBodyID != nil }
 
@@ -113,7 +116,7 @@ public final class WindowShatterEngine {
         let winCX = Float(windowOriginPt.x + windowSizePt.width * 0.5)
         let winCY = Float(windowOriginPt.y + windowSizePt.height * 0.5)
 
-        // 1. Live UI Component Rigid Bodies (every real floating pill, nav bar, button & footer!)
+        // 1. Live UI Component Rigid Bodies (gentle Shatter Photo-style float & settle, zero jitter!)
         bodies.removeAll(keepingCapacity: true)
         bodyOrder = initialBodyRects.keys.sorted()
         for (idx, id) in bodyOrder.enumerated() {
@@ -126,14 +129,16 @@ public final class WindowShatterEngine {
             let ny = ry / dist
             let randA = Self.hashFloat(seed) * 2.0 - 1.0
             let randB = Self.hashFloat(seed &+ 31) * 2.0 - 1.0
-            // Keep the Reform Window button extra dramatic yet guaranteed centered & easy to spot!
-            let blast: Float = (id == "btn_shatter_window") ? 210.0 : (240.0 + abs(randA) * 190.0)
-            let vx = nx * blast + randA * 140.0
-            let vy = ny * blast * 0.55 - 160.0 - abs(randB) * 140.0
-            let omega = (randA >= 0 ? 1 : -1) * (0.45 + abs(randB) * 1.65)
-            // Brief top-to-bottom crack wave (0..0.11s) so you visually feel the window snap apart!
+            // Calm, graceful drift matching Shatter Photo feel (no violent slamming!)
+            let blast: Float = (id == "btn_shatter_window") ? 65.0 : (55.0 + abs(randA) * 55.0)
+            let vx = nx * blast + randA * 48.0
+            let vy = ny * blast * 0.42 - 38.0 - abs(randB) * 48.0
+            let omega = (randA >= 0 ? 1 : -1) * (0.14 + abs(randB) * 0.34)
+            // Gentle top-to-bottom crack wave (0..0.18s) so you feel the window gracefully unlatch
             let normY = max(0, min(1, Float(r.midY - windowOriginPt.y) / max(1, Float(windowSizePt.height))))
-            let delay = (1.0 - normY) * 0.09
+            let delay = (1.0 - normY) * 0.16
+            // Deterministic staggered resting floor height (eliminates pairwise gravity-fighting jitter!)
+            let liftY: Float = Self.restingFloorLift(for: id, index: idx)
             bodies[id] = LiveBody(
                 id: id,
                 homeRectPt: r,
@@ -141,11 +146,12 @@ public final class WindowShatterEngine {
                 vel: SIMD2<Float>(vx, vy),
                 angle: 0,
                 omega: omega,
-                delay: delay
+                delay: delay,
+                restFloorLiftY: liftY
             )
         }
 
-        // 2. Window Backing Shattering Squares (12 x 8 = 96 beveled window-surface tiles!)
+        // 2. Window Backing Shattering Squares (12 x 8 = 96 gently drifting beveled glass tiles!)
         backingSquares.removeAll(keepingCapacity: true)
         let cols = 12
         let rows = 8
@@ -164,10 +170,10 @@ public final class WindowShatterEngine {
                 let r1 = Self.hashFloat(seed) * 2.0 - 1.0
                 let r2 = Self.hashFloat(seed &+ 59) * 2.0 - 1.0
                 let r3 = Self.hashFloat(seed &+ 113) * 2.0 - 1.0
-                let radial = 160.0 + abs(r1) * 260.0
-                let vx = (dx / dist) * radial + r2 * 160.0
-                let vy = (dy / dist) * radial * 0.6 - 110.0 - abs(r3) * 190.0
-                let omega = r1 * 4.4
+                let radial = 42.0 + abs(r1) * 72.0
+                let vx = (dx / dist) * radial + r2 * 45.0
+                let vy = (dy / dist) * radial * 0.40 - 26.0 - abs(r3) * 52.0
+                let omega = r1 * 0.85
                 let normDist = min(1.0, dist / max(1.0, hypot(Float(windowSizePt.width) * 0.5, Float(windowSizePt.height) * 0.5)))
                 backingSquares.append(BackingSquare(
                     homeX: hx,
@@ -180,14 +186,14 @@ public final class WindowShatterEngine {
                     vy: vy,
                     angle: 0,
                     omega: omega,
-                    delay: normDist * 0.14,
+                    delay: normDist * 0.24,
                     row: row,
                     col: col
                 ))
             }
         }
 
-        // 3. The 3 macOS Traffic Light Marbles popping loose from top-left!
+        // 3. The 3 macOS Traffic Light Marbles drifting loose from top-left!
         let tlY = Float(windowOriginPt.y + 20)
         let tlSpecs: [(String, Float, SIMD4<Float>)] = [
             ("tl_close", Float(windowOriginPt.x + 20), SIMD4<Float>(1.0, 0.373, 0.337, 1)),
@@ -204,10 +210,25 @@ public final class WindowShatterEngine {
                 homeY: tlY,
                 x: spec.1,
                 y: tlY,
-                vx: -140.0 + Float(i) * 95.0 + r1 * 80.0,
-                vy: -240.0 - Float(i) * 45.0,
-                delay: Float(i) * 0.025
+                vx: -48.0 + Float(i) * 36.0 + r1 * 24.0,
+                vy: -88.0 - Float(i) * 18.0,
+                delay: Float(i) * 0.05
             )
+        }
+        lastSwirlPointerPt = nil
+        lastSwirlMoveElapsed = -10.0
+    }
+
+    private static func restingFloorLift(for id: String, index: Int) -> Float {
+        switch id {
+        case "telemetry_pill", "details_pill": return 0.0
+        case "nav_capsule": return 38.0
+        case "btn_shatter_window": return 26.0
+        case "btn_shatter_photo": return 14.0
+        case "brand_capsule": return 24.0
+        case "util_capsule": return 18.0
+        default:
+            return Float((index % 3) * 10) + 6.0
         }
     }
 
@@ -334,195 +355,207 @@ public final class WindowShatterEngine {
         let maxX = max(minX + 100, Float(canvasSizePt.width) - 14.0)
 
         if phase == .shattered {
-            let gravity: Float = 2150.0
+            // Calm, graceful Shatter Photo-style low-G drift with silky air drag and zero floor jitter!
+            let gravity: Float = 360.0
+            let airDrag: Float = expf(-1.25 * dt)
+            let angDrag: Float = expf(-2.0 * dt)
             var anyMoving = false
 
-            // 1. Live UI Components
+            // Only apply gentle cursor swirl to backing squares when pointer actually moved recently (0 Hz at rest!)
+            let pointerMovedRecently: Bool
+            if let ptr = pointerPt {
+                if let prev = lastSwirlPointerPt {
+                    if hypot(ptr.x - prev.x, ptr.y - prev.y) > 2.0 {
+                        lastSwirlPointerPt = ptr
+                        lastSwirlMoveElapsed = elapsedSec
+                    }
+                } else {
+                    lastSwirlPointerPt = ptr
+                    lastSwirlMoveElapsed = elapsedSec
+                }
+                pointerMovedRecently = (elapsedSec - lastSwirlMoveElapsed) < 0.45
+            } else {
+                lastSwirlPointerPt = nil
+                pointerMovedRecently = false
+            }
+
+            // 1. Live UI Components (fixed resting shelf height -> zero vertical fighting or jitter!)
             for id in bodyOrder {
                 guard var b = bodies[id] else { continue }
                 if id == grabbedBodyID {
+                    b.settledOnFloor = false
                     anyMoving = true
+                    bodies[id] = b
                     continue
                 }
                 if elapsedSec < b.delay {
                     anyMoving = true
                     continue
                 }
+                let bodyFloorY = floorY - b.restFloorLiftY
+                let halfW = Float(b.homeRectPt.width) * 0.5
+                let halfH = Float(b.homeRectPt.height) * 0.5
+                let maxRestAngle: Float = (halfW > halfH * 1.5) ? 0.16 : 0.28
+
+                if b.settledOnFloor {
+                    // Already smoothly seated on its resting floor lane — zero per-frame oscillation!
+                    continue
+                }
+
                 b.vel.y += gravity * dt
+                b.vel.x *= airDrag
+                b.vel.y *= airDrag
+                b.omega *= angDrag
                 b.offset += b.vel * dt
                 b.angle += b.omega * dt
 
-                let halfW = Float(b.homeRectPt.width) * 0.5
-                let halfH = Float(b.homeRectPt.height) * 0.5
                 let cx = Float(b.homeRectPt.midX) + b.offset.x
-                let cy = Float(b.homeRectPt.midY) + b.offset.y
-                let effHalfH = abs(halfW * sinf(b.angle)) + abs(halfH * cosf(b.angle))
+                var cy = Float(b.homeRectPt.midY) + b.offset.y
+                var effHalfH = abs(halfW * sinf(b.angle)) + abs(halfH * cosf(b.angle))
                 let effHalfW = abs(halfW * cosf(b.angle)) + abs(halfH * sinf(b.angle))
 
-                // Floor bounce + friction + realistic gravity tipping (wide bars fall flat & readable instead of balancing on a corner!)
+                // Soft cushioned floor landing + smooth monotone leveling (no bounce jitter!)
                 let bottom = cy + effHalfH
-                let maxRestAngle: Float = (halfW > halfH * 1.5) ? 0.22 : 0.38
-                if bottom > floorY {
-                    b.offset.y -= (bottom - floorY)
-                    if abs(b.vel.y) > 95 {
-                        b.vel.y = -b.vel.y * 0.36
-                        b.vel.x *= 0.78
-                        b.omega += b.vel.x * 0.0014
-                        if halfW > halfH * 1.5 {
-                            // Gravity torque tips wide pills toward horizontal on impact
-                            b.omega -= sinf(2.0 * b.angle) * 1.6
-                        }
-                        b.omega *= 0.58
+                if bottom >= bodyFloorY {
+                    b.offset.y -= (bottom - bodyFloorY)
+                    if b.vel.y > 55.0 {
+                        b.vel.y = -b.vel.y * 0.24
+                        b.vel.x *= 0.80
+                        b.omega *= 0.55
                     } else {
                         b.vel.y = 0
-                        b.vel.x *= expf(-7.5 * dt)
-                        b.omega *= expf(-8.5 * dt)
-                        // Realistic floor-tipping torque: elongated pills settle flat within ±maxRestAngle so labels stay legible & clickable!
+                        b.vel.x *= expf(-6.5 * dt)
+                        b.omega *= expf(-7.5 * dt)
                         if abs(b.angle) > maxRestAngle {
                             let targetRest = b.angle >= 0 ? maxRestAngle : -maxRestAngle
-                            b.angle = targetRest + (b.angle - targetRest) * expf(-7.5 * dt)
-                            if abs(b.angle - targetRest) > 0.008 {
-                                anyMoving = true
-                            }
+                            b.angle = targetRest + (b.angle - targetRest) * expf(-5.5 * dt)
+                            // Re-seat immediately after angle change so bottom stays glued to bodyFloorY with zero bounce!
+                            effHalfH = abs(halfW * sinf(b.angle)) + abs(halfH * cosf(b.angle))
+                            cy = Float(b.homeRectPt.midY) + b.offset.y
+                            b.offset.y = bodyFloorY - effHalfH - Float(b.homeRectPt.midY)
+                        }
+                        if abs(b.vel.x) < 2.0 && abs(b.omega) < 0.015 && abs(b.angle) <= maxRestAngle + 0.008 {
+                            b.vel = .zero
+                            b.omega = 0
+                            b.settledOnFloor = true
                         }
                     }
-                    b.settledOnFloor = true
-                } else {
-                    b.settledOnFloor = false
                 }
 
-                // Left / right screen edge walls
+                // Soft left / right screen edge walls
                 if cx - effHalfW < minX {
                     b.offset.x += (minX - (cx - effHalfW))
-                    b.vel.x = abs(b.vel.x) * 0.48
-                    b.omega *= -0.7
+                    b.vel.x = abs(b.vel.x) * 0.38
+                    b.omega *= -0.5
                 } else if cx + effHalfW > maxX {
                     b.offset.x -= ((cx + effHalfW) - maxX)
-                    b.vel.x = -abs(b.vel.x) * 0.48
-                    b.omega *= -0.7
+                    b.vel.x = -abs(b.vel.x) * 0.38
+                    b.omega *= -0.5
                 }
 
-                // Clamp angular speed
-                b.omega = max(-6.0, min(6.0, b.omega))
-                if length(b.vel) > 3.0 || abs(b.omega) > 0.02 || !b.settledOnFloor {
+                b.omega = max(-2.5, min(2.5, b.omega))
+                if !b.settledOnFloor {
                     anyMoving = true
                 }
                 bodies[id] = b
             }
 
-            // Soft horizontal & vertical separation between live UI pills on the floor so every button stays clickable!
-            for i in 0..<bodyOrder.count {
-                for j in (i + 1)..<bodyOrder.count {
-                    let idA = bodyOrder[i], idB = bodyOrder[j]
-                    guard var a = bodies[idA], var b = bodies[idB] else { continue }
-                    if idA == grabbedBodyID || idB == grabbedBodyID { continue }
-                    let ax = Float(a.homeRectPt.midX) + a.offset.x
-                    let ay = Float(a.homeRectPt.midY) + a.offset.y
-                    let bx = Float(b.homeRectPt.midX) + b.offset.x
-                    let by = Float(b.homeRectPt.midY) + b.offset.y
-                    let minSepX = Float(a.homeRectPt.width + b.homeRectPt.width) * 0.42
-                    let minSepY = Float(a.homeRectPt.height + b.homeRectPt.height) * 0.46
-                    let dx = bx - ax
-                    let dy = by - ay
-                    let ox = minSepX - abs(dx)
-                    let oy = minSepY - abs(dy)
-                    if ox > 0 && oy > 0 {
-                        if oy < ox * 1.4 {
-                            // Stack one slightly above the other on the floor pile!
-                            let push = min(oy * 0.5, 10.0)
-                            if ay <= by {
-                                a.offset.y -= push
-                                a.vel.y = min(a.vel.y, 0)
-                            } else {
-                                b.offset.y -= push
-                                b.vel.y = min(b.vel.y, 0)
-                            }
-                        } else {
-                            let dir: Float = dx >= 0 ? 1 : -1
-                            let push = min(ox * 0.22, 6.0)
-                            a.offset.x -= dir * push
-                            b.offset.x += dir * push
-                        }
-                        bodies[idA] = a
-                        bodies[idB] = b
-                    }
-                }
-            }
-
-            // 2. Window Backing Squares (gravity + floor bounce + cursor kick!)
+            // 2. Window Backing Squares (calm Shatter Photo-style float, gentle moving-cursor swirl & clean sleep!)
+            let sqAirDrag = expf(-1.35 * dt)
             for i in 0..<backingSquares.count {
                 if elapsedSec < backingSquares[i].delay {
                     anyMoving = true
                     continue
                 }
                 var sq = backingSquares[i]
-                sq.vy += gravity * dt
-                if let ptr = pointerPt {
+                var pushedByCursor = false
+                if pointerMovedRecently, let ptr = pointerPt {
                     let cx = sq.x + sq.w * 0.5
                     let cy = sq.y + sq.h * 0.5
                     let dx = cx - Float(ptr.x)
                     let dy = cy - Float(ptr.y)
                     let d = hypot(dx, dy)
-                    if d < 110 && d > 1 {
-                        let f = (1.0 - d / 110.0) * 1450.0 * dt
+                    if d < 105 && d > 1 {
+                        let f = (1.0 - d / 105.0) * 420.0 * dt
                         sq.vx += (dx / d) * f
-                        sq.vy += (dy / d) * f - 420.0 * dt
-                        sq.omega += (dx >= 0 ? 1 : -1) * f * 0.014
+                        sq.vy += (dy / d) * f
+                        sq.omega += (dx >= 0 ? 1 : -1) * f * 0.004
+                        pushedByCursor = true
                     }
                 }
-                sq.x += sq.vx * dt
-                sq.y += sq.vy * dt
-                sq.angle += sq.omega * dt
-
-                let sqBottom = sq.y + sq.h
-                if sqBottom > floorY {
+                let onFloor = (sq.y + sq.h) >= floorY - 0.5
+                let speed = hypot(sq.vx, sq.vy)
+                if onFloor && !pushedByCursor && speed < 4.0 && abs(sq.omega) < 0.02 {
                     sq.y = floorY - sq.h
-                    if abs(sq.vy) > 80 {
-                        sq.vy = -sq.vy * 0.40
-                        sq.vx *= 0.80
-                        sq.omega *= 0.72
-                    } else {
-                        sq.vy = 0
-                        sq.vx *= expf(-6.5 * dt)
-                        sq.omega *= expf(-7.0 * dt)
+                    sq.vx = 0
+                    sq.vy = 0
+                    sq.omega = 0
+                } else {
+                    sq.vy += gravity * 0.92 * dt
+                    sq.vx *= sqAirDrag
+                    sq.vy *= sqAirDrag
+                    sq.omega *= angDrag
+                    sq.x += sq.vx * dt
+                    sq.y += sq.vy * dt
+                    sq.angle += sq.omega * dt
+
+                    let sqBottom = sq.y + sq.h
+                    if sqBottom >= floorY {
+                        sq.y = floorY - sq.h
+                        if sq.vy > 48 {
+                            sq.vy = -sq.vy * 0.22
+                            sq.vx *= 0.80
+                            sq.omega *= 0.60
+                        } else {
+                            sq.vy = 0
+                            sq.vx *= expf(-6.0 * dt)
+                            sq.omega *= expf(-6.5 * dt)
+                        }
                     }
-                }
-                if sq.x < minX { sq.x = minX; sq.vx = abs(sq.vx) * 0.5 }
-                if sq.x + sq.w > maxX { sq.x = maxX - sq.w; sq.vx = -abs(sq.vx) * 0.5 }
-                if hypot(sq.vx, sq.vy) > 4.0 || abs(sq.omega) > 0.02 || sqBottom < floorY - 2 {
+                    if sq.x < minX { sq.x = minX; sq.vx = abs(sq.vx) * 0.35 }
+                    if sq.x + sq.w > maxX { sq.x = maxX - sq.w; sq.vx = -abs(sq.vx) * 0.35 }
                     anyMoving = true
                 }
                 backingSquares[i] = sq
             }
 
-            // 3. Bouncing Traffic Light Marbles
+            // 3. Softly drifting Traffic Light Marbles
             for i in 0..<trafficMarbles.count {
                 if elapsedSec < trafficMarbles[i].delay { anyMoving = true; continue }
                 var m = trafficMarbles[i]
-                m.vy += gravity * dt
-                m.x += m.vx * dt
-                m.y += m.vy * dt
-                if m.y + 6 > floorY {
+                let onFloor = (m.y + 6) >= floorY - 0.5
+                if onFloor && hypot(m.vx, m.vy) < 4.0 {
                     m.y = floorY - 6
-                    if abs(m.vy) > 70 {
-                        m.vy = -m.vy * 0.58
-                        m.vx *= 0.86
-                    } else {
-                        m.vy = 0
-                        m.vx *= expf(-4.0 * dt)
+                    m.vx = 0
+                    m.vy = 0
+                } else {
+                    m.vy += gravity * dt
+                    m.vx *= airDrag
+                    m.vy *= airDrag
+                    m.x += m.vx * dt
+                    m.y += m.vy * dt
+                    if m.y + 6 >= floorY {
+                        m.y = floorY - 6
+                        if m.vy > 42 {
+                            m.vy = -m.vy * 0.34
+                            m.vx *= 0.85
+                        } else {
+                            m.vy = 0
+                            m.vx *= expf(-5.0 * dt)
+                        }
                     }
+                    if m.x - 6 < minX { m.x = minX + 6; m.vx = abs(m.vx) * 0.45 }
+                    if m.x + 6 > maxX { m.x = maxX - 6; m.vx = -abs(m.vx) * 0.45 }
+                    anyMoving = true
                 }
-                if m.x - 6 < minX { m.x = minX + 6; m.vx = abs(m.vx) * 0.65 }
-                if m.x + 6 > maxX { m.x = maxX - 6; m.vx = -abs(m.vx) * 0.65 }
-                if hypot(m.vx, m.vy) > 3.0 || m.y + 6 < floorY - 1 { anyMoving = true }
                 trafficMarbles[i] = m
             }
 
             return (anyMoving, false)
         } else {
-            // Reforming phase: snappy, critically-damped spring back to exact original window pixels!
-            let k: Float = 240.0
-            let damp: Float = 26.0
+            // Reforming phase: silky, cinematic critically-damped spring (~1.3s smooth magnetic reassembly!)
+            let k: Float = 28.0
+            let damp: Float = 10.6
             var maxErr: Float = 0
 
             for id in bodyOrder {
@@ -585,6 +618,7 @@ public final class WindowShatterEngine {
             grabLastTime = CACurrentMediaTime()
             bodies[pref]?.vel = .zero
             bodies[pref]?.omega = 0
+            bodies[pref]?.settledOnFloor = false
             return true
         }
         // Prioritize Reform Window (overlay layer) first, then reverse draw order so topmost visually drawn pill wins grab
@@ -608,6 +642,7 @@ public final class WindowShatterEngine {
                 grabLastTime = CACurrentMediaTime()
                 bodies[id]?.vel = .zero
                 bodies[id]?.omega = 0
+                bodies[id]?.settledOnFloor = false
                 return true
             }
         }

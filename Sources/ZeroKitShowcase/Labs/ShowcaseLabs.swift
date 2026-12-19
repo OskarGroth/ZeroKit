@@ -152,6 +152,8 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingShatterClickHitID: String?
     private var pendingShatterClickModifiers: KeyModifiers = []
     private var pendingShatterClickCount: Int = 1
+    private var pendingTabAfterReform: ShowcaseTab?
+    private var pendingMotionModeAfterReform: BeyondCoreAnimationLab.Mode?
 
     public var activeTab: ShowcaseTab = .collectionGrid
     public var showTelemetryHUD: Bool = true
@@ -310,6 +312,8 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func beginWindowShatter(windowOriginPt: CGPoint, windowSizePt: CGSize, canvasSizePt: CGSize) {
+        pendingTabAfterReform = nil
+        pendingMotionModeAfterReform = nil
         activeTab = .beyondCoreAnimation
         lab7Motion.mode = .shardDissolve
         var initialRects: [String: CGRect] = [:]
@@ -433,7 +437,17 @@ public final class ShowcaseController: ZeroKitPageController {
             let wsRes = windowShatter.step(dt: dt, pointerPt: lastPointerPt)
             if wsRes.active { active = true }
             if wsRes.justFinishedReforming {
+                let nextTab = pendingTabAfterReform
+                let nextMotionMode = pendingMotionModeAfterReform
+                pendingTabAfterReform = nil
+                pendingMotionModeAfterReform = nil
                 onWindowShatterChanged?(false)
+                if let nextTab {
+                    switchTab(nextTab)
+                } else if let nextMotionMode {
+                    lab7Motion.mode = nextMotionMode
+                    canvasView?.requestRender(immediateWake: true)
+                }
             }
         }
         return active
@@ -720,7 +734,8 @@ public final class ShowcaseController: ZeroKitPageController {
                 let tw = tabWidths[i]
                 let r = CGRect(x: curTabX, y: navRect.minY + 4, width: tw, height: 30)
                 curTabX += tw + tabGap
-                let isSelected = (self.activeTab == tab) || (tab == .collectionGrid && self.activeTab == .millionCellSheet)
+                let displayTab = self.pendingTabAfterReform ?? self.activeTab
+                let isSelected = (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet)
                 ctx.button(
                     id: tab.shortID,
                     rect: r,
@@ -2248,6 +2263,17 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func switchTab(_ tab: ShowcaseTab) {
+        if windowShatter.isActive {
+            if tab != activeTab {
+                pendingTabAfterReform = tab
+                pendingMotionModeAfterReform = nil
+                if windowShatter.phase == .shattered {
+                    triggerWindowReform()
+                }
+                canvasView?.requestRender(immediateWake: true)
+            }
+            return
+        }
         if isResizeTortureRunning {
             stopResizeTorture(restoreFrame: true)
         }
@@ -2533,6 +2559,17 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab6Grid.handleAction(id: id) {
                 syncSwiftUITwin()
                 return
+            }
+            if windowShatter.isActive, id.hasPrefix("lab7_mode_") {
+                let raw = String(id.dropFirst("lab7_mode_".count))
+                if let m = BeyondCoreAnimationLab.Mode(rawValue: raw), m != .shardDissolve {
+                    pendingMotionModeAfterReform = m
+                    pendingTabAfterReform = nil
+                    if windowShatter.phase == .shattered {
+                        triggerWindowReform()
+                    }
+                    return
+                }
             }
             if lab7Motion.handleAction(id: id) { return }
             if lab8Sheet.handleAction(id: id) { return }

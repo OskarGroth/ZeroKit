@@ -163,6 +163,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
+    }
 
     public init(frame: NSRect = .zero, device: MTLDevice? = nil) throws {
         guard let dev = device ?? MTLCreateSystemDefaultDevice() else {
