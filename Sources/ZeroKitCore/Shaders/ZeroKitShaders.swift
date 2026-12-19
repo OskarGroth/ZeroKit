@@ -2307,11 +2307,17 @@ fragment float4 uiSurfaceFragment(
         return float4(saturate(col), coverage * opacity);
     }
 
-    // Mode 3: Exact analytical 2D erf Gaussian drop shadow quad
+    // Mode 3: Exact analytical 2D erf Gaussian drop shadow quad (supports hollow opaque occluder early-discard!)
     if (mode > 2.5) {
         float sigma = max(in.params1.y, 0.5);
         float padPx = in.params2.x > 0.5 ? in.params2.x : max(sigma, 4.0);
         float2 innerHalf = max(halfSize - float2(padPx), float2(0.5));
+        if (in.params2.y > 0.5) {
+            float offYPx = in.params2.z;
+            float2 occPos = float2(in.localPos.x, in.localPos.y + offYPx);
+            float2 safeCore = max(innerHalf - float2(radius + 2.0), float2(0.0));
+            if (abs(occPos.x) < safeCore.x && abs(occPos.y) < safeCore.y) discard_fragment();
+        }
         float alpha = gaussianShadowAlpha(in.localPos, innerHalf, radius, sigma);
         if (alpha <= 0.001) discard_fragment();
         return float4(in.fillColor.rgb, in.fillColor.a * alpha * opacity);
@@ -2695,7 +2701,7 @@ fragment float4 uiSurfaceFragment(
     if (in.params2.x > 0.5 && radius > 0.5) {
         d = appleSupercircleSDF(in.localPos / backing0, halfSize / backing0, radius / backing0).x * backing0;
     } else {
-        d = sdRoundedRectWithNormal(in.localPos, halfSize, radius).x;
+        d = sdRoundedRect(in.localPos, halfSize, radius);
     }
     float aa = max(fwidth(d), 0.75);
     float shapeMask = 1.0 - smoothstep(-aa * 0.55, aa * 0.55, d);

@@ -7,17 +7,16 @@ import simd
 
 /// Lab 13 — 36,500-Event / 12-Calendar / 365-Day Continuous Metal Calendar
 ///
-/// Built to test the exact real-world workload published by the Banana calendar team
-/// (36,500 overlapping events across 12 calendars and 365 days = 100 events/day)
+/// Built to match the real-world 36,500-event / 12-calendar / 365-day workload
+/// (100 events/day including full-day, multi-hour, overnight split, and multilingual CJK/Arabic/Latin events)
 /// with ZERO cell recycling, ZERO `UIHostingConfiguration`, ZERO `UICollectionView`/`NSCollectionView`
 /// host split, and **0 MB** pre-rendered event-block bitmap caches:
-/// - Flat per-day buckets give O(visibleDays) culling across the entire 365-day year.
-/// - Per-day connected-cluster sweep-line overlap layout runs in ~0.03 ms and supports
-///   overnight events split across midnight with unified occurrence identity.
-/// - Continuous horizontal 365-day pan, vertical 24-hour scroll, smooth spring zoom
-///   (1D ↔ 3D ↔ 7D ↔ 14D + trackpad pinch), live drag-to-reschedule with real-time
-///   lane reflow, instant 12-calendar filtering, and a 5s Stress Test reporting live
-///   p50 / p95 / max CPU & GPU timings + frames over 8.3 ms.
+/// - Flat per-day buckets give O(visibleDays) culling + early vertical cutoff across all 365 days.
+/// - Pure-POD O(C·L) sweep-line overlap lane layout with Apple/Google Calendar right-lane span
+///   expansion, sticky scrolled titles on tall/full-day blocks, and computed overnight continuations.
+/// - Perceptually uniform log2 zoom (`1D ↔ 3D ↔ 7D ↔ 14D` + cursor-anchored trackpad pinch),
+///   smooth animated fade/scale + overlap-lane reflow when toggling the 12 calendar pills,
+///   live drag-to-reschedule, and frame-matched 5s Stress Test telemetry (`step + buildScene + encode`).
 @MainActor
 public final class Calendar36kLab {
     public struct CalendarSource: Sendable {
@@ -33,10 +32,11 @@ public final class Calendar36kLab {
         public let calendarIndex: Int
         public var dayIndex: Int          // 0..<365 (2026)
         public var startMinute: Int       // 0..<1440
-        public var durationMinutes: Int   // 20...240 (may cross midnight into dayIndex + 1)
+        public var durationMinutes: Int   // 20...1440 (may cross midnight into dayIndex + 1)
         public let title: String
-        public let symbol: String
-        public let isOvernight: Bool
+        public var isOvernight: Bool {
+            (startMinute + durationMinutes) > 1440 && (dayIndex + 1) < Calendar36kLab.totalDays
+        }
     }
 
     public struct PlacedSegment: Sendable {
@@ -48,8 +48,11 @@ public final class Calendar36kLab {
         public let isContinuation: Bool   // second half of an overnight event
         public let continuesNextDay: Bool // first half of an overnight event
         public let laneIndex: Int
-        public let laneSpan: Int          // expands into adjacent unoccupied lanes (Apple/Google Calendar style!)
+        public let laneSpan: Int          // expands into adjacent unoccupied lanes
         public let laneCount: Int
+        /// Normalized horizontal layout `[0, 1]` inside the day column (pan/zoom invariant!)
+        public var normX: Float { Float(laneIndex) / Float(max(1, laneCount)) }
+        public var normW: Float { Float(laneSpan) / Float(max(1, laneCount)) }
     }
 
     public struct StressSummary: Sendable {
@@ -64,10 +67,29 @@ public final class Calendar36kLab {
         public let avgFPS: Double
     }
 
-    public static let totalDays = 365
-    public static let eventsPerDay = 100
-    public static let totalEventCount = totalDays * eventsPerDay // 36,500
-    public static let todayDayIndex = 130 // Mon May 11, 2026 (clean Monday start!)
+    private struct RawSeg {
+        let eventID: Int32
+        let calIdx: UInt8
+        let startMin: Int16
+        let endMin: Int16
+        let flags: UInt8 // bit 0 = isContinuation, bit 1 = continuesNextDay
+    }
+
+    private struct LaneSpring {
+        var x: Spring1D
+        var w: Spring1D
+    }
+
+    private struct ExitingSegment {
+        let seg: PlacedSegment
+        let normX: Float
+        let normW: Float
+    }
+
+    nonisolated public static let totalDays = 365
+    nonisolated public static let eventsPerDay = 100
+    nonisolated public static let totalEventCount = totalDays * eventsPerDay // 36,500
+    public static let todayDayIndex = 130 // Mon May 11, 2026
     public static let nowMinuteOfDay: Float = 10.0 * 60.0 + 38.0 // 10:38 AM
 
     public static let calendars: [CalendarSource] = [
@@ -97,20 +119,109 @@ public final class Calendar36kLab {
                        colorDark: SIMD4(1.00, 0.44, 0.38, 1), colorLight: SIMD4(0.84, 0.28, 0.22, 1)),
     ]
 
+    // MARK: - Precomputed Zero-Allocation Formatting Tables
+
+    private static let timeStrings: [String] = {
+        var arr: [String] = []
+        arr.reserveCapacity(1441)
+        for m in 0...1440 {
+            let mm = m % 1440
+            let h = mm / 60
+            let min = mm % 60
+            let h12 = (h % 12 == 0) ? 12 : (h % 12)
+            let suf = h < 12 ? "a" : "p"
+            if min == 0 {
+                arr.append("\(h12)\(suf)")
+            } else if min < 10 {
+                arr.append("\(h12):0\(min)\(suf)")
+            } else {
+                arr.append("\(h12):\(min)\(suf)")
+            }
+        }
+        return arr
+    }()
+
+    private static let hourLabels: [String] = (0...24).map { h in
+        if h == 0 || h == 24 { return "12 AM" }
+        if h == 12 { return "12 PM" }
+        return h < 12 ? "\(h) AM" : "\(h - 12) PM"
+    }
+
+    private static let calPillIDs: [String] = (0..<12).map { "lab13_cal_\($0)" }
+    private static let calPillLabels: [String] = calendars.map { "\($0.name) Calendar" }
+
+    private struct DayHeaderMeta {
+        let weekday: String
+        let weekdayMonth: String
+        let domStr: String
+        let domInt: Int
+        let monthShort: String
+        let isWeekend: Bool
+    }
+
+    private static let weekdayShort = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+    private static let monthShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+    private static let dayHeaders: [DayHeaderMeta] = {
+        var out: [DayHeaderMeta] = []
+        out.reserveCapacity(totalDays)
+        var m = 0, dom = 1
+        for day in 0..<totalDays {
+            let wd = (day + 3) % 7 // Jan 1, 2026 = Thu
+            let wdStr = weekdayShort[wd]
+            let mStr = monthShort[m]
+            out.append(DayHeaderMeta(
+                weekday: wdStr,
+                weekdayMonth: "\(wdStr) · \(mStr)",
+                domStr: "\(dom)",
+                domInt: dom,
+                monthShort: mStr,
+                isWeekend: wd >= 5
+            ))
+            dom += 1
+            if dom > monthLengths[m] {
+                dom = 1
+                m = min(11, m + 1)
+            }
+        }
+        return out
+    }()
+
     // MARK: - Data & Layout State
 
     public private(set) var events: [CalendarEvent] = []
+    private var calendarEventCounts: [Int] = Array(repeating: 0, count: 12)
     /// Per-day index of every event touching `day` (including overnight continuations from `day - 1`).
     private var dayBuckets: [[Int]] = []
-    /// Cached sweep-line overlap layouts per day (recomputed on demand in ~0.03 ms; invalidated only on filter/drag).
-    private var dayLayoutCache: [Int: [PlacedSegment]] = [:]
+    /// Direct 365-slot O(1) cached overlap layouts per day (zero Dictionary hashing).
+    private var dayLayoutCache: ContiguousArray<[PlacedSegment]?> = ContiguousArray(repeating: nil, count: totalDays)
     private var dataGenerated = false
+
+    // Reusable scratch buffers for zero-allocation cold-day overlap layout
+    private var scratchRawSegs: [RawSeg] = []
+    private var scratchLaneEnds: [Int16] = []
+    private var scratchAssignedLanes: [Int] = []
+    private var scratchLaneSegs: [[Int]] = []
+    private var rangeStringCache: [Int: String] = [:]
 
     public var enabledCalendarsMask: UInt16 = 0x0FFF // All 12 enabled
     public var selectedEventID: Int?
     public var lastVisibleEventCount: Int = 0
     public var lastRenderedCardCount: Int = 0
     public var lastLayoutRebuildCount: Int = 0
+
+    // MARK: - Animated Calendar Filter Springs (Fade/Scale + Day-Normalized Lane Reflow!)
+
+    private var calendarAlphaSprings: [Spring1D] = (0..<12).map { _ in
+        Spring1D.apple(response: 0.24, dampingFraction: 0.88, initial: 1.0)
+    }
+    /// Smoothly animates surviving visible cards' normalized `[0, 1]` `(normX, normW)` during calendar toggle reflow.
+    /// Automatically cleared once all springs settle -> zero steady-state memory or CPU cost!
+    private var laneSprings: [Int: LaneSpring] = [:]
+    /// Snapshot of visible segments belonging to calendars animating out (`alpha -> 0`), rendered shrinking behind survivors.
+    private var exitingByDay: [Int: [ExitingSegment]] = [:]
+    private var lastVisibleDayRange: ClosedRange<Int> = 130...136
 
     // MARK: - Continuous 2D Viewport & Zoom Springs
 
@@ -146,21 +257,25 @@ public final class Calendar36kLab {
     private var dragPointerPt: CGPoint = .zero
     private var dragMovedEnough = false
     private var dragStartPt: CGPoint = .zero
-    private var dragOriginalDay: Int = 0
-    private var dragOriginalStartMin: Int = 0
 
-    // MARK: - Built-in 5s Stress Test (p50 / p95 / max CPU & GPU + over-8.3ms count)
+    // MARK: - Built-in 5s Stress Test (Frame-Matched Full App Work Telemetry)
 
     public private(set) var isStressTestRunning: Bool = false
     private var stressStartTime: CFTimeInterval = 0
     private var stressElapsed: Double = 0
     private var stressDuration: Double = 5.0
-    private var stressOriginX: Float = 0
-    private var stressOriginY: Float = 0
     private var stressCPUSamples: [Double] = []
     private var stressGPUSamples: [Double] = []
     private var stressOverBudget: Int = 0
+    private var cachedStressBannerText: String = ""
+    private var lastStressBannerDeciSec: Int = -1
     public private(set) var lastStressSummary: StressSummary?
+
+    private var hasActiveCalendarTransitions: Bool {
+        if !laneSprings.isEmpty || !exitingByDay.isEmpty { return true }
+        for s in calendarAlphaSprings where !s.isSettled { return true }
+        return false
+    }
 
     public var isAnimating: Bool {
         abs(scrollX.velocity) > 0.5
@@ -169,6 +284,7 @@ public final class Calendar36kLab {
             || !hourHeightSpring.isSettled
             || isAnimatingToTargetX
             || isAnimatingToTargetY
+            || hasActiveCalendarTransitions
             || isStressTestRunning
     }
 
@@ -194,23 +310,42 @@ public final class Calendar36kLab {
             Int(nextU64() % UInt64(max(1, bound)))
         }
 
+        // Rich realistic titles including accented Latin, CJK, and Arabic (matching Banana's multilingual fixture!)
         let titlesByCal: [[String]] = [
             ["Metal Shader Review", "Compositor Profiling", "PR Triage", "Atlas Memory Audit", "Zero-Copy Decode Sync", "Core Layout RFC", "Frame Pacing Clinic", "Build Pipeline Fix"],
-            ["Liquid Glass Critique", "Icon Grid Polish", "Typography Spec", "Motion Curves Review", "Dark Mode Contrast", "Design Tokens Sync", "Component Audit", "Prototype Walkthrough"],
+            ["Liquid Glass Critique", "デザインレビュー", "Icon Grid Polish", "Typography Spec", "Motion Curves Review", "Dark Mode Contrast", "مراجعة التصميم", "Component Audit"],
             ["Q2 Roadmap Review", "Launch Checklist", "Beta Feedback Debrief", "Pricing Experiment", "Activation Funnel", "Release Readiness", "Customer Discovery", "Weekly Demo"],
             ["Staff Sync", "Exec Weekly", "Org Planning", "Quarterly OKRs", "Board Prep", "Architecture Council", "Strategy Offsite", "All-Hands Dry Run"],
-            ["Enterprise Onboarding", "Design Partner Call", "Renewal Check-in", "Live Bug Triage", "Workflow Deep Dive", "Account Review", "Migration Planning", "Feedback Session"],
+            ["Enterprise Onboarding", "顧客ミーティング", "Design Partner Call", "Renewal Check-in", "Live Bug Triage", "Workflow Deep Dive", "Account Review", "Migration Planning"],
             ["Cluster Failover Drill", "GPU CI Runner Tuning", "Telemetry Alerting", "CDN Edge Rollout", "Latency Postmortem", "DB Sharding Check", "Security Patch Window", "Backup Verify"],
-            ["Morning Run", "Dentist Appt", "Coffee w/ Maja", "Pick Up Groceries", "Gym Strength", "Dinner Reservation", "Call Family", "Evening Walk"],
+            ["Café w/ Maja", "Morning Run", "Dentist Appt", "Pick Up Groceries", "Gym Strength", "Dinner Reservation", "Call Family", "Evening Walk"],
             ["Deep Work: Renderer", "Write Architecture Doc", "Benchmark Analysis", "Zero-Inbox Block", "Refactor Text Engine", "Spec Writing", "Reading Block", "Prototype Sprint"],
             ["Frontend Loop: Final", "Graphics Eng Screen", "Debrief: Staff iOS", "Portfolio Review", "Hiring Manager Sync", "Offer Calibration", "System Design Panel", "Candidate Chat"],
             ["Monthly Close", "Cloud Spend Review", "Runway Forecast", "Vendor Renewal", "Tax Prep Sync", "Payroll Sign-off", "Budget Allocation", "Invoice Audit"],
-            ["Flight ARN → SFO", "Hotel Check-in", "Train to Downtown", "Airport Transfer", "Lounge Stopover", "Rental Car Pickup", "Red-Eye Connection", "Gate Boarding"],
+            ["Flight ARN -> SFO", "Hotel Check-in", "Train to Downtown", "Airport Transfer", "Lounge Stopover", "Rental Car Pickup", "Red-Eye Connection", "Gate Boarding"],
             ["SDF Anti-Aliasing Study", "Paper Club: 3DGS", "Glyph Hinting Notes", "Spring Physics Lab", "GPU Culling Paper", "Colorimetry Notes", "Cache Hierarchy Test", "Shader Math Session"],
         ]
 
+        let fullDayTitles = [
+            "All-Day Engineering Offsite",
+            "Design Sprint · Full Day",
+            "On-Call Primary Rotation",
+            "WWDC Lab Sessions",
+            "Customer Summit (All Day)",
+            "Tokyo Partner Visit · 終日",
+            "Release Freeze Window",
+            "Travel Day · Stockholm -> SF",
+            "Focus Day · No Meetings",
+            "Quarterly Planning Retreat"
+        ]
+
+        let overnightDurations = [75, 90, 120, 150]
+        let longDurations = [120, 150, 180, 240, 300, 360, 480]
+        let stdDurations = [20, 25, 30, 30, 35, 45, 50, 60]
+
         events.reserveCapacity(Self.totalEventCount)
         dayBuckets = Array(repeating: [], count: Self.totalDays)
+        calendarEventCounts = Array(repeating: 0, count: 12)
         for d in 0..<Self.totalDays {
             dayBuckets[d].reserveCapacity(Self.eventsPerDay + 10)
         }
@@ -219,39 +354,44 @@ public final class Calendar36kLab {
         for day in 0..<Self.totalDays {
             for slot in 0..<Self.eventsPerDay {
                 let calIdx = (slot + day * 3 + nextInt(5)) % Self.calendars.count
-                let cal = Self.calendars[calIdx]
                 let titles = titlesByCal[calIdx]
-                let title = titles[nextInt(titles.count)]
+                var title = titles[nextInt(titles.count)]
 
-                // Authentic 100 events/day distributed across all 24 hours (36,500 total across 365 days):
-                // - 6 overnight events/day crossing midnight (22:45–23:45 for 60–150 min)
-                // - 94 timed events distributed smoothly across 00:00..23:30 with 20–45 min durations
-                //   producing ~2–3 readable overlapping lanes during prime hours (just like a dense executive calendar!)
+                // Authentic 100 events/day mix (36,500 total across 365 days):
+                // - 2 full-day (24h: 00:00–24:00) or 10h–14h blocks per day (matching Banana's long columns!)
+                // - 8 multi-hour blocks (2h–8h) per day (offsites, deep work, travel, shifts)
+                // - 6 overnight events/day crossing midnight (22:45–23:45 for 75–150 min)
+                // - 84 timed meetings/blocks (20–60 min) stratified cleanly across 24h
                 let startMin: Int
                 let duration: Int
-                let overnight: Bool
-                if slot < 6 && day < Self.totalDays - 1 {
-                    startMin = (22 * 60 + 45) + (slot % 5) * 15 // 22:45 .. 23:45
-                    duration = [75, 90, 120, 150][nextInt(4)]
-                    overnight = (startMin + duration) > 1440
-                } else {
-                    // Stratified 94 slots across 24h so every hour is richly populated without unnatural 10-lane pileups
-                    let band = slot - 6 // 0..<94
-                    let baseSlot: Int
-                    if band < 48 {
-                        // Prime work hours 08:00..19:30 (46 quarter-hour slots -> ~2–3 concurrent lanes!)
-                        baseSlot = 32 + ((band * 46) / 48)
-                    } else if band < 72 {
-                        // Early morning 00:00..07:45 (32 quarter-hour slots)
-                        baseSlot = ((band - 48) * 32) / 24
+                if slot < 2 {
+                    if slot == 0 {
+                        startMin = 0
+                        duration = 1440 // Full 24h day block
+                        title = fullDayTitles[(day + nextInt(fullDayTitles.count)) % fullDayTitles.count]
                     } else {
-                        // Evening 19:30..23:15 (16 quarter-hour slots)
-                        baseSlot = 78 + (((band - 72) * 16) / 22)
+                        startMin = (6 + nextInt(5)) * 60 // 6:00 AM .. 10:00 AM
+                        duration = (8 + nextInt(5)) * 60 // 8h .. 12h long shift/block
+                    }
+                } else if slot < 10 {
+                    startMin = (7 + nextInt(12)) * 60 + nextInt(2) * 30
+                    duration = longDurations[nextInt(longDurations.count)]
+                } else if slot < 16 && day < Self.totalDays - 1 {
+                    startMin = (22 * 60 + 45) + ((slot - 10) % 5) * 15
+                    duration = overnightDurations[nextInt(overnightDurations.count)]
+                } else {
+                    let band = slot - 16 // 0..<84
+                    let baseSlot: Int
+                    if band < 42 {
+                        baseSlot = 32 + ((band * 46) / 42) // 08:00..19:30
+                    } else if band < 64 {
+                        baseSlot = ((band - 42) * 32) / 22 // 00:00..07:45
+                    } else {
+                        baseSlot = 78 + (((band - 64) * 16) / 20) // 19:30..23:15
                     }
                     let jitterSlot = max(0, min(93, baseSlot + (nextInt(3) - 1)))
                     startMin = jitterSlot * 15
-                    duration = [20, 25, 30, 30, 35, 40, 45][nextInt(7)]
-                    overnight = (startMin + duration) > 1440
+                    duration = stdDurations[nextInt(stdDurations.count)]
                 }
 
                 let clampedDur = (day == Self.totalDays - 1) ? min(duration, max(20, 1440 - startMin)) : duration
@@ -261,13 +401,12 @@ public final class Calendar36kLab {
                     dayIndex: day,
                     startMinute: startMin,
                     durationMinutes: clampedDur,
-                    title: title,
-                    symbol: cal.symbol,
-                    isOvernight: overnight && (startMin + clampedDur > 1440)
+                    title: title
                 )
                 events.append(ev)
+                calendarEventCounts[calIdx] += 1
                 dayBuckets[day].append(eventID)
-                if ev.isOvernight && day + 1 < Self.totalDays {
+                if ev.isOvernight {
                     dayBuckets[day + 1].append(eventID)
                 }
                 eventID += 1
@@ -275,25 +414,61 @@ public final class Calendar36kLab {
         }
     }
 
-    // MARK: - Per-Day Overlap Lane Layout (O(k log k) for ~100 events/day = ~0.03 ms)
+    /// Centralized event rescheduling/resizing keeping `dayBuckets`, computed `isOvernight`, and layouts 100% consistent!
+    private func updateEventTiming(eventID eid: Int, newDay: Int, newStartMinute: Int, newDurationMinutes: Int) {
+        guard eid >= 0 && eid < events.count else { return }
+        let oldDay = events[eid].dayIndex
+        let oldOvernight = events[eid].isOvernight
 
-    private func layoutSegments(forDay day: Int) -> [PlacedSegment] {
-        if let cached = dayLayoutCache[day] { return cached }
-        guard day >= 0 && day < dayBuckets.count else { return [] }
-        lastLayoutRebuildCount += 1
+        let targetDay = max(0, min(Self.totalDays - 1, newDay))
+        let clampedStart = max(0, min(1440 - 20, newStartMinute))
+        let maxDur = (targetDay == Self.totalDays - 1) ? max(20, 1440 - clampedStart) : 1440
+        let clampedDur = max(20, min(maxDur, newDurationMinutes))
 
-        struct RawSeg {
-            let ev: CalendarEvent
-            let startMin: Int
-            let endMin: Int
-            let isCont: Bool
-            let contNext: Bool
+        let newOvernight = (clampedStart + clampedDur > 1440) && (targetDay + 1 < Self.totalDays)
+        if oldDay == targetDay && events[eid].startMinute == clampedStart && events[eid].durationMinutes == clampedDur {
+            return
         }
 
+        // Remove from old day buckets if day changed or overnight continuation dropped
+        if targetDay != oldDay {
+            dayBuckets[oldDay].removeAll { $0 == eid }
+            if oldOvernight && oldDay + 1 < Self.totalDays {
+                dayBuckets[oldDay + 1].removeAll { $0 == eid }
+            }
+            dayBuckets[targetDay].append(eid)
+        } else if oldOvernight && !newOvernight && oldDay + 1 < Self.totalDays {
+            dayBuckets[oldDay + 1].removeAll { $0 == eid }
+        }
+
+        events[eid].dayIndex = targetDay
+        events[eid].startMinute = clampedStart
+        events[eid].durationMinutes = clampedDur
+
+        if newOvernight && (!oldOvernight || targetDay != oldDay) {
+            if !dayBuckets[targetDay + 1].contains(eid) {
+                dayBuckets[targetDay + 1].append(eid)
+            }
+        }
+
+        invalidateDayLayout(oldDay)
+        if oldDay + 1 < Self.totalDays { invalidateDayLayout(oldDay + 1) }
+        invalidateDayLayout(targetDay)
+        if targetDay + 1 < Self.totalDays { invalidateDayLayout(targetDay + 1) }
+    }
+
+    // MARK: - Per-Day Pure-POD O(C·L) Overlap Lane Layout
+
+    private func layoutSegments(forDay day: Int) -> [PlacedSegment] {
+        guard day >= 0 && day < Self.totalDays else { return [] }
+        if let cached = dayLayoutCache[day] { return cached }
+        lastLayoutRebuildCount += 1
+
         let bucket = dayBuckets[day]
-        var segs: [RawSeg] = []
-        segs.reserveCapacity(bucket.count)
+        scratchRawSegs.removeAll(keepingCapacity: true)
+        if scratchRawSegs.capacity < bucket.count { scratchRawSegs.reserveCapacity(bucket.count) }
         let mask = enabledCalendarsMask
+
         for eid in bucket {
             let ev = events[eid]
             guard ((mask >> UInt16(ev.calendarIndex)) & 1) != 0 else { continue }
@@ -301,85 +476,114 @@ public final class Calendar36kLab {
                 let rawEnd = ev.startMinute + ev.durationMinutes
                 let clippedEnd = min(1440, rawEnd)
                 if clippedEnd > ev.startMinute {
-                    segs.append(RawSeg(ev: ev, startMin: ev.startMinute, endMin: clippedEnd, isCont: false, contNext: rawEnd > 1440))
+                    let flags: UInt8 = rawEnd > 1440 ? 2 : 0
+                    scratchRawSegs.append(RawSeg(
+                        eventID: Int32(ev.id),
+                        calIdx: UInt8(ev.calendarIndex),
+                        startMin: Int16(ev.startMinute),
+                        endMin: Int16(clippedEnd),
+                        flags: flags
+                    ))
                 }
             } else if ev.dayIndex == day - 1 && ev.isOvernight {
                 let overflowEnd = min(1440, (ev.startMinute + ev.durationMinutes) - 1440)
                 if overflowEnd > 0 {
-                    segs.append(RawSeg(ev: ev, startMin: 0, endMin: overflowEnd, isCont: true, contNext: false))
+                    scratchRawSegs.append(RawSeg(
+                        eventID: Int32(ev.id),
+                        calIdx: UInt8(ev.calendarIndex),
+                        startMin: 0,
+                        endMin: Int16(overflowEnd),
+                        flags: 1
+                    ))
                 }
             }
         }
 
-        segs.sort { a, b in
+        scratchRawSegs.sort { a, b in
             if a.startMin != b.startMin { return a.startMin < b.startMin }
             if a.endMin != b.endMin { return a.endMin > b.endMin }
-            return a.ev.id < b.ev.id
+            return a.eventID < b.eventID
         }
 
-        // Connected overlap clusters + greedy lane packing (exact Apple/Google Calendar algorithm)
         var placed: [PlacedSegment] = []
-        placed.reserveCapacity(segs.count)
+        placed.reserveCapacity(scratchRawSegs.count)
+
+        let total = scratchRawSegs.count
         var idx = 0
-        while idx < segs.count {
-            var clusterEnd = segs[idx].endMin
+        while idx < total {
+            var clusterEnd = scratchRawSegs[idx].endMin
             var j = idx + 1
-            while j < segs.count && segs[j].startMin < clusterEnd {
-                if segs[j].endMin > clusterEnd { clusterEnd = segs[j].endMin }
+            while j < total && scratchRawSegs[j].startMin < clusterEnd {
+                if scratchRawSegs[j].endMin > clusterEnd { clusterEnd = scratchRawSegs[j].endMin }
                 j += 1
             }
 
-            // Assign lanes within cluster idx..<j
-            var laneEnds: [Int] = []
-            var assignedLanes: [Int] = []
-            assignedLanes.reserveCapacity(j - idx)
+            scratchLaneEnds.removeAll(keepingCapacity: true)
+            scratchAssignedLanes.removeAll(keepingCapacity: true)
+            let clusterLen = j - idx
+            if scratchAssignedLanes.capacity < clusterLen { scratchAssignedLanes.reserveCapacity(clusterLen) }
+
             for k in idx..<j {
-                let s = segs[k]
+                let s = scratchRawSegs[k]
                 var chosen = -1
-                for l in 0..<laneEnds.count {
-                    if laneEnds[l] <= s.startMin {
+                for l in 0..<scratchLaneEnds.count {
+                    if scratchLaneEnds[l] <= s.startMin {
                         chosen = l
-                        laneEnds[l] = s.endMin
+                        scratchLaneEnds[l] = s.endMin
                         break
                     }
                 }
                 if chosen < 0 {
-                    chosen = laneEnds.count
-                    laneEnds.append(s.endMin)
+                    chosen = scratchLaneEnds.count
+                    scratchLaneEnds.append(s.endMin)
+                    if scratchLaneSegs.count <= chosen {
+                        scratchLaneSegs.append([])
+                    } else {
+                        scratchLaneSegs[chosen].removeAll(keepingCapacity: true)
+                    }
                 }
-                assignedLanes.append(chosen)
+                scratchAssignedLanes.append(chosen)
+                scratchLaneSegs[chosen].append(k)
             }
-            let totalLanes = max(1, laneEnds.count)
-            // Expand each card rightwards into consecutive unoccupied lanes during its own time interval!
+
+            let totalLanes = max(1, scratchLaneEnds.count)
+            // O(C·L) right-lane expansion using sorted per-lane interval lists + binary search!
             for k in idx..<j {
-                let s = segs[k]
-                let myLane = assignedLanes[k - idx]
+                let s = scratchRawSegs[k]
+                let myLane = scratchAssignedLanes[k - idx]
                 var span = 1
                 while myLane + span < totalLanes {
-                    let checkLane = myLane + span
-                    var blocked = false
-                    for m in idx..<j where assignedLanes[m - idx] == checkLane {
-                        let o = segs[m]
-                        if o.startMin < s.endMin && o.endMin > s.startMin {
-                            blocked = true
-                            break
+                    let laneList = scratchLaneSegs[myLane + span]
+                    // Binary search first interval in laneList with endMin > s.startMin (intervals in one lane are disjoint & sorted!)
+                    var lo = 0, hi = laneList.count
+                    while lo < hi {
+                        let mid = (lo + hi) >> 1
+                        if scratchRawSegs[laneList[mid]].endMin <= s.startMin {
+                            lo = mid + 1
+                        } else {
+                            hi = mid
                         }
                     }
-                    if blocked { break }
+                    if lo < laneList.count && scratchRawSegs[laneList[lo]].startMin < s.endMin {
+                        break
+                    }
                     span += 1
                 }
                 placed.append(PlacedSegment(
-                    eventID: s.ev.id,
-                    calendarIndex: s.ev.calendarIndex,
+                    eventID: Int(s.eventID),
+                    calendarIndex: Int(s.calIdx),
                     dayIndex: day,
-                    startMinute: s.startMin,
-                    endMinute: s.endMin,
-                    isContinuation: s.isCont,
-                    continuesNextDay: s.contNext,
+                    startMinute: Int(s.startMin),
+                    endMinute: Int(s.endMin),
+                    isContinuation: (s.flags & 1) != 0,
+                    continuesNextDay: (s.flags & 2) != 0,
                     laneIndex: myLane,
                     laneSpan: span,
                     laneCount: totalLanes
                 ))
+            }
+            for l in 0..<totalLanes {
+                scratchLaneSegs[l].removeAll(keepingCapacity: true)
             }
             idx = j
         }
@@ -389,28 +593,116 @@ public final class Calendar36kLab {
     }
 
     private func invalidateDayLayout(_ day: Int) {
-        dayLayoutCache.removeValue(forKey: day)
+        if day >= 0 && day < Self.totalDays {
+            dayLayoutCache[day] = nil
+        }
     }
 
     public func invalidateAllLayouts() {
-        dayLayoutCache.removeAll(keepingCapacity: true)
+        for i in 0..<Self.totalDays {
+            dayLayoutCache[i] = nil
+        }
+    }
+
+    // MARK: - Smooth Calendar Filter Toggle Transitions
+
+    @inline(__always)
+    private static func segKey(day: Int, eventID: Int) -> Int {
+        (day << 20) | (eventID & 0xFFFFF)
+    }
+
+    private func applyCalendarMaskWithAnimation(_ newMask: UInt16) {
+        let oldMask = enabledCalendarsMask
+        guard newMask != oldMask else { return }
+
+        // 1. Capture pre-toggle normalized positions for visible days BEFORE mutating mask!
+        var prevPositions: [Int: (Float, Float)] = [:]
+        prevPositions.reserveCapacity(512)
+        for day in lastVisibleDayRange {
+            let oldSegs = layoutSegments(forDay: day)
+            var dayExiting: [ExitingSegment] = exitingByDay[day] ?? []
+            for seg in oldSegs {
+                let key = Self.segKey(day: day, eventID: seg.eventID)
+                let curX = laneSprings[key]?.x.position ?? seg.normX
+                let curW = laneSprings[key]?.w.position ?? seg.normW
+                let calBit = UInt16(1) << UInt16(seg.calendarIndex)
+                if (newMask & calBit) == 0 {
+                    // Calendar turning OFF: animate shrinking & fading out from its current position!
+                    dayExiting.append(ExitingSegment(seg: seg, normX: curX, normW: curW))
+                    laneSprings.removeValue(forKey: key)
+                } else {
+                    prevPositions[key] = (curX, curW)
+                }
+            }
+            // If a calendar was previously exiting and just got re-enabled, remove it from exitingByDay!
+            dayExiting.removeAll { ((newMask >> UInt16($0.seg.calendarIndex)) & 1) != 0 }
+            if dayExiting.isEmpty {
+                exitingByDay.removeValue(forKey: day)
+            } else {
+                exitingByDay[day] = dayExiting
+            }
+        }
+
+        // 2. Apply new mask, drive per-calendar alpha/scale springs, and invalidate cached day layouts!
+        enabledCalendarsMask = newMask
+        for i in 0..<12 {
+            let isOn = ((newMask >> UInt16(i)) & 1) != 0
+            calendarAlphaSprings[i].target = isOn ? 1.0 : 0.0
+        }
+        invalidateAllLayouts()
+
+        // 3. Seed lane-reflow springs for visible surviving cards whose normalized `(normX, normW)` changed!
+        for day in lastVisibleDayRange {
+            let newSegs = layoutSegments(forDay: day)
+            for seg in newSegs {
+                let key = Self.segKey(day: day, eventID: seg.eventID)
+                if let (oldX, oldW) = prevPositions[key] {
+                    if abs(oldX - seg.normX) > 0.002 || abs(oldW - seg.normW) > 0.002 {
+                        if var existing = laneSprings[key] {
+                            existing.x.target = seg.normX
+                            existing.w.target = seg.normW
+                            laneSprings[key] = existing
+                        } else {
+                            var sx = Spring1D.apple(response: 0.28, dampingFraction: 0.86, initial: oldX)
+                            sx.target = seg.normX
+                            var sw = Spring1D.apple(response: 0.28, dampingFraction: 0.86, initial: oldW)
+                            sw.target = seg.normW
+                            laneSprings[key] = LaneSpring(x: sx, w: sw)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Stress Test & Navigation API
 
     public func startStressTest(now: CFTimeInterval) {
         ensureDataLoaded()
+        // Enforce deterministic full 12-calendar benchmark configuration!
+        if enabledCalendarsMask != 0x0FFF {
+            enabledCalendarsMask = 0x0FFF
+            invalidateAllLayouts()
+        }
+        for i in 0..<12 { calendarAlphaSprings[i].snap(to: 1.0) }
+        laneSprings.removeAll(keepingCapacity: false)
+        exitingByDay.removeAll(keepingCapacity: false)
+        selectedEventID = nil
+
         isStressTestRunning = true
         stressStartTime = now
         stressElapsed = 0
-        stressOriginX = scrollX.offset
-        stressOriginY = scrollY.offset
         stressCPUSamples.removeAll(keepingCapacity: true)
+        stressCPUSamples.reserveCapacity(720)
         stressGPUSamples.removeAll(keepingCapacity: true)
+        stressGPUSamples.reserveCapacity(720)
         stressOverBudget = 0
+        lastStressBannerDeciSec = -1
+        cachedStressBannerText = "Stress 5.0s · 0 frames · 0 > 8.3ms · 0 MB cache"
         lastStressSummary = nil
         isAnimatingToTargetX = false
         isAnimatingToTargetY = false
+        isZoomAnchoring = false
     }
 
     public func stopStressTest() {
@@ -452,7 +744,6 @@ public final class Calendar36kLab {
         isStressTestRunning = false
         isAnimatingToTargetX = false
         let clamped = max(1.0, min(14.0, days))
-        // Lock the exact fractional day at viewport center (0.00 pt drift across entire 1D ↔ 14D zoom!)
         if !isZoomAnchoring {
             zoomAnchorFrac = 0.5
             zoomAnchorDay = currentDayAt(viewportFrac: 0.5)
@@ -508,8 +799,6 @@ public final class Calendar36kLab {
                 return true
             }
             let t = Float(stressElapsed / stressDuration) // 0...1
-            // Smooth 5-second multi-axis calendar torture:
-            // sweeps ~120 days horizontally + 14 hours vertically + zooms 7D -> 14D -> 3D -> 7D!
             let zoomWave: Float
             if t < 0.35 {
                 zoomWave = 7.0 + (14.0 - 7.0) * (t / 0.35)
@@ -534,14 +823,49 @@ public final class Calendar36kLab {
             return true
         }
 
+        // Step per-calendar fade/scale springs & prune finished exiting segments
+        var anyCalAnimating = false
+        for i in 0..<12 {
+            if !calendarAlphaSprings[i].isSettled {
+                calendarAlphaSprings[i].step(dt: dt)
+                anyCalAnimating = true
+            }
+        }
+        if !exitingByDay.isEmpty {
+            var emptyDays: [Int] = []
+            for (day, list) in exitingByDay {
+                let kept = list.filter { calendarAlphaSprings[$0.seg.calendarIndex].position > 0.01 }
+                if kept.isEmpty {
+                    emptyDays.append(day)
+                } else if kept.count != list.count {
+                    exitingByDay[day] = kept
+                }
+            }
+            for d in emptyDays { exitingByDay.removeValue(forKey: d) }
+            if !exitingByDay.isEmpty { anyCalAnimating = true }
+        }
+        if !laneSprings.isEmpty {
+            var settledKeys: [Int] = []
+            for key in laneSprings.keys {
+                if var sp = laneSprings[key] {
+                    sp.x.step(dt: dt)
+                    sp.w.step(dt: dt)
+                    if sp.x.isSettled && sp.w.isSettled {
+                        settledKeys.append(key)
+                    } else {
+                        laneSprings[key] = sp
+                    }
+                }
+            }
+            for k in settledKeys { laneSprings.removeValue(forKey: k) }
+            if !laneSprings.isEmpty { anyCalAnimating = true }
+        }
+        if anyCalAnimating { active = true }
+
         if !logDaysSpring.isSettled {
             logDaysSpring.step(dt: dt)
-            if isZoomAnchoring {
-                applyZoomAnchor()
-            }
-            if logDaysSpring.isSettled {
-                isZoomAnchoring = false
-            }
+            if isZoomAnchoring { applyZoomAnchor() }
+            if logDaysSpring.isSettled { isZoomAnchoring = false }
             active = true
         } else if isZoomAnchoring {
             applyZoomAnchor()
@@ -618,21 +942,13 @@ public final class Calendar36kLab {
             if isStressTestRunning { stopStressTest() } else { startStressTest(now: now) }
             return true
         case "lab13_cal_all":
-            enabledCalendarsMask = (enabledCalendarsMask == 0x0FFF) ? 0x0001 : 0x0FFF
-            invalidateAllLayouts()
+            let nextMask: UInt16 = (enabledCalendarsMask == 0x0FFF) ? 0x0001 : 0x0FFF
+            applyCalendarMaskWithAnimation(nextMask)
             return true
         case "lab13_insp_extend":
             if let eid = selectedEventID, eid >= 0 && eid < events.count {
-                let oldDay = events[eid].dayIndex
-                let wasOvernight = events[eid].isOvernight
-                let newDur = min(240, events[eid].durationMinutes + 30)
-                let nowOvernight = (events[eid].startMinute + newDur > 1440) && (oldDay + 1 < Self.totalDays)
-                events[eid].durationMinutes = newDur
-                if nowOvernight && !wasOvernight && oldDay + 1 < Self.totalDays {
-                    dayBuckets[oldDay + 1].append(eid)
-                }
-                invalidateDayLayout(oldDay)
-                if oldDay + 1 < Self.totalDays { invalidateDayLayout(oldDay + 1) }
+                let ev = events[eid]
+                updateEventTiming(eventID: eid, newDay: ev.dayIndex, newStartMinute: ev.startMinute, newDurationMinutes: min(1440, ev.durationMinutes + 30))
             }
             return true
         case "lab13_insp_close":
@@ -641,9 +957,9 @@ public final class Calendar36kLab {
         default:
             if id.hasPrefix("lab13_cal_") {
                 if let idx = Int(id.dropFirst("lab13_cal_".count)), idx >= 0 && idx < Self.calendars.count {
-                    enabledCalendarsMask ^= (UInt16(1) << UInt16(idx))
-                    if enabledCalendarsMask == 0 { enabledCalendarsMask = UInt16(1) << UInt16(idx) }
-                    invalidateAllLayouts()
+                    var nextMask = enabledCalendarsMask ^ (UInt16(1) << UInt16(idx))
+                    if nextMask == 0 { nextMask = UInt16(1) << UInt16(idx) }
+                    applyCalendarMaskWithAnimation(nextMask)
                     return true
                 }
             }
@@ -661,9 +977,8 @@ public final class Calendar36kLab {
         ensureDataLoaded()
         guard lastGridViewport.contains(pointPt) else { return false }
         if !lastInspectorRectPt.isEmpty && lastInspectorRectPt.contains(pointPt) {
-            return false // Let inspector buttons (+30m / close) handle clicks cleanly
+            return false
         }
-        // Hit test rendered event cards top-down (reverse order)
         for (seg, r) in lastRenderedSegments.reversed() {
             if r.contains(pointPt) {
                 selectedEventID = seg.eventID
@@ -671,9 +986,6 @@ public final class Calendar36kLab {
                 dragStartPt = pointPt
                 dragPointerPt = pointPt
                 dragMovedEnough = false
-                let ev = events[seg.eventID]
-                dragOriginalDay = ev.dayIndex
-                dragOriginalStartMin = ev.startMinute
                 let pointerMin = Float((pointPt.y - lastGridViewport.minY + CGFloat(scrollY.offset)) / lastHourHeightPt) * 60.0
                 dragGrabOffsetMin = pointerMin - Float(seg.startMinute)
                 return true
@@ -695,33 +1007,7 @@ public final class Calendar36kLab {
         let targetDay = max(0, min(Self.totalDays - 1, Int(floorf(relX / max(16.0, Float(lastDayWidthPt))))))
         let relYMin = Float((pointPt.y - lastGridViewport.minY + CGFloat(scrollY.offset)) / lastHourHeightPt) * 60.0 - dragGrabOffsetMin
         let snappedMin = max(0, min(1440 - 30, Int(roundf(relYMin / 15.0)) * 15))
-
-        let oldDay = events[eid].dayIndex
-        let oldStart = events[eid].startMinute
-        let oldOvernight = events[eid].isOvernight
-        if targetDay != oldDay || snappedMin != oldStart {
-            if targetDay != oldDay {
-                dayBuckets[oldDay].removeAll { $0 == eid }
-                if oldOvernight && oldDay + 1 < Self.totalDays {
-                    dayBuckets[oldDay + 1].removeAll { $0 == eid }
-                }
-                dayBuckets[targetDay].append(eid)
-                invalidateDayLayout(oldDay)
-                if oldDay + 1 < Self.totalDays { invalidateDayLayout(oldDay + 1) }
-            }
-            events[eid].dayIndex = targetDay
-            events[eid].startMinute = snappedMin
-            let newOvernight = (snappedMin + events[eid].durationMinutes > 1440) && (targetDay + 1 < Self.totalDays)
-            if newOvernight && (!oldOvernight || targetDay != oldDay) {
-                if !dayBuckets[targetDay + 1].contains(eid) {
-                    dayBuckets[targetDay + 1].append(eid)
-                }
-            } else if !newOvernight && oldOvernight && targetDay == oldDay && oldDay + 1 < Self.totalDays {
-                dayBuckets[oldDay + 1].removeAll { $0 == eid }
-            }
-            invalidateDayLayout(targetDay)
-            if targetDay + 1 < Self.totalDays { invalidateDayLayout(targetDay + 1) }
-        }
+        updateEventTiming(eventID: eid, newDay: targetDay, newStartMinute: snappedMin, newDurationMinutes: events[eid].durationMinutes)
     }
 
     public func handlePointerUp() {
@@ -742,6 +1028,12 @@ public final class Calendar36kLab {
         ensureDataLoaded()
         let pad: CGFloat = 18
         let isLight = ctx.isLightMode
+
+        // Parse hovered event ID once per frame (zero heap String interpolations inside the card loop!)
+        var hoveredEventID: Int? = nil
+        if let hid = hoveredID, hid.hasPrefix("lab13_ev_") {
+            hoveredEventID = Int(hid.dropFirst("lab13_ev_".count))
+        }
 
         // MARK: 1. Row 1 Right Toolbar Controls (View Presets 1D/3D/7D/14D + Today + 5s Stress Test)
         var rx = toolbarRect.maxX
@@ -811,7 +1103,6 @@ public final class Calendar36kLab {
         let enabledCount = enabledCalendarsMask.nonzeroBitCount
         var fx = filterBarR.minX
 
-        // Compact "All 12" toggle chip
         let allLbl = enabledCount == 12 ? "12 Calendars" : "\(enabledCount)/12 On"
         let allW = ceil(CGFloat(ctx.atlas.measureWidth(text: allLbl, role: .semibold, sizePt: 10.5))) + 18
         let allR = CGRect(x: fx, y: filterBarR.minY + 3, width: allW, height: 24)
@@ -829,21 +1120,27 @@ public final class Calendar36kLab {
         )
         fx = allR.maxX + 6
 
-        // Right-side summary telemetry pill (workload or stress test results)
+        // Right-side summary telemetry pill (throttled to 10 Hz during stress test to avoid per-frame text shaping churn!)
         let summaryStr: String
         let summaryColor: SIMD4<Float>
         if isStressTestRunning {
-            let rem = max(0, stressDuration - stressElapsed)
-            summaryStr = String(format: "Stress %.1fs · %d frames · %d > 8.3ms · 0 MB cache", rem, stressCPUSamples.count, stressOverBudget)
+            let deci = Int(stressElapsed * 10.0)
+            if deci != lastStressBannerDeciSec {
+                lastStressBannerDeciSec = deci
+                let rem = max(0, stressDuration - stressElapsed)
+                cachedStressBannerText = String(format: "Stress %.1fs · %d frames · %d > 8.3ms · 0 MB cache", rem, stressCPUSamples.count, stressOverBudget)
+            }
+            summaryStr = cachedStressBannerText
             summaryColor = ctx.palette.accent
         } else if let s = lastStressSummary {
             summaryStr = String(format: "%.0f FPS · App p50 %.2f / p95 %.2f / max %.2f ms · %d > 8.3ms · 0 MB cache",
                                 s.avgFPS, s.cpuP50Ms, s.cpuP95Ms, s.cpuMaxMs, s.overBudgetCount)
             summaryColor = s.overBudgetCount == 0 ? ctx.palette.good : ctx.palette.warn
         } else {
-            let activeTotal = enabledCount == 12
-                ? Self.totalEventCount
-                : Int(round(Double(Self.totalEventCount) * Double(enabledCount) / 12.0))
+            var activeTotal = 0
+            for i in 0..<12 where ((enabledCalendarsMask >> UInt16(i)) & 1) != 0 {
+                activeTotal += calendarEventCounts[i]
+            }
             summaryStr = "\(Self.formatInt(activeTotal)) events · 365 days · 0 MB block cache"
             summaryColor = ctx.palette.textSecondary
         }
@@ -859,27 +1156,27 @@ public final class Calendar36kLab {
         )
         ctx.drawText(summaryStr, xPt: Float(sumR.minX + 10), yPt: Float(sumR.midY - 6.0), role: .monoMedium, sizePt: 10.5, color: summaryColor, clipPt: sumR, layer: .glassChrome)
 
-        // Calendar filter pills (auto-fit cleanly up to summary pill!)
         let maxPillX = sumR.minX - 10
         for cal in Self.calendars {
             let isOn = ((enabledCalendarsMask >> UInt16(cal.index)) & 1) != 0
             let col = isLight ? cal.colorLight : cal.colorDark
-            let pillID = "lab13_cal_\(cal.index)"
+            let pillID = Self.calPillIDs[cal.index]
             let tw = ceil(CGFloat(ctx.atlas.measureWidth(text: cal.name, role: .medium, sizePt: 10.5)))
             let pw = tw + 24
             if fx + pw > maxPillX { break }
             let pr = CGRect(x: fx, y: filterBarR.minY + 3, width: pw, height: 24)
-            let fill = isOn
-                ? SIMD4<Float>(col.x, col.y, col.z, isLight ? 0.15 : 0.22)
-                : (isLight ? SIMD4<Float>(0, 0, 0, 0.035) : SIMD4<Float>(1, 1, 1, 0.04))
-            let bord = isOn
-                ? SIMD4<Float>(col.x, col.y, col.z, hoveredID == pillID ? 0.75 : 0.45)
-                : (isLight ? SIMD4<Float>(0, 0, 0, 0.09) : SIMD4<Float>(1, 1, 1, 0.10))
+            let vis = max(0, min(1, calendarAlphaSprings[cal.index].position))
+            let onFill = SIMD4<Float>(col.x, col.y, col.z, isLight ? 0.15 : 0.22)
+            let offFill = isLight ? SIMD4<Float>(0, 0, 0, 0.035) : SIMD4<Float>(1, 1, 1, 0.04)
+            let fill = offFill + (onFill - offFill) * vis
+            let onBord = SIMD4<Float>(col.x, col.y, col.z, hoveredID == pillID ? 0.75 : 0.45)
+            let offBord = isLight ? SIMD4<Float>(0, 0, 0, 0.09) : SIMD4<Float>(1, 1, 1, 0.10)
+            let bord = offBord + (onBord - offBord) * vis
             ctx.addRect(pr, radiusPt: 12, fill: fill, border: bord, borderWidthPt: 0.75, layer: .glassChrome)
             ctx.addRect(
                 CGRect(x: pr.minX + 7, y: pr.midY - 3.5, width: 7, height: 7),
                 radiusPt: 3.5,
-                fill: isOn ? col : SIMD4(col.x, col.y, col.z, 0.30),
+                fill: SIMD4(col.x, col.y, col.z, 0.28 + 0.72 * vis),
                 layer: .glassChrome
             )
             ctx.drawText(
@@ -897,7 +1194,7 @@ public final class Calendar36kLab {
                 rectPt: pr,
                 zOrder: 58,
                 role: .toggle,
-                label: "\(cal.name) Calendar",
+                label: Self.calPillLabels[cal.index],
                 value: isOn ? "on" : "off",
                 groupID: "lab13_calendars",
                 isSelected: isOn
@@ -919,7 +1216,8 @@ public final class Calendar36kLab {
         let halfLine = isLight ? SIMD4<Float>(0, 0, 0, 0.035) : SIMD4<Float>(1, 1, 1, 0.032)
         let dayDiv = isLight ? SIMD4<Float>(0, 0, 0, 0.09) : SIMD4<Float>(1, 1, 1, 0.085)
 
-        ctx.addSoftShadow(cardR, radiusPt: cardRadius, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.09 : 0.34), layer: .cards)
+        // Hollow opaque occluder skips ~3.1M hidden Gaussian erf fragments behind opaque `cardR`!
+        ctx.addSoftShadow(cardR, radiusPt: cardRadius, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.09 : 0.34), occluderOpaque: true, layer: .cards)
         ctx.addRect(cardR, radiusPt: cardRadius, fill: cardBg, border: ctx.palette.border, borderWidthPt: 1.0, layer: .cards)
 
         let gutterW: CGFloat = 58
@@ -931,6 +1229,9 @@ public final class Calendar36kLab {
             width: max(80, cardR.width - gutterW - sbThick),
             height: max(80, cardR.height - headerH - sbThick)
         )
+        lastTimeGutterW = gutterW
+        lastHeaderH = headerH
+
         let visDays = currentVisibleDays
         let prevVpW = lastGridViewport.width
         let dayW = gridViewport.width / CGFloat(visDays)
@@ -938,7 +1239,6 @@ public final class Calendar36kLab {
         let totalW = CGFloat(Self.totalDays) * dayW
         let totalH = 24.0 * hourH
 
-        // If viewport width changed (live window resize!), preserve the center day smoothly!
         if hasInitializedScroll && prevVpW > 40 && abs(prevVpW - gridViewport.width) > 0.5 {
             let oldDayW = prevVpW / CGFloat(visDays)
             let centerDay = (CGFloat(scrollX.offset) + prevVpW * 0.5) / max(1.0, oldDayW)
@@ -960,15 +1260,15 @@ public final class Calendar36kLab {
             scrollY.snapTo(initY)
         }
 
-        // Register horizontal scroll zone covering the entire calendar canvas!
         ctx.registerScrollZone(id: "lab13_cal_hscroll", rectPt: cardR, isHorizontal: true)
 
         let offX = CGFloat(scrollX.offset)
         let offY = CGFloat(scrollY.offset)
 
-        // Exact visible day range O(visibleDays) — NEVER scans 365 days!
+        // Exact bounded visible day range (no extra offscreen day examined!)
         let firstDay = max(0, Int(floor(offX / dayW)))
-        let lastDay = min(Self.totalDays - 1, Int(ceil((offX + gridViewport.width) / dayW)))
+        let lastDay = max(firstDay, min(Self.totalDays - 1, Int(floor((offX + gridViewport.width - 0.01) / dayW))))
+        lastVisibleDayRange = firstDay...lastDay
         let firstHour = max(0, Int(floor(offY / hourH)))
         let lastHour = min(24, Int(ceil((offY + gridViewport.height) / hourH)))
 
@@ -978,47 +1278,42 @@ public final class Calendar36kLab {
         ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY + headerH - 1, width: cardR.width, height: 1), fill: dayDiv, layer: .cards)
         ctx.addRect(CGRect(x: cardR.minX + gutterW - 1, y: cardR.minY, width: 1, height: cardR.height - sbThick), fill: dayDiv, layer: .cards)
 
-        // Top-left Month / Year indicator tracking the leftmost visible day
-        let leadMonth = Self.monthShortName(forDayOfYear: firstDay)
-        ctx.drawText(leadMonth, xPt: Float(cardR.minX + 10), yPt: Float(cardR.minY + 12), role: .bold, sizePt: 12, color: ctx.palette.textPrimary, clipPt: headerBarR, layer: .cards)
+        let leadMeta = Self.dayHeaders[firstDay]
+        ctx.drawText(leadMeta.monthShort, xPt: Float(cardR.minX + 10), yPt: Float(cardR.minY + 12), role: .bold, sizePt: 12, color: ctx.palette.textPrimary, clipPt: headerBarR, layer: .cards)
         ctx.drawText("2026", xPt: Float(cardR.minX + 10), yPt: Float(cardR.minY + 29), role: .monoMedium, sizePt: 10, color: ctx.palette.textMuted, clipPt: headerBarR, layer: .cards)
 
         let headerClip = CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: headerH)
         let weekendBg = isLight ? SIMD4<Float>(0, 0, 0, 0.022) : SIMD4<Float>(1, 1, 1, 0.018)
         let todayColBg = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.04 : 0.055)
+        let dayNumSz: CGFloat = dayW < 78 ? 12.5 : 14.0
+        let dayNumY = Float(cardR.minY + (dayW < 78 ? 27.5 : 26.5))
 
         for day in firstDay...lastDay {
             let x = gridViewport.minX + CGFloat(day) * dayW - offX
             let colR = CGRect(x: x, y: gridViewport.minY, width: dayW, height: gridViewport.height)
             let isToday = (day == Self.todayDayIndex)
-            let weekday = (day + 3) % 7 // Jan 1, 2026 = Thursday (3: Mon=0..Sun=6)
-            let isWeekend = (weekday >= 5)
+            let meta = Self.dayHeaders[day]
 
             if isToday {
                 ctx.addRect(colR, fill: todayColBg, clipPt: gridViewport, layer: .cards)
-            } else if isWeekend {
+            } else if meta.isWeekend {
                 ctx.addRect(colR, fill: weekendBg, clipPt: gridViewport, layer: .cards)
             }
-            // Vertical day divider
             ctx.addRect(CGRect(x: round(x), y: cardR.minY + 6, width: 1, height: cardR.height - sbThick - 6), fill: dayDiv, clipPt: CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: cardR.height - sbThick), layer: .cards)
 
-            // Day header text
-            let wdStr = Self.weekdayShort[weekday]
-            let (_, dom, mShort) = Self.monthAndDay(forDayOfYear: day)
-            let showMonthTag = (dom == 1 || day == firstDay) && dayW >= 72
-            let topLbl = showMonthTag ? "\(wdStr) · \(mShort)" : wdStr
+            let showMonthTag = (meta.domInt == 1 || day == firstDay) && dayW >= 72
+            let topLbl = showMonthTag ? meta.weekdayMonth : meta.weekday
             let topW = Float(ctx.atlas.measureWidth(text: topLbl, role: .semibold, sizePt: 10))
             let midX = Float(x + dayW * 0.5)
             ctx.drawText(topLbl, xPt: midX - topW * 0.5, yPt: Float(cardR.minY + 7), role: .semibold, sizePt: 10, color: isToday ? ctx.palette.accent : ctx.palette.textMuted, clipPt: headerClip, layer: .cards)
 
-            let numStr = "\(dom)"
-            let numW = Float(ctx.atlas.measureWidth(text: numStr, role: .bold, sizePt: dayW < 78 ? 12.5 : 14))
+            let numW = Float(ctx.atlas.measureWidth(text: meta.domStr, role: .bold, sizePt: dayNumSz))
             if isToday {
                 let pillSz: CGFloat = 24
                 ctx.addRect(CGRect(x: x + dayW * 0.5 - pillSz * 0.5, y: cardR.minY + 23, width: pillSz, height: pillSz), radiusPt: Float(pillSz * 0.5), fill: ctx.palette.accent, clipPt: headerClip, layer: .cards)
-                ctx.drawText(numStr, xPt: midX - numW * 0.5, yPt: Float(cardR.minY + (dayW < 78 ? 27.5 : 26.5)), role: .bold, sizePt: dayW < 78 ? 12.5 : 14, color: SIMD4(1, 1, 1, 1), clipPt: headerClip, layer: .cards)
+                ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: SIMD4(1, 1, 1, 1), clipPt: headerClip, layer: .cards)
             } else {
-                ctx.drawText(numStr, xPt: midX - numW * 0.5, yPt: Float(cardR.minY + (dayW < 78 ? 27.5 : 26.5)), role: .bold, sizePt: dayW < 78 ? 12.5 : 14, color: isWeekend ? ctx.palette.textSecondary : ctx.palette.textPrimary, clipPt: headerClip, layer: .cards)
+                ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: meta.isWeekend ? ctx.palette.textSecondary : ctx.palette.textPrimary, clipPt: headerClip, layer: .cards)
             }
         }
 
@@ -1029,18 +1324,17 @@ public final class Calendar36kLab {
             if h < 24 {
                 ctx.addRect(CGRect(x: gridViewport.minX, y: round(y), width: gridViewport.width, height: 1), fill: gridLine, clipPt: gridViewport, layer: .cards)
                 if hourH >= 48 {
-                    let hy = round(y + hourH * 0.5)
-                    ctx.addRect(CGRect(x: gridViewport.minX, y: hy, width: gridViewport.width, height: 1), fill: halfLine, clipPt: gridViewport, layer: .cards)
+                    ctx.addRect(CGRect(x: gridViewport.minX, y: round(y + hourH * 0.5), width: gridViewport.width, height: 1), fill: halfLine, clipPt: gridViewport, layer: .cards)
                 }
             }
             if h > 0 && h < 24 {
-                let lbl = Self.hourLabel(h)
+                let lbl = Self.hourLabels[h]
                 let lw = Float(ctx.atlas.measureWidth(text: lbl, role: .monoMedium, sizePt: 10))
                 ctx.drawText(lbl, xPt: Float(cardR.minX + gutterW - 8) - lw, yPt: Float(y - 6.5), role: .monoMedium, sizePt: 10, color: ctx.palette.textMuted, clipPt: gutterClip, layer: .cards)
             }
         }
 
-        // MARK: 6. Direct GPU Instanced Event Cards (0 MB Bitmap Cache, Live Overlap Lanes, Overnight Splits!)
+        // MARK: 6. Direct GPU Instanced Event Cards (0 MB Bitmap Cache, Sticky Tall Titles, Animated Toggle Reflow!)
         lastRenderedSegments.removeAll(keepingCapacity: true)
         var visTotal = 0
         var renderedCards = 0
@@ -1049,24 +1343,79 @@ public final class Calendar36kLab {
         let padT = max(0.0, min(1.0, (dayW - 70.0) / 70.0))
         let innerPadX: CGFloat = 1.5 + 1.5 * padT
         let laneGap: CGFloat = 1.25 + 1.25 * padT
+        let emitPerCardHitRegions = !isAnimating && !isStressTestRunning
+        let hasLaneSprings = !laneSprings.isEmpty
 
         var draggedOverlay: (PlacedSegment, CGRect, CalendarEvent)? = nil
 
         for day in firstDay...lastDay {
-            let segs = layoutSegments(forDay: day)
-            visTotal += segs.count
             let colMinX = gridViewport.minX + CGFloat(day) * dayW - offX + innerPadX
             let usableW = max(8.0, dayW - innerPadX * 2)
 
+            // Draw any calendars currently animating OUT behind the expanding surviving cards!
+            if let exiting = exitingByDay[day] {
+                for exItem in exiting {
+                    let seg = exItem.seg
+                    if seg.startMinute > visMinEnd || seg.endMinute < visMinStart { continue }
+                    let vis = max(0, min(1, calendarAlphaSprings[seg.calendarIndex].position))
+                    guard vis > 0.01 else { continue }
+                    let ev = events[seg.eventID]
+                    let ex = colMinX + CGFloat(exItem.normX) * usableW
+                    let ew = max(4.0, CGFloat(exItem.normW) * usableW - laneGap)
+                    let ey = gridViewport.minY + CGFloat(seg.startMinute) / 60.0 * hourH - offY
+                    let eh = max(16.0, CGFloat(seg.endMinute - seg.startMinute) / 60.0 * hourH - 2.0)
+                    let rawR = CGRect(x: ex, y: ey, width: ew, height: eh)
+                    let scale = CGFloat(0.88 + 0.12 * vis)
+                    let er = CGRect(
+                        x: rawR.midX - rawR.width * scale * 0.5,
+                        y: rawR.midY - rawR.height * scale * 0.5,
+                        width: rawR.width * scale,
+                        height: rawR.height * scale
+                    )
+                    if er.maxY < gridViewport.minY || er.minY > gridViewport.maxY || er.maxX < gridViewport.minX || er.minX > gridViewport.maxX {
+                        continue
+                    }
+                    drawEventCard(
+                        ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport,
+                        isSelected: false, isHovered: false, isDragging: false,
+                        isLight: isLight, cardOpacity: vis, registerHit: false
+                    )
+                }
+            }
+
+            let segs = layoutSegments(forDay: day)
+            visTotal += segs.count
+
             for seg in segs {
-                if seg.endMinute < visMinStart || seg.startMinute > visMinEnd { continue }
+                if seg.startMinute > visMinEnd { break } // Chronologically sorted early cutoff!
+                if seg.endMinute < visMinStart { continue }
                 let ev = events[seg.eventID]
-                let singleLaneW = max(6.0, (usableW - laneGap * CGFloat(seg.laneCount - 1)) / CGFloat(seg.laneCount))
-                let laneW = singleLaneW * CGFloat(seg.laneSpan) + laneGap * CGFloat(seg.laneSpan - 1)
-                let ex = colMinX + CGFloat(seg.laneIndex) * (singleLaneW + laneGap)
+                let vis = max(0, min(1, calendarAlphaSprings[seg.calendarIndex].position))
+                guard vis > 0.01 else { continue }
+
+                var normX = seg.normX
+                var normW = seg.normW
+                if hasLaneSprings, let sp = laneSprings[Self.segKey(day: day, eventID: seg.eventID)] {
+                    normX = sp.x.position
+                    normW = sp.w.position
+                }
+
+                let isRightEdge = (seg.laneIndex + seg.laneSpan >= seg.laneCount)
+                let ex = colMinX + CGFloat(normX) * usableW
+                let ew = max(5.0, CGFloat(normW) * usableW - (isRightEdge ? 0 : laneGap))
                 let ey = gridViewport.minY + CGFloat(seg.startMinute) / 60.0 * hourH - offY
                 let eh = max(16.0, CGFloat(seg.endMinute - seg.startMinute) / 60.0 * hourH - 2.0)
-                let er = CGRect(x: ex, y: ey, width: laneW, height: eh)
+                var er = CGRect(x: ex, y: ey, width: ew, height: eh)
+
+                if vis < 0.995 {
+                    let scale = CGFloat(0.88 + 0.12 * vis)
+                    er = CGRect(
+                        x: er.midX - er.width * scale * 0.5,
+                        y: er.midY - er.height * scale * 0.5,
+                        width: er.width * scale,
+                        height: er.height * scale
+                    )
+                }
 
                 if er.maxY < gridViewport.minY || er.minY > gridViewport.maxY || er.maxX < gridViewport.minX || er.minX > gridViewport.maxX {
                     continue
@@ -1079,16 +1428,31 @@ public final class Calendar36kLab {
                     draggedOverlay = (seg, er, ev)
                     continue
                 }
-                drawEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: selectedEventID == seg.eventID, isHovered: hoveredID == "lab13_ev_\(seg.eventID)", isDragging: false, isLight: isLight)
+                drawEventCard(
+                    ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport,
+                    isSelected: selectedEventID == seg.eventID,
+                    isHovered: hoveredEventID == seg.eventID,
+                    isDragging: false,
+                    isLight: isLight,
+                    cardOpacity: vis,
+                    registerHit: emitPerCardHitRegions
+                )
             }
         }
         lastVisibleEventCount = visTotal
         lastRenderedCardCount = renderedCards
 
-        // Draw dragged event lifted above everything with soft shadow!
+        if !emitPerCardHitRegions {
+            ctx.registerHit(HitRegion(id: "lab13_grid_surface", rectPt: gridViewport, zOrder: 18, role: .scrollArea, label: "36,500-Event Calendar Timeline"))
+        }
+
         if let (seg, er, ev) = draggedOverlay {
             ctx.addSoftShadow(er, radiusPt: 6, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, isLight ? 0.22 : 0.55), clipPt: gridViewport, layer: .cardOverlays)
-            drawEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: true, isHovered: true, isDragging: true, isLight: isLight)
+            drawEventCard(
+                ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport,
+                isSelected: true, isHovered: true, isDragging: true,
+                isLight: isLight, cardOpacity: 1.0, registerHit: false
+            )
         }
 
         // MARK: 7. Live Current-Time Hairline & Glowing Dot on Today
@@ -1113,7 +1477,7 @@ public final class Calendar36kLab {
             let ev = events[eid]
             let cal = Self.calendars[ev.calendarIndex]
             let col = isLight ? cal.colorLight : cal.colorDark
-            let inspW: CGFloat = min(340, gridViewport.width - 24)
+            let inspW: CGFloat = min(350, gridViewport.width - 24)
             let inspH: CGFloat = 56
             let inspR = CGRect(x: gridViewport.maxX - inspW - 12, y: gridViewport.maxY - inspH - 12, width: inspW, height: inspH)
             lastInspectorRectPt = inspR
@@ -1121,8 +1485,11 @@ public final class Calendar36kLab {
             ctx.addLiquidGlass(inspR, radiusPt: 14, layer: .overlay)
             ctx.addRect(CGRect(x: inspR.minX + 10, y: inspR.minY + 12, width: 3.5, height: inspH - 24), radiusPt: 1.75, fill: col, layer: .overlay)
 
-            let (_, dom, mShort) = Self.monthAndDay(forDayOfYear: ev.dayIndex)
-            let timeStr = "\(mShort) \(dom) · \(Self.formatTime(ev.startMinute))–\(Self.formatTime(ev.startMinute + ev.durationMinutes))\(ev.isOvernight ? " (+1d)" : "")"
+            let meta = Self.dayHeaders[ev.dayIndex]
+            let endMinMod = (ev.startMinute + ev.durationMinutes) % 1440
+            let timeStr = ev.durationMinutes >= 1440
+                ? "\(meta.monthShort) \(meta.domStr) · All Day (24h)"
+                : "\(meta.monthShort) \(meta.domStr) · \(Self.timeStrings[ev.startMinute])-\(Self.timeStrings[endMinMod])\(ev.isOvernight ? " (+1d)" : "")"
             ctx.drawText(ev.title, xPt: Float(inspR.minX + 20), yPt: Float(inspR.minY + 11), role: .semibold, sizePt: 12.5, color: ctx.palette.textPrimary, maxWidthPt: inspW - 122, clipPt: inspR, layer: .overlay)
             ctx.drawText("\(cal.name) · \(timeStr)", xPt: Float(inspR.minX + 20), yPt: Float(inspR.minY + 30), role: .monoMedium, sizePt: 10, color: ctx.palette.textSecondary, maxWidthPt: inspW - 122, clipPt: inspR, layer: .overlay)
 
@@ -1155,6 +1522,24 @@ public final class Calendar36kLab {
         )
     }
 
+    private func cachedRangeString(startMin: Int, endMin: Int, isCont: Bool, contNext: Bool, isFullDay: Bool) -> String {
+        if isFullDay { return "All Day" }
+        let key = (startMin << 13) | (endMin << 2) | (isCont ? 1 : 0) | (contNext ? 2 : 0)
+        if let s = rangeStringCache[key] { return s }
+        let res: String
+        if isCont {
+            res = "..\(Self.timeStrings[endMin])"
+        } else if contNext {
+            res = "\(Self.timeStrings[startMin])+1d"
+        } else {
+            res = "\(Self.timeStrings[startMin])-\(Self.timeStrings[endMin])"
+        }
+        if rangeStringCache.count < 2048 {
+            rangeStringCache[key] = res
+        }
+        return res
+    }
+
     private func drawEventCard(
         ctx: RenderContext,
         seg: PlacedSegment,
@@ -1164,110 +1549,84 @@ public final class Calendar36kLab {
         isSelected: Bool,
         isHovered: Bool,
         isDragging: Bool,
-        isLight: Bool
+        isLight: Bool,
+        cardOpacity: Float,
+        registerHit: Bool
     ) {
         let cal = Self.calendars[seg.calendarIndex]
         let col = isLight ? cal.colorLight : cal.colorDark
         let targetLayer: RenderLayer = isDragging ? .cardOverlays : .cards
         let radius: Float = er.width >= 26 ? 5.0 : 3.0
 
-        let fillAlpha: Float = isSelected ? (isLight ? 0.28 : 0.36) : (isHovered ? (isLight ? 0.22 : 0.28) : (isLight ? 0.14 : 0.19))
-        let bordAlpha: Float = isSelected ? 0.95 : (isHovered ? 0.65 : 0.36)
+        let fillAlpha: Float = (isSelected ? (isLight ? 0.28 : 0.36) : (isHovered ? (isLight ? 0.22 : 0.28) : (isLight ? 0.14 : 0.19))) * cardOpacity
+        let bordAlpha: Float = (isSelected ? 0.95 : (isHovered ? 0.65 : 0.36)) * cardOpacity
         let fillCol = SIMD4<Float>(col.x, col.y, col.z, fillAlpha)
         let bordCol = SIMD4<Float>(col.x, col.y, col.z, bordAlpha)
 
         ctx.addRect(er, radiusPt: radius, fill: fillCol, border: bordCol, borderWidthPt: isSelected ? 1.5 : 0.75, clipPt: clip, layer: targetLayer)
 
-        // Crisp left colored accent stripe
+        // Crisp unrounded left colored accent stripe (hits GPU fast path!)
         let barW: CGFloat = er.width >= 22 ? 3.0 : 2.0
         ctx.addRect(
-            CGRect(x: er.minX + 1.5, y: er.minY + 2.0, width: barW, height: max(4.0, er.height - 4.0)),
-            radiusPt: Float(barW * 0.5),
-            fill: col,
+            CGRect(x: er.minX + 1.5, y: er.minY + 2.5, width: barW, height: max(4.0, er.height - 5.0)),
+            radiusPt: 0,
+            fill: SIMD4(col.x, col.y, col.z, cardOpacity),
             clipPt: clip,
             layer: targetLayer
         )
 
         let cardClip = er.insetBy(dx: 1, dy: 1).intersection(clip)
-        if !cardClip.isNull && er.width >= 24 {
+        if !cardClip.isNull && er.width >= 24 && cardClip.height >= 13 {
+            // Sticky top title for tall multi-hour / full-day blocks scrolled partway above the viewport!
+            let stickyMinY: CGFloat
+            if er.minY < clip.minY && er.height >= 44 {
+                stickyMinY = min(er.maxY - 28.0, clip.minY + 3.0)
+            } else {
+                stickyMinY = er.minY + 3.0
+            }
+
             let textCol = isLight
-                ? SIMD4<Float>(col.x * 0.36, col.y * 0.36, col.z * 0.36, 0.98)
-                : SIMD4<Float>(min(1, col.x * 0.28 + 0.74), min(1, col.y * 0.28 + 0.74), min(1, col.z * 0.28 + 0.74), 0.98)
+                ? SIMD4<Float>(col.x * 0.36, col.y * 0.36, col.z * 0.36, 0.98 * cardOpacity)
+                : SIMD4<Float>(min(1, col.x * 0.28 + 0.74), min(1, col.y * 0.28 + 0.74), min(1, col.z * 0.28 + 0.74), 0.98 * cardOpacity)
             var tx = er.minX + barW + 4.5
             let maxTextW = er.maxX - tx - 3.0
 
-            // SF Symbol icon when card is wide enough
-            if er.width >= 64 && er.height >= 20 {
-                let sym = seg.isContinuation ? "moon.fill" : ev.symbol
-                ctx.drawSymbol(sym, centerXPt: Float(tx + 4.5), centerYPt: Float(er.minY + 9.5), pointSize: 8.5, role: .semibold, color: col, clipPt: cardClip, layer: targetLayer)
+            if er.width >= 64 && cardClip.height >= 20 {
+                let sym = seg.isContinuation ? "moon.fill" : cal.symbol
+                ctx.drawSymbol(sym, centerXPt: Float(tx + 4.5), centerYPt: Float(stickyMinY + 6.5), pointSize: 8.5, role: .semibold, color: SIMD4(col.x, col.y, col.z, cardOpacity), clipPt: cardClip, layer: targetLayer)
                 tx += 12.5
             }
 
             let titleW = max(0, er.maxX - tx - 3.0)
             if titleW >= 14 {
                 let titleSz: CGFloat = er.width >= 52 ? 10.5 : 9.0
-                ctx.drawText(ev.title, xPt: Float(tx), yPt: Float(er.minY + 3.0), role: .semibold, sizePt: titleSz, color: textCol, maxWidthPt: titleW, clipPt: cardClip, layer: targetLayer)
+                ctx.drawText(ev.title, xPt: Float(tx), yPt: Float(stickyMinY), role: .semibold, sizePt: titleSz, color: textCol, maxWidthPt: titleW, clipPt: cardClip, layer: targetLayer)
             }
 
-            if er.height >= 28 && maxTextW >= 32 {
-                let subTxt: String
-                if seg.isContinuation {
-                    subTxt = "↪ \(Self.formatTime(seg.endMinute))"
-                } else if seg.continuesNextDay {
-                    subTxt = "\(Self.formatTime(seg.startMinute)) → +1d"
-                } else {
-                    subTxt = "\(Self.formatTime(seg.startMinute))–\(Self.formatTime(seg.endMinute))"
-                }
-                ctx.drawText(subTxt, xPt: Float(er.minX + barW + 4.5), yPt: Float(er.minY + 16.5), role: .monoMedium, sizePt: 9.0, color: SIMD4(textCol.x, textCol.y, textCol.z, 0.74), maxWidthPt: maxTextW, clipPt: cardClip, layer: targetLayer)
+            if (er.maxY - stickyMinY) >= 26 && maxTextW >= 32 {
+                let subTxt = cachedRangeString(
+                    startMin: seg.startMinute,
+                    endMin: seg.endMinute,
+                    isCont: seg.isContinuation,
+                    contNext: seg.continuesNextDay,
+                    isFullDay: ev.durationMinutes >= 1440
+                )
+                ctx.drawText(subTxt, xPt: Float(er.minX + barW + 4.5), yPt: Float(stickyMinY + 13.5), role: .monoMedium, sizePt: 9.0, color: SIMD4(textCol.x, textCol.y, textCol.z, 0.74 * cardOpacity), maxWidthPt: maxTextW, clipPt: cardClip, layer: targetLayer)
             }
         }
 
-        // Register hit region for click/drag & VoiceOver accessibility
-        ctx.registerHit(HitRegion(
-            id: "lab13_ev_\(seg.eventID)",
-            rectPt: er,
-            clipRectPt: clip,
-            zOrder: isDragging ? 85 : 22,
-            role: .button,
-            label: "\(ev.title), \(cal.name), \(Self.formatTime(ev.startMinute))",
-            groupID: "lab13_events",
-            isSelected: isSelected
-        ))
-    }
-
-    // MARK: - Fast Pure-Value Calendar Date Helpers (Zero `DateFormatter` Overhead!)
-
-    private static let weekdayShort = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
-    private static let monthShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    private static let monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-
-    private static func monthAndDay(forDayOfYear day: Int) -> (month: Int, dayOfMonth: Int, shortName: String) {
-        var rem = max(0, min(364, day))
-        for m in 0..<12 {
-            let len = monthLengths[m]
-            if rem < len { return (m, rem + 1, monthShort[m]) }
-            rem -= len
+        if registerHit {
+            ctx.registerHit(HitRegion(
+                id: "lab13_ev_\(seg.eventID)",
+                rectPt: er,
+                clipRectPt: clip,
+                zOrder: isDragging ? 85 : 22,
+                role: .button,
+                label: "\(ev.title), \(cal.name), \(Self.timeStrings[seg.startMinute])",
+                groupID: "lab13_events",
+                isSelected: isSelected
+            ))
         }
-        return (11, 31, "Dec")
-    }
-
-    private static func monthShortName(forDayOfYear day: Int) -> String {
-        monthAndDay(forDayOfYear: day).shortName
-    }
-
-    private static func hourLabel(_ h: Int) -> String {
-        if h == 0 || h == 24 { return "12 AM" }
-        if h == 12 { return "12 PM" }
-        return h < 12 ? "\(h) AM" : "\(h - 12) PM"
-    }
-
-    private static func formatTime(_ minute: Int) -> String {
-        let m = ((minute % 1440) + 1440) % 1440
-        let h = m / 60
-        let mm = m % 60
-        let h12 = (h % 12 == 0) ? 12 : (h % 12)
-        let suf = h < 12 ? "a" : "p"
-        return mm == 0 ? "\(h12)\(suf)" : String(format: "%d:%02d%@", h12, mm, suf)
     }
 
     private static func formatInt(_ n: Int) -> String {

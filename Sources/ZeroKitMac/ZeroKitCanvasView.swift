@@ -902,7 +902,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             drawableWaitMs: drawableWaitMs,
             expectedVsyncMs: vsyncMs
         )
+        // Release transient GPU arrays on `lastScene` immediately after encode copies them to Metal ring
+        // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).
+        lastScene?.releaseGeometryStorage()
         guard m.wasSubmitted else { return false }
+        let totalAppWorkMs = lastStepMs + lastSceneBuildMs + m.cpuEncodeMs
+        ctrl.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: m.gpuTimingValid ? m.gpuExecMs : nil)
         // Drawable-queue drain recovery: if nextDrawable() stalled > 0.5*vsync while frame work
         // was fast (< 0.7*vsync), skip 1 display-link tick to drain the 2-drawable queue immediately.
         let frameWorkMs = m.cpuEncodeMs + (m.gpuTimingValid ? m.gpuExecMs : 0.0)

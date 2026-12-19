@@ -105,6 +105,10 @@ public protocol ZeroKitPageController: AnyObject {
 
     /// Optional hook to scroll a virtualized list / document so an accessibility element becomes fully visible.
     func scrollRegionToVisible(regionID: String) -> Bool
+
+    /// Called immediately after a frame has finished `step + buildScene + finishScene + Metal encode`
+    /// so stress benchmarks record frame-matched total main-thread app work (independent of HUD visibility).
+    func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?)
 }
 
 public extension ZeroKitPageController {
@@ -139,6 +143,7 @@ public extension ZeroKitPageController {
     func handleQuickLook(at pointPt: CGPoint) -> Bool { false }
     func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool { false }
     func scrollRegionToVisible(regionID: String) -> Bool { false }
+    func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?) {}
 }
 
 /// macOS SF Symbols rasterizer plugged into `ZeroKitCore.GlyphAtlas` without importing AppKit in Core.

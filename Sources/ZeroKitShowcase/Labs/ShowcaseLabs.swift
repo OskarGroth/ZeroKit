@@ -1837,10 +1837,6 @@ public final class ShowcaseController: ZeroKitPageController {
                 gridScrollTestGpuSamples += 1
             }
         }
-        if isCalendarActive && lab13Calendar.isStressTestRunning {
-            let totalAppMs = canvasView?.lastTotalAppWorkMs ?? m.cpuEncodeMs
-            lab13Calendar.recordStressFrame(cpuMs: totalAppMs, gpuMs: m.gpuTimingValid ? m.gpuExecMs : 0)
-        }
 
         let nowWall = CACurrentMediaTime()
         if (nowWall - lastMemSampleTime) >= 0.5 || cachedMemUsage.rssMB <= 0 {
@@ -3281,6 +3277,12 @@ public final class ShowcaseController: ZeroKitPageController {
             lastAgentSnapshotSize = "\(snap.image.width)×\(snap.image.height)px Display P3"
             lastAgentSnapshotJSON = snap.scene.dumpSceneJSON()
             agentSnapshotCount += 1
+        }
+    }
+
+    public func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?) {
+        if isCalendarActive && lab13Calendar.isStressTestRunning {
+            lab13Calendar.recordStressFrame(cpuMs: totalAppWorkMs, gpuMs: gpuExecMs ?? 0)
         }
     }
 

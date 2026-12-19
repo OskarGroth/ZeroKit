@@ -1,5 +1,5 @@
 ---
-name: zerokit-ui
+name: zerokit
 description: Build native macOS & Apple Silicon Metal UIs directly on a 1-NSView Metal canvas (ZeroKitCore + ZeroKitMac) without AppKit/SwiftUI view hierarchies. Use when building GPU-rendered interfaces, Liquid Glass, virtualized 100k/100MB lists, 120Hz live resize, custom controls, or swipe/physics choreography.
 ---
 

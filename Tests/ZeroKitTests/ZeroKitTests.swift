@@ -2684,11 +2684,15 @@ final class ZeroKitTests: XCTestCase {
         let (_, metrics) = try comp.encodeOffscreen(scene: scene)
         XCTAssertLessThan(metrics.cpuEncodeMs, 8.33, "36.5k calendar initial frame must encode under 8.33 ms (got \(metrics.cpuEncodeMs) ms)")
 
-        // Verify toggling calendars reduces visible events cleanly with zero bitmap cache invalidation
+        // Verify toggling calendars triggers smooth fade/reflow animation and reduces visible events cleanly
         let beforeVis = cal.lastVisibleEventCount
         XCTAssertTrue(cal.handleAction(id: "lab13_cal_0"))
         XCTAssertTrue(cal.handleAction(id: "lab13_cal_1"))
-        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.1)
+        XCTAssertTrue(cal.isAnimating, "Toggling calendar filters must animate fade/scale and overlap-lane reflow")
+        for i in 1...40 {
+            _ = cal.step(dt: 1.0 / 60.0, now: 0.05 + Double(i) / 60.0)
+        }
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.8)
         ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: true, hoveredID: nil, focusedID: nil, pointerPt: nil)
         _ = ctx.finishScene()
         XCTAssertLessThan(cal.lastVisibleEventCount, beforeVis, "Disabling calendars must immediately reduce visible event count")
@@ -2697,13 +2701,13 @@ final class ZeroKitTests: XCTestCase {
         let anchorBeforeZoom = cal.currentDayAt(viewportFrac: 0.5)
         cal.setVisibleDaysPreset(1.0)
         for i in 1...45 {
-            _ = cal.step(dt: 1.0 / 120.0, now: 0.2 + Double(i) / 120.0)
+            _ = cal.step(dt: 1.0 / 120.0, now: 0.9 + Double(i) / 120.0)
             let midDay = cal.currentDayAt(viewportFrac: 0.5)
             XCTAssertEqual(midDay, anchorBeforeZoom, accuracy: 0.02, "7D->1D preset zoom must keep center day locked (frame \(i))")
         }
         cal.setVisibleDaysPreset(14.0)
         for i in 1...45 {
-            _ = cal.step(dt: 1.0 / 120.0, now: 0.6 + Double(i) / 120.0)
+            _ = cal.step(dt: 1.0 / 120.0, now: 1.3 + Double(i) / 120.0)
             let midDay = cal.currentDayAt(viewportFrac: 0.5)
             XCTAssertEqual(midDay, anchorBeforeZoom, accuracy: 0.02, "1D->14D preset zoom must keep center day locked (frame \(i))")
         }
@@ -2716,24 +2720,28 @@ final class ZeroKitTests: XCTestCase {
         cal.handlePinch(delta: -0.12, pointerPt: pinchPt)
         XCTAssertEqual(cal.currentDayAt(viewportFrac: pinchFrac), anchorPinch, accuracy: 0.02, "Rapid back-to-back pinch events must stay anchored at cursor")
 
-        // Restore all 12 calendars and exercise 14D zoom + 5s Stress Test scrubbing across 100+ days
+        // Restore ALL 12 calendars (single All toggle from 10/12 -> 12/12!) and verify full 12-calendar stress run
         XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))
-        XCTAssertTrue(cal.handleAction(id: "lab13_cal_all"))
-        cal.startStressTest(now: 1.0)
+        XCTAssertEqual(cal.enabledCalendarsMask, 0x0FFF, "Single All toggle from partial mask must re-enable all 12 calendars")
+        cal.startStressTest(now: 2.0)
+        XCTAssertEqual(cal.enabledCalendarsMask, 0x0FFF, "Stress test must enforce all 12 calendars enabled")
         for i in 1...60 {
-            let t = 1.0 + Double(i) * (5.0 / 60.0)
+            let t = 2.0 + Double(i) * (5.0 / 60.0)
+            let t0 = CACurrentMediaTime()
             _ = cal.step(dt: 1.0 / 60.0, now: t)
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: Float(t))
             ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
             let s = ctx.finishScene()
-            if i % 20 == 0 {
+            let buildMs = (CACurrentMediaTime() - t0) * 1000.0
+            if i % 15 == 0 {
                 let (_, m) = try comp.encodeOffscreen(scene: s)
-                cal.recordStressFrame(cpuMs: m.cpuEncodeMs, gpuMs: m.gpuExecMs)
+                cal.recordStressFrame(cpuMs: buildMs + m.cpuEncodeMs, gpuMs: m.gpuExecMs)
                 XCTAssertLessThan(m.cpuEncodeMs, 8.33, "Stress frame \(i) CPU encode exceeded 8.33 ms")
             }
         }
         cal.stopStressTest()
         let summary = try XCTUnwrap(cal.lastStressSummary)
         XCTAssertGreaterThan(summary.frames, 0)
+        XCTAssertGreaterThan(cal.events.filter { $0.durationMinutes >= 1440 }.count, 300, "Dataset must include full-day 24h events")
     }
 }

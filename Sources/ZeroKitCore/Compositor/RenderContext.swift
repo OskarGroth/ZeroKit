@@ -777,11 +777,14 @@ public struct RenderScene {
     public let eraTimeline: AppleUIEraTimeline
     public let backdrop: BackdropUniformsGPU
     public let clearColor: SIMD4<Float>
-    public let layerUI: [[UIInstanceGPU]]
-    public let layerCards: [[CardDrawCommand]]
-    public let layerGlyphs: [[[GlyphInstanceGPU]]]
-    public let layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]]
-    public let layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]]
+    public private(set) var layerUI: [[UIInstanceGPU]]
+    public private(set) var layerCards: [[CardDrawCommand]]
+    public private(set) var layerGlyphs: [[[GlyphInstanceGPU]]]
+    public private(set) var layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]]
+    public private(set) var layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]]
+    public let cachedTotalUIInstances: Int
+    public let cachedTotalCards: Int
+    public let cachedTotalGlyphQuads: Int
     public let glassBandsPx: [SIMD4<Float>]
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
@@ -795,13 +798,19 @@ public struct RenderScene {
 
     public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty }
 
-    public var totalUIInstances: Int { layerUI.reduce(0) { $0 + $1.count } }
-    public var totalCards: Int { layerCards.reduce(0) { $0 + $1.count } }
-    public var totalGlyphQuads: Int {
-        let sumPages: ([[[GlyphInstanceGPU]]]) -> Int = { layers in
-            layers.reduce(0) { acc, pages in acc + pages.reduce(0) { $0 + $1.count } }
-        }
-        return sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
+    public var totalUIInstances: Int { cachedTotalUIInstances }
+    public var totalCards: Int { cachedTotalCards }
+    public var totalGlyphQuads: Int { cachedTotalGlyphQuads }
+
+    /// Releases transient GPU instance arrays once `Compositor.encode` has copied them to Metal ring
+    /// buffers, keeping `RenderContext`'s backing arrays uniquely referenced (refcount == 1) so the
+    /// next frame's `beginFrame()` avoids 120 Hz Swift copy-on-write reallocations (~1.3 MB/frame).
+    public mutating func releaseGeometryStorage() {
+        layerUI = []
+        layerCards = []
+        layerGlyphs = []
+        layerVibrantLighterGlyphs = []
+        layerVibrantDarkerGlyphs = []
     }
 
     public func hitTest(pointPt: CGPoint, includeNonInteractive: Bool = false) -> HitRegion? {
@@ -1195,6 +1204,12 @@ public final class RenderContext {
         let pxW = max(1.0, Float(viewportPt.width) * scale)
         let pxH = max(1.0, Float(viewportPt.height) * scale)
         let bands = Self.mergedGlassBands(rawGlassRectsPx, viewportPx: SIMD2<Float>(pxW, pxH), maxBands: 6)
+        let sumPages: ([[[GlyphInstanceGPU]]]) -> Int = { layers in
+            layers.reduce(0) { acc, pages in acc + pages.reduce(0) { $0 + $1.count } }
+        }
+        let totalUI = layerUI.reduce(0) { $0 + $1.count }
+        let totalCardCount = layerCards.reduce(0) { $0 + $1.count }
+        let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
         return RenderScene(
             viewportPt: viewportPt,
             scale: scale,
@@ -1208,6 +1223,9 @@ public final class RenderContext {
             layerGlyphs: layerGlyphs,
             layerVibrantLighterGlyphs: layerVibrantLighterGlyphs,
             layerVibrantDarkerGlyphs: layerVibrantDarkerGlyphs,
+            cachedTotalUIInstances: totalUI,
+            cachedTotalCards: totalCardCount,
+            cachedTotalGlyphQuads: totalGlyphs,
             glassBandsPx: bands,
             cutouts: cutouts,
             scrollEdgePocket: scrollEdgePocket,
@@ -1783,6 +1801,7 @@ public final class RenderContext {
         offsetYPt: Float = 6,
         color: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 0.28),
         opacity: Float = 1.0,
+        occluderOpaque: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
@@ -1816,7 +1835,7 @@ public final class RenderContext {
             fillColor: effColor,
             params0: SIMD4<Float>(effRadius * scale, 0, 3.0, effOp),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, effSigma * scale, 0, scale),
-            params2: SIMD4<Float>(padPt * scale, 0, 0, 0)
+            params2: SIMD4<Float>(padPt * scale, occluderOpaque ? 1.0 : 0.0, effOffY * scale, 0)
         )
         layerUI[layer.rawValue].append(inst)
     }
@@ -1991,6 +2010,16 @@ public final class RenderContext {
 
     // MARK: - Retina Text & SF Symbols
 
+    private static func containsRTLScalar(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (v >= 0x0590 && v <= 0x08FF) || (v >= 0xFB1D && v <= 0xFDFF) || (v >= 0xFE70 && v <= 0xFEFF) {
+                return true
+            }
+        }
+        return false
+    }
+
     @discardableResult
     public func drawText(
         _ text: String,
@@ -2007,10 +2036,20 @@ public final class RenderContext {
         vibrancy: GlyphVibrancy = .none
     ) -> Float {
         guard !text.isEmpty, opacity > 0.002 else { return 0 }
-        let fitted = maxWidthPt.map { atlas.truncateSingleLine(text: text, role: role, sizePt: sizePt, maxWidthPt: $0) } ?? text
-        guard !fitted.isEmpty else { return 0 }
-
-        let shaped = atlas.shapeLine(text: fitted, role: role, sizePt: sizePt, scale: scale, isRTL: isRTL)
+        let useDirectTruncate = !isRTL && maxWidthPt != nil && !Self.containsRTLScalar(text)
+        let shaped: ShapedLine
+        var directMaxW: Float? = nil
+        if useDirectTruncate, let mw = maxWidthPt {
+            guard mw > 4 else { return 0 }
+            shaped = atlas.shapeLine(text: text, role: role, sizePt: sizePt, scale: scale, isRTL: false)
+            if shaped.widthPt > Float(mw) {
+                directMaxW = Float(mw)
+            }
+        } else {
+            let fitted = maxWidthPt.map { atlas.truncateSingleLine(text: text, role: role, sizePt: sizePt, maxWidthPt: $0) } ?? text
+            guard !fitted.isEmpty else { return 0 }
+            shaped = atlas.shapeLine(text: fitted, role: role, sizePt: sizePt, scale: scale, isRTL: isRTL)
+        }
         let clipPx = toClipPx(clipPt)
         let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
         let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
@@ -2023,9 +2062,10 @@ public final class RenderContext {
         let vMode = Float(effVib.rawValue)
 
         let layerIdx = layer.rawValue
-        for g in shaped.glyphs {
+        @inline(__always)
+        func emitGlyph(_ g: PositionedGlyph, xOffsetPt: Float) {
             let e = g.entry
-            let gx = originXPx + floorf(g.xPt * scale + 0.502) + floorf(e.bearingXPt * scale + 0.502)
+            let gx = originXPx + floorf((g.xPt + xOffsetPt) * scale + 0.502) + floorf(e.bearingXPt * scale + 0.502)
             let gy = baselineYPx - floorf(g.yPt * scale + 0.502) - floorf(e.bearingYPt * scale + 0.502) - floorf(e.heightPt * scale + 0.502)
             let gw = (e.widthPt * scale).rounded()
             let gh = (e.heightPt * scale).rounded()
@@ -2053,7 +2093,28 @@ public final class RenderContext {
                 layerVibrantDarkerGlyphs[layerIdx][pageIdx].append(inst)
             }
         }
-        return shaped.widthPt
+
+        if let maxW = directMaxW {
+            let ell = atlas.shapeLine(text: "…", role: role, sizePt: sizePt, scale: scale, isRTL: false)
+            let availW = max(0, maxW - ell.widthPt)
+            var lastRightPt: Float = 0
+            for g in shaped.glyphs {
+                let gRight = g.xPt + max(0, g.entry.bearingXPt) + g.entry.widthPt
+                if gRight > availW { break }
+                emitGlyph(g, xOffsetPt: 0)
+                lastRightPt = max(lastRightPt, gRight)
+            }
+            let ellOrigin = lastRightPt > 0 ? (lastRightPt + 0.5) : 0
+            for eg in ell.glyphs {
+                emitGlyph(eg, xOffsetPt: ellOrigin)
+            }
+            return min(maxW, ellOrigin + ell.widthPt)
+        } else {
+            for g in shaped.glyphs {
+                emitGlyph(g, xOffsetPt: 0)
+            }
+            return shaped.widthPt
+        }
     }
 
     @discardableResult

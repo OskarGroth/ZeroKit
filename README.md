@@ -31,7 +31,7 @@ Think of ZeroKit like **shadcn/ui for Metal**: clone it, copy the pieces you wan
 
 - **Drop a high-speed GPU surface into an existing SwiftUI / AppKit / UIKit app:** Grab `Sources/ZeroKitCore/` plus `Sources/ZeroKitMac/` (for `ZeroKitCanvasRepresentable`) or `Sources/ZeroKitIOS/` (for `ZeroKitIOSCanvasRepresentable`). Keep native macOS/iOS views everywhere else and mount ZeroKit strictly for the feed, editor, canvas, or optical chrome that needs 120 Hz control.
 - **Steal individual subsystems:** Take just the `O(1)` 6-mip Liquid Glass shader + `Compositor`, the generational CoreText `GlyphAtlas`, the `O(N/256)` 100 MB Markdown prefix-sum layout engine, or the `NSAccessibility` / `UIAccessibilityElement` bridge.
-- **Pair it with your coding agent:** Copy [`skills/zerokit-ui/`](skills/zerokit-ui/) into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`, and wire up [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) so your agent can render 2× Retina snapshots, inspect hit regions and accessibility trees, and catch ghost clicks automatically as you keep filling in the gaps for your app.
+- **Pair it with your coding agent:** Copy [`skills/zerokit/`](skills/zerokit/) into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`, and wire up [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) so your agent can render 2× Retina snapshots, inspect hit regions and accessibility trees, and catch ghost clicks automatically as you keep filling in the gaps for your app.
 
 ---
 
@@ -118,7 +118,7 @@ Built for the two list workloads that usually make native frameworks sweat:
 Three dense 2D spatial canvases sharing the same tab:
 - **Gallery:** A 2,000-item mixed-aspect photo and video gallery with 2–10 column contact-sheet zoom, 120 Hz spring reflow, and an interruptible hero lightbox — paired with a live **SwiftUI twin** and a 5-second unified **Scroll + Resize** stress test.
 - **Million Cells:** A `1024×1024` live formula spreadsheet (`1,048,576` cells) with continuous pinch-to-overview zoom virtualized on the same canvas.
-- **Calendar 36.5k:** 36,500 overlapping events across 12 color-coded calendars and 365 days (`100` events/day, including overnight events split across midnight) with continuous horizontal 365-day pan, smooth `1D ↔ 3D ↔ 7D ↔ 14D` spring & pinch zoom, live drag-to-reschedule with real-time overlap-lane reflow, instant calendar filtering, and a built-in 5-second stress test — all with **zero cell recycling** and **0 MB of cached event-block bitmaps** (`~0.15 ms` CPU encode, `18` draw calls).
+- **Calendar 36.5k:** 36,500 overlapping events across 12 color-coded calendars and 365 days (`100` events/day, including full-day 24h blocks, multi-hour shifts, overnight events split across midnight, sticky scrolled titles, and Latin/CJK/Arabic scripts) with continuous horizontal 365-day pan, smooth `1D ↔ 3D ↔ 7D ↔ 14D` log-space spring & cursor-anchored pinch zoom, animated fade/scale + overlap-lane reflow when toggling calendars, live drag-to-reschedule, and a built-in 5-second stress test — all with **zero cell recycling** and **0 MB of cached event-block bitmaps** (`~0.15 ms` Metal encode, `18` draw calls).
 
 ---
 
@@ -256,7 +256,7 @@ swift run -c release ZeroKitShowcase --verify-ax
 
 - **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 7 real bugs that broke during the 3-day build (`NaN` mip poisoning, a 193 MB AGX caret heap leak, live-resize drawable starvation, SDK 14 fallback, SDF shader fast path, iOS atlas recycling, streaming scroll-anchor drift) and the exact fixes, guards, and XCTests that locked them down.
 - **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** Deep-dive reference covering 15 macOS/Apple Silicon Metal UI invariants.
-- **Coding-Agent Skill ([`skills/zerokit-ui/`](skills/zerokit-ui/)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Kept intentionally lean (~100 lines, 14 core invariants) pointing agents straight to ZeroKit's canonical source files and `--agent-inspect` verification loop.
+- **Coding-Agent Skill ([`skills/zerokit/`](skills/zerokit/)):** Copy into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`. Kept intentionally lean (~100 lines, 14 core invariants) pointing agents straight to ZeroKit's canonical source files and `--agent-inspect` verification loop.
 
 ---
 

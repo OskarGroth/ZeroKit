@@ -240,9 +240,12 @@ public final class GlyphAtlas {
     private var glyphCache: [GlyphKey: GlyphEntry] = [:]
     private var symbolCache: [SymbolKey: SymbolEntry] = [:]
     private var shapedLineCache: [LineKey: ShapedLine] = [:]
+    private var shapedLineCachePrev: [LineKey: ShapedLine] = [:]
     private var fullWidthCache: [WidthKey: CGFloat] = [:]
+    private var fullWidthCachePrev: [WidthKey: CGFloat] = [:]
     private var wrapCache: [WrapKey: [WrappedLine]] = [:]
     private var truncateCache: [TruncateKey: String] = [:]
+    private var truncateCachePrev: [TruncateKey: String] = [:]
 
     private let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -372,6 +375,7 @@ public final class GlyphAtlas {
         glyphCache.removeAll(keepingCapacity: true)
         symbolCache.removeAll(keepingCapacity: true)
         shapedLineCache.removeAll(keepingCapacity: true)
+        shapedLineCachePrev.removeAll(keepingCapacity: true)
         generation &+= 1
         resetCount += 1
         pendingRecycle = false
@@ -468,12 +472,19 @@ public final class GlyphAtlas {
 
         let key = WidthKey(text: UTF16ExactStringKey(text), role: role, sizeTenths: sizeTenths)
         if let cached = fullWidthCache[key] { return cached }
+        if let cachedPrev = fullWidthCachePrev[key] {
+            fullWidthCache[key] = cachedPrev
+            return cachedPrev
+        }
 
         let ctFont = font(role: role, sizePt: sizePt)
         let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
         let line = CTLineCreateWithAttributedString(attr)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        if fullWidthCache.count > 2400 { fullWidthCache.removeAll(keepingCapacity: true) }
+        if fullWidthCache.count >= 2400 {
+            fullWidthCachePrev = fullWidthCache
+            fullWidthCache.removeAll(keepingCapacity: true)
+        }
         fullWidthCache[key] = width
         return width
     }
@@ -513,10 +524,15 @@ public final class GlyphAtlas {
             widthBucket: bucket
         )
         if let cached = truncateCache[key] { return cached }
+        if let cachedPrev = truncateCachePrev[key] {
+            truncateCache[key] = cachedPrev
+            return cachedPrev
+        }
 
         let ellipsis = "…"
         let ellW = measureWidth(text: ellipsis, role: role, sizePt: sizePt)
-        let avail = max(0, maxWidthPt - ellW)
+        let bucketFloorW = CGFloat(bucket) * 4.0
+        let avail = max(0, min(maxWidthPt, bucketFloorW) - ellW)
         let ctFont = font(role: role, sizePt: sizePt)
         let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
         let typesetter = CTTypesetterCreateWithAttributedString(attr)
@@ -525,7 +541,10 @@ public final class GlyphAtlas {
         let safeCount = max(0, min(ns.length, count))
         let result = (safeCount > 0 ? ns.substring(to: safeCount).trimmingCharacters(in: .whitespaces) : "") + ellipsis
 
-        if truncateCache.count > 1600 { truncateCache.removeAll(keepingCapacity: true) }
+        if truncateCache.count >= 1600 {
+            truncateCachePrev = truncateCache
+            truncateCache.removeAll(keepingCapacity: true)
+        }
         truncateCache[key] = result
         return result
     }
@@ -643,6 +662,10 @@ public final class GlyphAtlas {
             isRTL: isRTL
         )
         if let cached = shapedLineCache[key] { return cached }
+        if let cachedPrev = shapedLineCachePrev[key] {
+            shapedLineCache[key] = cachedPrev
+            return cachedPrev
+        }
 
         let ctFont = font(role: role, sizePt: sizePt)
         var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
@@ -719,7 +742,10 @@ public final class GlyphAtlas {
             descentPt: Float(descent),
             heightPt: Float(ascent + descent + leading)
         )
-        if shapedLineCache.count > 1600 { shapedLineCache.removeAll(keepingCapacity: true) }
+        if shapedLineCache.count >= 1600 {
+            shapedLineCachePrev = shapedLineCache
+            shapedLineCache.removeAll(keepingCapacity: true)
+        }
         shapedLineCache[key] = shaped
         return shaped
     }
