@@ -51,13 +51,14 @@ extension Lab12TimeMachineDesktop {
         let wOpaque = w84 + w97 + w01 + w07 + w14
 
         // Authentic per-era window corner radii & exact concentric 2026 miniature Tahoe proportions:
-        // Finder: 17pt corner radius + 34pt unified titlebar + 10pt traffic lights at startX=12 -> center (17, 17)!
+        // Finder: 18pt corner radius + 36pt unified titlebar + 10pt traffic lights at startX=13 -> center (18, 18),
+        // 5pt floating sidebar inset (13pt radius), 20pt toolbar controls on BOTH left (3pt inside sidebar -> 10pt radius) and right (8pt inside window -> 10pt radius)!
         // Settings/Utility: 15pt corner radius + 30pt titlebar + 10pt traffic lights at startX=10 -> center (15, 15)!
         let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
-        let rad26: Float = (hasUnifiedToolbar ? 17.0 : 15.0) * uiScale
+        let rad26: Float = (hasUnifiedToolbar ? 18.0 : 15.0) * uiScale
         let topR: Float = (5.0 * w01 + 5.0 * w07 + 5.5 * w14) * uiScale + rad26 * w26
         let botR: Float = (5.5 * w14) * uiScale + rad26 * w26
-        let titleH26: Float = hasUnifiedToolbar ? 34.0 : 30.0
+        let titleH26: Float = hasUnifiedToolbar ? 36.0 : 30.0
         let titleH: CGFloat = CGFloat(20.0 * w84 + 22.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + titleH26 * w26)
 
         let black = SIMD4<Float>(0, 0, 0, 1)
@@ -166,23 +167,8 @@ extension Lab12TimeMachineDesktop {
                 ctx.addRect(lowerShape, radiusPt: botR, fill: bodyBg, border: rimCol, borderWidthPt: rimW, opacity: 1.0 - w14, clipPt: sbBodyClip, layer: layer, bypassEraMorph: true)
             }
 
-            // 1997 Mac OS 8 Platinum 3D frame bevels & recessed content well (fades & scales smoothly on w97)
-            if w97 > 0.01 {
-                let inner = rect.insetBy(dx: 1, dy: 1)
-                let hi97 = tmWithAlpha(white, w97)
-                let sh97 = tmWithAlpha(shade97, w97)
-                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: inner.width - 1, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: 1, height: inner.height - 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: inner.minX + 1, y: inner.maxY - 1, width: inner.width - 1, height: 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: inner.maxX - 1, y: inner.minY + 1, width: 1, height: inner.height - 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-
-                ctx.addRect(contentR, fill: tmHex(0xDDDDDD, w97), clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                let wellDark = tmWithAlpha(isActive ? tmHex(0x555559) : shade97, w97)
-                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: contentR.width + 1, height: 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: 1, height: contentR.height + 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.maxY, width: contentR.width + 2, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: contentR.maxX, y: contentR.minY - 1, width: 1, height: contentR.height + 2), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-            }
+            // Note: 1997 Mac OS 8 Platinum 3D outer frame bevels & recessed content well are drawn AFTER the titlebar fill
+            // in Section 3 so the titlebar never overwrites the continuous 1px white top/left bevel or the top recessed well border!
         }
 
         // MARK: 3. Continuous Titlebar Material (1984 -> 1997 -> 2001 -> 2007 Leopard Aluminum -> 2014 Yosemite -> fades into 2026)
@@ -235,16 +221,37 @@ extension Lab12TimeMachineDesktop {
                 }
             }
 
-            // 1997 Platinum alternating 6 grooves (smoothly fade on w97)
+            // 1997 Mac OS 8 Platinum continuous 3D outer frame bevels & recessed content well (drawn AFTER tbShape so top/left bevel & well top are never overwritten!)
+            if w97 > 0.01 {
+                let inner = rect.insetBy(dx: 1, dy: 1)
+                let hi97 = tmWithAlpha(white, w97)
+                let sh97 = tmWithAlpha(shade97, w97)
+                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: inner.width - 1, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.minX, y: inner.minY, width: 1, height: inner.height - 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.minX + 1, y: inner.maxY - 1, width: inner.width - 1, height: 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: inner.maxX - 1, y: inner.minY + 1, width: 1, height: inner.height - 1), fill: sh97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+
+                ctx.addRect(contentR, fill: tmHex(0xDDDDDD, w97), clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                let wellDark = tmWithAlpha(isActive ? tmHex(0x555559) : shade97, w97)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: contentR.width + 1, height: 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.minY - 1, width: 1, height: contentR.height + 1), fill: wellDark, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.minX - 1, y: contentR.maxY, width: contentR.width + 2, height: 1), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: contentR.maxX, y: contentR.minY - 1, width: 1, height: contentR.height + 2), fill: hi97, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+            }
+
+            // 1997 Platinum alternating 6 grooves (cleanly span between close box and zoom/collapse boxes — zero stub lines to the left of close box!)
             if w97 > 0.01 && isActive {
                 let grooveBlock: CGFloat = 12.0
                 let gy0 = (tbR.minY + 1 + (titleH - 2 - grooveBlock) * 0.5).rounded()
                 let gDark = tmHex(0x8A8A8F, w97)
                 let gLight = SIMD4<Float>(1, 1, 1, w97)
+                let gxStart = tbR.minX + 20.0
+                let gxEnd = isUtilityDialog ? (tbR.maxX - 6.0) : (tbR.maxX - 36.0)
+                let gW = max(0, gxEnd - gxStart)
                 for s in 0..<6 {
                     let gy = gy0 + CGFloat(s) * 2.0
-                    ctx.addRect(CGRect(x: tbR.minX + insetW, y: gy, width: tbR.width - insetW * 2, height: 1.0), fill: gDark, clipPt: tbClip, layer: layer, bypassEraMorph: true)
-                    ctx.addRect(CGRect(x: tbR.minX + insetW, y: gy + 1.0, width: tbR.width - insetW * 2, height: 1.0), fill: gLight, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: gxStart, y: gy, width: gW, height: 1.0), fill: gDark, clipPt: tbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: gxStart, y: gy + 1.0, width: gW, height: 1.0), fill: gLight, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 }
             }
 
@@ -294,11 +301,11 @@ extension Lab12TimeMachineDesktop {
             }
         }
 
-        // MARK: 4. 2026 Tahoe Floating Rounded Liquid Glass Sidebar Card (concentric 6pt inset inside window frame!)
+        // MARK: 4. 2026 Tahoe Floating Rounded Liquid Glass Sidebar Card (concentric 5pt inset inside window frame!)
         if w26 > 0.005 {
             if sidebarWidth > 10 {
-                // Smoothly morphs from flush Yosemite sidebar (0pt inset) to 6pt-inset floating rounded Tahoe Liquid Glass card!
-                let sbInset: CGFloat = 6.0 * CGFloat(w26)
+                // Smoothly morphs from flush Yosemite sidebar (0pt inset) to 5pt-inset floating rounded Tahoe Liquid Glass card (18 - 5 = 13pt radius)!
+                let sbInset: CGFloat = 5.0 * CGFloat(w26)
                 let sbTopY = rect.minY + (tbR.maxY - rect.minY) * CGFloat(1.0 - w26)
                 let sbCardR = CGRect(
                     x: rect.minX + sbInset,
@@ -340,12 +347,15 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassEraMorph: true)
                 }
 
-                // Circular frosted sidebar-toggle glyph: exact concentric 16x16pt (3pt top & right inset matching 11pt sidebar corner radius!)
+                // Circular frosted sidebar-toggle button: exact 20x20pt matching right toolbar capsule height & glass treatment (3pt top & right inset -> 13 - 3 = 10pt concentric radius!)
                 let togA = max(0, min(1, (w26 - 0.45) / 0.40))
                 if togA > 0.01 {
-                    let togR = CGRect(x: sbCardR.maxX - 19.0, y: tbR.midY - 8.0, width: 16, height: 16)
-                    ctx.addRect(togR, radiusPt: 8, fill: bodyIsDark26 ? SIMD4(1, 1, 1, 0.08 * togA) : SIMD4(0, 0, 0, 0.05 * togA), border: bodyIsDark26 ? SIMD4(1, 1, 1, 0.14 * togA) : SIMD4(0, 0, 0, 0.09 * togA), borderWidthPt: 0.6, clipPt: deskClip, layer: layer, bypassEraMorph: true)
-                    ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 8.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.78 * togA) : SIMD4(0, 0, 0, 0.68 * togA), clipPt: deskClip, layer: layer)
+                    let togSz: CGFloat = 20.0
+                    let togR = CGRect(x: sbCardR.maxX - togSz - 3.0, y: round(tbR.midY - togSz * 0.5), width: togSz, height: togSz)
+                    let togFill = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.085 * togA) : SIMD4<Float>(0, 0, 0, 0.055 * togA)
+                    let togBord = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.16 * togA) : SIMD4<Float>(0, 0, 0, 0.11 * togA)
+                    ctx.addRect(togR, radiusPt: Float(togSz * 0.5), fill: togFill, border: togBord, borderWidthPt: 0.65, clipPt: deskClip, layer: layer, bypassEraMorph: true)
+                    ctx.drawSymbol("sidebar.leading", centerXPt: Float(togR.midX), centerYPt: Float(togR.midY), pointSize: 9.5, role: .medium, color: bodyIsDark26 ? SIMD4(1, 1, 1, 0.82 * togA) : SIMD4(0, 0, 0, 0.72 * togA), clipPt: deskClip, layer: layer)
                 }
             }
             // Note: 2026 Liquid Glass removes hard horizontal titlebar hairlines in favor of clean borderless scroll-edge surfaces!
@@ -374,18 +384,18 @@ extension Lab12TimeMachineDesktop {
                 ctx.addRect(CGRect(x: face.minX + 1, y: face.minY + 1, width: face.width - 3, height: 1), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: face.minX + 1, y: face.minY + 1, width: 1, height: face.height - 3), fill: white, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
             }
-            let closeBox = CGRect(x: tbR.minX + 8, y: boxY, width: 11, height: 11)
+            let closeBox = CGRect(x: tbR.minX + 6, y: boxY, width: 11, height: 11)
             drawBevelBox(closeBox)
             if wClassic >= wModern {
                 ctx.registerHit(HitRegion(id: closeID, rectPt: closeBox.insetBy(dx: -4, dy: -4), clipRectPt: deskClip, zOrder: zBase + 15, role: .button, label: "Close"))
             }
             if !isUtilityDialog {
-                let shadeBox = CGRect(x: tbR.maxX - 19, y: boxY, width: 11, height: 11)
+                let shadeBox = CGRect(x: tbR.maxX - 17, y: boxY, width: 11, height: 11)
                 drawBevelBox(shadeBox)
                 ctx.addRect(CGRect(x: shadeBox.minX + 2, y: shadeBox.midY - 1, width: shadeBox.width - 4, height: 1), fill: black, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: shadeBox.minX + 2, y: shadeBox.midY + 1, width: shadeBox.width - 4, height: 1), fill: black, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
 
-                let zoomBox = CGRect(x: tbR.maxX - 34, y: boxY, width: 11, height: 11)
+                let zoomBox = CGRect(x: tbR.maxX - 32, y: boxY, width: 11, height: 11)
                 drawBevelBox(zoomBox)
                 ctx.addRect(CGRect(x: zoomBox.minX + 1, y: zoomBox.minY + 1, width: 6, height: 6), fill: .zero, border: black, borderWidthPt: 1.0, opacity: w97, clipPt: tbClip, layer: layer, bypassEraMorph: true)
                 if wClassic >= wModern {
@@ -401,7 +411,7 @@ extension Lab12TimeMachineDesktop {
             let flatW = m14 + m26
             let dotSz: CGFloat = CGFloat(13.0 * m01 + 12.5 * m07 + 12.0 * m14 + 10.0 * m26)
             let spacing: CGFloat = CGFloat(21.0 * m01 + 20.0 * (m07 + m14) + 17.0 * m26)
-            let startX26: Float = hasUnifiedToolbar ? 12.0 : 10.0
+            let startX26: Float = hasUnifiedToolbar ? 13.0 : 10.0
             let startX: CGFloat = CGFloat(9.0 * (m01 + m07 + m14) + startX26 * m26)
             let canMinZoom = isActive && !isUtilityDialog
 

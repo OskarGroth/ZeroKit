@@ -321,7 +321,7 @@ extension Lab12TimeMachineDesktop {
 
         // MARK: Continuous Finder Sidebar (Aqua -> Snow Leopard -> Yosemite Vibrancy -> 2026 Floating Rounded Tahoe Glass Card!)
         if sbW > 1.0 && wModern > 0.01 {
-            let sbInset26: CGFloat = 6.0 * CGFloat(w26)
+            let sbInset26: CGFloat = 5.0 * CGFloat(w26)
             let sbR = CGRect(x: bodyR.minX + sbInset26, y: sbTopY, width: max(20, sbW - sbInset26 * 2), height: max(40, sbH - sbInset26))
             let sbClip = sbR.intersection(bodyClip)
 
@@ -429,16 +429,16 @@ extension Lab12TimeMachineDesktop {
             let invM = 1.0 / max(0.001, wModern)
             let m01 = w01 * invM, m07 = w07 * invM, m14 = w14 * invM, m26 = w26 * invM
             let mHist = m01 + m07 + m14
-            let rightIconsX = strip.maxX - btnW * 2 - CGFloat(8.0 * (1.0 - m26) + 10.0 * m26)
+            let gapX: CGFloat = CGFloat(2.0 * (1.0 - m07))
+            let rightIconsX = strip.maxX - btnW * 2 - gapX - CGFloat(8.0 * (1.0 - m26) + 10.0 * m26)
             let snowIconsX = bodyR.minX + 74
             let iconsX = rightIconsX + (snowIconsX - rightIconsX) * CGFloat(m07)
-            let gapX: CGFloat = CGFloat(2.0 * (1.0 - m07))
             let viewIconsR = CGRect(x: iconsX.rounded(), y: (strip.midY - btnH * 0.5).rounded(), width: btnW, height: btnH)
             let viewListR = CGRect(x: viewIconsR.maxX + gapX, y: viewIconsR.minY, width: btnW, height: btnH)
 
-            // 2026 Liquid Glass toolbar segmented capsule (rendered directly in window-local chrome so it never punches through to desktop wallpaper!)
+            // 2026 Liquid Glass toolbar segmented capsule (exact 20pt height matching left 20x20pt sidebar toggle & 8pt concentric corner inset!)
             if m26 > 0.01 {
-                let capH: CGFloat = 22.0
+                let capH: CGFloat = 20.0
                 let capR = CGRect(x: viewIconsR.minX - 2, y: round(strip.midY - capH * 0.5), width: (viewListR.maxX - viewIconsR.minX) + 4, height: capH)
                 let capFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.085)
                 let capBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.11) : SIMD4<Float>(1, 1, 1, 0.16)
@@ -498,7 +498,8 @@ extension Lab12TimeMachineDesktop {
                 let unselGlyph = tmLerp4(txtPrimary, s26, m26)
                 let gc = sel ? selGlyph : unselGlyph
                 let symCol = SIMD4<Float>(gc.x, gc.y, gc.z, gc.w * opacity)
-                ctx.drawSymbol(sym, centerXPt: Float(r.midX), centerYPt: Float(r.midY), pointSize: 10.5, role: .medium, color: symCol, clipPt: clip, layer: layer)
+                let symSz = CGFloat(10.5 * (1.0 - m26) + 9.5 * m26)
+                ctx.drawSymbol(sym, centerXPt: Float(r.midX), centerYPt: Float(r.midY), pointSize: symSz, role: .medium, color: symCol, clipPt: clip, layer: layer)
                 if wModern >= wClassic {
                     ctx.registerHit(HitRegion(id: hid, rectPt: r, clipRectPt: clip, zOrder: zBase + 16, role: .button, label: lbl, isSelected: sel))
                 }
@@ -591,7 +592,7 @@ extension Lab12TimeMachineDesktop {
             let toggleH = max(24, subR.height + (titleStripR.height - subR.height) * CGFloat(w26))
             let toggleStrip = CGRect(x: contentX, y: toggleY, width: max(40, bodyR.maxX - contentX), height: toggleH)
             let toggleClip = (w26 > 0.05) ? rect.intersection(deskClip) : bodyClip
-            drawViewToggles(in: toggleStrip, btnW: CGFloat(29.0 * w07 + 28.0 * (w01 + w14) + 26.0 * w26), btnH: CGFloat(20.0 * (w07 + w14) + 22.0 * w01 + 18.0 * w26), opacity: wModern, clip: toggleClip)
+            drawViewToggles(in: toggleStrip, btnW: CGFloat(29.0 * w07 + 28.0 * (w01 + w14) + 24.0 * w26), btnH: CGFloat(20.0 * (w07 + w14) + 22.0 * w01 + 16.0 * w26), opacity: wModern, clip: toggleClip)
 
             // Subtle 2026 Finder bottom status caption (zero wasted top row!)
             if w26 > 0.05 {
