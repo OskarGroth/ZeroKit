@@ -4,7 +4,8 @@
 
 https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 
-> **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)
+> **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
+> **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` (`v0.1.0`) →](https://github.com/OskarGroth/ZeroKit/releases/tag/v0.1.0)
 
 For decades, UI frameworks existed so developers could leverage them to rapidly build applications without having to write and maintain a renderer, layout engine, and control library from scratch. Going straight to the GPU only made sense for big teams shipping games or AAA creative suites—everyone else stayed inside SwiftUI, AppKit, UIKit, Electron, or React Native and lived with their scrolling, resize, and optical ceilings.
 
