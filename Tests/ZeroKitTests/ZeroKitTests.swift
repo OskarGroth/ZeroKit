@@ -2955,4 +2955,453 @@ final class ZeroKitTests: XCTestCase {
         let (img5000, _) = try comp.encodeOffscreen(scene: renderCal(era: 5.0))
         XCTAssertEqual(extractRGBA(img4999), extractRGBA(img5000), "4.999 must render pixel-identically to 5.0 in mobile Calendar")
     }
+
+    @MainActor
+    func testMobileMarkdown100MBParallelIndexDoublePrecisionAndEviction() throws {
+        // Pure CPU test (NO Metal required!): exercises >4 MB multi-core parallel indexer,
+        // async off-main loading, 65M pt DoubleScrollAxis settle at 20/30/60/120 Hz + irregular frames,
+        // locateBlock idempotency at 680pt, partial-chunk eviction positional stability,
+        // exact-size structurally complete Markdown epilogue, and End=1.0 bottom pinning.
+        let lab = MobileMarkdown100MBLab()
+        XCTAssertEqual(MobileMarkdown100MBLab.defaultTargetBytes, 100 * 1024 * 1024)
+
+        // 1. Verify DoubleScrollAxis bottom overscroll at 100 MB scale (65,000,000 pt) settles to 0.0 pt at 120/60/30/20 Hz & irregular dt!
+        for rate in [120.0, 60.0, 30.0, 20.0] {
+            var axis = DoubleScrollAxis()
+            axis.updateExtents(content: 65_000_000.0, viewport: 520.0)
+            axis.snapTo(axis.maxOffset)
+            let before1pt = axis.offset
+            axis.applyDelta(1.0, isGestureBegan: true, isGestureEnded: false)
+            XCTAssertGreaterThan(axis.offset, before1pt, "DoubleScrollAxis must preserve sub-4pt drags at 65M pt")
+            axis.applyDelta(120.0, isGestureBegan: false, isGestureEnded: true)
+            XCTAssertGreaterThan(axis.offset, axis.maxOffset)
+            var settled = false
+            let dt = Float(1.0 / rate)
+            for _ in 0..<Int(rate * 4.0) {
+                if !axis.step(dt: dt) {
+                    settled = true
+                    break
+                }
+            }
+            XCTAssertTrue(settled, "65M pt bottom overscroll must settle cleanly at \(rate) Hz")
+            XCTAssertEqual(axis.offset, axis.maxOffset, accuracy: 0.01, "Final offset must land exactly on maxOffset at \(rate) Hz")
+        }
+        // Irregular frame dt stress (mix of 1/20s, 1/120s, 1/30s)
+        do {
+            var axis = DoubleScrollAxis()
+            axis.updateExtents(content: 65_000_000.0, viewport: 520.0)
+            axis.snapTo(axis.maxOffset)
+            axis.applyDelta(140.0, isGestureBegan: true, isGestureEnded: true)
+            let dts: [Float] = [1.0 / 20.0, 1.0 / 120.0, 1.0 / 30.0, 1.0 / 60.0]
+            var settled = false
+            for i in 0..<240 {
+                if !axis.step(dt: dts[i % dts.count]) { settled = true; break }
+            }
+            XCTAssertTrue(settled)
+            XCTAssertEqual(axis.offset, axis.maxOffset, accuracy: 0.01)
+        }
+
+        // 2. Async load a 5 MB corpus (> 4 MB threshold -> exercises multi-core parallel NEON memchr indexer + background chunk builder!)
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("zerokit_unit_md_5mb_\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        let targetBytes = 5 * 1024 * 1024
+        let exp = expectation(description: "Async 5 MB parallel Markdown load")
+        lab.ensureLoadedAsync(targetBytes: targetBytes, url: tmpURL) {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 10.0)
+
+        XCTAssertTrue(lab.isLoaded)
+        XCTAssertEqual(lab.byteCount, targetBytes)
+        XCTAssertGreaterThan(lab.blocks.count, 25_000)
+        XCTAssertGreaterThan(lab.chunks.count, 100)
+        XCTAssertGreaterThan(lab.totalLines, 80_000)
+        XCTAssertFalse(lab.decodeBlock(0).isEmpty)
+
+        // Verify structurally complete Markdown epilogue (exact byte count, ends with newline, no unclosed code fence or truncated word!)
+        let lastBlockText = lab.decodeBlock(lab.blocks.count - 1).trimmingCharacters(in: .whitespaces)
+        let prevBlockText = lab.decodeBlock(lab.blocks.count - 2)
+        XCTAssertTrue(prevBlockText.contains("End of ZeroKit Markdown Corpus") || lastBlockText.contains("End of ZeroKit Markdown Corpus"), "Corpus must end with a complete epilogue heading")
+        XCTAssertTrue(lastBlockText.hasSuffix("."), "Final corpus paragraph must end cleanly on a sentence boundary, got: \(lastBlockText)")
+        XCTAssertNotEqual(lab.blocks.last?.kind, .codeBlock, "Exact-size corpus must never terminate inside an unclosed code fence")
+        XCTAssertFalse(lab.step(dt: 1.0 / 120.0), "Settled lab must rest at 0 Hz Idle")
+
+        // 3. Verify locateBlock idempotency at 680 pt width (must not jump 255 -> 266!)
+        lab.recomputeChunkPrefixSums(widthPt: 680.0)
+        let probeY = lab.chunks[0].totalHeight - 10.0
+        let hitA = lab.locateBlock(atY: probeY, widthPt: 680.0)
+        let hitB = lab.locateBlock(atY: probeY, widthPt: 680.0)
+        XCTAssertEqual(hitA.blockIndex, hitB.blockIndex, "locateBlock must be idempotent across chunk boundary sync")
+        XCTAssertEqual(hitA.blockTopY, hitB.blockTopY, accuracy: 0.01)
+
+        // 4. Verify GENUINE partial-chunk eviction (populate BOTH sides of eviction boundary in chunk 1!)
+        let layoutW: Float = 340.0
+        lab.recomputeChunkPrefixSums(widthPt: layoutW)
+        _ = lab.patchMeasuredHeight(blockIndex: 300, exactH: 215.0, widthPt: layoutW) // chunk 1, dist 450 >= 384 (EVICTED!)
+        _ = lab.patchMeasuredHeight(blockIndex: 500, exactH: 94.0, widthPt: layoutW)  // chunk 1, dist 250 < 384 (RETAINED!)
+        let anchorBefore = lab.blockTopY(for: 750, widthPt: layoutW)
+        lab.scroll.updateExtents(content: 10.0 + lab.totalContentHeight + 24.0, viewport: 520.0)
+        lab.scroll.snapTo(anchorBefore + 10.0)
+        lab.evictDistantMeasurements(keepingNear: 750, widthPt: layoutW)
+        XCTAssertTrue(lab.chunks[1].exactSynced, "Partially evicted chunk 1 must stay exactSynced via retained rebuild")
+        let anchorAfter = lab.blockTopY(for: 750, widthPt: layoutW)
+        XCTAssertEqual(anchorAfter + 10.0, lab.scroll.offset, accuracy: 0.01, "Anchor scroll offset must absorb exact partial eviction delta")
+        let posAfterEvict = lab.blockTopY(for: 500, widthPt: layoutW)
+        let posOnResync = lab.blockTopY(for: 500, widthPt: layoutW)
+        XCTAssertEqual(posAfterEvict, posOnResync, accuracy: 0.001, "Partially evicted chunk must preserve retained block position with zero drift")
+        var sumY: Double = 0
+        for c in 0..<lab.chunks.count {
+            XCTAssertEqual(lab.chunks[c].yStart, sumY, accuracy: 0.01, "Chunk \(c) yStart must match cumulative sum after eviction")
+            sumY += lab.chunks[c].totalHeight
+        }
+        XCTAssertEqual(lab.totalContentHeight, sumY, accuracy: 0.01)
+
+        // 5. Verify End (1.0) pinning survives orientation width reflow & Auto-Scrub toggles cleanly
+        lab.jumpToFraction(1.0)
+        XCTAssertTrue(lab.isPinnedToBottom)
+        XCTAssertEqual(lab.scrollFraction, 1.0, accuracy: 0.0001)
+        lab.recomputeChunkPrefixSums(widthPt: 680.0)
+        XCTAssertEqual(lab.scrollFraction, 1.0, accuracy: 0.0001, "Bottom-pinned End must remain at 100% after orientation reflow")
+        let bottomHit = lab.locateBlock(atY: max(0, lab.scroll.offset + 500.0 - 10.0), widthPt: 680.0)
+        XCTAssertGreaterThanOrEqual(bottomHit.blockIndex, lab.blocks.count - 16, "End (1.0) must land on the final blocks of the corpus")
+
+        XCTAssertTrue(lab.handleAction(id: "ios_md_scrub"))
+        XCTAssertTrue(lab.step(dt: 1.0 / 120.0))
+        XCTAssertTrue(lab.handleAction(id: "ios_md_scrub"))
+        XCTAssertFalse(lab.step(dt: 1.0 / 120.0))
+
+        // 6. Verify deterministic mmap cleanup
+        lab.releaseMappedBuffer()
+        XCTAssertNil(lab.mappedBuffer)
+        XCTAssertTrue(lab.blocks.isEmpty)
+        XCTAssertEqual(lab.loadState, .idle)
+    }
+
+    @MainActor
+    func testMobileMarkdown100MBGPUIdentityAndEras() throws {
+        try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "Metal device required for GPU rendering verification")
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = MobileMarkdown100MBLab()
+
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("zerokit_unit_md_gpu_\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        let targetBytes = 2 * 1024 * 1024
+        XCTAssertTrue(lab.loadSynchronously(targetBytes: targetBytes, url: tmpURL))
+
+        let portraitVP = CGRect(x: 0, y: 180, width: 393, height: 520)
+        func renderMD(vp: CGRect, screen: CGSize, era: Float, light: Bool, safeL: CGFloat = 0, safeR: CGFloat = 0) -> RenderScene {
+            ctx.beginFrame(viewportPt: screen, scale: 2.0, isLightMode: light, time: 1.0)
+            ctx.setEraProgress(era, timeline: .iOS)
+            lab.buildCompactMobileScene(
+                ctx: ctx,
+                viewport: vp,
+                eraProgress: era,
+                isLightMode: light,
+                horizontalSafeInsetLeft: safeL,
+                horizontalSafeInsetRight: safeR
+            )
+            return ctx.finishScene()
+        }
+
+        // 1. Render ALL 6 iOS eras in BOTH Dark AND Light (12 combos!) across Top / Mid / End (1.0) with zero blanks!
+        for frac: Double in [0.0, 0.5, 1.0] {
+            lab.jumpToFraction(frac)
+            for era: Float in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] {
+                for light in [false, true] {
+                    _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: era, light: light)
+                    XCTAssertGreaterThan(lab.lastDrawnBlockCount, 0, "Visible blocks must be drawn at frac \(frac) era \(era) light \(light)")
+                }
+            }
+        }
+        XCTAssertEqual(lab.blankFrameCount, 0, "Zero blank frames allowed during 0%->100% scrubs across all 6 eras Dark & Light")
+        XCTAssertTrue(lab.isPinnedToBottom)
+        XCTAssertEqual(lab.scrollFraction, 1.0, accuracy: 0.0001, "End (1.0) must stay pinned at 100% after redraws")
+        XCTAssertEqual(lab.lastVisibleBlockRange.upperBound, lab.blocks.count, "End (1.0) must draw right to the final block")
+
+        // 2. Verify thumb grab -> redraw (34pt -> 44pt thumb expansion!) -> stationary drag produces ZERO scroll jump!
+        lab.jumpToFraction(0.5)
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        let beforeGrab = lab.scroll.offset
+        let grabPt = CGPoint(x: lab.scrubThumbRect.midX, y: lab.scrubThumbRect.minY + lab.scrubThumbRect.height * 0.72)
+        lab.beginThumbScrub(at: grabPt)
+        // Redraw with isDraggingThumb == true so thumb expands from 34pt to 44pt!
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        // Stationary drag at exact same finger location must produce 0.0 pt displacement!
+        lab.updateThumbScrub(at: grabPt)
+        XCTAssertEqual(lab.scroll.offset, beforeGrab, accuracy: 0.01, "Stationary drag after thumb expansion (34->44pt) must produce 0.0 pt jump")
+        lab.updateThumbScrub(at: CGPoint(x: lab.scrubThumbRect.midX, y: lab.scrubTrackRect.maxY + 40))
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        XCTAssertEqual(lab.scrollFraction, 1.0, accuracy: 0.0001, "Dragging thumb to bottom of track must stay pinned at 100% after redraw")
+        lab.endThumbScrub()
+
+        // 2b. Verify stationary thumb grab 500 pt before End produces 0.0 pt jump (NO false 0.9999 pin!)
+        lab.jumpToFraction(1.0)
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        lab.handleTouchScroll(deltaY: 0, began: true, ended: false)
+        lab.handleTouchScroll(deltaY: -500, began: false, ended: false)
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true)
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        XCTAssertFalse(lab.isPinnedToBottom)
+        let nearEndOffset = lab.scroll.offset
+        let nearEndPt = CGPoint(x: lab.scrubThumbRect.midX, y: lab.scrubThumbRect.midY)
+        lab.beginThumbScrub(at: nearEndPt)
+        _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: false)
+        lab.updateThumbScrub(at: nearEndPt)
+        XCTAssertEqual(lab.scroll.offset, nearEndOffset, accuracy: 0.01, "Stationary thumb grab 500pt before End must produce 0.0 pt jump")
+        XCTAssertFalse(lab.isPinnedToBottom)
+        lab.endThumbScrub()
+
+        // 2c. Verify backward scroll across a previously unresolved chunk NEVER jumps forward (P1-02)!
+        let wideVP = CGRect(x: 0, y: 120, width: 746, height: 167)
+        lab.recomputeChunkPrefixSums(widthPt: 680.0)
+        let chunkTarget = min(20, max(2, lab.chunks.count - 2))
+        lab.scroll.updateExtents(content: 10.0 + lab.totalContentHeight + 24.0, viewport: 165.0)
+        lab.scroll.snapTo(10.0 + lab.chunks[chunkTarget].yStart)
+        _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        let firstBeforeBack = lab.lastVisibleBlockRange.lowerBound
+        lab.handleTouchScroll(deltaY: 0, began: true, ended: false)
+        lab.handleTouchScroll(deltaY: -1, began: false, ended: false)
+        _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true)
+        XCTAssertLessThanOrEqual(lab.lastVisibleBlockRange.lowerBound, firstBeforeBack, "Scrolling backward 1pt across an unresolved chunk must NEVER jump forward")
+
+        // 2d. Verify hard downward flick from Top in compact 167pt landscape viewport produces ZERO blank frames (P2-04)!
+        lab.jumpToFraction(0.0)
+        _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        lab.handleTouchScroll(deltaY: 0, began: true, ended: false)
+        lab.handleTouchScroll(deltaY: -70, began: false, ended: false)
+        _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        lab.handleTouchScroll(deltaY: -100, began: false, ended: false)
+        _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        lab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: -5010)
+        for _ in 0..<8 {
+            _ = lab.step(dt: 1.0 / 60.0)
+            _ = renderMD(vp: wideVP, screen: CGSize(width: 746, height: 393), era: 5.0, light: false)
+        }
+        XCTAssertEqual(lab.blankFrameCount, 0, "Hard overscroll flick in 167pt compact landscape must never produce a blank frame")
+
+        // 3. Verify measured character-boundary wrap for long identifiers, URLs, strings, and Unicode!
+        let maxCodeW: Float = 260.0
+        let trickyLines = [
+            "let ultraLongIdentifierNameWithoutAnySpacesForZeroKitMetalPipelineValidationCheck = 42",
+            "const endpoint = \"https://spec.zerokit.dev/architecture/zero-copy-mmap-chunked-reflow/v2/report?mode=120hz&verify=true\"",
+            "let unicodeBanner = \"ZeroKit日本語テスト高速レンダリング検証文字列コンテナ境界チェック\""
+        ]
+        for rawLine in trickyLines {
+            let wrapped = lab.wrapCodeForTesting(raw: rawLine, maxLineWidthPt: maxCodeW, atlas: comp.atlas)
+            XCTAssertGreaterThan(wrapped.count, 1, "Oversized code token must wrap onto multiple lines: \(rawLine)")
+            let rejoined = wrapped.enumerated().map { idx, s in idx == 0 ? s : (s.hasPrefix("  ") ? String(s.dropFirst(2)) : s) }.joined()
+            XCTAssertEqual(rejoined, rawLine, "Wrapping must preserve 100% of characters without silent loss")
+            for wl in wrapped {
+                let w = Float(comp.atlas.measureWidth(text: wl, role: .mono, sizePt: 10.5))
+                XCTAssertLessThanOrEqual(w, maxCodeW + 14.0, "Wrapped code line must fit within code clip width: \(wl)")
+            }
+        }
+
+        // 4. Verify compact landscape viewport with horizontal safe areas (Dynamic Island / notch) draws cleanly!
+        let landscapeVP = CGRect(x: 0, y: 120, width: 852, height: 150)
+        _ = renderMD(vp: landscapeVP, screen: CGSize(width: 852, height: 393), era: 5.0, light: false, safeL: 59, safeR: 59)
+        XCTAssertGreaterThan(lab.lastDrawnBlockCount, 0)
+        XCTAssertLessThanOrEqual(lab.scrubTrackRect.maxX, 852 - 59, "Landscape fast-scrubber must respect right safe-area inset")
+
+        // 5. Verify 4.999 == 5.0 exact GPU pixel identity in BOTH Dark & Light AND Portrait & Landscape!
+        lab.jumpToFraction(0.5)
+        for light in [false, true] {
+            _ = renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: light)
+            let (img4999, _) = try comp.encodeOffscreen(scene: renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 4.999, light: light))
+            let (img5000, _) = try comp.encodeOffscreen(scene: renderMD(vp: portraitVP, screen: CGSize(width: 393, height: 852), era: 5.0, light: light))
+            XCTAssertEqual(extractRGBA(img4999), extractRGBA(img5000), "4.999 must render pixel-identically to 5.0 in Markdown (light=\(light))")
+        }
+
+        // 6. Verify 4.999 == 5.0 exact GPU pixel identity for 3D Book + Extruded 3D AR + Rotated Shards + Landscape on iOS timeline!
+        func render3DAndShards(vp: CGSize, arMode: Bool, era: Float, light: Bool) -> RenderScene {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: light, time: 1.0)
+            ctx.setEraProgress(era, timeline: .iOS)
+            let layer: RenderLayer = arMode ? .cardOverlays : .baseChrome
+            ctx.stage3D = StagePerspective3D(
+                amount: 1.0,
+                centerPt: SIMD2<Float>(Float(vp.width * 0.5), Float(vp.height * 0.5)),
+                pitchRad: arMode ? 0.03 : 0.34,
+                yawRad: arMode ? -0.22 : 0.14,
+                foldRad: arMode ? 0.0 : 0.13,
+                scaleFactor: arMode ? 1.02 : 0.84,
+                perspDistPt: 680,
+                glyphExtrudeDepthPt: arMode ? 10.0 : 0.0,
+                arCrystalStrength: arMode ? 1.0 : 0.0,
+                arDeskHorizonYPt: arMode ? Float(vp.height * 0.78) : 0.0,
+                layerMask: 1 << layer.rawValue
+            )
+            if !arMode {
+                ctx.addRect(CGRect(x: 32, y: 100, width: vp.width - 64, height: vp.height - 200), radiusPt: 10, fill: light ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1), layer: layer, bypassEraMorph: true)
+            }
+            ctx.drawText("Living Typography", xPt: 48, yPt: 140, role: .serifMedium, sizePt: 20.0, color: (arMode || !light) ? SIMD4(0.97, 0.985, 1.0, 0.99) : SIMD4(0.1, 0.1, 0.12, 1), layer: layer)
+            ctx.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 160, y: vp.height * 0.62), angleRad: 0.42) {
+                ctx.addRect(CGRect(x: 136, y: vp.height * 0.62 - 24, width: 48, height: 48), radiusPt: 4, fill: SIMD4(0.24, 0.56, 0.92, 0.95), border: SIMD4(1, 1, 1, 0.28), borderWidthPt: 0.6, layer: .cards)
+            }
+            ctx.addLiquidGlass(CGRect(x: 20, y: vp.height - 84, width: vp.width - 40, height: 56), radiusPt: 28, layer: .glassChrome)
+            return ctx.finishScene()
+        }
+        for (vp, arMode) in [(CGSize(width: 393, height: 852), false), (CGSize(width: 393, height: 852), true), (CGSize(width: 852, height: 393), true)] {
+            for light in [false, true] {
+                let (b4999, _) = try comp.encodeOffscreen(scene: render3DAndShards(vp: vp, arMode: arMode, era: 4.999, light: light))
+                let (b5000, _) = try comp.encodeOffscreen(scene: render3DAndShards(vp: vp, arMode: arMode, era: 5.0, light: light))
+                XCTAssertEqual(extractRGBA(b4999), extractRGBA(b5000), "4.999 must render pixel-identically to 5.0 (vp=\(vp), ar=\(arMode), light=\(light))")
+            }
+        }
+
+        lab.releaseMappedBuffer()
+    }
+
+    func testPortraitStagePerspective3DRoundTrip() {
+        let book3D = StagePerspective3D(
+            amount: 1.0,
+            centerPt: SIMD2<Float>(201, 420),
+            pitchRad: 0.34,
+            yawRad: 0.14,
+            foldRad: 0.12,
+            scaleFactor: 0.84,
+            perspDistPt: 680,
+            glyphExtrudeDepthPt: 0,
+            arCrystalStrength: 0,
+            arDeskHorizonYPt: 0,
+            layerMask: 1 << RenderLayer.baseChrome.rawValue
+        )
+        for pt in [CGPoint(x: 110, y: 280), CGPoint(x: 201, y: 420), CGPoint(x: 295, y: 540)] {
+            let proj = book3D.project(pagePt: pt, liftZPt: 2.0)
+            let inv = book3D.unproject(screenPt: proj.screenPt, liftZPt: 2.0)
+            XCTAssertEqual(Double(inv.x), Double(pt.x), accuracy: 0.15)
+            XCTAssertEqual(Double(inv.y), Double(pt.y), accuracy: 0.15)
+        }
+
+        // Exhaustive fixed-hinge 6-vertex 3D Book containment check across ALL reachable (yaw, pitch) poses!
+        let stage = CGRect(x: 14, y: 150, width: 374, height: 572) // iPhone 18 Pro 402x874 stage above y=724 Era Timeline!
+        let bookRect = stage.insetBy(dx: 4, dy: 4)
+        let target = stage.insetBy(dx: 5, dy: 5)
+        let hinge = SIMD2<Float>(Float(bookRect.midX), Float(bookRect.midY))
+        let boardPad: CGFloat = 5.0
+        let slabH: CGFloat = 6.0
+        let xL = bookRect.minX - boardPad, xM = bookRect.midX, xR = bookRect.maxX + boardPad
+        let yT = bookRect.minY - boardPad * 0.55, yB = max(bookRect.maxY + boardPad * 1.35, bookRect.maxY + slabH)
+        let vertices = [
+            CGPoint(x: xL, y: yT), CGPoint(x: xM, y: yT), CGPoint(x: xR, y: yT),
+            CGPoint(x: xL, y: yB), CGPoint(x: xM, y: yB), CGPoint(x: xR, y: yB)
+        ]
+        for yaw: Float in stride(from: -0.56, through: 0.56, by: 0.14) {
+            for pitch: Float in stride(from: 0.14, through: 0.56, by: 0.10) {
+                var scale: Float = 0.90
+                let availL = CGFloat(hinge.x) - target.minX
+                let availR = target.maxX - CGFloat(hinge.x)
+                let availT = CGFloat(hinge.y) - target.minY
+                let availB = target.maxY - CGFloat(hinge.y)
+                for _ in 0..<3 {
+                    let cand = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, arCrystalStrength: 0, arDeskHorizonYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
+                    var ratio: CGFloat = 1.0
+                    for v in vertices {
+                        let p = cand.project(pagePt: v).screenPt
+                        let dx = p.x - CGFloat(hinge.x), dy = p.y - CGFloat(hinge.y)
+                        if dx < -0.5 { ratio = min(ratio, availL / (-dx)) }
+                        if dx > 0.5 { ratio = min(ratio, availR / dx) }
+                        if dy < -0.5 { ratio = min(ratio, availT / (-dy)) }
+                        if dy > 0.5 { ratio = min(ratio, availB / dy) }
+                    }
+                    if ratio >= 0.999 { break }
+                    scale = max(0.32, scale * Float(ratio * 0.992))
+                }
+                let fitted = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, arCrystalStrength: 0, arDeskHorizonYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
+                for v in vertices {
+                    let p = fitted.project(pagePt: v).screenPt
+                    XCTAssertGreaterThanOrEqual(p.x, target.minX - 0.5, "Book vertex clipped left at yaw=\(yaw) pitch=\(pitch)")
+                    XCTAssertLessThanOrEqual(p.x, target.maxX + 0.5, "Book vertex clipped right at yaw=\(yaw) pitch=\(pitch)")
+                    XCTAssertGreaterThanOrEqual(p.y, target.minY - 0.5, "Book vertex clipped top at yaw=\(yaw) pitch=\(pitch)")
+                    XCTAssertLessThanOrEqual(p.y, target.maxY + 0.5, "Book vertex clipped bottom into Era Timeline at yaw=\(yaw) pitch=\(pitch)")
+                }
+            }
+        }
+
+        // Exhaustive 8-corner extruded 3D AR containment check across ALL reachable (yaw, pitch) poses!
+        let arCenter = SIMD2<Float>(Float(stage.midX), Float(stage.midY))
+        let arTarget = stage.insetBy(dx: 6, dy: 6)
+        let arBox = CGRect(x: stage.midX - 158, y: stage.minY + 30, width: 316, height: 390)
+        let arCorners = [
+            CGPoint(x: arBox.minX, y: arBox.minY), CGPoint(x: arBox.maxX, y: arBox.minY),
+            CGPoint(x: arBox.minX, y: arBox.maxY), CGPoint(x: arBox.maxX, y: arBox.maxY)
+        ]
+        for yaw: Float in stride(from: -0.58, through: 0.20, by: 0.13) {
+            for pitch: Float in stride(from: -0.17, through: 0.19, by: 0.09) {
+                var scale: Float = 1.03
+                let availL = CGFloat(arCenter.x) - arTarget.minX
+                let availR = arTarget.maxX - CGFloat(arCenter.x)
+                let availT = CGFloat(arCenter.y) - arTarget.minY
+                let availB = arTarget.maxY - CGFloat(arCenter.y)
+                for _ in 0..<3 {
+                    let cand = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, arCrystalStrength: 1.0, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                    var ratio: CGFloat = 1.0
+                    for liftZ in [Float(0.0), Float(9.5)] {
+                        for c in arCorners {
+                            let p = cand.project(pagePt: c, liftZPt: liftZ).screenPt
+                            let dx = p.x - CGFloat(arCenter.x), dy = p.y - CGFloat(arCenter.y)
+                            if dx < -0.5 { ratio = min(ratio, availL / (-dx)) }
+                            if dx > 0.5 { ratio = min(ratio, availR / dx) }
+                            if dy < -0.5 { ratio = min(ratio, availT / (-dy)) }
+                            if dy > 0.5 { ratio = min(ratio, availB / dy) }
+                        }
+                    }
+                    if ratio >= 0.999 { break }
+                    scale = max(0.45, scale * Float(ratio * 0.99))
+                }
+                let fittedAR = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, arCrystalStrength: 1.0, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                for liftZ in [Float(0.0), Float(9.5)] {
+                    for c in arCorners {
+                        let p = fittedAR.project(pagePt: c, liftZPt: liftZ).screenPt
+                        XCTAssertGreaterThanOrEqual(p.y, arTarget.minY - 0.5, "Extruded AR title clipped top at yaw=\(yaw) pitch=\(pitch) liftZ=\(liftZ)")
+                        XCTAssertGreaterThanOrEqual(p.x, arTarget.minX - 0.5, "Extruded AR title clipped left at yaw=\(yaw) pitch=\(pitch)")
+                        XCTAssertLessThanOrEqual(p.x, arTarget.maxX + 0.5, "Extruded AR title clipped right at yaw=\(yaw) pitch=\(pitch)")
+                    }
+                }
+            }
+        }
+
+        // Book <-> AR crossfade union containment check (P1-01): ALL 14 union vertices (6 book + 8 extruded AR) stay inside stage!
+        for (t3D, tAR) in [(Float(0.513), Float(0.437)), (Float(0.346), Float(0.600)), (Float(0.219), Float(0.730))] {
+            let tAREase = tAR * tAR * (3.0 - 2.0 * tAR)
+            let eff = max(t3D, tAR)
+            let pitch = 0.34 * t3D + 0.03 * tAREase + 0.20 * eff
+            let yaw = -0.22 * tAREase + 0.34 * eff
+            let fold = 0.13 * t3D
+            let extrude = 9.5 * tAREase
+            var unionPts: [(CGPoint, Float)] = vertices.map { ($0, 0.0) }
+            for liftZ in [Float(0.0), extrude] {
+                for c in arCorners { unionPts.append((c, liftZ)) }
+            }
+            var scale: Float = 1.03
+            let availL = CGFloat(hinge.x) - target.minX
+            let availR = target.maxX - CGFloat(hinge.x)
+            let availT = CGFloat(hinge.y) - target.minY
+            let availB = target.maxY - CGFloat(hinge.y)
+            for _ in 0..<3 {
+                let cand = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, arCrystalStrength: tAREase, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                var ratio: CGFloat = 1.0
+                for (pt, lz) in unionPts {
+                    let p = cand.project(pagePt: pt, liftZPt: lz).screenPt
+                    let dx = p.x - CGFloat(hinge.x), dy = p.y - CGFloat(hinge.y)
+                    if dx < -0.5 { ratio = min(ratio, availL / (-dx)) }
+                    if dx > 0.5 { ratio = min(ratio, availR / dx) }
+                    if dy < -0.5 { ratio = min(ratio, availT / (-dy)) }
+                    if dy > 0.5 { ratio = min(ratio, availB / dy) }
+                }
+                if ratio >= 0.999 { break }
+                scale = max(0.32, scale * Float(ratio * 0.992))
+            }
+            let fittedCross = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, arCrystalStrength: tAREase, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+            for (pt, lz) in unionPts {
+                let p = fittedCross.project(pagePt: pt, liftZPt: lz).screenPt
+                XCTAssertGreaterThanOrEqual(p.x, target.minX - 0.5, "Crossfade clipped left at t3D=\(t3D) tAR=\(tAR)")
+                XCTAssertLessThanOrEqual(p.x, target.maxX + 0.5, "Crossfade clipped right at t3D=\(t3D) tAR=\(tAR)")
+                XCTAssertGreaterThanOrEqual(p.y, target.minY - 0.5, "Crossfade clipped top at t3D=\(t3D) tAR=\(tAR)")
+                XCTAssertLessThanOrEqual(p.y, target.maxY + 0.5, "Crossfade clipped bottom into Era Timeline at t3D=\(t3D) tAR=\(tAR)")
+            }
+        }
+    }
 }

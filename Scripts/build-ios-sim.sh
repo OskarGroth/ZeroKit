@@ -30,11 +30,12 @@ mkdir -p "$APP/Photos"
 SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -parse-as-library \
     "$ROOT/Sources/ZeroKitShowcase/Labs/Lab3_StreamingTranscript.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab3_Markdown100MBMobile.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Labs/Lab13_Calendar36k.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
     "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" \
     -framework UIKit -framework Metal -framework QuartzCore -framework CoreText \
-    -framework CoreGraphics -framework ImageIO -framework CoreVideo -framework AVFoundation -framework IOSurface -framework SwiftUI \
+    -framework CoreGraphics -framework ImageIO -framework CoreVideo -framework AVFoundation -framework IOSurface -framework SwiftUI -framework CoreMotion \
     -o "$APP/ZeroKitIOSShowcase"
 
 cp -R "$ROOT/Sources/ZeroKitShowcase/Resources/Photos/"* "$APP/Photos/"

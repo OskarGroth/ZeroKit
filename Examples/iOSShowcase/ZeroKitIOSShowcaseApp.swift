@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMotion
 import Foundation
 import ImageIO
 import Metal
@@ -97,12 +98,44 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
 
     enum ListsSubmode: Int {
         case stream = 0
-        case swipe = 1
+        case markdown100MB = 1
+        case swipe = 2
     }
 
     enum GridSubmode: Int {
         case calendar = 0
         case gallery = 1
+    }
+
+    enum GlassSubmode: Int {
+        case liquid = 0
+        case shatter = 1
+    }
+
+    enum ReflowMode: Int {
+        case flat2D = 0
+        case book3D = 1
+        case ar3D = 2
+    }
+
+    enum ShatterState: Equatable {
+        case intact
+        case exploded
+        case reforming
+    }
+
+    struct Shard144 {
+        let row: Int
+        let col: Int
+        var x: Float
+        var y: Float
+        var vx: Float
+        var vy: Float
+        var angle: Float
+        var angularVel: Float
+        let seed: Float
+        var sleepTimer: Float = 0
+        var isSleeping: Bool = false
     }
 
     struct SwipeRow {
@@ -136,9 +169,13 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case vertical
         case horizontalRow(Int)
         case streamScroll
+        case mdScroll
+        case mdScrubber
         case calFilterScroll
         case calPan2D
         case orbDrag
+        case reflowOrbit
+        case shatterSwirl
         case frostSlider
     }
 
@@ -146,10 +183,28 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     var activeTab: Tab = .lists
     var listsSubmode: ListsSubmode = .stream
     var gridSubmode: GridSubmode = .calendar
+    var glassSubmode: GlassSubmode = .liquid
+    var reflowMode: ReflowMode = .flat2D
     private var tabIndicatorSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.82, initial: 0)
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
     private let hapticMedium = UIImpactFeedbackGenerator(style: .medium)
     private let hapticSelection = UISelectionFeedbackGenerator()
+
+    // CoreMotion Gyroscope (Reflow 3D/AR) + Accelerometer Gravity (Glass Shatter) — strictly stopped at idle/other tabs!
+    private let motionManager = CMMotionManager()
+    private var isMotionRunning: Bool = false
+    private var isMotionLowPower: Bool = false
+    private var lastMotionChangeTime: CFTimeInterval = 0
+    private var isViewVisible: Bool = false
+    private var isAppActive: Bool = true
+    private var lastMotionOrientation: UIInterfaceOrientation = .unknown
+    private var gyroRefPitch: Double? = nil
+    private var gyroRefRoll: Double? = nil
+    private var gyroYawOffset: Float = 0
+    private var gyroPitchOffset: Float = 0
+    private var tiltGravity = SIMD2<Float>(0, 320)
+    private var lastAppliedTiltGravity = SIMD2<Float>(0, 320)
+    private var lastShatterStepGravity = SIMD2<Float>(0, 320)
 
     enum ActiveChromeEra: Equatable {
         case mac1984
@@ -205,7 +260,11 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     let streamLab = StreamingTranscriptLab()
     private var streamViewportRect: CGRect = .zero
 
-    // Tab 1B: Tactile iOS Swipe Actions Inbox (0 UITableView / 0 UICollectionView)
+    // Tab 1B: 100 MB Zero-Copy mmap Markdown (~500k blocks · 0 blanks)
+    let markdownLab = MobileMarkdown100MBLab()
+    private var markdownViewportRect: CGRect = .zero
+
+    // Tab 1C: Tactile iOS Swipe Actions Inbox (0 UITableView / 0 UICollectionView)
     private var swipeRows: [SwipeRow] = []
     private var swipeScroll = ScrollAxisState()
     private var swipeListClip: CGRect = .zero
@@ -242,7 +301,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var gridHeroOrigin: CGRect = .zero
     private var gridHeroSpring = Spring1D.apple(response: 0.34, dampingFraction: 0.86, initial: 0)
 
-    // Tab 3: iOS Liquid Glass + smin Metaballs
+    // Tab 3: iOS Liquid Glass + smin Metaballs + 144-Shard Rigid-Body Shatter
     private var glassPhotoIdx: Int = 0
     private var glassAutoOrbit: Bool = true
     private var glassOrbitTime: Float = 0
@@ -254,28 +313,60 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var glassOrbitBtnRect: CGRect = .zero
     private var glassStageRect: CGRect = .zero
 
-    // Tab 4: 120 Hz Touch Silhouette Text Reflow
+    private var shatterState: ShatterState = .intact
+    private var shatterNeedsFinalSettleFrame: Bool = false
+    private var shatterElapsedSinceWake: Float = 0
+    private var shatterShards: [Shard144] = []
+    private let shatterCols: Int = 12
+    private let shatterRows: Int = 12
+    private var shatterCardRect: CGRect = .zero
+    private var shatterStageRect: CGRect = .zero
+    private var shatterSwirlPt: CGPoint? = nil
+    private var shatterLastSwirlTime: CFTimeInterval = -10
+    private var pendingDemoShatter: Bool = false
+
+    // Tab 4: 120 Hz Touch Silhouette Text Reflow (2D / 3D Open Book / 3D AR Crystal)
     private var reflowAutoDrift: Bool = true
     private var reflowOrbCenter = SIMD2<Float>(196, 330)
-    private var reflowOrbVel = SIMD2<Float>(135, 92)
+    private var reflowOrbVel = SIMD2<Float>(120, 82)
+    private var reflowOrbGrabOffset = SIMD2<Float>(0, 0)
+    private var reflowPageVel = SIMD2<Float>(0, 0)
     private var reflowOrbSpin: Float = 0.45
-    private let reflowOrbR: Float = 48
+    private var reflowActiveOrbRadius: Float = 40
+    private var reflowBodyRect: CGRect = .zero
+    private var reflowPageIndex: Int = 0
+    private var reflowPageCount: Int = 1
+    private var reflowPagerRect: CGRect = .zero
     private var reflowStageRect: CGRect = .zero
-    private var reflowDriftBtnRect: CGRect = .zero
+    private var reflowActiveStage3D: StagePerspective3D = .flat
+    private var reflowProjectedOrbCenter: CGPoint = .zero
+    private var reflowProjectedOrbRadius: Float = 44
+    private var reflow3DSpring = Spring1D.apple(response: 0.42, dampingFraction: 0.86, initial: 0)
+    private var reflowARSpring = Spring1D.apple(response: 0.46, dampingFraction: 0.86, initial: 0)
+    private var reflowOrbitYawSpring = Spring1D.apple(response: 0.34, dampingFraction: 0.84, initial: 0)
+    private var reflowOrbitPitchSpring = Spring1D.apple(response: 0.34, dampingFraction: 0.84, initial: 0)
+    private var reflowOrbitAutoTime: Float = 0
     private var reflowWords: [(word: String, w: Float)] = []
     private var reflowSpaceW: Float = 4
     private var reflowCachedSize: CGFloat = 0
+    private var reflowCachedIsAR: Bool = false
 
     private let reflowText = """
 Typography has always lived inside rigid rectangles. From movable lead type in fifteenth-century Mainz to modern mobile layout engines, words waited inside neat boxes while images sat politely beside them.
 
-In 1957, Josef Müller-Brockmann argued that the typographic grid was not a cage, but an optical instrument for guiding the reader's eye.
+In 1957, Josef Müller-Brockmann argued that the typographic grid was not a cage, but an optical instrument for guiding the reader's eye across space and rhythm.
 
-Yet printed paper had one physical constraint that digital glass never inherited: ink dries once. On a 120 Hz ProMotion display, the measure of every line can respond to touch the same way water yields to a pebble.
+Yet printed paper had one physical constraint that digital glass never inherited: ink dries once. On a 120 Hz ProMotion display, every line can respond to touch the way water yields to a pebble.
 
-Drag this refractive glass sphere anywhere across the page, or flick it softly toward the screen edges. Every Retina serif line parts smoothly around your finger inside a single Metal view — zero UIKit, zero SwiftUI, zero frame drops.
+Drag this refractive glass sphere anywhere across the spread, or flick it softly toward the edges. Every Retina serif line parts around your finger inside a single Metal view — zero UIKit, zero SwiftUI, zero frame drops.
 
-Release the sphere and let momentum carry it across the spread. Once you own the entire rendering stack, you can build any interaction you imagine.
+In 3D Book mode, both pages fold around a true perspective spine with feathered ambient occlusion, hardcover cloth boards, and ray-plane touch unprojection locked 1:1 under your fingertip.
+"""
+
+    private let reflowARText = """
+Typography has always lived inside rigid rectangles, waiting politely inside flat panes of glass.
+
+On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardware Z-buffered extruded crystal hovering above walnut grain — complete with live mirrored reflections, optical caustics, and touch-responsive silhouette reflow.
 """
 
     init() {
@@ -283,9 +374,559 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         calendarLab.configureForMobile(defaultVisibleDays: 3.0, defaultHourHeight: 66.0)
         resetSwipeRows(animated: false)
         buildGridItems()
+        rebuildShatterGrid(cardRect: .zero)
         hapticLight.prepare()
         hapticMedium.prepare()
         hapticSelection.prepare()
+    }
+
+    deinit {
+        motionManager.stopDeviceMotionUpdates()
+    }
+
+    func setViewVisible(_ visible: Bool) {
+        guard isViewVisible != visible else { return }
+        isViewVisible = visible
+        syncMotionManager()
+    }
+
+    func setAppActive(_ active: Bool) {
+        guard isAppActive != active else { return }
+        isAppActive = active
+        syncMotionManager()
+    }
+
+    func setReflowMode(_ mode: ReflowMode, snap: Bool = false) {
+        reflowMode = mode
+        let target3D: Float = (mode == .book3D) ? 1.0 : 0.0
+        let targetAR: Float = (mode == .ar3D) ? 1.0 : 0.0
+        if snap {
+            reflow3DSpring.snap(to: target3D)
+            reflowARSpring.snap(to: targetAR)
+        } else {
+            reflow3DSpring.animate(to: target3D)
+            reflowARSpring.animate(to: targetAR)
+        }
+        gyroRefPitch = nil
+        gyroRefRoll = nil
+        if mode == .flat2D {
+            gyroYawOffset = 0
+            gyroPitchOffset = 0
+            if snap {
+                reflowOrbitYawSpring.snap(to: 0)
+                reflowOrbitPitchSpring.snap(to: 0)
+            } else {
+                reflowOrbitYawSpring.animate(to: 0)
+                reflowOrbitPitchSpring.animate(to: 0)
+            }
+        }
+        syncMotionManager()
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    func setGlassSubmode(_ mode: GlassSubmode) {
+        guard glassSubmode != mode else { return }
+        glassSubmode = mode
+        syncMotionManager()
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    func setListsSubmode(_ mode: ListsSubmode) {
+        guard listsSubmode != mode else { return }
+        listsSubmode = mode
+        if mode == .markdown100MB {
+            markdownLab.ensureLoadedAsync { [weak self] in
+                self?.canvasView?.requestRender(immediateWake: true)
+            }
+        } else {
+            markdownLab.isAutoScrubbing = false
+        }
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    // MARK: - CoreMotion Gyroscope Parallax (Reflow 3D/AR) & Tilt Gravity (Glass Shatter)
+
+    /// Exact Apple `UIInterfaceOrientation` screen-space gravity transform (`+X` right, `+Y` down on screen).
+    static func screenSpaceGravity(gx: Double, gy: Double, orientation: UIInterfaceOrientation) -> SIMD2<Float> {
+        let rawGX: Float
+        let rawGY: Float
+        switch orientation {
+        case .landscapeLeft:
+            rawGX = Float(gy) * 520.0
+            rawGY = Float(gx) * 520.0
+        case .landscapeRight:
+            rawGX = Float(-gy) * 520.0
+            rawGY = Float(-gx) * 520.0
+        case .portraitUpsideDown:
+            rawGX = Float(-gx) * 520.0
+            rawGY = Float(gy) * 520.0
+        default:
+            rawGX = Float(gx) * 520.0
+            rawGY = Float(-gy) * 520.0
+        }
+        return SIMD2<Float>(max(-560, min(560, rawGX)), max(-560, min(560, rawGY)))
+    }
+
+    @inline(__always)
+    static func wrappedAngleDelta(_ angle: Double, reference: Double) -> Float {
+        let d = angle - reference
+        return Float(atan2(sin(d), cos(d)))
+    }
+
+    func syncMotionManager() {
+        let isEligible = isViewVisible && isAppActive
+        let wantReflowGyro = isEligible && activeTab == .reflow && reflowMode != .flat2D
+        let wantShatterGravity = isEligible && activeTab == .glass && glassSubmode == .shatter && shatterState == .exploded
+        let wantMotion = (wantReflowGyro || wantShatterGravity) && motionManager.isDeviceMotionAvailable
+
+        if !wantMotion {
+            if isMotionRunning {
+                motionManager.stopDeviceMotionUpdates()
+                isMotionRunning = false
+                isMotionLowPower = false
+            }
+            gyroRefPitch = nil
+            gyroRefRoll = nil
+            lastMotionOrientation = .unknown
+            if !wantShatterGravity {
+                tiltGravity = SIMD2<Float>(0, 320)
+                lastAppliedTiltGravity = tiltGravity
+                lastShatterStepGravity = tiltGravity
+            }
+            return
+        }
+
+        if !isMotionRunning {
+            motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+            isMotionLowPower = false
+            lastMotionChangeTime = CACurrentMediaTime()
+            motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                MainActor.assumeIsolated {
+                    self?.handleDeviceMotion(motion)
+                }
+            }
+            isMotionRunning = true
+        }
+    }
+
+    private func handleDeviceMotion(_ motion: CMDeviceMotion?) {
+        guard isViewVisible, isAppActive, let motion else {
+            syncMotionManager()
+            return
+        }
+        let now = CACurrentMediaTime()
+        let orientation = canvasView?.window?.windowScene?.interfaceOrientation ?? .portrait
+        if orientation != lastMotionOrientation {
+            lastMotionOrientation = orientation
+            gyroRefRoll = nil
+            gyroRefPitch = nil
+        }
+
+        if activeTab == .reflow && reflowMode != .flat2D {
+            let roll = motion.attitude.roll
+            let pitch = motion.attitude.pitch
+            if gyroRefRoll == nil || gyroRefPitch == nil {
+                gyroRefRoll = roll
+                gyroRefPitch = pitch
+                lastMotionChangeTime = now
+                return
+            }
+            let rawDRoll = Self.wrappedAngleDelta(roll, reference: gyroRefRoll ?? roll)
+            let rawDPitch = Self.wrappedAngleDelta(pitch, reference: gyroRefPitch ?? pitch)
+            let screenDRoll: Float
+            let screenDPitch: Float
+            switch orientation {
+            case .landscapeLeft:
+                screenDRoll = rawDPitch
+                screenDPitch = -rawDRoll
+            case .landscapeRight:
+                screenDRoll = -rawDPitch
+                screenDPitch = rawDRoll
+            case .portraitUpsideDown:
+                screenDRoll = -rawDRoll
+                screenDPitch = -rawDPitch
+            default:
+                screenDRoll = rawDRoll
+                screenDPitch = rawDPitch
+            }
+            let targetYaw = max(-0.22, min(0.22, screenDRoll * 0.38))
+            let targetPitch = max(-0.14, min(0.14, screenDPitch * 0.28))
+            let nextYaw = gyroYawOffset + (targetYaw - gyroYawOffset) * 0.14
+            let nextPitch = gyroPitchOffset + (targetPitch - gyroPitchOffset) * 0.14
+            if abs(nextYaw - gyroYawOffset) > 0.0025 || abs(nextPitch - gyroPitchOffset) > 0.0025 {
+                gyroYawOffset = nextYaw
+                gyroPitchOffset = nextPitch
+                lastMotionChangeTime = now
+                if isMotionLowPower {
+                    motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+                    isMotionLowPower = false
+                }
+                canvasView?.requestRender()
+            } else if !isMotionLowPower && (now - lastMotionChangeTime) > 1.2 {
+                // Drop to ultra-low-power 8 Hz stationary wake check when phone rests still!
+                motionManager.deviceMotionUpdateInterval = 1.0 / 8.0
+                isMotionLowPower = true
+            }
+            return
+        }
+
+        if activeTab == .glass && glassSubmode == .shatter && shatterState == .exploded {
+            let g = motion.gravity
+            let clamped = Self.screenSpaceGravity(gx: g.x, gy: g.y, orientation: orientation)
+            let nextG = tiltGravity + (clamped - tiltGravity) * 0.18
+            if length(nextG - lastAppliedTiltGravity) > 12.0 {
+                tiltGravity = nextG
+                lastAppliedTiltGravity = nextG
+                lastMotionChangeTime = now
+                wakeShatterShards()
+                if isMotionLowPower {
+                    motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+                    isMotionLowPower = false
+                }
+                canvasView?.requestRender()
+            } else {
+                tiltGravity = nextG
+                if !isMotionLowPower && (now - lastMotionChangeTime) > 1.2 {
+                    motionManager.deviceMotionUpdateInterval = 1.0 / 8.0
+                    isMotionLowPower = true
+                }
+            }
+            return
+        }
+
+        // Defensive shutdown if state changed out from under a queued CoreMotion sample
+        syncMotionManager()
+    }
+
+    // MARK: - 144-Shard Rigid-Body Shatter Helpers (12x12 Orientation-Preserving Grid + Non-Collapsing Pile!)
+
+    private func wakeShatterShards() {
+        shatterElapsedSinceWake = 0
+        for i in 0..<shatterShards.count {
+            shatterShards[i].isSleeping = false
+            shatterShards[i].sleepTimer = 0
+        }
+    }
+
+    private func rebuildShatterGrid(cardRect: CGRect) {
+        let cw = cardRect.width > 10 ? Float(cardRect.width) / Float(shatterCols) : 0
+        let ch = cardRect.height > 10 ? Float(cardRect.height) / Float(shatterRows) : 0
+        shatterShards.removeAll(keepingCapacity: true)
+        shatterShards.reserveCapacity(shatterCols * shatterRows)
+        for r in 0..<shatterRows {
+            for c in 0..<shatterCols {
+                let x = Float(cardRect.minX) + Float(c) * cw
+                let y = Float(cardRect.minY) + Float(r) * ch
+                shatterShards.append(Shard144(row: r, col: c, x: x, y: y, vx: 0, vy: 0, angle: 0, angularVel: 0, seed: Float(r * shatterCols + c) * 0.21))
+            }
+        }
+    }
+
+    func triggerShatterExplosion(originPt: CGPoint? = nil) {
+        guard shatterCardRect.width > 20, shatterCardRect.height > 20 else {
+            pendingDemoShatter = true
+            return
+        }
+        shatterState = .exploded
+        shatterNeedsFinalSettleFrame = false
+        shatterElapsedSinceWake = 0
+        lastShatterStepGravity = tiltGravity
+        let cw = Float(shatterCardRect.width) / Float(shatterCols)
+        let ch = Float(shatterCardRect.height) / Float(shatterRows)
+        let epicX = Float(originPt?.x ?? shatterCardRect.midX)
+        let epicY = Float(originPt?.y ?? shatterCardRect.midY)
+
+        for i in 0..<shatterShards.count {
+            let hx = Float(shatterCardRect.minX) + Float(shatterShards[i].col) * cw
+            let hy = Float(shatterCardRect.minY) + Float(shatterShards[i].row) * ch
+            if abs(shatterShards[i].x) < 0.01 && abs(shatterShards[i].y) < 0.01 {
+                shatterShards[i].x = hx
+                shatterShards[i].y = hy
+            }
+            let cx = shatterShards[i].x + cw * 0.5
+            let cy = shatterShards[i].y + ch * 0.5
+            let dx = cx - epicX
+            let dy = cy - epicY
+            let dist = max(12.0, hypotf(dx, dy))
+            let ang = atan2f(dy, dx) + sinf(shatterShards[i].seed * 3.1) * 0.42
+            let impulse = 190.0 + max(0, 220.0 - dist * 0.65) + Float((i * 37) % 90)
+            shatterShards[i].vx = cosf(ang) * impulse
+            shatterShards[i].vy = sinf(ang) * impulse - 95.0
+            let spinSign: Float = ((i & 1) == 0) ? 1.0 : -1.0
+            shatterShards[i].angularVel = spinSign * (1.8 + Float((i * 29) % 40) * 0.09)
+            shatterShards[i].sleepTimer = 0
+            shatterShards[i].isSleeping = false
+        }
+        hapticMedium.impactOccurred()
+        syncMotionManager()
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    func triggerShatterReform() {
+        shatterState = .reforming
+        shatterNeedsFinalSettleFrame = true
+        shatterSwirlPt = nil
+        wakeShatterShards()
+        hapticLight.impactOccurred()
+        syncMotionManager()
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    private func stepShatterPhysics(dt rawDt: Float, now: CFTimeInterval) -> Bool {
+        guard shatterState != .intact, shatterCardRect.width > 20, shatterStageRect.width > 20, !shatterShards.isEmpty else {
+            return false
+        }
+        let cw = Float(shatterCardRect.width) / Float(shatterCols)
+        let ch = Float(shatterCardRect.height) / Float(shatterRows)
+        let halfDiag = hypotf(cw * 0.5, ch * 0.5)
+        let capReserve: Float = shatterStageRect.height < 180 ? 28.0 : 42.0
+        let minXBound = Float(shatterStageRect.minX) + (halfDiag - cw * 0.5) + 4.0
+        let maxXBound = max(minXBound + 4, Float(shatterStageRect.maxX) - cw - (halfDiag - cw * 0.5) - 4.0)
+        let minYBound = Float(shatterStageRect.minY) + (halfDiag - ch * 0.5) + 4.0
+        let maxYBound = max(minYBound + 4, Float(shatterStageRect.maxY) - capReserve - ch - (halfDiag - ch * 0.5))
+
+        let clampedDt = min(rawDt, 1.0 / 20.0)
+        let substeps = clampedDt > (1.0 / 55.0) ? 2 : 1
+        let dt = clampedDt / Float(substeps)
+
+        if shatterState == .reforming {
+            var active = false
+            for _ in 0..<substeps {
+                active = false
+                for i in 0..<shatterShards.count {
+                    let hx = Float(shatterCardRect.minX) + Float(shatterShards[i].col) * cw
+                    let hy = Float(shatterCardRect.minY) + Float(shatterShards[i].row) * ch
+                    let dx = hx - shatterShards[i].x
+                    let dy = hy - shatterShards[i].y
+                    var da = -shatterShards[i].angle.truncatingRemainder(dividingBy: Float.pi * 2.0)
+                    if da > Float.pi { da -= Float.pi * 2.0 }
+                    if da < -Float.pi { da += Float.pi * 2.0 }
+
+                    shatterShards[i].vx += (dx * 86.0 - shatterShards[i].vx * 13.5) * dt
+                    shatterShards[i].vy += (dy * 86.0 - shatterShards[i].vy * 13.5) * dt
+                    shatterShards[i].angularVel += (da * 78.0 - shatterShards[i].angularVel * 12.0) * dt
+                    shatterShards[i].x += shatterShards[i].vx * dt
+                    shatterShards[i].y += shatterShards[i].vy * dt
+                    shatterShards[i].angle += shatterShards[i].angularVel * dt
+
+                    if abs(dx) > 0.35 || abs(dy) > 0.35 || abs(shatterShards[i].vx) > 2.0 || abs(shatterShards[i].vy) > 2.0 || abs(da) > 0.015 || abs(shatterShards[i].angularVel) > 0.05 {
+                        active = true
+                    } else {
+                        shatterShards[i].x = hx
+                        shatterShards[i].y = hy
+                        shatterShards[i].vx = 0
+                        shatterShards[i].vy = 0
+                        shatterShards[i].angle = 0
+                        shatterShards[i].angularVel = 0
+                    }
+                }
+            }
+            if !active {
+                shatterState = .intact
+                syncMotionManager()
+                if shatterNeedsFinalSettleFrame {
+                    shatterNeedsFinalSettleFrame = false
+                    return true
+                }
+            }
+            return active
+        }
+
+        // Exploded state: pairwise shard collisions (non-collapsing realistic pile!) + timestep-independent friction + bounded < 4.5s settle!
+        let swirlActive = (shatterSwirlPt != nil) && ((now - shatterLastSwirlTime) < 0.25)
+        let gx = tiltGravity.x
+        let gy = tiltGravity.y
+        if swirlActive || length(tiltGravity - lastShatterStepGravity) > 18.0 {
+            wakeShatterShards()
+            lastShatterStepGravity = tiltGravity
+        }
+        shatterElapsedSinceWake += clampedDt
+
+        let gLen = max(1.0, hypotf(gx, gy))
+        let gDirX = gx / gLen
+        let gDirY = gy / gLen
+        let minSep = max(10.0, min(cw, ch) * 0.78)
+        let minSep2 = minSep * minSep
+        let count = shatterShards.count
+        var grounded = [Bool](repeating: false, count: count)
+        var contactPairs: [(Int, Int, Float)] = []
+        contactPairs.reserveCapacity(count * 3)
+        var anyAwake = false
+
+        for _ in 0..<substeps {
+            let airDrag = expf(-0.95 * dt)
+            let angDrag = expf(-2.2 * dt)
+            let wallFriction = expf(-9.5 * dt)
+            let tangFriction = 1.0 - expf(-16.0 * dt)
+            let lateDamp: Float = (!swirlActive && shatterElapsedSinceWake > 2.6) ? expf(-3.8 * dt) : 1.0
+            contactPairs.removeAll(keepingCapacity: true)
+
+            // 1. Integrate awake shards + wall boundaries (seed grounded ONLY from true boundary support!)
+            for i in 0..<count {
+                let onLeft = shatterShards[i].x <= minXBound + 0.8
+                let onRight = shatterShards[i].x >= maxXBound - 0.8
+                let onTop = shatterShards[i].y <= minYBound + 0.8
+                let onBot = shatterShards[i].y >= maxYBound - 0.8
+                grounded[i] = (gLen <= 40.0)
+                    || (gDirX < -0.15 && onLeft) || (gDirX > 0.15 && onRight)
+                    || (gDirY < -0.15 && onTop) || (gDirY > 0.15 && onBot)
+                if shatterShards[i].isSleeping && !swirlActive { continue }
+                if swirlActive, let pt = shatterSwirlPt {
+                    let dx = (shatterShards[i].x + cw * 0.5) - Float(pt.x)
+                    let dy = (shatterShards[i].y + ch * 0.5) - Float(pt.y)
+                    let dist2 = dx * dx + dy * dy + 220.0
+                    if dist2 < 24000 {
+                        let invD = 1.0 / sqrtf(dist2)
+                        let radial = 175000.0 / dist2
+                        let rx = dx * invD
+                        let ry = dy * invD
+                        let tx = -ry
+                        let ty = rx
+                        shatterShards[i].vx += (rx * radial + tx * radial * 0.65) * dt
+                        shatterShards[i].vy += (ry * radial + ty * radial * 0.65) * dt
+                        shatterShards[i].angularVel += ((rx * ty - ry * tx) * 4.5) * dt
+                        shatterShards[i].sleepTimer = 0
+                        shatterShards[i].isSleeping = false
+                    }
+                }
+                if shatterShards[i].isSleeping { continue }
+
+                shatterShards[i].vx = (shatterShards[i].vx + gx * dt) * airDrag * (grounded[i] ? lateDamp : 1.0)
+                shatterShards[i].vy = (shatterShards[i].vy + gy * dt) * airDrag * (grounded[i] ? lateDamp : 1.0)
+                shatterShards[i].angularVel = shatterShards[i].angularVel * angDrag * (grounded[i] ? lateDamp : 1.0)
+                shatterShards[i].x += shatterShards[i].vx * dt
+                shatterShards[i].y += shatterShards[i].vy * dt
+                shatterShards[i].angle += shatterShards[i].angularVel * dt
+
+                if shatterShards[i].x <= minXBound {
+                    shatterShards[i].x = minXBound
+                    shatterShards[i].vx = abs(shatterShards[i].vx) < 22 ? 0 : abs(shatterShards[i].vx) * 0.36
+                    shatterShards[i].vy *= wallFriction
+                    shatterShards[i].angularVel *= wallFriction
+                    if gDirX < -0.15 { grounded[i] = true }
+                } else if shatterShards[i].x >= maxXBound {
+                    shatterShards[i].x = maxXBound
+                    shatterShards[i].vx = abs(shatterShards[i].vx) < 22 ? 0 : -abs(shatterShards[i].vx) * 0.36
+                    shatterShards[i].vy *= wallFriction
+                    shatterShards[i].angularVel *= wallFriction
+                    if gDirX > 0.15 { grounded[i] = true }
+                }
+                if shatterShards[i].y <= minYBound {
+                    shatterShards[i].y = minYBound
+                    shatterShards[i].vy = abs(shatterShards[i].vy) < 22 ? 0 : abs(shatterShards[i].vy) * 0.36
+                    shatterShards[i].vx *= wallFriction
+                    shatterShards[i].angularVel *= wallFriction
+                    if gDirY < -0.15 { grounded[i] = true }
+                } else if shatterShards[i].y >= maxYBound {
+                    shatterShards[i].y = maxYBound
+                    shatterShards[i].vy = abs(shatterShards[i].vy) < 24 ? 0 : -abs(shatterShards[i].vy) * 0.34
+                    shatterShards[i].vx *= wallFriction
+                    shatterShards[i].angularVel *= wallFriction
+                    if gDirY > 0.15 { grounded[i] = true }
+                }
+            }
+
+            // 2. Pairwise shard-to-shard separation & timestep-independent contact impulse (prevents bottom-row collapse!)
+            for pass in 0..<2 {
+                for i in 0..<count {
+                    let xi = shatterShards[i].x
+                    let yi = shatterShards[i].y
+                    for j in (i + 1)..<count {
+                        let dx = shatterShards[j].x - xi
+                        if abs(dx) >= minSep * 1.15 { continue }
+                        let dy = shatterShards[j].y - yi
+                        if abs(dy) >= minSep * 1.15 { continue }
+                        let d2 = dx * dx + dy * dy
+                        if pass == 1 && d2 < (minSep * 1.14) * (minSep * 1.14) {
+                            let d = sqrtf(max(0.0001, d2))
+                            let nx = d2 > 0.0001 ? (dx / d) : cosf(Float(i + j))
+                            let ny = d2 > 0.0001 ? (dy / d) : sinf(Float(i + j))
+                            contactPairs.append((i, j, nx * gDirX + ny * gDirY))
+                        }
+                        if shatterShards[i].isSleeping && shatterShards[j].isSleeping { continue }
+                        if d2 >= minSep2 { continue }
+                        let dist = sqrtf(max(0.0001, d2))
+                        let nx: Float = d2 > 0.0001 ? (dx / dist) : cosf(Float(i + j))
+                        let ny: Float = d2 > 0.0001 ? (dy / dist) : sinf(Float(i + j))
+                        let overlap = (minSep - dist) * 0.52
+                        let wI: Float = shatterShards[i].isSleeping ? 0.0 : (shatterShards[j].isSleeping ? 1.0 : 0.5)
+                        let wJ: Float = 1.0 - wI
+                        shatterShards[i].x = max(minXBound, min(maxXBound, shatterShards[i].x - nx * overlap * wI * 2.0))
+                        shatterShards[i].y = max(minYBound, min(maxYBound, shatterShards[i].y - ny * overlap * wI * 2.0))
+                        shatterShards[j].x = max(minXBound, min(maxXBound, shatterShards[j].x + nx * overlap * wJ * 2.0))
+                        shatterShards[j].y = max(minYBound, min(maxYBound, shatterShards[j].y + ny * overlap * wJ * 2.0))
+
+                        let rvx = shatterShards[j].vx - shatterShards[i].vx
+                        let rvy = shatterShards[j].vy - shatterShards[i].vy
+                        let vn = rvx * nx + rvy * ny
+                        if vn < 0 {
+                            let imp = -(1.18) * vn
+                            shatterShards[i].vx -= nx * imp * wI
+                            shatterShards[i].vy -= ny * imp * wI
+                            shatterShards[j].vx += nx * imp * wJ
+                            shatterShards[j].vy += ny * imp * wJ
+                            // Timestep-independent tangential contact friction
+                            let tx = -ny
+                            let ty = nx
+                            let vt = (rvx * tx + rvy * ty) * tangFriction
+                            shatterShards[i].vx += tx * vt * wI
+                            shatterShards[i].vy += ty * vt * wI
+                            shatterShards[j].vx -= tx * vt * wJ
+                            shatterShards[j].vy -= ty * vt * wJ
+                        }
+                    }
+                }
+            }
+
+            // 2b. Full-convergence grounded support flood-fill from floor/walls upward through the pile (ZERO midair sleeping!)
+            for _ in 0..<count {
+                var changed = false
+                for (i, j, align) in contactPairs {
+                    if align > 0.18 && grounded[j] && !grounded[i] {
+                        grounded[i] = true
+                        changed = true
+                    } else if align < -0.18 && grounded[i] && !grounded[j] {
+                        grounded[j] = true
+                        changed = true
+                    }
+                }
+                if !changed { break }
+            }
+
+            // 3. Strictly grounded sleeping only! Unsupported shards ALWAYS keep falling until they join the pile!
+            anyAwake = false
+            for i in 0..<count {
+                if shatterShards[i].isSleeping {
+                    if !grounded[i] && gLen > 40.0 {
+                        // Wake immediately if support disappeared underneath!
+                        shatterShards[i].isSleeping = false
+                        shatterShards[i].sleepTimer = 0
+                        anyAwake = true
+                    }
+                    continue
+                }
+                let spd = hypotf(shatterShards[i].vx, shatterShards[i].vy)
+                let nearRest = grounded[i] && (
+                    (spd < 24.0 && abs(shatterShards[i].angularVel) < 0.50)
+                    || (!swirlActive && shatterElapsedSinceWake > 3.2 && spd < 42.0)
+                )
+                if nearRest {
+                    shatterShards[i].sleepTimer += dt
+                    if shatterShards[i].sleepTimer >= 0.20 || (!swirlActive && shatterElapsedSinceWake > 4.0) {
+                        shatterShards[i].vx = 0
+                        shatterShards[i].vy = 0
+                        shatterShards[i].angularVel = 0
+                        shatterShards[i].isSleeping = true
+                    } else {
+                        anyAwake = true
+                    }
+                } else {
+                    shatterShards[i].sleepTimer = 0
+                    anyAwake = true
+                }
+            }
+        }
+        return anyAwake
     }
 
     private func buildGridItems() {
@@ -350,13 +991,18 @@ Release the sphere and let momentum carry it across the spread. Once you own the
     func setInitialTab(_ tab: Tab) {
         activeTab = tab
         tabIndicatorSpring.snap(to: Float(tab.rawValue))
+        syncMotionManager()
     }
 
     func switchTab(_ tab: Tab) {
         guard tab != activeTab else { return }
+        if activeTab == .lists && listsSubmode == .markdown100MB {
+            markdownLab.isAutoScrubbing = false
+        }
         activeTab = tab
         tabIndicatorSpring.animate(to: Float(tab.rawValue))
         hapticSelection.selectionChanged()
+        syncMotionManager()
         canvasView?.requestRender(immediateWake: true)
     }
 
@@ -465,6 +1111,8 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             switch listsSubmode {
             case .stream:
                 if streamLab.step(dt: dt) { active = true }
+            case .markdown100MB:
+                if markdownLab.step(dt: dt) { active = true }
             case .swipe:
                 if swipeScroll.step(dt: dt) { active = true }
                 let lockedRow: Int? = if case .horizontalRow(let idx) = touchAxis { idx } else { nil }
@@ -494,42 +1142,63 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 }
             }
         case .glass:
-            if glassAutoOrbit {
-                glassOrbitTime += dt
-                glassOrbPos.x = cosf(glassOrbitTime * 1.45) * 96
-                glassOrbPos.y = sinf(glassOrbitTime * 2.10) * 68 - 20
-                active = true
-            } else if case .orbDrag = touchAxis {
-                active = true
-            } else if length(glassOrbVel) > 4.0 {
-                glassOrbPos += glassOrbVel * dt
-                glassOrbVel *= expf(-3.0 * dt)
-                let maxX = max(80, Float(glassStageRect.width) * 0.36)
-                let maxY = max(80, Float(glassStageRect.height) * 0.30)
-                if glassOrbPos.x < -maxX { glassOrbPos.x = -maxX; glassOrbVel.x = abs(glassOrbVel.x) * 0.78 }
-                if glassOrbPos.x > maxX { glassOrbPos.x = maxX; glassOrbVel.x = -abs(glassOrbVel.x) * 0.78 }
-                if glassOrbPos.y < -maxY { glassOrbPos.y = -maxY; glassOrbVel.y = abs(glassOrbVel.y) * 0.78 }
-                if glassOrbPos.y > maxY { glassOrbPos.y = maxY; glassOrbVel.y = -abs(glassOrbVel.y) * 0.78 }
-                active = true
+            switch glassSubmode {
+            case .liquid:
+                let gm = liquidGlassMetrics(for: glassStageRect)
+                if glassAutoOrbit {
+                    glassOrbitTime += dt
+                    glassOrbPos.x = cosf(glassOrbitTime * 1.45) * min(96.0, gm.maxOffX)
+                    glassOrbPos.y = sinf(glassOrbitTime * 2.10) * min(68.0, gm.maxOffY)
+                    active = true
+                } else if case .orbDrag = touchAxis {
+                    active = true
+                } else if length(glassOrbVel) > 4.0 {
+                    glassOrbPos += glassOrbVel * dt
+                    glassOrbVel *= expf(-3.0 * dt)
+                    let maxX = max(8.0, gm.maxOffX)
+                    let maxY = max(8.0, gm.maxOffY)
+                    if glassOrbPos.x < -maxX { glassOrbPos.x = -maxX; glassOrbVel.x = abs(glassOrbVel.x) * 0.78 }
+                    if glassOrbPos.x > maxX { glassOrbPos.x = maxX; glassOrbVel.x = -abs(glassOrbVel.x) * 0.78 }
+                    if glassOrbPos.y < -maxY { glassOrbPos.y = -maxY; glassOrbVel.y = abs(glassOrbVel.y) * 0.78 }
+                    if glassOrbPos.y > maxY { glassOrbPos.y = maxY; glassOrbVel.y = -abs(glassOrbVel.y) * 0.78 }
+                    active = true
+                }
+            case .shatter:
+                if stepShatterPhysics(dt: dt, now: now) { active = true }
             }
         case .reflow:
-            if eraProgress < AppleUIEra.identityThreshold {
+            if reflow3DSpring.step(dt: dt) { active = true }
+            if reflowARSpring.step(dt: dt) { active = true }
+            if reflowOrbitYawSpring.step(dt: dt) { active = true }
+            if reflowOrbitPitchSpring.step(dt: dt) { active = true }
+            let eff3D = max(reflow3DSpring.position, reflowARSpring.position)
+            if eff3D > 0.02 && reflowAutoDrift && !isMotionRunning {
+                let orbiting: Bool = if case .reflowOrbit = touchAxis { true } else { false }
+                if !orbiting {
+                    reflowOrbitAutoTime += dt
+                    reflowOrbitYawSpring.animate(to: sinf(reflowOrbitAutoTime * 0.55) * 0.14)
+                    reflowOrbitPitchSpring.animate(to: cosf(reflowOrbitAutoTime * 0.42) * 0.05)
+                    active = true
+                }
+            }
+            let dragging: Bool = if case .orbDrag = touchAxis { true } else { false }
+            let orbInMotion = reflowAutoDrift || length(reflowOrbVel) > 5.0 || dragging
+            if eraProgress < AppleUIEra.identityThreshold && (orbInMotion || eraTour.isRunning || eraTouchID != nil) {
+                // Spin historical beachball ONLY while moving/drifting/scrubbing so resting Free Drag hits strict 0 Hz Idle!
                 reflowOrbSpin = (reflowOrbSpin + dt * 1.35).truncatingRemainder(dividingBy: Float.pi * 2.0)
                 active = true
             }
-            let dragging: Bool = if case .orbDrag = touchAxis { true } else { false }
-            if reflowStageRect.width > 100 && !dragging && (reflowAutoDrift || length(reflowOrbVel) > 5.0) {
+            if reflowStageRect.width > 60 && !dragging && (reflowAutoDrift || length(reflowOrbVel) > 5.0) {
                 reflowOrbCenter += reflowOrbVel * dt
                 if !reflowAutoDrift { reflowOrbVel *= expf(-2.4 * dt) }
-                let minX = Float(reflowStageRect.minX) + reflowOrbR + 8
-                let maxX = max(minX + 10, Float(reflowStageRect.maxX) - reflowOrbR - 8)
-                let minY = Float(reflowStageRect.minY) + reflowOrbR + 8
-                let maxY = max(minY + 10, Float(reflowStageRect.maxY) - reflowOrbR - 8)
-                if reflowOrbCenter.x < minX { reflowOrbCenter.x = minX; reflowOrbVel.x = abs(reflowOrbVel.x) * (reflowAutoDrift ? 1 : 0.76) }
-                if reflowOrbCenter.x > maxX { reflowOrbCenter.x = maxX; reflowOrbVel.x = -abs(reflowOrbVel.x) * (reflowAutoDrift ? 1 : 0.76) }
-                if reflowOrbCenter.y < minY { reflowOrbCenter.y = minY; reflowOrbVel.y = abs(reflowOrbVel.y) * (reflowAutoDrift ? 1 : 0.76) }
-                if reflowOrbCenter.y > maxY { reflowOrbCenter.y = maxY; reflowOrbVel.y = -abs(reflowOrbVel.y) * (reflowAutoDrift ? 1 : 0.76) }
+                let bounds = reflowOrbClampBounds()
+                if reflowOrbCenter.x < bounds.minX { reflowOrbCenter.x = bounds.minX; reflowOrbVel.x = abs(reflowOrbVel.x) * (reflowAutoDrift ? 1 : 0.76) }
+                if reflowOrbCenter.x > bounds.maxX { reflowOrbCenter.x = bounds.maxX; reflowOrbVel.x = -abs(reflowOrbVel.x) * (reflowAutoDrift ? 1 : 0.76) }
+                if reflowOrbCenter.y < bounds.minY { reflowOrbCenter.y = bounds.minY; reflowOrbVel.y = abs(reflowOrbVel.y) * (reflowAutoDrift ? 1 : 0.76) }
+                if reflowOrbCenter.y > bounds.maxY { reflowOrbCenter.y = bounds.maxY; reflowOrbVel.y = -abs(reflowOrbVel.y) * (reflowAutoDrift ? 1 : 0.76) }
                 active = true
+            } else if !reflowAutoDrift && !dragging && length(reflowOrbVel) <= 5.0 {
+                reflowOrbVel = .zero
             }
         }
         return active
@@ -741,7 +1410,7 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         ctx.button(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
-    /// Era-authentic 2-segment submode control matching all 6 Apple UI eras (1984 -> 2026) with WCAG AA contrast.
+    /// Era-authentic N-segment (2-way or 3-way) submode control matching all 6 Apple UI eras (1984 -> 2026) with WCAG AA contrast.
     private func drawEraSegmentedControl(
         ctx: RenderContext,
         rect: CGRect,
@@ -751,12 +1420,17 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         layer: RenderLayer = .glassChrome,
         zOrder: Int = 98
     ) {
-        guard segments.count == 2 else { return }
+        let count = segments.count
+        guard count >= 2 else { return }
         let chrome = Self.chromeEra(for: displayEraProgress)
-        let segW = rect.width * 0.5
-        let r0 = CGRect(x: rect.minX, y: rect.minY, width: segW, height: rect.height)
-        let r1 = CGRect(x: rect.minX + segW, y: rect.minY, width: rect.width - segW, height: rect.height)
-        let rects = [r0, r1]
+        let fontPt: CGFloat = count >= 3 ? 10.5 : 11.0
+        let textOffY: CGFloat = count >= 3 ? 6.4 : 6.8
+        let segW = rect.width / CGFloat(count)
+        let rects: [CGRect] = (0..<count).map { idx in
+            let x0 = rect.minX + CGFloat(idx) * segW
+            let x1 = (idx == count - 1) ? rect.maxX : (rect.minX + CGFloat(idx + 1) * segW)
+            return CGRect(x: x0, y: rect.minY, width: max(1, x1 - x0), height: rect.height)
+        }
 
         if chrome == .mac1984 {
             ctx.addRect(rect, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.25, layer: layer, bypassEraMorph: true)
@@ -766,18 +1440,22 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 if isSel {
                     ctx.addRect(r, radiusPt: 0, fill: SIMD4(0, 0, 0, 1), layer: layer, bypassEraMorph: true)
                 }
-                let tw = Float(ctx.atlas.measureWidth(text: seg.label, role: isSel ? .bold : .medium, sizePt: 11.0))
-                ctx.drawText(seg.label, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - 6.8), role: isSel ? .bold : .medium, sizePt: 11.0, color: isSel ? SIMD4(1, 1, 1, 1) : SIMD4(0, 0, 0, 1), clipPt: r, layer: layer)
+                let role: FontRole = isSel ? .bold : .medium
+                let fitted = ctx.atlas.truncateSingleLine(text: seg.label, role: role, sizePt: fontPt, maxWidthPt: max(8, r.width - 4))
+                let tw = Float(ctx.atlas.measureWidth(text: fitted, role: role, sizePt: fontPt))
+                ctx.drawText(fitted, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - textOffY), role: role, sizePt: fontPt, color: isSel ? SIMD4(1, 1, 1, 1) : SIMD4(0, 0, 0, 1), clipPt: r, layer: layer)
                 ctx.registerHit(HitRegion(id: seg.id, rectPt: r, zOrder: zOrder, role: .tab, label: seg.label, isSelected: isSel))
+                if idx > 0 {
+                    ctx.addRect(CGRect(x: r.minX - 0.5, y: rect.minY, width: 1.0, height: rect.height), fill: SIMD4(0, 0, 0, 1), layer: layer, bypassEraMorph: true)
+                }
             }
-            ctx.addRect(CGRect(x: r0.maxX - 0.5, y: rect.minY, width: 1.0, height: rect.height), fill: SIMD4(0, 0, 0, 1), layer: layer, bypassEraMorph: true)
             return
         }
 
         if chrome == .iphoneOS1 || chrome == .ios6 {
             for (idx, seg) in segments.enumerated() {
-                let r = rects[idx].insetBy(dx: 1.5, dy: 0)
-                drawGlossyBarButton(ctx: ctx, id: seg.id, rect: r, label: seg.label, symbol: nil, isAccent: idx == selectedIndex, isHovered: pressedID == seg.id, isIOS6: chrome == .ios6, isLightMode: ctx.isLightMode, fontSizePt: 11.0, layer: layer, zOrder: zOrder)
+                let r = rects[idx].insetBy(dx: 1.25, dy: 0)
+                drawGlossyBarButton(ctx: ctx, id: seg.id, rect: r, label: seg.label, symbol: nil, isAccent: idx == selectedIndex, isHovered: pressedID == seg.id, isIOS6: chrome == .ios6, isLightMode: ctx.isLightMode, fontSizePt: fontPt, layer: layer, zOrder: zOrder)
             }
             return
         }
@@ -793,8 +1471,13 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 if isSel {
                     ctx.addRect(r.insetBy(dx: 0.5, dy: 0.5), radiusPt: 5.0, fill: activeFill, layer: layer, bypassEraMorph: true)
                 }
-                let tw = Float(ctx.atlas.measureWidth(text: seg.label, role: isSel ? .semibold : .medium, sizePt: 11.0))
-                ctx.drawText(seg.label, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - 6.8), role: isSel ? .semibold : .medium, sizePt: 11.0, color: isSel ? SIMD4(1, 1, 1, 1) : tintFg, clipPt: r, layer: layer)
+                if idx > 0 && !isSel && (idx - 1 != selectedIndex) {
+                    ctx.addRect(CGRect(x: r.minX - 0.5, y: rect.minY + 1, width: 1.0, height: rect.height - 2), fill: tintFg, layer: layer, bypassEraMorph: true)
+                }
+                let role: FontRole = isSel ? .semibold : .medium
+                let fitted = ctx.atlas.truncateSingleLine(text: seg.label, role: role, sizePt: fontPt, maxWidthPt: max(8, r.width - 4))
+                let tw = Float(ctx.atlas.measureWidth(text: fitted, role: role, sizePt: fontPt))
+                ctx.drawText(fitted, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - textOffY), role: role, sizePt: fontPt, color: isSel ? SIMD4(1, 1, 1, 1) : tintFg, clipPt: r, layer: layer)
                 ctx.registerHit(HitRegion(id: seg.id, rectPt: r, zOrder: zOrder, role: .tab, label: seg.label, isSelected: isSel))
             }
             return
@@ -810,8 +1493,10 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                     let icr = Float(r.height * 0.5)
                     ctx.addRect(r, radiusPt: icr, fill: SIMD4(0.03, 0.26, 0.66, 1.0), fillBottom: SIMD4(0.04, 0.32, 0.74, 1.0), border: SIMD4(0.02, 0.16, 0.46, 0.95), borderWidthPt: 0.75, layer: layer, bypassEraMorph: true)
                 }
-                let tw = Float(ctx.atlas.measureWidth(text: seg.label, role: isSel ? .semibold : .medium, sizePt: 11.0))
-                ctx.drawText(seg.label, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - 6.8), role: isSel ? .semibold : .medium, sizePt: 11.0, color: isSel ? SIMD4(1, 1, 1, 1) : SIMD4(0.08, 0.14, 0.24, 0.98), clipPt: r, layer: layer)
+                let role: FontRole = isSel ? .semibold : .medium
+                let fitted = ctx.atlas.truncateSingleLine(text: seg.label, role: role, sizePt: fontPt, maxWidthPt: max(8, r.width - 4))
+                let tw = Float(ctx.atlas.measureWidth(text: fitted, role: role, sizePt: fontPt))
+                ctx.drawText(fitted, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - textOffY), role: role, sizePt: fontPt, color: isSel ? SIMD4(1, 1, 1, 1) : SIMD4(0.08, 0.14, 0.24, 0.98), clipPt: r, layer: layer)
                 ctx.registerHit(HitRegion(id: seg.id, rectPt: rects[idx], zOrder: zOrder, role: .tab, label: seg.label, isSelected: isSel))
             }
             return
@@ -839,8 +1524,10 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             let fg: SIMD4<Float> = isSel
                 ? (ctx.isLightMode ? SIMD4(1, 1, 1, 0.99) : SIMD4(0.04, 0.05, 0.08, 0.99))
                 : (ctx.isLightMode ? SIMD4(0.14, 0.16, 0.21, 0.98) : SIMD4(0.84, 0.86, 0.92, 0.98))
-            let tw = Float(ctx.atlas.measureWidth(text: seg.label, role: isSel ? .semibold : .medium, sizePt: 11.0))
-            ctx.drawText(seg.label, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - 6.8), role: isSel ? .semibold : .medium, sizePt: 11.0, color: fg, clipPt: r, layer: layer)
+            let role: FontRole = isSel ? .semibold : .medium
+            let fitted = ctx.atlas.truncateSingleLine(text: seg.label, role: role, sizePt: fontPt, maxWidthPt: max(8, r.width - 4))
+            let tw = Float(ctx.atlas.measureWidth(text: fitted, role: role, sizePt: fontPt))
+            ctx.drawText(fitted, xPt: Float(r.midX) - tw * 0.5, yPt: Float(r.midY - textOffY), role: role, sizePt: fontPt, color: fg, clipPt: r, layer: layer)
             ctx.registerHit(HitRegion(id: seg.id, rectPt: rects[idx], zOrder: zOrder, role: .tab, label: seg.label, isSelected: isSel))
         }
     }
@@ -893,30 +1580,39 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let is1984 = (chrome == .mac1984)
         let is2001 = (chrome == .aqua2001)
 
-        let topSafe = max(safeArea.top, 20)
-        let botSafe = max(safeArea.bottom, 16)
-        let headerY: CGFloat = isEdgeIOS ? topSafe : (topSafe + 6)
-        let contentTop: CGFloat = isEdgeIOS ? (topSafe + 48) : (headerY + 46)
+        let isCompactH = viewportPt.height < 460
+        let topSafe = max(safeArea.top, isCompactH ? 6 : 20)
+        let botSafe = max(safeArea.bottom, isCompactH ? 6 : 16)
+        let floatLeft = max(18, safeArea.left + 8)
+        let floatRight = max(18, safeArea.right + 8)
+        let floatW = max(200, viewportPt.width - floatLeft - floatRight)
+
+        let topBarH: CGFloat = isCompactH ? 32 : 38
+        let navBarH: CGFloat = isCompactH ? 34 : 44
+        let headerY: CGFloat = isEdgeIOS ? topSafe : (topSafe + (isCompactH ? 2 : 6))
+        let contentTop: CGFloat = isEdgeIOS ? (topSafe + navBarH + 3) : (headerY + topBarH + (isCompactH ? 4 : 8))
         lastContentTop = contentTop
 
-        let tabBarH: CGFloat = isEdgeIOS ? (isIOS7 ? 50 : 52) : 58
+        let tabBarH: CGFloat = isCompactH ? 42 : (isEdgeIOS ? (isIOS7 ? 50 : 52) : 58)
         let tabBarRect: CGRect = isEdgeIOS
             ? CGRect(x: 0, y: viewportPt.height - botSafe - tabBarH, width: viewportPt.width, height: tabBarH + botSafe)
-            : CGRect(x: 18, y: viewportPt.height - botSafe - tabBarH - 6, width: max(220, viewportPt.width - 36), height: tabBarH)
-        let eraBarH: CGFloat = 44
+            : CGRect(x: floatLeft, y: viewportPt.height - botSafe - tabBarH - (isCompactH ? 3 : 6), width: floatW, height: tabBarH)
+        let eraBarH: CGFloat = isCompactH ? 36 : 44
         let eraBarRect: CGRect = isEdgeIOS
             ? CGRect(x: 0, y: tabBarRect.minY - eraBarH, width: viewportPt.width, height: eraBarH)
-            : CGRect(x: 18, y: tabBarRect.minY - eraBarH - 8, width: max(220, viewportPt.width - 36), height: eraBarH)
+            : CGRect(x: floatLeft, y: tabBarRect.minY - eraBarH - (isCompactH ? 4 : 8), width: floatW, height: eraBarH)
         lastEraBarRect = eraBarRect
         lastTabBarRect = tabBarRect
-        let contentBottom: CGFloat = eraBarRect.minY - (isEdgeIOS ? 4 : 8)
-        let contentRect = CGRect(x: 0, y: contentTop, width: viewportPt.width, height: max(40, contentBottom - contentTop))
+        let contentBottom: CGFloat = eraBarRect.minY - (isEdgeIOS ? 3 : (isCompactH ? 4 : 8))
+        let contentRect = CGRect(x: 0, y: contentTop, width: viewportPt.width, height: max(20, contentBottom - contentTop))
 
         switch activeTab {
         case .lists:
             switch listsSubmode {
             case .stream:
                 buildStreamTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
+            case .markdown100MB:
+                buildMarkdown100MBTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             case .swipe:
                 buildSwipeTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             }
@@ -946,9 +1642,8 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let eraInfo = AppleUIEra.nearest(to: effEra)
 
         if isIOS1 || isIOS6 {
-            // 2007 iPhone OS 1 & 2012 iOS 6: Authentic edge-to-edge Status Bar + Glossy Blue-Slate / Smoked UINavigationBar!
             let statusRect = CGRect(x: 0, y: 0, width: viewportPt.width, height: topSafe)
-            let navRect = CGRect(x: 0, y: topSafe, width: viewportPt.width, height: 44)
+            let navRect = CGRect(x: 0, y: topSafe, width: viewportPt.width, height: navBarH)
             let stTop: SIMD4<Float> = isIOS1
                 ? SIMD4(0.115, 0.120, 0.132, 1)
                 : (isLightMode ? SIMD4(0.155, 0.235, 0.345, 1) : SIMD4(0.095, 0.105, 0.125, 1))
@@ -958,63 +1653,58 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             ctx.addRect(statusRect, fill: stTop, fillBottom: stBot, layer: .glassChrome, bypassEraMorph: true)
             ctx.addRect(CGRect(x: 0, y: topSafe - 1, width: viewportPt.width, height: 1), fill: SIMD4(0, 0, 0, 0.88), layer: .glassChrome, bypassEraMorph: true)
 
-            // Soft drop shadow beneath UINavigationBar onto pinstripe/linen canvas
             ctx.addRect(CGRect(x: 0, y: navRect.maxY, width: viewportPt.width, height: 4), fill: SIMD4(0, 0, 0, 0.24), fillBottom: SIMD4(0, 0, 0, 0.0), layer: .glassChrome, bypassEraMorph: true)
 
             if isIOS1 {
-                // Iconic 2007 iPhone OS 1 50/50 hard-split glossy blue-slate UINavigationBar (>= 5.2:1 white HUD & title contrast across upper gloss!)
-                let halfH: CGFloat = 21.5
+                let halfH: CGFloat = navBarH * 0.49
                 ctx.addRect(CGRect(x: 0, y: navRect.minY, width: navRect.width, height: halfH), fill: SIMD4(0.325, 0.420, 0.545, 1), fillBottom: SIMD4(0.245, 0.345, 0.475, 1), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: 0, y: navRect.minY + halfH, width: navRect.width, height: navRect.height - halfH), fill: SIMD4(0.185, 0.285, 0.415, 1), fillBottom: SIMD4(0.145, 0.235, 0.360, 1), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: 0, y: navRect.minY, width: navRect.width, height: 1.0), fill: SIMD4(1, 1, 1, 0.34), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: 0, y: navRect.maxY - 1.0, width: navRect.width, height: 1.0), fill: SIMD4(0.095, 0.135, 0.195, 1.0), layer: .glassChrome, bypassEraMorph: true)
             } else if isLightMode {
-                // Authentic 2012 iOS 6 Light: curved top-half glass reflection arc via ios6GlossShade on royal steel-blue (>= 5.2:1 white HUD contrast!)
                 ctx.addLiquidGlass(navRect, radiusPt: 0, tint: SIMD4(0.145, 0.265, 0.435, 0.98), border: .zero, borderWidthPt: 0, layer: .glassChrome)
                 ctx.addRect(CGRect(x: 0, y: navRect.minY, width: navRect.width, height: 1.0), fill: SIMD4(1, 1, 1, 0.32), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: 0, y: navRect.maxY - 1.0, width: navRect.width, height: 1.0), fill: SIMD4(0.105, 0.175, 0.280, 1.0), layer: .glassChrome, bypassEraMorph: true)
             } else {
-                // Authentic 2012 iOS 6 Dark: curved-gloss smoked obsidian-chrome UINavigationBar
                 ctx.addLiquidGlass(navRect, radiusPt: 0, tint: SIMD4(0.145, 0.165, 0.204, 0.98), border: .zero, borderWidthPt: 0, layer: .glassChrome)
                 ctx.addRect(CGRect(x: 0, y: navRect.minY, width: navRect.width, height: 1.0), fill: SIMD4(1, 1, 1, 0.18), layer: .glassChrome, bypassEraMorph: true)
                 ctx.addRect(CGRect(x: 0, y: navRect.maxY - 1.0, width: navRect.width, height: 1.0), fill: SIMD4(0.0, 0.0, 0.0, 1.0), layer: .glassChrome, bypassEraMorph: true)
             }
 
-            let markRect = CGRect(x: 12, y: navRect.midY - 10, width: 20, height: 20)
+            let markRect = CGRect(x: max(12, safeArea.left + 8), y: navRect.midY - 10, width: 20, height: 20)
             drawMonolithMark(ctx: ctx, rect: markRect, fallbackColor: SIMD4(1, 1, 1, 0.96), layer: .glassChrome)
             let emboss = SIMD4<Float>(0, 0, 0, 0.64)
             ctx.drawText("ZeroKit", xPt: Float(markRect.maxX + 7), yPt: Float(navRect.midY - 9.0) - 0.9, role: .bold, sizePt: 15.0, color: emboss, layer: .glassChrome)
             ctx.drawText("ZeroKit", xPt: Float(markRect.maxX + 7), yPt: Float(navRect.midY - 9.0), role: .bold, sizePt: 15.0, color: SIMD4(1, 1, 1, 1.0), layer: .glassChrome)
 
-            let themeBtn = CGRect(x: navRect.maxX - 44, y: navRect.midY - 14, width: 32, height: 28)
+            let themeBtn = CGRect(x: navRect.maxX - max(44, safeArea.right + 40), y: navRect.midY - 13, width: 32, height: 26)
             ctx.drawText(hudStr, xPt: Float(themeBtn.minX - 10) - hudW, yPt: Float(navRect.midY - 6.5) - 0.8, role: .monoMedium, sizePt: 10.5, color: SIMD4(0, 0, 0, 0.62), layer: .glassChrome)
             ctx.drawText(hudStr, xPt: Float(themeBtn.minX - 10) - hudW, yPt: Float(navRect.midY - 6.5), role: .monoMedium, sizePt: 10.5, color: SIMD4(1, 1, 1, 0.98), layer: .glassChrome)
             drawGlossyBarButton(ctx: ctx, id: "ios_toggle_theme", rect: themeBtn, label: "", symbol: isLightMode ? "moon.fill" : "sun.max.fill", isAccent: false, isHovered: pressedID == "ios_toggle_theme", isIOS6: isIOS6, isLightMode: isLightMode, fontSizePt: 12.0, layer: .glassChrome, zOrder: 120, accessibilityLabel: "Toggle Appearance")
         } else if isIOS7 {
-            // 2014 iOS 7 / iOS 8: Edge-to-edge ultra-clean flat frosted translucent UINavigationBar + 0.5pt bottom hairline (ZERO 4-sided outline!)
-            let fullNav = CGRect(x: 0, y: 0, width: viewportPt.width, height: topSafe + 44)
+            let fullNav = CGRect(x: 0, y: 0, width: viewportPt.width, height: topSafe + navBarH)
             let navTint = isLightMode ? SIMD4<Float>(0.969, 0.969, 0.973, 0.86) : SIMD4<Float>(0.110, 0.110, 0.118, 0.88)
             let hairline = isLightMode ? SIMD4<Float>(0.784, 0.780, 0.800, 1.0) : SIMD4<Float>(0.220, 0.220, 0.228, 1.0)
             ctx.addLiquidGlass(fullNav, radiusPt: 0, tint: navTint, border: .zero, borderWidthPt: 0, layer: .glassChrome)
             ctx.addRect(CGRect(x: 0, y: fullNav.maxY - 0.5, width: fullNav.width, height: 0.5), fill: hairline, layer: .glassChrome, bypassEraMorph: true)
 
-            let navRow = CGRect(x: 0, y: topSafe, width: viewportPt.width, height: 44)
-            let markRect = CGRect(x: 14, y: navRow.midY - 9.5, width: 19, height: 19)
+            let navRow = CGRect(x: 0, y: topSafe, width: viewportPt.width, height: navBarH)
+            let markRect = CGRect(x: max(14, safeArea.left + 8), y: navRow.midY - 9.5, width: 19, height: 19)
             let blue7 = isLightMode ? SIMD4<Float>(0.0, 0.392, 0.859, 1.0) : SIMD4<Float>(0.16, 0.60, 1.0, 1.0)
             let titleCol = isLightMode ? SIMD4<Float>(0.0, 0.0, 0.0, 0.96) : SIMD4<Float>(1.0, 1.0, 1.0, 0.96)
             let hudCol = isLightMode ? SIMD4<Float>(0.34, 0.34, 0.38, 0.96) : SIMD4<Float>(0.72, 0.72, 0.76, 0.96)
             drawMonolithMark(ctx: ctx, rect: markRect, fallbackColor: blue7, layer: .glassChrome)
             ctx.drawText("ZeroKit", xPt: Float(markRect.maxX + 7), yPt: Float(navRow.midY - 8.5), role: .semibold, sizePt: 15.0, color: titleCol, layer: .glassChrome)
 
-            let themeBtn = CGRect(x: navRow.maxX - 42, y: navRow.midY - 15, width: 30, height: 30)
+            let themeBtn = CGRect(x: navRow.maxX - max(42, safeArea.right + 38), y: navRow.midY - 14, width: 30, height: 28)
             ctx.drawText(hudStr, xPt: Float(themeBtn.minX - 8) - hudW, yPt: Float(navRow.midY - 6.5), role: .monoMedium, sizePt: 10.5, color: hudCol, layer: .glassChrome)
             ctx.drawSymbol(isLightMode ? "moon.fill" : "sun.max.fill", centerXPt: Float(themeBtn.midX), centerYPt: Float(themeBtn.midY), pointSize: 15.0, role: .regular, color: blue7, layer: .glassChrome)
             ctx.registerHit(HitRegion(id: "ios_toggle_theme", rectPt: themeBtn, zOrder: 120, role: .button, label: "Toggle Appearance"))
         } else {
-            // 1984 System 1, 2001 OS X Aqua, and 2026 Liquid Glass (including smooth 4.5 -> 5.0 transition!) floating status pill
-            let topBarRect = CGRect(x: 16, y: headerY, width: viewportPt.width - 32, height: 38)
-            ctx.addSoftShadow(topBarRect, radiusPt: 19, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.34), layer: .glassChrome)
-            ctx.addLiquidGlass(topBarRect, radiusPt: 19, layer: .glassChrome)
+            let topBarRect = CGRect(x: floatLeft, y: headerY, width: floatW, height: topBarH)
+            let barRad = Float(topBarH * 0.5)
+            ctx.addSoftShadow(topBarRect, radiusPt: barRad, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.34), layer: .glassChrome)
+            ctx.addLiquidGlass(topBarRect, radiusPt: barRad, layer: .glassChrome)
 
             let markRect = CGRect(x: topBarRect.minX + 9, y: topBarRect.midY - 9.5, width: 19, height: 19)
             drawMonolithMark(ctx: ctx, rect: markRect, fallbackColor: ctx.palette.accent, layer: .glassChrome)
@@ -1028,28 +1718,31 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 ctx.drawText("ZeroKit", xPt: Float(markRect.maxX + 6), yPt: Float(topBarRect.midY - 7.5), role: .semibold, sizePt: 13.0, color: inkP, layer: .glassChrome)
                 ctx.drawText(hudStr, xPt: Float(topBarRect.maxX - 42) - hudW, yPt: Float(topBarRect.midY - 6.5), role: .monoMedium, sizePt: 10.5, color: inkS, layer: .glassChrome)
             }
-            let themeBtn = CGRect(x: topBarRect.maxX - 34, y: topBarRect.minY + 4, width: 30, height: 30)
-            ctx.button(id: "ios_toggle_theme", rect: themeBtn, label: "", symbol: isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: pressedID == "ios_toggle_theme", accessibilityLabel: "Toggle Appearance", fontSizePt: 12.5, radiusPt: 15, layer: .glassChrome, zOrder: 120)
+            let btnD = min(30.0, topBarH - 6)
+            let themeBtn = CGRect(x: topBarRect.maxX - btnD - 4, y: topBarRect.midY - btnD * 0.5, width: btnD, height: btnD)
+            ctx.button(id: "ios_toggle_theme", rect: themeBtn, label: "", symbol: isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: pressedID == "ios_toggle_theme", accessibilityLabel: "Toggle Appearance", fontSizePt: 12.5, radiusPt: Float(btnD * 0.5), layer: .glassChrome, zOrder: 120)
         }
 
-        // MARK: 40-Year Apple UI Era Time-Slider (FIXED horizontal coordinate system across ALL 6 eras — zero drag jump!)
+        // MARK: 40-Year Apple UI Era Time-Slider (safe-area aware horizontal coordinate system!)
         let eFrac = CGFloat(max(0, min(1, effEra / AppleUIEra.maxProgress)))
-        let innerLeftX: CGFloat = 18
-        let innerRightX: CGFloat = max(innerLeftX + 220, viewportPt.width - 18)
+        let innerLeftX: CGFloat = floatLeft
+        let innerRightX: CGFloat = max(innerLeftX + 200, viewportPt.width - floatRight)
         let yrBadgeW: CGFloat = 66
         let yrX = innerRightX - yrBadgeW - 10
-        let tourBtn = CGRect(x: innerLeftX + 7, y: eraBarRect.minY + 7, width: 30, height: 30)
+        let tourD: CGFloat = isCompactH ? 26 : 30
+        let tourBtn = CGRect(x: innerLeftX + 7, y: eraBarRect.midY - tourD * 0.5, width: tourD, height: tourD)
         let tMinX = tourBtn.maxX + 16
         let tMaxX = yrX - 20
         let tW = max(84, tMaxX - tMinX)
         let trackH: CGFloat = isIOS7 ? 2.5 : 5.0
-        let trackR = CGRect(x: tMinX, y: eraBarRect.minY + (isIOS7 ? 13 : 12), width: tW, height: trackH)
+        let trackR = CGRect(x: tMinX, y: eraBarRect.minY + (isCompactH ? 10 : (isIOS7 ? 13 : 12)), width: tW, height: trackH)
         eraTrackRect = trackR
         let eKnobX = trackR.minX + eFrac * tW
 
-        // Register high-zOrder chrome blockers so taps on the floating scrubber / tab bar NEVER fall through to underlying Grid cards!
+        // Register high-zOrder chrome blockers strictly intersected with eraBarRect (ZERO bleed above or below compact timeline!)
+        let eraTrackHitR = trackR.insetBy(dx: -14, dy: -14).intersection(eraBarRect)
         ctx.registerHit(HitRegion(id: "ios_era_bar_bg", rectPt: eraBarRect, zOrder: 129, role: .group, label: "Era Timeline Bar"))
-        ctx.registerHit(HitRegion(id: "ios_era_track", rectPt: trackR.insetBy(dx: -14, dy: -14), zOrder: 130, role: .slider, label: "Apple UI Era Scrubber"))
+        ctx.registerHit(HitRegion(id: "ios_era_track", rectPt: eraTrackHitR, clipRectPt: eraBarRect, zOrder: 130, role: .slider, label: "Apple UI Era Scrubber"))
         ctx.registerHit(HitRegion(id: "ios_tab_bar_bg", rectPt: tabBarRect, zOrder: 129, role: .group, label: "Tab Bar"))
 
         if isIOS1 || isIOS6 {
@@ -1090,7 +1783,9 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 ctx.addRect(CGRect(x: tx - 0.75, y: trackR.midY - 3.5, width: 1.5, height: 7), radiusPt: 0.75, fill: isNear ? SIMD4(0.45, 0.78, 1.0, 1) : SIMD4(1, 1, 1, 0.50), layer: .glassChrome, bypassEraMorph: true)
                 let yw = Float(ctx.atlas.measureWidth(text: era.yearLabel, role: isNear ? .semibold : .regular, sizePt: 8.5))
                 ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(eraBarRect.minY + 25), role: isNear ? .semibold : .regular, sizePt: 8.5, color: isNear ? SIMD4(1, 1, 1, 0.99) : SIMD4(1, 1, 1, 0.80), layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: eraBarRect.minY + 22, width: 36, height: 22), zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
+                let hitY = eraBarRect.minY + min(22, eraBarRect.height * 0.5)
+                let hitH = max(14, eraBarRect.maxY - hitY)
+                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: hitY, width: 36, height: hitH), clipRectPt: eraBarRect, zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
             }
 
             // Iconic 2007 glossy white UISlider orb / 2012 iOS 6 conical brushed-steel metallic dome knob!
@@ -1129,7 +1824,9 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 ctx.addRect(CGRect(x: tx - 0.5, y: trackR.midY - 3, width: 1.0, height: 6), fill: isNear ? blue7 : secCol, layer: .glassChrome, bypassEraMorph: true)
                 let yw = Float(ctx.atlas.measureWidth(text: era.yearLabel, role: isNear ? .semibold : .regular, sizePt: 8.5))
                 ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(eraBarRect.minY + 25), role: isNear ? .semibold : .regular, sizePt: 8.5, color: isNear ? blue7 : secCol, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: eraBarRect.minY + 22, width: 36, height: 22), zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
+                let hitY = eraBarRect.minY + min(22, eraBarRect.height * 0.5)
+                let hitH = max(14, eraBarRect.maxY - hitY)
+                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: hitY, width: 36, height: hitH), clipRectPt: eraBarRect, zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
             }
 
             let kD: CGFloat = (eraTouchID != nil) ? 19 : 16
@@ -1180,7 +1877,9 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 ctx.addRect(CGRect(x: tx - 0.75, y: trackR.midY - 4, width: 1.5, height: 8), radiusPt: 0.75, fill: isNear ? ctx.palette.accent : yrSec, layer: .glassChrome)
                 let yw = Float(ctx.atlas.measureWidth(text: era.yearLabel, role: isNear ? .semibold : .regular, sizePt: 8.5))
                 ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(eraBarRect.minY + 25), role: isNear ? .semibold : .regular, sizePt: 8.5, color: isNear ? yrPri : yrSec, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: eraBarRect.minY + 22, width: 36, height: 22), zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
+                let hitY = eraBarRect.minY + min(22, eraBarRect.height * 0.5)
+                let hitH = max(14, eraBarRect.maxY - hitY)
+                ctx.registerHit(HitRegion(id: "ios_era_\(era.rawValue)", rectPt: CGRect(x: tx - 18, y: hitY, width: 36, height: hitH), clipRectPt: eraBarRect, zOrder: 131, role: .button, label: era.fullLabel, isSelected: isNear))
             }
 
             let eKnobW: CGFloat = (eraTouchID != nil) ? 22 : 15
@@ -1323,22 +2022,26 @@ Release the sphere and let momentum carry it across the spread. Once you own the
     // MARK: - Tab 1A: 120 Hz Streaming Agent Transcript (0.0 pt Scroll Anchor Stability)
 
     private func buildStreamTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
-        let padX: CGFloat = 14
-        let usableW = max(240, viewport.width - padX * 2)
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let usableW = max(220, viewport.width - padL - padR)
+        let isCompactH = rect.height < 230
         let effEra = displayEraProgress
         let chrome = Self.chromeEra(for: effEra)
         let is1984 = (chrome == .mac1984)
         let isLightCanvas = ctx.palette.isLight
 
-        // Row 1: [ Stream | Swipe ] submode switcher + compact 0.0 pt drift status pill
+        // Row 1: [ Stream | 100 MB | Swipe ] 3-way submode switcher + compact 0.0 pt drift status pill
         let row1Y = rect.minY + 2
-        let segW: CGFloat = min(146, max(116, usableW * 0.42))
-        let segR = CGRect(x: padX, y: row1Y, width: segW, height: 30)
+        let row1H: CGFloat = isCompactH ? 26 : 30
+        let segW: CGFloat = min(192, max(156, usableW * 0.52))
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
             rect: segR,
             segments: [
                 ("ios_lists_sub_stream", "Stream"),
+                ("ios_lists_sub_md", "100 MB"),
                 ("ios_lists_sub_swipe", "Swipe")
             ],
             selectedIndex: 0,
@@ -1348,11 +2051,11 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let driftOk = streamLab.maxAnchorDriftPt < 0.5
         let fullStatus = String(format: "%.1f pt drift · %d tok", streamLab.maxAnchorDriftPt, streamLab.totalStreamedTokens)
         let shortStatus = String(format: "%.1f pt drift", streamLab.maxAnchorDriftPt)
-        let availStatW = max(72, viewport.width - padX - segR.maxX - 10)
+        let availStatW = max(72, viewport.width - padR - segR.maxX - 10)
         let fullW = ceil(CGFloat(ctx.atlas.measureWidth(text: fullStatus, role: .monoMedium, sizePt: 10.0))) + 24
         let statusStr = fullW <= availStatW ? fullStatus : shortStatus
         let statusW = min(availStatW, ceil(CGFloat(ctx.atlas.measureWidth(text: statusStr, role: .monoMedium, sizePt: 10.0))) + 24)
-        let statR = CGRect(x: viewport.width - padX - statusW, y: row1Y + 2, width: statusW, height: 26)
+        let statR = CGRect(x: viewport.width - padR - statusW, y: row1Y + (row1H - 24) * 0.5, width: statusW, height: 24)
         let statFill: SIMD4<Float>
         let statBord: SIMD4<Float>
         let statInk: SIMD4<Float>
@@ -1373,12 +2076,13 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             statInk = driftOk ? SIMD4(0.36, 0.92, 0.56, 1.0) : SIMD4(1.0, 0.76, 0.26, 1.0)
             dotCol = statInk
         }
-        ctx.addRect(statR, radiusPt: is1984 ? 0 : 13, fill: statFill, border: statBord, borderWidthPt: is1984 ? 1.25 : 0.75, layer: .glassChrome, bypassEraMorph: true)
+        ctx.addRect(statR, radiusPt: is1984 ? 0 : 12, fill: statFill, border: statBord, borderWidthPt: is1984 ? 1.25 : 0.75, layer: .glassChrome, bypassEraMorph: true)
         ctx.addRect(CGRect(x: statR.minX + 8, y: statR.midY - 3, width: 6, height: 6), radiusPt: is1984 ? 0 : 3, fill: dotCol, layer: .glassChrome, bypassEraMorph: true)
         ctx.drawText(statusStr, xPt: Float(statR.minX + 18), yPt: Float(statR.midY - 5.8), role: .monoMedium, sizePt: 10.0, color: statInk, maxWidthPt: max(20, statR.width - 22), clipPt: statR, layer: .glassChrome)
 
-        // Row 2: Compact playback + speed controls (30pt height, evenly spaced)
-        let row2Y = row1Y + 36
+        // Row 2: Compact playback + speed controls
+        let row2H: CGFloat = isCompactH ? 24 : 30
+        let row2Y = row1Y + row1H + (isCompactH ? 4 : 6)
         let gap: CGFloat = 5
         let speedW: CGFloat = usableW >= 350 ? 58 : max(46, floor((usableW - 144) / 3.0))
         let speedTotalW = speedW * 3 + gap * 2
@@ -1386,17 +2090,17 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let playW = min(74, floor((leftAvail - gap) * 0.50))
         let replayW = min(74, floor((leftAvail - gap) * 0.50))
 
-        var bx = padX
+        var bx = padL
         drawEraButton(
             ctx: ctx,
             id: "stream_toggle_play",
-            rect: CGRect(x: bx, y: row2Y, width: playW, height: 30),
+            rect: CGRect(x: bx, y: row2Y, width: playW, height: row2H),
             label: streamLab.isPlaying ? "Pause" : "Play",
             symbol: streamLab.isPlaying ? "pause.fill" : "play.fill",
             isActive: streamLab.isPlaying,
             isHovered: pressedID == "stream_toggle_play",
             fontSizePt: 10.5,
-            radiusPt: 15,
+            radiusPt: Float(row2H * 0.5),
             modernStyle: streamLab.isPlaying ? .accent : .glass,
             layer: .glassChrome,
             zOrder: 95
@@ -1406,13 +2110,13 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         drawEraButton(
             ctx: ctx,
             id: "stream_restart",
-            rect: CGRect(x: bx, y: row2Y, width: replayW, height: 30),
+            rect: CGRect(x: bx, y: row2Y, width: replayW, height: row2H),
             label: "Replay",
             symbol: "arrow.counterclockwise",
             isActive: false,
             isHovered: pressedID == "stream_restart",
             fontSizePt: 10.5,
-            radiusPt: 15,
+            radiusPt: Float(row2H * 0.5),
             modernStyle: .glass,
             layer: .glassChrome,
             zOrder: 95
@@ -1423,18 +2127,18 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             (2.0, "stream_speed_2x", "400 t/s"),
             (4.0, "stream_speed_4x", "800 t/s")
         ]
-        var sx = viewport.width - padX - speedTotalW
+        var sx = viewport.width - padR - speedTotalW
         for (mult, sid, lbl) in speeds {
             let isSel = abs(streamLab.speedMultiplier - mult) < 0.1
             drawEraButton(
                 ctx: ctx,
                 id: sid,
-                rect: CGRect(x: sx, y: row2Y, width: speedW, height: 30),
+                rect: CGRect(x: sx, y: row2Y, width: speedW, height: row2H),
                 label: lbl,
                 isActive: isSel,
                 isHovered: pressedID == sid,
                 fontSizePt: 10.0,
-                radiusPt: 15,
+                radiusPt: Float(row2H * 0.5),
                 modernStyle: isSel ? .primary : .glass,
                 layer: .glassChrome,
                 zOrder: 95
@@ -1443,38 +2147,180 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         }
 
         // Scrollable 120 Hz Transcript Viewport (strictly bounded above eraBarRect in portrait & landscape!)
-        let vpY = row2Y + 36
-        let vp = CGRect(x: 0, y: vpY, width: viewport.width, height: max(40, rect.maxY - vpY))
+        let vpY = row2Y + row2H + (isCompactH ? 4 : 6)
+        let vp = CGRect(x: lastSafeArea.left, y: vpY, width: max(200, viewport.width - lastSafeArea.left - lastSafeArea.right), height: max(0, rect.maxY - vpY))
         streamViewportRect = vp
         streamLab.buildCompactMobileScene(ctx: ctx, viewport: vp, eraProgress: effEra, pressedID: pressedID) { [weak self] c, bid, brect, blbl, bsym, bact, bhov, bfs, brad, bclip, blayer, bz in
             self?.drawEraButton(ctx: c, id: bid, rect: brect, label: blbl, symbol: bsym, isActive: bact, isHovered: bhov, fontSizePt: bfs, radiusPt: brad, modernStyle: bact ? .accent : .glass, clipPt: bclip, layer: blayer, zOrder: bz)
         }
     }
 
-    // MARK: - Tab 1B: iOS Swipe Actions Inbox
+    // MARK: - Tab 1B: 100 MB Zero-Copy mmap Markdown (~500k Blocks · 0 Blanks · 6 Eras)
 
-    private func buildSwipeTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
-        let padX: CGFloat = 14
-        let colW = viewport.width - padX * 2
+    private func buildMarkdown100MBTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let effEra = displayEraProgress
+        let chrome = Self.chromeEra(for: effEra)
+        let is1984 = (chrome == .mac1984)
+        let isLightCanvas = ctx.palette.isLight
+
+        if case .idle = markdownLab.loadState {
+            markdownLab.ensureLoadedAsync { [weak self] in
+                self?.canvasView?.requestRender(immediateWake: true)
+            }
+        }
+
+        // Row 1: [ Stream | 100 MB | Swipe ] 3-way switcher + live 100 MB telemetry pill (horizontal safe-area aware!)
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let mdUsableW = max(220, viewport.width - padL - padR)
+        let isCompactH = rect.height < 230
         let row1Y = rect.minY + 2
-
-        let segR = CGRect(x: padX, y: row1Y, width: 146, height: 28)
+        let row1H: CGFloat = isCompactH ? 26 : 30
+        let segW: CGFloat = min(192, max(156, mdUsableW * 0.52))
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
             rect: segR,
             segments: [
                 ("ios_lists_sub_stream", "Stream"),
+                ("ios_lists_sub_md", "100 MB"),
                 ("ios_lists_sub_swipe", "Swipe")
             ],
             selectedIndex: 1,
             pressedID: pressedID
         )
 
+        let availStatW = max(68, viewport.width - padR - segR.maxX - 8)
+        let candidates: [String] = markdownLab.isLoaded ? [
+            "\(markdownLab.formattedSizeMB) · \(markdownLab.formattedBlockCount) blk · \(markdownLab.blankFrameCount) blanks",
+            "\(markdownLab.formattedSizeMB) · \(markdownLab.formattedBlockCount) blk",
+            "\(markdownLab.formattedSizeMB) · \(markdownLab.formattedBlockCount)",
+            "\(markdownLab.formattedBlockCount) blk"
+        ] : ["Indexing 100 MB...", "Loading..."]
+        var statusStr = candidates.last!
+        for cand in candidates {
+            let cw = ceil(CGFloat(ctx.atlas.measureWidth(text: cand, role: .monoMedium, sizePt: 9.5))) + 22
+            if cw <= availStatW {
+                statusStr = cand
+                break
+            }
+        }
+        let statusW = min(availStatW, ceil(CGFloat(ctx.atlas.measureWidth(text: statusStr, role: .monoMedium, sizePt: 9.5))) + 22)
+        let statR = CGRect(x: viewport.width - padR - statusW, y: row1Y + (row1H - 24) * 0.5, width: statusW, height: 24)
+        let statFill: SIMD4<Float>
+        let statBord: SIMD4<Float>
+        let statInk: SIMD4<Float>
+        let dotCol: SIMD4<Float>
+        if is1984 {
+            statFill = SIMD4(1, 1, 1, 1)
+            statBord = SIMD4(0, 0, 0, 1)
+            statInk = SIMD4(0, 0, 0, 1)
+            dotCol = SIMD4(0, 0, 0, 1)
+        } else if isLightCanvas {
+            statFill = SIMD4(1, 1, 1, 0.92)
+            statBord = SIMD4(0, 0, 0, 0.14)
+            statInk = markdownLab.blankFrameCount == 0 ? SIMD4(0.04, 0.42, 0.18, 1.0) : SIMD4(0.64, 0.34, 0.0, 1.0)
+            dotCol = statInk
+        } else {
+            statFill = SIMD4(0.11, 0.12, 0.145, 0.92)
+            statBord = SIMD4(1, 1, 1, 0.14)
+            statInk = markdownLab.blankFrameCount == 0 ? SIMD4(0.36, 0.92, 0.56, 1.0) : SIMD4(1.0, 0.76, 0.26, 1.0)
+            dotCol = statInk
+        }
+        ctx.addRect(statR, radiusPt: is1984 ? 0 : 12, fill: statFill, border: statBord, borderWidthPt: is1984 ? 1.25 : 0.75, layer: .glassChrome, bypassEraMorph: true)
+        ctx.addRect(CGRect(x: statR.minX + 7, y: statR.midY - 3, width: 6, height: 6), radiusPt: is1984 ? 0 : 3, fill: dotCol, layer: .glassChrome, bypassEraMorph: true)
+        ctx.drawText(statusStr, xPt: Float(statR.minX + 16), yPt: Float(statR.midY - 5.5), role: .monoMedium, sizePt: 9.5, color: statInk, maxWidthPt: max(20, statR.width - 20), clipPt: statR, layer: .glassChrome)
+
+        // Row 2: Quick Jump [ Top | Mid | End ] + [ Auto-Scrub ] + live position % readout
+        let row2H: CGFloat = isCompactH ? 24 : 28
+        let row2Y = row1Y + row1H + (isCompactH ? 4 : 6)
+        let gap: CGFloat = 5
+        let scrubW: CGFloat = mdUsableW >= 350 ? 104 : 92
+        let jumpW: CGFloat = mdUsableW >= 350 ? 52 : 44
+        var bx = padL
+        let jumps: [(String, String, Double)] = [
+            ("ios_md_top", "Top", 0.0),
+            ("ios_md_mid", "Mid", 0.5),
+            ("ios_md_end", "End", 1.0)
+        ]
+        for (jid, jlbl, frac) in jumps {
+            let isNear = markdownLab.isLoaded && abs(markdownLab.scrollFraction - frac) < 0.06 && !markdownLab.isAutoScrubbing
+            drawEraButton(ctx: ctx, id: jid, rect: CGRect(x: bx, y: row2Y, width: jumpW, height: row2H), label: jlbl, isActive: isNear, isHovered: pressedID == jid, fontSizePt: 10.5, radiusPt: Float(row2H * 0.5), modernStyle: isNear ? .primary : .glass, layer: .glassChrome, zOrder: 95)
+            bx += jumpW + gap
+        }
+
+        let scrubBtnR = CGRect(x: viewport.width - padR - scrubW, y: row2Y, width: scrubW, height: row2H)
+        drawEraButton(
+            ctx: ctx,
+            id: "ios_md_scrub",
+            rect: scrubBtnR,
+            label: markdownLab.isAutoScrubbing ? "Stop" : "Auto-Scrub",
+            symbol: markdownLab.isAutoScrubbing ? "stop.fill" : "arrow.up.arrow.down",
+            isActive: markdownLab.isAutoScrubbing,
+            isHovered: pressedID == "ios_md_scrub",
+            fontSizePt: 10.5,
+            radiusPt: Float(row2H * 0.5),
+            modernStyle: markdownLab.isAutoScrubbing ? .accent : .glass,
+            layer: .glassChrome,
+            zOrder: 95
+        )
+
+        let midAvail = scrubBtnR.minX - bx - 4
+        if midAvail >= 48 && markdownLab.isLoaded {
+            let pct = Int((markdownLab.scrollFraction * 100.0).rounded())
+            let readStr = "\(markdownLab.blankFrameCount) blanks · \(pct)%"
+            let shortRead = "\(pct)%"
+            let rw = CGFloat(ctx.atlas.measureWidth(text: readStr, role: .monoMedium, sizePt: 10.0))
+            let txt = rw <= midAvail ? readStr : shortRead
+            let tw = Float(ctx.atlas.measureWidth(text: txt, role: .monoMedium, sizePt: 10.0))
+            let cx = Float(bx + midAvail * 0.5) - tw * 0.5
+            ctx.drawText(txt, xPt: cx, yPt: Float(row2Y + (row2H - 12) * 0.5), role: .monoMedium, sizePt: 10.0, color: ctx.palette.textSecondary, layer: .glassChrome)
+        }
+
+        let vpY = row2Y + row2H + (isCompactH ? 4 : 6)
+        let vp = CGRect(x: 0, y: vpY, width: viewport.width, height: max(0, rect.maxY - vpY))
+        markdownViewportRect = vp
+        markdownLab.buildCompactMobileScene(
+            ctx: ctx,
+            viewport: vp,
+            eraProgress: effEra,
+            isLightMode: ctx.isLightMode,
+            horizontalSafeInsetLeft: lastSafeArea.left,
+            horizontalSafeInsetRight: lastSafeArea.right
+        )
+    }
+
+    // MARK: - Tab 1C: iOS Swipe Actions Inbox
+
+    private func buildSwipeTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let colW = max(220, viewport.width - padL - padR)
+        let isCompactH = rect.height < 230
+        let row1Y = rect.minY + 2
+        let row1H: CGFloat = isCompactH ? 26 : 28
+
+        let segW: CGFloat = min(192, max(156, colW * 0.52))
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
+        drawEraSegmentedControl(
+            ctx: ctx,
+            rect: segR,
+            segments: [
+                ("ios_lists_sub_stream", "Stream"),
+                ("ios_lists_sub_md", "100 MB"),
+                ("ios_lists_sub_swipe", "Swipe")
+            ],
+            selectedIndex: 2,
+            pressedID: pressedID
+        )
+
         let dismissedCount = swipeRows.filter(\.isDismissed).count
         let resetLabel = dismissedCount > 0 ? "Reset (\(dismissedCount))" : "Reset"
         let resetW = max(78, ceil(CGFloat(ctx.atlas.measureWidth(text: resetLabel, role: .semibold, sizePt: 11.5))) + 38)
-        drawEraButton(ctx: ctx, id: "ios_swipe_reset", rect: CGRect(x: viewport.width - padX - resetW, y: row1Y, width: resetW, height: 28), label: resetLabel, symbol: "arrow.counterclockwise", isActive: dismissedCount > 0, isHovered: pressedID == "ios_swipe_reset", fontSizePt: 11.5, radiusPt: 14, modernStyle: dismissedCount > 0 ? .accent : .glass, layer: .glassChrome, zOrder: 90)
-        ctx.drawText("Swipe right to Pin · left to Snooze / Delete", xPt: Float(padX + 2), yPt: Float(row1Y + 34), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: colW - 4)
+        drawEraButton(ctx: ctx, id: "ios_swipe_reset", rect: CGRect(x: viewport.width - padR - resetW, y: row1Y, width: resetW, height: row1H), label: resetLabel, symbol: "arrow.counterclockwise", isActive: dismissedCount > 0, isHovered: pressedID == "ios_swipe_reset", fontSizePt: 11.5, radiusPt: Float(row1H * 0.5), modernStyle: dismissedCount > 0 ? .accent : .glass, layer: .glassChrome, zOrder: 90)
+        if !isCompactH {
+            ctx.drawText("Swipe right to Pin · left to Snooze / Delete", xPt: Float(padL + 2), yPt: Float(row1Y + 34), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: colW - 4)
+        }
 
         let effEra = displayEraProgress
         let chrome = Self.chromeEra(for: effEra)
@@ -1485,10 +2331,10 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let isIOS6 = (chrome == .ios6)
         let isIOS7 = (chrome == .ios7)
 
-        let listTop = row1Y + 54
-        let listPadX: CGFloat = isIOS7 ? 0 : padX
-        let listW: CGFloat = isIOS7 ? viewport.width : colW
-        let listClip = CGRect(x: listPadX, y: listTop, width: listW, height: max(40, rect.maxY - listTop))
+        let listTop = isCompactH ? (row1Y + row1H + 4) : (row1Y + 54)
+        let listPadX: CGFloat = isIOS7 ? lastSafeArea.left : padL
+        let listW: CGFloat = isIOS7 ? max(220, viewport.width - lastSafeArea.left - lastSafeArea.right) : colW
+        let listClip = CGRect(x: listPadX, y: listTop, width: listW, height: max(0, rect.maxY - listTop))
         swipeListClip = listClip
 
         let baseH: CGFloat = 76
@@ -1982,11 +2828,92 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         }
     }
 
-    // MARK: - Tab 3: iOS Liquid Glass + Metaballs
+    // MARK: - Tab 3: iOS Liquid Glass + 144-Shard Rigid-Body Shatter
 
     private func buildGlassTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let isCompactH = rect.height < 230
+        let row1Y = rect.minY + 2
+        let row1H: CGFloat = isCompactH ? 26 : 28
+        let segW: CGFloat = 146
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
+        drawEraSegmentedControl(
+            ctx: ctx,
+            rect: segR,
+            segments: [
+                ("ios_glass_sub_liquid", "Liquid"),
+                ("ios_glass_sub_shatter", "Shatter")
+            ],
+            selectedIndex: glassSubmode.rawValue,
+            pressedID: pressedID
+        )
+
+        let stageTop = row1Y + row1H + (isCompactH ? 4 : 6)
+        let stageH = max(0, rect.maxY - stageTop - 2)
+        let stageR = CGRect(x: padL, y: stageTop, width: max(80, viewport.width - padL - padR), height: stageH)
+        guard stageH >= 32 else { return }
+
+        switch glassSubmode {
+        case .liquid:
+            let effEra = displayEraProgress
+            let is1984 = Self.chromeEra(for: effEra) == .mac1984
+            let badge = "smin SDF · 120 Hz"
+            let bw = ceil(CGFloat(ctx.atlas.measureWidth(text: badge, role: .monoMedium, sizePt: 10.0))) + 18
+            let availW = viewport.width - padR - segR.maxX - 8
+            if bw <= availW {
+                let br = CGRect(x: viewport.width - padR - bw, y: row1Y + (row1H - 24) * 0.5, width: bw, height: 24)
+                let bFill = is1984 ? SIMD4<Float>(1, 1, 1, 1) : (ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 0.90) : SIMD4<Float>(0.11, 0.12, 0.15, 0.90))
+                let bBord = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.14))
+                let bInk = is1984 ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.textSecondary
+                ctx.addRect(br, radiusPt: is1984 ? 0 : 12, fill: bFill, border: bBord, borderWidthPt: is1984 ? 1.25 : 0.75, layer: .glassChrome, bypassEraMorph: true)
+                ctx.drawText(badge, xPt: Float(br.minX + 9), yPt: Float(br.midY - 5.5), role: .monoMedium, sizePt: 10.0, color: bInk, layer: .glassChrome)
+            }
+            buildLiquidGlassSubmode(ctx: ctx, fullStage: stageR, pressedID: pressedID)
+
+        case .shatter:
+            let actW: CGFloat = 92
+            let photoW: CGFloat = 76
+            let actR = CGRect(x: viewport.width - padR - actW, y: row1Y, width: actW, height: row1H)
+            let photoR = CGRect(x: actR.minX - photoW - 6, y: row1Y, width: photoW, height: row1H)
+            if photoR.minX >= segR.maxX + 6 {
+                drawEraButton(ctx: ctx, id: "ios_glass_photo", rect: photoR, label: "Photo", symbol: "photo.fill", isActive: false, isHovered: pressedID == "ios_glass_photo", fontSizePt: 10.5, radiusPt: Float(row1H * 0.5), modernStyle: .glass, layer: .glassChrome, zOrder: 95)
+            }
+            drawEraButton(
+                ctx: ctx,
+                id: "ios_shatter_toggle",
+                rect: actR,
+                label: shatterState == .exploded ? "Reform" : "Shatter",
+                symbol: shatterState == .exploded ? "arrow.triangle.merge" : "sparkles",
+                isActive: true,
+                isHovered: pressedID == "ios_shatter_toggle",
+                fontSizePt: 10.5,
+                radiusPt: Float(row1H * 0.5),
+                modernStyle: .accent,
+                layer: .glassChrome,
+                zOrder: 95
+            )
+            buildShatterSubmode(ctx: ctx, stage: stageR)
+        }
+    }
+
+    private func liquidGlassMetrics(for fullStage: CGRect) -> (orbR: CGFloat, pillW: CGFloat, pillH: CGFloat, centerY: CGFloat, maxOffX: Float, maxOffY: Float) {
+        guard fullStage.width > 40, fullStage.height > 40 else {
+            return (48, 200, 90, fullStage.midY, 40, 24)
+        }
+        let ctrlReserve: CGFloat = min(50, fullStage.height * 0.34)
+        let usableH = max(56, fullStage.height - ctrlReserve)
+        let centerY = fullStage.minY + usableH * 0.5
+        let orbR = min(58, max(22, min(fullStage.width, usableH) * 0.28))
+        let pillH = min(112, max(44, usableH * 0.54))
+        let pillW = min(252, max(116, fullStage.width * 0.62))
+        let maxOffX = max(8.0, Float(fullStage.width * 0.5 - orbR - 10.0))
+        let maxOffY = max(6.0, Float(usableH * 0.5 - orbR - 8.0))
+        return (orbR, pillW, pillH, centerY, maxOffX, maxOffY)
+    }
+
+    private func buildLiquidGlassSubmode(ctx: RenderContext, fullStage: CGRect, pressedID: String?) {
         guard let comp = canvasView?.compositor else { return }
-        let fullStage = CGRect(x: 14, y: rect.minY + 4, width: viewport.width - 28, height: rect.height - 8)
         glassStageRect = fullStage
 
         let photos = ["04_botanical_macro.jpg", "02_alpine_dusk.jpg", "01_tokyo_rain.jpg", "03_ocean_aerial.jpg"]
@@ -1994,18 +2921,23 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let tex = IOSPhotoCache.shared.texture(named: file, compositor: comp)
         ctx.addCard(fullStage, radiusPt: 24, border: SIMD4(1, 1, 1, 0.16), borderWidthPt: 0.75, shadowStrength: 0.55, rgbaTexture: tex, clipPt: fullStage, layer: .cards)
 
-        // Two Liquid Glass vessels fusing with smooth smin meniscus
-        let anchorPill = CGRect(x: fullStage.midX - 126, y: fullStage.midY - 56, width: 252, height: 112)
-        let orbR: CGFloat = 58
-        let orbRect = CGRect(x: fullStage.midX + CGFloat(glassOrbPos.x) - orbR, y: fullStage.midY + CGFloat(glassOrbPos.y) - orbR, width: orbR * 2, height: orbR * 2)
-        ctx.addSoftShadow(anchorPill, radiusPt: 56, sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), layer: .baseChrome)
-        ctx.addSoftShadow(orbRect, radiusPt: Float(orbR), sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), layer: .baseChrome)
+        // Two Liquid Glass vessels strictly bounded & clipped inside usable stage area above controls!
+        let gm = liquidGlassMetrics(for: fullStage)
+        glassOrbPos.x = max(-gm.maxOffX, min(gm.maxOffX, glassOrbPos.x))
+        glassOrbPos.y = max(-gm.maxOffY, min(gm.maxOffY, glassOrbPos.y))
+        let anchorPill = CGRect(x: fullStage.midX - gm.pillW * 0.5, y: gm.centerY - gm.pillH * 0.5, width: gm.pillW, height: gm.pillH)
+        let orbR = gm.orbR
+        let orbRect = CGRect(x: fullStage.midX + CGFloat(glassOrbPos.x) - orbR, y: gm.centerY + CGFloat(glassOrbPos.y) - orbR, width: orbR * 2, height: orbR * 2)
+        let pillR = Float(gm.pillH * 0.5)
+        ctx.addSoftShadow(anchorPill, radiusPt: pillR, sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), clipPt: fullStage, layer: .baseChrome)
+        ctx.addSoftShadow(orbRect, radiusPt: Float(orbR), sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), clipPt: fullStage, layer: .baseChrome)
         ctx.addLiquidMetaball(
-            rectA: anchorPill, radiusAPt: 56,
+            rectA: anchorPill, radiusAPt: pillR,
             rectB: orbRect, radiusBPt: Float(orbR),
-            smoothKPt: 52,
+            smoothKPt: min(52, Float(orbR * 0.90)),
             tint: ctx.isLightMode ? SIMD4(0.96, 0.97, 0.99, glassFrost) : SIMD4(0.30, 0.33, 0.38, glassFrost),
             strength: 1.0,
+            clipPt: fullStage,
             layer: .glassChrome
         )
 
@@ -2022,19 +2954,19 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         if isFloatingModern {
             // High-contrast crisp glass cue on 2026 Liquid Glass metaball (4.5:1+ in BOTH Light & Dark!)
             let gp = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: gp.color, layer: .glassChrome, vibrancy: gp.vibrancy)
-            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: gp.color, layer: .glassChrome, vibrancy: gp.vibrancy)
+            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
+            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
         } else if isBlueOrbEra {
             // Crisp white embossed cue on deep royal-blue Aqua / iPhone OS 1 / iOS 6 metaball (5.0:1+ legible!)
-            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 7), pointSize: 16, role: .semibold, color: SIMD4(0, 0, 0, 0.58), layer: .glassChrome)
-            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: SIMD4(1, 1, 1, 1.0), layer: .glassChrome)
-            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 10.2), role: .bold, sizePt: 10, color: SIMD4(0, 0, 0, 0.58), layer: .glassChrome)
-            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: SIMD4(1, 1, 1, 1.0), layer: .glassChrome)
+            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 7), pointSize: 16, role: .semibold, color: SIMD4(0, 0, 0, 0.58), clipPt: fullStage, layer: .glassChrome)
+            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: SIMD4(1, 1, 1, 1.0), clipPt: fullStage, layer: .glassChrome)
+            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 10.2), role: .bold, sizePt: 10, color: SIMD4(0, 0, 0, 0.58), clipPt: fullStage, layer: .glassChrome)
+            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: SIMD4(1, 1, 1, 1.0), clipPt: fullStage, layer: .glassChrome)
         } else {
             // 1984 (black on white) and 2014 iOS 7 (black on frosted white / white on frosted dark)
             let ink = (is1984 || ctx.isLightMode) ? SIMD4<Float>(0.04, 0.04, 0.06, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
-            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: ink, layer: .glassChrome)
-            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: ink, layer: .glassChrome)
+            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: ink, clipPt: fullStage, layer: .glassChrome)
+            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: ink, clipPt: fullStage, layer: .glassChrome)
         }
 
         // Bottom controls inside stage: Frost slider + Photo switch + Orbit toggle
@@ -2074,19 +3006,338 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         }
     }
 
-    // MARK: - Tab 4: 120 Hz Touch Silhouette Reflow
+    private func buildShatterSubmode(ctx: RenderContext, stage: CGRect) {
+        guard let comp = canvasView?.compositor else { return }
+        shatterStageRect = stage
 
-    private func ensureReflowWords(atlas: GlyphAtlas, sizePt: CGFloat) {
-        guard reflowWords.isEmpty || abs(reflowCachedSize - sizePt) > 0.1 else { return }
+        let effEra = displayEraProgress
+        let chrome = Self.chromeEra(for: effEra)
+        let is1984 = (chrome == .mac1984)
+        let isLightStage = ctx.palette.isLight
+
+        // Stage arena backdrop well so flying shards have crisp depth framing
+        let arenaFill: SIMD4<Float> = is1984
+            ? SIMD4(1, 1, 1, 1)
+            : (isLightStage ? SIMD4(0.92, 0.935, 0.96, 0.92) : SIMD4(0.065, 0.072, 0.095, 0.92))
+        let arenaBord: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (isLightStage ? SIMD4(0, 0, 0, 0.12) : SIMD4(1, 1, 1, 0.12))
+        let arenaR: Float = is1984 ? 0 : (chrome == .liquidGlass2026 ? 20 : 10)
+        ctx.addRect(stage, radiusPt: arenaR, fill: arenaFill, border: arenaBord, borderWidthPt: is1984 ? 1.25 : 0.75, continuous: chrome == .liquidGlass2026, layer: .baseChrome, bypassEraMorph: true)
+
+        // Orientation-preserving fixed 12x12 = 144 shard grid! Rotating portrait <-> landscape NEVER destroys active simulation!
+        let isCompactStage = stage.height < 180
+        let cardInsetX: CGFloat = isCompactStage ? 10 : 14
+        let cardInsetTop: CGFloat = isCompactStage ? 6 : 14
+        let cardInsetBot: CGFloat = isCompactStage ? 30 : 48
+        let newCardRect = CGRect(
+            x: stage.minX + cardInsetX,
+            y: stage.minY + cardInsetTop,
+            width: max(40, stage.width - cardInsetX * 2),
+            height: max(24, stage.height - cardInsetTop - cardInsetBot)
+        )
+
+        if shatterShards.count != shatterCols * shatterRows {
+            shatterCardRect = newCardRect
+            rebuildShatterGrid(cardRect: newCardRect)
+        } else if shatterCardRect != newCardRect {
+            let prev = shatterCardRect
+            shatterCardRect = newCardRect
+            let cw = Float(newCardRect.width) / Float(shatterCols)
+            let ch = Float(newCardRect.height) / Float(shatterRows)
+            if shatterState == .intact || prev.width < 10 {
+                for i in 0..<shatterShards.count {
+                    shatterShards[i].x = Float(newCardRect.minX) + Float(shatterShards[i].col) * cw
+                    shatterShards[i].y = Float(newCardRect.minY) + Float(shatterShards[i].row) * ch
+                    shatterShards[i].vx = 0
+                    shatterShards[i].vy = 0
+                    shatterShards[i].angle = 0
+                    shatterShards[i].angularVel = 0
+                }
+            } else {
+                // Proportionally map BOTH exploded AND in-flight reforming shards into rotated bounds without interrupting Reform!
+                let halfDiag = hypotf(cw * 0.5, ch * 0.5)
+                let minX = Float(stage.minX) + (halfDiag - cw * 0.5) + 4.0
+                let maxX = max(minX + 4, Float(stage.maxX) - cw - (halfDiag - cw * 0.5) - 4.0)
+                let minY = Float(stage.minY) + (halfDiag - ch * 0.5) + 4.0
+                let capReserve: Float = isCompactStage ? 28.0 : 42.0
+                let maxY = max(minY + 4, Float(stage.maxY) - capReserve - ch - (halfDiag - ch * 0.5))
+                let sx = Float(newCardRect.width / max(1, prev.width))
+                let sy = Float(newCardRect.height / max(1, prev.height))
+                for i in 0..<shatterShards.count {
+                    let nx = Float(newCardRect.minX) + (shatterShards[i].x - Float(prev.minX)) * sx
+                    let ny = Float(newCardRect.minY) + (shatterShards[i].y - Float(prev.minY)) * sy
+                    shatterShards[i].x = max(minX, min(maxX, nx))
+                    shatterShards[i].y = max(minY, min(maxY, ny))
+                    shatterShards[i].isSleeping = false
+                    shatterShards[i].sleepTimer = 0
+                }
+            }
+        }
+
+        // Deterministic CLI demo shatter activation once valid geometry is established!
+        if pendingDemoShatter && shatterCardRect.width > 40 {
+            pendingDemoShatter = false
+            triggerShatterExplosion(originPt: CGPoint(x: shatterCardRect.midX, y: shatterCardRect.midY - 24))
+            // Advance physics deterministically ~0.34s so mid-air tumbling shards fill the stage cleanly!
+            let now = CACurrentMediaTime()
+            for _ in 0..<40 {
+                _ = stepShatterPhysics(dt: 1.0 / 120.0, now: now)
+            }
+        }
+
+        let photos = ["02_alpine_dusk.jpg", "04_botanical_macro.jpg", "01_tokyo_rain.jpg", "06_northern_lights.jpg"]
+        let file = photos[glassPhotoIdx % photos.count]
+        let photoTex = IOSPhotoCache.shared.texture(named: file, compositor: comp)
+        let fullUV: SIMD4<Float> = if let tex = photoTex {
+            RenderContext.aspectFillUV(mediaW: Float(tex.width), mediaH: Float(tex.height), targetW: Float(shatterCardRect.width), targetH: Float(shatterCardRect.height))
+        } else {
+            SIMD4<Float>(0, 0, 1, 1)
+        }
+
+        let cw = Float(shatterCardRect.width) / Float(shatterCols)
+        let ch = Float(shatterCardRect.height) / Float(shatterRows)
+        let du = (fullUV.z - fullUV.x) / Float(shatterCols)
+        let dv = (fullUV.w - fullUV.y) / Float(shatterRows)
+
+        let isSettledIntact = (shatterState == .intact)
+
+        if isSettledIntact, let tex = photoTex {
+            let cardR = is1984 ? Float(0) : (chrome == .liquidGlass2026 ? Float(16) : Float(10))
+            ctx.addCard(
+                shatterCardRect,
+                radiusPt: cardR,
+                border: is1984 ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 0.20),
+                borderWidthPt: is1984 ? 1.25 : 0.75,
+                shadowStrength: is1984 ? 0.0 : 0.55,
+                rgbaTexture: tex,
+                uvRectOverride: fullUV,
+                clipPt: stage,
+                layer: .cards
+            )
+            ctx.registerHit(HitRegion(id: "ios_shatter_photo_tap", rectPt: shatterCardRect, clipRectPt: stage, zOrder: 25, role: .button, label: "Tap Photo to Shatter into 144 Shards"))
+        } else {
+            let isExplodedVisual = (shatterState == .exploded)
+            let inset: Float = isExplodedVisual ? 1.8 : 0.0
+            let shardW = CGFloat(max(4, cw - inset))
+            let shardH = CGFloat(max(4, ch - inset))
+            let shardR: Float = is1984 ? 0 : (isExplodedVisual ? 4.0 : 0.0)
+            let shardBord: SIMD4<Float> = is1984
+                ? SIMD4(0, 0, 0, 1.0)
+                : SIMD4(1, 1, 1, isExplodedVisual ? 0.28 : 0.0)
+            let shardBordW: Float = is1984 ? 1.0 : (isExplodedVisual ? 0.6 : 0.0)
+            let shardShadow: Float = is1984 ? 0.0 : (isExplodedVisual ? 0.36 : 0.0)
+
+            for s in shatterShards {
+                let r = CGRect(x: CGFloat(s.x), y: CGFloat(s.y), width: shardW, height: shardH)
+                let pivot = CGPoint(x: r.midX, y: r.midY)
+                let u0 = fullUV.x + Float(s.col) * du
+                let v0 = fullUV.y + Float(s.row) * dv
+                ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: s.angle) {
+                    if let tex = photoTex {
+                        ctx.addCard(
+                            r,
+                            radiusPt: shardR,
+                            border: shardBord,
+                            borderWidthPt: shardBordW,
+                            shadowStrength: shardShadow,
+                            rgbaTexture: tex,
+                            uvRectOverride: SIMD4<Float>(u0, v0, u0 + du, v0 + dv),
+                            clipPt: abs(s.angle) < 0.001 ? stage : nil,
+                            layer: .cards
+                        )
+                    } else {
+                        let col = SIMD4<Float>(0.25 + 0.6 * Float(s.col) / Float(shatterCols), 0.35, 0.78, 0.95)
+                        ctx.addRect(r, radiusPt: shardR, fill: col, border: shardBord, borderWidthPt: shardBordW, layer: .cards)
+                    }
+                }
+            }
+        }
+
+        // Bottom caption pill with WCAG AA contrast across all 6 eras (strictly inside stage even in compact landscape!)
+        let capText = (shatterState == .exploded)
+            ? (motionManager.isDeviceMotionAvailable ? "Drag to swirl · Tilt phone for gravity · 144 shards" : "Drag finger to swirl 144 shards · Tap Reform")
+            : (shatterState == .reforming ? "Reforming 144 shards magnetically..." : "Tap photo to shatter · 144 rigid-body GPU shards")
+        let capSize: CGFloat = isCompactStage ? 10.0 : 11.0
+        let capH: CGFloat = isCompactStage ? 20 : 24
+        let capW = min(stage.width - 20, ceil(CGFloat(ctx.atlas.measureWidth(text: capText, role: .medium, sizePt: capSize))) + 20)
+        let capR = CGRect(x: stage.midX - capW * 0.5, y: stage.maxY - capH - (isCompactStage ? 4 : 10), width: capW, height: capH)
+        let capFill: SIMD4<Float> = is1984
+            ? SIMD4(1, 1, 1, 1)
+            : (isLightStage ? SIMD4(1, 1, 1, 0.92) : SIMD4(0.11, 0.12, 0.16, 0.92))
+        let capBord: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (isLightStage ? SIMD4(0, 0, 0, 0.14) : SIMD4(1, 1, 1, 0.16))
+        let capInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (isLightStage ? SIMD4(0.10, 0.12, 0.18, 0.98) : SIMD4(0.92, 0.94, 0.98, 0.98))
+        ctx.addRect(capR, radiusPt: is1984 ? 0 : 12, fill: capFill, border: capBord, borderWidthPt: is1984 ? 1.25 : 0.75, layer: .cardOverlays, bypassEraMorph: true)
+        let fittedCap = ctx.atlas.truncateSingleLine(text: capText, role: .medium, sizePt: capSize, maxWidthPt: capR.width - 16)
+        let fcW = Float(ctx.atlas.measureWidth(text: fittedCap, role: .medium, sizePt: capSize))
+        ctx.drawText(fittedCap, xPt: Float(capR.midX) - fcW * 0.5, yPt: Float(capR.midY - 6.4), role: .medium, sizePt: capSize, color: capInk, clipPt: capR, layer: .cardOverlays)
+    }
+
+    // MARK: - Tab 4: 120 Hz Touch Silhouette Reflow (2D / 3D Open Book / 3D AR Crystal + Gyro)
+
+    private func ensureReflowWords(atlas: GlyphAtlas, sizePt: CGFloat, isAR: Bool) {
+        guard reflowWords.isEmpty || abs(reflowCachedSize - sizePt) > 0.05 || reflowCachedIsAR != isAR else { return }
         reflowCachedSize = sizePt
+        reflowCachedIsAR = isAR
         reflowSpaceW = Float(atlas.measureWidth(text: " ", role: .serifMedium, sizePt: sizePt))
-        let toks = reflowText.replacingOccurrences(of: "\n\n", with: " ¶ ").replacingOccurrences(of: "\n", with: " ").split(separator: " ").map(String.init)
+        let src = isAR ? reflowARText : reflowText
+        let toks = src.replacingOccurrences(of: "\n\n", with: " ¶ ").replacingOccurrences(of: "\n", with: " ").split(separator: " ").map(String.init)
         reflowWords = toks.map { ($0, $0 == "¶" ? 0 : Float(atlas.measureWidth(text: $0, role: .serifMedium, sizePt: sizePt))) }
     }
 
+    /// Unified fixed-hinge 3D fitter for Book, AR, AND Book ↔ AR crossfade transitions!
+    /// Always synchronizes `layerMask` with `textLayer` and fits the UNION of ALL visible vertices
+    /// (6 outer book corners whenever paper is visible + 8 extruded AR typography corners whenever AR is active)
+    /// strictly inside `targetBounds` across every static pose AND every intermediate transition frame!
+    static func fittedReflowStage3D(
+        bookRect: CGRect,
+        boardPad: CGFloat,
+        slabH: CGFloat,
+        includeBook: Bool,
+        arContentBox: CGRect,
+        includeAR: Bool,
+        targetBounds: CGRect,
+        amount: Float,
+        pitchRad: Float,
+        yawRad: Float,
+        foldRad: Float,
+        baseScale: Float,
+        perspDist: Float,
+        extrudeDepthPt: Float,
+        arCrystalStrength: Float,
+        deskHorizonYPt: Float,
+        layerMask: UInt8
+    ) -> StagePerspective3D {
+        let hingeCenter = SIMD2<Float>(Float(bookRect.midX), Float(bookRect.midY))
+        var probePoints: [(CGPoint, Float)] = []
+        probePoints.reserveCapacity(14)
+
+        if includeBook {
+            let xL = bookRect.minX - boardPad
+            let xM = bookRect.midX
+            let xR = bookRect.maxX + boardPad
+            let yT = bookRect.minY - boardPad * 0.55
+            let yB = max(bookRect.maxY + boardPad * 1.35, bookRect.maxY + slabH)
+            for pt in [
+                CGPoint(x: xL, y: yT), CGPoint(x: xM, y: yT), CGPoint(x: xR, y: yT),
+                CGPoint(x: xL, y: yB), CGPoint(x: xM, y: yB), CGPoint(x: xR, y: yB)
+            ] {
+                probePoints.append((pt, 0.0))
+            }
+        }
+        if includeAR {
+            for liftZ in [Float(0.0), extrudeDepthPt] {
+                for pt in [
+                    CGPoint(x: arContentBox.minX, y: arContentBox.minY),
+                    CGPoint(x: arContentBox.maxX, y: arContentBox.minY),
+                    CGPoint(x: arContentBox.minX, y: arContentBox.maxY),
+                    CGPoint(x: arContentBox.maxX, y: arContentBox.maxY)
+                ] {
+                    probePoints.append((pt, liftZ))
+                }
+            }
+        }
+
+        let availL = max(8.0, CGFloat(hingeCenter.x) - targetBounds.minX)
+        let availR = max(8.0, targetBounds.maxX - CGFloat(hingeCenter.x))
+        let availT = max(8.0, CGFloat(hingeCenter.y) - targetBounds.minY)
+        let availB = max(8.0, targetBounds.maxY - CGFloat(hingeCenter.y))
+
+        var scale = baseScale
+        for _ in 0..<3 {
+            let cand = StagePerspective3D(
+                amount: amount,
+                centerPt: hingeCenter,
+                pitchRad: pitchRad,
+                yawRad: yawRad,
+                foldRad: foldRad,
+                scaleFactor: scale,
+                perspDistPt: perspDist,
+                glyphExtrudeDepthPt: extrudeDepthPt,
+                arCrystalStrength: arCrystalStrength,
+                arDeskHorizonYPt: deskHorizonYPt,
+                layerMask: layerMask
+            )
+            var ratio: CGFloat = 1.0
+            for (pt, liftZ) in probePoints {
+                let p = cand.project(pagePt: pt, liftZPt: liftZ).screenPt
+                let dx = p.x - CGFloat(hingeCenter.x)
+                let dy = p.y - CGFloat(hingeCenter.y)
+                if dx < -0.5 { ratio = min(ratio, availL / (-dx)) }
+                if dx > 0.5 { ratio = min(ratio, availR / dx) }
+                if dy < -0.5 { ratio = min(ratio, availT / (-dy)) }
+                if dy > 0.5 { ratio = min(ratio, availB / dy) }
+            }
+            if ratio >= 0.999 { break }
+            scale = max(0.32, scale * Float(ratio * 0.992))
+        }
+        return StagePerspective3D(
+            amount: amount,
+            centerPt: hingeCenter,
+            pitchRad: pitchRad,
+            yawRad: yawRad,
+            foldRad: foldRad,
+            scaleFactor: scale,
+            perspDistPt: perspDist,
+            glyphExtrudeDepthPt: extrudeDepthPt,
+            arCrystalStrength: arCrystalStrength,
+            arDeskHorizonYPt: deskHorizonYPt,
+            layerMask: layerMask
+        )
+    }
+
+    private func reflowOrbClampBounds() -> (minX: Float, maxX: Float, minY: Float, maxY: Float) {
+        let box = reflowBodyRect.width > 30 ? reflowBodyRect : reflowStageRect
+        let r = reflowActiveOrbRadius + 4.0
+        let halfW = Float(box.width) * 0.5
+        let halfH = Float(box.height) * 0.5
+        let padX = min(r, max(4.0, halfW - 2.0))
+        let padY = min(r, max(4.0, halfH - 2.0))
+        let minX = Float(box.minX) + padX
+        let maxX = max(minX, Float(box.maxX) - padX)
+        let minY = Float(box.minY) + padY
+        let maxY = max(minY, Float(box.maxY) - padY)
+        return (minX, maxX, minY, maxY)
+    }
+
     private func buildReflowTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
-        let cardR = CGRect(x: 16, y: rect.minY + 4, width: viewport.width - 32, height: rect.height - 8)
-        reflowStageRect = cardR
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let isCompactH = rect.height < 230
+        let row1Y = rect.minY + 2
+        let row1H: CGFloat = isCompactH ? 26 : 28
+        let usableW = max(220, viewport.width - padL - padR)
+        let driftW: CGFloat = 94
+        let segW: CGFloat = min(176, max(136, usableW - driftW - 10))
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
+        drawEraSegmentedControl(
+            ctx: ctx,
+            rect: segR,
+            segments: [
+                ("ios_reflow_mode_2d", "2D"),
+                ("ios_reflow_mode_3d", "3D"),
+                ("ios_reflow_mode_ar", "3D AR")
+            ],
+            selectedIndex: reflowMode.rawValue,
+            pressedID: pressedID
+        )
+        let driftBtn = CGRect(x: viewport.width - padR - driftW, y: row1Y, width: driftW, height: row1H)
+        drawEraButton(ctx: ctx, id: "ios_reflow_drift", rect: driftBtn, label: reflowAutoDrift ? "Auto-Drift" : "Free Drag", isActive: reflowAutoDrift, isHovered: pressedID == "ios_reflow_drift", fontSizePt: 10.5, radiusPt: Float(row1H * 0.5), modernStyle: reflowAutoDrift ? .accent : .glass, layer: .glassChrome, zOrder: 95)
+
+        let stageTop = row1Y + row1H + (isCompactH ? 4 : 6)
+        let stageH = max(0, rect.maxY - stageTop - 2)
+        let stage = CGRect(x: padL, y: stageTop, width: max(80, viewport.width - padL - padR), height: stageH)
+        reflowStageRect = stage
+        guard stageH >= 48 else {
+            ctx.stage3D = .flat
+            reflowActiveStage3D = .flat
+            return
+        }
+
         let effEra = displayEraProgress
         let isModern2026 = (effEra >= AppleUIEra.identityThreshold)
         let sw = AppleUIEra.semanticWeights(for: effEra, timeline: .iOS)
@@ -2096,10 +3347,131 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let isIOS1 = (chrome == .iphoneOS1)
         let isIOS6 = (chrome == .ios6)
         let isIOS7 = (chrome == .ios7)
-
-        // CRITICAL: Always derive paper & ink polarity from `ctx.palette.isLight` (NOT raw `ctx.isLightMode`),
-        // so light historical eras (1984 / 2001 / 2007) NEVER render invisible white-on-white ink in Dark Mode!
         let isLightPaper = ctx.palette.isLight
+
+        let t3D = max(0, min(1, reflow3DSpring.position))
+        let tAR = max(0, min(1, reflowARSpring.position))
+        let tAREase = tAR * tAR * (3.0 - 2.0 * tAR)
+        let effective3D = max(t3D, tAR)
+        let textLayer: RenderLayer = (tAR > 0.001) ? .cardOverlays : .baseChrome
+        let isPortrait = stage.height >= stage.width
+        let isARMode = (tAR > 0.35)
+
+        // Desk horizon tuned cleanly for both portrait (78%) and compact landscape (82%)
+        let deskHorizonY = stage.minY + stage.height * (isPortrait ? 0.78 : (stage.height < 220 ? 0.83 : 0.77))
+        let bookRect = stage.insetBy(dx: CGFloat(4.0 * t3D), dy: CGFloat(4.0 * t3D))
+        let boardPad = CGFloat(5.0 * t3D)
+        let slabH = CGFloat(6.0 * t3D)
+
+        if effective3D > 0.0005 {
+            let basePitch: Float = (isPortrait ? 0.34 : 0.36) * t3D + 0.03 * tAREase
+            let baseYaw: Float = (isPortrait ? -0.22 : -0.30) * tAREase
+            let pitchRad = basePitch + (reflowOrbitPitchSpring.position + gyroPitchOffset) * effective3D
+            let yawRad = baseYaw + (reflowOrbitYawSpring.position + gyroYawOffset) * effective3D
+            let foldRad: Float = (isPortrait ? 0.13 : 0.15) * t3D
+            let perspDist: Float = max(620.0, Float(stage.width) * (isPortrait ? 1.72 : 1.24))
+
+            let arCompact = stage.height < 240
+            let arMarginX: CGFloat = 22.0
+            let arColW = min(stage.width - arMarginX * 2, isPortrait ? 316.0 : 480.0)
+            let arTopY = stage.minY + (arCompact ? 10.0 : (isPortrait ? 30.0 : 18.0))
+            let arContentBox = CGRect(
+                x: stage.midX - arColW * 0.5,
+                y: arTopY,
+                width: arColW,
+                height: max(40, deskHorizonY - arTopY - 8.0)
+            )
+            let paperVisible = max(0.0, 1.0 - tAR) > 0.005
+            let includeBook = (t3D > 0.001) && paperVisible
+            let includeAR = (tAR > 0.001)
+            let extrudeDepth = includeAR ? (isPortrait ? 9.5 : 10.5) * tAREase : 0.0
+            let baseScale: Float = (t3D >= tAR)
+                ? (isPortrait ? 0.90 : 0.88)
+                : (1.0 + (isPortrait ? 0.03 : 0.04) * tAREase)
+
+            // Synchronized layerMask + unified Book/AR/Crossfade containment fit!
+            reflowActiveStage3D = Self.fittedReflowStage3D(
+                bookRect: bookRect,
+                boardPad: boardPad,
+                slabH: slabH,
+                includeBook: includeBook,
+                arContentBox: arContentBox,
+                includeAR: includeAR,
+                targetBounds: stage.insetBy(dx: 5, dy: 5),
+                amount: effective3D,
+                pitchRad: pitchRad,
+                yawRad: yawRad,
+                foldRad: foldRad,
+                baseScale: baseScale,
+                perspDist: perspDist,
+                extrudeDepthPt: extrudeDepth,
+                arCrystalStrength: includeAR ? tAREase : 0.0,
+                deskHorizonYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
+                layerMask: 1 << textLayer.rawValue
+            )
+            ctx.stage3D = reflowActiveStage3D
+        } else {
+            reflowActiveStage3D = .flat
+            ctx.stage3D = .flat
+        }
+
+        // Spatial 3D AR Twilight Study Room Backdrop (flat on .baseChrome / .cards while 3D extruded crystal text floats on .cardOverlays!)
+        if tAR > 0.001 {
+            let roomTex = canvasView.flatMap { IOSPhotoCache.shared.texture(named: "ar_twilight_study.jpg", compositor: $0.compositor) }
+            let arRadius: Float = is1984 ? 0 : (isModern2026 ? 20 : 10)
+            if !is1984 {
+                ctx.addSoftShadow(stage, radiusPt: arRadius, sigmaPt: 16, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34 * tAR), layer: .baseChrome)
+            }
+            if let tex = roomTex {
+                let imgAspect = Float(tex.width) / max(1.0, Float(tex.height))
+                let viewAspect = Float(stage.width) / max(1.0, Float(stage.height))
+                var uvRect = SIMD4<Float>(0, 0, 1, 1)
+                if viewAspect > imgAspect {
+                    let hFrac = imgAspect / viewAspect
+                    let y0 = (1.0 - hFrac) * 0.56
+                    uvRect = SIMD4<Float>(0, y0, 1, y0 + hFrac)
+                } else {
+                    let wFrac = viewAspect / imgAspect
+                    let x0 = (1.0 - wFrac) * 0.5
+                    uvRect = SIMD4<Float>(x0, 0, x0 + wFrac, 1)
+                }
+                ctx.addCard(
+                    stage,
+                    radiusPt: arRadius,
+                    border: is1984 ? SIMD4(0, 0, 0, tAR) : SIMD4(1, 1, 1, 0.16 * tAR),
+                    borderWidthPt: is1984 ? 1.25 : 0.75,
+                    shadowStrength: is1984 ? 0.0 : 0.30 * tAR,
+                    rgbaTexture: tex,
+                    uvRectOverride: uvRect,
+                    opacity: tAR,
+                    clipPt: stage,
+                    layer: .baseChrome
+                )
+            } else {
+                ctx.addRect(stage, radiusPt: arRadius, fill: SIMD4(0.08, 0.09, 0.13, tAR), fillBottom: SIMD4(0.16, 0.10, 0.07, tAR), layer: .baseChrome, bypassEraMorph: true)
+            }
+
+            let vigTop = SIMD4<Float>(0.02, 0.03, 0.06, is1984 ? 0.42 : 0.28)
+            let vigBot = SIMD4<Float>(0.02, 0.02, 0.03, is1984 ? 0.28 : 0.10)
+            let frameBorder = is1984 ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, 0.16)
+            ctx.addRect(stage, radiusPt: arRadius, fill: vigTop * SIMD4(1, 1, 1, tAR), fillBottom: vigBot * SIMD4(1, 1, 1, tAR), border: frameBorder * SIMD4(1, 1, 1, tAR), borderWidthPt: is1984 ? 1.25 : 0.75, layer: .cards, bypassEraMorph: true)
+
+            let causticVis = tAR * (1.0 - sw.w84)
+            if causticVis > 0.01 {
+                let deskClip = CGRect(x: stage.minX + 1, y: deskHorizonY, width: stage.width - 2, height: max(12, stage.maxY - deskHorizonY - 1))
+                let orbDeskX = reflowActiveStage3D.project(pagePt: CGPoint(x: CGFloat(reflowOrbCenter.x), y: CGFloat(reflowOrbCenter.y))).screenPt.x
+                ctx.withLockedModernChrome {
+                    let coolR = CGRect(x: stage.midX - stage.width * 0.34, y: deskHorizonY + 6, width: stage.width * 0.34, height: max(20, (stage.maxY - deskHorizonY) * 0.56))
+                    ctx.addSoftShadow(coolR, radiusPt: 16, sigmaPt: 24, offsetYPt: 0, color: SIMD4(0.50, 0.74, 1.0, 0.22 * causticVis), clipPt: deskClip, layer: .cards)
+                    let warmR = CGRect(x: stage.midX - stage.width * 0.04, y: deskHorizonY + 5, width: stage.width * 0.36, height: max(20, (stage.maxY - deskHorizonY) * 0.58))
+                    ctx.addSoftShadow(warmR, radiusPt: 16, sigmaPt: 24, offsetYPt: 0, color: SIMD4(1.0, 0.78, 0.50, 0.24 * causticVis), clipPt: deskClip, layer: .cards)
+                    let orbCausticR = CGRect(x: orbDeskX - 42, y: deskHorizonY + 4, width: 84, height: 20)
+                    ctx.addSoftShadow(orbCausticR, radiusPt: 10, sigmaPt: 16, offsetYPt: 0, color: SIMD4(0.74, 0.88, 1.0, 0.30 * causticVis), clipPt: deskClip, layer: .cards)
+                }
+            }
+        }
+
+        // Paper & ink palette derived cleanly from era polarity (never white-on-white!)
         let paperFill: SIMD4<Float>
         let inkColor: SIMD4<Float>
         let cardBorder: SIMD4<Float>
@@ -2107,149 +3479,418 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         let cardRadius: Float
 
         if isModern2026 {
-            paperFill = ctx.isLightMode ? SIMD4<Float>(0.99, 0.985, 0.97, 1) : SIMD4<Float>(0.11, 0.115, 0.13, 1)
-            inkColor = ctx.isLightMode ? SIMD4<Float>(0.10, 0.11, 0.13, 0.95) : SIMD4<Float>(0.93, 0.94, 0.96, 0.94)
+            paperFill = ctx.isLightMode ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1)
+            inkColor = ctx.isLightMode ? SIMD4(0.10, 0.11, 0.13, 0.95) : SIMD4(0.93, 0.94, 0.96, 0.94)
             cardBorder = ctx.palette.borderStrong
             cardBorderW = 0.75
-            cardRadius = 22
-            ctx.addSoftShadow(cardR, radiusPt: 22, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.10 : 0.34))
-            ctx.addRect(cardR, radiusPt: 22, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, continuous: true)
+            cardRadius = 20
         } else if is1984 {
             paperFill = SIMD4(1, 1, 1, 1)
             inkColor = SIMD4(0, 0, 0, 1)
             cardBorder = SIMD4(0, 0, 0, 1)
             cardBorderW = 1.5
             cardRadius = 0
-            ctx.addSoftShadow(cardR, radiusPt: 0, sigmaPt: 1, offsetYPt: 3, color: SIMD4(0, 0, 0, 0.88))
-            ctx.addRect(cardR, radiusPt: 0, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         } else if is2001 {
             paperFill = SIMD4(1, 1, 1, 1)
             inkColor = SIMD4(0.06, 0.08, 0.12, 0.97)
             cardBorder = SIMD4(0.66, 0.73, 0.82, 0.94)
             cardBorderW = 1.0
             cardRadius = 8
-            ctx.addSoftShadow(cardR, radiusPt: 8, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.14))
-            ctx.addRect(cardR, radiusPt: cardRadius, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         } else if isIOS1 {
             paperFill = SIMD4(1, 1, 1, 1)
             inkColor = SIMD4(0.04, 0.05, 0.08, 0.98)
             cardBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
             cardBorderW = 1.0
             cardRadius = 10
-            ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.68), bypassEraMorph: true)
-            ctx.addRect(cardR, radiusPt: cardRadius, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         } else if isIOS6 {
             paperFill = ctx.isLightMode ? SIMD4(0.996, 0.992, 0.980, 1) : SIMD4(0.135, 0.150, 0.180, 1)
             inkColor = ctx.isLightMode ? SIMD4(0.08, 0.10, 0.14, 0.98) : SIMD4(0.95, 0.96, 0.98, 0.96)
             cardBorder = ctx.isLightMode ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.04, 0.05, 0.07, 0.95)
             cardBorderW = 1.0
             cardRadius = 10
-            if ctx.isLightMode {
-                ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.68), bypassEraMorph: true)
-            }
-            ctx.addRect(cardR, radiusPt: cardRadius, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         } else if isIOS7 {
             paperFill = ctx.isLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1)
             inkColor = ctx.isLightMode ? SIMD4(0.06, 0.06, 0.08, 0.96) : SIMD4(0.95, 0.95, 0.97, 0.96)
             cardBorder = ctx.isLightMode ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
             cardBorderW = 0.5
             cardRadius = 10
-            ctx.addRect(cardR, radiusPt: cardRadius, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         } else {
             paperFill = isLightPaper ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1)
             inkColor = isLightPaper ? SIMD4(0.08, 0.09, 0.12, 0.96) : SIMD4(0.94, 0.95, 0.97, 0.95)
             cardBorder = ctx.palette.borderStrong
             cardBorderW = 0.75
             cardRadius = 16
-            ctx.addSoftShadow(cardR, radiusPt: cardRadius, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLightPaper ? 0.10 : 0.34))
-            ctx.addRect(cardR, radiusPt: cardRadius, fill: paperFill, border: cardBorder, borderWidthPt: cardBorderW, bypassEraMorph: true)
         }
 
-        let fontSize: CGFloat = cardR.height < 520 ? 12.5 : 14.0
-        let lineH: Float = Float(fontSize * 1.48)
-        ensureReflowWords(atlas: ctx.atlas, sizePt: fontSize)
+        // Calibrated WCAG AA (>= 7.5:1) heading kicker & folio ink against the actual paper surface!
+        let paperIsActuallyLight = (paperFill.x * 0.2126 + paperFill.y * 0.7152 + paperFill.z * 0.0722) > 0.45
+        let kickerInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (paperIsActuallyLight ? SIMD4(0.0, 0.31, 0.66, 1.0) : SIMD4(0.38, 0.78, 1.0, 1.0))
+        let folioInk: SIMD4<Float> = is1984
+            ? SIMD4(0, 0, 0, 1)
+            : (paperIsActuallyLight ? SIMD4(0.24, 0.27, 0.34, 1.0) : SIMD4(0.76, 0.80, 0.88, 1.0))
 
-        let padX: Float = 20
-        let leftX = Float(cardR.minX) + padX
-        let rightX = Float(cardR.maxX) - padX
-        let maxY = Float(cardR.maxY) - 52
-        let exclR = reflowOrbR + 12
+        let paperVis = max(0.0, 1.0 - tAR)
+        if t3D > 0.001 && paperVis > 0.005 {
+            let halfW = bookRect.width * 0.5
+            let leftPage = CGRect(x: bookRect.minX, y: bookRect.minY, width: halfW, height: bookRect.height)
+            let rightPage = CGRect(x: bookRect.midX, y: bookRect.minY, width: halfW, height: bookRect.height)
 
-        var wordIdx = 0
-        var y = Float(cardR.minY) + 22
-        while y + lineH <= maxY && wordIdx < reflowWords.count {
-            let lineMidY = y + lineH * 0.45
-            let dy = lineMidY - reflowOrbCenter.y
-            var spans: [(Float, Float)] = []
-            if abs(dy) < exclR {
-                let halfChord = sqrtf(max(0, exclR * exclR - dy * dy))
-                let cutL = reflowOrbCenter.x - halfChord
-                let cutR = reflowOrbCenter.x + halfChord
-                if cutL - leftX > 36 { spans.append((leftX, min(rightX, cutL))) }
-                if rightX - cutR > 36 { spans.append((max(leftX, cutR), rightX)) }
-            } else {
-                spans.append((leftX, rightX))
+            if !is1984 {
+                let floorOff = CGFloat(6.0 + 12.0 * t3D)
+                let shA = (paperIsActuallyLight ? 0.15 : 0.44) * paperVis * (0.6 + 0.4 * t3D)
+                ctx.addSoftShadow(leftPage.offsetBy(dx: 0, dy: floorOff), radiusPt: 10, sigmaPt: 18 + 8 * t3D, offsetYPt: 6, color: SIMD4(0, 0, 0, shA), layer: textLayer)
+                ctx.addSoftShadow(rightPage.offsetBy(dx: 0, dy: floorOff), radiusPt: 10, sigmaPt: 18 + 8 * t3D, offsetYPt: 6, color: SIMD4(0, 0, 0, shA), layer: textLayer)
             }
 
-            var paraBreak = false
-            for (s0, s1) in spans {
-                var curX = s0
-                while wordIdx < reflowWords.count {
-                    let entry = reflowWords[wordIdx]
-                    if entry.word == "¶" {
-                        wordIdx += 1
-                        paraBreak = true
-                        break
-                    }
-                    let needed = (curX == s0 ? 0 : reflowSpaceW) + entry.w
-                    if curX + needed > s1 && curX > s0 { break }
-                    if curX + entry.w > s1 + 8 { break }
-                    let drawX = curX == s0 ? s0 : curX + reflowSpaceW
-                    ctx.drawText(entry.word, xPt: drawX, yPt: y, role: .serifMedium, sizePt: fontSize, color: inkColor, clipPt: cardR)
-                    curX = drawX + entry.w
+            let boardCol: SIMD4<Float> = is1984
+                ? SIMD4(0, 0, 0, t3D * paperVis)
+                : (paperIsActuallyLight ? SIMD4(0.20, 0.23, 0.30, 0.96 * t3D * paperVis) : SIMD4(0.035, 0.042, 0.060, 0.98 * t3D * paperVis))
+            let boardBord: SIMD4<Float> = is1984
+                ? SIMD4(0, 0, 0, t3D * paperVis)
+                : (paperIsActuallyLight ? SIMD4(0.10, 0.12, 0.18, 0.65 * t3D * paperVis) : SIMD4(0.28, 0.34, 0.46, 0.45 * t3D * paperVis))
+            let boardR: Float = is1984 ? 0 : 10
+            ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.55, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 1.9), radiusPt: boardR, fill: boardCol, border: boardBord, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.55, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 1.9), radiusPt: boardR, fill: boardCol, border: boardBord, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
+
+            if slabH > 0.4 {
+                let slabCol: SIMD4<Float> = is1984
+                    ? SIMD4(1, 1, 1, t3D * paperVis)
+                    : (paperIsActuallyLight ? SIMD4(0.84, 0.825, 0.79, 0.98 * t3D * paperVis) : SIMD4(0.17, 0.185, 0.23, 0.98 * t3D * paperVis))
+                ctx.addRect(CGRect(x: leftPage.minX + 3, y: leftPage.maxY - 1.5, width: leftPage.width - 3, height: slabH + 1.5), radiusPt: is1984 ? 0 : 3, fill: slabCol, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 1.0 : 0, layer: textLayer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 1.5, width: rightPage.width - 3, height: slabH + 1.5), radiusPt: is1984 ? 0 : 3, fill: is1984 ? slabCol : slabCol * SIMD4(0.92, 0.92, 0.94, 1.0), border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 1.0 : 0, layer: textLayer, bypassEraMorph: true)
+            }
+
+            let yawShade = (reflowOrbitYawSpring.position + gyroYawOffset) * t3D * 0.08
+            let leftTint = is1984 ? Float(0) : (paperIsActuallyLight ? (0.010 * t3D + yawShade) : (0.014 * t3D + yawShade))
+            let rightTint = is1984 ? Float(0) : (paperIsActuallyLight ? (-0.016 * t3D - yawShade) : (-0.008 * t3D - yawShade))
+            let leftFill = SIMD4<Float>(max(0, min(1, paperFill.x + leftTint)), max(0, min(1, paperFill.y + leftTint)), max(0, min(1, paperFill.z + leftTint)), paperFill.w * paperVis)
+            let rightFill = SIMD4<Float>(max(0, min(1, paperFill.x + rightTint)), max(0, min(1, paperFill.y + rightTint)), max(0, min(1, paperFill.z + rightTint)), paperFill.w * paperVis)
+            let pageR: Float = is1984 ? 0 : 8
+            ctx.addRect(leftPage, radiusPt: pageR, fill: leftFill, border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, layer: textLayer, bypassEraMorph: true)
+            ctx.addRect(rightPage, radiusPt: pageR, fill: rightFill, border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, layer: textLayer, bypassEraMorph: true)
+
+            if is1984 {
+                ctx.addRect(CGRect(x: bookRect.midX - 1.0, y: bookRect.minY, width: 2.0, height: bookRect.height), fill: SIMD4(0, 0, 0, t3D * paperVis), layer: textLayer, bypassEraMorph: true)
+            } else {
+                let spineBase = (paperIsActuallyLight ? 0.14 : 0.36) * t3D * paperVis
+                let feathers: [(CGFloat, Float)] = [(24, 0.08), (16, 0.13), (10, 0.20), (5, 0.30), (2, 0.45)]
+                for (fw, weight) in feathers {
+                    let col = SIMD4<Float>(0, 0, 0, spineBase * weight)
+                    ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
+                }
+            }
+        } else if paperVis > 0.005 {
+            if isModern2026 {
+                ctx.addSoftShadow(stage, radiusPt: cardRadius, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, (ctx.isLightMode ? 0.10 : 0.34) * paperVis), layer: textLayer)
+                ctx.addRect(stage, radiusPt: cardRadius, fill: paperFill * SIMD4(1, 1, 1, paperVis), border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, continuous: true, layer: textLayer)
+            } else {
+                if is1984 {
+                    ctx.addSoftShadow(stage, radiusPt: 0, sigmaPt: 1, offsetYPt: 3, color: SIMD4(0, 0, 0, 0.88 * paperVis), layer: textLayer)
+                } else if is2001 {
+                    ctx.addSoftShadow(stage, radiusPt: cardRadius, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.14 * paperVis), layer: textLayer)
+                } else if isIOS1 || (isIOS6 && ctx.isLightMode) {
+                    ctx.addRect(stage.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.68 * paperVis), layer: textLayer, bypassEraMorph: true)
+                }
+                ctx.addRect(stage, radiusPt: cardRadius, fill: paperFill * SIMD4(1, 1, 1, paperVis), border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, layer: textLayer, bypassEraMorph: true)
+            }
+        }
+
+        let useTwoCols = (t3D > 0.35) || (!isPortrait && !isARMode)
+        let compactLandscape = stage.height < 240
+        let activeOrbR: Float = compactLandscape ? 24.0 : ((t3D > 0.35 && isPortrait) ? 31.0 : ((isARMode && isPortrait) ? 34.0 : 40.0))
+        reflowActiveOrbRadius = activeOrbR
+
+        let pearlInk = SIMD4<Float>(0.97, 0.985, 1.0, 0.99)
+        let activeInk = inkColor * (1.0 - tAREase) + pearlInk * tAREase
+        let textClip: CGRect? = (tAR > 0.05 && t3D < 0.05) ? stage : ((effective3D > 0.001) ? nil : stage)
+
+        let marginX: Float = useTwoCols ? (isPortrait ? 10.0 : 16.0) : (isARMode ? 22.0 : 18.0)
+        let colGap: Float = useTwoCols ? (isPortrait ? 14.0 : 24.0) : 0.0
+        let headerH: Float
+        if isARMode {
+            let headPt: CGFloat = compactLandscape ? 17.0 : (isPortrait ? 23.0 : 26.0)
+            let titleY = Float(stage.minY) + (compactLandscape ? 10.0 : (isPortrait ? 30.0 : 18.0))
+            let arColW = min(Float(stage.width) - marginX * 2, isPortrait ? 316.0 : 480.0)
+            let arX = Float(stage.midX) - arColW * 0.5
+            ctx.drawText("Living Typography", xPt: arX, yPt: titleY, role: .serifMedium, sizePt: headPt, color: pearlInk, clipPt: textClip, layer: textLayer)
+            if !compactLandscape {
+                let folio = "27"
+                let fw = Float(ctx.atlas.measureWidth(text: folio, role: .serifMedium, sizePt: 13.0))
+                ctx.drawText(folio, xPt: Float(stage.midX) - fw * 0.5, yPt: Float(deskHorizonY) - 22.0, role: .serifMedium, sizePt: 13.0, color: pearlInk, opacity: tAREase, clipPt: textClip, layer: textLayer)
+            }
+            headerH = compactLandscape ? 34.0 : (isPortrait ? 68.0 : 52.0)
+        } else if useTwoCols {
+            let kY = Float(bookRect.minY) + (compactLandscape ? 8.0 : 12.0)
+            let tY = Float(bookRect.minY) + (compactLandscape ? 19.0 : 25.0)
+            let colW = (Float(bookRect.width) - marginX * 2 - colGap) * 0.5
+            ctx.drawText("EDITORIAL REFLOW", xPt: Float(bookRect.minX) + marginX, yPt: kY, role: .semibold, sizePt: 8.5, color: kickerInk, layer: textLayer)
+            ctx.drawText("Living Typography", xPt: Float(bookRect.minX) + marginX, yPt: tY, role: .serifMedium, sizePt: compactLandscape ? 13.0 : (isPortrait ? 15.0 : 18.0), color: activeInk, maxWidthPt: CGFloat(colW), layer: textLayer)
+            let rFolio = (t3D > 0.35) ? "3D BOOK · 120 HZ" : "2D REFLOW · 120 HZ"
+            let rfW = Float(ctx.atlas.measureWidth(text: rFolio, role: .semibold, sizePt: 8.5))
+            ctx.drawText(rFolio, xPt: Float(bookRect.maxX) - marginX - rfW, yPt: kY, role: .semibold, sizePt: 8.5, color: folioInk, layer: textLayer)
+            let ruleY = bookRect.minY + (compactLandscape ? 36 : (isPortrait ? 45 : 50))
+            let ruleCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.border
+            ctx.addRect(CGRect(x: bookRect.minX + CGFloat(marginX), y: ruleY, width: CGFloat(colW), height: 0.75), fill: ruleCol, layer: textLayer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: bookRect.midX + CGFloat(colGap * 0.5), y: ruleY, width: CGFloat(colW), height: 0.75), fill: ruleCol, layer: textLayer, bypassEraMorph: true)
+            headerH = compactLandscape ? 41.0 : (isPortrait ? 52.0 : 58.0)
+        } else {
+            let kY = Float(stage.minY) + 12.0
+            let tY = Float(stage.minY) + 25.0
+            ctx.drawText("EDITORIAL REFLOW · DRAG OR FLICK ORB", xPt: Float(stage.minX) + marginX, yPt: kY, role: .semibold, sizePt: 9.0, color: kickerInk, layer: textLayer)
+            ctx.drawText("Living Typography", xPt: Float(stage.minX) + marginX, yPt: tY, role: .serifMedium, sizePt: 19.0, color: activeInk, layer: textLayer)
+            let ruleCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.border
+            ctx.addRect(CGRect(x: stage.minX + CGFloat(marginX), y: stage.minY + 51, width: stage.width - CGFloat(marginX * 2), height: 0.75), fill: ruleCol, layer: textLayer, bypassEraMorph: true)
+            headerH = 58.0
+        }
+
+        let exclR = activeOrbR + (useTwoCols ? 8.0 : 11.0)
+        let textTop = Float(bookRect.minY) + headerH
+        let textBot: Float = isARMode
+            ? Float(deskHorizonY) - (compactLandscape ? 6.0 : 28.0)
+            : Float(bookRect.maxY) - 10.0
+
+        // Derive orb clamping strictly from activeOrbR + actual body-text region AND projected screen-space stage bounds!
+        reflowBodyRect = CGRect(
+            x: bookRect.minX,
+            y: CGFloat(textTop),
+            width: bookRect.width,
+            height: max(24, CGFloat(textBot - textTop))
+        )
+        let orbBounds = reflowOrbClampBounds()
+        reflowOrbCenter.x = max(orbBounds.minX, min(orbBounds.maxX, reflowOrbCenter.x))
+        reflowOrbCenter.y = max(orbBounds.minY, min(orbBounds.maxY, reflowOrbCenter.y))
+        let orbLiftZ: Float = 2.0 * t3D + 10.0 * tAR
+        if reflowActiveStage3D.amount > 0.05 {
+            let preProj = reflowActiveStage3D.project(pagePt: CGPoint(x: CGFloat(reflowOrbCenter.x), y: CGFloat(reflowOrbCenter.y)), liftZPt: orbLiftZ)
+            let preR = activeOrbR * reflowActiveStage3D.scaleFactor / preProj.w
+            let pagerReserve: CGFloat = reflowPageCount > 1 ? 26.0 : 0.0
+            let safeMinX = stage.minX + CGFloat(preR) + 4.0
+            let safeMaxX = max(safeMinX, stage.maxX - CGFloat(preR) - 4.0)
+            let safeMinY = stage.minY + CGFloat(preR) + 4.0
+            let safeMaxY = max(safeMinY, stage.maxY - pagerReserve - CGFloat(preR) - 4.0)
+            let clampedPt = CGPoint(
+                x: max(safeMinX, min(safeMaxX, preProj.screenPt.x)),
+                y: max(safeMinY, min(safeMaxY, preProj.screenPt.y))
+            )
+            if abs(clampedPt.x - preProj.screenPt.x) > 0.25 || abs(clampedPt.y - preProj.screenPt.y) > 0.25 {
+                let unproj = reflowActiveStage3D.unproject(screenPt: clampedPt, liftZPt: orbLiftZ)
+                reflowOrbCenter = SIMD2<Float>(Float(unproj.x), Float(unproj.y))
+            }
+        }
+
+        let colCount = useTwoCols ? 2 : 1
+        let arColW = min(Float(stage.width) - marginX * 2, isPortrait ? 316.0 : 480.0)
+        let colW: Float = useTwoCols
+            ? (Float(bookRect.width) - marginX * 2 - colGap) * 0.5
+            : (isARMode ? arColW : (Float(stage.width) - marginX * 2))
+
+        func measureAndDrawColumns(fontSize: CGFloat, startWord: Int, col0LimitY: Float, maxYLimit: Float, draw: Bool) -> (endY0: Float, endY1: Float, nextWord: Int) {
+            ensureReflowWords(atlas: ctx.atlas, sizePt: fontSize, isAR: isARMode)
+            let lineH = Float(fontSize * 1.44)
+            var wordIdx = max(0, min(reflowWords.count, startWord))
+            if wordIdx < reflowWords.count && reflowWords[wordIdx].word == "¶" { wordIdx += 1 }
+            var endY0 = textTop
+            var endY1 = textTop
+            for col in 0..<colCount {
+                let colX0: Float = useTwoCols
+                    ? Float(bookRect.minX) + marginX + Float(col) * (colW + colGap)
+                    : (isARMode ? Float(stage.midX) - colW * 0.5 : Float(stage.minX) + marginX)
+                let colX1 = colX0 + colW
+                let colMaxY = (col == 0) ? min(maxYLimit, col0LimitY) : maxYLimit
+                var y = textTop
+                if col == 1 && wordIdx < reflowWords.count && reflowWords[wordIdx].word == "¶" {
                     wordIdx += 1
                 }
-                if paraBreak { break }
+                while y + lineH <= colMaxY && wordIdx < reflowWords.count {
+                    let lineMidY = y + lineH * 0.45
+                    let dy = lineMidY - reflowOrbCenter.y
+                    var spans: [(Float, Float)] = []
+                    if abs(dy) < exclR {
+                        let halfChord = sqrtf(max(0, exclR * exclR - dy * dy))
+                        let cutL = reflowOrbCenter.x - halfChord
+                        let cutR = reflowOrbCenter.x + halfChord
+                        if cutL - colX0 > 24 { spans.append((colX0, min(colX1, cutL))) }
+                        if colX1 - cutR > 24 { spans.append((max(colX0, cutR), colX1)) }
+                    } else {
+                        spans.append((colX0, colX1))
+                    }
+
+                    var paraBreak = false
+                    for (s0, s1) in spans {
+                        var curX = s0
+                        while wordIdx < reflowWords.count {
+                            let entry = reflowWords[wordIdx]
+                            if entry.word == "¶" {
+                                wordIdx += 1
+                                paraBreak = true
+                                break
+                            }
+                            let needed = (curX == s0 ? 0 : reflowSpaceW) + entry.w
+                            if curX + needed > s1 && curX > s0 { break }
+                            if curX + entry.w > s1 + 6 { break }
+                            let drawX = curX == s0 ? s0 : curX + reflowSpaceW
+                            if draw {
+                                ctx.drawText(entry.word, xPt: drawX, yPt: y, role: .serifMedium, sizePt: fontSize, color: activeInk, clipPt: textClip, layer: textLayer)
+                            }
+                            curX = drawX + entry.w
+                            wordIdx += 1
+                        }
+                        if paraBreak { break }
+                    }
+                    y += paraBreak ? lineH * 1.38 : lineH
+                }
+                if col == 0 { endY0 = y } else { endY1 = y }
             }
-            y += paraBreak ? lineH * 1.45 : lineH
+            return (endY0, endY1, wordIdx)
         }
 
-        // 40-Year Apple Beachball / Crystal Sphere -> 2026 Refractive Liquid Glass Orb
-        let orbRect = CGRect(
-            x: CGFloat(reflowOrbCenter.x - reflowOrbR),
-            y: CGFloat(reflowOrbCenter.y - reflowOrbR),
-            width: CGFloat(reflowOrbR * 2),
-            height: CGFloat(reflowOrbR * 2)
-        )
-        if isModern2026 {
-            ctx.addSoftShadow(orbRect, radiusPt: reflowOrbR, sigmaPt: 18, offsetYPt: 10, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.18 : 0.44), layer: .baseChrome)
-            ctx.addLiquidGlass(orbRect, radiusPt: reflowOrbR, layer: .glassChrome)
+        // Choose largest crisp font preset where 100% of prose fits on one screen; on ultra-compact viewports paginate cleanly so ZERO words are ever lost!
+        let fontPresets: [CGFloat] = isARMode
+            ? (compactLandscape ? [12.5, 11.5, 10.5, 9.5, 8.8] : [14.5, 13.8, 13.0, 12.2, 11.4, 10.5, 9.5])
+            : (t3D > 0.35
+                ? (isPortrait ? [12.2, 11.5, 11.0, 10.5, 9.8, 9.0] : [12.5, 11.5, 10.5, 9.5, 8.8, 8.0])
+                : (compactLandscape ? [11.5, 10.5, 9.6, 8.8, 8.0] : [13.5, 12.8, 12.2, 11.6, 11.0, 10.2, 9.2]))
+        var chosenFont = fontPresets.last!
+        var fullPass = measureAndDrawColumns(fontSize: chosenFont, startWord: 0, col0LimitY: textBot, maxYLimit: textBot, draw: false)
+        for cand in fontPresets {
+            let m = measureAndDrawColumns(fontSize: cand, startWord: 0, col0LimitY: textBot, maxYLimit: textBot, draw: false)
+            if m.nextWord >= reflowWords.count {
+                chosenFont = cand
+                fullPass = m
+                break
+            }
+        }
+        let needsPagination = fullPass.nextWord < reflowWords.count
+        var pageStarts: [Int] = [0]
+        let effectiveTextBot = needsPagination ? max(textTop + 28, textBot - 24) : textBot
+        if needsPagination {
+            var cursor = 0
+            var guardIters = 0
+            while cursor < reflowWords.count && guardIters < 12 {
+                let pass = measureAndDrawColumns(fontSize: chosenFont, startWord: cursor, col0LimitY: effectiveTextBot, maxYLimit: effectiveTextBot, draw: false)
+                let advanced = max(cursor + 1, pass.nextWord)
+                if advanced >= reflowWords.count { break }
+                pageStarts.append(advanced)
+                cursor = advanced
+                guardIters += 1
+            }
+        }
+        reflowPageCount = max(1, pageStarts.count)
+        reflowPageIndex = max(0, min(reflowPageCount - 1, reflowPageIndex))
+        let pageStartWord = pageStarts[reflowPageIndex]
+
+        let chosenLineH = Float(chosenFont * 1.44)
+        var balancedCol0Y = effectiveTextBot
+        if !needsPagination && useTwoCols && fullPass.nextWord >= reflowWords.count && fullPass.endY0 > fullPass.endY1 + chosenLineH * 1.8 {
+            var lo = textTop + chosenLineH * 3
+            var hi = effectiveTextBot
+            for _ in 0..<8 {
+                let mid = (lo + hi) * 0.5
+                let res = measureAndDrawColumns(fontSize: chosenFont, startWord: 0, col0LimitY: mid, maxYLimit: effectiveTextBot, draw: false)
+                if res.nextWord < reflowWords.count || res.endY1 > res.endY0 + chosenLineH * 0.5 {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            balancedCol0Y = hi
+        }
+        _ = measureAndDrawColumns(fontSize: chosenFont, startWord: pageStartWord, col0LimitY: balancedCol0Y, maxYLimit: effectiveTextBot, draw: true)
+
+        if reflowPageCount > 1 {
+            let pagerY = stage.maxY - 24
+            let btnW: CGFloat = 24
+            let lbl = "\(reflowPageIndex + 1)/\(reflowPageCount)"
+            let lblW = CGFloat(ctx.atlas.measureWidth(text: lbl, role: .monoMedium, sizePt: 9.5)) + 12
+            let totalW = btnW * 2 + lblW + 8
+            let px = stage.midX - totalW * 0.5
+            reflowPagerRect = CGRect(x: px, y: pagerY, width: totalW, height: 22)
+            drawEraButton(ctx: ctx, id: "ios_reflow_page_prev", rect: CGRect(x: px, y: pagerY, width: btnW, height: 20), label: "‹", isActive: reflowPageIndex > 0, isHovered: pressedID == "ios_reflow_page_prev", fontSizePt: 11.0, radiusPt: 10, modernStyle: .glass, layer: .glassChrome, zOrder: 96)
+            let tw = Float(ctx.atlas.measureWidth(text: lbl, role: .monoMedium, sizePt: 9.5))
+            ctx.drawText(lbl, xPt: Float(px + btnW + 4 + lblW * 0.5) - tw * 0.5, yPt: Float(pagerY + 4.5), role: .monoMedium, sizePt: 9.5, color: isARMode ? pearlInk : folioInk, layer: .glassChrome)
+            drawEraButton(ctx: ctx, id: "ios_reflow_page_next", rect: CGRect(x: px + btnW + 4 + lblW + 4, y: pagerY, width: btnW, height: 20), label: "›", isActive: reflowPageIndex + 1 < reflowPageCount, isHovered: pressedID == "ios_reflow_page_next", fontSizePt: 11.0, radiusPt: 10, modernStyle: .glass, layer: .glassChrome, zOrder: 96)
         } else {
-            if sw.w84 < 0.35 {
-                let shadAlpha = (isLightPaper ? 0.22 : 0.42) * max(0, min(1, 1.0 - sw.w84 * 2.5))
-                ctx.addSoftShadow(orbRect, radiusPt: reflowOrbR, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, shadAlpha), layer: .baseChrome)
+            reflowPagerRect = .zero
+        }
+
+        // Analytical Ray-Traced 3D Crystal Sphere / 40-Year Apple Beachball -> 2026 Refractive Liquid Glass Orb
+        var orbProj = reflowActiveStage3D.project(pagePt: CGPoint(x: CGFloat(reflowOrbCenter.x), y: CGFloat(reflowOrbCenter.y)), liftZPt: orbLiftZ)
+        var projOrbR = activeOrbR * reflowActiveStage3D.scaleFactor / orbProj.w
+        if reflowActiveStage3D.amount > 0.05 {
+            let pagerReserve: CGFloat = reflowPageCount > 1 ? 26.0 : 0.0
+            let safeMinX = stage.minX + CGFloat(projOrbR) + 4.0
+            let safeMaxX = max(safeMinX, stage.maxX - CGFloat(projOrbR) - 4.0)
+            let safeMinY = stage.minY + CGFloat(projOrbR) + 4.0
+            let safeMaxY = max(safeMinY, stage.maxY - pagerReserve - CGFloat(projOrbR) - 4.0)
+            let clampedPt = CGPoint(
+                x: max(safeMinX, min(safeMaxX, orbProj.screenPt.x)),
+                y: max(safeMinY, min(safeMaxY, orbProj.screenPt.y))
+            )
+            if abs(clampedPt.x - orbProj.screenPt.x) > 0.25 || abs(clampedPt.y - orbProj.screenPt.y) > 0.25 {
+                let unproj = reflowActiveStage3D.unproject(screenPt: clampedPt, liftZPt: orbLiftZ)
+                reflowOrbCenter = SIMD2<Float>(Float(unproj.x), Float(unproj.y))
+                orbProj = reflowActiveStage3D.project(pagePt: unproj, liftZPt: orbLiftZ)
+                projOrbR = activeOrbR * reflowActiveStage3D.scaleFactor / orbProj.w
             }
-            if sw.w26 > 0.01 {
-                ctx.addLiquidGlass(orbRect, radiusPt: reflowOrbR, opacity: sw.w26, layer: .glassChrome)
+        }
+        reflowProjectedOrbCenter = orbProj.screenPt
+        reflowProjectedOrbRadius = projOrbR
+
+        let orbRect = CGRect(
+            x: orbProj.screenPt.x - CGFloat(projOrbR),
+            y: orbProj.screenPt.y - CGFloat(projOrbR),
+            width: CGFloat(projOrbR * 2),
+            height: CGFloat(projOrbR * 2)
+        )
+        let orbClip: CGRect? = (tAR > 0.001) ? stage : ((effective3D > 0.001) ? nil : stage)
+        let flatOrbVis = max(0.0, 1.0 - effective3D)
+
+        // Contact AO + cast shadow + caustic on 3D Open-Book paper (faded cleanly in 1984 1-bit!)
+        if t3D > 0.01 && paperVis > 0.05 && (1.0 - sw.w84) > 0.01 {
+            let sVis = t3D * paperVis * (1.0 - sw.w84)
+            ctx.withLockedModernChrome {
+                let aoR = CGRect(x: CGFloat(reflowOrbCenter.x - activeOrbR * 0.92 + 2 * t3D), y: CGFloat(reflowOrbCenter.y - activeOrbR * 0.92 + 3.5 * t3D), width: CGFloat(activeOrbR * 1.84), height: CGFloat(activeOrbR * 1.84))
+                ctx.addSoftShadow(aoR, radiusPt: activeOrbR * 0.92, sigmaPt: 9, offsetYPt: 2, color: SIMD4(0, 0, 0, (isLightPaper ? 0.26 : 0.64) * sVis), layer: textLayer)
+                let castR = activeOrbR * (1.0 + 0.08 * t3D)
+                let castRect = CGRect(x: CGFloat(reflowOrbCenter.x - castR + 10 * t3D), y: CGFloat(reflowOrbCenter.y - castR + 14 * t3D), width: CGFloat(castR * 2), height: CGFloat(castR * 2))
+                ctx.addSoftShadow(castRect, radiusPt: castR, sigmaPt: 14 + 6 * t3D, offsetYPt: 2, color: SIMD4(0, 0, 0, (isLightPaper ? 0.22 : 0.50) * sVis), layer: textLayer)
+                let caustR = activeOrbR * 0.42
+                let caustRect = CGRect(x: CGFloat(reflowOrbCenter.x - caustR + 7 * t3D), y: CGFloat(reflowOrbCenter.y - caustR + 11 * t3D), width: CGFloat(caustR * 2), height: CGFloat(caustR * 2))
+                let caustCol = isLightPaper ? SIMD4<Float>(1.0, 0.96, 0.84, 0.48 * sVis) : SIMD4<Float>(0.55, 0.82, 1.0, 0.34 * sVis)
+                ctx.addSoftShadow(caustRect, radiusPt: caustR, sigmaPt: 10, offsetYPt: 0, color: caustCol, layer: textLayer)
             }
-            let beachballAlpha = max(0, min(1, 1.0 - sw.w26))
-            if beachballAlpha > 0.01 {
-                ctx.addCrystalSphere3D(
-                    orbRect,
-                    morph3D: 0.0,
-                    isHovered: false,
-                    spinAngle: reflowOrbSpin,
-                    eraBeachball: true,
-                    opacity: beachballAlpha,
-                    layer: .glassChrome
-                )
+        } else if flatOrbVis > 0.01 && sw.w84 < 0.35 {
+            ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 18, offsetYPt: 10, color: SIMD4(0, 0, 0, (isLightPaper ? 0.18 : 0.44) * flatOrbVis), layer: .baseChrome)
+        }
+        if sw.w84 > 0.01 {
+            ctx.withLockedModernChrome {
+                ctx.addRect(orbRect.offsetBy(dx: 3, dy: 3), radiusPt: projOrbR, fill: SIMD4(0, 0, 0, 1), opacity: sw.w84, clipPt: orbClip, layer: .glassChrome, bypassEraMorph: true)
             }
         }
 
-        let btnW: CGFloat = 108
-        let driftBtn = CGRect(x: cardR.maxX - btnW - 14, y: cardR.maxY - 40, width: btnW, height: 28)
-        reflowDriftBtnRect = driftBtn
-        drawEraButton(ctx: ctx, id: "ios_reflow_drift", rect: driftBtn, label: reflowAutoDrift ? "Auto-Drift" : "Free Drag", isActive: reflowAutoDrift, isHovered: pressedID == "ios_reflow_drift", fontSizePt: 11.5, radiusPt: 14, modernStyle: reflowAutoDrift ? .accent : .glass, layer: .glassChrome, zOrder: 90)
+        let modern2DVis = flatOrbVis * (isModern2026 ? 1.0 : sw.w26)
+        if modern2DVis > 0.01 {
+            ctx.addLiquidGlass(orbRect, radiusPt: projOrbR, opacity: modern2DVis, clipPt: orbClip, layer: .glassChrome)
+        }
+        let beachballWeight = max(0.0, min(1.0, 1.0 - (isModern2026 ? 1.0 : sw.w26)))
+        let sphereAlpha = max(effective3D, flatOrbVis * beachballWeight)
+        if sphereAlpha > 0.01 {
+            ctx.addCrystalSphere3D(
+                orbRect,
+                morph3D: effective3D,
+                orbitYaw: reflowActiveStage3D.yawRad,
+                orbitPitch: reflowActiveStage3D.pitchRad,
+                isHovered: false,
+                spinAngle: reflowOrbSpin,
+                eraBeachball: !isModern2026,
+                opacity: sphereAlpha,
+                clipPt: orbClip,
+                layer: .glassChrome
+            )
+        }
     }
 
     // MARK: - Simultaneous Multi-Touch Handling (Thumb 1: Gestures, Thumb 2: 40-Year Era Scrubber)
@@ -2271,7 +3912,8 @@ Release the sphere and let momentum carry it across the spread. Once you own the
         if activeTab == .grid && gridSubmode == .gallery && gridHeroIndex != nil {
             return false
         }
-        if eraTouchID == nil && eraTrackRect.width > 10 && eraTrackRect.insetBy(dx: -14, dy: -14).contains(pointPt) {
+        let eraTrackHitBounds = eraTrackRect.insetBy(dx: -14, dy: -14).intersection(lastEraBarRect)
+        if eraTouchID == nil && eraTrackRect.width > 10 && !eraTrackHitBounds.isEmpty && eraTrackHitBounds.contains(pointPt) {
             eraTour.isRunning = false
             eraTouchID = id
             dragEraTrackRect = eraTrackRect
@@ -2364,6 +4006,19 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                     return true
                 }
                 return false
+            case .markdown100MB:
+                if !markdownLab.scrubHitRect.isEmpty && markdownLab.scrubHitRect.contains(pointPt) {
+                    touchAxis = .mdScrubber
+                    markdownLab.beginThumbScrub(at: pointPt)
+                    hapticLight.impactOccurred()
+                    return true
+                }
+                if markdownViewportRect.contains(pointPt) {
+                    touchAxis = .mdScroll
+                    markdownLab.handleTouchScroll(deltaY: 0, began: true, ended: false)
+                    return true
+                }
+                return false
             case .swipe:
                 if !swipeToastRect.isEmpty && swipeToastRect.contains(pointPt) { return false }
                 if swipeListClip.contains(pointPt) {
@@ -2402,33 +4057,73 @@ Release the sphere and let momentum carry it across the spread. Once you own the
                 return false
             }
         case .glass:
-            // Give stage buttons priority over orb dragging so tapping Photo / Orbit never snaps the orb!
-            if glassPhotoBtnRect.insetBy(dx: -4, dy: -4).contains(pointPt) || glassOrbitBtnRect.insetBy(dx: -4, dy: -4).contains(pointPt) {
+            switch glassSubmode {
+            case .liquid:
+                // Give stage buttons priority over orb dragging so tapping Photo / Orbit never snaps the orb!
+                if glassPhotoBtnRect.insetBy(dx: -4, dy: -4).contains(pointPt) || glassOrbitBtnRect.insetBy(dx: -4, dy: -4).contains(pointPt) {
+                    return false
+                }
+                if glassFrostRect.contains(pointPt) {
+                    touchAxis = .frostSlider
+                    updateGlassFrost(at: pointPt)
+                    return true
+                }
+                if glassStageRect.contains(pointPt) {
+                    glassAutoOrbit = false
+                    glassOrbVel = .zero
+                    touchAxis = .orbDrag
+                    let gm = liquidGlassMetrics(for: glassStageRect)
+                    let gx = max(-gm.maxOffX, min(gm.maxOffX, Float(pointPt.x - glassStageRect.midX)))
+                    let gy = max(-gm.maxOffY, min(gm.maxOffY, Float(pointPt.y - gm.centerY)))
+                    glassOrbPos = SIMD2(gx, gy)
+                    return true
+                }
+                return false
+            case .shatter:
+                if shatterState == .exploded && shatterStageRect.contains(pointPt) {
+                    touchAxis = .shatterSwirl
+                    shatterSwirlPt = pointPt
+                    shatterLastSwirlTime = time
+                    wakeShatterShards()
+                    return true
+                }
                 return false
             }
-            if glassFrostRect.contains(pointPt) {
-                touchAxis = .frostSlider
-                updateGlassFrost(at: pointPt)
-                return true
-            }
-            if glassStageRect.contains(pointPt) {
-                glassAutoOrbit = false
-                glassOrbVel = .zero
-                touchAxis = .orbDrag
-                glassOrbPos = SIMD2(Float(pointPt.x - glassStageRect.midX), Float(pointPt.y - glassStageRect.midY))
-                return true
-            }
-            return false
         case .reflow:
-            // Give Auto-Drift button priority over orb dragging!
-            if reflowDriftBtnRect.insetBy(dx: -4, dy: -4).contains(pointPt) {
+            if !reflowPagerRect.isEmpty && reflowPagerRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
                 return false
             }
             if reflowStageRect.contains(pointPt) {
+                if reflowActiveStage3D.amount > 0.1 {
+                    let distToOrb = hypot(pointPt.x - reflowProjectedOrbCenter.x, pointPt.y - reflowProjectedOrbCenter.y)
+                    if distToOrb <= CGFloat(reflowProjectedOrbRadius + 30) {
+                        reflowAutoDrift = false
+                        reflowOrbVel = .zero
+                        reflowPageVel = .zero
+                        touchAxis = .orbDrag
+                        let unproj = reflowActiveStage3D.unproject(screenPt: pointPt, liftZPt: 2.0 * reflow3DSpring.position + 10.0 * reflowARSpring.position)
+                        reflowOrbGrabOffset = reflowOrbCenter - SIMD2(Float(unproj.x), Float(unproj.y))
+                        return true
+                    } else {
+                        touchAxis = .reflowOrbit
+                        return true
+                    }
+                }
                 reflowAutoDrift = false
                 reflowOrbVel = .zero
+                reflowPageVel = .zero
                 touchAxis = .orbDrag
-                reflowOrbCenter = SIMD2(Float(pointPt.x), Float(pointPt.y))
+                let dist2D = hypot(pointPt.x - CGFloat(reflowOrbCenter.x), pointPt.y - CGFloat(reflowOrbCenter.y))
+                reflowOrbGrabOffset = dist2D <= CGFloat(reflowActiveOrbRadius + 24)
+                    ? (reflowOrbCenter - SIMD2(Float(pointPt.x), Float(pointPt.y)))
+                    : .zero
+                if reflowOrbGrabOffset == .zero {
+                    let bounds = reflowOrbClampBounds()
+                    reflowOrbCenter = SIMD2(
+                        max(bounds.minX, min(bounds.maxX, Float(pointPt.x))),
+                        max(bounds.minY, min(bounds.maxY, Float(pointPt.y)))
+                    )
+                }
                 return true
             }
             return false
@@ -2459,6 +4154,12 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             case .stream:
                 if case .streamScroll = touchAxis {
                     streamLab.handleTouchScroll(deltaY: -dy, began: false, ended: false)
+                }
+            case .markdown100MB:
+                if case .mdScrubber = touchAxis {
+                    markdownLab.updateThumbScrub(at: pointPt)
+                } else if case .mdScroll = touchAxis {
+                    markdownLab.handleTouchScroll(deltaY: -dy, began: false, ended: false)
                 }
             case .swipe:
                 if case .undecided = touchAxis {
@@ -2517,11 +4218,35 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             if case .frostSlider = touchAxis {
                 updateGlassFrost(at: pointPt)
             } else if case .orbDrag = touchAxis {
-                glassOrbPos = SIMD2(Float(pointPt.x - glassStageRect.midX), Float(pointPt.y - glassStageRect.midY))
+                let gm = liquidGlassMetrics(for: glassStageRect)
+                let gx = max(-gm.maxOffX, min(gm.maxOffX, Float(pointPt.x - glassStageRect.midX)))
+                let gy = max(-gm.maxOffY, min(gm.maxOffY, Float(pointPt.y - gm.centerY)))
+                glassOrbPos = SIMD2(gx, gy)
+            } else if case .shatterSwirl = touchAxis {
+                shatterSwirlPt = pointPt
+                shatterLastSwirlTime = time
+                wakeShatterShards()
             }
         case .reflow:
             if case .orbDrag = touchAxis {
-                reflowOrbCenter = SIMD2(Float(pointPt.x), Float(pointPt.y))
+                let prevOrb = reflowOrbCenter
+                let targetOrb: SIMD2<Float>
+                if reflowActiveStage3D.amount > 0.1 {
+                    let unproj = reflowActiveStage3D.unproject(screenPt: pointPt, liftZPt: 2.0 * reflow3DSpring.position + 10.0 * reflowARSpring.position)
+                    targetOrb = SIMD2(Float(unproj.x), Float(unproj.y)) + reflowOrbGrabOffset
+                } else {
+                    targetOrb = SIMD2(Float(pointPt.x), Float(pointPt.y)) + reflowOrbGrabOffset
+                }
+                let bounds = reflowOrbClampBounds()
+                reflowOrbCenter = SIMD2(max(bounds.minX, min(bounds.maxX, targetOrb.x)), max(bounds.minY, min(bounds.maxY, targetOrb.y)))
+                let instVel = (reflowOrbCenter - prevOrb) / dt
+                reflowPageVel = touchMoveCount <= 1 ? instVel : (reflowPageVel * 0.55 + instVel * 0.45)
+            } else if case .reflowOrbit = touchAxis {
+                let maxPitch: Float = (reflowMode == .ar3D) ? 0.14 : 0.20
+                let targetYaw = max(-0.34, min(0.34, reflowOrbitYawSpring.target + dx * 0.0045))
+                let targetPitch = max(-maxPitch, min(maxPitch, reflowOrbitPitchSpring.target - dy * 0.0035))
+                reflowOrbitYawSpring.animate(to: targetYaw)
+                reflowOrbitPitchSpring.animate(to: targetPitch)
             }
         }
     }
@@ -2560,6 +4285,14 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             }
         case .streamScroll:
             streamLab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: cancelled ? 0 : -relVelY)
+        case .mdScrubber:
+            markdownLab.endThumbScrub()
+        case .mdScroll:
+            markdownLab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: cancelled ? 0 : -relVelY)
+        case .shatterSwirl:
+            shatterSwirlPt = nil
+        case .reflowOrbit:
+            break
         case .calFilterScroll:
             calFilterScroll.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: true)
             calFilterScroll.velocity = (!cancelled && abs(relVelX) > 60) ? -relVelX : 0
@@ -2577,7 +4310,8 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             if activeTab == .glass && !cancelled {
                 glassOrbVel = SIMD2(relVelX, relVelY) * 0.65
             } else if activeTab == .reflow && !cancelled {
-                reflowOrbVel = SIMD2(relVelX, relVelY) * 0.65
+                let usePageVel = (idleDt <= 0.08 && touchMoveCount >= 2)
+                reflowOrbVel = usePageVel ? (reflowPageVel * 0.65) : .zero
             }
         default: break
         }
@@ -2609,12 +4343,74 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             return
         }
         if id == "ios_lists_sub_stream" {
-            listsSubmode = .stream
+            setListsSubmode(.stream)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_lists_sub_md" {
+            setListsSubmode(.markdown100MB)
             hapticSelection.selectionChanged()
             return
         }
         if id == "ios_lists_sub_swipe" {
-            listsSubmode = .swipe
+            setListsSubmode(.swipe)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id.hasPrefix("ios_md_") {
+            if markdownLab.handleAction(id: id) {
+                hapticLight.impactOccurred()
+                canvasView?.requestRender(immediateWake: true)
+                return
+            }
+        }
+        if id == "ios_glass_sub_liquid" {
+            setGlassSubmode(.liquid)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_glass_sub_shatter" {
+            setGlassSubmode(.shatter)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_shatter_toggle" {
+            if shatterState == .exploded {
+                triggerShatterReform()
+            } else {
+                triggerShatterExplosion(originPt: nil)
+            }
+            return
+        }
+        if id == "ios_shatter_photo_tap" {
+            triggerShatterExplosion(originPt: pointPt)
+            return
+        }
+        if id == "ios_reflow_mode_2d" {
+            reflowPageIndex = 0
+            setReflowMode(.flat2D)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_reflow_mode_3d" {
+            reflowPageIndex = 0
+            setReflowMode(.book3D)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_reflow_mode_ar" {
+            reflowPageIndex = 0
+            setReflowMode(.ar3D)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_reflow_page_prev" {
+            reflowPageIndex = max(0, reflowPageIndex - 1)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_reflow_page_next" {
+            reflowPageIndex = min(max(0, reflowPageCount - 1), reflowPageIndex + 1)
             hapticSelection.selectionChanged()
             return
         }
@@ -2719,6 +4515,9 @@ Release the sphere and let momentum carry it across the spread. Once you own the
             return
         }
     }
+    func enableDemoShatterActive() {
+        pendingDemoShatter = true
+    }
 }
 
 // MARK: - Minimal UIKit App Shell (1 UIWindow -> 1 UIViewController -> 1 ZeroKitIOSCanvasView)
@@ -2726,6 +4525,13 @@ Release the sphere and let momentum carry it across the spread. Once you own the
 final class ShowcaseViewController: UIViewController {
     let controller = IOSShowcaseController()
     private var canvasView: ZeroKitIOSCanvasView!
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
+    deinit {
+        for obs in lifecycleObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     override func loadView() {
         let canvas = try! ZeroKitIOSCanvasView(frame: UIScreen.main.bounds)
@@ -2737,6 +4543,12 @@ final class ShowcaseViewController: UIViewController {
             case "stream":
                 controller.setInitialTab(.lists)
                 controller.listsSubmode = .stream
+            case "markdown", "100mb", "markdown100mb":
+                controller.setInitialTab(.lists)
+                controller.listsSubmode = .markdown100MB
+                controller.markdownLab.ensureLoadedAsync { [weak canvas] in
+                    canvas?.requestRender(immediateWake: true)
+                }
             case "swipe":
                 controller.setInitialTab(.lists)
                 controller.listsSubmode = .swipe
@@ -2746,14 +4558,44 @@ final class ShowcaseViewController: UIViewController {
             case "grid", "gallery":
                 controller.setInitialTab(.grid)
                 controller.gridSubmode = .gallery
-            case "glass":
+            case "glass", "liquid":
                 controller.setInitialTab(.glass)
-            case "reflow":
+                controller.glassSubmode = .liquid
+            case "shatter":
+                controller.setInitialTab(.glass)
+                controller.glassSubmode = .shatter
+            case "reflow", "reflow-2d":
                 controller.setInitialTab(.reflow)
+                controller.setReflowMode(.flat2D, snap: true)
+            case "reflow-3d":
+                controller.setInitialTab(.reflow)
+                controller.setReflowMode(.book3D, snap: true)
+            case "reflow-ar":
+                controller.setInitialTab(.reflow)
+                controller.setReflowMode(.ar3D, snap: true)
             default:
                 controller.setInitialTab(.lists)
                 controller.listsSubmode = .stream
             }
+        }
+        if let rm = args.firstIndex(of: "--reflow-mode"), rm + 1 < args.count {
+            switch args[rm + 1].lowercased() {
+            case "2d": controller.setReflowMode(.flat2D, snap: true)
+            case "3d": controller.setReflowMode(.book3D, snap: true)
+            case "ar", "3dar", "3d-ar": controller.setReflowMode(.ar3D, snap: true)
+            default: break
+            }
+        }
+        if let ms = args.firstIndex(of: "--md-scroll"), ms + 1 < args.count, let frac = Double(args[ms + 1]) {
+            controller.markdownLab.jumpToFraction(frac)
+            if case .idle = controller.markdownLab.loadState {
+                controller.markdownLab.ensureLoadedAsync { [weak canvas] in
+                    canvas?.requestRender(immediateWake: true)
+                }
+            }
+        }
+        if args.contains("--shatter-active") {
+            controller.enableDemoShatterActive()
         }
         if let sa = args.firstIndex(of: "--stream-advance"), sa + 1 < args.count, let secs = Double(args[sa + 1]) {
             controller.streamLab.advanceForDemo(seconds: secs)
@@ -2807,6 +4649,21 @@ final class ShowcaseViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setNeedsStatusBarAppearanceUpdate()
+        controller.setViewVisible(true)
+        if lifecycleObservers.isEmpty {
+            let resign = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.controller.setAppActive(false) }
+            }
+            let active = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.controller.setAppActive(true) }
+            }
+            lifecycleObservers = [resign, active]
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        controller.setViewVisible(false)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
