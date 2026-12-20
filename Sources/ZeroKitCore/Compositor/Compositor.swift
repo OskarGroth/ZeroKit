@@ -911,23 +911,24 @@ public final class Compositor {
 
         // Pass 0: Backdrop + layers 0..2 into sceneTex
         let pass0 = makeRenderPass(texture: sTex, clear: scene.clearColor)
-        if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) {
-            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-            drawCalls += encodeBackdrop(enc: enc, backdrop: scene.backdrop, res: res)
-            for layerIdx in 0...2 {
-                drawCalls += encodeLayer(
-                    enc: enc,
-                    layerIdx: layerIdx,
-                    scene: scene,
-                    staging: staging,
-                    res: res,
-                    uvScale: uvScale,
-                    glassMipTex: resources.fallbackTexture,
-                    sceneTex: resources.fallbackTexture
-                )
-            }
-            enc.endEncoding()
+        guard let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) else {
+            return drawCalls
         }
+        enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+        drawCalls += encodeBackdrop(enc: enc0, backdrop: scene.backdrop, res: res)
+        for layerIdx in 0...2 {
+            drawCalls += encodeLayer(
+                enc: enc0,
+                layerIdx: layerIdx,
+                scene: scene,
+                staging: staging,
+                res: res,
+                uvScale: uvScale,
+                glassMipTex: resources.fallbackTexture,
+                sceneTex: resources.fallbackTexture
+            )
+        }
+        enc0.endEncoding()
 
         // Pass 0.5: Hardware Z-buffered 3D AR Crystal Glyph Extrusion (ONLY active in 3D AR mode; 0 overhead on 2D frames!)
         let s3dAR = scene.stage3D
@@ -987,7 +988,7 @@ public final class Compositor {
         }
 
         // Pass 1: Apple QuartzCore variable_blur mip pyramid (0.25x base copy + 13-tap Gaussian downsamples)
-        drawCalls += encodeAppleBlurPyramid(
+        let pyramid = encodeAppleBlurPyramid(
             cmdBuf: cmdBuf,
             sceneTex: sTex,
             glassMipTex: gMip,
@@ -996,6 +997,8 @@ public final class Compositor {
             glassBandsPx: scene.glassBandsPx,
             viewportPx: SIMD2<Int>(pxW, pxH)
         )
+        drawCalls += pyramid.draws
+        let activeGlassMip = pyramid.valid ? gMip : resources.fallbackTexture
 
         // Pass 2: Blit crisp sceneTex -> dstTex + composite glassChrome / promotedCard / overlay
         let pass2 = makeRenderPass(texture: dstTex, clear: nil)
@@ -1033,7 +1036,7 @@ public final class Compositor {
                         tintColor: pocket.tintColor
                     )
                     enc.setRenderPipelineState(resources.scrollEdgePocketPipeline)
-                    enc.setFragmentTexture(gMip, index: 0)
+                    enc.setFragmentTexture(activeGlassMip, index: 0)
                     enc.setFragmentTexture(sTex, index: 1)
                     enc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1050,7 +1053,7 @@ public final class Compositor {
                     staging: staging,
                     res: res,
                     uvScale: uvScale,
-                    glassMipTex: gMip,
+                    glassMipTex: activeGlassMip,
                     sceneTex: sTex
                 )
             }
@@ -1085,35 +1088,36 @@ public final class Compositor {
         maxUV: SIMD2<Float>,
         glassBandsPx: [SIMD4<Float>],
         viewportPx: SIMD2<Int>
-    ) -> Int {
+    ) -> (draws: Int, valid: Bool) {
         var draws = 0
         let mipCount = glassMipTex.mipmapLevelCount
-        guard mipCount >= 1, mipViews.count == mipCount else { return 0 }
+        guard mipCount >= 1, mipViews.count == mipCount else { return (0, false) }
         _ = glassBandsPx
         _ = viewportPx
 
         // Mip 0: 4x4 box-averaged 0.25x capture from full-res sceneTex (clamping bucket border!)
-        // Always fill 100% of every mip level (no scissor with `.dontCare`) so uninitialized rgba16Float texels
-        // can NEVER poison downstream 13-tap Gaussian mips 1..5 with NaN!
+        // Always fill 100% of every mip level (no scissor with `.dontCare`) and abort on any encoder
+        // creation failure so uninitialized rgba16Float texels are never sampled downstream.
         do {
             let desc = MTLRenderPassDescriptor()
             desc.colorAttachments[0].texture = mipViews[0]
             desc.colorAttachments[0].loadAction = .dontCare
             desc.colorAttachments[0].storeAction = .store
-            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) {
-                enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(glassMipTex.width), height: Double(glassMipTex.height), znear: 0, zfar: 1))
-                enc.setRenderPipelineState(resources.appleBlurCopyPipeline)
-                var u = BlurUniformsGPU(
-                    texelSize: SIMD2<Float>(1.0 / Float(sceneTex.width), 1.0 / Float(sceneTex.height)),
-                    maxUV: maxUV,
-                    offset: 1.0
-                )
-                enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
-                enc.setFragmentTexture(sceneTex, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                enc.endEncoding()
-                draws += 1
+            guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) else {
+                return (draws, false)
             }
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(glassMipTex.width), height: Double(glassMipTex.height), znear: 0, zfar: 1))
+            enc.setRenderPipelineState(resources.appleBlurCopyPipeline)
+            var u = BlurUniformsGPU(
+                texelSize: SIMD2<Float>(1.0 / Float(sceneTex.width), 1.0 / Float(sceneTex.height)),
+                maxUV: maxUV,
+                offset: 1.0
+            )
+            enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+            enc.setFragmentTexture(sceneTex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            draws += 1
         }
 
         // Mips 1..<mipCount: 13-tap Gaussian mipmap downsample pyramid
@@ -1126,23 +1130,24 @@ public final class Compositor {
             desc.colorAttachments[0].texture = mipViews[dstMip]
             desc.colorAttachments[0].loadAction = .dontCare
             desc.colorAttachments[0].storeAction = .store
-            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) {
-                enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(dstW), height: Double(dstH), znear: 0, zfar: 1))
-                enc.setRenderPipelineState(resources.appleBlurDownsamplePipeline)
-                var u = BlurUniformsGPU(
-                    texelSize: SIMD2<Float>(1.0 / Float(srcW), 1.0 / Float(srcH)),
-                    maxUV: maxUV,
-                    offset: 1.0
-                )
-                enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
-                enc.setFragmentTexture(mipViews[dstMip - 1], index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                enc.endEncoding()
-                draws += 1
+            guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: desc) else {
+                return (draws, false)
             }
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(dstW), height: Double(dstH), znear: 0, zfar: 1))
+            enc.setRenderPipelineState(resources.appleBlurDownsamplePipeline)
+            var u = BlurUniformsGPU(
+                texelSize: SIMD2<Float>(1.0 / Float(srcW), 1.0 / Float(srcH)),
+                maxUV: maxUV,
+                offset: 1.0
+            )
+            enc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+            enc.setFragmentTexture(mipViews[dstMip - 1], index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            draws += 1
         }
 
-        return draws
+        return (draws, true)
     }
 
     private func encodeLayer(
