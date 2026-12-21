@@ -222,7 +222,7 @@ public final class CollectionGridLab {
             let w = CGFloat(ctx.atlas.measureWidth(text: lbl, role: .semibold, sizePt: 11.5)) + 20
             let r = CGRect(x: cx, y: barRect.minY + 4, width: w, height: 30)
             let id = "lab6_vm_\(vm.rawValue)"
-            ctx.button(id: id, rect: r, label: lbl, style: viewMode == vm ? .primary : .glass, isSelected: viewMode == vm, isHovered: hoveredID == id, role: .tab, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            ctx.eraButton(id: id, rect: r, label: lbl, style: viewMode == vm ? .primary : .glass, isSelected: viewMode == vm, isHovered: hoveredID == id, role: .tab, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             cx += w + 5
         }
         lastModePillsMaxXPt = cx
@@ -235,7 +235,7 @@ public final class CollectionGridLab {
                 let w = CGFloat(ctx.atlas.measureWidth(text: cat.rawValue, role: .medium, sizePt: 11)) + 18
                 let r = CGRect(x: cx, y: barRect.minY + 4, width: w, height: 30)
                 let id = "lab6_cat_\(cat.rawValue)"
-                ctx.button(id: id, rect: r, label: cat.rawValue, style: selectedCategory == cat ? .accent : .glass, isSelected: selectedCategory == cat, isHovered: hoveredID == id, role: .tab, groupID: "lab6_filters", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+                ctx.eraButton(id: id, rect: r, label: cat.rawValue, style: selectedCategory == cat ? .accent : .glass, isSelected: selectedCategory == cat, isHovered: hoveredID == id, role: .tab, groupID: "lab6_filters", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
                 cx += w + 4
             }
         }
@@ -245,14 +245,14 @@ public final class CollectionGridLab {
         let twinW: CGFloat = isCompactBar ? (showSwiftUITwin ? 62 : 76) : (showSwiftUITwin ? 78 : 114)
         let twinLabel = showSwiftUITwin ? "Single" : (isCompactBar ? "SwiftUI" : "Compare SwiftUI")
         let twinR = CGRect(x: rightX - twinW, y: barRect.minY + 4, width: twinW, height: 30)
-        ctx.button(id: "btn_toggle_grid_twin", rect: twinR, label: twinLabel, style: showSwiftUITwin ? .accent : .glass, isSelected: showSwiftUITwin, isHovered: hoveredID == "btn_toggle_grid_twin", role: .toggle, fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "btn_toggle_grid_twin", rect: twinR, label: twinLabel, style: showSwiftUITwin ? .accent : .glass, isSelected: showSwiftUITwin, isHovered: hoveredID == "btn_toggle_grid_twin", role: .toggle, fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
         rightX = twinR.minX - 6
 
         let isAnyTestRunning = isScrollTestRunning || isResizeTestRunning
         let runLabel = isAnyTestRunning ? "Stop" : "Start 5s Test"
         let runW = ceil(CGFloat(ctx.atlas.measureWidth(text: runLabel, role: .semibold, sizePt: 11))) + 46
         let runBtnR = CGRect(x: rightX - runW, y: barRect.minY + 4, width: runW, height: 30)
-        ctx.button(id: "btn_grid_start_test", rect: runBtnR, label: runLabel, symbol: isAnyTestRunning ? "stop.fill" : "play.fill", style: isAnyTestRunning ? .accent : .glass, isSelected: isAnyTestRunning, isHovered: hoveredID == "btn_grid_start_test", accessibilityLabel: isAnyTestRunning ? "Stop 5s test" : "Start 5s test", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "btn_grid_start_test", rect: runBtnR, label: runLabel, symbol: isAnyTestRunning ? "stop.fill" : "play.fill", style: isAnyTestRunning ? .accent : .glass, isSelected: isAnyTestRunning, isHovered: hoveredID == "btn_grid_start_test", accessibilityLabel: isAnyTestRunning ? "Stop 5s test" : "Start 5s test", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
         rightX = runBtnR.minX - 10
 
         let scrollCbW = ceil(CGFloat(ctx.atlas.measureWidth(text: "Scroll", role: .regular, sizePt: 13.0))) + 24
@@ -278,7 +278,7 @@ public final class CollectionGridLab {
                     let w = CGFloat(ctx.atlas.measureWidth(text: cat.rawValue, role: .medium, sizePt: 11)) + 18
                     let r = CGRect(x: row2Left, y: row2Y, width: w, height: 30)
                     let id = "lab6_cat_\(cat.rawValue)"
-                    ctx.button(id: id, rect: r, label: cat.rawValue, style: selectedCategory == cat ? .accent : .glass, isSelected: selectedCategory == cat, isHovered: hoveredID == id, role: .tab, groupID: "lab6_filters", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+                    ctx.eraButton(id: id, rect: r, label: cat.rawValue, style: selectedCategory == cat ? .accent : .glass, isSelected: selectedCategory == cat, isHovered: hoveredID == id, role: .tab, groupID: "lab6_filters", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
                     row2Left += w + 4
                 }
                 row2Left += 6

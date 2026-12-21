@@ -150,8 +150,8 @@ public final class ZipperDiffLab {
 
         let zipBtn = CGRect(x: bar.maxX - 286, y: bar.minY + 4, width: 148, height: 30)
         let resetBtn = CGRect(x: bar.maxX - 130, y: bar.minY + 4, width: 130, height: 30)
-        ctx.button(id: "lab9_toggle_zip", rect: zipBtn, label: zipSpring.target > 0.5 ? "Unzip to Split" : "Zip to Unified", symbol: "rectangle.compress.vertical", style: .primary, isHovered: hoveredID == "lab9_toggle_zip", fontSizePt: 11.5, radiusPt: 15, zOrder: 40)
-        ctx.button(id: "lab9_reset_hunks", rect: resetBtn, label: "Reset Hunks", symbol: "arrow.counterclockwise", style: .subtle, isHovered: hoveredID == "lab9_reset_hunks", fontSizePt: 11.5, radiusPt: 15, zOrder: 40)
+        ctx.eraButton(id: "lab9_toggle_zip", rect: zipBtn, label: zipSpring.target > 0.5 ? "Unzip to Split" : "Zip to Unified", symbol: "rectangle.compress.vertical", style: .primary, isHovered: hoveredID == "lab9_toggle_zip", fontSizePt: 11.5, radiusPt: 15, zOrder: 40)
+        ctx.eraButton(id: "lab9_reset_hunks", rect: resetBtn, label: "Reset Hunks", symbol: "arrow.counterclockwise", style: .subtle, isHovered: hoveredID == "lab9_reset_hunks", fontSizePt: 11.5, radiusPt: 15, zOrder: 40)
 
         let stage = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(200, rect.maxY - bar.maxY - 58))
         stageRectPt = stage
@@ -268,7 +268,7 @@ public final class ZipperDiffLab {
                     let btnY = Float(codeClip.minY) + rightDrawStart - scroll.offset + 2
                     let btnR = CGRect(x: rightPane.maxX - 108, y: CGFloat(btnY), width: 94, height: 22)
                     let bid = "lab9_accept_\(hunk.id)"
-                    ctx.button(id: bid, rect: btnR, label: "Accept", symbol: "checkmark", style: .accent, isHovered: hoveredID == bid, fontSizePt: 10.5, radiusPt: 11, clipPt: codeClip, layer: .cardOverlays, zOrder: 50)
+                    ctx.eraButton(id: bid, rect: btnR, label: "Accept", symbol: "checkmark", style: .accent, isHovered: hoveredID == bid, fontSizePt: 10.5, radiusPt: 11, clipPt: codeClip, layer: .cardOverlays, zOrder: 50)
                 }
             }
 

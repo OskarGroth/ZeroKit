@@ -523,7 +523,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
         if lockOuterTimeMachineChrome {
             let modernBg = ZeroKitPalette.resolved(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
-            ctx.backdrop.pad0 = AppleUIEra.maxProgress
+            ctx.backdrop.pad0 = 0.0
             ctx.backdrop.baseColor = modernBg
             ctx.clearColor = modernBg
         }
@@ -947,10 +947,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 let themeRect = CGRect(x: utilRect.minX + 71, y: btnY, width: 30, height: 30)
                 let hudRect = CGRect(x: utilRect.minX + 104, y: btnY, width: 30, height: 30)
 
-                ctx.button(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: self.showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.button(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.button(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.button(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: self.showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+                ctx.eraButton(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: self.showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+                ctx.eraButton(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+                ctx.eraButton(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+                ctx.eraButton(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: self.showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
             }
         }
 
@@ -1058,7 +1058,7 @@ public final class ShowcaseController: ZeroKitPageController {
                     curTabX += tw + tabGap
                     let displayTab = self.pendingTabAfterReform ?? self.activeTab
                     let isSelected = (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet)
-                    ctx.button(
+                    ctx.eraButton(
                         id: tab.shortID,
                         rect: r,
                         label: tab.title,
@@ -1119,7 +1119,7 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.drawText("·  \(metaText)", xPt: Float(stripRect.minX + 26) + zkW + 7, yPt: Float(stripRect.minY + 11.5), role: .regular, sizePt: 11.5, color: lastResizeTestSummary != nil ? ctx.palette.good : ctx.palette.textSecondary, maxWidthPt: titleMaxW - CGFloat(zkW + 18), layer: .glassChrome)
         }
 
-        ctx.button(
+        ctx.eraButton(
             id: "btn_resize_torture",
             rect: tortureRect,
             label: isResizeTortureRunning ? "Resizing…" : (isCompact ? "Resize Test" : "Run Resize Test"),
@@ -1131,7 +1131,7 @@ public final class ShowcaseController: ZeroKitPageController {
             layer: .glassChrome,
             zOrder: 60
         )
-        ctx.button(
+        ctx.eraButton(
             id: "btn_toggle_swiftui_duel",
             rect: duelToggleRect,
             label: isSplit ? (isCompact ? "Single" : "Single View") : (isCompact ? "SwiftUI" : "Compare SwiftUI"),
@@ -1268,12 +1268,12 @@ public final class ShowcaseController: ZeroKitPageController {
         ]
         let curScene = sceneSpec[glassSceneIndex % sceneSpec.count]
         let sceneBtnW: CGFloat = 152
-        ctx.button(id: "glass_cycle_scene", rect: CGRect(x: topControls.minX, y: topControls.minY + 2, width: sceneBtnW, height: 30), label: curScene.title, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "glass_cycle_scene", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "glass_cycle_scene", rect: CGRect(x: topControls.minX, y: topControls.minY + 2, width: sceneBtnW, height: 30), label: curScene.title, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "glass_cycle_scene", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
 
         var cx = topControls.minX + sceneBtnW + 8
         if glassSceneIndex == 4 {
             let playW: CGFloat = 86
-            ctx.button(id: "btn_toggle_video", rect: CGRect(x: cx, y: topControls.minY + 2, width: playW, height: 30), label: isVideoPlaying ? "Pause" : "Play", symbol: isVideoPlaying ? "pause.fill" : "play.fill", style: .glass, isSelected: isVideoPlaying, isHovered: hoveredID == "btn_toggle_video", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            ctx.eraButton(id: "btn_toggle_video", rect: CGRect(x: cx, y: topControls.minY + 2, width: playW, height: 30), label: isVideoPlaying ? "Pause" : "Play", symbol: isVideoPlaying ? "pause.fill" : "play.fill", style: .glass, isSelected: isVideoPlaying, isHovered: hoveredID == "btn_toggle_video", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             cx += playW + 8
         }
 
@@ -1285,13 +1285,13 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         let deskW: CGFloat = desktopBackdropPreset == 2 ? 156 : 128
         let deskRect = CGRect(x: topControls.maxX - deskW, y: topControls.minY + 2, width: deskW, height: 30)
-        ctx.button(id: "btn_cycle_desktop_glass", rect: deskRect, label: desktopLabel, symbol: desktopBackdropPreset == 0 ? "macwindow" : "macwindow.on.rectangle", style: desktopBackdropPreset == 0 ? .glass : .accent, isSelected: desktopBackdropPreset != 0, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "btn_cycle_desktop_glass", rect: deskRect, label: desktopLabel, symbol: desktopBackdropPreset == 0 ? "macwindow" : "macwindow.on.rectangle", style: desktopBackdropPreset == 0 ? .glass : .accent, isSelected: desktopBackdropPreset != 0, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
 
         var rightX = deskRect.minX - 8
         if desktopBackdropPreset == 2 {
             let blurW: CGFloat = 86
             let blurRect = CGRect(x: rightX - blurW, y: topControls.minY + 2, width: blurW, height: 30)
-            ctx.button(id: "btn_cycle_ca_blur", rect: blurRect, label: "Blur \(Int(caBackdropBlurRadius))pt", style: .glass, isHovered: hoveredID == "btn_cycle_ca_blur", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            ctx.eraButton(id: "btn_cycle_ca_blur", rect: blurRect, label: "Blur \(Int(caBackdropBlurRadius))pt", style: .glass, isHovered: hoveredID == "btn_cycle_ca_blur", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             rightX = blurRect.minX - 8
         }
 
@@ -1303,7 +1303,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if canRunBlindTest {
             let blindW: CGFloat = 122
             let blindRect = CGRect(x: rightX - blindW, y: topControls.minY + 2, width: blindW, height: 30)
-            ctx.button(id: "btn_toggle_glass_blind", rect: blindRect, label: glassBlindTest ? (glassBlindRevealed ? "New Blind Test" : "Reveal Labels") : "Blind Test", symbol: glassBlindTest ? "eye" : "eye.slash", style: glassBlindTest ? .accent : .glass, isSelected: glassBlindTest, isHovered: hoveredID == "btn_toggle_glass_blind", role: .toggle, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+            ctx.eraButton(id: "btn_toggle_glass_blind", rect: blindRect, label: glassBlindTest ? (glassBlindRevealed ? "New Blind Test" : "Reveal Labels") : "Blind Test", symbol: glassBlindTest ? "eye" : "eye.slash", style: glassBlindTest ? .accent : .glass, isSelected: glassBlindTest, isHovered: hoveredID == "btn_toggle_glass_blind", role: .toggle, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             rightX = blindRect.minX - 10
         }
 
@@ -1501,14 +1501,14 @@ public final class ShowcaseController: ZeroKitPageController {
             let pX1 = round(deckRect.minX + 20)
             let pX2 = round(deckRect.minX + 162)
             if isBlindActive {
-                ctx.button(id: "glass_blind_pick_zerokit", rect: CGRect(x: pX1, y: pY, width: 146, height: 34), label: "Pick Surface \(surfaceLetter)", symbol: "checkmark.circle", style: .glass, isHovered: hoveredID == "glass_blind_pick_zerokit", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "glass_blind_pick_zerokit", rect: CGRect(x: pX1, y: pY, width: 146, height: 34), label: "Pick Surface \(surfaceLetter)", symbol: "checkmark.circle", style: .glass, isHovered: hoveredID == "glass_blind_pick_zerokit", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
             } else if isCutout {
                 let switchLbl = desktopBackdropPreset == 1 ? "Use CABackdrop" : "Back to Photo"
-                ctx.button(id: "btn_cycle_desktop_glass", rect: CGRect(x: pX1, y: pY, width: 144, height: 34), label: switchLbl, symbol: "macwindow.on.rectangle", style: .subtle, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
-                ctx.button(id: "glass_pill_reset", rect: CGRect(x: pX1 + 154, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .subtle, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "btn_cycle_desktop_glass", rect: CGRect(x: pX1, y: pY, width: 144, height: 34), label: switchLbl, symbol: "macwindow.on.rectangle", style: .subtle, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "glass_pill_reset", rect: CGRect(x: pX1 + 154, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .subtle, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
             } else {
-                ctx.button(id: "glass_pill_strength", rect: CGRect(x: pX1, y: pY, width: 132, height: 34), label: glassStrength > 0.5 ? "Lens: Full" : "Lens: Subtle", symbol: "sparkles", style: .glass, isHovered: hoveredID == "glass_pill_strength", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
-                ctx.button(id: "glass_pill_reset", rect: CGRect(x: pX2, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .glass, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "glass_pill_strength", rect: CGRect(x: pX1, y: pY, width: 132, height: 34), label: glassStrength > 0.5 ? "Lens: Full" : "Lens: Subtle", symbol: "sparkles", style: .glass, isHovered: hoveredID == "glass_pill_strength", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "glass_pill_reset", rect: CGRect(x: pX2, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .glass, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
             }
         }
 
@@ -1533,7 +1533,7 @@ public final class ShowcaseController: ZeroKitPageController {
             for (li, wline) in rLines.enumerated() {
                 ctx.drawText(wline.text, xPt: Float(rightRect.minX + 20), yPt: Float(rightRect.minY + 52) + Float(li) * 18.0, role: .regular, sizePt: 12, color: ctx.palette.textSecondary, layer: .glassChrome)
             }
-            ctx.button(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.palette.isLight ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+            ctx.eraButton(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.palette.isLight ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
         }
     }
 
@@ -1579,7 +1579,7 @@ public final class ShowcaseController: ZeroKitPageController {
         var tx = leftCol.minX
         for (id, lbl) in tools {
             let w: CGFloat = 78
-            ctx.button(id: id, rect: CGRect(x: tx, y: toolY, width: w, height: 28), label: lbl, style: .subtle, isHovered: hoveredID == id, groupID: "editor_tools", fontSizePt: 11.5, radiusPt: 14, zOrder: 25)
+            ctx.eraButton(id: id, rect: CGRect(x: tx, y: toolY, width: w, height: 28), label: lbl, style: .subtle, isHovered: hoveredID == id, groupID: "editor_tools", fontSizePt: 11.5, radiusPt: 14, zOrder: 25)
             tx += w + 8
         }
 
@@ -1732,7 +1732,7 @@ public final class ShowcaseController: ZeroKitPageController {
         var cx = bar.minX
         for p in pills {
             let isSel = (agentSubMode == p.mode)
-            ctx.button(
+            ctx.eraButton(
                 id: p.id,
                 rect: CGRect(x: cx, y: bar.minY + 4, width: p.width, height: 30),
                 label: p.mode.rawValue,
@@ -1839,7 +1839,7 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         let snapBtn = CGRect(x: right.maxX - 186, y: right.minY + 18, width: 170, height: 34)
-        ctx.button(id: "btn_agent_snapshot", rect: snapBtn, label: "Run Agent Snapshot", symbol: "camera.metering.matrix", style: .accent, isHovered: hoveredID == "btn_agent_snapshot", fontSizePt: 12, radiusPt: 17, zOrder: 30)
+        ctx.eraButton(id: "btn_agent_snapshot", rect: snapBtn, label: "Run Agent Snapshot", symbol: "camera.metering.matrix", style: .accent, isHovered: hoveredID == "btn_agent_snapshot", fontSizePt: 12, radiusPt: 17, zOrder: 30)
 
         if agentSnapshotCount > 0 {
             ctx.badge(text: "Snapshot #\(agentSnapshotCount)", xPt: Float(right.minX + 18), yPt: Float(right.minY + 80), color: ctx.palette.good, fontSizePt: 11)
@@ -2075,7 +2075,7 @@ public final class ShowcaseController: ZeroKitPageController {
             ]
         }
         windowShatter.wrap(ctx: ctx, id: "details_pill", homeRectPt: detailsRect) {
-            ctx.button(
+            ctx.eraButton(
                 id: "btn_telemetry_pill",
                 rect: detailsRect,
                 label: "Details",
@@ -2404,7 +2404,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let tourW: CGFloat = compact ? 34 : 78
         let tourH: CGFloat = (isSnowScrub || isYosScrub) ? 24 : 30
         let tourBtnR = CGRect(x: barR.minX + 10, y: barR.midY - tourH * 0.5, width: tourW, height: tourH)
-        ctx.button(
+        ctx.eraButton(
             id: "btn_era_tour",
             rect: tourBtnR,
             label: compact ? "" : (eraTour.isRunning ? "Stop" : "Tour"),
@@ -2421,7 +2421,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Right: Close button + current era name badge
         let closeBtnR = CGRect(x: barR.maxX - 36, y: barR.minY + 13, width: 28, height: 28)
-        ctx.button(
+        ctx.eraButton(
             id: "btn_era_close",
             rect: closeBtnR,
             label: "",
@@ -2462,6 +2462,12 @@ public final class ShowcaseController: ZeroKitPageController {
             // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (no blue fill on macOS 10.10!)
             let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
             ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .overlay, bypassStyleTransform: true)
+        } else if !ctx.lockModernChrome && ksw.w84 > 0.45 {
+            // Authentic 1984 System 1 1-bit stippled slider track with crisp 1px black frame
+            ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .overlay, materialTag: 1.0, bypassStyleTransform: true)
+            if frac > 0.005 {
+                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .overlay, bypassStyleTransform: true)
+            }
         } else {
             ctx.addRect(trackR, radiusPt: 3, fill: ctx.palette.borderStrong, layer: .overlay)
             let fillW = max(6, trackW * frac)

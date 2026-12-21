@@ -3642,4 +3642,59 @@ final class ZeroKitTests: XCTestCase {
             }
         }
     }
+
+    // 56. Regression invariants for Time Machine 2026 outer backdrop, 1984 buttons/tracks, 1997 circular orb shadow, and 2009 Snow Leopard active buttons
+    @MainActor
+    func testShowcaseEraVisualRegressionInvariants() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 1280, height: 820)
+
+        // 1. Time Machine (no Sync Style, Dark Mode) must encode pad0 == 0.0 (2026 modern backdrop), NOT 5.0 (1984 checkerboard)
+        let ctrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        ctrl.activeTab = .timeMachine
+        ctrl.lab12TimeMachine.eraProgress = AppleUIEra.maxProgress
+        ctrl.lab12TimeMachine.temporalVortexEnabled = false
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let tmScene = ctx.finishScene()
+        XCTAssertEqual(tmScene.backdrop.pad0, 0.0, accuracy: 1e-5, "Time Machine without Sync Style must keep outer backdrop.pad0 == 0.0 (2026 modern)")
+
+        // 2. 1984 thin slider track stays black in morphFill (never turns white on white)
+        let trackRect = CGRect(x: 120, y: 80, width: 540, height: 5)
+        let morphedTrack = AppleUIEra.morphFill(SIMD4<Float>(0, 0, 0, 1), eraProgress: 0.0, isLightMode: false, timeline: .macOS, rectPt: trackRect)
+        XCTAssertLessThan(morphedTrack.x + morphedTrack.y + morphedTrack.z, 0.1, "1984 thin dark slider track must remain dark ink")
+
+        // 3. 1984 eraButton hover/primary emits dark background + crisp white glyphs (never white-on-white)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: 0.0, eraTimeline: .macOS)
+        ctx.eraButton(id: "t84", rect: CGRect(x: 20, y: 20, width: 84, height: 30), label: "Tour", style: .primary, isHovered: true, layer: .glassChrome)
+        let s84 = ctx.finishScene()
+        let btnInst84 = try XCTUnwrap(s84.layerUI[RenderLayer.glassChrome.rawValue].first)
+        XCTAssertLessThan(btnInst84.fillColor.x, 0.25, "1984 hovered primary button must stay dark")
+        let glyph84 = try XCTUnwrap(s84.layerGlyphs[RenderLayer.glassChrome.rawValue].flatMap { $0 }.first)
+        XCTAssertGreaterThan(glyph84.color.x, 0.9, "1984 hovered primary button label must be crisp white")
+
+        // 4. 2009 Snow Leopard active accent button renders authentic dark-slate (chroma < 0.05), never glowing cyan-blue Aqua
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: 3.0, eraTimeline: .macOS)
+        ctx.eraButton(id: "sl_acc", rect: CGRect(x: 20, y: 20, width: 96, height: 28), label: "Swipe", style: .accent, isSelected: true, layer: .glassChrome)
+        let s09 = ctx.finishScene()
+        let slBody = s09.layerUI[RenderLayer.glassChrome.rawValue].first { abs($0.rect.x - 40) < 1 && abs($0.rect.y - 40) < 1 }
+        let body = try XCTUnwrap(slBody)
+        let chroma09 = max(body.fillColor.x, max(body.fillColor.y, body.fillColor.z)) - min(body.fillColor.x, min(body.fillColor.y, body.fillColor.z))
+        XCTAssertLessThan(chroma09, 0.05, "2009 Snow Leopard active toolbar button must be neutral dark-slate, not blue Aqua")
+
+        // 5. 1997 Reflow spinning ball cast shadow keeps circular radius (never morphed to 2pt Platinum square)
+        ctrl.activeTab = .beyondCoreAnimation
+        ctrl.lab7Motion.mode = .reflow
+        ctrl.eraProgress = 1.0
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: 1.0, eraTimeline: .macOS)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let s97 = ctx.finishScene()
+        let orbShadows = s97.layerUI[RenderLayer.cards.rawValue].filter { abs($0.params0.z - 3.0) < 0.1 }
+        XCTAssertFalse(orbShadows.isEmpty, "1997 Reflow must emit circular orb soft shadow")
+        for sh in orbShadows {
+            XCTAssertGreaterThan(sh.params0.x, 30.0, "1997 Reflow spinning ball shadow must keep circular corner radius, not 2pt Platinum square")
+        }
+    }
 }

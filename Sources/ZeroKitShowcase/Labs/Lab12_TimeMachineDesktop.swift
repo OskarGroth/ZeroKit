@@ -539,7 +539,7 @@ public final class Lab12TimeMachineDesktop {
 
         // Left: Auto-Tour button (crisp flat/silver when idle in Snow Leopard & Yosemite!)
         let tourBtnR = CGRect(x: barRect.minX + sideInset, y: btnY, width: 84, height: btnH)
-        ctx.button(
+        ctx.eraButton(
             id: "tm_era_tour",
             rect: tourBtnR,
             label: eraTour.isRunning ? "Stop" : "Tour",
@@ -557,7 +557,7 @@ public final class Lab12TimeMachineDesktop {
         // Right: Reset Windows button + Sync Style toggle + Active Era Badge
         let resetW: CGFloat = 86
         let resetR = CGRect(x: barRect.maxX - resetW - sideInset, y: btnY, width: resetW, height: btnH)
-        ctx.button(
+        ctx.eraButton(
             id: "tm_reset_windows",
             rect: resetR,
             label: "Reset",
@@ -572,7 +572,7 @@ public final class Lab12TimeMachineDesktop {
 
         let syncW: CGFloat = 106
         let syncR = CGRect(x: resetR.minX - syncW - 6, y: btnY, width: syncW, height: btnH)
-        ctx.button(
+        ctx.eraButton(
             id: "tm_toggle_vortex",
             rect: syncR,
             label: "Sync Style",
@@ -615,6 +615,12 @@ public final class Lab12TimeMachineDesktop {
             // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (Light & Dark Mode; no blue track fill on macOS 10.10!)
             let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
             ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
+        } else if syncSW.w84 > 0.45 {
+            // Authentic 1984 System 1 1-bit stippled scrollbar/slider track with crisp 1px black frame
+            ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .glassChrome, materialTag: 1.0, bypassStyleTransform: true)
+            if frac > 0.005 {
+                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .glassChrome, bypassStyleTransform: true)
+            }
         } else {
             ctx.addRect(trackR, radiusPt: 2.5, fill: ctx.palette.borderStrong, layer: .glassChrome)
             ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(6, trackW * frac), height: 5), radiusPt: 2.5, fill: ctx.palette.accent, layer: .glassChrome)

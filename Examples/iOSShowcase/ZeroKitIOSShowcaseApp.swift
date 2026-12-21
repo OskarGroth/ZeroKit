@@ -1376,7 +1376,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 ctx.registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: accessibilityLabel ?? (label.isEmpty ? (symbol ?? id) : label), isSelected: isActive))
                 return
             }
-            ctx.button(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
+            ctx.eraButton(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
             return
         }
         // 1984 System 1 & 2001 OS X Aqua: crisp high-contrast historical buttons
@@ -1408,7 +1408,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         let st: ButtonStyle = isActive ? .primary : .subtle
-        ctx.button(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        ctx.eraButton(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
     /// Era-authentic N-segment (2-way or 3-way) submode control matching all 6 Apple UI eras (1984 -> 2026) with WCAG AA contrast.
@@ -1721,7 +1721,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
             let btnD = min(30.0, topBarH - 6)
             let themeBtn = CGRect(x: topBarRect.maxX - btnD - 4, y: topBarRect.midY - btnD * 0.5, width: btnD, height: btnD)
-            ctx.button(id: "ios_toggle_theme", rect: themeBtn, label: "", symbol: isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: pressedID == "ios_toggle_theme", accessibilityLabel: "Toggle Appearance", fontSizePt: 12.5, radiusPt: Float(btnD * 0.5), layer: .glassChrome, zOrder: 120)
+            ctx.eraButton(id: "ios_toggle_theme", rect: themeBtn, label: "", symbol: isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: pressedID == "ios_toggle_theme", accessibilityLabel: "Toggle Appearance", fontSizePt: 12.5, radiusPt: Float(btnD * 0.5), layer: .glassChrome, zOrder: 120)
         }
 
         // MARK: 40-Year Apple UI Era Time-Slider (safe-area aware horizontal coordinate system!)
@@ -1843,7 +1843,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 ctx.addRect(eraBarRect.insetBy(dx: 1.5, dy: 1.5), radiusPt: 20.5, fill: scrimCol, continuous: true, layer: .glassChrome, bypassStyleTransform: true)
             }
 
-            ctx.button(
+            ctx.eraButton(
                 id: "ios_era_tour",
                 rect: tourBtn,
                 label: "",

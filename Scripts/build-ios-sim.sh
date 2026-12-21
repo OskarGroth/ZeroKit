@@ -36,6 +36,7 @@ mkdir -p "$APP/Photos"
 SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -parse-as-library \
     "$ROOT/Sources/ZeroKitShowcase/TimeMachine/AppleUIEra.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/ShowcaseUIHelpers.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseShaders.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseCompiledShaders.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \

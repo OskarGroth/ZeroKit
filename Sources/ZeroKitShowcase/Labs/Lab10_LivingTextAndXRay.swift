@@ -302,11 +302,11 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let isCompact = bar.width < 700
         let bounceW: CGFloat = isCompact ? 102 : 118
         let bounceBtn = CGRect(x: bar.maxX - bounceW, y: bar.minY + 4, width: bounceW, height: 30)
-        ctx.button(id: "lab10_toggle_bounce", rect: bounceBtn, label: autoBounce ? "Auto-Drift" : "Free Drag", symbol: autoBounce ? "circle.circle" : "hand.draw", style: autoBounce ? .accent : .glass, isSelected: autoBounce, isHovered: hoveredID == "lab10_toggle_bounce", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 50)
+        ctx.eraButton(id: "lab10_toggle_bounce", rect: bounceBtn, label: autoBounce ? "Auto-Drift" : "Free Drag", symbol: autoBounce ? "circle.circle" : "hand.draw", style: autoBounce ? .accent : .glass, isSelected: autoBounce, isHovered: hoveredID == "lab10_toggle_bounce", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 50)
 
         let resizeW: CGFloat = isResizeTestRunning ? 74 : (isCompact ? 80 : 112)
         let resizeBtn = CGRect(x: bounceBtn.minX - resizeW - 6, y: bar.minY + 4, width: resizeW, height: 30)
-        ctx.button(
+        ctx.eraButton(
             id: "btn_resize_torture",
             rect: resizeBtn,
             label: isResizeTestRunning ? "Stop" : (isCompact ? "Resize" : "Resize Test"),
@@ -323,7 +323,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         let btn3DW: CGFloat = 62
         let btn3D = CGRect(x: resizeBtn.minX - btn3DW - 6, y: bar.minY + 4, width: btn3DW, height: 30)
-        ctx.button(
+        ctx.eraButton(
             id: "lab10_toggle_3d",
             rect: btn3D,
             label: "3D",
@@ -340,7 +340,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
 
         let btnARW: CGFloat = 78
         let btnAR = CGRect(x: btn3D.minX - btnARW - 6, y: bar.minY + 4, width: btnARW, height: 30)
-        ctx.button(
+        ctx.eraButton(
             id: "lab10_toggle_ar",
             rect: btnAR,
             label: "3D AR",
@@ -876,7 +876,21 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 ctx.addSoftShadow(causticRect, radiusPt: causticR, sigmaPt: 12, offsetYPt: 0, color: causticCol, layer: textLayer)
             }
         } else if flatOrbVis > 0.01 && swOrb.w84 < 0.5 {
-            ctx.addSoftShadow(orbRect, radiusPt: projOrbR, sigmaPt: 26, offsetYPt: 14, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.18 : 0.44) * flatOrbVis), layer: .cards)
+            // Keep the spinning beachball/orb cast shadow strictly circular across every era
+            // (never morph its radius into a 2pt square Platinum rectangle behind a round ball!).
+            ctx.withLockedModernChrome {
+                let shadowSigma: Float = 26.0 * swOrb.w26 + 10.0 * (1.0 - swOrb.w26)
+                let shadowOffY: Float = 14.0 * swOrb.w26 + 4.0 * (1.0 - swOrb.w26)
+                let baseAlpha: Float = (ctx.palette.isLight ? 0.18 : 0.44) * (1.0 - 0.35 * swOrb.w97)
+                ctx.addSoftShadow(
+                    orbRect,
+                    radiusPt: projOrbR,
+                    sigmaPt: shadowSigma,
+                    offsetYPt: shadowOffY,
+                    color: SIMD4<Float>(0, 0, 0, baseAlpha * flatOrbVis),
+                    layer: .cards
+                )
+            }
         }
         // 1984 System 1 hard 1-bit circular drop shadow behind the spinning 1-bit beachball
         if swOrb.w84 > 0.01 {
@@ -950,9 +964,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         let probeBtn = CGRect(x: bar.maxX - 282, y: bar.minY + 4, width: 138, height: 30)
         let fixBtn = CGRect(x: bar.maxX - 136, y: bar.minY + 4, width: 136, height: 30)
 
-        ctx.button(id: "lab10_toggle_xray", rect: xrayBtn, label: xraySpring.target > 0.5 ? "Flatten Layers" : "Explode 3D X-Ray", symbol: "square.3.layers.3d", style: xraySpring.target > 0.5 ? .accent : .subtle, isSelected: xraySpring.target > 0.5, isHovered: hoveredID == "lab10_toggle_xray", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
-        ctx.button(id: "lab10_run_ghost", rect: probeBtn, label: "Run Ghost Click", symbol: "cursorarrow.click.2", style: .primary, isHovered: hoveredID == "lab10_run_ghost", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
-        ctx.button(id: "lab10_toggle_fix", rect: fixBtn, label: blockerBugEnabled ? "Apply Fix" : "Inject Bug Again", symbol: blockerBugEnabled ? "wrench.and.screwdriver.fill" : "ladybug.fill", style: blockerBugEnabled ? .accent : .subtle, isHovered: hoveredID == "lab10_toggle_fix", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
+        ctx.eraButton(id: "lab10_toggle_xray", rect: xrayBtn, label: xraySpring.target > 0.5 ? "Flatten Layers" : "Explode 3D X-Ray", symbol: "square.3.layers.3d", style: xraySpring.target > 0.5 ? .accent : .subtle, isSelected: xraySpring.target > 0.5, isHovered: hoveredID == "lab10_toggle_xray", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
+        ctx.eraButton(id: "lab10_run_ghost", rect: probeBtn, label: "Run Ghost Click", symbol: "cursorarrow.click.2", style: .primary, isHovered: hoveredID == "lab10_run_ghost", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
+        ctx.eraButton(id: "lab10_toggle_fix", rect: fixBtn, label: blockerBugEnabled ? "Apply Fix" : "Inject Bug Again", symbol: blockerBugEnabled ? "wrench.and.screwdriver.fill" : "ladybug.fill", style: blockerBugEnabled ? .accent : .subtle, isHovered: hoveredID == "lab10_toggle_fix", fontSizePt: 11.5, radiusPt: 15, zOrder: 50)
 
         let leftW = stage.width * 0.56
         let leftArea = CGRect(x: stage.minX, y: stage.minY, width: leftW - 12, height: stage.height)
@@ -985,7 +999,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         ctx.drawText("$49 / year", xPt: Float(card1.minX + 16), yPt: Float(card1.minY + 62), role: .bold, sizePt: 22, color: ctx.palette.textPrimary)
 
         let submitBtn = CGRect(x: card1.minX + 16, y: card1.maxY - 54, width: card1.width - 32, height: 38)
-        ctx.button(id: "checkout.submit", rect: submitBtn, label: checkoutSuccessCount > 0 ? "Checkout Succeeded (#\(checkoutSuccessCount))!" : "Complete Checkout", symbol: checkoutSuccessCount > 0 ? "checkmark.circle.fill" : "creditcard.fill", style: checkoutSuccessCount > 0 ? .accent : .primary, isHovered: hoveredID == "checkout.submit", fontSizePt: 13, radiusPt: 10, zOrder: 15)
+        ctx.eraButton(id: "checkout.submit", rect: submitBtn, label: checkoutSuccessCount > 0 ? "Checkout Succeeded (#\(checkoutSuccessCount))!" : "Complete Checkout", symbol: checkoutSuccessCount > 0 ? "checkmark.circle.fill" : "creditcard.fill", style: checkoutSuccessCount > 0 ? .accent : .primary, isHovered: hoveredID == "checkout.submit", fontSizePt: 13, radiusPt: 10, zOrder: 15)
 
         // Depth 2: The Invisible Overlapping Blocker Bug + dashed Z-axis projection rails linking hit box -> exploded layer!
         if blockerBugEnabled {

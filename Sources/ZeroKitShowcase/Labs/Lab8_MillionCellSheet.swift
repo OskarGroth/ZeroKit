@@ -405,9 +405,9 @@ public final class MillionCellSheetLab {
         let overviewBtn = CGRect(x: bar.maxX - 332, y: bar.minY + 4, width: 112, height: 30)
         let cellsBtn = CGRect(x: bar.maxX - 214, y: bar.minY + 4, width: 106, height: 30)
         let jumpBtn = CGRect(x: bar.maxX - 102, y: bar.minY + 4, width: 102, height: 30)
-        ctx.button(id: "lab8_zoom_overview", rect: overviewBtn, label: "1M Overview", symbol: "square.grid.4x3.fill", style: zoomSpring.target < 0.5 ? .primary : .subtle, isSelected: zoomSpring.target < 0.5, isHovered: hoveredID == "lab8_zoom_overview", fontSizePt: 11, radiusPt: 15, zOrder: 40)
-        ctx.button(id: "lab8_zoom_cells", rect: cellsBtn, label: "Dive to Cells", symbol: "tablecells", style: zoomSpring.target >= 0.5 ? .primary : .subtle, isSelected: zoomSpring.target >= 0.5, isHovered: hoveredID == "lab8_zoom_cells", fontSizePt: 11, radiusPt: 15, zOrder: 40)
-        ctx.button(id: "lab8_jump_center", rect: jumpBtn, label: "Center (512)", style: .subtle, isHovered: hoveredID == "lab8_jump_center", fontSizePt: 11, radiusPt: 15, zOrder: 40)
+        ctx.eraButton(id: "lab8_zoom_overview", rect: overviewBtn, label: "1M Overview", symbol: "square.grid.4x3.fill", style: zoomSpring.target < 0.5 ? .primary : .subtle, isSelected: zoomSpring.target < 0.5, isHovered: hoveredID == "lab8_zoom_overview", fontSizePt: 11, radiusPt: 15, zOrder: 40)
+        ctx.eraButton(id: "lab8_zoom_cells", rect: cellsBtn, label: "Dive to Cells", symbol: "tablecells", style: zoomSpring.target >= 0.5 ? .primary : .subtle, isSelected: zoomSpring.target >= 0.5, isHovered: hoveredID == "lab8_zoom_cells", fontSizePt: 11, radiusPt: 15, zOrder: 40)
+        ctx.eraButton(id: "lab8_jump_center", rect: jumpBtn, label: "Center (512)", style: .subtle, isHovered: hoveredID == "lab8_jump_center", fontSizePt: 11, radiusPt: 15, zOrder: 40)
 
         let sheetRect = CGRect(x: rect.minX + pad, y: bar.maxY + 10, width: rect.width - pad * 2, height: max(160, rect.maxY - bar.maxY - 18))
         gridRectPt = sheetRect

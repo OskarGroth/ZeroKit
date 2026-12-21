@@ -298,7 +298,7 @@ public final class MacOSControlsLab {
             ctx.drawText(subTxt, xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
         }
         let eraActive = ctx.eraProgress < AppleUIEra.identityThreshold
-        ctx.button(
+        ctx.eraButton(
             id: "btn_toggle_era",
             rect: eraBtnRect,
             label: "Eras",
@@ -312,7 +312,7 @@ public final class MacOSControlsLab {
             layer: .glassChrome,
             zOrder: 65
         )
-        ctx.button(
+        ctx.eraButton(
             id: "ctrl_toggle_sync",
             rect: syncRect,
             label: "Link SwiftUI",
@@ -341,7 +341,7 @@ public final class MacOSControlsLab {
         ]
         for pill in axPills {
             if axX + pill.w <= axMaxX {
-                ctx.button(
+                ctx.eraButton(
                     id: pill.id,
                     rect: CGRect(x: axX, y: axBarY, width: pill.w, height: axBarH),
                     label: pill.title,

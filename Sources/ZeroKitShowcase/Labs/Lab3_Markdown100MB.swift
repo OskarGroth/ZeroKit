@@ -1912,7 +1912,7 @@ public final class Markdown100MBLab {
 
             // Native NSButton folder icon (26×26, radius 6)
             let openRect = CGRect(x: cx, y: segY, width: 26, height: segH)
-            ctx.button(
+            ctx.eraButton(
                 id: "lab3_open_file",
                 rect: openRect,
                 label: "",
@@ -1932,7 +1932,7 @@ public final class Markdown100MBLab {
             let twinW: CGFloat = isCompact ? (showSwiftUITwin ? 58 : 68) : (showSwiftUITwin ? 98 : 114)
             let twinLabel = isCompact ? (showSwiftUITwin ? "Single" : "SwiftUI") : (showSwiftUITwin ? "Hide SwiftUI" : "Compare SwiftUI")
             let twinRect = CGRect(x: bar.maxX - twinW, y: segY, width: twinW, height: segH)
-            ctx.button(
+            ctx.eraButton(
                 id: "btn_toggle_feed_twin",
                 rect: twinRect,
                 label: twinLabel,
@@ -1951,7 +1951,7 @@ public final class Markdown100MBLab {
             let runLabel: String = isTestRunning ? "Stop" : (useTwoRowToolbar ? "5s Test" : "Start 5s Test")
             let runW = ceil(CGFloat(ctx.atlas.measureWidth(text: runLabel, role: .semibold, sizePt: runFontPt))) + 38
             let runRect = CGRect(x: twinRect.minX - runW - 6, y: segY, width: runW, height: segH)
-            ctx.button(
+            ctx.eraButton(
                 id: "lab3_auto_scrub",
                 rect: runRect,
                 label: runLabel,
@@ -2110,7 +2110,7 @@ public final class Markdown100MBLab {
                 ctx.drawSymbol("exclamationmark.triangle.fill", centerXPt: Float(errBanner.minX + 14), centerYPt: Float(errBanner.midY), pointSize: 11.5, role: .semibold, color: ctx.palette.danger, layer: .glassChrome)
                 ctx.drawText(err, xPt: Float(errBanner.minX + 26), yPt: Float(errBanner.minY + 6), role: .semibold, sizePt: 11, color: ctx.palette.danger, maxWidthPt: max(60, errBanner.width - 56), clipPt: errBanner, layer: .glassChrome)
                 let dismissR = CGRect(x: errBanner.maxX - 24, y: errBanner.minY + 3, width: 20, height: 20)
-                ctx.button(id: "lab3_dismiss_file_error", rect: dismissR, label: "", symbol: "xmark", style: .subtle, isHovered: hoveredID == "lab3_dismiss_file_error", accessibilityLabel: "Dismiss file error: \(err)", fontSizePt: 9.5, radiusPt: 5, layer: .glassChrome, zOrder: 66)
+                ctx.eraButton(id: "lab3_dismiss_file_error", rect: dismissR, label: "", symbol: "xmark", style: .subtle, isHovered: hoveredID == "lab3_dismiss_file_error", accessibilityLabel: "Dismiss file error: \(err)", fontSizePt: 9.5, radiusPt: 5, layer: .glassChrome, zOrder: 66)
                 contentTopY = errBanner.maxY + 6
             }
 
@@ -2862,7 +2862,7 @@ public final class Markdown100MBLab {
             let copyID = "lab3_copy_\(blockIndex)"
             let isCopied = (copiedBlockIndex == blockIndex)
             let copyRect = CGRect(x: cardR.maxX - 76, y: cardR.minY + 3, width: 68, height: 22)
-            ctx.button(
+            ctx.eraButton(
                 id: copyID,
                 rect: copyRect,
                 label: isCopied ? "Copied" : "Copy",
@@ -3169,7 +3169,7 @@ public final class Markdown100MBLab {
 
         if benchmarkRunner.isRunning {
             let stopR = CGRect(x: bx, y: ctrlY, width: 100, height: ctrlH)
-            ctx.button(
+            ctx.eraButton(
                 id: "lab3_bench_stop",
                 rect: stopR,
                 label: "Stop Run",
@@ -3185,7 +3185,7 @@ public final class Markdown100MBLab {
             bx = stopR.maxX + 8
         } else {
             let runR = CGRect(x: bx, y: ctrlY, width: 140, height: ctrlH)
-            ctx.button(
+            ctx.eraButton(
                 id: "lab3_bench_run_all",
                 rect: runR,
                 label: "Run 3-Way Suite",
@@ -3214,7 +3214,7 @@ public final class Markdown100MBLab {
         ]
         for (fw, bid, lbl, w) in raceSpecs {
             let avail = benchmarkRunner.isHelperAvailable(.zerokit) && benchmarkRunner.isHelperAvailable(fw)
-            ctx.button(
+            ctx.eraButton(
                 id: bid,
                 rect: CGRect(x: raceX, y: raceY, width: w, height: ctrlH),
                 label: avail ? lbl : "\(fw.shortName) N/A",

@@ -621,7 +621,7 @@ public final class BeyondCoreAnimationLab {
             let pillR = CGRect(x: cx, y: bar.minY + 4, width: modePillW, height: 30)
             lastModePillRectsPt["shatter_mode_\(m.rawValue)"] = pillR
             let emitPill: () -> Void = {
-                _ = ctx.button(id: id, rect: pillR, label: m.rawValue, style: self.mode == m ? .primary : .glass, isSelected: self.mode == m, isHovered: hoveredID == id, role: .tab, fontSizePt: bar.width < 880 ? 11.0 : 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+                _ = ctx.eraButton(id: id, rect: pillR, label: m.rawValue, style: self.mode == m ? .primary : .glass, isSelected: self.mode == m, isHovered: hoveredID == id, role: .tab, fontSizePt: bar.width < 880 ? 11.0 : 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
             }
             if let ws = windowShatter, ws.isActive {
                 ws.wrap(ctx: ctx, id: "shatter_mode_\(m.rawValue)", homeRectPt: pillR, emitPill)
@@ -651,7 +651,7 @@ public final class BeyondCoreAnimationLab {
         // Keep top-right bar ultra-minimal so the Liquid Dock itself is unmistakably the single living toolbar!
         let sceneW: CGFloat = compact ? 92 : 108
         let sceneBtn = CGRect(x: bar.maxX - sceneW, y: bar.minY + 4, width: sceneW, height: 30)
-        ctx.button(id: "lab7_liquid_backdrop", rect: sceneBtn, label: liquidBackdrop.label, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "lab7_liquid_backdrop", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "lab7_liquid_backdrop", rect: sceneBtn, label: liquidBackdrop.label, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "lab7_liquid_backdrop", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
 
         // Interactive Crystal <-> Frost Optics slider
         let sliderW = min(168.0, max(0.0, sceneBtn.minX - rightControlsMinX - 8.0))
@@ -1027,7 +1027,7 @@ public final class BeyondCoreAnimationLab {
         let resetLabel = dismissedCount > 0 ? "Reset Inbox (\(dismissedCount))" : "Reset Inbox"
         let resetW = min(max(118, ceil(CGFloat(ctx.atlas.measureWidth(text: resetLabel, role: .semibold, sizePt: 11.5))) + 46), max(118, bar.maxX - rightControlsMinX))
         let resetBtn = CGRect(x: bar.maxX - resetW, y: bar.minY + 4, width: resetW, height: 30)
-        ctx.button(
+        ctx.eraButton(
             id: "lab7_swipe_reset",
             rect: resetBtn,
             label: resetLabel,
@@ -1255,7 +1255,7 @@ public final class BeyondCoreAnimationLab {
             ctx.drawText(toast, xPt: Float(toastR.minX + 16), yPt: Float(toastR.midY - 7.5), role: .medium, sizePt: 12, color: ctx.palette.textPrimary, opacity: swipeToastAlpha, maxWidthPt: toastW - undoW - 28, layer: .glassChrome)
             if hasUndo {
                 let uRect = CGRect(x: toastR.maxX - undoW - 5, y: toastR.minY + 4, width: undoW, height: 26)
-                ctx.button(id: "lab7_swipe_undo", rect: uRect, label: "Undo", style: .accent, isHovered: hoveredID == "lab7_swipe_undo", fontSizePt: 11, radiusPt: 13, layer: .glassChrome, zOrder: 80)
+                ctx.eraButton(id: "lab7_swipe_undo", rect: uRect, label: "Undo", style: .accent, isHovered: hoveredID == "lab7_swipe_undo", fontSizePt: 11, radiusPt: 13, layer: .glassChrome, zOrder: 80)
             }
         } else {
             swipeToastRectPt = .zero
@@ -1273,7 +1273,7 @@ public final class BeyondCoreAnimationLab {
         lastWindowShatterBtnRectPt = winBtn
 
         let emitPhotoBtn: () -> Void = {
-            _ = ctx.button(
+            _ = ctx.eraButton(
                 id: "lab7_toggle_shatter",
                 rect: actBtn,
                 label: self.isDisintegrated ? "Reform Photo" : "Shatter Photo",
@@ -1287,7 +1287,7 @@ public final class BeyondCoreAnimationLab {
             )
         }
         let emitWinBtn: () -> Void = {
-            _ = ctx.button(
+            _ = ctx.eraButton(
                 id: "lab7_toggle_shatter_window",
                 rect: winBtn,
                 label: isWinShattered ? "Reform Window" : "Shatter Window",

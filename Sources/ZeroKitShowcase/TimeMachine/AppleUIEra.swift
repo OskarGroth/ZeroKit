@@ -217,7 +217,9 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         // black/charcoal/Aqua-blue/Leopard-sapphire/Yosemite-blue. Large panels, book pages, and cards must NEVER
         // be misclassified as primary buttons even when directional shading nudges luminance below 0.105!
         let isSmallControl = rectPt.map { $0.width <= 280 && $0.height <= 68 } ?? true
-        let isInvertedPrimaryPill = isSmallControl && (chroma < 0.12 && color.w > 0.88 && (lum < 0.105 || (isLightMode && lum < 0.22)))
+        let isThinBar = rectPt.map { min($0.width, $0.height) <= 10 } ?? false
+        let isDarkThinBar = isThinBar && chroma < 0.12 && lum < 0.25 && color.w > 0.45
+        let isInvertedPrimaryPill = isSmallControl && (chroma < 0.12 && color.w > 0.88 && lum < 0.22)
 
         // 1997 Mac OS 8 Platinum: Always crisp Platinum cool gray + depressed charcoal active pills + lavender-indigo accents!
         if sw.w97 > 0.001 {
@@ -302,7 +304,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
                 target84 = SIMD4<Float>(0.0, 0.0, 0.0, 0.86)
             } else if color.w < 0.20 {
                 target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w * 0.85)
-            } else if isInvertedPrimaryPill {
+            } else if isInvertedPrimaryPill || isDarkThinBar {
                 target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w)
             } else {
                 target84 = SIMD4<Float>(1.0, 1.0, 1.0, max(color.w, 0.98))
