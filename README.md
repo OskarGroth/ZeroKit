@@ -24,7 +24,7 @@ For the past few years, the prevailing trend has been moving *up* the abstractio
 
 1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D—opening up a level of creative freedom in UI design you simply can't reach inside standard framework boxes.
 2. **You stop waiting on OS releases and official APIs.** Need Liquid Glass backported to macOS 14 and iOS 17, or a custom 120 Hz canvas tuned to your exact data model? Build the exact primitive you need—while still letting AppKit and UIKit handle the OS shell (windows, menu bars, file panels, native `NSMenu`, Dictionary `Look Up`, Share sheets, printing) and dropping a Metal canvas (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) strictly where it matters.
-3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **47 automated GPU/AX/IME tests**, headless 2× Retina snapshots, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics, agents can both build and maintain GPU UI effortlessly.
+3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **52 automated GPU/AX/IME tests**, headless 2× Retina snapshots, and a CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics, agents can both build and maintain GPU UI effortlessly.
 
 ### This Is Not a UI Framework
 
@@ -176,7 +176,7 @@ open ZeroKitShowcase.app
 # Build, install, and launch the 1-UIView iOS Showcase on the booted iOS Simulator
 ./Scripts/build-ios-sim.sh
 
-# Run all 47 GPU, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, IME, and AX tests
+# Run all 52 GPU, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, IME, and AX tests
 swift test
 
 # Headless 2x Retina inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)
@@ -195,6 +195,15 @@ swift test
 - **Forensic Build Log ([`Docs/BUILD_LOG.md`](Docs/BUILD_LOG.md)):** 7 real Metal bugs that broke during the build and the regression tests that locked them down.
 - **Metal Gotchas Playbook ([`Docs/METAL_UI_GOTCHAS.md`](Docs/METAL_UI_GOTCHAS.md)):** 15 macOS / Apple Silicon Metal UI invariants.
 - **Coding-Agent Skill ([`skills/zerokit/`](skills/zerokit/)):** Lean (~100 lines, 14 core invariants) skill pointing coding agents to ZeroKit's canonical source files and `--agent-inspect` verification loop.
+
+---
+
+## Built with ZeroKit
+
+- **[Superspace](https://github.com/OskarGroth/superspace)** — Spatial native macOS workspace for orchestrating coding agents, where ZeroKit's direct-to-Metal approach originated.
+- **[Parallax AI](https://github.com/yohandarosa/Parallax-AI)** by [@yohandarosa](https://x.com/yohandarosa) — Offline 3D universe explorer for iOS mapping 331,312 real ESA Gaia stars and 1,571 exoplanets inside `1 UIView` with a 96 MB on-device FunctionGemma agent.
+
+*Built something with ZeroKit? Open a PR to add it here.*
 
 ---
 
