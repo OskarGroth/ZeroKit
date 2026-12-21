@@ -60,7 +60,10 @@ public final class MacOSControlsLab {
 
     // Scroll + live pointer tracking (press-state, drag-cancel, switch drag, slider scrub, text drag-selection)
     public var scroll = ScrollAxisState()
-    public private(set) var pressedControlID: String? = nil
+    private var trackingControlID: String? = nil
+    private var isTrackingPointerInside: Bool = false
+    /// Non-nil only while a control is pressed AND the pointer remains inside its hit bounds (authentic `NSButtonCell` tracking).
+    public var pressedControlID: String? { isTrackingPointerInside ? trackingControlID : nil }
     private var draggingSliderID: String? = nil
     private var draggingSwitchID: String? = nil
     private var draggingFieldID: String? = nil
@@ -209,6 +212,11 @@ public final class MacOSControlsLab {
         let effReduceTransp = effectiveReduceTransparency
         let effDiffColor = effectiveDifferentiateWithoutColor
         let effWindowActive = isWindowActive && !simInactiveWindow
+        let prevPressed = ctx.pressedElementID
+        if let pid = pressedControlID {
+            ctx.pressedElementID = pid
+        }
+        defer { ctx.pressedElementID = prevPressed }
 
         ctx.withAccessibilityOverrides(increaseContrast: effContrast, reduceTransparency: effReduceTransp) {
             buildControlsContent(
@@ -831,7 +839,8 @@ public final class MacOSControlsLab {
         // 3. Switches: Liquid Glass LiftLayer lens + horizontal drag-to-toggle just like NSSwitch
         if switchOnRect.contains(pointPt) {
             draggingSwitchID = "ctrl_sw_on"
-            pressedControlID = "ctrl_sw_on"
+            trackingControlID = "ctrl_sw_on"
+            isTrackingPointerInside = true
             switchDragStartX = pointPt.x
             switchDragMoved = false
             if effectiveReduceMotion { switchOnLiftSpring.snap(to: 1.0) } else { switchOnLiftSpring.animate(to: 1.0) }
@@ -839,7 +848,8 @@ public final class MacOSControlsLab {
         }
         if switchOffRect.contains(pointPt) {
             draggingSwitchID = "ctrl_sw_off"
-            pressedControlID = "ctrl_sw_off"
+            trackingControlID = "ctrl_sw_off"
+            isTrackingPointerInside = true
             switchDragStartX = pointPt.x
             switchDragMoved = false
             if effectiveReduceMotion { switchOffLiftSpring.snap(to: 1.0) } else { switchOffLiftSpring.animate(to: 1.0) }
@@ -858,41 +868,16 @@ public final class MacOSControlsLab {
         focusedFieldID = nil
         draggingFieldID = nil
 
-        // 5. Header toggles, Accessibility test pills, Pop-Up Button, and press-tracked controls
+        // 5. Pop-Up Button (opens on mouseDown like NSPopUpButton) & press-tracked controls (fire on mouseUp inside bounds)
         if let hit = scene?.hitTest(pointPt: pointPt), hit.id.hasPrefix("ctrl_") {
-            switch hit.id {
-            case "ctrl_popup":
+            if hit.id == "ctrl_popup" {
                 isPopUpMenuOpen = true
                 return true
-            case "ctrl_toggle_sync":
-                syncWithSwiftUI.toggle()
-                if syncWithSwiftUI { onSyncToSwiftUI?() }
+            }
+            if hit.isEnabled {
+                trackingControlID = hit.id
+                isTrackingPointerInside = true
                 return true
-            case "ctrl_ax_contrast":
-                simIncreaseContrast.toggle()
-                onSyncToSwiftUI?()
-                return true
-            case "ctrl_ax_motion":
-                simReduceMotion.toggle()
-                onSyncToSwiftUI?()
-                return true
-            case "ctrl_ax_transp":
-                simReduceTransparency.toggle()
-                onSyncToSwiftUI?()
-                return true
-            case "ctrl_ax_labels":
-                simDifferentiateWithoutColor.toggle()
-                onSyncToSwiftUI?()
-                return true
-            case "ctrl_ax_inactive":
-                simInactiveWindow.toggle()
-                onSyncToSwiftUI?()
-                return true
-            default:
-                if hit.isEnabled {
-                    pressedControlID = hit.id
-                    return true
-                }
             }
         }
         return false
@@ -932,7 +917,7 @@ public final class MacOSControlsLab {
         }
     }
 
-    public func handlePointerDrag(pointPt: CGPoint, atlas: GlyphAtlas? = nil) {
+    public func handlePointerDrag(pointPt: CGPoint, scene: RenderScene? = nil, atlas: GlyphAtlas? = nil) {
         if let fid = draggingFieldID, let atlas {
             if fid == "ctrl_field_primary", let lay = lastPrimaryLayout {
                 let localPt = CGPoint(x: pointPt.x - primaryFieldRect.minX - 8.0 + CGFloat(primaryField.scrollX), y: 8.0)
@@ -954,9 +939,10 @@ public final class MacOSControlsLab {
             return
         }
         if let swID = draggingSwitchID {
+            let rect = (swID == "ctrl_sw_on") ? switchOnRect : switchOffRect
             if abs(pointPt.x - switchDragStartX) > 4.0 {
                 switchDragMoved = true
-                let rect = (swID == "ctrl_sw_on") ? switchOnRect : switchOffRect
+                isTrackingPointerInside = true
                 let trackMinX = rect.maxX - 54.0
                 let frac = Float(max(0, min(1, (pointPt.x - trackMinX - 10) / 34.0)))
                 if swID == "ctrl_sw_on" {
@@ -964,8 +950,24 @@ public final class MacOSControlsLab {
                 } else {
                     switchOffSpring.snap(to: frac)
                 }
+            } else {
+                isTrackingPointerInside = rect.contains(pointPt)
             }
+            return
         }
+        if let tid = trackingControlID, let scene {
+            // Authentic AppKit NSButtonCell tracking: unhighlight immediately when pointer leaves control,
+            // and re-highlight if pointer re-enters while mouse remains held!
+            isTrackingPointerInside = (scene.hitTest(pointPt: pointPt)?.id == tid)
+        }
+    }
+
+    public func cancelTracking() {
+        trackingControlID = nil
+        isTrackingPointerInside = false
+        draggingSliderID = nil
+        draggingSwitchID = nil
+        draggingFieldID = nil
     }
 
     public func handlePointerUp(pointPt: CGPoint, scene: RenderScene?) {
@@ -984,10 +986,17 @@ public final class MacOSControlsLab {
         }
         if let swID = draggingSwitchID {
             draggingSwitchID = nil
-            pressedControlID = nil
+            trackingControlID = nil
+            isTrackingPointerInside = false
             let rm = effectiveReduceMotion
+            let swRect = (swID == "ctrl_sw_on") ? switchOnRect : switchOffRect
+            let releasedInside = swRect.contains(pointPt) || (scene?.hitTest(pointPt: pointPt)?.id == swID)
             if swID == "ctrl_sw_on" {
-                switchOn = switchDragMoved ? (switchOnSpring.position >= 0.5) : !switchOn
+                if switchDragMoved {
+                    switchOn = switchOnSpring.position >= 0.5
+                } else if releasedInside {
+                    switchOn.toggle()
+                }
                 if rm {
                     switchOnSpring.snap(to: switchOn ? 1 : 0)
                     switchOnLiftSpring.snap(to: 0.0)
@@ -996,7 +1005,11 @@ public final class MacOSControlsLab {
                     switchOnLiftSpring.animate(to: 0.0)
                 }
             } else {
-                switchOff = switchDragMoved ? (switchOffSpring.position >= 0.5) : !switchOff
+                if switchDragMoved {
+                    switchOff = switchOffSpring.position >= 0.5
+                } else if releasedInside {
+                    switchOff.toggle()
+                }
                 if rm {
                     switchOffSpring.snap(to: switchOff ? 1 : 0)
                     switchOffLiftSpring.snap(to: 0.0)
@@ -1008,8 +1021,9 @@ public final class MacOSControlsLab {
             onSyncToSwiftUI?()
             return
         }
-        if let pid = pressedControlID {
-            pressedControlID = nil
+        if let pid = trackingControlID {
+            trackingControlID = nil
+            isTrackingPointerInside = false
             // Authentic AppKit tracking: trigger action ONLY if pointer released inside the control!
             if let hit = scene?.hitTest(pointPt: pointPt), hit.id == pid {
                 fireControlAction(id: pid)
@@ -1037,6 +1051,19 @@ public final class MacOSControlsLab {
             return
         }
         switch id {
+        case "ctrl_toggle_sync":
+            syncWithSwiftUI.toggle()
+            if !syncWithSwiftUI { return }
+        case "ctrl_ax_contrast":
+            simIncreaseContrast.toggle()
+        case "ctrl_ax_motion":
+            simReduceMotion.toggle()
+        case "ctrl_ax_transp":
+            simReduceTransparency.toggle()
+        case "ctrl_ax_labels":
+            simDifferentiateWithoutColor.toggle()
+        case "ctrl_ax_inactive":
+            simInactiveWindow.toggle()
         case "ctrl_btn_primary", "ctrl_btn_secondary", "ctrl_btn_delete":
             buttonClicks += 1
         case "ctrl_cb_a":

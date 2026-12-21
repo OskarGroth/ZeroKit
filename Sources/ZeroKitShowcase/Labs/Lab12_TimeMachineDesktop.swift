@@ -157,7 +157,9 @@ public final class Lab12TimeMachineDesktop {
     var wallpaperGlass2026: MTLTexture?
     var wallpapersUploaded: Bool = false
 
-    var pressedControlID: String? = nil
+    var trackingControlID: String? = nil
+    var isTrackingPointerInside: Bool = false
+    var pressedControlID: String? { isTrackingPointerInside ? trackingControlID : nil }
     var settingsActionNote: String? = nil
     weak var iconDevice: MTLDevice? = nil
 

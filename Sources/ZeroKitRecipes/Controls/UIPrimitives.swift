@@ -42,6 +42,7 @@ public extension RenderContext {
         let focusRing = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.92)
         let borderW: Float = isFocused ? 2.0 : 0.75
 
+        let isPressed = isEnabled && (pressedElementID == id)
         let textColor: SIMD4<Float>
         var textVibrancy: GlyphVibrancy = .none
         let textRole: FontRole = (style == .glass) ? .semibold : .medium
@@ -49,12 +50,14 @@ public extension RenderContext {
         case .primary:
             let effLight = palette.isLight
             let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
+            let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
+            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
             addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
             textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
 
         case .accent:
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: 0.05) : palette.accent
+            let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
+            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
             addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
             textColor = SIMD4<Float>(1, 1, 1, 0.98)
 
@@ -62,13 +65,13 @@ public extension RenderContext {
             let tint: SIMD4<Float>
             let glassBorder: SIMD4<Float>
             if isSelected {
-                tint = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.30)
+                tint = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isPressed ? 0.42 : (isLightMode ? 0.24 : 0.30))
                 glassBorder = isFocused ? focusRing : SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.55)
             } else if isLightMode {
-                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.08))
+                tint = isPressed ? SIMD4<Float>(0, 0, 0, 0.14) : (isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.08)))
                 glassBorder = isFocused ? focusRing : SIMD4<Float>(0.08, 0.10, 0.14, 0.22)
             } else {
-                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.14) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.06))
+                tint = isPressed ? SIMD4<Float>(1, 1, 1, 0.24) : (isHovered ? SIMD4<Float>(1, 1, 1, 0.14) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.06)))
                 glassBorder = isFocused ? focusRing : palette.glassBorder
             }
             if isNestedGlass {
@@ -105,7 +108,9 @@ public extension RenderContext {
 
         case .pill, .subtle:
             let baseFill: SIMD4<Float>
-            if isSelected {
+            if isPressed {
+                baseFill = palette.isLight ? SIMD4<Float>(0.06, 0.07, 0.10, 0.20) : SIMD4<Float>(1, 1, 1, 0.22)
+            } else if isSelected {
                 baseFill = palette.accentSoft
             } else if isHovered {
                 baseFill = palette.isLight ? SIMD4<Float>(0.06, 0.07, 0.10, 0.10) : SIMD4<Float>(1, 1, 1, 0.12)

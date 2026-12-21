@@ -3332,9 +3332,9 @@ public final class ShowcaseController: ZeroKitPageController {
             else { lab7Motion.handlePointerDrag(pointPt: pointPt) }
         case .zipperDiff: lab9Zipper.handlePointerDrag(pointPt: pointPt)
         case .livingTextXRay: lab10Living.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas)
-        case .macOSControls: lab11Controls.handlePointerDrag(pointPt: pointPt, atlas: canvasView?.compositor.atlas)
+        case .macOSControls: lab11Controls.handlePointerDrag(pointPt: pointPt, scene: canvasView?.lastScene, atlas: canvasView?.compositor.atlas)
         case .timeMachine:
-            _ = lab12TimeMachine.handlePointerDragged(to: pointPt)
+            _ = lab12TimeMachine.handlePointerDragged(to: pointPt, scene: canvasView?.lastScene)
             if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
                 eraProgress = lab12TimeMachine.eraProgress
             }
@@ -3370,7 +3370,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case .zipperDiff: lab9Zipper.handlePointerUp()
         case .livingTextXRay: lab10Living.handlePointerUp()
         case .macOSControls: lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
-        case .timeMachine: _ = lab12TimeMachine.handlePointerUp()
+        case .timeMachine: _ = lab12TimeMachine.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         default: break
         }
     }

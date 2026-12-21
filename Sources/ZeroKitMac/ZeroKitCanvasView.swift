@@ -54,6 +54,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if controller !== oldValue {
                 hoveredElementID = nil
                 focusedElementID = nil
+                trackingHitID = nil
+                isTrackingHitInside = false
                 requestRender()
             }
         }
@@ -73,6 +75,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var lastScene: RenderScene?
     public private(set) var sceneGeneration: UInt64 = 0
     public private(set) var hoveredElementID: String?
+    private var trackingHitID: String?
+    private var trackingHitModifiers: KeyModifiers = []
+    private var trackingHitClickCount: Int = 1
+    private var isTrackingHitInside: Bool = false
+    /// Semantic ID of the button/control currently pressed while the pointer remains inside its bounds.
+    public var pressedElementID: String? { isTrackingHitInside ? trackingHitID : nil }
+    /// True while a mouseDown-to-mouseUp button press tracking session is active.
+    public var isTrackingButton: Bool { trackingHitID != nil }
     public var focusedElementID: String? {
         didSet {
             if focusedElementID != oldValue {
@@ -486,6 +496,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     @objc private func handleKeyWindowChange() {
         if window?.isKeyWindow == false {
             isPointerDragging = false
+            trackingHitID = nil
+            isTrackingHitInside = false
             scrollStatelessEndWorkItem?.cancel()
             scrollStatelessEndWorkItem = nil
             isStatelessScrollActive = false
@@ -881,6 +893,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        renderContext.pressedElementID = pressedElementID
         ctrl.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,
@@ -961,6 +974,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        renderContext.pressedElementID = pressedElementID
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: size,
@@ -1025,6 +1039,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         requestRender()
     }
 
+    private static func tracksMouseUpAction(_ role: AXRole) -> Bool {
+        switch role {
+        case .button, .toggle, .tab, .link:
+            return true
+        default:
+            return false
+        }
+    }
+
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
@@ -1059,6 +1082,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 controller?.mutateActiveTextEditor { $0.unmarkText() }
             }
             focusedElementID = hit.id
+            if Self.tracksMouseUpAction(hit.role) && hit.isEnabled {
+                // Authentic macOS NSButton tracking: highlight on mouseDown, unhighlight if pointer
+                // leaves bounds during drag, and fire action on mouseUp ONLY if released inside.
+                trackingHitID = hit.id
+                trackingHitModifiers = mods
+                trackingHitClickCount = event.clickCount
+                isTrackingHitInside = true
+                hoveredElementID = hit.id
+                requestRender(immediateWake: true)
+                return
+            }
             controller?.handleAction(id: hit.id, pointPt: pt, modifiers: mods, clickCount: event.clickCount)
             requestRender(immediateWake: true)
             return
@@ -1137,6 +1171,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
+        if let tid = trackingHitID {
+            let inside = (lastScene?.hitTest(pointPt: pt)?.id == tid)
+            if inside != isTrackingHitInside || hoveredElementID != (inside ? tid : nil) {
+                isTrackingHitInside = inside
+                hoveredElementID = inside ? tid : nil
+                requestRender(immediateWake: true)
+            }
+            return
+        }
         if isPointerDragging {
             controller?.handlePointerDrag(pointPt: pt)
             requestRender()
@@ -1149,6 +1192,20 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
         let pt = convert(event.locationInWindow, from: nil)
+        pointerPt = pt
+        if let tid = trackingHitID {
+            let mods = trackingHitModifiers
+            let clicks = trackingHitClickCount
+            trackingHitID = nil
+            isTrackingHitInside = false
+            let hitNow = lastScene?.hitTest(pointPt: pt)
+            hoveredElementID = hitNow?.id
+            if hitNow?.id == tid {
+                controller?.handleAction(id: tid, pointPt: pt, modifiers: mods, clickCount: clicks)
+            }
+            requestRender(immediateWake: true)
+            return
+        }
         if isPointerDragging {
             isPointerDragging = false
             controller?.handlePointerUp(pointPt: pt)

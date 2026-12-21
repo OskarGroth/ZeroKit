@@ -1174,6 +1174,8 @@ public final class RenderContext {
     public private(set) var increaseContrast: Bool = false
     public private(set) var styleTransform: (any RenderStyleTransform)? = nil
     public private(set) var styleTransformSuspended: Bool = false
+    /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
+    public var pressedElementID: String? = nil
     public private(set) var palette: ZeroKitPalette = .resolved(isLight: false)
 
     private var activeStyleTransform: (any RenderStyleTransform)? {
@@ -1277,6 +1279,7 @@ public final class RenderContext {
         self.increaseContrast = increaseContrast
         self.styleTransform = styleTransform
         self.styleTransformSuspended = false
+        self.pressedElementID = nil
         self.palette = styleTransform?.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,

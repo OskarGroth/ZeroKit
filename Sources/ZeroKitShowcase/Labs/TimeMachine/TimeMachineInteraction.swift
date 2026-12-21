@@ -33,7 +33,8 @@ extension Lab12TimeMachineDesktop {
 
         // 0d. Push buttons: track press so the canvas keeps the pointer captured and renders them depressed.
         if let id = hitID, id == "tm_set_btn_primary" || id == "tm_set_btn_secondary" || id == "tm_set_btn_delete" {
-            pressedControlID = id
+            trackingControlID = id
+            isTrackingPointerInside = true
             focusWindow("settings")
             openMenuID = nil
             dragMode = .none
@@ -133,7 +134,13 @@ extension Lab12TimeMachineDesktop {
         return false
     }
 
-    public func handlePointerDragged(to pt: CGPoint) -> Bool {
+    public func handlePointerDragged(to pt: CGPoint, scene: RenderScene? = nil) -> Bool {
+        if let tid = trackingControlID {
+            if let scene {
+                isTrackingPointerInside = (scene.hitTest(pointPt: pt)?.id == tid)
+            }
+            return true
+        }
         switch dragMode {
         case .none:
             return false
@@ -216,12 +223,22 @@ extension Lab12TimeMachineDesktop {
         }
     }
 
-    public func handlePointerUp() -> Bool {
-        if let pid = pressedControlID {
-            pressedControlID = nil
+    public func handlePointerUp(pointPt: CGPoint? = nil, scene: RenderScene? = nil) -> Bool {
+        if let pid = trackingControlID {
+            let wasInside = isTrackingPointerInside
+            trackingControlID = nil
+            isTrackingPointerInside = false
             dragMode = .none
             isDraggingEraScrubber = false
-            _ = handleAction(id: pid)
+            let releasedInside: Bool
+            if let pt = pointPt, let scene {
+                releasedInside = (scene.hitTest(pointPt: pt)?.id == pid)
+            } else {
+                releasedInside = wasInside
+            }
+            if releasedInside {
+                _ = handleAction(id: pid)
+            }
             return true
         }
         let wasDragging: Bool
@@ -250,7 +267,8 @@ extension Lab12TimeMachineDesktop {
             aboutVisible = false
             finderZoomed = false
             settingsPopUpOpen = false
-            pressedControlID = nil
+            trackingControlID = nil
+            isTrackingPointerInside = false
             windowStack.removeAll { $0 == "about" }
             focusWindow("settings")
             focusWindow("finder")
@@ -350,7 +368,8 @@ extension Lab12TimeMachineDesktop {
         case "tm_settings_close", "tm_settings_min":
             settingsVisible = false
             settingsPopUpOpen = false
-            pressedControlID = nil
+            trackingControlID = nil
+            isTrackingPointerInside = false
             if frontWindow == "settings" { focusNextVisibleWindow(excluding: "settings") }
             return true
         case "tm_set_btn_primary":

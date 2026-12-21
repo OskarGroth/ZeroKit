@@ -64,17 +64,27 @@ public final class ZeroKitWindow: NSWindow {
         // When native traffic lights are hidden for custom Metal window chrome (e.g., historical eras),
         // AppKit's NSTitlebarContainerView sits above `contentView` across the top ~28pt strip and
         // swallows clicks on our Metal-rendered close/minimize/zoom controls into a titlebar drag.
-        // Route leftMouseDown directly to `ZeroKitCanvasView` whenever it hits an interactive non-group control!
-        if event.type == .leftMouseDown,
-           lastAppliedNativeButtonsVisible == false,
-           let cv = Self.findCanvasView(in: contentView) {
-            let pt = cv.convert(event.locationInWindow, from: nil)
-            if pt.y <= 44,
-               let hit = cv.lastScene?.hitTest(pointPt: pt),
-               hit.isInteractive,
-               hit.role != .group {
-                cv.mouseDown(with: event)
-                return
+        // Route the full mouseDown -> mouseDragged -> mouseUp button tracking lifecycle to `ZeroKitCanvasView`!
+        if let cv = Self.findCanvasView(in: contentView) {
+            if cv.isTrackingButton {
+                if event.type == .leftMouseDragged {
+                    cv.mouseDragged(with: event)
+                    return
+                } else if event.type == .leftMouseUp {
+                    cv.mouseUp(with: event)
+                    return
+                }
+            }
+            if event.type == .leftMouseDown,
+               lastAppliedNativeButtonsVisible == false {
+                let pt = cv.convert(event.locationInWindow, from: nil)
+                if pt.y <= 44,
+                   let hit = cv.lastScene?.hitTest(pointPt: pt),
+                   hit.isInteractive,
+                   hit.role != .group {
+                    cv.mouseDown(with: event)
+                    return
+                }
             }
         }
         super.sendEvent(event)

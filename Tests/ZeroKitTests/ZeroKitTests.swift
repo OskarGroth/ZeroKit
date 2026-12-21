@@ -3721,19 +3721,59 @@ final class ZeroKitTests: XCTestCase {
         spy.targetRect = stoplights[2]
         _ = try cv.captureHeadlessSnapshot(scaleOverride: 2.0)
         let winLoc = cv.convert(CGPoint(x: stoplights[2].midX, y: stoplights[2].midY), to: nil)
-        let clickEvt = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: winLoc,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: win.windowNumber,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 1.0
-        ))
-        win.sendEvent(clickEvt)
-        XCTAssertEqual(spy.lastActionID, "outer_win_zoom", "Clicking hidden native stoplight region must dispatch to Metal outer_win_zoom, not be swallowed by NSTitlebarView")
+        let outsideLoc = cv.convert(CGPoint(x: 450, y: 300), to: nil)
+        func makeMouseEvt(_ type: NSEvent.EventType, loc: CGPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: loc,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: win.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1.0
+            ))
+        }
+        // 6a. Authentic macOS button tracking: mouseDown arms pressed state without firing yet;
+        // dragging out unhighlights, releasing outside cancels, dragging back in re-highlights, releasing inside fires!
+        win.sendEvent(try makeMouseEvt(.leftMouseDown, loc: winLoc))
+        XCTAssertNil(spy.lastActionID, "Button must NOT fire on mouseDown")
+        XCTAssertEqual(cv.pressedElementID, "outer_win_zoom", "Button must highlight while pressed inside")
+        win.sendEvent(try makeMouseEvt(.leftMouseDragged, loc: outsideLoc))
+        XCTAssertNil(cv.pressedElementID, "Button must unhighlight when pointer leaves bounds while pressed")
+        win.sendEvent(try makeMouseEvt(.leftMouseUp, loc: outsideLoc))
+        XCTAssertNil(spy.lastActionID, "Releasing outside button bounds must cancel click")
+
+        win.sendEvent(try makeMouseEvt(.leftMouseDown, loc: winLoc))
+        XCTAssertEqual(cv.pressedElementID, "outer_win_zoom")
+        win.sendEvent(try makeMouseEvt(.leftMouseDragged, loc: outsideLoc))
+        XCTAssertNil(cv.pressedElementID)
+        win.sendEvent(try makeMouseEvt(.leftMouseDragged, loc: winLoc))
+        XCTAssertEqual(cv.pressedElementID, "outer_win_zoom", "Re-entering button bounds while pressed must re-highlight")
+        win.sendEvent(try makeMouseEvt(.leftMouseUp, loc: winLoc))
+        XCTAssertNil(cv.pressedElementID)
+        XCTAssertEqual(spy.lastActionID, "outer_win_zoom", "Releasing inside hidden native stoplight region must dispatch outer_win_zoom")
         win.close()
+
+        // 7. Lab11_MacOSControls authentic NSButtonCell drag-out / re-enter tracking state
+        ctrl.activeTab = .macOSControls
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let ctrlScene = ctx.finishScene()
+        let priHit = try XCTUnwrap(ctrlScene.hitRegions.first(where: { $0.id == "ctrl_btn_primary" }))
+        let priPt = CGPoint(x: priHit.rectPt.midX, y: priHit.rectPt.midY)
+        let awayPt = CGPoint(x: 10, y: 10)
+        let clicksBefore = ctrl.lab11Controls.buttonClicks
+        XCTAssertTrue(ctrl.lab11Controls.handlePointerDown(pointPt: priPt, scene: ctrlScene))
+        XCTAssertEqual(ctrl.lab11Controls.pressedControlID, "ctrl_btn_primary")
+        XCTAssertEqual(ctrl.lab11Controls.buttonClicks, clicksBefore, "Primary button must NOT fire on mouseDown")
+        ctrl.lab11Controls.handlePointerDrag(pointPt: awayPt, scene: ctrlScene)
+        XCTAssertNil(ctrl.lab11Controls.pressedControlID, "Primary button must unhighlight when mouse leaves while pressed")
+        ctrl.lab11Controls.handlePointerDrag(pointPt: priPt, scene: ctrlScene)
+        XCTAssertEqual(ctrl.lab11Controls.pressedControlID, "ctrl_btn_primary", "Primary button must re-highlight when mouse re-enters while pressed")
+        ctrl.lab11Controls.handlePointerDrag(pointPt: awayPt, scene: ctrlScene)
+        ctrl.lab11Controls.handlePointerUp(pointPt: awayPt, scene: ctrlScene)
+        XCTAssertEqual(ctrl.lab11Controls.buttonClicks, clicksBefore, "Releasing outside Primary button must cancel click")
     }
 }
