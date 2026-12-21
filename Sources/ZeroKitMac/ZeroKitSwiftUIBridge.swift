@@ -54,9 +54,39 @@ public final class ZeroKitWindow: NSWindow {
         self.titleVisibility = .hidden
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = false
+        self.isReleasedWhenClosed = false
         self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
         self.minSize = NSSize(width: 600, height: 520)
         self.center()
+    }
+
+    public override func sendEvent(_ event: NSEvent) {
+        // When native traffic lights are hidden for custom Metal window chrome (e.g., historical eras),
+        // AppKit's NSTitlebarContainerView sits above `contentView` across the top ~28pt strip and
+        // swallows clicks on our Metal-rendered close/minimize/zoom controls into a titlebar drag.
+        // Route leftMouseDown directly to `ZeroKitCanvasView` whenever it hits an interactive non-group control!
+        if event.type == .leftMouseDown,
+           lastAppliedNativeButtonsVisible == false,
+           let cv = Self.findCanvasView(in: contentView) {
+            let pt = cv.convert(event.locationInWindow, from: nil)
+            if pt.y <= 44,
+               let hit = cv.lastScene?.hitTest(pointPt: pt),
+               hit.isInteractive,
+               hit.role != .group {
+                cv.mouseDown(with: event)
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    private static func findCanvasView(in view: NSView?) -> ZeroKitCanvasView? {
+        guard let view else { return nil }
+        if let cv = view as? ZeroKitCanvasView { return cv }
+        for sub in view.subviews {
+            if let found = findCanvasView(in: sub) { return found }
+        }
+        return nil
     }
 
     /// Exact live frames of macOS's native close/miniaturize/zoom buttons converted into `view`'s coordinate space,

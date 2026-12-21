@@ -3696,5 +3696,44 @@ final class ZeroKitTests: XCTestCase {
         for sh in orbShadows {
             XCTAssertGreaterThan(sh.params0.x, 30.0, "1997 Reflow spinning ball shadow must keep circular corner radius, not 2pt Platinum square")
         }
+
+        // 6. Real ZeroKitWindow routes leftMouseDown over hidden native stoplights directly to ZeroKitCanvasView (not swallowed by NSTitlebarView!)
+        let win = ZeroKitWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 640), title: "Stoplight Test")
+        let cv = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
+        final class StoplightSpyController: ZeroKitPageController {
+            var lastActionID: String?
+            var targetRect: CGRect = .zero
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                ctx.registerHit(HitRegion(id: "outer_win_zoom", rectPt: targetRect.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: "Zoom Window"))
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                lastActionID = id
+            }
+        }
+        let spy = StoplightSpyController()
+        cv.controller = spy
+        win.contentView = cv
+        win.layoutIfNeeded()
+        win.applyEraChrome(eraProgress: 3.0, timeline: .macOS)
+        let stoplights = win.nativeStoplightFrames(in: cv)
+        XCTAssertEqual(stoplights.count, 3, "ZeroKitWindow must report all 3 native stoplight frames")
+        spy.targetRect = stoplights[2]
+        _ = try cv.captureHeadlessSnapshot(scaleOverride: 2.0)
+        let winLoc = cv.convert(CGPoint(x: stoplights[2].midX, y: stoplights[2].midY), to: nil)
+        let clickEvt = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: winLoc,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        win.sendEvent(clickEvt)
+        XCTAssertEqual(spy.lastActionID, "outer_win_zoom", "Clicking hidden native stoplight region must dispatch to Metal outer_win_zoom, not be swallowed by NSTitlebarView")
+        win.close()
     }
 }

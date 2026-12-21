@@ -739,6 +739,13 @@ public final class ShowcaseController: ZeroKitPageController {
                 ("outer_win_mini",  "Minimize Window", SIMD4(0.996, 0.737, 0.180, 1.0), SIMD4(0.863, 0.549, 0.031, 1.0), SIMD4(1.0, 0.878, 0.408, 1.0), SIMD4(0.608, 0.376, 0.024, 0.90)),
                 ("outer_win_zoom",  "Zoom Window",     SIMD4(0.157, 0.784, 0.251, 1.0), SIMD4(0.149, 0.604, 0.149, 1.0), SIMD4(0.549, 0.910, 0.478, 1.0), SIMD4(0.094, 0.408, 0.094, 0.90))
             ]
+            let stoplightsHovered = (hoveredID == "outer_win_close" || hoveredID == "outer_win_mini" || hoveredID == "outer_win_zoom")
+            let glyphColors: [SIMD4<Float>] = [
+                SIMD4(0.30, 0.03, 0.02, 0.78),
+                SIMD4(0.36, 0.21, 0.01, 0.78),
+                SIMD4(0.03, 0.24, 0.03, 0.78)
+            ]
+            let glyphSyms = ["xmark", "minus", "plus"]
             for i in 0..<3 {
                 let baseR = nativeFrames[i]
                 let cx = baseR.midX
@@ -750,8 +757,8 @@ public final class ShowcaseController: ZeroKitPageController {
                     if sw.w07 > 0.01 {
                         ctx.addRect(baseR.insetBy(dx: -0.75, dy: -0.75), radiusPt: halfR + 0.75, fill: SIMD4(0, 0, 0, 0.26), fillBottom: SIMD4(1, 1, 1, 0.52), opacity: sw.w07, layer: .glassChrome, bypassStyleTransform: true)
                     }
-                    let targetFill84 = SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
-                    let targetFill97 = SIMD4<Float>(0.86, 0.86, 0.89, 1.0)
+                    let targetFill84 = (hoveredID == specs[0].id) ? SIMD4<Float>(0.0, 0.0, 0.0, 1.0) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                    let targetFill97 = (hoveredID == specs[0].id) ? SIMD4<Float>(0.68, 0.68, 0.72, 1.0) : SIMD4<Float>(0.86, 0.86, 0.89, 1.0)
                     let classicFill = targetFill84 * (sw.w84 / max(0.001, classicW)) + targetFill97 * (sw.w97 / max(0.001, classicW))
                     let orbTop = specs[0].flat * (1.0 - glossW) + specs[0].topMarble * glossW
                     let orbBot = specs[0].flat * (1.0 - glossW) + specs[0].botMarble * glossW
@@ -769,6 +776,9 @@ public final class ShowcaseController: ZeroKitPageController {
                         ctx.addRect(causticR, radiusPt: Float(causticR.height * 0.5), fill: SIMD4(1, 1, 0.92, 0.0), fillBottom: SIMD4(1, 1, 0.92, 0.42 * glossW), layer: .glassChrome, bypassStyleTransform: true)
                         let sheenR = CGRect(x: cx - baseD * 0.28, y: baseR.minY + baseD * 0.08, width: baseD * 0.56, height: baseD * 0.35)
                         ctx.addRect(sheenR, radiusPt: Float(sheenR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.90 * glossW), fillBottom: SIMD4<Float>(1, 1, 1, 0.10 * glossW), layer: .glassChrome, bypassStyleTransform: true)
+                    }
+                    if stoplightsHovered && classicW < 0.5 {
+                        ctx.drawSymbol(glyphSyms[0], centerXPt: Float(cx), centerYPt: Float(cy), pointSize: 7.5, role: .bold, color: glyphColors[0], opacity: 1.0 - classicW, layer: .glassChrome)
                     }
                     ctx.registerHit(HitRegion(id: specs[0].id, rectPt: baseR.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: specs[0].label))
                 } else {
@@ -790,6 +800,9 @@ public final class ShowcaseController: ZeroKitPageController {
                             ctx.addRect(causticR, radiusPt: Float(causticR.height * 0.5), fill: SIMD4(1, 1, 0.92, 0.0), fillBottom: SIMD4(1, 1, 0.92, 0.42 * glossW * vis), layer: .glassChrome, bypassStyleTransform: true)
                             let sheenR = CGRect(x: cx - d * 0.28, y: dr.minY + d * 0.08, width: d * 0.56, height: d * 0.35)
                             ctx.addRect(sheenR, radiusPt: Float(sheenR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.90 * glossW * vis), fillBottom: SIMD4<Float>(1, 1, 1, 0.10 * glossW * vis), layer: .glassChrome, bypassStyleTransform: true)
+                        }
+                        if stoplightsHovered {
+                            ctx.drawSymbol(glyphSyms[i], centerXPt: Float(cx), centerYPt: Float(cy), pointSize: 7.5, role: .bold, color: glyphColors[i], opacity: vis, layer: .glassChrome)
                         }
                         ctx.registerHit(HitRegion(id: specs[i].id, rectPt: dr.insetBy(dx: -3, dy: -3), zOrder: 120, role: .button, label: specs[i].label))
                     }
@@ -2999,7 +3012,11 @@ public final class ShowcaseController: ZeroKitPageController {
                 return
             }
             if id == "outer_win_close" {
-                hostWindow?.performClose(nil)
+                // `performClose(nil)` silently no-ops on macOS when `standardWindowButton(.closeButton)` is hidden;
+                // invoke the delegate check and `close()` directly so custom Metal stoplights always close cleanly!
+                if let win = hostWindow, win.delegate?.windowShouldClose?(win) ?? true {
+                    win.close()
+                }
             } else if id == "outer_win_mini" {
                 hostWindow?.miniaturize(nil)
             } else {
