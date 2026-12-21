@@ -839,8 +839,11 @@ extension Lab12TimeMachineDesktop {
                     ctx.addRect(iconR.insetBy(dx: -padSel, dy: -padSel), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 }
                 if ctx.isLightMode && w26 > 0.5 {
+                    // Match the actual ~80% opaque macOS squircle inside the `.icns` canvas (~10% transparent margin per side)
+                    // so the Light Mode contact elevation hugs the icon instead of bleeding a muddy box halo past its edges.
+                    let shadowR = iconR.insetBy(dx: iconSz * 0.102, dy: iconSz * 0.102)
                     ctx.withLockedModernChrome {
-                        ctx.addSoftShadow(iconR, radiusPt: 9.5, sigmaPt: 3.0, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.13 * w26), clipPt: filesClip, layer: layer)
+                        ctx.addSoftShadow(shadowR, radiusPt: Float(shadowR.width * 0.225), sigmaPt: 2.2, offsetYPt: 1.2, color: SIMD4(0, 0, 0, 0.09 * w26), clipPt: filesClip, layer: layer)
                     }
                 }
                 let finderAppKey: String
