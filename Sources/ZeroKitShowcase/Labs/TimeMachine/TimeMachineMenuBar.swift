@@ -4,6 +4,7 @@ import Metal
 import QuartzCore
 import simd
 import ZeroKitCore
+import ZeroKitRecipes
 
 extension Lab12TimeMachineDesktop {
     // MARK: - Top macOS Menu Bar + Clickable Era-Styled Dropdowns
@@ -54,49 +55,49 @@ extension Lab12TimeMachineDesktop {
         }
         // 1984 System 1: pure white 20px bar + 6pt black CRT spandrels + crisp 1px black rule
         if w84 > 0.01 {
-            ctx.addRect(menuR, fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(menuR, radiusPt: 6.0, fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.midY, width: menuR.width, height: menuH * 0.5), fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1.0, width: menuR.width, height: 1.0), fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(menuR, radiusPt: 6.0, fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.midY, width: menuR.width, height: menuH * 0.5), fill: SIMD4(1, 1, 1, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1.0, width: menuR.width, height: 1.0), fill: SIMD4(0, 0, 0, 1), opacity: w84, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
         }
         // 1997 Mac OS 8 Platinum: 5pt black top corners + #DDDDDF bar + 1px white top highlight + 1px black rule
         if w97 > 0.01 {
             let plat = SIMD4<Float>(0.867, 0.867, 0.875, 1)
-            ctx.addRect(menuR, fill: SIMD4(0, 0, 0, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(menuR, radiusPt: 5.0, fill: plat, opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.midY, width: menuR.width, height: menuH * 0.5), fill: plat, opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX + 5, y: menuR.minY, width: menuR.width - 10, height: 1), fill: SIMD4(1, 1, 1, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1, width: menuR.width, height: 1), fill: SIMD4(0, 0, 0, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(0, 0, 0, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(menuR, radiusPt: 5.0, fill: plat, opacity: w97, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.midY, width: menuR.width, height: menuH * 0.5), fill: plat, opacity: w97, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX + 5, y: menuR.minY, width: menuR.width - 10, height: 1), fill: SIMD4(1, 1, 1, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 1, width: menuR.width, height: 1), fill: SIMD4(0, 0, 0, 1), opacity: w97, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
         }
         // 2001 OS X Aqua: neutral light-grey 4px pinstripes (2px #FFFFFF / 2px #ECEEEF)
         if w01 > 0.01 {
-            ctx.addRect(menuR, fill: SIMD4(1, 1, 1, 0.98), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(1, 1, 1, 0.98), opacity: w01, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             var sy = menuR.minY + 2
             while sy < menuR.maxY - 1 {
-                ctx.addRect(CGRect(x: menuR.minX, y: sy, width: menuR.width, height: 2), fill: SIMD4(0.925, 0.933, 0.941, 1), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: menuR.minX, y: sy, width: menuR.width, height: 2), fill: SIMD4(0.925, 0.933, 0.941, 1), opacity: w01, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                 sy += 4
             }
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.52, 0.54, 0.58, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0.52, 0.54, 0.58, 0.70), opacity: w01, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
         }
         // 2009 Snow Leopard: bright translucent frosted white menu bar letting Aurora nebula softly tint through!
         if w07 > 0.01 {
             ctx.withLockedModernChrome {
                 ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(1.0, 1.0, 1.0, 0.46), border: .zero, borderWidthPt: 0, opacity: w07, clipPt: deskR, layer: overlay)
             }
-            ctx.addRect(menuR, fill: SIMD4(1.0, 1.0, 1.0, 0.68), fillBottom: SIMD4(0.925, 0.933, 0.950, 0.60), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.85), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0, 0, 0, 0.34), opacity: w07, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(menuR, fill: SIMD4(1.0, 1.0, 1.0, 0.68), fillBottom: SIMD4(0.925, 0.933, 0.950, 0.60), opacity: w07, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.minY, width: menuR.width, height: 1), fill: SIMD4(1, 1, 1, 0.85), opacity: w07, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.75, width: menuR.width, height: 0.75), fill: SIMD4(0, 0, 0, 0.34), opacity: w07, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
         }
         // 2014 Yosemite: frosted vibrancy (Light Mode translucent white <-> Dark Mode NSVisualEffectMaterial.dark!)
         if w14 > 0.01 {
             if isLight {
                 ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.96, 0.96, 0.98, 0.54), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
-                ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(menuR, fill: SIMD4(0.97, 0.97, 0.98, 0.42), opacity: w14, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(0, 0, 0, 0.16), opacity: w14, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             } else {
                 // Single genuine dark frosted vibrancy pass so the Yosemite sky & granite subtly glow through!
                 ctx.addLiquidGlass(menuR, radiusPt: 0, tint: SIMD4(0.105, 0.112, 0.132, 0.38), border: .zero, borderWidthPt: 0, opacity: w14, clipPt: deskR, layer: overlay)
-                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(1, 1, 1, 0.14), opacity: w14, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: menuR.minX, y: menuR.maxY - 0.5, width: menuR.width, height: 0.5), fill: SIMD4(1, 1, 1, 0.14), opacity: w14, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             }
         }
         // 2026 Liquid Glass: Authentic macOS 26/27 borderless top progressive blur scrim fading seamlessly into wallpaper!
@@ -162,13 +163,13 @@ extension Lab12TimeMachineDesktop {
                     + SIMD4<Float>(0.114, 0.424, 0.902, 1) * w07
                     + SIMD4<Float>(0.18, 0.47, 0.98, 1) * w14
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.20)) * w26
-                ctx.addRect(hiR, radiusPt: 6.0 * w26, fill: hiTop, fillBottom: hiBot, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(hiR, radiusPt: 6.0 * w26, fill: hiTop, fillBottom: hiBot, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             } else if hovered {
                 let hr = r.insetBy(dx: 0, dy: CGFloat(2.0 * w26))
                 let hc = SIMD4<Float>(0, 0, 0, 0.08) * wHistLight
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)) * w14
                     + (isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.12)) * w26
-                ctx.addRect(hr, radiusPt: 6.0 * w26, fill: hc, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(hr, radiusPt: 6.0 * w26, fill: hc, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             }
         }
         func openTextColor() -> SIMD4<Float> {
@@ -320,8 +321,8 @@ extension Lab12TimeMachineDesktop {
             let iconR = CGRect(x: (swR.midX - 8).rounded(), y: (menuR.midY - 8).rounded(), width: 16, height: 16)
             drawEraAppIcon(ctx: ctx, rect: iconR, appKey: "finder", fallbackSymbol: "face.smiling", fallbackTint: SIMD4(0.38, 0.44, 0.88, 1), sw: (0, 1, 0, 0, 0, 0, 0), opacity: w97, clipPt: deskR, layer: overlay)
             let divX = swR.minX - 6
-            ctx.addRect(CGRect(x: divX - 1, y: menuR.minY + 3, width: 1, height: menuH - 7), fill: SIMD4(0.45, 0.45, 0.47, w97), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: divX, y: menuR.minY + 3, width: 1, height: menuH - 7), fill: SIMD4(1, 1, 1, w97), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: divX - 1, y: menuR.minY + 3, width: 1, height: menuH - 7), fill: SIMD4(0.45, 0.45, 0.47, w97), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: divX, y: menuR.minY + 3, width: 1, height: menuH - 7), fill: SIMD4(1, 1, 1, w97), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             rx -= (28 + 16) * CGFloat(w97)
         }
 
@@ -509,27 +510,27 @@ extension Lab12TimeMachineDesktop {
         switch era {
         case 0:
             // Sharp black-bordered white with 1.5px solid black offset shadow.
-            ctx.addRect(ddR.offsetBy(dx: 1.5, dy: 1.5), fill: SIMD4(0, 0, 0, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(ddR, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.0, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(ddR.offsetBy(dx: 1.5, dy: 1.5), fill: SIMD4(0, 0, 0, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(ddR, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.0, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             rowRadius = 0; hiFill = SIMD4(0, 0, 0, 1)
             rowText = SIMD4(0, 0, 0, 1); shortText = SIMD4(0, 0, 0, 1); sepCol = SIMD4(0.5, 0.5, 0.5, 1)
         case 1:
             // Platinum bevel with soft offset shadow.
-            ctx.addRect(ddR.offsetBy(dx: 2, dy: 2), fill: SIMD4(0, 0, 0, 0.42), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(ddR, fill: SIMD4(0.867, 0.867, 0.875, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.0, clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.minY + 1, width: ddR.width - 2, height: 1), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.minY + 1, width: 1, height: ddR.height - 2), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.maxY - 2, width: ddR.width - 2, height: 1), fill: SIMD4(0.60, 0.60, 0.62, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: ddR.maxX - 2, y: ddR.minY + 1, width: 1, height: ddR.height - 2), fill: SIMD4(0.60, 0.60, 0.62, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(ddR.offsetBy(dx: 2, dy: 2), fill: SIMD4(0, 0, 0, 0.42), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(ddR, fill: SIMD4(0.867, 0.867, 0.875, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.0, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.minY + 1, width: ddR.width - 2, height: 1), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.minY + 1, width: 1, height: ddR.height - 2), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: ddR.minX + 1, y: ddR.maxY - 2, width: ddR.width - 2, height: 1), fill: SIMD4(0.60, 0.60, 0.62, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: ddR.maxX - 2, y: ddR.minY + 1, width: 1, height: ddR.height - 2), fill: SIMD4(0.60, 0.60, 0.62, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             rowRadius = 0; hiFill = SIMD4(0.24, 0.24, 0.62, 1)
             rowText = SIMD4(0, 0, 0, 1); shortText = SIMD4(0, 0, 0, 1); sepCol = SIMD4(0.55, 0.55, 0.57, 1)
         case 2:
             // Aqua translucent pinstripe dropdown, glossy blue highlight.
             ctx.addSoftShadow(ddR, radiusPt: 4, sigmaPt: 9, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.42), clipPt: deskR, layer: overlay)
-            ctx.addRect(ddR, radiusPt: 4, fill: SIMD4(1, 1, 1, 0.94), border: SIMD4(0.55, 0.58, 0.64, 0.55), borderWidthPt: 0.75, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(ddR, radiusPt: 4, fill: SIMD4(1, 1, 1, 0.94), border: SIMD4(0.55, 0.58, 0.64, 0.55), borderWidthPt: 0.75, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             var sy = ddR.minY + 2
             while sy < ddR.maxY - 2 {
-                ctx.addRect(CGRect(x: ddR.minX + 1, y: sy, width: ddR.width - 2, height: 1), fill: SIMD4(0.929, 0.945, 0.973, 0.85), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: ddR.minX + 1, y: sy, width: ddR.width - 2, height: 1), fill: SIMD4(0.929, 0.945, 0.973, 0.85), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                 sy += 3
             }
             rowRadius = 0; hiFill = SIMD4(0.42, 0.66, 0.99, 1); hiFillBottom = SIMD4(0.10, 0.40, 0.88, 1)
@@ -537,7 +538,7 @@ extension Lab12TimeMachineDesktop {
         case 3:
             // Snow Leopard crisp translucent white dropdown with glossy Sapphire highlight.
             ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.32), clipPt: deskR, layer: overlay)
-            ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(1.0, 1.0, 1.0, 0.96), fillBottom: SIMD4(0.965, 0.969, 0.980, 0.96), border: SIMD4(0, 0, 0, 0.24), borderWidthPt: 0.65, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+            ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(1.0, 1.0, 1.0, 0.96), fillBottom: SIMD4(0.965, 0.969, 0.980, 0.96), border: SIMD4(0, 0, 0, 0.24), borderWidthPt: 0.65, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             rowRadius = 0; hiFill = SIMD4(0.361, 0.639, 0.976, 1); hiFillBottom = SIMD4(0.114, 0.424, 0.902, 1)
             rowText = SIMD4(0.05, 0.05, 0.07, 1); shortText = SIMD4(0.05, 0.05, 0.07, 0.72); sepCol = SIMD4(0.84, 0.85, 0.88, 1)
         case 4:
@@ -545,7 +546,7 @@ extension Lab12TimeMachineDesktop {
                 // Yosemite Light Mode frosted translucent rounded dropdown.
                 ctx.addSoftShadow(ddR, radiusPt: 5, sigmaPt: 12, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.28), clipPt: deskR, layer: overlay)
                 ctx.addLiquidGlass(ddR, radiusPt: 5, tint: SIMD4(0.97, 0.97, 0.98, 0.86), border: SIMD4(0, 0, 0, 0.14), borderWidthPt: 0.5, clipPt: deskR, layer: overlay)
-                ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(0.97, 0.97, 0.98, 0.62), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(ddR, radiusPt: 5, fill: SIMD4(0.97, 0.97, 0.98, 0.62), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                 rowRadius = 0; hiFill = SIMD4(0.18, 0.47, 0.98, 1)
                 rowText = SIMD4(0, 0, 0, 0.92); shortText = SIMD4(0, 0, 0, 0.55); sepCol = SIMD4(0, 0, 0, 0.12)
             } else {
@@ -575,14 +576,14 @@ extension Lab12TimeMachineDesktop {
                     // 1984 dotted separator
                     var dx = ddR.minX + 1
                     while dx < ddR.maxX - 1 {
-                        ctx.addRect(CGRect(x: dx, y: lineY, width: 1, height: 1), fill: sepCol, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: dx, y: lineY, width: 1, height: 1), fill: sepCol, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                         dx += 2
                     }
                 } else {
                     let inset: CGFloat = era == 5 ? 12 : 1
-                    ctx.addRect(CGRect(x: ddR.minX + inset, y: lineY, width: ddR.width - inset * 2, height: 1), fill: sepCol, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: ddR.minX + inset, y: lineY, width: ddR.width - inset * 2, height: 1), fill: sepCol, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                     if era == 1 {
-                        ctx.addRect(CGRect(x: ddR.minX + 2, y: lineY + 1, width: ddR.width - 4, height: 1), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: ddR.minX + 2, y: lineY + 1, width: ddR.width - 4, height: 1), fill: SIMD4(1, 1, 1, 1), clipPt: deskR, layer: overlay, bypassStyleTransform: true)
                     }
                 }
                 ry += sepH
@@ -591,7 +592,7 @@ extension Lab12TimeMachineDesktop {
             let rR = CGRect(x: ddR.minX + rowInset, y: ry, width: ddR.width - rowInset * 2, height: rowH)
             let isHov = (hoveredID == row.id)
             if isHov {
-                ctx.addRect(rR, radiusPt: rowRadius, fill: hiFill, fillBottom: hiFillBottom, clipPt: deskR, layer: overlay, bypassEraMorph: true)
+                ctx.addRect(rR, radiusPt: rowRadius, fill: hiFill, fillBottom: hiFillBottom, clipPt: deskR, layer: overlay, bypassStyleTransform: true)
             }
             let tc: SIMD4<Float> = isHov ? SIMD4(1, 1, 1, 1) : rowText
             let sc: SIMD4<Float> = isHov ? SIMD4(1, 1, 1, 0.92) : shortText

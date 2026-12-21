@@ -14,12 +14,12 @@ ZeroKit is **not** a third-party widget library to lock into. It is a **copy-and
 - Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge: `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
 - Behind-window glass / `CABackdropLayer`: `Sources/ZeroKitMac/ZeroKitBehindWindowBackdrop.swift`
-- Frame graph, draw calls, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
-- Multi-pass Metal compositor & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
-- All MSL shaders (Liquid Glass, SDF shapes, metaballs, shadows, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
+- Frame graph, draw calls, `RenderStyleTransform`, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
+- Multi-pass Metal compositor, `CompositorRenderHooks` (`preGlass`/`postGlass`/`overlay`), & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
+- Pure core MSL shaders (Liquid Glass, SDF shapes, metaballs, shadows, 3D cards, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
 - CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
 - Springs & scroll rubber-banding: `Sources/ZeroKitCore/Physics/SpringPhysics.swift`
-- Reference macOS 27 controls & Liquid Glass recipes: `Sources/ZeroKitCore/Primitives/MacOSControls.swift`
+- Copy-and-own recipes (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Controls/MacOSControls.swift`, `Sources/ZeroKitRecipes/Controls/UIPrimitives.swift`, `Sources/ZeroKitRecipes/StreamingTranscript/StreamingTranscriptRecipe.swift`, `Sources/ZeroKitRecipes/Markdown100MB/Markdown100MBRecipe.swift`, `Sources/ZeroKitRecipes/Calendar36k/Calendar36kRecipe.swift`
 - Forensic failure log & production gotchas: `Docs/BUILD_LOG.md`, `Docs/METAL_UI_GOTCHAS.md`
 
 **Autonomous verification loop (`--agent-inspect` + MCP):** After editing any ZeroKit scene or control, verify deterministically without brittle pixel-only guesswork:
@@ -36,6 +36,7 @@ If this skill is installed standalone without the ZeroKit repo cloned, read `ref
 import CoreGraphics
 import ZeroKitCore
 import ZeroKitMac
+import ZeroKitRecipes
 import simd
 
 @MainActor
@@ -74,6 +75,22 @@ final class MyController: ZeroKitPageController {
 }
 ```
 
+### Custom Metal Render Passes (`CompositorRenderHooks`)
+
+Inject custom Metal passes into `ZeroKitCanvasView.renderHooks` or `ZeroKitIOSCanvasView.renderHooks` so Liquid Glass refracts your own 3D/compute scene with zero texture copies:
+
+```swift
+canvasView.renderHooks = CompositorRenderHooks(
+    preGlass: { pass in
+        // Drawn into pass.sceneTexture (or targetTexture) BEFORE the 6-mip Liquid Glass blur pyramid.
+        let dst = pass.sceneTexture ?? pass.targetTexture
+        return customRenderer.encode(into: dst, commandBuffer: pass.commandBuffer, viewportPx: pass.viewportPx)
+    },
+    postGlass: { pass in 0 }, // After Liquid Glass & chrome, before overlays
+    overlay:   { pass in 0 }  // Final pass on top of pass.targetTexture
+)
+```
+
 ---
 
 ## The 14 Non-Negotiable macOS / Metal Invariants
@@ -90,7 +107,7 @@ Violating any of these causes frame drops, resize jitter, memory leaks, or broke
 8. **Hardware vibrant text over glass:** Match Apple's `CAFilter(type: "vibrantColorMatrix")` with `MTLBlendOperation.add` in Dark mode (`+0.95 / +0.30`) and `reverseSubtract` in Light mode (`-1.00 / -0.40`) via `GlyphVibrancy.glassPrimary/glassSecondary`.
 9. **Porter-Duff straight-alpha borders:** When drawing border-only rects (`fill.a == 0`), composite border over fill with exact Porter-Duff straight alpha (`ZeroKitShaders.swift`), never `mix(rgb, border.rgb, bA)` with `max(alpha, bA)` (which squares border alpha).
 10. **Precompiled `.metallib` + lazy PSOs + `MTLBinaryArchive`:** Precompile MSL at build time (`Scripts/compile-metallib.sh` → `ZeroKitCompiledShaders.swift`) and build `MTLRenderPipelineState` lazily backed by an on-disk `MTLBinaryArchive`. Never compile MSL from source on the main thread during cold launch.
-11. **O(N/256) virtualization for huge documents:** Partition variable-height lists/Markdown into 256-block summary chunks (`Lab3_Markdown100MB.swift`) so column reflow runs in sub-millisecond time and `0% ↔ 100%` teleports render visible blocks synchronously in the same command buffer.
+11. **O(N/256) virtualization for huge documents:** Partition variable-height lists/Markdown into 256-block summary chunks (`Sources/ZeroKitRecipes/Markdown100MB/Markdown100MBRecipe.swift`) so column reflow runs in sub-millisecond time and `0% ↔ 100%` teleports render visible blocks synchronously in the same command buffer.
 12. **Trackpad gesture isolation:** Preserve `scrollAxisLock` across `phase == .ended → momentumPhase`, ignore post-flick `momentumPhase` for discrete row swipe actions, propagate `.cancelled` without committing destructive actions, and never synthesize a zero-delta movement sample on terminal `.ended`.
 13. **macOS `Command` shortcuts & IME hygiene:** Route `⌘` shortcuts in `performKeyEquivalent(with:)` (AppKit does not deliver `⌘` keys to `keyDown`), guard embedded SwiftUI/AppKit text responders, return a valid `NSRange` (never `NSNotFound`) from `selectedRange()` for CJK IMEs, cancel marked text via `setMarkedText("", selectedRangeRelative: 0..<0)` on Escape, and unmark outgoing editors before switching focus.
 14. **Lazy, non-mutating `NSAccessibility`:** Build `ZeroKitAXElement` trees strictly on demand when VoiceOver queries `accessibilityChildren()`, cache per `sceneGeneration`, and ALWAYS call `super.setAccessibilityValue(...)` during internal sync (never the mutating override).

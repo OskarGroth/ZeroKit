@@ -40,8 +40,8 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
 /// Frameless modern macOS window hosting a single `ZeroKitCanvasView` with zero AppKit UI controls.
 @MainActor
 public final class ZeroKitWindow: NSWindow {
-    private var lastAppliedEraCornerRadius: Float = -1
-    private var lastAppliedNativeButtonsAlpha: Float = -1
+    private var lastAppliedCornerRadius: Float = -1
+    private var lastAppliedNativeButtonsVisible: Bool?
 
     public init(contentRect: NSRect, title: String) {
         super.init(
@@ -60,7 +60,7 @@ public final class ZeroKitWindow: NSWindow {
     }
 
     /// Exact live frames of macOS's native close/miniaturize/zoom buttons converted into `view`'s coordinate space,
-    /// so ZeroKit's era-morphing Metal stoplights align to 0.0 px with native macOS chrome (zero double-vision!).
+    /// so custom Metal traffic lights can align to 0.0 px with native macOS chrome.
     public func nativeStoplightFrames(in view: NSView) -> [CGRect] {
         let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         var result: [CGRect] = []
@@ -73,28 +73,28 @@ public final class ZeroKitWindow: NSWindow {
         return result
     }
 
-    /// Adapts the real outer macOS `NSWindow` corner radius and native traffic-light visibility
-    /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
-    public func applyEraChrome(eraProgress: Float, timeline: AppleUIEraTimeline = .macOS) {
-        let w = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
-        let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
-        let isModern = eraProgress >= AppleUIEra.identityThreshold
-
-        // Clean instant handoff at identityThreshold (zero double-vision ghosting over native buttons!)
-        let nativeAlpha: Float = isModern ? 1.0 : 0.0
-        if abs(nativeAlpha - lastAppliedNativeButtonsAlpha) > 0.01 {
-            lastAppliedNativeButtonsAlpha = nativeAlpha
+    /// Adapts the outer macOS `NSWindow` corner radius, corner curve, native traffic-light visibility,
+    /// and window opacity cleanly for custom window chrome or frameless skins.
+    public func applyWindowChrome(
+        cornerRadius: Float,
+        isContinuous: Bool = true,
+        showNativeButtons: Bool = true,
+        isOpaque: Bool = true
+    ) {
+        if lastAppliedNativeButtonsVisible != showNativeButtons {
+            lastAppliedNativeButtonsVisible = showNativeButtons
+            let alpha: CGFloat = showNativeButtons ? 1.0 : 0.0
             for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 if let btn = standardWindowButton(btnType) {
-                    btn.alphaValue = CGFloat(nativeAlpha)
-                    btn.isHidden = (nativeAlpha <= 0.01)
+                    btn.alphaValue = alpha
+                    btn.isHidden = !showNativeButtons
                 }
             }
         }
 
-        if abs(targetRadius - lastAppliedEraCornerRadius) > 0.15 {
-            lastAppliedEraCornerRadius = targetRadius
-            if isModern {
+        if abs(cornerRadius - lastAppliedCornerRadius) > 0.15 {
+            lastAppliedCornerRadius = cornerRadius
+            if isOpaque {
                 self.isOpaque = true
                 self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
                 if let layer = contentView?.layer {
@@ -102,20 +102,20 @@ public final class ZeroKitWindow: NSWindow {
                     layer.masksToBounds = false
                 }
                 if let frameLayer = contentView?.superview?.layer {
-                    frameLayer.cornerRadius = 16.0
-                    frameLayer.cornerCurve = .continuous
+                    frameLayer.cornerRadius = CGFloat(cornerRadius)
+                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
                 }
             } else {
                 self.isOpaque = false
                 self.backgroundColor = .clear
                 if let layer = contentView?.layer {
-                    layer.cornerRadius = CGFloat(targetRadius)
-                    layer.cornerCurve = (w.w26 > 0.5) ? .continuous : .circular
+                    layer.cornerRadius = CGFloat(cornerRadius)
+                    layer.cornerCurve = isContinuous ? .continuous : .circular
                     layer.masksToBounds = true
                 }
                 if let frameLayer = contentView?.superview?.layer {
-                    frameLayer.cornerRadius = CGFloat(targetRadius)
-                    frameLayer.cornerCurve = (w.w26 > 0.5) ? .continuous : .circular
+                    frameLayer.cornerRadius = CGFloat(cornerRadius)
+                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
                     frameLayer.masksToBounds = true
                 }
                 self.invalidateShadow()

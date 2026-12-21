@@ -7,6 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ZeroKitCore
 import ZeroKitMac
+import ZeroKitRecipes
 import ZeroKitShowcaseKit
 
 // MARK: - CLI Utilities (Headless PNG Export, --benchmark, --capture-dir, --verify-ax)
@@ -1720,6 +1721,8 @@ private func runAgentInspect(args: [String]) throws {
 }
 
 // MARK: - Entry Point
+
+ShowcaseShaderSource.register()
 
 let args = CommandLine.arguments
 if args.contains("--agent-inspect") {

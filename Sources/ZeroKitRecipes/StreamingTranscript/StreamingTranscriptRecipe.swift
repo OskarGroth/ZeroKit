@@ -1592,7 +1592,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         var bx = hudR.minX + 8
         let btnY = hudR.minY + 5
         let btnH: CGFloat = 24
-        ctx.button(
+        drawRecipeButton(
+            ctx: ctx,
             id: "stream_toggle_play",
             rect: CGRect(x: bx, y: btnY, width: 72, height: btnH),
             label: isPlaying ? "Pause" : "Play",
@@ -1607,7 +1608,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         )
         bx += 78
 
-        ctx.button(
+        drawRecipeButton(
+            ctx: ctx,
             id: "stream_restart",
             rect: CGRect(x: bx, y: btnY, width: 78, height: btnH),
             label: "Replay",
@@ -1628,7 +1630,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         ]
         for (mult, sid, lbl) in speeds {
             let sel = abs(speedMultiplier - mult) < 0.1
-            ctx.button(
+            drawRecipeButton(
+                ctx: ctx,
                 id: sid,
                 rect: CGRect(x: bx, y: btnY, width: 58, height: btnH),
                 label: lbl,
@@ -1818,7 +1821,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 let rejSel = (e.diffDecision == .rejected)
                 let accID = (e.id == "stream_diff_1") ? "stream_diff_accept" : "stream_diff_accept_\(e.id)"
                 let rejID = (e.id == "stream_diff_1") ? "stream_diff_reject" : "stream_diff_reject_\(e.id)"
-                ctx.button(
+                drawRecipeButton(
+                    ctx: ctx,
                     id: accID,
                     rect: CGRect(x: headR.maxX - 172, y: headR.minY + 5, width: 92, height: 24),
                     label: accSel ? "Accepted" : "Accept",
@@ -1832,7 +1836,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     layer: .cardOverlays,
                     zOrder: 30
                 )
-                ctx.button(
+                drawRecipeButton(
+                    ctx: ctx,
                     id: rejID,
                     rect: CGRect(x: headR.maxX - 74, y: headR.minY + 5, width: 66, height: 24),
                     label: rejSel ? "Rejected" : "Reject",
@@ -1873,7 +1878,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         if textSelection.hasSelection {
             let selStyle = ctx.textSelectionStyle(isOverlay: true)
             for sr in textSelection.selectionRects(atlas: ctx.atlas) {
-                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: vp, layer: .cardOverlays, bypassEraMorph: true)
+                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: vp, layer: .cardOverlays, bypassStyleTransform: true)
             }
         }
 
@@ -1929,8 +1934,53 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         _ zOrder: Int
     ) -> Void
 
-    private func mobileSwiftTokenStyle(_ kind: SwiftTokenKind, is1984: Bool, isCardLight: Bool, primaryInk: SIMD4<Float>) -> (color: SIMD4<Float>, role: FontRole) {
-        if is1984 {
+    /// Generic visual theme for compact mobile transcript rendering (defaults to modern Light/Dark).
+    public struct MobileTheme: Sendable {
+        public var cardIsLight: Bool
+        public var isMonochrome: Bool
+        public var useContinuousCorners: Bool
+        public var hardShadow: Bool
+        public var whiteBevelShadow: Bool
+        public var cardFill: SIMD4<Float>
+        public var cardBorder: SIMD4<Float>
+        public var cardRadius: Float
+        public var cardBorderW: Float
+
+        public init(
+            cardIsLight: Bool,
+            isMonochrome: Bool = false,
+            useContinuousCorners: Bool = true,
+            hardShadow: Bool = false,
+            whiteBevelShadow: Bool = false,
+            cardFill: SIMD4<Float>,
+            cardBorder: SIMD4<Float>,
+            cardRadius: Float = 14,
+            cardBorderW: Float = 0.75
+        ) {
+            self.cardIsLight = cardIsLight
+            self.isMonochrome = isMonochrome
+            self.useContinuousCorners = useContinuousCorners
+            self.hardShadow = hardShadow
+            self.whiteBevelShadow = whiteBevelShadow
+            self.cardFill = cardFill
+            self.cardBorder = cardBorder
+            self.cardRadius = cardRadius
+            self.cardBorderW = cardBorderW
+        }
+
+        public static func modern(isLightMode: Bool) -> MobileTheme {
+            MobileTheme(
+                cardIsLight: isLightMode,
+                cardFill: isLightMode ? SIMD4(1, 1, 1, 0.97) : SIMD4(0.145, 0.150, 0.165, 0.98),
+                cardBorder: isLightMode ? SIMD4(0, 0, 0, 0.09) : SIMD4(1, 1, 1, 0.10),
+                cardRadius: 14,
+                cardBorderW: 0.75
+            )
+        }
+    }
+
+    private func mobileSwiftTokenStyle(_ kind: SwiftTokenKind, isMonochrome: Bool, isCardLight: Bool, primaryInk: SIMD4<Float>) -> (color: SIMD4<Float>, role: FontRole) {
+        if isMonochrome {
             return (SIMD4(0, 0, 0, 1), kind == .keyword ? .monoMedium : .mono)
         }
         switch kind {
@@ -1952,7 +2002,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
     public func buildCompactMobileScene(
         ctx: RenderContext,
         viewport vp: CGRect,
-        eraProgress: Float,
+        theme: MobileTheme? = nil,
         pressedID: String?,
         drawButton: MobileButtonDrawer? = nil
     ) {
@@ -1961,13 +2011,13 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         textSelection.beginFrame()
         lastViewportClip = vp
 
-        let p = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
-        let is1984 = (p < 0.5)
-        let is2001 = (p >= 0.5 && p < 1.5)
-        let isIOS1 = (p >= 1.5 && p < 2.5)
-        let isIOS6 = (p >= 2.5 && p < 3.5)
-        let isIOS7 = (p >= 3.5 && p < 4.5)
-        let isModern = (p >= 4.5)
+        let th = theme ?? .modern(isLightMode: ctx.isLightMode)
+        let isMono = th.isMonochrome
+        let cardFill = th.cardFill
+        let cardBorder = th.cardBorder
+        let cardRadius = th.cardRadius
+        let cardBorderW = th.cardBorderW
+        let cardIsLight = th.cardIsLight
 
         let padX: CGFloat = 14
         let colW = Float(max(220, vp.width - padX * 2))
@@ -1977,77 +2027,32 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             recomputeLayoutAndPreserveAnchor(widthPt: colW, atlas: ctx.atlas)
         }
 
-        // Era-calibrated card surfaces & ink polarities (guarantees WCAG AA across all 6 eras in Dark AND Light!)
-        let cardFill: SIMD4<Float>
-        let cardBorder: SIMD4<Float>
-        let cardRadius: Float
-        let cardBorderW: Float
-        let cardIsLight: Bool
-
-        if is1984 {
-            cardFill = SIMD4(1, 1, 1, 1)
-            cardBorder = SIMD4(0, 0, 0, 1)
-            cardRadius = 0
-            cardBorderW = 1.25
-            cardIsLight = true
-        } else if is2001 {
-            cardFill = SIMD4(1, 1, 1, 0.98)
-            cardBorder = SIMD4(0.66, 0.73, 0.82, 0.94)
-            cardRadius = 8
-            cardBorderW = 1.0
-            cardIsLight = true
-        } else if isIOS1 {
-            cardFill = SIMD4(1, 1, 1, 1)
-            cardBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
-            cardRadius = 10
-            cardBorderW = 1.0
-            cardIsLight = true
-        } else if isIOS6 {
-            cardIsLight = ctx.isLightMode
-            cardFill = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.145, 0.160, 0.192, 1.0)
-            cardBorder = cardIsLight ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.05, 0.06, 0.08, 0.96)
-            cardRadius = 10
-            cardBorderW = 1.0
-        } else if isIOS7 {
-            cardIsLight = ctx.isLightMode
-            cardFill = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1.0)
-            cardBorder = cardIsLight ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
-            cardRadius = 9
-            cardBorderW = 0.5
-        } else {
-            cardIsLight = ctx.isLightMode
-            cardFill = cardIsLight ? SIMD4(1, 1, 1, 0.97) : SIMD4(0.145, 0.150, 0.165, 0.98)
-            cardBorder = cardIsLight ? SIMD4(0, 0, 0, 0.09) : SIMD4(1, 1, 1, 0.10)
-            cardRadius = 14
-            cardBorderW = 0.75
-        }
-
-        let primaryInk: SIMD4<Float> = is1984
+        let primaryInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.06, 0.07, 0.10, 0.98) : SIMD4(0.95, 0.96, 0.99, 0.98))
-        let secondaryInk: SIMD4<Float> = is1984
+        let secondaryInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.90)
             : (cardIsLight ? SIMD4(0.24, 0.27, 0.34, 0.96) : SIMD4(0.76, 0.80, 0.88, 0.96))
-        let accentInk: SIMD4<Float> = is1984
+        let accentInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.0, 0.34, 0.78, 1.0) : SIMD4(0.36, 0.76, 1.0, 1.0))
-        let goodCol: SIMD4<Float> = is1984
+        let goodCol: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.04, 0.44, 0.18, 1.0) : SIMD4(0.34, 0.92, 0.54, 1.0))
-        let warnCol: SIMD4<Float> = is1984
+        let warnCol: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.64, 0.34, 0.0, 1.0) : SIMD4(1.0, 0.76, 0.26, 1.0))
 
-        let codeBg: SIMD4<Float> = is1984
+        let codeBg: SIMD4<Float> = isMono
             ? SIMD4(1, 1, 1, 1)
             : (cardIsLight ? SIMD4(0.945, 0.953, 0.972, 1.0) : SIMD4(0.075, 0.082, 0.098, 1.0))
-        let codeBord: SIMD4<Float> = is1984
+        let codeBord: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.76, 0.79, 0.85, 1.0) : SIMD4(1, 1, 1, 0.11))
-        let inlineCodeBg: SIMD4<Float> = is1984
+        let inlineCodeBg: SIMD4<Float> = isMono
             ? SIMD4(0.92, 0.92, 0.92, 1.0)
             : (cardIsLight ? SIMD4(0.0, 0.0, 0.0, 0.065) : SIMD4(1.0, 1.0, 1.0, 0.11))
-        let inlineCodeTxt: SIMD4<Float> = is1984
+        let inlineCodeTxt: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.06, 0.28, 0.62, 1.0) : SIMD4(0.60, 0.86, 1.0, 1.0))
 
@@ -2076,20 +2081,20 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             guard !cardClip.isNull, !cardClip.isEmpty else { continue }
 
             let drawCardShell: (SIMD4<Float>, SIMD4<Float>) -> Void = { fill, bord in
-                if isIOS1 || (isIOS6 && cardIsLight) {
-                    ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+                if th.whiteBevelShadow {
+                    ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassStyleTransform: true)
                 }
-                if is1984 {
-                    ctx.addRect(cardR.offsetBy(dx: 2.0, dy: 2.0), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+                if th.hardShadow {
+                    ctx.addRect(cardR.offsetBy(dx: 2.0, dy: 2.0), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), opacity: cardAlpha, clipPt: vp, layer: .baseChrome, bypassStyleTransform: true)
                 }
-                ctx.addRect(cardR, radiusPt: cardRadius, fill: fill, border: bord, borderWidthPt: cardBorderW, opacity: cardAlpha, continuous: isModern, clipPt: vp, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(cardR, radiusPt: cardRadius, fill: fill, border: bord, borderWidthPt: cardBorderW, opacity: cardAlpha, continuous: th.useContinuousCorners, clipPt: vp, layer: .baseChrome, bypassStyleTransform: true)
             }
 
             switch e.kind {
             case .userPrompt(let text, _):
                 let userFill: SIMD4<Float>
                 let userBord: SIMD4<Float>
-                if is1984 {
+                if isMono {
                     userFill = SIMD4(1, 1, 1, 1)
                     userBord = SIMD4(0, 0, 0, 1)
                 } else if cardIsLight {
@@ -2100,8 +2105,8 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     userBord = SIMD4(0.26, 0.62, 1.0, 0.34)
                 }
                 drawCardShell(userFill, userBord)
-                if is1984 {
-                    ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 22), radiusPt: 0, fill: SIMD4(0, 0, 0, 1), opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                if isMono {
+                    ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 22), radiusPt: 0, fill: SIMD4(0, 0, 0, 1), opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                     ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 12), yPt: Float(cardR.minY + 6), role: .bold, sizePt: 9.5, color: SIMD4(1, 1, 1, 1), opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                 } else {
                     ctx.drawText("USER PROMPT", xPt: Float(cardR.minX + 12), yPt: Float(cardR.minY + 9), role: .semibold, sizePt: 9.5, color: accentInk, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
@@ -2119,7 +2124,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 let dotCol = isDone ? goodCol : warnCol
                 drawCardShell(cardFill, cardBorder)
                 let headerR = CGRect(x: cardR.minX, y: cardR.minY, width: cardR.width, height: 44)
-                ctx.addRect(CGRect(x: headerR.minX + 12, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: is1984 ? 0 : 3.5, fill: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: headerR.minX + 12, y: headerR.midY - 3.5, width: 7, height: 7), radiusPt: isMono ? 0 : 3.5, fill: dotCol, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                 ctx.drawText(name, xPt: Float(headerR.minX + 25), yPt: Float(headerR.midY - 7.5), role: .monoMedium, sizePt: 11.5, color: primaryInk, opacity: cardAlpha, clipPt: cardClip, layer: .baseChrome)
                 let nameW = Float(ctx.atlas.measureWidth(text: name, role: .monoMedium, sizePt: 11.5))
                 let badgeStr = isDone ? (e.isExpanded ? "Done ▾" : "Done ▸") : "Running…"
@@ -2138,7 +2143,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     let bodyClip = bodyR.intersection(cardClip)
                     if !bodyClip.isNull, !bodyClip.isEmpty {
                         let expandAlpha = min(1.0, max(0.0, (drawH - 46.0) / 24.0)) * cardAlpha
-                        ctx.addRect(bodyR, radiusPt: is1984 ? 0 : 6, fill: codeBg, border: codeBord, borderWidthPt: is1984 ? 1.0 : 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        ctx.addRect(bodyR, radiusPt: isMono ? 0 : 6, fill: codeBg, border: codeBord, borderWidthPt: isMono ? 1.0 : 0.5, opacity: expandAlpha, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                         var oy = bodyR.minY + 6
                         let toolWrapW = Float(max(120, bodyR.width - 16))
                         for ol in outLines {
@@ -2171,7 +2176,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                         }
                         let boxH = CGFloat(Self.mobileCodeBoxVerticalPadding + Float(max(1, wrappedTokenRows.count)) * Self.mobileCodeLineHeight)
                         let cRect = CGRect(x: cardR.minX + 10, y: ly, width: cardR.width - 20, height: boxH)
-                        ctx.addRect(cRect, radiusPt: is1984 ? 0 : 7, fill: codeBg, border: codeBord, borderWidthPt: is1984 ? 1.0 : 0.6, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        ctx.addRect(cRect, radiusPt: isMono ? 0 : 7, fill: codeBg, border: codeBord, borderWidthPt: isMono ? 1.0 : 0.6, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                         var cy = cRect.minY + 8
                         for rowTokens in wrappedTokenRows {
                             var cx = Float(cRect.minX + 8)
@@ -2179,7 +2184,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                             for tok in rowTokens {
                                 let rem = maxX - cx
                                 if rem <= 2 { break }
-                                let st = mobileSwiftTokenStyle(tok.kind, is1984: is1984, isCardLight: cardIsLight, primaryInk: primaryInk)
+                                let st = mobileSwiftTokenStyle(tok.kind, isMonochrome: isMono, isCardLight: cardIsLight, primaryInk: primaryInk)
                                 ctx.drawText(tok.text, xPt: cx, yPt: Float(cy), role: st.role, sizePt: 10.5, color: st.color, maxWidthPt: CGFloat(rem), clipPt: cardClip, layer: .baseChrome)
                                 cx += Float(ctx.atlas.measureWidth(text: tok.text, role: st.role, sizePt: 10.5))
                             }
@@ -2200,7 +2205,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                                 if sp.style == .code {
                                     let chipW = min(CGFloat(tw + 6), CGFloat(rem))
                                     let chipR = CGRect(x: CGFloat(sx + 1), y: ly + 1.5, width: chipW, height: 16.0)
-                                    ctx.addRect(chipR, radiusPt: is1984 ? 0 : 4, fill: inlineCodeBg, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 0.8 : 0, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                                    ctx.addRect(chipR, radiusPt: isMono ? 0 : 4, fill: inlineCodeBg, border: isMono ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: isMono ? 0.8 : 0, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                                     ctx.drawText(sp.text, xPt: sx + 4, yPt: Float(ly + 1.5), role: role, sizePt: sz, color: inlineCodeTxt, maxWidthPt: max(4, chipW - 6), clipPt: cardClip, layer: .baseChrome)
                                     sx += Float(chipW) + 2
                                 } else {
@@ -2219,7 +2224,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 if isStreamingHere {
                     let pulse = Float(0.45 + 0.55 * (0.5 + 0.5 * sin(elapsedSec * 9.0)))
                     let curCol = SIMD4<Float>(accentInk.x, accentInk.y, accentInk.z, pulse)
-                    ctx.addRect(CGRect(x: lastCursorX, y: lastCursorY, width: 2.5, height: 14.5), radiusPt: is1984 ? 0 : 1.25, fill: curCol, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: lastCursorX, y: lastCursorY, width: 2.5, height: 14.5), radiusPt: isMono ? 0 : 1.25, fill: curCol, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                 }
                 ctx.registerHit(HitRegion(id: e.id, rectPt: cardR, clipRectPt: vp, zOrder: 12, role: .row, label: "Agent response", value: String(stripInlineMarkdown(vis).prefix(80)), groupID: "stream_transcript_scroll", isInteractive: false))
 
@@ -2242,10 +2247,10 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     drawButton(ctx, accID, accR, accSel ? "Accepted" : "Accept", accSel ? "checkmark" : nil, accSel, pressedID == accID, 10.5, 9, cardClip, .cardOverlays, 30)
                     drawButton(ctx, rejID, rejR, rejSel ? "Rejected" : "Reject", nil, rejSel, pressedID == rejID, 10.5, 9, cardClip, .cardOverlays, 30)
                 } else {
-                    ctx.button(id: accID, rect: accR, label: accSel ? "Accepted" : "Accept", symbol: accSel ? "checkmark" : nil, style: accSel ? .accent : .subtle, isSelected: accSel, isHovered: pressedID == accID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
-                    ctx.button(id: rejID, rect: rejR, label: rejSel ? "Rejected" : "Reject", style: rejSel ? .accent : .subtle, isSelected: rejSel, isHovered: pressedID == rejID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
+                    drawRecipeButton(ctx: ctx, id: accID, rect: accR, label: accSel ? "Accepted" : "Accept", symbol: accSel ? "checkmark" : nil, style: accSel ? .accent : .subtle, isSelected: accSel, isHovered: pressedID == accID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
+                    drawRecipeButton(ctx: ctx, id: rejID, rect: rejR, label: rejSel ? "Rejected" : "Reject", style: rejSel ? .accent : .subtle, isSelected: rejSel, isHovered: pressedID == rejID, fontSizePt: 10.5, radiusPt: 9, clipPt: cardClip, layer: .cardOverlays, zOrder: 30)
                 }
-                ctx.addRect(CGRect(x: cardR.minX + 1, y: headR.maxY, width: cardR.width - 2, height: is1984 ? 1.0 : 0.5), fill: codeBord, clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: cardR.minX + 1, y: headR.maxY, width: cardR.width - 2, height: isMono ? 1.0 : 0.5), fill: codeBord, clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
 
                 var dy = headR.maxY + 6
                 let diffWrapW = Float(max(120, cardR.width - 26))
@@ -2255,21 +2260,21 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                     let blockR = CGRect(x: cardR.minX + 6, y: dy - 1, width: cardR.width - 12, height: blockH)
                     let txtCol: SIMD4<Float>
                     if line.hasPrefix("+") {
-                        if is1984 {
-                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.90, 0.90, 0.90, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
-                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        if isMono {
+                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.90, 0.90, 0.90, 1), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
+                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                             txtCol = SIMD4(0, 0, 0, 1)
                         } else {
-                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.12, 0.70, 0.34, cardIsLight ? 0.16 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.12, 0.70, 0.34, cardIsLight ? 0.16 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                             txtCol = cardIsLight ? SIMD4(0.04, 0.38, 0.14, 1) : SIMD4(0.52, 0.96, 0.64, 1)
                         }
                     } else if line.hasPrefix("-") {
-                        if is1984 {
-                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.82, 0.82, 0.82, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
-                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                        if isMono {
+                            ctx.addRect(blockR, radiusPt: 0, fill: SIMD4(0.82, 0.82, 0.82, 1), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
+                            ctx.addRect(CGRect(x: blockR.minX, y: blockR.minY, width: 2.5, height: blockR.height), fill: SIMD4(0, 0, 0, 1), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                             txtCol = SIMD4(0, 0, 0, 1)
                         } else {
-                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.90, 0.22, 0.22, cardIsLight ? 0.14 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassEraMorph: true)
+                            ctx.addRect(blockR, radiusPt: 3, fill: SIMD4(0.90, 0.22, 0.22, cardIsLight ? 0.14 : 0.22), clipPt: cardClip, layer: .baseChrome, bypassStyleTransform: true)
                             txtCol = cardIsLight ? SIMD4(0.64, 0.08, 0.08, 1) : SIMD4(1.0, 0.60, 0.58, 1)
                         }
                     } else if line.hasPrefix("@@") {
@@ -2292,10 +2297,10 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             let thumbH = max(24, trackR.height * ratio)
             let frac = CGFloat(max(0, min(1, scroll.offset / max(1, scroll.maxOffset))))
             let thumbR = CGRect(x: trackR.minX, y: trackR.minY + (trackR.height - thumbH) * frac, width: trackR.width, height: thumbH)
-            let thumbCol = is1984
+            let thumbCol = isMono
                 ? SIMD4<Float>(0, 0, 0, 0.72)
                 : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.28) : SIMD4<Float>(1, 1, 1, 0.30))
-            ctx.addRect(thumbR, radiusPt: is1984 ? 0 : 1.5, fill: thumbCol, clipPt: vp, layer: .cardOverlays, bypassEraMorph: true)
+            ctx.addRect(thumbR, radiusPt: isMono ? 0 : 1.5, fill: thumbCol, clipPt: vp, layer: .cardOverlays, bypassStyleTransform: true)
         }
 
         // Floating "Jump to live stream" pill when scrolled up reading earlier turns
@@ -2305,8 +2310,72 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             if let drawButton {
                 drawButton(ctx, "stream_jump_live", pillR, "Jump to live", "arrow.down", true, pressedID == "stream_jump_live", 11.5, 15, vp, .glassChrome, 80)
             } else {
-                ctx.button(id: "stream_jump_live", rect: pillR, label: "Jump to live", symbol: "arrow.down", style: .accent, isSelected: true, isHovered: pressedID == "stream_jump_live", fontSizePt: 11.5, radiusPt: 15, clipPt: vp, layer: .glassChrome, zOrder: 80)
+                drawRecipeButton(ctx: ctx, id: "stream_jump_live", rect: pillR, label: "Jump to live", symbol: "arrow.down", style: .accent, isSelected: true, isHovered: pressedID == "stream_jump_live", fontSizePt: 11.5, radiusPt: 15, clipPt: vp, layer: .glassChrome, zOrder: 80)
             }
         }
+    }
+
+    // MARK: - Self-Contained Standalone Button Helper (Zero Dependency on UIPrimitives.swift)
+
+    private enum RecipeButtonStyle {
+        case subtle
+        case accent
+    }
+
+    private func drawRecipeButton(
+        ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        label: String,
+        symbol: String? = nil,
+        style: RecipeButtonStyle = .subtle,
+        isSelected: Bool = false,
+        isHovered: Bool = false,
+        fontSizePt: CGFloat = 11.0,
+        radiusPt: Float = 6.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 10
+    ) {
+        let textColor: SIMD4<Float>
+        switch style {
+        case .accent:
+            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
+            ctx.addRect(rect, radiusPt: radiusPt, fill: fill, clipPt: clipPt, layer: layer)
+            textColor = SIMD4<Float>(1, 1, 1, 0.98)
+        case .subtle:
+            let baseFill: SIMD4<Float> = isSelected
+                ? ctx.palette.accentSoft
+                : (isHovered ? (ctx.palette.isLight ? SIMD4(0.06, 0.07, 0.10, 0.10) : SIMD4(1, 1, 1, 0.12)) : ctx.palette.surfaceSubtle)
+            let border = isSelected ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : ctx.palette.border
+            ctx.addRect(rect, radiusPt: radiusPt, fill: baseFill, border: border, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
+            textColor = isSelected ? ctx.palette.accent : ctx.palette.textPrimary
+        }
+
+        let iconW: Float = symbol != nil ? Float(fontSizePt + 3) : 0
+        let iconGap: Float = (symbol != nil && !label.isEmpty) ? 5.0 : 0
+        let maxTextW = CGFloat(max(8, Float(rect.width) - 16 - iconW - iconGap))
+        let fitted = label.isEmpty ? "" : ctx.atlas.truncateSingleLine(text: label, role: .medium, sizePt: fontSizePt, maxWidthPt: maxTextW)
+        let textW = Float(ctx.atlas.measureWidth(text: fitted, role: .medium, sizePt: fontSizePt))
+        let totalW = iconW + iconGap + textW
+        let startX = Float(rect.minX) + (Float(rect.width) - totalW) * 0.5
+        let midY = Float(rect.midY)
+
+        if let sym = symbol {
+            ctx.drawSymbol(sym, centerXPt: startX + iconW * 0.5, centerYPt: midY, pointSize: fontSizePt, role: .medium, color: textColor, clipPt: clipPt, layer: layer)
+        }
+        if !fitted.isEmpty {
+            ctx.drawText(fitted, xPt: startX + iconW + iconGap, yPt: midY - Float(fontSizePt) * 0.62, role: .medium, sizePt: fontSizePt, color: textColor, clipPt: clipPt, layer: layer)
+        }
+        ctx.registerHit(HitRegion(
+            id: id,
+            rectPt: rect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: .button,
+            label: label.isEmpty ? (symbol ?? id) : label,
+            value: isSelected ? "selected" : "",
+            isSelected: isSelected
+        ))
     }
 }

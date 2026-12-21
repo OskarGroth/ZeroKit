@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 
@@ -234,7 +235,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 lastVideoUpdate = now
                 videoPhase += 0.055
                 if videoProvider == nil { videoProvider = VideoTextureProvider(device: dev) }
-                if let pb = VideoTextureProvider.makeProcedural420vBuffer(width: 240, height: 240, phase: videoPhase) {
+                if let pb = ShowcaseVideoFixture.makeProcedural420vBuffer(width: 240, height: 240, phase: videoPhase) {
                     orbVideoFrame = videoProvider?.textures(from: pb)
                 }
             }
@@ -395,8 +396,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 scaleFactor: scaleF,
                 perspDistPt: perspDist,
                 glyphExtrudeDepthPt: 16.0 * tAREase, // Flat crisp ink on 3D Book; uniform per-font-size 3D crystal extrusion in 3D AR (~25pt headline, ~10pt body)!
-                arCrystalStrength: tAREase,
-                arDeskHorizonYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
+                effectStrength: tAREase,
+                reflectionPlaneYPt: tAR > 0.01 ? Float(deskHorizonY) : 0.0,
+                suppressDefaultGlyphPass: tAREase > 0.01,
                 layerMask: arLayerMask
             )
             ctx.stage3D = activeStage3D
@@ -436,7 +438,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                     layer: .baseChrome
                 )
             } else {
-                ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.08, 0.09, 0.12, tAR), fillBottom: SIMD4<Float>(0.15, 0.10, 0.07, tAR), layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(stage, radiusPt: 18, fill: SIMD4<Float>(0.08, 0.09, 0.12, tAR), fillBottom: SIMD4<Float>(0.15, 0.10, 0.07, tAR), layer: .baseChrome, bypassStyleTransform: true)
             }
             // Subtle atmospheric dark vignette + era-authentic room mood grading (1984 Bayer dither comes from addCard above!)
             let effEraAR: Float = ctx.lockModernChrome ? AppleUIEra.maxProgress : ctx.eraProgress
@@ -455,7 +457,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 + SIMD4<Float>(0.42, 0.42, 0.46, 0.90) * swAR.w97
                 + SIMD4<Float>(1, 1, 1, 0.14) * (1.0 - swAR.w84 - swAR.w97)
             let arFrameR = AppleUIEra.morphRadius(18.0, rectPt: stage, eraProgress: effEraAR, timeline: ctx.eraTimeline)
-            ctx.addRect(stage, radiusPt: arFrameR, fill: arVignetteTop * SIMD4<Float>(1, 1, 1, tAR), fillBottom: arVignetteBot * SIMD4<Float>(1, 1, 1, tAR), border: arFrameBorder * SIMD4<Float>(1, 1, 1, tAR), borderWidthPt: (swAR.w84 + swAR.w97) > 0.5 ? 1.25 : 0.75, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(stage, radiusPt: arFrameR, fill: arVignetteTop * SIMD4<Float>(1, 1, 1, tAR), fillBottom: arVignetteBot * SIMD4<Float>(1, 1, 1, tAR), border: arFrameBorder * SIMD4<Float>(1, 1, 1, tAR), borderWidthPt: (swAR.w84 + swAR.w97) > 0.5 ? 1.25 : 0.75, layer: .cards, bypassStyleTransform: true)
 
             // Live caustic shimmer pools on the polished walnut wooden desk below the floating 3D crystal typography & sphere!
             // Locked to modern smooth Gaussian falloff (never morphed into 1984/1997 hard black shadow boxes!) and faded out in 1-bit 1984.
@@ -504,8 +506,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let boardBorder = ctx.palette.isLight
                 ? SIMD4<Float>(0.12, 0.14, 0.18, 0.65 * t3D * paperVis)
                 : SIMD4<Float>(0.28, 0.33, 0.44, 0.45 * t3D * paperVis)
-            ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.6, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.6, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: leftPage.minX - boardPad, y: leftPage.minY - boardPad * 0.6, width: leftPage.width + boardPad, height: leftPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY - boardPad * 0.6, width: rightPage.width + boardPad, height: rightPage.height + boardPad * 2.1), radiusPt: 13, fill: boardCol, border: boardBorder, borderWidthPt: 0.85, layer: textLayer, bypassStyleTransform: true)
 
             // Physical paper-stack thickness slab along the lower edges of both open-book pages
             let slabH = CGFloat(7.5 * t3D)
@@ -513,8 +515,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 ? SIMD4<Float>(0.85, 0.835, 0.80, 0.98 * t3D * paperVis)
                 : SIMD4<Float>(0.16, 0.175, 0.22, 0.98 * t3D * paperVis)
             if slabH > 0.4 {
-                ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: textLayer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: textLayer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: leftPage.minX + 4, y: leftPage.maxY - 2, width: leftPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol, layer: textLayer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.maxY - 2, width: rightPage.width - 4, height: slabH + 2), radiusPt: 4, fill: slabCol * SIMD4<Float>(0.92, 0.92, 0.94, 1.0), layer: textLayer, bypassStyleTransform: true)
             }
 
             // Directional studio lighting across left vs right hinged book pages
@@ -532,8 +534,8 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             let featherWidths: [(CGFloat, Float)] = [(42, 0.08), (28, 0.12), (18, 0.18), (10, 0.28), (4, 0.44)]
             for (fw, weight) in featherWidths {
                 let col = SIMD4<Float>(0, 0, 0, spineBase * weight)
-                ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: textLayer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: leftPage.maxX - fw, y: leftPage.minY + 2, width: fw, height: leftPage.height - 4), fill: col, layer: textLayer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: rightPage.minX, y: rightPage.minY + 2, width: fw, height: rightPage.height - 4), fill: col, layer: textLayer, bypassStyleTransform: true)
             }
         } else if paperVis > 0.005 {
             ctx.addSoftShadow(stage, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, (ctx.palette.isLight ? 0.08 : 0.30) * paperVis), layer: textLayer)
@@ -641,7 +643,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                     ))
                                     if isTextFocused && !hasSel && !caretDrawn && textEditor.caretUTF16 == nlUTF16 {
                                         if showCaret {
-                                            ctx.addRect(CGRect(x: CGFloat(colX0), y: CGFloat(nlY + 1), width: 1.8, height: CGFloat(lh - 3)), radiusPt: 0.9, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: tAR > 0.001)
+                                            ctx.addRect(CGRect(x: CGFloat(colX0), y: CGFloat(nlY + 1), width: 1.8, height: CGFloat(lh - 3)), radiusPt: 0.9, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassStyleTransform: tAR > 0.001)
                                         }
                                         caretDrawn = true
                                     }
@@ -706,7 +708,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                 let preW = localS > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localS), role: .serifMedium, sizePt: preset.bodyPt)) : 0
                                 let selW = localE > localS ? Float(ctx.atlas.measureWidth(text: nsLine.substring(with: NSRange(location: localS, length: localE - localS)), role: .serifMedium, sizePt: preset.bodyPt)) : 4.0
                                 let selR = CGRect(x: CGFloat(sx0 + preW - 1), y: CGFloat(y - 1), width: CGFloat(max(4, selW + 2)), height: CGFloat(lh - 2))
-                                ctx.addRect(selR, radiusPt: selRad, fill: selCol, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
+                                ctx.addRect(selR, radiusPt: selRad, fill: selCol, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassStyleTransform: true)
                                 if invert1984Sel {
                                     selClip1984 = spreadClip.map { $0.intersection(selR) } ?? selR
                                 }
@@ -724,7 +726,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                                     let nsLine = lineText as NSString
                                     let localC = max(0, min(nsLine.length, cOff - spanStartUTF16))
                                     let cx = sx0 + (localC > 0 ? Float(ctx.atlas.measureWidth(text: nsLine.substring(to: localC), role: .serifMedium, sizePt: preset.bodyPt)) : 0)
-                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassEraMorph: true)
+                                    ctx.addRect(CGRect(x: CGFloat(cx), y: CGFloat(y), width: 2.0, height: CGFloat(preset.bodyPt * 1.25)), radiusPt: 1.0, fill: ctx.palette.accent, opacity: colAlpha, clipPt: spreadClip, layer: textLayer, bypassStyleTransform: true)
                                     caretDrawn = true
                                 }
                             }
@@ -879,7 +881,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
         // 1984 System 1 hard 1-bit circular drop shadow behind the spinning 1-bit beachball
         if swOrb.w84 > 0.01 {
             ctx.withLockedModernChrome {
-                ctx.addRect(orbRect.offsetBy(dx: 3, dy: 3), radiusPt: projOrbR, fill: SIMD4<Float>(0, 0, 0, 1), opacity: swOrb.w84, clipPt: orbClip, layer: .glassChrome, bypassEraMorph: true)
+                ctx.addRect(orbRect.offsetBy(dx: 3, dy: 3), radiusPt: projOrbR, fill: SIMD4<Float>(0, 0, 0, 1), opacity: swOrb.w84, clipPt: orbClip, layer: .glassChrome, bypassStyleTransform: true)
             }
         }
         // 2026 Liquid Glass flat 2D orb (420v procedural video + Apple Liquid Glass lens), seamlessly morphing into
@@ -920,7 +922,7 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
                 orbitPitch: activeStage3D.pitchRad,
                 isHovered: hoveredID == "lab10_reflow_orb",
                 spinAngle: beachballAngle,
-                eraBeachball: true,
+                materialTag: 1.0,
                 opacity: spherePassAlpha,
                 clipPt: orbClip,
                 layer: .glassChrome

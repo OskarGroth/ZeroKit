@@ -105,9 +105,10 @@ public struct StagePerspective3D: Equatable, Sendable {
     public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
     public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
     public var glyphExtrudeDepthPt: Float // 3D extruded glyph thickness along page normal (0 = flat 2D ink)
-    public var arCrystalStrength: Float   // 0 = standard, 0..1 = translucent 3D AR crystal/glass glyphs with room lighting
-    public var arDeskHorizonYPt: Float    // > 0 = Y horizon (pt) of reflective desk surface for live mirrored reflections
-    public var layerMask: UInt8       // Bitmask of affected RenderLayers
+    public var effectStrength: Float      // Optional generic 0..1 custom 3D effect strength (consumed by host render hooks / shaders)
+    public var reflectionPlaneYPt: Float  // Optional generic Y plane (pt) for host-driven planar reflections (> 0 enables)
+    public var suppressDefaultGlyphPass: Bool // When true, host renderHooks own glyph rendering for layers in layerMask
+    public var layerMask: UInt8           // Bitmask of affected RenderLayers
 
     public static let flat = StagePerspective3D(
         amount: 0,
@@ -118,8 +119,9 @@ public struct StagePerspective3D: Equatable, Sendable {
         scaleFactor: 1.0,
         perspDistPt: 1350.0,
         glyphExtrudeDepthPt: 0.0,
-        arCrystalStrength: 0.0,
-        arDeskHorizonYPt: 0.0,
+        effectStrength: 0.0,
+        reflectionPlaneYPt: 0.0,
+        suppressDefaultGlyphPass: false,
         layerMask: 0
     )
 
@@ -132,8 +134,9 @@ public struct StagePerspective3D: Equatable, Sendable {
         scaleFactor: Float = 1.0,
         perspDistPt: Float = 1350.0,
         glyphExtrudeDepthPt: Float = 0.0,
-        arCrystalStrength: Float = 0.0,
-        arDeskHorizonYPt: Float = 0.0,
+        effectStrength: Float = 0.0,
+        reflectionPlaneYPt: Float = 0.0,
+        suppressDefaultGlyphPass: Bool = false,
         layerMask: UInt8 = 1 << RenderLayer.baseChrome.rawValue
     ) {
         self.amount = amount
@@ -144,8 +147,9 @@ public struct StagePerspective3D: Equatable, Sendable {
         self.scaleFactor = scaleFactor
         self.perspDistPt = max(200.0, perspDistPt)
         self.glyphExtrudeDepthPt = max(0.0, glyphExtrudeDepthPt)
-        self.arCrystalStrength = max(0.0, min(1.0, arCrystalStrength))
-        self.arDeskHorizonYPt = max(0.0, arDeskHorizonYPt)
+        self.effectStrength = max(0.0, min(1.0, effectStrength))
+        self.reflectionPlaneYPt = max(0.0, reflectionPlaneYPt)
+        self.suppressDefaultGlyphPass = suppressDefaultGlyphPass
         self.layerMask = layerMask
     }
 
@@ -322,8 +326,8 @@ public struct BackdropUniformsGPU {
     public var lightMode: Float = 0
     public var style: Float = 1
     public var intensity: Float = 1.0
-    public var pad0: Float = 4.0
-    public var pad1: Float = AppleUIEraTimeline.platformDefault.rawValue
+    public var pad0: Float = 0.0
+    public var pad1: Float = 0.0
     public var baseColor: SIMD4<Float> = SIMD4<Float>(0.045, 0.048, 0.058, 1.0)
     public var accentA: SIMD4<Float> = SIMD4<Float>(0.16, 0.34, 0.62, 1.0)
     public var accentB: SIMD4<Float> = SIMD4<Float>(0.42, 0.22, 0.58, 1.0)
@@ -447,12 +451,12 @@ public struct GlyphInstanceGPU {
     public var flags: SIMD4<Float>      // x: isColorGlyph, y: isR8Mono, z: vibrancyMode
     public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
 
-    public init(rect: SIMD4<Float>, uvRect: SIMD4<Float>, color: SIMD4<Float>, clipRect: SIMD4<Float>, isColorGlyph: Float, isR8Mono: Float, vibrancyMode: Float = 0, retroSharp: Float = 0, xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)) {
+    public init(rect: SIMD4<Float>, uvRect: SIMD4<Float>, color: SIMD4<Float>, clipRect: SIMD4<Float>, isColorGlyph: Float, isR8Mono: Float, vibrancyMode: Float = 0, glyphHint: Float = 0, xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)) {
         self.rect = rect
         self.uvRect = uvRect
         self.color = color
         self.clipRect = clipRect
-        self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, retroSharp)
+        self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, glyphHint)
         self.xform = xform
     }
 }
@@ -478,6 +482,46 @@ public struct ZeroKitPalette: Sendable {
     public let danger: SIMD4<Float>
     public let glassTint: SIMD4<Float>
     public let glassBorder: SIMD4<Float>
+
+    public init(
+        isLight: Bool,
+        light: Float,
+        canvasBg: SIMD4<Float>,
+        surface: SIMD4<Float>,
+        surfaceElevated: SIMD4<Float>,
+        surfaceSubtle: SIMD4<Float>,
+        border: SIMD4<Float>,
+        borderStrong: SIMD4<Float>,
+        textPrimary: SIMD4<Float>,
+        textSecondary: SIMD4<Float>,
+        textMuted: SIMD4<Float>,
+        accent: SIMD4<Float>,
+        accentSoft: SIMD4<Float>,
+        good: SIMD4<Float>,
+        warn: SIMD4<Float>,
+        danger: SIMD4<Float>,
+        glassTint: SIMD4<Float>,
+        glassBorder: SIMD4<Float>
+    ) {
+        self.isLight = isLight
+        self.light = light
+        self.canvasBg = canvasBg
+        self.surface = surface
+        self.surfaceElevated = surfaceElevated
+        self.surfaceSubtle = surfaceSubtle
+        self.border = border
+        self.borderStrong = borderStrong
+        self.textPrimary = textPrimary
+        self.textSecondary = textSecondary
+        self.textMuted = textMuted
+        self.accent = accent
+        self.accentSoft = accentSoft
+        self.good = good
+        self.warn = warn
+        self.danger = danger
+        self.glassTint = glassTint
+        self.glassBorder = glassBorder
+    }
 
     public static func resolved(
         isLight: Bool,
@@ -767,14 +811,131 @@ public struct BehindWindowCutout: Sendable {
     }
 }
 
+// MARK: - Optional Host Style Transform Protocol
+
+/// Optional host-provided style transform hook for custom theming, visual filters,
+/// or app-specific shader uniforms. Defaults to `nil` (zero overhead, pure modern Liquid Glass).
+public protocol RenderStyleTransform: Sendable {
+    /// Two custom floats forwarded into GPU frame uniforms (`UIFrameUniformsGPU.aux.x` / `.w`
+    /// and `BackdropUniformsGPU.pad0` / `.pad1`). Defaults to `.zero`.
+    var shaderAuxParams: SIMD2<Float> { get }
+
+    func resolvePalette(
+        isLight: Bool,
+        reduceTransparency: Bool,
+        increaseContrast: Bool
+    ) -> ZeroKitPalette
+
+    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float
+
+    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float>
+
+    func transformRectBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float,
+        fill: SIMD4<Float>,
+        rectPt: CGRect
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
+
+    func transformCardBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
+
+    func transformShadow(
+        radiusPt: Float,
+        sigmaPt: Float,
+        offsetYPt: Float,
+        color: SIMD4<Float>,
+        opacity: Float,
+        rectPt: CGRect
+    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float)
+
+    func transformGlyph(
+        color: SIMD4<Float>,
+        vibrancy: GlyphVibrancy,
+        isLightMode: Bool,
+        sizePt: CGFloat
+    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float)
+
+    func textSelectionStyle(
+        palette: ZeroKitPalette,
+        isLightMode: Bool,
+        isOverlay: Bool
+    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool)
+}
+
+public extension RenderStyleTransform {
+    var shaderAuxParams: SIMD2<Float> { .zero }
+
+    func resolvePalette(
+        isLight: Bool,
+        reduceTransparency: Bool,
+        increaseContrast: Bool
+    ) -> ZeroKitPalette {
+        ZeroKitPalette.resolved(
+            isLight: isLight,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        )
+    }
+
+    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float { radiusPt }
+
+    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float> { color }
+
+    func transformRectBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float,
+        fill: SIMD4<Float>,
+        rectPt: CGRect
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
+        (border, borderWidthPt)
+    }
+
+    func transformCardBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
+        (border, borderWidthPt)
+    }
+
+    func transformShadow(
+        radiusPt: Float,
+        sigmaPt: Float,
+        offsetYPt: Float,
+        color: SIMD4<Float>,
+        opacity: Float,
+        rectPt: CGRect
+    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float) {
+        (radiusPt, sigmaPt, 0, offsetYPt, color, opacity)
+    }
+
+    func transformGlyph(
+        color: SIMD4<Float>,
+        vibrancy: GlyphVibrancy,
+        isLightMode: Bool,
+        sizePt: CGFloat
+    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float) {
+        (color, vibrancy, -Float(sizePt))
+    }
+
+    func textSelectionStyle(
+        palette: ZeroKitPalette,
+        isLightMode: Bool,
+        isOverlay: Bool
+    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
+        (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34), 3.0, false)
+    }
+}
+
 // MARK: - Immutable RenderScene + Agent JSON Introspection
 
 public struct RenderScene {
     public let viewportPt: CGSize
     public let scale: Float
     public let isLightMode: Bool
-    public let eraProgress: Float
-    public let eraTimeline: AppleUIEraTimeline
+    public let styleAuxParams: SIMD2<Float>
     public let backdrop: BackdropUniformsGPU
     public let clearColor: SIMD4<Float>
     public private(set) var layerUI: [[UIInstanceGPU]]
@@ -1011,10 +1172,13 @@ public final class RenderContext {
     public private(set) var isLightMode: Bool = false
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
-    public private(set) var eraProgress: Float = AppleUIEra.maxProgress
-    public private(set) var eraTimeline: AppleUIEraTimeline = .platformDefault
-    public private(set) var lockModernChrome: Bool = false
+    public private(set) var styleTransform: (any RenderStyleTransform)? = nil
+    public private(set) var styleTransformSuspended: Bool = false
     public private(set) var palette: ZeroKitPalette = .resolved(isLight: false)
+
+    private var activeStyleTransform: (any RenderStyleTransform)? {
+        styleTransformSuspended ? nil : styleTransform
+    }
 
     public var backdrop = BackdropUniformsGPU()
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
@@ -1104,21 +1268,21 @@ public final class RenderContext {
         time: Float = 0,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false,
-        eraProgress: Float = AppleUIEra.maxProgress,
-        eraTimeline: AppleUIEraTimeline = .platformDefault
+        styleTransform: (any RenderStyleTransform)? = nil
     ) {
         self.viewportPt = viewportPt
         self.scale = max(1.0, scale)
         self.isLightMode = isLightMode
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
-        self.eraProgress = max(0, min(AppleUIEra.maxProgress, eraProgress))
-        self.eraTimeline = eraTimeline
-        self.lockModernChrome = false
-        self.palette = AppleUIEra.palette(
+        self.styleTransform = styleTransform
+        self.styleTransformSuspended = false
+        self.palette = styleTransform?.resolvePalette(
             isLight: isLightMode,
-            eraProgress: self.eraProgress,
-            timeline: eraTimeline,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        ) ?? ZeroKitPalette.resolved(
+            isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
@@ -1146,12 +1310,13 @@ public final class RenderContext {
         scrollbars.removeAll(keepingCapacity: true)
         namedRectsPt.removeAll(keepingCapacity: true)
 
+        let auxParams = styleTransform?.shaderAuxParams ?? .zero
         backdrop = BackdropUniformsGPU()
         backdrop.resolution = SIMD2<Float>(Float(viewportPt.width) * self.scale, Float(viewportPt.height) * self.scale)
         backdrop.time = time
         backdrop.lightMode = isLightMode ? 1.0 : 0.0
-        backdrop.pad0 = self.eraProgress
-        backdrop.pad1 = self.eraTimeline.rawValue
+        backdrop.pad0 = auxParams.x
+        backdrop.pad1 = auxParams.y
         backdrop.baseColor = palette.canvasBg
         backdrop.accentA = isLightMode
             ? SIMD4<Float>(0.84, 0.89, 0.96, 1.0)
@@ -1163,41 +1328,50 @@ public final class RenderContext {
         isAnimating = false
     }
 
-    /// Dynamically updates the active 40-year Apple UI era (`0.0 = 1984 System 1` ... `5.0 = 2026 Liquid Glass`)
-    /// inside a frame before emitting UI geometry, refreshing the resolved palette and backdrop uniform.
-    public func setEraProgress(_ progress: Float, timeline: AppleUIEraTimeline = .platformDefault) {
-        let clamped = max(0, min(AppleUIEra.maxProgress, progress))
-        self.eraProgress = clamped
-        self.eraTimeline = timeline
-        self.palette = AppleUIEra.palette(
+    /// Dynamically updates the optional `RenderStyleTransform` inside a frame before emitting UI geometry,
+    /// refreshing the resolved palette and backdrop custom uniforms.
+    public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
+        self.styleTransform = transform
+        self.palette = activeStyleTransform?.resolvePalette(
             isLight: isLightMode,
-            eraProgress: clamped,
-            timeline: timeline,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        ) ?? ZeroKitPalette.resolved(
+            isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        backdrop.pad0 = clamped
-        backdrop.pad1 = timeline.rawValue
+        let auxParams = transform?.shaderAuxParams ?? .zero
+        backdrop.pad0 = auxParams.x
+        backdrop.pad1 = auxParams.y
         backdrop.baseColor = palette.canvasBg
         clearColor = palette.canvasBg
     }
 
-    /// Locks the enclosed UI draw calls to pure 2026 Liquid Glass chrome even when `eraProgress < 5.0`
-    /// (used by the Time Machine tab so the outer ZeroKit showcase window stays modern while the desktop morphs!).
-    public func withLockedModernChrome(_ body: () -> Void) {
-        let prevLock = self.lockModernChrome
+    /// Temporarily suspends any active `RenderStyleTransform` for enclosed UI draw calls,
+    /// restoring pure default Liquid Glass rendering and palette inside `body`.
+    public func withoutStyleTransform(_ body: () -> Void) {
+        let prevSuspended = self.styleTransformSuspended
         let prevPalette = self.palette
-        self.lockModernChrome = true
+        self.styleTransformSuspended = true
         self.palette = ZeroKitPalette.resolved(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
         defer {
-            self.lockModernChrome = prevLock
+            self.styleTransformSuspended = prevSuspended
             self.palette = prevPalette
         }
         body()
+    }
+
+    /// Resolves text selection highlight styling, delegating to `styleTransform` if active.
+    public func textSelectionStyle(isOverlay: Bool = false) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
+        if let st = activeStyleTransform {
+            return st.textSelectionStyle(palette: palette, isLightMode: isLightMode, isOverlay: isOverlay)
+        }
+        return (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34), 3.0, false)
     }
 
     public func finishScene() -> RenderScene {
@@ -1214,8 +1388,7 @@ public final class RenderContext {
             viewportPt: viewportPt,
             scale: scale,
             isLightMode: isLightMode,
-            eraProgress: eraProgress,
-            eraTimeline: eraTimeline,
+            styleAuxParams: styleTransform?.shaderAuxParams ?? .zero,
             backdrop: backdrop,
             clearColor: clearColor,
             layerUI: layerUI,
@@ -1289,10 +1462,12 @@ public final class RenderContext {
         let prevP = self.palette
         self.increaseContrast = increaseContrast
         self.reduceTransparency = reduceTransparency
-        self.palette = AppleUIEra.palette(
+        self.palette = activeStyleTransform?.resolvePalette(
             isLight: isLightMode,
-            eraProgress: eraProgress,
-            timeline: eraTimeline,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        ) ?? ZeroKitPalette.resolved(
+            isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
@@ -1451,31 +1626,27 @@ public final class RenderContext {
         continuous: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
-        specialMaterial: Float = 0,
-        specialStrength: Float = 1.0,
-        bypassEraMorph: Bool = false
+        materialTag: Float = 0,
+        materialStrength: Float = 1.0,
+        bypassStyleTransform: Bool = false
     ) {
         guard rectPt.width > 0.1, rectPt.height > 0.1, opacity > 0.002 else { return }
-        let skipEra = bypassEraMorph || lockModernChrome
-        let effRadius = skipEra ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
-        let effFill = skipEra ? fill : AppleUIEra.morphFill(fill, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline, rectPt: rectPt)
-        let effFillBottom = fillBottom.map { skipEra ? $0 : AppleUIEra.morphFill($0, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline, rectPt: rectPt) }
-        var effBorder = border
-        var effBorderW = borderWidthPt
-        if !skipEra && eraProgress < 1.0 && rectPt.width >= 16 && rectPt.height >= 16 && fill.w >= 0.45 {
-            let w84 = AppleUIEra.weights(for: eraProgress).w0
-            effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
-            effBorderW = max(borderWidthPt, 1.25 * w84)
-        }
+        let skipTransform = bypassStyleTransform || styleTransformSuspended
+        let st = skipTransform ? nil : styleTransform
+        let effRadius = st?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
+        let effFill = st?.transformFill(fill, isLightMode: isLightMode, rectPt: rectPt) ?? fill
+        let effFillBottom = fillBottom.map { st?.transformFill($0, isLightMode: isLightMode, rectPt: rectPt) ?? $0 }
+        let borderAdj = st?.transformRectBorder(border, borderWidthPt: borderWidthPt, fill: fill, rectPt: rectPt)
+            ?? (border: border, borderWidthPt: borderWidthPt)
         let inst = UIInstanceGPU(
             rect: toPx(rectPt),
             clipRect: toClipPx(clipPt),
             fillColor: effFill,
             fillColorBottom: effFillBottom ?? SIMD4<Float>(0, 0, 0, -1),
-            borderColor: effBorder,
-            params0: SIMD4<Float>(effRadius * scale, effBorderW * scale, 0.0, opacity),
+            borderColor: borderAdj.border,
+            params0: SIMD4<Float>(effRadius * scale, borderAdj.borderWidthPt * scale, 0.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, gradientAxis, backdrop.time, scale),
-            params2: SIMD4<Float>(continuous ? 1.0 : 0.0, specialMaterial, skipEra ? 1.0 : 0.0, specialStrength)
+            params2: SIMD4<Float>(continuous ? 1.0 : 0.0, materialTag, skipTransform ? 1.0 : 0.0, materialStrength)
         )
         layerUI[layer.rawValue].append(inst)
     }
@@ -1543,7 +1714,7 @@ public final class RenderContext {
             )
             return
         }
-        let effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
+        let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
         let rectPx = toPx(rectPt)
         rawGlassRectsPx.append(rectPx)
         let inst = UIInstanceGPU(
@@ -1554,7 +1725,7 @@ public final class RenderContext {
             borderColor: border ?? palette.glassBorder,
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, backdrop.time, scale),
-            params2: SIMD4<Float>(isNested ? 1.0 : 0.0, 0, lockModernChrome ? 1.0 : 0.0, 0)
+            params2: SIMD4<Float>(isNested ? 1.0 : 0.0, 0, styleTransformSuspended ? 1.0 : 0.0, 0)
         )
         layerUI[layer.rawValue].append(inst)
     }
@@ -1610,7 +1781,7 @@ public final class RenderContext {
         orbitPitch: Float = 0,
         isHovered: Bool = false,
         spinAngle: Float = 0,
-        eraBeachball: Bool = false,
+        materialTag: Float = 0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome
@@ -1629,7 +1800,7 @@ public final class RenderContext {
             params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
             params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
-            params3: SIMD4<Float>(spinAngle, eraBeachball ? 1.0 : 0.0, 0, 0),
+            params3: SIMD4<Float>(spinAngle, materialTag, 0, 0),
             params4: .zero
         )
         layerUI[layer.rawValue].append(inst)
@@ -1808,36 +1979,28 @@ public final class RenderContext {
         layer: RenderLayer = .baseChrome
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
-        var effRadius = lockModernChrome ? radiusPt : AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
-        var effSigma = sigmaPt
-        var effOffX: Float = 0
-        var effOffY = offsetYPt
-        var effColor = color
-        var effOp = opacity
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
-            effSigma = max(0.6, 0.65 * sw.w84 + 1.5 * sw.w97 + sigmaPt * 1.15 * sw.w01 + sigmaPt * 0.90 * sw.w07 + sigmaPt * 0.72 * sw.w12 + sigmaPt * 0.6 * sw.w14 + sigmaPt * sw.w26)
-            effOffX = 3.0 * sw.w84 + 1.0 * sw.w97
-            effOffY = 3.0 * sw.w84 + 1.5 * sw.w97 + offsetYPt * (1.0 - sw.w84 - sw.w97)
-            effOp = opacity * (1.0 * sw.w84 + 0.55 * sw.w97 + 1.05 * sw.w01 + 0.90 * sw.w07 + 0.95 * sw.w12 + 0.16 * sw.w14 + 1.0 * sw.w26)
-            let hardBlack = SIMD4<Float>(0, 0, 0, 0.88)
-            effColor = color + (hardBlack - color) * sw.w84
-            if sw.w84 > 0.5 { effRadius = min(effRadius, 0.5) }
-        }
-        let padPt = max(effSigma * 2.6, 8.0)
+        let sh = activeStyleTransform?.transformShadow(
+            radiusPt: radiusPt,
+            sigmaPt: sigmaPt,
+            offsetYPt: offsetYPt,
+            color: color,
+            opacity: opacity,
+            rectPt: rectPt
+        ) ?? (radiusPt: radiusPt, sigmaPt: sigmaPt, offsetXPt: 0, offsetYPt: offsetYPt, color: color, opacity: opacity)
+        let padPt = max(sh.sigmaPt * 2.6, 8.0)
         let expanded = CGRect(
-            x: rectPt.origin.x + CGFloat(effOffX) - CGFloat(padPt),
-            y: rectPt.origin.y + CGFloat(effOffY) - CGFloat(padPt),
+            x: rectPt.origin.x + CGFloat(sh.offsetXPt) - CGFloat(padPt),
+            y: rectPt.origin.y + CGFloat(sh.offsetYPt) - CGFloat(padPt),
             width: rectPt.width + CGFloat(padPt * 2),
             height: rectPt.height + CGFloat(padPt * 2)
         )
         let inst = UIInstanceGPU(
             rect: toPx(expanded),
             clipRect: toClipPx(clipPt),
-            fillColor: effColor,
-            params0: SIMD4<Float>(effRadius * scale, 0, 3.0, effOp),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, effSigma * scale, 0, scale),
-            params2: SIMD4<Float>(padPt * scale, occluderOpaque ? 1.0 : 0.0, effOffY * scale, 0)
+            fillColor: sh.color,
+            params0: SIMD4<Float>(sh.radiusPt * scale, 0, 3.0, sh.opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, sh.sigmaPt * scale, 0, scale),
+            params2: SIMD4<Float>(padPt * scale, occluderOpaque ? 1.0 : 0.0, sh.offsetYPt * scale, 0)
         )
         layerUI[layer.rawValue].append(inst)
     }
@@ -1893,24 +2056,16 @@ public final class RenderContext {
             uvRect = SIMD4<Float>(0, 0, 1, 1)
         }
 
-        let effRadius = AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: eraTimeline)
-        let effBorder: SIMD4<Float>
-        let effBorderW: Float
-        if eraProgress < 1.0 {
-            let w84 = AppleUIEra.weights(for: eraProgress).w0
-            effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
-            effBorderW = max(borderWidthPt, 1.5 * w84)
-        } else {
-            effBorder = border
-            effBorderW = borderWidthPt
-        }
+        let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
+        let cardBorder = activeStyleTransform?.transformCardBorder(border, borderWidthPt: borderWidthPt)
+            ?? (border: border, borderWidthPt: borderWidthPt)
         let inst = CardInstanceGPU(
             rect: toPx(rectPt),
             clipRect: toClipPx(clipPt),
             uvRect: uvRect,
-            borderColor: effBorder,
+            borderColor: cardBorder.border,
             tintColor: tint,
-            params0: SIMD4<Float>(effRadius * scale, effBorderW * scale, hoverAmount, opacity),
+            params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, opacity),
             params1: SIMD4<Float>(tiltNorm.x, tiltNorm.y, liftScale, shadowStrength),
             params2: SIMD4<Float>(mediaMode, 1.0, proceduralSeed ?? 0, backdrop.time),
             params3: SIMD4<Float>(captionBlurHeightPt * scale, scrimStrength, 0.0, scale),
@@ -1926,16 +2081,13 @@ public final class RenderContext {
         layerCards[layer.rawValue].append(cmd)
     }
 
-    /// Draws a transparent RGBA icon sprite (e.g. real `.icns`-derived macOS era icon) with crisp alpha,
-    /// optional vertical flip + reflection fade (for 2007 Leopard 3D Dock mirror reflections),
-    /// optional nearest-neighbor sampling (for 1984 1-bit pixel art), and optional 1-bit pixel inversion.
+    /// Draws a transparent RGBA icon sprite with crisp alpha, optional vertical flip,
+    /// and optional nearest-neighbor sampling.
     public func addIconSprite(
         _ rectPt: CGRect,
         texture: MTLTexture,
         opacity: Float = 1.0,
         flipY: Bool = false,
-        reflectionFade: Float = 0.0,
-        invert1Bit: Bool = false,
         nearestSampling: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .overlay
@@ -1951,8 +2103,8 @@ public final class RenderContext {
             params0: SIMD4<Float>(0, 0, 0, opacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
             params2: SIMD4<Float>(4.0, 1.0, 0, backdrop.time),
-            params3: SIMD4<Float>(0, reflectionFade, nearestSampling ? 1.0 : 0.0, scale),
-            params4: SIMD4<Float>(0, invert1Bit ? 1.0 : 0.0, 0, 0)
+            params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
+            params4: .zero
         )
         let cmd = CardDrawCommand(
             instance: inst,
@@ -1964,44 +2116,8 @@ public final class RenderContext {
         layerCards[layer.rawValue].append(cmd)
     }
 
-    /// Single-pass dual-texture GPU morphological icon morph (`mediaMode == 5.0`).
-    /// Smoothly melts two archival `.icns` textures into ONE continuous silhouette with zero double-icon sticker edges!
-    public func addMorphingIconSprite(
-        _ rectPt: CGRect,
-        textureA: MTLTexture,
-        textureB: MTLTexture,
-        morphT: Float,
-        opacity: Float = 1.0,
-        flipY: Bool = false,
-        reflectionFade: Float = 0.0,
-        invertA: Bool = false,
-        invertB: Bool = false,
-        nearestA: Bool = false,
-        nearestB: Bool = false,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer = .overlay
-    ) {
-        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
-        let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
-        let inst = CardInstanceGPU(
-            rect: toPx(rectPt),
-            clipRect: toClipPx(clipPt),
-            uvRect: uvRect,
-            borderColor: .zero,
-            tintColor: .zero,
-            params0: SIMD4<Float>(0, 0, 0, opacity),
-            params1: SIMD4<Float>(0, 0, 1.0, 0),
-            params2: SIMD4<Float>(5.0, max(0, min(1, morphT)), 0, backdrop.time),
-            params3: SIMD4<Float>(0, reflectionFade, nearestA ? 1.0 : 0.0, scale),
-            params4: SIMD4<Float>(invertB ? 1.0 : 0.0, invertA ? 1.0 : 0.0, nearestB ? 1.0 : 0.0, 0)
-        )
-        let cmd = CardDrawCommand(
-            instance: inst,
-            rgbaTexture: textureA,
-            videoYTexture: textureB,
-            videoCbCrTexture: nil,
-            retainedRefs: []
-        )
+    /// Appends a custom pre-built `CardDrawCommand` directly into a render layer (used by custom shader extensions).
+    public func appendCardCommand(_ cmd: CardDrawCommand, layer: RenderLayer = .cards) {
         layerCards[layer.rawValue].append(cmd)
     }
 
@@ -2053,14 +2169,13 @@ public final class RenderContext {
             shaped = atlas.shapeLine(text: fitted, role: role, sizePt: sizePt, scale: scale, isRTL: isRTL)
         }
         let clipPx = toClipPx(clipPt)
-        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
-        let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
-        let retroSharp: Float = (!lockModernChrome && eraProgress < 1.0)
-            ? AppleUIEra.weights(for: eraProgress).w0
-            : -Float(sizePt)
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: sizePt)
+            ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(sizePt))
+        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * opacity)
+        let glyphHint = styled.glyphHint
         let baselineYPx = floorf((yPt + shaped.ascentPt) * scale + 0.502)
         let originXPx = floorf(xPt * scale + 0.502)
-        let effVib = morphed.vibrancy
+        let effVib = styled.vibrancy
         let vMode = Float(effVib.rawValue)
 
         let layerIdx = layer.rawValue
@@ -2080,7 +2195,7 @@ public final class RenderContext {
                 isColorGlyph: e.isColor ? 1.0 : 0.0,
                 isR8Mono: e.isR8 ? 1.0 : 0.0,
                 vibrancyMode: e.isColor ? 0.0 : vMode,
-                retroSharp: e.isColor ? 0.0 : retroSharp
+                glyphHint: e.isColor ? 0.0 : glyphHint
             )
             let effectiveVibrancy: GlyphVibrancy = e.isColor ? .none : effVib
             switch effectiveVibrancy {
@@ -2138,9 +2253,10 @@ public final class RenderContext {
             return false
         }
         let clipPx = toClipPx(clipPt)
-        let morphed = lockModernChrome ? (color: color, vibrancy: vibrancy) : AppleUIEra.morphGlyph(color: color, vibrancy: vibrancy, eraProgress: eraProgress, isLightMode: isLightMode, timeline: eraTimeline)
-        let finalColor = SIMD4<Float>(morphed.color.x, morphed.color.y, morphed.color.z, morphed.color.w * opacity)
-        let effVib = morphed.vibrancy
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: pointSize)
+            ?? (color: color, vibrancy: vibrancy, glyphHint: 0)
+        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * opacity)
+        let effVib = styled.vibrancy
         let effScale = scale * max(0.05, drawScale)
         let gw: Float
         let gh: Float

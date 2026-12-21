@@ -4,6 +4,7 @@ import Metal
 import QuartzCore
 import simd
 import ZeroKitCore
+import ZeroKitRecipes
 
 extension Lab12TimeMachineDesktop {
 
@@ -106,7 +107,7 @@ extension Lab12TimeMachineDesktop {
                 let hovFill = SIMD4<Float>(1, 1, 1, 0.12) * (m01 + m07 + m14) + SIMD4<Float>(1, 1, 1, 0.14) * m26
                 let selBord = SIMD4<Float>(1, 1, 1, 0.30) * (m01 + m07) + SIMD4<Float>(1, 1, 1, 0.22) * m14 + SIMD4<Float>(0.24, 0.62, 1.0, 0.85) * m26
                 let cr: Float = 6.0 * (m01 + m07) + 5.0 * m14 + 12.0 * m26
-                ctx.addRect(iconBox.insetBy(dx: -4, dy: -4), radiusPt: cr, fill: isSel ? selFill : hovFill, border: isSel ? selBord : .zero, borderWidthPt: 1.0, opacity: wModern, clipPt: deskR, layer: .cardOverlays, bypassEraMorph: true)
+                ctx.addRect(iconBox.insetBy(dx: -4, dy: -4), radiusPt: cr, fill: isSel ? selFill : hovFill, border: isSel ? selBord : .zero, borderWidthPt: 1.0, opacity: wModern, clipPt: deskR, layer: .cardOverlays, bypassStyleTransform: true)
             }
 
             let appKey: String
@@ -128,7 +129,7 @@ extension Lab12TimeMachineDesktop {
                 let classicFill: SIMD4<Float> = isSel
                     ? (SIMD4<Float>(0, 0, 0, 1) * (w84 * invC) + Self.tmPlatinumIndigo * (w97 * invC))
                     : SIMD4<Float>(1, 1, 1, 1)
-                ctx.addRect(lblR, radiusPt: 0, fill: classicFill, opacity: wClassic, clipPt: deskR, layer: .cardOverlays, bypassEraMorph: true)
+                ctx.addRect(lblR, radiusPt: 0, fill: classicFill, opacity: wClassic, clipPt: deskR, layer: .cardOverlays, bypassStyleTransform: true)
             }
             if wModern > 0.01 {
                 let invM = 1.0 / wModern
@@ -143,7 +144,7 @@ extension Lab12TimeMachineDesktop {
                         + SIMD4<Float>(0.0, 0.478, 1.0, 0.92) * m14
                         + SIMD4<Float>(0.0, 0.349, 0.820, 0.96) * m26
                     let pillR: Float = 8.5 * (m01 + m07 + m26) + 4.0 * m14
-                    ctx.addRect(lblR, radiusPt: pillR, fill: pillTop, fillBottom: pillBot, opacity: wModern, clipPt: deskR, layer: .cardOverlays, bypassEraMorph: true)
+                    ctx.addRect(lblR, radiusPt: pillR, fill: pillTop, fillBottom: pillBot, opacity: wModern, clipPt: deskR, layer: .cardOverlays, bypassStyleTransform: true)
                 } else {
                     ctx.drawText(titleText, xPt: Float(lblR.minX + padH), yPt: Float(lblR.midY - lblSz * 0.55) + 1.6, role: lblRole, sizePt: lblSz, color: SIMD4(0, 0, 0, 0.28 * wModern), clipPt: deskR, layer: .cardOverlays)
                     ctx.drawText(titleText, xPt: Float(lblR.minX + padH), yPt: Float(lblR.midY - lblSz * 0.55) + 0.8, role: lblRole, sizePt: lblSz, color: SIMD4(0, 0, 0, 0.60 * wModern), clipPt: deskR, layer: .cardOverlays)
@@ -166,7 +167,7 @@ extension Lab12TimeMachineDesktop {
             let sz: CGFloat = 10.0
             let lw = (CGFloat(ctx.atlas.measureWidth(text: "Trash", role: role, sizePt: sz)) + 8).rounded()
             let lblR = CGRect(x: (trBox.midX - lw * 0.5).rounded(), y: (trBox.maxY + 2).rounded(), width: lw, height: 14)
-            ctx.addRect(lblR, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), opacity: wClassic, clipPt: deskR, layer: .cardOverlays, bypassEraMorph: true)
+            ctx.addRect(lblR, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), opacity: wClassic, clipPt: deskR, layer: .cardOverlays, bypassStyleTransform: true)
             ctx.drawText("Trash", xPt: Float(lblR.minX + 4), yPt: Float(lblR.minY + 1), role: role, sizePt: sz, color: SIMD4(0, 0, 0, 1), opacity: wClassic, clipPt: deskR, layer: .cardOverlays)
             ctx.registerHit(HitRegion(id: "tm_desk_trash", rectPt: trBox.union(lblR), clipRectPt: deskR, zOrder: 12, role: .button, label: "Trash"))
         }
@@ -190,17 +191,17 @@ extension Lab12TimeMachineDesktop {
         let ink = SIMD4<Float>(0, 0, 0, 1)
         let paper = SIMD4<Float>(1, 1, 1, 1)
         let a: CGFloat = 15.0
-        ctx.addRect(r, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, specialMaterial: 1.0, bypassEraMorph: true)
+        ctx.addRect(r, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, materialTag: 1.0, bypassStyleTransform: true)
         let startBox = vertical ? CGRect(x: r.minX, y: r.minY, width: r.width, height: a) : CGRect(x: r.minX, y: r.minY, width: a, height: r.height)
         let endBox = vertical ? CGRect(x: r.minX, y: r.maxY - a, width: r.width, height: a) : CGRect(x: r.maxX - a, y: r.minY, width: a, height: r.height)
-        ctx.addRect(startBox, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
-        ctx.addRect(endBox, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+        ctx.addRect(startBox, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
+        ctx.addRect(endBox, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
         ctx.drawSymbol(vertical ? "arrowtriangle.up" : "arrowtriangle.left", centerXPt: Float(startBox.midX), centerYPt: Float(startBox.midY), pointSize: 8.0, role: .bold, color: SIMD4(0, 0, 0, opacity), clipPt: clip, layer: layer)
         ctx.drawSymbol(vertical ? "arrowtriangle.down" : "arrowtriangle.right", centerXPt: Float(endBox.midX), centerYPt: Float(endBox.midY), pointSize: 8.0, role: .bold, color: SIMD4(0, 0, 0, opacity), clipPt: clip, layer: layer)
         let thumb = vertical
             ? CGRect(x: r.minX, y: startBox.maxY - 1, width: r.width, height: a)
             : CGRect(x: startBox.maxX - 1, y: r.minY, width: a, height: r.height)
-        ctx.addRect(thumb, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+        ctx.addRect(thumb, fill: paper, border: ink, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
     }
 
     /// 1997 Mac OS 8 Platinum: recessed track, beveled arrow boxes, lavender thumb with 3 grip ridges.
@@ -208,16 +209,16 @@ extension Lab12TimeMachineDesktop {
         guard opacity > 0.01 else { return }
         let frameCol = SIMD4<Float>(0.20, 0.20, 0.22, 1)
         let a: CGFloat = 16.0
-        ctx.addRect(r, fill: SIMD4(0.74, 0.74, 0.77, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+        ctx.addRect(r, fill: SIMD4(0.74, 0.74, 0.77, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
         if vertical {
-            ctx.addRect(CGRect(x: r.minX + 1, y: r.minY + 1, width: 1, height: r.height - 2), fill: SIMD4(0.55, 0.55, 0.58, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: r.minX + 1, y: r.minY + 1, width: 1, height: r.height - 2), fill: SIMD4(0.55, 0.55, 0.58, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
         } else {
-            ctx.addRect(CGRect(x: r.minX + 1, y: r.minY + 1, width: r.width - 2, height: 1), fill: SIMD4(0.55, 0.55, 0.58, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: r.minX + 1, y: r.minY + 1, width: r.width - 2, height: 1), fill: SIMD4(0.55, 0.55, 0.58, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
         }
         let startBox = vertical ? CGRect(x: r.minX, y: r.minY, width: r.width, height: a) : CGRect(x: r.minX, y: r.minY, width: a, height: r.height)
         let endBox = vertical ? CGRect(x: r.minX, y: r.maxY - a, width: r.width, height: a) : CGRect(x: r.maxX - a, y: r.minY, width: a, height: r.height)
         for (box, sym) in [(startBox, vertical ? "arrowtriangle.up.fill" : "arrowtriangle.left.fill"), (endBox, vertical ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")] {
-            ctx.addRect(box, fill: SIMD4(0.87, 0.87, 0.89, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, specialMaterial: 6.0, bypassEraMorph: true)
+            ctx.addRect(box, fill: SIMD4(0.87, 0.87, 0.89, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, materialTag: 6.0, bypassStyleTransform: true)
             ctx.drawSymbol(sym, centerXPt: Float(box.midX), centerYPt: Float(box.midY), pointSize: 6.0, role: .bold, color: SIMD4(0.10, 0.10, 0.12, opacity), clipPt: clip, layer: layer)
         }
         // Authentic Mac OS 8.0 fixed 16x16 square lavender thumb (proportional Smart Scrolling arrived in Mac OS 8.5 in 1998!)
@@ -225,16 +226,16 @@ extension Lab12TimeMachineDesktop {
         let thumb = vertical
             ? CGRect(x: r.minX, y: startBox.maxY - 1, width: r.width, height: len)
             : CGRect(x: startBox.maxX - 1, y: r.minY, width: len, height: r.height)
-        ctx.addRect(thumb, fill: SIMD4(0.70, 0.70, 0.90, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, specialMaterial: 6.0, bypassEraMorph: true)
+        ctx.addRect(thumb, fill: SIMD4(0.70, 0.70, 0.90, 1), border: frameCol, borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, materialTag: 6.0, bypassStyleTransform: true)
         for g in -1...1 {
             if vertical {
                 let gy = thumb.midY + CGFloat(g) * 3.0 - 1.0
-                ctx.addRect(CGRect(x: thumb.minX + 4, y: gy, width: thumb.width - 8, height: 1), fill: SIMD4(0.30, 0.30, 0.52, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: thumb.minX + 4, y: gy + 1, width: thumb.width - 8, height: 1), fill: SIMD4(0.92, 0.92, 1.0, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: thumb.minX + 4, y: gy, width: thumb.width - 8, height: 1), fill: SIMD4(0.30, 0.30, 0.52, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: thumb.minX + 4, y: gy + 1, width: thumb.width - 8, height: 1), fill: SIMD4(0.92, 0.92, 1.0, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
             } else {
                 let gx = thumb.midX + CGFloat(g) * 3.0 - 1.0
-                ctx.addRect(CGRect(x: gx, y: thumb.minY + 4, width: 1, height: thumb.height - 8), fill: SIMD4(0.30, 0.30, 0.52, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: gx + 1, y: thumb.minY + 4, width: 1, height: thumb.height - 8), fill: SIMD4(0.92, 0.92, 1.0, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: gx, y: thumb.minY + 4, width: 1, height: thumb.height - 8), fill: SIMD4(0.30, 0.30, 0.52, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: gx + 1, y: thumb.minY + 4, width: 1, height: thumb.height - 8), fill: SIMD4(0.92, 0.92, 1.0, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
             }
         }
     }
@@ -242,14 +243,14 @@ extension Lab12TimeMachineDesktop {
     /// 1997 Platinum bottom-right grow box with 3 diagonal ridges.
     private func drawPlatinumGrowBox(ctx: RenderContext, rect g: CGRect, opacity: Float, clip: CGRect, layer: RenderLayer) {
         guard opacity > 0.01 else { return }
-        ctx.addRect(g, fill: SIMD4(0.87, 0.87, 0.89, 1), border: SIMD4(0.20, 0.20, 0.22, 1), borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, specialMaterial: 6.0, bypassEraMorph: true)
+        ctx.addRect(g, fill: SIMD4(0.87, 0.87, 0.89, 1), border: SIMD4(0.20, 0.20, 0.22, 1), borderWidthPt: 1.0, opacity: opacity, clipPt: clip, layer: layer, materialTag: 6.0, bypassStyleTransform: true)
         for d in 0..<3 {
             let span = 3 + d * 3
             for k in 0...span {
                 let px = g.maxX - 3 - CGFloat(span - k) - 1
                 let py = g.maxY - 3 - CGFloat(k) - 1
-                ctx.addRect(CGRect(x: px, y: py, width: 1, height: 1), fill: SIMD4(0.34, 0.34, 0.38, 1), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: px + 1, y: py, width: 1, height: 1), fill: SIMD4(1, 1, 1, 0.95), opacity: opacity, clipPt: clip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: px, y: py, width: 1, height: 1), fill: SIMD4(0.34, 0.34, 0.38, 1), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: px + 1, y: py, width: 1, height: 1), fill: SIMD4(1, 1, 1, 0.95), opacity: opacity, clipPt: clip, layer: layer, bypassStyleTransform: true)
             }
         }
     }
@@ -347,7 +348,7 @@ extension Lab12TimeMachineDesktop {
                 opacity: detailWhiteA,
                 clipPt: detailClip,
                 layer: layer,
-                bypassEraMorph: true
+                bypassStyleTransform: true
             )
         }
 
@@ -367,8 +368,8 @@ extension Lab12TimeMachineDesktop {
                 let sbFillBot = SIMD4<Float>(0.92, 0.94, 0.97, 1.0) * (w01 * invAL) + sbBot07 * (w07 * invAL)
                 let sbDiv = SIMD4<Float>(0.70, 0.74, 0.80, 1.0) * (w01 * invAL)
                     + SIMD4<Float>(0.651, 0.682, 0.722, 1.0) * (w07 * invAL)
-                ctx.addRect(sbR, fill: sbFillTop, fillBottom: sbFillBot, opacity: wSbAquaLeo, clipPt: sbClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: sbR.maxX - 1, y: sbR.minY, width: 1, height: sbR.height), fill: sbDiv, opacity: wSbAquaLeo, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(sbR, fill: sbFillTop, fillBottom: sbFillBot, opacity: wSbAquaLeo, clipPt: sbClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: sbR.maxX - 1, y: sbR.minY, width: 1, height: sbR.height), fill: sbDiv, opacity: wSbAquaLeo, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             }
             // 2014 OS X Yosemite REAL behind-window NSVisualEffectView vibrancy (genuine Yosemite col14 flat vibrancy shader!)
             let yosSbVibA = w14 * (1.0 - w26)
@@ -380,8 +381,8 @@ extension Lab12TimeMachineDesktop {
                 ctx.addLiquidGlass(sbGlassR, radiusPt: sbBotR, tint: yosSbTint, border: .zero, borderWidthPt: 0, opacity: yosSbVibA, clipPt: sbClip, layer: layer)
                 let yosRim = yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
                 let yosSbDiv = yosIsDark ? SIMD4<Float>(1, 1, 1, 0.11) : SIMD4<Float>(0.784, 0.784, 0.808, 1)
-                ctx.addRect(CGRect(x: sbR.minX, y: sbR.minY, width: 0.65, height: max(0, sbR.height - CGFloat(sbBotR))), fill: yosRim, opacity: yosSbVibA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: sbR.maxX - 1, y: sbR.minY, width: 1, height: sbR.height), fill: yosSbDiv, opacity: yosSbVibA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: sbR.minX, y: sbR.minY, width: 0.65, height: max(0, sbR.height - CGFloat(sbBotR))), fill: yosRim, opacity: yosSbVibA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: sbR.maxX - 1, y: sbR.minY, width: 1, height: sbR.height), fill: yosSbDiv, opacity: yosSbVibA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             }
 
             let invM = 1.0 / wModern
@@ -423,14 +424,14 @@ extension Lab12TimeMachineDesktop {
                         : SIMD4<Float>(0.0, 0.0, 0.0, isActive ? 0.12 : 0.07) // Yosemite vibrant translucent row selection!
                     let topFill = top01 * m01 + top07 * m07 + yosSel * m14 + sel26 * m26
                     let botFill = bot01 * m01 + bot07 * m07 + yosSel * m14 + sel26 * m26
-                    ctx.addRect(rowR, radiusPt: rowRad, fill: topFill, fillBottom: botFill, opacity: wModern, clipPt: sbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(rowR, radiusPt: rowRad, fill: topFill, fillBottom: botFill, opacity: wModern, clipPt: sbClip, layer: layer, bypassStyleTransform: true)
                     if w07 > 0.01 && isActive {
-                        ctx.addRect(CGRect(x: rowR.minX, y: rowR.minY, width: rowR.width, height: 1), fill: SIMD4(0.306, 0.522, 0.804, 1), opacity: w07, clipPt: sbClip, layer: layer, bypassEraMorph: true)
-                        ctx.addRect(CGRect(x: rowR.minX, y: rowR.maxY - 1, width: rowR.width, height: 1), fill: SIMD4(0.145, 0.361, 0.714, 1), opacity: w07, clipPt: sbClip, layer: layer, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: rowR.minX, y: rowR.minY, width: rowR.width, height: 1), fill: SIMD4(0.306, 0.522, 0.804, 1), opacity: w07, clipPt: sbClip, layer: layer, bypassStyleTransform: true)
+                        ctx.addRect(CGRect(x: rowR.minX, y: rowR.maxY - 1, width: rowR.width, height: 1), fill: SIMD4(0.145, 0.361, 0.714, 1), opacity: w07, clipPt: sbClip, layer: layer, bypassStyleTransform: true)
                     }
                 } else if isHov {
                     let hovFill = tmLerp4(SIMD4<Float>(1, 1, 1, 0.08), SIMD4<Float>(0, 0, 0, 0.06), bodyLightFrac)
-                    ctx.addRect(rowR, radiusPt: rowRad, fill: hovFill, opacity: wModern, clipPt: sbClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(rowR, radiusPt: rowRad, fill: hovFill, opacity: wModern, clipPt: sbClip, layer: layer, bypassStyleTransform: true)
                 }
 
                 let unselTc = tmLerp4(p26, Self.tmYosInk, bodyLightFrac)
@@ -486,12 +487,12 @@ extension Lab12TimeMachineDesktop {
                 let capR = CGRect(x: viewIconsR.minX - 2, y: round(strip.midY - capH * 0.5), width: (viewListR.maxX - viewIconsR.minX) + 4, height: capH)
                 let capFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.085)
                 let capBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.11) : SIMD4<Float>(1, 1, 1, 0.16)
-                ctx.addRect(capR, radiusPt: Float(capH * 0.5), fill: capFill, border: capBord, borderWidthPt: 0.65, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(capR, radiusPt: Float(capH * 0.5), fill: capFill, border: capBord, borderWidthPt: 0.65, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassStyleTransform: true)
                 let selBase = isListView ? viewListR : viewIconsR
                 let selR = CGRect(x: selBase.minX, y: capR.minY + 2, width: selBase.width, height: capR.height - 4)
                 let selPillCol = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.88) : SIMD4<Float>(1, 1, 1, 0.16)
                 let selPillBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)
-                ctx.addRect(selR, radiusPt: Float(selR.height * 0.5), fill: selPillCol, border: selPillBord, borderWidthPt: 0.5, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(selR, radiusPt: Float(selR.height * 0.5), fill: selPillCol, border: selPillBord, borderWidthPt: 0.5, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassStyleTransform: true)
             }
             if histBtnAlpha > 0.01 {
                 let invH = 1.0 / max(0.001, mHist)
@@ -511,7 +512,7 @@ extension Lab12TimeMachineDesktop {
                 let segBord = hairline * h01 + (yosIsDark ? SIMD4<Float>(1, 1, 1, 0.16) : hairline) * h14 + SIMD4<Float>(0.471, 0.471, 0.494, 1) * h07
                 if h07 > 0.01 {
                     let joinedR = viewIconsR.union(viewListR)
-                    ctx.addRect(joinedR.offsetBy(dx: 0, dy: 0.75), radiusPt: 3.5, fill: SIMD4(1, 1, 1, 0.42), opacity: h07 * histBtnAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(joinedR.offsetBy(dx: 0, dy: 0.75), radiusPt: 3.5, fill: SIMD4(1, 1, 1, 0.42), opacity: h07 * histBtnAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 }
                 for (idx, item) in [(viewIconsR, !isListView), (viewListR, isListView)].enumerated() {
                     let (r, sel) = item
@@ -521,18 +522,18 @@ extension Lab12TimeMachineDesktop {
                         let extR: CGFloat = idx == 1 ? 0 : 7
                         let shapeR = CGRect(x: r.minX - extL, y: r.minY, width: r.width + extL + extR, height: r.height)
                         let rClip = r.intersection(bodyClip)
-                        ctx.addRect(shapeR, radiusPt: 3.5, fill: sel ? selTop : offTop, fillBottom: sel ? selBot : offBot, opacity: histBtnAlpha, clipPt: rClip, layer: layer, bypassEraMorph: true)
+                        ctx.addRect(shapeR, radiusPt: 3.5, fill: sel ? selTop : offTop, fillBottom: sel ? selBot : offBot, opacity: histBtnAlpha, clipPt: rClip, layer: layer, bypassStyleTransform: true)
                         if sel {
-                            ctx.addRect(CGRect(x: r.minX, y: r.minY + 0.8, width: r.width, height: 2.5), fill: SIMD4(0, 0, 0, 0.32), fillBottom: SIMD4(0, 0, 0, 0), opacity: histBtnAlpha, clipPt: rClip, layer: layer, bypassEraMorph: true)
+                            ctx.addRect(CGRect(x: r.minX, y: r.minY + 0.8, width: r.width, height: 2.5), fill: SIMD4(0, 0, 0, 0.32), fillBottom: SIMD4(0, 0, 0, 0), opacity: histBtnAlpha, clipPt: rClip, layer: layer, bypassStyleTransform: true)
                         }
                     } else {
-                        ctx.addRect(r, radiusPt: 4.0, fill: sel ? selTop : offTop, fillBottom: sel ? selBot : offBot, border: segBord, borderWidthPt: 0.6, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                        ctx.addRect(r, radiusPt: 4.0, fill: sel ? selTop : offTop, fillBottom: sel ? selBot : offBot, border: segBord, borderWidthPt: 0.6, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                     }
                 }
                 if h07 > 0.5 {
                     let joinedR = viewIconsR.union(viewListR)
-                    ctx.addRect(CGRect(x: round(viewIconsR.maxX), y: joinedR.minY + 1, width: 0.75, height: joinedR.height - 2), fill: segBord, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                    ctx.addRect(joinedR, radiusPt: 3.5, fill: .zero, border: segBord, borderWidthPt: 0.75, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: round(viewIconsR.maxX), y: joinedR.minY + 1, width: 0.75, height: joinedR.height - 2), fill: segBord, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                    ctx.addRect(joinedR, radiusPt: 3.5, fill: .zero, border: segBord, borderWidthPt: 0.75, opacity: histBtnAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 }
             }
             let yosGlyphCross = max(0, min(1, (m14 - 0.38) / 0.24))
@@ -557,7 +558,7 @@ extension Lab12TimeMachineDesktop {
         // 1984 System 1 3-column info bar (Geneva 9 regular) + crisp 1px/1px/1px double rule (inset 1pt so outer 1px black frame stays unbroken!)
         if w84 > 0.01 {
             let infoR = CGRect(x: bodyR.minX + 1, y: bodyR.minY, width: max(0, bodyR.width - 2), height: 18)
-            ctx.addRect(infoR, fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(infoR, fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             let leftS = "\(currentFiles.count) items"
             let midS = "312K in disk"
             let rightS = "88K available"
@@ -566,9 +567,9 @@ extension Lab12TimeMachineDesktop {
             ctx.drawText(leftS, xPt: Float(infoR.minX + 9), yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
             ctx.drawText(midS, xPt: Float(infoR.midX) - midW * 0.5, yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
             ctx.drawText(rightS, xPt: Float(infoR.maxX - 9) - rightW, yPt: Float(infoR.minY + 3.5), role: .regular, sizePt: 9.5, color: ink, opacity: w84, clipPt: bodyClip, layer: layer)
-            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 1.0, width: infoR.width, height: 1.0), fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 2.0, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 1.0, width: infoR.width, height: 1.0), fill: paper, opacity: w84, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: infoR.minX, y: infoR.maxY + 2.0, width: infoR.width, height: 1.0), fill: ink, opacity: w84, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
         }
 
         // 1997 Platinum centered status strip (Geneva 10 regular) + crisp 1px beveled divider
@@ -577,8 +578,8 @@ extension Lab12TimeMachineDesktop {
             let infoStr = "\(currentFiles.count) items, 1.2 GB available"
             let iw = CGFloat(ctx.atlas.measureWidth(text: infoStr, role: .regular, sizePt: 10.0))
             ctx.drawText(infoStr, xPt: Float(headR.midX - iw * 0.5), yPt: Float(headR.midY - 6.0), role: .regular, sizePt: 10.0, color: ink, opacity: w97, maxWidthPt: headR.width - 12, clipPt: bodyClip, layer: layer)
-            ctx.addRect(CGRect(x: headR.minX, y: headR.maxY, width: headR.width, height: 1), fill: SIMD4(0.53, 0.53, 0.56, 1), opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: headR.minX, y: headR.maxY + 1, width: headR.width, height: 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: headR.minX, y: headR.maxY, width: headR.width, height: 1), fill: SIMD4(0.53, 0.53, 0.56, 1), opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: headR.minX, y: headR.maxY + 1, width: headR.width, height: 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
         }
 
         // 2001+ Modern subheader / 2007 Leopard & 2014 Yosemite seamless unified full-width toolbars!
@@ -588,14 +589,14 @@ extension Lab12TimeMachineDesktop {
                 let leoToolR = CGRect(x: bodyR.minX + 0.75, y: bodyR.minY, width: bodyR.width - 1.5, height: topBarH)
                 let topT = isActive ? SIMD4<Float>(0.816, 0.816, 0.816, 1) : SIMD4<Float>(0.902, 0.902, 0.902, 1)
                 let botT = isActive ? SIMD4<Float>(0.682, 0.682, 0.682, 1) : SIMD4<Float>(0.839, 0.839, 0.839, 1)
-                ctx.addRect(leoToolR, fill: topT, fillBottom: botT, opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: leoToolR.minX, y: leoToolR.maxY - 1, width: leoToolR.width, height: 1), fill: isActive ? SIMD4(0.318, 0.318, 0.325, 1) : SIMD4(0.651, 0.651, 0.667, 1), opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(leoToolR, fill: topT, fillBottom: botT, opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: leoToolR.minX, y: leoToolR.maxY - 1, width: leoToolR.width, height: 1), fill: isActive ? SIMD4(0.318, 0.318, 0.325, 1) : SIMD4(0.651, 0.651, 0.667, 1), opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
 
                 // Snow Leopard Back/Forward (< | >) textured segmented pill at x = 10..64 (exact #68686C border & crisp #202022 active chevron!)
                 let navR = CGRect(x: leoToolR.minX + 10, y: (leoToolR.midY - 10).rounded(), width: 54, height: 20)
-                ctx.addRect(navR.offsetBy(dx: 0, dy: 0.75), radiusPt: 3.5, fill: SIMD4(1, 1, 1, 0.44), opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(navR, radiusPt: 3.5, fill: SIMD4(0.980, 0.980, 0.984, 1), fillBottom: SIMD4(0.839, 0.839, 0.855, 1), border: SIMD4(0.408, 0.408, 0.424, 1), borderWidthPt: 0.80, opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: round(navR.midX), y: navR.minY + 1, width: 0.75, height: navR.height - 2), fill: SIMD4(0.48, 0.48, 0.50, 1), opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(navR.offsetBy(dx: 0, dy: 0.75), radiusPt: 3.5, fill: SIMD4(1, 1, 1, 0.44), opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(navR, radiusPt: 3.5, fill: SIMD4(0.980, 0.980, 0.984, 1), fillBottom: SIMD4(0.839, 0.839, 0.855, 1), border: SIMD4(0.408, 0.408, 0.424, 1), borderWidthPt: 0.80, opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: round(navR.midX), y: navR.minY + 1, width: 0.75, height: navR.height - 2), fill: SIMD4(0.48, 0.48, 0.50, 1), opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 let navGlyph = SIMD4<Float>(0.125, 0.125, 0.133, (isActive ? 0.96 : 0.48) * w07)
                 ctx.drawSymbol("chevron.left", centerXPt: Float(navR.minX + 13.5), centerYPt: Float(navR.midY), pointSize: 9.0, role: .semibold, color: navGlyph, clipPt: bodyClip, layer: layer)
                 ctx.drawSymbol("chevron.right", centerXPt: Float(navR.maxX - 13.5), centerYPt: Float(navR.midY), pointSize: 9.0, role: .semibold, color: SIMD4(navGlyph.x, navGlyph.y, navGlyph.z, navGlyph.w * 0.38), clipPt: bodyClip, layer: layer)
@@ -605,10 +606,10 @@ extension Lab12TimeMachineDesktop {
                 let searchW = min(120.0, max(76.0, leoToolR.width - 156.0))
                 if searchW >= 76.0 && searchAlpha > 0.01 {
                     let searchR = CGRect(x: leoToolR.maxX - searchW - 10, y: (leoToolR.midY - 9.5).rounded(), width: searchW, height: 19)
-                    ctx.addRect(searchR.offsetBy(dx: 0, dy: 0.75), radiusPt: 9.5, fill: SIMD4(1, 1, 1, 0.48), opacity: searchAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                    ctx.addRect(searchR, radiusPt: 9.5, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0.463, 0.463, 0.486, 1), borderWidthPt: 0.75, opacity: searchAlpha, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(searchR.offsetBy(dx: 0, dy: 0.75), radiusPt: 9.5, fill: SIMD4(1, 1, 1, 0.48), opacity: searchAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                    ctx.addRect(searchR, radiusPt: 9.5, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0.463, 0.463, 0.486, 1), borderWidthPt: 0.75, opacity: searchAlpha, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                     let sClip = searchR.insetBy(dx: 2, dy: 1).intersection(bodyClip)
-                    ctx.addRect(CGRect(x: searchR.minX + 3, y: searchR.minY + 0.75, width: searchR.width - 6, height: 1.8), radiusPt: 1.0, fill: SIMD4(0, 0, 0, 0.14 * searchAlpha), fillBottom: SIMD4(0, 0, 0, 0), clipPt: sClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: searchR.minX + 3, y: searchR.minY + 0.75, width: searchR.width - 6, height: 1.8), radiusPt: 1.0, fill: SIMD4(0, 0, 0, 0.14 * searchAlpha), fillBottom: SIMD4(0, 0, 0, 0), clipPt: sClip, layer: layer, bypassStyleTransform: true)
                     ctx.drawSymbol("magnifyingglass", centerXPt: Float(searchR.minX + 12), centerYPt: Float(searchR.midY), pointSize: 9.5, role: .semibold, color: SIMD4(0.42, 0.42, 0.45, 0.90 * searchAlpha), clipPt: sClip, layer: layer)
                     ctx.drawText("Search", xPt: Float(searchR.minX + 22), yPt: Float(searchR.midY - 6.0), role: .regular, sizePt: 10.5, color: SIMD4(0.38, 0.38, 0.42, 0.95 * searchAlpha), maxWidthPt: max(20, searchR.width - 28), clipPt: sClip, layer: layer)
                 }
@@ -625,17 +626,17 @@ extension Lab12TimeMachineDesktop {
                 let yosToolA = w14 * (1.0 - w26 * 0.5)
                 let yosRim = yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
                 let yosToolSep = yosIsDark ? SIMD4<Float>(0.08, 0.085, 0.095, 1) : SIMD4<Float>(0.74, 0.74, 0.77, 1)
-                ctx.addRect(yosToolR, fill: topY, fillBottom: botY, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: yosToolR.minX, y: yosToolR.minY, width: 0.65, height: yosToolR.height), fill: yosRim, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: yosToolR.maxX - 0.65, y: yosToolR.minY, width: 0.65, height: yosToolR.height), fill: yosRim, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: yosToolR.minX, y: yosToolR.maxY - 1, width: yosToolR.width, height: 1), fill: yosToolSep, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(yosToolR, fill: topY, fillBottom: botY, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: yosToolR.minX, y: yosToolR.minY, width: 0.65, height: yosToolR.height), fill: yosRim, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: yosToolR.maxX - 0.65, y: yosToolR.minY, width: 0.65, height: yosToolR.height), fill: yosRim, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: yosToolR.minX, y: yosToolR.maxY - 1, width: yosToolR.width, height: 1), fill: yosToolSep, opacity: yosToolA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             }
             let subR = CGRect(x: contentX, y: bodyR.minY, width: max(40, bodyR.maxX - contentX), height: topBarH)
             let subLabelW = wModern * (1.0 - w07 - w14 - w26)
             if subLabelW > 0.01 {
                 let subLabel = "\(currentFiles.count) items · \(selectedFolder.title)"
                 ctx.drawText(subLabel, xPt: Float(subR.minX + 12), yPt: Float(subR.midY - 6.5), role: .regular, sizePt: 11.0, color: txtSecondary, opacity: subLabelW, maxWidthPt: max(20, subR.width - 94), clipPt: bodyClip, layer: layer)
-                ctx.addRect(CGRect(x: subR.minX, y: subR.maxY - 1, width: subR.width, height: 1), fill: hairline, opacity: subLabelW, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: subR.minX, y: subR.maxY - 1, width: subR.width, height: 1), fill: hairline, opacity: subLabelW, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             }
             // In 2026 Tahoe, view-mode capsule glides up into the unified 34pt titlebar opposite "Applications"!
             let titleStripR = CGRect(x: contentX, y: rect.minY, width: max(40, rect.maxX - contentX), height: max(28, bodyR.minY - rect.minY))
@@ -665,10 +666,10 @@ extension Lab12TimeMachineDesktop {
 
         // 1997 Platinum inset white folder well + recessed 1px bevel (fades smoothly on w97)
         if w97 > 0.01 {
-            ctx.addRect(contentFrame.insetBy(dx: -1, dy: -1), fill: SIMD4(0.53, 0.53, 0.56, 1), opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: contentFrame.minX, y: contentFrame.maxY, width: contentFrame.width + 1, height: 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: contentFrame.maxX, y: contentFrame.minY, width: 1, height: contentFrame.height + 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(contentFrame, fill: paper, border: SIMD4(0.20, 0.20, 0.22, 1), borderWidthPt: 1.0, opacity: w97, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(contentFrame.insetBy(dx: -1, dy: -1), fill: SIMD4(0.53, 0.53, 0.56, 1), opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: contentFrame.minX, y: contentFrame.maxY, width: contentFrame.width + 1, height: 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: contentFrame.maxX, y: contentFrame.minY, width: 1, height: contentFrame.height + 1), fill: paper, opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(contentFrame, fill: paper, border: SIMD4(0.20, 0.20, 0.22, 1), borderWidthPt: 1.0, opacity: w97, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
         }
 
         // 2009 OS X Snow Leopard 21pt luminous satin-silver bottom status bar (#DCDCDC -> #C1C1C1 active, #ECECEC -> #DFDFDF inactive)!
@@ -678,9 +679,9 @@ extension Lab12TimeMachineDesktop {
             let stTop = isActive ? SIMD4<Float>(0.863, 0.863, 0.863, 1) : SIMD4<Float>(0.925, 0.925, 0.925, 1)
             let stBot = isActive ? SIMD4<Float>(0.757, 0.757, 0.757, 1) : SIMD4<Float>(0.875, 0.875, 0.875, 1)
             let stRule = isActive ? SIMD4<Float>(0.545, 0.545, 0.565, 1) : SIMD4<Float>(0.710, 0.710, 0.725, 1)
-            ctx.addRect(statusR, fill: stTop, fillBottom: stBot, opacity: w07, clipPt: statusClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: statusR.minX, y: statusR.minY, width: statusR.width, height: 1), fill: stRule, opacity: w07, clipPt: statusClip, layer: layer, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: statusR.minX, y: statusR.minY + 1, width: statusR.width, height: 1), fill: SIMD4(1, 1, 1, 0.55), opacity: w07, clipPt: statusClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(statusR, fill: stTop, fillBottom: stBot, opacity: w07, clipPt: statusClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: statusR.minX, y: statusR.minY, width: statusR.width, height: 1), fill: stRule, opacity: w07, clipPt: statusClip, layer: layer, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: statusR.minX, y: statusR.minY + 1, width: statusR.width, height: 1), fill: SIMD4(1, 1, 1, 0.55), opacity: w07, clipPt: statusClip, layer: layer, bypassStyleTransform: true)
             let statusTxtA = max(0, min(1, (w07 - 0.56) / 0.34))
             if statusTxtA > 0.01 {
                 let statusTxt = "\(currentFiles.count) items, 212 GB available"
@@ -712,9 +713,9 @@ extension Lab12TimeMachineDesktop {
             if w84 > 0.01 {
                 drawSystem1ScrollBar(ctx: ctx, rect: vBar, vertical: true, opacity: w84, clip: sbAreaClip, layer: layer)
                 drawSystem1ScrollBar(ctx: ctx, rect: hBar, vertical: false, opacity: w84, clip: sbAreaClip, layer: layer)
-                ctx.addRect(growClassic, fill: paper, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: growClassic.minX + 5, y: growClassic.minY + 5, width: 7, height: 7), fill: paper, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: growClassic.minX + 3, y: growClassic.minY + 3, width: 6, height: 6), fill: .zero, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(growClassic, fill: paper, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: growClassic.minX + 5, y: growClassic.minY + 5, width: 7, height: 7), fill: paper, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: growClassic.minX + 3, y: growClassic.minY + 3, width: 6, height: 6), fill: .zero, border: ink, borderWidthPt: 1.0, opacity: w84, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
             }
 
             // 1997 Platinum lavender-thumb scrollbars + 3-ridge grow box
@@ -733,20 +734,20 @@ extension Lab12TimeMachineDesktop {
                 let trackOnly = CGRect(x: sbTrackR.minX, y: sbTrackR.minY, width: a, height: max(40, sbTrackR.height - a * CGFloat(1.0 - leoFrac)))
                 // 3-stop horizontal concave vertical scrollbar trough (#DCDCE0 left -> #F4F4F6 center -> #E6E6EA right)
                 let halfTrackW = trackOnly.width * 0.5
-                ctx.addRect(CGRect(x: trackOnly.minX, y: trackOnly.minY, width: halfTrackW, height: trackOnly.height), fill: SIMD4(0.863, 0.863, 0.878, 1), fillBottom: SIMD4(0.957, 0.957, 0.965, 1), gradientAxis: 1, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: trackOnly.minX + halfTrackW, y: trackOnly.minY, width: trackOnly.width - halfTrackW, height: trackOnly.height), fill: SIMD4(0.957, 0.957, 0.965, 1), fillBottom: SIMD4(0.902, 0.902, 0.918, 1), gradientAxis: 1, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(trackOnly, fill: .zero, border: SIMD4(0.68, 0.70, 0.75, 0.9), borderWidthPt: 0.6, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: trackOnly.minX, y: trackOnly.minY, width: halfTrackW, height: trackOnly.height), fill: SIMD4(0.863, 0.863, 0.878, 1), fillBottom: SIMD4(0.957, 0.957, 0.965, 1), gradientAxis: 1, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: trackOnly.minX + halfTrackW, y: trackOnly.minY, width: trackOnly.width - halfTrackW, height: trackOnly.height), fill: SIMD4(0.957, 0.957, 0.965, 1), fillBottom: SIMD4(0.902, 0.902, 0.918, 1), gradientAxis: 1, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(trackOnly, fill: .zero, border: SIMD4(0.68, 0.70, 0.75, 0.9), borderWidthPt: 0.6, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
 
                 let thumbR = CGRect(x: trackOnly.minX + 1.5, y: trackOnly.minY + 5, width: a - 3, height: min(68, max(24, trackOnly.height - arrowsH - 12)))
                 let gelTop = tmLerp4(SIMD4<Float>(0.40, 0.68, 1.0, 1), SIMD4<Float>(0.404, 0.682, 0.980, 1), leoFrac)
                 let gelBot = tmLerp4(SIMD4<Float>(0.10, 0.40, 0.90, 1), SIMD4<Float>(0.141, 0.471, 0.910, 1), leoFrac)
-                ctx.addRect(thumbR, radiusPt: Float((a - 3) * 0.5), fill: gelTop, fillBottom: gelBot, gradientAxis: 1, border: SIMD4(0.114, 0.357, 0.749, 0.88), borderWidthPt: 0.65, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
-                ctx.addRect(CGRect(x: thumbR.minX + 2, y: thumbR.minY + 3, width: 3.5, height: thumbR.height - 6), radiusPt: 1.75, fill: SIMD4(1, 1, 1, 0.55), opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(thumbR, radiusPt: Float((a - 3) * 0.5), fill: gelTop, fillBottom: gelBot, gradientAxis: 1, border: SIMD4(0.114, 0.357, 0.749, 0.88), borderWidthPt: 0.65, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: thumbR.minX + 2, y: thumbR.minY + 3, width: 3.5, height: thumbR.height - 6), radiusPt: 1.75, fill: SIMD4(1, 1, 1, 0.55), opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
 
                 let upA = CGRect(x: trackOnly.minX, y: trackOnly.maxY - arrowsH, width: a, height: 13)
                 let dnA = CGRect(x: trackOnly.minX, y: trackOnly.maxY - 13, width: a, height: 13)
                 for (box, sym) in [(upA, "arrowtriangle.up.fill"), (dnA, "arrowtriangle.down.fill")] {
-                    ctx.addRect(box, fill: SIMD4(0.97, 0.97, 0.98, 1), fillBottom: SIMD4(0.84, 0.86, 0.90, 1), border: SIMD4(0.66, 0.69, 0.75, 0.9), borderWidthPt: 0.6, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(box, fill: SIMD4(0.97, 0.97, 0.98, 1), fillBottom: SIMD4(0.84, 0.86, 0.90, 1), border: SIMD4(0.66, 0.69, 0.75, 0.9), borderWidthPt: 0.6, opacity: wAqua, clipPt: sbAreaClip, layer: layer, bypassStyleTransform: true)
                     ctx.drawSymbol(sym, centerXPt: Float(box.midX), centerYPt: Float(box.midY), pointSize: 5.5, role: .bold, color: SIMD4(0.22, 0.24, 0.30, 0.95 * wAqua), clipPt: sbAreaClip, layer: layer)
                 }
 
@@ -754,16 +755,16 @@ extension Lab12TimeMachineDesktop {
                 let growY = sbTrackR.maxY - a + statusH
                 let growR = CGRect(x: sbTrackR.minX, y: growY, width: a, height: a)
                 if w01 > 0.01 {
-                    ctx.addRect(growR, fill: SIMD4(0.93, 0.93, 0.95, 1), border: SIMD4(0.72, 0.74, 0.78, 0.7), borderWidthPt: 0.5, opacity: w01, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(growR, fill: SIMD4(0.93, 0.93, 0.95, 1), border: SIMD4(0.72, 0.74, 0.78, 0.7), borderWidthPt: 0.5, opacity: w01, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 }
                 for row in 0..<3 {
                     for col in 0...row {
                         let dx = growR.maxX - 4 - CGFloat(col) * 3.2
                         let dy = growR.maxY - 4 - CGFloat(2 - row) * 3.2
                         if w07 > 0.01 {
-                            ctx.addRect(CGRect(x: dx - 0.75 + 0.6, y: dy - 0.75 + 0.8, width: 1.5, height: 1.5), radiusPt: 0.75, fill: SIMD4(1, 1, 1, 0.65), opacity: w07, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                            ctx.addRect(CGRect(x: dx - 0.75 + 0.6, y: dy - 0.75 + 0.8, width: 1.5, height: 1.5), radiusPt: 0.75, fill: SIMD4(1, 1, 1, 0.65), opacity: w07, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                         }
-                        ctx.addRect(CGRect(x: dx - 0.75, y: dy - 0.75, width: 1.5, height: 1.5), radiusPt: 0.75, fill: SIMD4(0.42, 0.44, 0.50, 0.95), opacity: wAqua, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: dx - 0.75, y: dy - 0.75, width: 1.5, height: 1.5), radiusPt: 0.75, fill: SIMD4(0.42, 0.44, 0.50, 0.95), opacity: wAqua, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                     }
                 }
             }
@@ -790,13 +791,13 @@ extension Lab12TimeMachineDesktop {
                 let isSel = (selectedFileID == f.id)
                 let stripeA: Float = (i % 2 == 1 && !isSel) ? wModern : 0.0
                 if isSel {
-                    ctx.addRect(rowR, radiusPt: rowRad, fill: activeFill, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(rowR, radiusPt: rowRad, fill: activeFill, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 } else if stripeA > 0.01 {
                     let neutralStripe = tmLerp4(SIMD4<Float>(1, 1, 1, 0.04), SIMD4<Float>(0, 0, 0, 0.04), bodyLightFrac)
                     let iceStripe = SIMD4<Float>(0.945, 0.961, 0.980, 1.0) // Authentic Snow Leopard / Aqua #F1F5FA ice-blue alternating row!
                     let aquaFrac = wAqua / max(0.001, wModern)
                     let rf = tmLerp4(neutralStripe, iceStripe, aquaFrac)
-                    ctx.addRect(rowR, radiusPt: rowRad, fill: rf, opacity: stripeA, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(rowR, radiusPt: rowRad, fill: rf, opacity: stripeA, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 }
                 // Use dark ink on light-grey inactive selection in Yosemite Light Mode (scoped to w14 so 2026 stays 100% baseline-identical!)
                 let selLightBg = isSel && !isActive && bodyLightFrac > 0.5 && w14 > 0.25 && !crossDark35
@@ -835,7 +836,7 @@ extension Lab12TimeMachineDesktop {
                         + selBox26 * (w26 * invM)
                     let boxR: Float = 6.0 * ((w01 + w07) * invM) + 5.0 * (w14 * invM) + 10.0 * (w26 * invM)
                     let padSel: CGFloat = CGFloat(5.0 * (1.0 - w26) + 4.0 * w26)
-                    ctx.addRect(iconR.insetBy(dx: -padSel, dy: -padSel), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(iconR.insetBy(dx: -padSel, dy: -padSel), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 }
                 if ctx.isLightMode && w26 > 0.5 {
                     ctx.withLockedModernChrome {
@@ -866,7 +867,7 @@ extension Lab12TimeMachineDesktop {
                 let lblR = CGRect(x: (cellR.midX - lw * 0.5).rounded(), y: iconR.maxY + lblGap, width: lw.rounded(), height: lblH)
                 if isSel {
                     let selFill = tmLerp4(activeFill, ink, w97)
-                    ctx.addRect(lblR, radiusPt: 4.0 * wModern, fill: selFill, clipPt: filesClip, layer: layer, bypassEraMorph: true)
+                    ctx.addRect(lblR, radiusPt: 4.0 * wModern, fill: selFill, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 }
                 let selLightBg = isSel && !isActive && bodyLightFrac > 0.5 && w14 > 0.25 && !crossDark35
                 let tc: SIMD4<Float> = isSel ? (selLightBg ? Self.tmYosInk : SIMD4(1, 1, 1, 1)) : txtPrimary
@@ -905,14 +906,14 @@ extension Lab12TimeMachineDesktop {
             let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
             let botR: Float = 5.5 * uiScale
             let yosSetBg = yosIsDark ? SIMD4<Float>(0.142, 0.145, 0.160, 1) : SIMD4<Float>(0.925, 0.925, 0.933, 1)
-            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: yosSetBg, opacity: setYosA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: yosSetBg, opacity: setYosA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
         }
 
         // Authentic neutral-grey 4px Aqua horizontal pinstripes inside Preferences window in 2001!
         if w01 > 0.01 {
             var py = bodyR.minY + 2
             while py < bodyR.maxY - 2 {
-                ctx.addRect(CGRect(x: bodyR.minX + 1, y: py, width: bodyR.width - 2, height: 2.0), fill: SIMD4(0.915, 0.920, 0.928, 0.65 * w01), clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: bodyR.minX + 1, y: py, width: bodyR.width - 2, height: 2.0), fill: SIMD4(0.915, 0.920, 0.928, 0.65 * w01), clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 py += 4.0
             }
         }
@@ -948,9 +949,9 @@ extension Lab12TimeMachineDesktop {
 
         // 1. Buttons (Primary + Secondary + Delete + Click Counter — honors real window isActive!)
         section("BUTTONS")
-        _ = ctx.macPushButton(id: "tm_set_btn_primary", rect: CGRect(x: x, y: y, width: 78, height: 24), title: "Primary", style: .borderedProminent, isHovered: hoveredID == "tm_set_btn_primary", isPressed: pressedControlID == "tm_set_btn_primary", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        _ = ctx.macPushButton(id: "tm_set_btn_secondary", rect: CGRect(x: x + 88, y: y, width: 88, height: 24), title: "Secondary", style: .bordered, isHovered: hoveredID == "tm_set_btn_secondary", isPressed: pressedControlID == "tm_set_btn_secondary", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        _ = ctx.macPushButton(id: "tm_set_btn_delete", rect: CGRect(x: x + 186, y: y, width: 70, height: 24), title: "Delete", style: .destructiveProminent, isHovered: hoveredID == "tm_set_btn_delete", isPressed: pressedControlID == "tm_set_btn_delete", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacPushButton(id: "tm_set_btn_primary", rect: CGRect(x: x, y: y, width: 78, height: 24), title: "Primary", style: .borderedProminent, isHovered: hoveredID == "tm_set_btn_primary", isPressed: pressedControlID == "tm_set_btn_primary", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacPushButton(id: "tm_set_btn_secondary", rect: CGRect(x: x + 88, y: y, width: 88, height: 24), title: "Secondary", style: .bordered, isHovered: hoveredID == "tm_set_btn_secondary", isPressed: pressedControlID == "tm_set_btn_secondary", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacPushButton(id: "tm_set_btn_delete", rect: CGRect(x: x + 186, y: y, width: 70, height: 24), title: "Delete", style: .destructiveProminent, isHovered: hoveredID == "tm_set_btn_delete", isPressed: pressedControlID == "tm_set_btn_delete", isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         let clickStr: String
         if let note = settingsActionNote {
             clickStr = "Clicks: \(settingsPrimaryClicks) · \(note)"
@@ -966,7 +967,7 @@ extension Lab12TimeMachineDesktop {
             let pillR = CGRect(x: clickX, y: y + 3, width: cw, height: 18)
             let pillFill = SIMD4<Float>(0, 0, 0, 1) * w84 + Self.tmPlatinumIndigo * w97 + SIMD4<Float>(0.10, 0.46, 0.94, 1) * (w01 + w07) + Self.tmYosBlue * w14 + ctx.palette.accent * w26
             let pillRad: Float = 0.0 * (w84 + w97) + 9.0 * (w01 + w07 + w26) + 4.0 * w14
-            ctx.addRect(pillR, radiusPt: pillRad, fill: pillFill, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(pillR, radiusPt: pillRad, fill: pillFill, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             ctx.drawText(clickStr, xPt: Float(clickX + 5), yPt: Float(y + 5), role: readoutRole, sizePt: readoutSz, color: SIMD4(1, 1, 1, 1), maxWidthPt: cw - 8, clipPt: bodyClip, layer: layer)
         } else {
             ctx.drawText(clickStr, xPt: Float(clickX + 5), yPt: Float(y + 5), role: readoutRole, sizePt: readoutSz, color: valueCol, maxWidthPt: clickMaxW - 5, clipPt: bodyClip, layer: layer)
@@ -975,38 +976,38 @@ extension Lab12TimeMachineDesktop {
 
         // 2. Switches
         section("SWITCHES")
-        let s1 = ctx.macSwitch(id: "tm_set_sw_on", origin: CGPoint(x: x, y: y), label: "Enabled", progress: switchOnSpring.position, isOn: settingsSwitchOn, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        _ = ctx.macSwitch(id: "tm_set_sw_off", origin: CGPoint(x: s1.maxX + 18, y: y), label: "Off", progress: switchOffSpring.position, isOn: settingsSwitchOff, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        let s1 = ctx.eraMacSwitch(id: "tm_set_sw_on", origin: CGPoint(x: x, y: y), label: "Enabled", progress: switchOnSpring.position, isOn: settingsSwitchOn, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacSwitch(id: "tm_set_sw_off", origin: CGPoint(x: s1.maxX + 18, y: y), label: "Off", progress: switchOffSpring.position, isOn: settingsSwitchOff, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         y += 33.0 * k
 
         // 3. Checkboxes & Radio Group
         section("CHECKBOXES & RADIO")
-        let c1 = ctx.macCheckbox(id: "tm_set_cb_on", origin: CGPoint(x: x, y: y), label: "Checked", state: settingsChecked ? .on : .off, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        _ = ctx.macCheckbox(id: "tm_set_cb_off", origin: CGPoint(x: c1.maxX + 18, y: y), label: "Unchecked", state: settingsUnchecked ? .on : .off, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        let c1 = ctx.eraMacCheckbox(id: "tm_set_cb_on", origin: CGPoint(x: x, y: y), label: "Checked", state: settingsChecked ? .on : .off, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacCheckbox(id: "tm_set_cb_off", origin: CGPoint(x: c1.maxX + 18, y: y), label: "Unchecked", state: settingsUnchecked ? .on : .off, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         y += 22.0 * k
-        let r0 = ctx.macRadioButton(id: "tm_set_rad_0", origin: CGPoint(x: x, y: y), label: "Option A", isSelected: settingsRadio == 0, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        let r1 = ctx.macRadioButton(id: "tm_set_rad_1", origin: CGPoint(x: r0.maxX + 14, y: y), label: "Option B", isSelected: settingsRadio == 1, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
-        _ = ctx.macRadioButton(id: "tm_set_rad_2", origin: CGPoint(x: r1.maxX + 14, y: y), label: "Option C", isSelected: settingsRadio == 2, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        let r0 = ctx.eraMacRadioButton(id: "tm_set_rad_0", origin: CGPoint(x: x, y: y), label: "Option A", isSelected: settingsRadio == 0, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        let r1 = ctx.eraMacRadioButton(id: "tm_set_rad_1", origin: CGPoint(x: r0.maxX + 14, y: y), label: "Option B", isSelected: settingsRadio == 1, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacRadioButton(id: "tm_set_rad_2", origin: CGPoint(x: r1.maxX + 14, y: y), label: "Option C", isSelected: settingsRadio == 2, isWindowActive: isActive, groupID: "tm_rad", clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         y += 27.0 * k
 
         // 4. Segmented Control
         section("SEGMENTED CONTROL")
-        _ = ctx.macSegmentedControl(idPrefix: "tm_set_seg", rect: CGRect(x: x, y: y, width: min(w, 344), height: 24), segments: ["General", "Display", "Sound"], selectedIndex: settingsSegment, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacSegmentedControl(idPrefix: "tm_set_seg", rect: CGRect(x: x, y: y, width: min(w, 344), height: 24), segments: ["General", "Display", "Sound"], selectedIndex: settingsSegment, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         y += 34.0 * k
 
         // 5. Slider & Progress Bar
         section("SLIDER & PROGRESS")
         let slW = min(w - 46, 308)
         settingsSliderRect = CGRect(x: x, y: y, width: slW, height: 18)
-        _ = ctx.macSlider(id: "tm_set_slider", rect: settingsSliderRect, value: settingsSlider, tickCount: 5, isDragging: false, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacSlider(id: "tm_set_slider", rect: settingsSliderRect, value: settingsSlider, tickCount: 5, isDragging: false, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         ctx.drawText("\(Int((settingsSlider * 100).rounded()))%", xPt: Float(settingsSliderRect.maxX + 12), yPt: Float(y + 1), role: readoutRole, sizePt: readoutSz, color: valueCol, clipPt: bodyClip, layer: layer)
         y += 30.0 * k
-        ctx.macProgressBar(rect: CGRect(x: x, y: y, width: slW, height: 14), progress: settingsSlider, isWindowActive: isActive, clipPt: bodyClip, layer: layer)
+        ctx.eraMacProgressBar(rect: CGRect(x: x, y: y, width: slW, height: 14), progress: settingsSlider, isWindowActive: isActive, clipPt: bodyClip, layer: layer)
         y += 24.0 * k
 
         // 6. Pop-Up Menu
         let popR = CGRect(x: x, y: min(y, bodyR.maxY - bottomClearance - 24), width: 144, height: 24)
-        _ = ctx.macPopUpButton(id: "tm_set_popup", rect: popR, selectedTitle: popUpOptions[settingsPopUpIdx], isHovered: hoveredID == "tm_set_popup", isOpen: settingsPopUpOpen, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        _ = ctx.eraMacPopUpButton(id: "tm_set_popup", rect: popR, selectedTitle: popUpOptions[settingsPopUpIdx], isHovered: hoveredID == "tm_set_popup", isOpen: settingsPopUpOpen, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         if settingsPopUpOpen {
             buildSettingsPopUpMenu(ctx: ctx, era: era, popR: popR, deskClip: deskClip, hoveredID: hoveredID, zBase: zBase)
         }
@@ -1025,25 +1026,25 @@ extension Lab12TimeMachineDesktop {
         let hiFill: SIMD4<Float>
         let hiRadius: Float
         if era.is84 {
-            ctx.addRect(mR.offsetBy(dx: 2, dy: 2), fill: ink, clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
-            ctx.addRect(mR, fill: SIMD4(1, 1, 1, 1), border: ink, borderWidthPt: 1.0, clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+            ctx.addRect(mR.offsetBy(dx: 2, dy: 2), fill: ink, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
+            ctx.addRect(mR, fill: SIMD4(1, 1, 1, 1), border: ink, borderWidthPt: 1.0, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
             textCol = ink; hiFill = ink; hiRadius = 0
         } else if era.is97 {
-            ctx.addRect(mR.offsetBy(dx: 2, dy: 2), fill: SIMD4(0, 0, 0, 0.35), clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
-            ctx.addRect(mR, fill: SIMD4(0.867, 0.867, 0.875, 1), border: SIMD4(0.10, 0.10, 0.12, 1), borderWidthPt: 1.0, clipPt: deskClip, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: mR.minX + 1, y: mR.minY + 1, width: mR.width - 2, height: 1), fill: SIMD4(1, 1, 1, 0.95), clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: mR.minX + 1, y: mR.minY + 1, width: 1, height: mR.height - 2), fill: SIMD4(1, 1, 1, 0.95), clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+            ctx.addRect(mR.offsetBy(dx: 2, dy: 2), fill: SIMD4(0, 0, 0, 0.35), clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
+            ctx.addRect(mR, fill: SIMD4(0.867, 0.867, 0.875, 1), border: SIMD4(0.10, 0.10, 0.12, 1), borderWidthPt: 1.0, clipPt: deskClip, layer: .overlay, materialTag: 6.0, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: mR.minX + 1, y: mR.minY + 1, width: mR.width - 2, height: 1), fill: SIMD4(1, 1, 1, 0.95), clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: mR.minX + 1, y: mR.minY + 1, width: 1, height: mR.height - 2), fill: SIMD4(1, 1, 1, 0.95), clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
             textCol = ink; hiFill = Self.tmPlatinumIndigo; hiRadius = 0
         } else if era.is01 || era.is07 {
             ctx.addSoftShadow(mR, radiusPt: 4, sigmaPt: 10, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.34), clipPt: deskClip, layer: .overlay)
-            ctx.addRect(mR, radiusPt: era.is01 ? 4 : 5, fill: SIMD4(0.98, 0.98, 0.99, 0.95), border: SIMD4(0, 0, 0, 0.22), borderWidthPt: 0.6, clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+            ctx.addRect(mR, radiusPt: era.is01 ? 4 : 5, fill: SIMD4(0.98, 0.98, 0.99, 0.95), border: SIMD4(0, 0, 0, 0.22), borderWidthPt: 0.6, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
             textCol = SIMD4(0.06, 0.06, 0.08, 1)
             hiFill = SIMD4(0.24, 0.52, 0.94, 1)
             hiRadius = 0
         } else if era.yos {
             if ctx.isLightMode {
                 ctx.addSoftShadow(mR, radiusPt: 5, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.26), clipPt: deskClip, layer: .overlay)
-                ctx.addRect(mR, radiusPt: 5, fill: SIMD4(0.965, 0.965, 0.970, 0.96), border: SIMD4(0, 0, 0, 0.16), borderWidthPt: 0.5, clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(mR, radiusPt: 5, fill: SIMD4(0.965, 0.965, 0.970, 0.96), border: SIMD4(0, 0, 0, 0.16), borderWidthPt: 0.5, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
                 textCol = Self.tmYosInk; hiFill = Self.tmYosBlue; hiRadius = 0
             } else {
                 ctx.addSoftShadow(mR, radiusPt: 5, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.48), clipPt: deskClip, layer: .overlay)
@@ -1062,9 +1063,9 @@ extension Lab12TimeMachineDesktop {
             let hov = (hoveredID == "tm_set_popup_item_\(i)")
             if hov {
                 if era.is01 || era.is07 {
-                    ctx.addRect(rr, radiusPt: hiRadius, fill: SIMD4(0.36, 0.62, 0.98, 1), fillBottom: SIMD4(0.12, 0.40, 0.88, 1), clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(rr, radiusPt: hiRadius, fill: SIMD4(0.36, 0.62, 0.98, 1), fillBottom: SIMD4(0.12, 0.40, 0.88, 1), clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
                 } else {
-                    ctx.addRect(rr, radiusPt: hiRadius, fill: hiFill, clipPt: deskClip, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(rr, radiusPt: hiRadius, fill: hiFill, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
                 }
             }
             let tc: SIMD4<Float> = hov ? SIMD4(1, 1, 1, 1) : textCol
@@ -1105,13 +1106,13 @@ extension Lab12TimeMachineDesktop {
             let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
             let botR: Float = (5.5 * w14 + 15.0 * w26) * uiScale
             let yosAboutBg = yosIsDark ? SIMD4<Float>(0.142, 0.145, 0.160, 1) : SIMD4<Float>(0.925, 0.925, 0.933, 1)
-            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: yosAboutBg, opacity: aboutYosA, clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: bodyR.minX + 0.75, y: bodyR.minY - 16, width: bodyR.width - 1.5, height: bodyR.height + 16 - 0.75), radiusPt: botR, fill: yosAboutBg, opacity: aboutYosA, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
         }
 
         if w01 > 0.01 {
             var py = bodyR.minY + 2
             while py < bodyR.maxY - 2 {
-                ctx.addRect(CGRect(x: bodyR.minX + 1, y: py, width: bodyR.width - 2, height: 1.0), fill: SIMD4(0.84, 0.87, 0.92, 0.55 * w01), clipPt: bodyClip, layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: bodyR.minX + 1, y: py, width: bodyR.width - 2, height: 1.0), fill: SIMD4(0.84, 0.87, 0.92, 0.55 * w01), clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
                 py += 3.0
             }
         }
@@ -1141,7 +1142,7 @@ extension Lab12TimeMachineDesktop {
 
         let btnW: CGFloat = 192.0
         let btnR = CGRect(x: bodyR.midX - btnW * 0.5, y: bodyR.maxY - 40, width: btnW, height: 26)
-        _ = ctx.macPushButton(
+        _ = ctx.eraMacPushButton(
             id: "tm_toggle_vortex",
             rect: btnR,
             title: temporalVortexEnabled ? "Sync Style: On" : "Sync Window Style",

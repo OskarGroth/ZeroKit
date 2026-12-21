@@ -4,6 +4,7 @@ import Metal
 import QuartzCore
 import simd
 import ZeroKitCore
+import ZeroKitRecipes
 
 extension Lab12TimeMachineDesktop {
 
@@ -74,7 +75,7 @@ extension Lab12TimeMachineDesktop {
             if !drewAnyTexture {
                 for p in activePairs {
                     if let tex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: p.year, appKey: appKey, device: dev) {
-                        ctx.addIconSprite(
+                        ctx.addShowcaseIconSprite(
                             ir,
                             texture: tex,
                             opacity: min(1.0, p.weight) * opacity,
@@ -120,7 +121,7 @@ extension Lab12TimeMachineDesktop {
             var drew = false
             for c in candidates where c.weight > 0.01 {
                 if let tex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: c.year, appKey: appKey, device: dev) {
-                    ctx.addIconSprite(
+                    ctx.addShowcaseIconSprite(
                         reflR,
                         texture: tex,
                         opacity: min(1.0, c.weight) * reflectionOpacity,
@@ -142,7 +143,7 @@ extension Lab12TimeMachineDesktop {
             fillBottom: SIMD4(fallbackTint.x, fallbackTint.y, fallbackTint.z, 0.0),
             clipPt: clipPt,
             layer: layer,
-            bypassEraMorph: true
+            bypassStyleTransform: true
         )
     }
 
@@ -161,7 +162,75 @@ extension Lab12TimeMachineDesktop {
         let cr: Float = sw.w84 > 0.5 ? 0 : (sw.w97 > 0.5 ? 2.5 : Float(sz * 0.22))
         let fill = sw.w84 > 0.5 ? (isSelected ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 1, 1, 1)) : fallbackTint
         let fg = sw.w84 > 0.5 ? (isSelected ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0, 0, 0, 1)) : SIMD4<Float>(1, 1, 1, 0.98)
-        ctx.addRect(ir, radiusPt: cr, fill: fill, border: sw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 0.28), borderWidthPt: sw.w84 > 0.5 ? 1.5 : 0.8, opacity: opacity, clipPt: clipPt, layer: layer, bypassEraMorph: true)
+        ctx.addRect(ir, radiusPt: cr, fill: fill, border: sw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : SIMD4(1, 1, 1, 0.28), borderWidthPt: sw.w84 > 0.5 ? 1.5 : 0.8, opacity: opacity, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
         ctx.drawSymbol(fallbackSymbol, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY), pointSize: sz * 0.46, role: .semibold, color: fg, opacity: opacity, clipPt: clipPt, layer: layer)
+    }
+}
+
+// MARK: - Showcase-Only Icon Sprite & Morphological Morph Helpers (Backed by ShowcaseShaders.swift)
+
+public extension RenderContext {
+    /// Showcase-only icon sprite supporting 2007 Leopard Dock reflection fade (`reflectionFade`)
+    /// and 1984 1-bit pixel inversion (`invert1Bit`) via `ShowcaseShaders.swift`.
+    func addShowcaseIconSprite(
+        _ rectPt: CGRect,
+        texture: MTLTexture,
+        opacity: Float = 1.0,
+        flipY: Bool = false,
+        reflectionFade: Float = 0.0,
+        invert1Bit: Bool = false,
+        nearestSampling: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .overlay
+    ) {
+        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
+        let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
+        let inst = CardInstanceGPU(
+            rect: toPx(rectPt),
+            clipRect: toClipPx(clipPt),
+            uvRect: uvRect,
+            borderColor: .zero,
+            tintColor: .zero,
+            params0: SIMD4<Float>(0, 0, 0, opacity),
+            params1: SIMD4<Float>(0, 0, 1.0, 0),
+            params2: SIMD4<Float>(4.0, 1.0, 0, backdrop.time),
+            params3: SIMD4<Float>(0, reflectionFade, nearestSampling ? 1.0 : 0.0, scale),
+            params4: SIMD4<Float>(0, invert1Bit ? 1.0 : 0.0, 0, 0)
+        )
+        appendCardCommand(CardDrawCommand(instance: inst, rgbaTexture: texture), layer: layer)
+    }
+
+    /// Showcase-only single-pass dual-texture GPU morphological icon morph (`mediaMode == 5.0`),
+    /// melting two archival `.icns` textures into one continuous silhouette via `ShowcaseShaders.swift`.
+    func addMorphingIconSprite(
+        _ rectPt: CGRect,
+        textureA: MTLTexture,
+        textureB: MTLTexture,
+        morphT: Float,
+        opacity: Float = 1.0,
+        flipY: Bool = false,
+        reflectionFade: Float = 0.0,
+        invertA: Bool = false,
+        invertB: Bool = false,
+        nearestA: Bool = false,
+        nearestB: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .overlay
+    ) {
+        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
+        let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
+        let inst = CardInstanceGPU(
+            rect: toPx(rectPt),
+            clipRect: toClipPx(clipPt),
+            uvRect: uvRect,
+            borderColor: .zero,
+            tintColor: .zero,
+            params0: SIMD4<Float>(0, 0, 0, opacity),
+            params1: SIMD4<Float>(0, 0, 1.0, 0),
+            params2: SIMD4<Float>(5.0, max(0, min(1, morphT)), 0, backdrop.time),
+            params3: SIMD4<Float>(0, reflectionFade, nearestA ? 1.0 : 0.0, scale),
+            params4: SIMD4<Float>(invertB ? 1.0 : 0.0, invertA ? 1.0 : 0.0, nearestB ? 1.0 : 0.0, 0)
+        )
+        appendCardCommand(CardDrawCommand(instance: inst, rgbaTexture: textureA, videoYTexture: textureB), layer: layer)
     }
 }

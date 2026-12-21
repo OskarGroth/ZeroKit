@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 
@@ -173,7 +174,7 @@ public final class CollectionGridLab {
             if videoProvider == nil { videoProvider = VideoTextureProvider(device: dev) }
             videoFrameCounter += 1
             if videoFrameCounter % 60 == 0 { videoProvider?.flushCache() }
-            if let pb = VideoTextureProvider.makeProcedural420vBuffer(width: 320, height: 180, phase: videoPhase) {
+            if let pb = ShowcaseVideoFixture.makeProcedural420vBuffer(width: 320, height: 180, phase: videoPhase) {
                 hoverVideoFrame = videoProvider?.textures(from: pb)
             }
         }
@@ -263,8 +264,8 @@ public final class CollectionGridLab {
             // Keep [✓ Scroll] [✓ Resize] right next to [▶ Start 5s Test] on Row 1 (matching Lists!)
             let resizeCbX = rightX - resizeCbW
             let scrollCbX = resizeCbX - scrollCbW - cbGap
-            _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: scrollCbX, y: barRect.minY + 10), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-            _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: resizeCbX, y: barRect.minY + 10), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+            _ = ctx.eraMacCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: scrollCbX, y: barRect.minY + 10), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+            _ = ctx.eraMacCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: resizeCbX, y: barRect.minY + 10), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
             rightX = scrollCbX - 10
         }
 
@@ -283,8 +284,8 @@ public final class CollectionGridLab {
                 row2Left += 6
             } else {
                 // Super-narrow fallback: [✓ Scroll] [✓ Resize] on Row 2 left
-                _ = ctx.macCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: barRect.minX, y: row2Y + 6), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
-                _ = ctx.macCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: barRect.minX + scrollCbW + cbGap, y: row2Y + 6), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+                _ = ctx.eraMacCheckbox(id: "btn_grid_opt_scroll", origin: CGPoint(x: barRect.minX, y: row2Y + 6), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
+                _ = ctx.eraMacCheckbox(id: "btn_grid_opt_resize", origin: CGPoint(x: barRect.minX + scrollCbW + cbGap, y: row2Y + 6), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 62)
                 row2Left = barRect.minX + scrollCbW + cbGap + resizeCbW + 10
             }
             let sliderW = min(176.0, max(0.0, barRect.maxX - row2Left))
@@ -299,7 +300,7 @@ public final class CollectionGridLab {
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
                 if isYosGrid {
                     let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
-                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassEraMorph: true)
+                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
                 }
@@ -310,7 +311,7 @@ public final class CollectionGridLab {
                 let knobX = trackR.minX + fillW
                 let is1984Grid = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
                 if is1984Grid {
-                    ctx.addRect(CGRect(x: knobX - 5, y: sliderBox.midY - 7, width: 10, height: 14), radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: knobX - 5, y: sliderBox.midY - 7, width: 10, height: 14), radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(CGRect(x: knobX - 7, y: sliderBox.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
                 }
@@ -331,7 +332,7 @@ public final class CollectionGridLab {
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
                 if isYosGrid {
                     let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
-                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassEraMorph: true)
+                    ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
                 }
@@ -342,7 +343,7 @@ public final class CollectionGridLab {
                 let knobX = trackR.minX + fillW
                 let is1984Grid = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
                 if is1984Grid {
-                    ctx.addRect(CGRect(x: knobX - 5, y: sliderBox.midY - 7, width: 10, height: 14), radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: knobX - 5, y: sliderBox.midY - 7, width: 10, height: 14), radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(CGRect(x: knobX - 7, y: sliderBox.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
                 }
@@ -513,7 +514,7 @@ public final class CollectionGridLab {
                         + SIMD4<Float>(1, 1, 1, 0.30) * (1.0 - wClassic)
                     let symCol = SIMD4<Float>(0, 0, 0, 1) * wClassic
                         + SIMD4<Float>(1, 1, 1, 0.96) * (1.0 - wClassic)
-                    ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5) * (1.0 - w84), fill: badgeFill, border: badgeBord, borderWidthPt: wClassic > 0.5 ? 1.0 : 0.65, clipPt: gridClip, layer: pLayer, bypassEraMorph: true)
+                    ctx.addRect(playCircle, radiusPt: Float(badgeD * 0.5) * (1.0 - w84), fill: badgeFill, border: badgeBord, borderWidthPt: wClassic > 0.5 ? 1.0 : 0.65, clipPt: gridClip, layer: pLayer, bypassStyleTransform: true)
                     ctx.drawSymbol("play.fill", centerXPt: Float(playCircle.midX + 0.6), centerYPt: Float(playCircle.midY), pointSize: cols >= 7 ? 7 : 9, role: .semibold, color: symCol, clipPt: gridClip, layer: pLayer)
                 }
             }
@@ -534,10 +535,10 @@ public final class CollectionGridLab {
                         let bgTop = SIMD4<Float>(1, 1, 1, 1) * c84 + SIMD4<Float>(0.88, 0.88, 0.90, 1) * c97
                         let bgBot = SIMD4<Float>(1, 1, 1, 1) * c84 + SIMD4<Float>(0.82, 0.82, 0.85, 1) * c97
                         let bord = SIMD4<Float>(0, 0, 0, 1) * c84 + SIMD4<Float>(0.25, 0.25, 0.28, 1) * c97
-                        ctx.addRect(capR, radiusPt: morphedCardR, fill: bgTop, fillBottom: bgBot, border: bord, borderWidthPt: 1.0, opacity: dim * wClassic, clipPt: bandClip, layer: titleLayer, bypassEraMorph: true)
-                        ctx.addRect(CGRect(x: screenRect.minX, y: screenRect.maxY - capH, width: screenRect.width, height: 1), fill: bord, opacity: dim * wClassic, clipPt: capClip, layer: titleLayer, bypassEraMorph: true)
+                        ctx.addRect(capR, radiusPt: morphedCardR, fill: bgTop, fillBottom: bgBot, border: bord, borderWidthPt: 1.0, opacity: dim * wClassic, clipPt: bandClip, layer: titleLayer, bypassStyleTransform: true)
+                        ctx.addRect(CGRect(x: screenRect.minX, y: screenRect.maxY - capH, width: screenRect.width, height: 1), fill: bord, opacity: dim * wClassic, clipPt: capClip, layer: titleLayer, bypassStyleTransform: true)
                         if w97 > 0.01 {
-                            ctx.addRect(CGRect(x: screenRect.minX + 1, y: screenRect.maxY - capH + 1, width: max(0, screenRect.width - 2), height: 1), fill: SIMD4(1, 1, 1, 0.92), opacity: dim * w97, clipPt: capClip, layer: titleLayer, bypassEraMorph: true)
+                            ctx.addRect(CGRect(x: screenRect.minX + 1, y: screenRect.maxY - capH + 1, width: max(0, screenRect.width - 2), height: 1), fill: SIMD4(1, 1, 1, 0.92), opacity: dim * w97, clipPt: capClip, layer: titleLayer, bypassStyleTransform: true)
                         }
                     }
 
@@ -554,7 +555,7 @@ public final class CollectionGridLab {
                             opacity: dim * wHud,
                             clipPt: bandClip,
                             layer: titleLayer,
-                            bypassEraMorph: true
+                            bypassStyleTransform: true
                         )
                         ctx.addRect(
                             CGRect(x: screenRect.minX, y: screenRect.maxY - hudH, width: screenRect.width, height: 1),
@@ -562,7 +563,7 @@ public final class CollectionGridLab {
                             opacity: dim * wHud,
                             clipPt: capClip,
                             layer: titleLayer,
-                            bypassEraMorph: true
+                            bypassStyleTransform: true
                         )
                     }
 
@@ -578,7 +579,7 @@ public final class CollectionGridLab {
                             opacity: dim * wScrim,
                             clipPt: capClip,
                             layer: titleLayer,
-                            bypassEraMorph: true
+                            bypassStyleTransform: true
                         )
                     }
 
@@ -672,7 +673,7 @@ public final class CollectionGridLab {
                 // Draw crisp translucent overlay pills directly over the hero card (never .glass on .overlay,
                 // which would sample pre-hero sceneTex thumbnails behind the lightbox!)
                 let closeHov = hoveredID == "lab6_hero_close"
-                ctx.addRect(closeBtn, radiusPt: 16, fill: SIMD4<Float>(0.08, 0.09, 0.12, closeHov ? 0.72 : 0.52), border: SIMD4<Float>(1, 1, 1, closeHov ? 0.42 : 0.24), borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(closeBtn, radiusPt: 16, fill: SIMD4<Float>(0.08, 0.09, 0.12, closeHov ? 0.72 : 0.52), border: SIMD4<Float>(1, 1, 1, closeHov ? 0.42 : 0.24), borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassStyleTransform: true)
                 ctx.drawSymbol("xmark", centerXPt: Float(closeBtn.midX), centerYPt: Float(closeBtn.midY), pointSize: 13, role: .semibold, color: SIMD4<Float>(1, 1, 1, 0.96 * uiAlpha), layer: .overlay)
                 ctx.registerHit(HitRegion(id: "lab6_hero_close", rectPt: closeBtn, zOrder: 120, role: .button, label: "Close Lightbox"))
 
@@ -681,7 +682,7 @@ public final class CollectionGridLab {
                     ? SIMD4<Float>(0.92, 0.22, 0.34, favHov ? 0.92 : 0.82)
                     : SIMD4<Float>(0.08, 0.09, 0.12, favHov ? 0.72 : 0.52)
                 let favBorder = isFav ? SIMD4<Float>(1, 0.65, 0.72, 0.48) : SIMD4<Float>(1, 1, 1, favHov ? 0.42 : 0.24)
-                ctx.addRect(favBtn, radiusPt: 18, fill: favFill, border: favBorder, borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(favBtn, radiusPt: 18, fill: favFill, border: favBorder, borderWidthPt: 0.75, opacity: uiAlpha, layer: .overlay, bypassStyleTransform: true)
                 let favLbl = isFav ? "Saved" : "Save"
                 let favTW = Float(ctx.atlas.measureWidth(text: favLbl, role: .semibold, sizePt: 12))
                 let favTotalW = 14 + 6 + favTW
@@ -691,7 +692,7 @@ public final class CollectionGridLab {
                 ctx.registerHit(HitRegion(id: "lab6_hero_fav", rectPt: favBtn, zOrder: 120, role: .button, label: favLbl, isSelected: isFav))
 
                 let throwHov = hoveredID == "lab6_hero_throw"
-                ctx.addRect(playBtn, radiusPt: 18, fill: SIMD4<Float>(1, 1, 1, throwHov ? 0.98 : 0.92), border: SIMD4<Float>(0, 0, 0, 0.08), borderWidthPt: 0.5, opacity: uiAlpha, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(playBtn, radiusPt: 18, fill: SIMD4<Float>(1, 1, 1, throwHov ? 0.98 : 0.92), border: SIMD4<Float>(0, 0, 0, 0.08), borderWidthPt: 0.5, opacity: uiAlpha, layer: .overlay, bypassStyleTransform: true)
                 let thLbl = "Throw Back"
                 let thTW = Float(ctx.atlas.measureWidth(text: thLbl, role: .semibold, sizePt: 12))
                 let thTotalW = 14 + 6 + thTW

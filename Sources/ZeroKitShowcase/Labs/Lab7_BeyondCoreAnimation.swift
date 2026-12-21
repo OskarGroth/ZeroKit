@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 
@@ -754,7 +755,7 @@ public final class BeyondCoreAnimationLab {
                         ? SIMD4<Float>(1, 1, 1, 0.14)
                         : SIMD4<Float>(0, 0, 0, 0.08)
                 }
-                ctx.addRect(hitR.insetBy(dx: 4, dy: 4), radiusPt: max(4, orb.radiusPt - 4), fill: pillFill, clipPt: stage, layer: .glassChrome, bypassEraMorph: true)
+                ctx.addRect(hitR.insetBy(dx: 4, dy: 4), radiusPt: max(4, orb.radiusPt - 4), fill: pillFill, clipPt: stage, layer: .glassChrome, bypassStyleTransform: true)
             }
             let symSz: CGFloat = orb.isDocked ? 15.5 : 17.0
             let symY = absY - 6.5

@@ -6,6 +6,7 @@ import SwiftUI
 import XCTest
 import ZeroKitCore
 import ZeroKitMac
+import ZeroKitRecipes
 @testable import ZeroKitShowcaseKit
 import simd
 
@@ -57,6 +58,236 @@ final class ZeroKitTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 Swift files in ZeroKitCore")
+    }
+
+    // 1b. Strict Core architectural purity: zero Showcase, Era, Controls, or AR desk leakage in Sources/ZeroKitCore/
+    func testZeroKitCoreHasZeroShowcaseLeakage() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let coreDir = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitCore")
+        let forbiddenTokens = [
+            "AppleUIEra",
+            "MacOSControls",
+            "UIPrimitives",
+            "arDeskHorizon",
+            "arCrystalStrength",
+            "eraBeachball",
+            "eraProgress",
+            "eraTimeline",
+            "mac1984Bayer",
+            "aquaGelShade",
+            "leopard2007Shade",
+            "platinum1997Shade",
+            "ios6GlossShade",
+            "addMorphingIconSprite",
+            "reflectionFade",
+            "invert1Bit",
+            "mediaMode > 4.5"
+        ]
+        let enumerator = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
+        var checked = 0
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            if url.lastPathComponent == "ZeroKitCompiledShaders.swift" { continue }
+            let content = try String(contentsOf: url, encoding: .utf8)
+            checked += 1
+            for token in forbiddenTokens {
+                XCTAssertFalse(
+                    content.contains(token),
+                    "\(url.lastPathComponent) in Sources/ZeroKitCore/ must not reference showcase token '\(token)'"
+                )
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 hand-written Swift files in ZeroKitCore")
+    }
+
+    // 1b2. ZeroKitRecipes purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, and standalone single-file copy-and-own
+    func testZeroKitRecipesPurity() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let recipesDir = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitRecipes")
+        let forbiddenGlobal = [
+            "import AppKit",
+            "import UIKit",
+            "import SwiftUI",
+            "AppleUIEra",
+            "eraProgress",
+            "isEra1984",
+            "is1984",
+            "MacOSControlsHistorical"
+        ]
+        let standaloneRecipes: Set<String> = [
+            "Calendar36kRecipe.swift",
+            "Markdown100MBRecipe.swift",
+            "StreamingTranscriptRecipe.swift"
+        ]
+        let forbiddenCrossRecipeCalls = [
+            "ctx.button(",
+            "ctx.scrollbar(",
+            "ctx.badge(",
+            "ctx.textEditor(",
+            ": ButtonStyle"
+        ]
+        let enumerator = FileManager.default.enumerator(at: recipesDir, includingPropertiesForKeys: nil)!
+        var checked = 0
+        var checkedStandalone = 0
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            checked += 1
+            for token in forbiddenGlobal {
+                XCTAssertFalse(
+                    content.contains(token),
+                    "\(url.lastPathComponent) in Sources/ZeroKitRecipes/ must not reference '\(token)'"
+                )
+            }
+            if standaloneRecipes.contains(url.lastPathComponent) {
+                checkedStandalone += 1
+                for token in forbiddenCrossRecipeCalls {
+                    XCTAssertFalse(
+                        content.contains(token),
+                        "\(url.lastPathComponent) must be 100% standalone copy-and-own (found cross-recipe dependency '\(token)')"
+                    )
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitRecipes")
+        XCTAssertEqual(checkedStandalone, 3, "Expected all 3 standalone copy-and-own recipes to be verified")
+    }
+
+    // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths
+    //     backdrop + layers 0...2 -> preGlass -> (blur pyramid + blit) -> cutouts + layers 3...4 -> postGlass -> layer 5 (.overlay) -> overlay
+    func testCompositorRenderHooksPreGlassPostGlassAndOverlay() throws {
+        let dev = try requireMetalDevice()
+        CompositorSharedResources.registerShaderOverride(nil)
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 240, height: 160)
+
+        func clearTexture(_ tex: MTLTexture, in cmdBuf: MTLCommandBuffer, r: Double, g: Double, b: Double, a: Double = 1.0) -> Int {
+            let rpd = MTLRenderPassDescriptor()
+            rpd.colorAttachments[0].texture = tex
+            rpd.colorAttachments[0].loadAction = .clear
+            rpd.colorAttachments[0].clearColor = MTLClearColor(red: r, green: g, blue: b, alpha: a)
+            rpd.colorAttachments[0].storeAction = .store
+            guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: rpd) else { return 0 }
+            enc.endEncoding()
+            return 1
+        }
+
+        // --- A. Multi-pass (needsBlurPyramid == true): preGlass refracted by Liquid Glass ---
+        var order: [String] = []
+        var sawSceneTexInPreGlass = false
+        var sawMipInPostGlass = false
+        var sawMipInOverlay = false
+        comp.renderHooks = CompositorRenderHooks(
+            preGlass: { pass in
+                order.append("preGlass")
+                sawSceneTexInPreGlass = (pass.sceneTexture != nil && pass.glassMipTexture == nil)
+                guard let tex = pass.sceneTexture else { return 0 }
+                return clearTexture(tex, in: pass.commandBuffer, r: 0.92, g: 0.52, b: 0.14)
+            },
+            postGlass: { pass in
+                order.append("postGlass")
+                sawMipInPostGlass = (pass.glassMipTexture != nil)
+                return 0
+            },
+            overlay: { pass in
+                order.append("overlay")
+                sawMipInOverlay = (pass.glassMipTexture != nil)
+                return 0
+            }
+        )
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addLiquidGlass(CGRect(x: 40, y: 30, width: 160, height: 100), radiusPt: 20, layer: .glassChrome)
+        let (imgMulti, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        XCTAssertEqual(order, ["preGlass", "postGlass", "overlay"])
+        XCTAssertTrue(sawSceneTexInPreGlass, "preGlass must receive sceneTexture before blur pyramid")
+        XCTAssertTrue(sawMipInPostGlass, "postGlass must receive populated glassMipTexture")
+        XCTAssertTrue(sawMipInOverlay, "overlay must receive populated glassMipTexture")
+        let pxMulti = extractRGBA(imgMulti)
+        let midOff = ((imgMulti.height / 2) * imgMulti.width + (imgMulti.width / 2)) * 4
+        XCTAssertGreaterThan(Int(pxMulti[midOff]), Int(pxMulti[midOff + 2]) + 25, "Liquid Glass must refract/blur custom preGlass Metal output")
+
+        // --- B. Multi-pass postGlass sits strictly AFTER layer 3 (.glassChrome) and BEFORE layer 5 (.overlay) ---
+        comp.renderHooks = CompositorRenderHooks(
+            postGlass: { pass in
+                // Clear targetTexture to solid magenta AFTER layer 3 glassChrome and BEFORE layer 5 overlay
+                clearTexture(pass.targetTexture, in: pass.commandBuffer, r: 0.85, g: 0.10, b: 0.85, a: 1.0)
+            }
+        )
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 12, layer: .glassChrome)
+        // Layer 5 overlay rect in right half must sit ON TOP of postGlass magenta!
+        ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.90, 0.25, 1.0), layer: .overlay)
+        let (imgMultiPost, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let pxMultiPost = extractRGBA(imgMultiPost)
+        // Left side (x=60pt -> 120px, y=60pt -> 120px) had layer 3 glass -> overwritten by postGlass magenta!
+        let leftOff = (120 * imgMultiPost.width + 120) * 4
+        XCTAssertGreaterThan(Int(pxMultiPost[leftOff]), 180, "Multi-pass postGlass must draw AFTER layer 3 (.glassChrome)")
+        XCTAssertLessThan(Int(pxMultiPost[leftOff + 1]), 60, "Multi-pass postGlass magenta must overwrite layer 3 (.glassChrome)")
+        // Right side (x=180pt -> 360px, y=80pt -> 160px) has layer 5 overlay -> sits ON TOP of postGlass!
+        let rightOff = (160 * imgMultiPost.width + 360) * 4
+        XCTAssertGreaterThan(Int(pxMultiPost[rightOff + 1]), 190, "Layer 5 (.overlay) must draw AFTER multi-pass postGlass")
+
+        // --- C. Single-pass (needsBlurPyramid == false): cutouts & layers 3...4 run BEFORE postGlass; layer 5 runs AFTER postGlass; overlay runs LAST ---
+        order.removeAll()
+        comp.renderHooks = CompositorRenderHooks(
+            preGlass: { pass in
+                order.append("preGlass")
+                XCTAssertNil(pass.sceneTexture)
+                XCTAssertNil(pass.glassMipTexture)
+                return clearTexture(pass.targetTexture, in: pass.commandBuffer, r: 0.90, g: 0.20, b: 0.10, a: 1.0)
+            },
+            postGlass: { pass in
+                order.append("postGlass")
+                // Clear to opaque blue AFTER cutout + layer 3: if cutout ran after postGlass, alpha would be punched to 0!
+                return clearTexture(pass.targetTexture, in: pass.commandBuffer, r: 0.10, g: 0.25, b: 0.92, a: 1.0)
+            },
+            overlay: { pass in
+                order.append("overlay")
+                return 0
+            }
+        )
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addBehindWindowCutout(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 10)
+        ctx.addRect(CGRect(x: 20, y: 20, width: 80, height: 80), fill: SIMD4(0.95, 0.95, 0.10, 1.0), layer: .glassChrome)
+        ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.92, 0.25, 1.0), layer: .overlay)
+        let singleScene = ctx.finishScene()
+        XCTAssertFalse(singleScene.needsBlurPyramid, "Test scene must exercise the single-pass path")
+        let (imgSingle, _) = try comp.encodeOffscreen(scene: singleScene)
+        XCTAssertEqual(order, ["preGlass", "postGlass", "overlay"])
+        let pxSingle = extractRGBA(imgSingle)
+        // Left region (x=60pt -> 120px, y=60pt -> 120px): cutout + layer 3 ran BEFORE postGlass -> must be opaque postGlass blue (NOT alpha=0 or yellow)!
+        let sLeft = (120 * imgSingle.width + 120) * 4
+        XCTAssertGreaterThan(Int(pxSingle[sLeft + 3]), 240, "Single-pass cutout must run BEFORE postGlass (must not erase postGlass)")
+        XCTAssertGreaterThan(Int(pxSingle[sLeft + 2]), 200, "Single-pass postGlass must run AFTER layer 3 (.glassChrome)")
+        XCTAssertLessThan(Int(pxSingle[sLeft]), 60, "Single-pass postGlass blue must overwrite layer 3 yellow")
+        // Right region (x=180pt -> 360px, y=80pt -> 160px): layer 5 (.overlay) runs AFTER postGlass -> must be green!
+        let sRight = (160 * imgSingle.width + 360) * 4
+        XCTAssertGreaterThan(Int(pxSingle[sRight + 1]), 190, "Layer 5 (.overlay) must run AFTER single-pass postGlass")
+
+        // --- D. Overlay hook runs strictly AFTER layer 5 (.overlay) on single-pass ---
+        comp.renderHooks = CompositorRenderHooks(
+            overlay: { pass in
+                clearTexture(pass.targetTexture, in: pass.commandBuffer, r: 0.96, g: 0.82, b: 0.12, a: 1.0)
+            }
+        )
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.10, 0.90, 1.0), layer: .overlay)
+        let (imgSingleOv, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let pxSingleOv = extractRGBA(imgSingleOv)
+        let ovOff = (160 * imgSingleOv.width + 360) * 4
+        XCTAssertGreaterThan(Int(pxSingleOv[ovOff]), 210, "overlay hook must draw strictly AFTER layer 5 (.overlay)")
+        XCTAssertGreaterThan(Int(pxSingleOv[ovOff + 1]), 180, "overlay hook gold must overwrite layer 5 blue")
     }
 
     // 2. 1:1 Apple Liquid Glass Dark & Light optical parity
@@ -160,7 +391,7 @@ final class ZeroKitTests: XCTestCase {
         let dev = try requireMetalDevice()
         let comp = try Compositor(device: dev)
         let video = VideoTextureProvider(device: dev)
-        let pb = try XCTUnwrap(VideoTextureProvider.makeProcedural420vBuffer(width: 256, height: 144, phase: 1.25))
+        let pb = try XCTUnwrap(ShowcaseVideoFixture.makeProcedural420vBuffer(width: 256, height: 144, phase: 1.25))
         let frame = try XCTUnwrap(video.textures(from: pb))
 
         let ctx = RenderContext(atlas: comp.atlas)
@@ -1473,6 +1704,8 @@ final class ZeroKitTests: XCTestCase {
         guard let dev = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("No Metal GPU available")
         }
+        // Explicitly validate the 100% pure ZeroKitCore shader library (independent of test order).
+        CompositorSharedResources.registerShaderOverride(nil)
         let comp = try Compositor(device: dev)
         let ctx = RenderContext(atlas: comp.atlas)
         let vp = CGSize(width: 640, height: 360)
@@ -1852,7 +2085,7 @@ final class ZeroKitTests: XCTestCase {
     @MainActor
     func testMacOS27ControlsLabInteractionsPopUpMenuAndBidirectionalSync() throws {
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
@@ -2273,7 +2506,7 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(AppleUIEra.morphRadius(19, rectPt: CGRect(x: 0, y: 0, width: 200, height: 38), eraProgress: 0.0), 0, accuracy: 1e-5)
 
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let vp = CGSize(width: 320, height: 220)
 
@@ -2336,7 +2569,7 @@ final class ZeroKitTests: XCTestCase {
     @MainActor
     func testTimeMachineClickabilityMenusAndContinuousDock() throws {
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
@@ -2441,7 +2674,7 @@ final class ZeroKitTests: XCTestCase {
     @MainActor
     func testStreamingTranscriptZeroDriftAnchorAndDiffActions() throws {
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
@@ -2526,7 +2759,7 @@ final class ZeroKitTests: XCTestCase {
 
         // 2. Full Metal offscreen render of Motion -> Reflow in 3D mode + live click-to-edit on the tilted 3D page
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
@@ -2556,7 +2789,7 @@ final class ZeroKitTests: XCTestCase {
     @MainActor
     func testWindowShatterLiveComponentsFallRotateAndStayClickable() throws {
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
         let ctx = RenderContext(atlas: comp.atlas)
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
@@ -2783,7 +3016,7 @@ final class ZeroKitTests: XCTestCase {
         func renderFrame(era: Float = 5.0) -> RenderScene {
             ctx.beginFrame(viewportPt: CGSize(width: 402, height: 874), scale: 3.0, isLightMode: false, time: 1.0)
             ctx.setEraProgress(era)
-            lab.buildCompactMobileScene(ctx: ctx, viewport: vp, eraProgress: era, pressedID: nil)
+            lab.buildCompactMobileScene(ctx: ctx, viewport: vp, pressedID: nil)
             return ctx.finishScene()
         }
         _ = renderFrame()
@@ -2825,14 +3058,14 @@ final class ZeroKitTests: XCTestCase {
         let landscapeVP = CGRect(x: 0, y: 146, width: 667, height: 89)
         ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
         ctx.setEraProgress(5.0)
-        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, eraProgress: 5.0, pressedID: nil)
+        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, pressedID: nil)
         _ = ctx.finishScene()
         XCTAssertTrue(lab.handleAction(id: "stream_jump_live"))
         XCTAssertEqual(lab.scroll.viewportExtent, 89.0, accuracy: 0.5, "Compact landscape Stream must use actual 89pt viewport height, not 200pt desktop floor")
         XCTAssertEqual(lab.scroll.offset, lab.scroll.maxOffset, accuracy: 0.5)
         ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
         ctx.setEraProgress(5.0)
-        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, eraProgress: 5.0, pressedID: nil)
+        lab.buildCompactMobileScene(ctx: ctx, viewport: landscapeVP, pressedID: nil)
         let landScene = ctx.finishScene()
         // Final revealed card bottom AND its final prose line / cursor (~34pt above card bottom) must be 100% inside the 89pt landscape viewport!
         let lastCard = try XCTUnwrap(
@@ -2860,7 +3093,7 @@ final class ZeroKitTests: XCTestCase {
         func renderCal(era: Float = 5.0) -> RenderScene {
             ctx.beginFrame(viewportPt: CGSize(width: 402, height: 874), scale: 3.0, isLightMode: false, time: 1.0)
             ctx.setEraProgress(era)
-            cal.buildMobileScene(ctx: ctx, gridCardRect: cardR, eraProgress: era, pressedID: nil)
+            cal.buildMobileScene(ctx: ctx, gridCardRect: cardR, pressedID: nil)
             return ctx.finishScene()
         }
         _ = renderCal()
@@ -2945,7 +3178,7 @@ final class ZeroKitTests: XCTestCase {
         cal.selectDemoMiddayEvent()
         ctx.beginFrame(viewportPt: CGSize(width: 667, height: 375), scale: 2.0, isLightMode: false, time: 1.0)
         ctx.setEraProgress(5.0)
-        cal.buildMobileScene(ctx: ctx, gridCardRect: landscapeCard, eraProgress: 5.0, pressedID: nil)
+        cal.buildMobileScene(ctx: ctx, gridCardRect: landscapeCard, pressedID: nil)
         _ = ctx.finishScene()
         XCTAssertLessThanOrEqual(cal.gridViewportRect.maxY, landscapeCard.maxY + 0.5)
         XCTAssertLessThanOrEqual(cal.inspectorRect.maxY, landscapeCard.maxY + 0.5)
@@ -3081,7 +3314,8 @@ final class ZeroKitTests: XCTestCase {
     func testMobileMarkdown100MBGPUIdentityAndEras() throws {
         try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "Metal device required for GPU rendering verification")
         let dev = try requireMetalDevice()
-        let comp = try Compositor(device: dev)
+        let comp = try Compositor(device: dev, shaderOverride: ShowcaseShaderSource.libraryOverride)
+        comp.renderHooks = ShowcaseRenderHooks.makeARExtrusionHooks()
         let ctx = RenderContext(atlas: comp.atlas)
         let lab = MobileMarkdown100MBLab()
 
@@ -3094,11 +3328,14 @@ final class ZeroKitTests: XCTestCase {
         func renderMD(vp: CGRect, screen: CGSize, era: Float, light: Bool, safeL: CGFloat = 0, safeR: CGFloat = 0) -> RenderScene {
             ctx.beginFrame(viewportPt: screen, scale: 2.0, isLightMode: light, time: 1.0)
             ctx.setEraProgress(era, timeline: .iOS)
+            let theme: MobileMarkdown100MBLab.MobileTheme = era < 0.5
+                ? .init(cardIsLight: true, isMonochrome: true, useContinuousCorners: false, softShadow: false, paperFill: SIMD4(1, 1, 1, 1), paperBorder: SIMD4(0, 0, 0, 1), paperRadius: 0, paperBorderW: 1.25)
+                : .modern(isLightMode: light)
             lab.buildCompactMobileScene(
                 ctx: ctx,
                 viewport: vp,
-                eraProgress: era,
                 isLightMode: light,
+                theme: theme,
                 horizontalSafeInsetLeft: safeL,
                 horizontalSafeInsetRight: safeR
             )
@@ -3229,12 +3466,13 @@ final class ZeroKitTests: XCTestCase {
                 scaleFactor: arMode ? 1.02 : 0.84,
                 perspDistPt: 680,
                 glyphExtrudeDepthPt: arMode ? 10.0 : 0.0,
-                arCrystalStrength: arMode ? 1.0 : 0.0,
-                arDeskHorizonYPt: arMode ? Float(vp.height * 0.78) : 0.0,
+                effectStrength: arMode ? 1.0 : 0.0,
+                reflectionPlaneYPt: arMode ? Float(vp.height * 0.78) : 0.0,
+                suppressDefaultGlyphPass: arMode,
                 layerMask: 1 << layer.rawValue
             )
             if !arMode {
-                ctx.addRect(CGRect(x: 32, y: 100, width: vp.width - 64, height: vp.height - 200), radiusPt: 10, fill: light ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1), layer: layer, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: 32, y: 100, width: vp.width - 64, height: vp.height - 200), radiusPt: 10, fill: light ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1), layer: layer, bypassStyleTransform: true)
             }
             ctx.drawText("Living Typography", xPt: 48, yPt: 140, role: .serifMedium, sizePt: 20.0, color: (arMode || !light) ? SIMD4(0.97, 0.985, 1.0, 0.99) : SIMD4(0.1, 0.1, 0.12, 1), layer: layer)
             ctx.withRigidBody(offsetPt: .zero, pivotPt: CGPoint(x: 160, y: vp.height * 0.62), angleRad: 0.42) {
@@ -3264,8 +3502,8 @@ final class ZeroKitTests: XCTestCase {
             scaleFactor: 0.84,
             perspDistPt: 680,
             glyphExtrudeDepthPt: 0,
-            arCrystalStrength: 0,
-            arDeskHorizonYPt: 0,
+            effectStrength: 0,
+            reflectionPlaneYPt: 0,
             layerMask: 1 << RenderLayer.baseChrome.rawValue
         )
         for pt in [CGPoint(x: 110, y: 280), CGPoint(x: 201, y: 420), CGPoint(x: 295, y: 540)] {
@@ -3296,7 +3534,7 @@ final class ZeroKitTests: XCTestCase {
                 let availT = CGFloat(hinge.y) - target.minY
                 let availB = target.maxY - CGFloat(hinge.y)
                 for _ in 0..<3 {
-                    let cand = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, arCrystalStrength: 0, arDeskHorizonYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
+                    let cand = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, effectStrength: 0, reflectionPlaneYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
                     var ratio: CGFloat = 1.0
                     for v in vertices {
                         let p = cand.project(pagePt: v).screenPt
@@ -3309,7 +3547,7 @@ final class ZeroKitTests: XCTestCase {
                     if ratio >= 0.999 { break }
                     scale = max(0.32, scale * Float(ratio * 0.992))
                 }
-                let fitted = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, arCrystalStrength: 0, arDeskHorizonYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
+                let fitted = StagePerspective3D(amount: 1.0, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: 0.13, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 0, effectStrength: 0, reflectionPlaneYPt: 0, layerMask: 1 << RenderLayer.baseChrome.rawValue)
                 for v in vertices {
                     let p = fitted.project(pagePt: v).screenPt
                     XCTAssertGreaterThanOrEqual(p.x, target.minX - 0.5, "Book vertex clipped left at yaw=\(yaw) pitch=\(pitch)")
@@ -3336,7 +3574,7 @@ final class ZeroKitTests: XCTestCase {
                 let availT = CGFloat(arCenter.y) - arTarget.minY
                 let availB = arTarget.maxY - CGFloat(arCenter.y)
                 for _ in 0..<3 {
-                    let cand = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, arCrystalStrength: 1.0, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                    let cand = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, effectStrength: 1.0, reflectionPlaneYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
                     var ratio: CGFloat = 1.0
                     for liftZ in [Float(0.0), Float(9.5)] {
                         for c in arCorners {
@@ -3351,7 +3589,7 @@ final class ZeroKitTests: XCTestCase {
                     if ratio >= 0.999 { break }
                     scale = max(0.45, scale * Float(ratio * 0.99))
                 }
-                let fittedAR = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, arCrystalStrength: 1.0, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                let fittedAR = StagePerspective3D(amount: 1.0, centerPt: arCenter, pitchRad: pitch, yawRad: yaw, foldRad: 0, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: 9.5, effectStrength: 1.0, reflectionPlaneYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
                 for liftZ in [Float(0.0), Float(9.5)] {
                     for c in arCorners {
                         let p = fittedAR.project(pagePt: c, liftZPt: liftZ).screenPt
@@ -3381,7 +3619,7 @@ final class ZeroKitTests: XCTestCase {
             let availT = CGFloat(hinge.y) - target.minY
             let availB = target.maxY - CGFloat(hinge.y)
             for _ in 0..<3 {
-                let cand = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, arCrystalStrength: tAREase, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+                let cand = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, effectStrength: tAREase, reflectionPlaneYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
                 var ratio: CGFloat = 1.0
                 for (pt, lz) in unionPts {
                     let p = cand.project(pagePt: pt, liftZPt: lz).screenPt
@@ -3394,7 +3632,7 @@ final class ZeroKitTests: XCTestCase {
                 if ratio >= 0.999 { break }
                 scale = max(0.32, scale * Float(ratio * 0.992))
             }
-            let fittedCross = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, arCrystalStrength: tAREase, arDeskHorizonYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
+            let fittedCross = StagePerspective3D(amount: eff, centerPt: hinge, pitchRad: pitch, yawRad: yaw, foldRad: fold, scaleFactor: scale, perspDistPt: 643, glyphExtrudeDepthPt: extrude, effectStrength: tAREase, reflectionPlaneYPt: 596, layerMask: 1 << RenderLayer.cardOverlays.rawValue)
             for (pt, lz) in unionPts {
                 let p = fittedCross.project(pagePt: pt, liftZPt: lz).screenPt
                 XCTAssertGreaterThanOrEqual(p.x, target.minX - 0.5, "Crossfade clipped left at t3D=\(t3D) tAR=\(tAR)")

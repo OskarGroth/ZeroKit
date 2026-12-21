@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 

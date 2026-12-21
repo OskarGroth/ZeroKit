@@ -1611,13 +1611,58 @@ public final class MobileMarkdown100MBLab {
         return out
     }
 
-    // MARK: - Compact Mobile Scene Rendering (All 6 iOS Eras · Portrait & Landscape · Dark & Light WCAG AA)
+    // MARK: - Compact Mobile Scene Rendering (Portrait & Landscape · Dark & Light WCAG AA)
+
+    /// Generic visual theme for compact mobile Markdown rendering (defaults to modern Light/Dark).
+    public struct MobileTheme: Sendable {
+        public var cardIsLight: Bool
+        public var isMonochrome: Bool
+        public var useContinuousCorners: Bool
+        public var softShadow: Bool
+        public var edgeToEdge: Bool
+        public var paperFill: SIMD4<Float>
+        public var paperBorder: SIMD4<Float>
+        public var paperRadius: Float
+        public var paperBorderW: Float
+
+        public init(
+            cardIsLight: Bool,
+            isMonochrome: Bool = false,
+            useContinuousCorners: Bool = true,
+            softShadow: Bool = true,
+            edgeToEdge: Bool = false,
+            paperFill: SIMD4<Float>,
+            paperBorder: SIMD4<Float>,
+            paperRadius: Float = 16,
+            paperBorderW: Float = 0.75
+        ) {
+            self.cardIsLight = cardIsLight
+            self.isMonochrome = isMonochrome
+            self.useContinuousCorners = useContinuousCorners
+            self.softShadow = softShadow
+            self.edgeToEdge = edgeToEdge
+            self.paperFill = paperFill
+            self.paperBorder = paperBorder
+            self.paperRadius = paperRadius
+            self.paperBorderW = paperBorderW
+        }
+
+        public static func modern(isLightMode: Bool) -> MobileTheme {
+            MobileTheme(
+                cardIsLight: isLightMode,
+                paperFill: isLightMode ? SIMD4(0.992, 0.992, 0.996, 0.98) : SIMD4(0.105, 0.112, 0.132, 0.98),
+                paperBorder: isLightMode ? SIMD4(0, 0, 0, 0.10) : SIMD4(1, 1, 1, 0.12),
+                paperRadius: 16,
+                paperBorderW: 0.75
+            )
+        }
+    }
 
     public func buildCompactMobileScene(
         ctx: RenderContext,
         viewport: CGRect,
-        eraProgress: Float,
         isLightMode: Bool,
+        theme: MobileTheme? = nil,
         horizontalSafeInsetLeft: CGFloat = 0,
         horizontalSafeInsetRight: CGFloat = 0
     ) {
@@ -1630,17 +1675,12 @@ public final class MobileMarkdown100MBLab {
             syntaxOrder.removeAll(keepingCapacity: true)
         }
 
-        let is1984 = eraProgress < 0.5
-        let is2001 = eraProgress >= 0.5 && eraProgress < 1.5
-        let isIOS1 = eraProgress >= 1.5 && eraProgress < 2.5
-        let isIOS6 = eraProgress >= 2.5 && eraProgress < 3.5
-        let isIOS7 = eraProgress >= 3.5 && eraProgress < 4.5
-        let isModern = eraProgress >= 4.5
+        let th = theme ?? .modern(isLightMode: isLightMode)
+        let isMono = th.isMonochrome
+        let cardIsLight = th.cardIsLight
 
-        let cardIsLight: Bool = is1984 || is2001 || isIOS1 || isLightMode
-
-        let padL: CGFloat = isIOS7 ? horizontalSafeInsetLeft : max(12, horizontalSafeInsetLeft + 6)
-        let padR: CGFloat = isIOS7 ? horizontalSafeInsetRight : max(12, horizontalSafeInsetRight + 6)
+        let padL: CGFloat = th.edgeToEdge ? horizontalSafeInsetLeft : max(12, horizontalSafeInsetLeft + 6)
+        let padR: CGFloat = th.edgeToEdge ? horizontalSafeInsetRight : max(12, horizontalSafeInsetRight + 6)
         let cardR = CGRect(
             x: viewport.minX + padL,
             y: viewport.minY,
@@ -1654,66 +1694,35 @@ public final class MobileMarkdown100MBLab {
             return
         }
 
-        let paperFill: SIMD4<Float>
-        let paperBorder: SIMD4<Float>
-        let paperRadius: Float
-        let paperBorderW: Float
-        if is1984 {
-            paperFill = SIMD4(1, 1, 1, 1)
-            paperBorder = SIMD4(0, 0, 0, 1)
-            paperRadius = 0
-            paperBorderW = 1.25
-        } else if is2001 {
-            paperFill = SIMD4(1, 1, 1, 1)
-            paperBorder = SIMD4(0.66, 0.73, 0.82, 0.95)
-            paperRadius = 8
-            paperBorderW = 1.0
-        } else if isIOS1 {
-            paperFill = SIMD4(1, 1, 1, 1)
-            paperBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
-            paperRadius = 10
-            paperBorderW = 1.0
-        } else if isIOS6 {
-            paperFill = isLightMode ? SIMD4(0.996, 0.992, 0.980, 1) : SIMD4(0.13, 0.145, 0.175, 1)
-            paperBorder = isLightMode ? SIMD4(0.66, 0.70, 0.75, 1) : SIMD4(0.04, 0.05, 0.07, 0.95)
-            paperRadius = 10
-            paperBorderW = 1.0
-        } else if isIOS7 {
-            paperFill = isLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.105, 0.105, 0.114, 1)
-            paperBorder = isLightMode ? SIMD4(0.784, 0.780, 0.800, 1) : SIMD4(0.220, 0.220, 0.228, 1)
-            paperRadius = 0
-            paperBorderW = 0.5
-        } else {
-            paperFill = isLightMode ? SIMD4(0.992, 0.992, 0.996, 0.98) : SIMD4(0.105, 0.112, 0.132, 0.98)
-            paperBorder = isLightMode ? SIMD4(0, 0, 0, 0.10) : SIMD4(1, 1, 1, 0.12)
-            paperRadius = 16
-            paperBorderW = 0.75
-        }
+        let paperFill = th.paperFill
+        let paperBorder = th.paperBorder
+        let paperRadius = th.paperRadius
+        let paperBorderW = th.paperBorderW
 
-        if isModern {
+        if th.softShadow {
             ctx.addSoftShadow(cardR, radiusPt: paperRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, isLightMode ? 0.08 : 0.30))
         }
-        ctx.addRect(cardR, radiusPt: paperRadius, fill: paperFill, border: paperBorder, borderWidthPt: paperBorderW, continuous: isModern, bypassEraMorph: true)
+        ctx.addRect(cardR, radiusPt: paperRadius, fill: paperFill, border: paperBorder, borderWidthPt: paperBorderW, continuous: th.useContinuousCorners, bypassStyleTransform: true)
 
-        let priInk: SIMD4<Float> = is1984
+        let priInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.06, 0.07, 0.10, 0.98) : SIMD4(0.95, 0.96, 0.99, 0.98))
-        let secInk: SIMD4<Float> = is1984
+        let secInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.20, 0.23, 0.29, 0.96) : SIMD4(0.78, 0.81, 0.88, 0.96))
-        let accentInk: SIMD4<Float> = is1984
+        let accentInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.0, 0.34, 0.76, 1.0) : SIMD4(0.42, 0.78, 1.0, 1.0))
-        let codeBg: SIMD4<Float> = is1984
+        let codeBg: SIMD4<Float> = isMono
             ? SIMD4(1, 1, 1, 1)
             : (cardIsLight ? SIMD4(0.945, 0.953, 0.968, 1.0) : SIMD4(0.068, 0.074, 0.094, 1.0))
-        let codeBord: SIMD4<Float> = is1984
+        let codeBord: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0, 0, 0, 0.12) : SIMD4(1, 1, 1, 0.12))
-        let chipBg: SIMD4<Float> = is1984
+        let chipBg: SIMD4<Float> = isMono
             ? SIMD4(1, 1, 1, 1)
             : (cardIsLight ? SIMD4(0.90, 0.92, 0.95, 1.0) : SIMD4(0.18, 0.20, 0.26, 1.0))
-        let quoteBg: SIMD4<Float> = is1984
+        let quoteBg: SIMD4<Float> = isMono
             ? SIMD4(1, 1, 1, 1)
             : (cardIsLight ? SIMD4(0.94, 0.96, 0.99, 1.0) : SIMD4(0.13, 0.15, 0.20, 1.0))
 
@@ -1799,7 +1808,7 @@ public final class MobileMarkdown100MBLab {
                 yPt: Float(screenYD),
                 widthPt: contentW,
                 clipPt: listClip,
-                is1984: is1984,
+                isMonochrome: isMono,
                 cardIsLight: cardIsLight,
                 priInk: priInk,
                 secInk: secInk,
@@ -1835,10 +1844,10 @@ public final class MobileMarkdown100MBLab {
         scrubTrackRect = trackR
         scrubHitRect = CGRect(x: listClip.maxX - 30, y: listClip.minY, width: 32, height: listClip.height)
 
-        let trackFill: SIMD4<Float> = is1984
+        let trackFill: SIMD4<Float> = isMono
             ? SIMD4(1, 1, 1, 1)
             : (cardIsLight ? SIMD4(0, 0, 0, isDraggingThumb ? 0.14 : 0.08) : SIMD4(1, 1, 1, isDraggingThumb ? 0.16 : 0.08))
-        ctx.addRect(trackR, radiusPt: is1984 ? 0 : 3, fill: trackFill, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 1.0 : 0, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
+        ctx.addRect(trackR, radiusPt: isMono ? 0 : 3, fill: trackFill, border: isMono ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: isMono ? 1.0 : 0, clipPt: listClip, layer: .cardOverlays, bypassStyleTransform: true)
 
         let frac = CGFloat(scrollFraction)
         let thumbH: CGFloat = min(trackR.height * 0.6, isDraggingThumb ? 44 : 34)
@@ -1846,10 +1855,10 @@ public final class MobileMarkdown100MBLab {
         let thumbY = trackR.minY + frac * max(0, trackR.height - thumbH)
         let thumbR = CGRect(x: trackR.midX - thumbW * 0.5, y: thumbY, width: thumbW, height: thumbH)
         scrubThumbRect = thumbR
-        let thumbCol: SIMD4<Float> = is1984
+        let thumbCol: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (isDraggingThumb ? accentInk : (cardIsLight ? SIMD4(0.18, 0.22, 0.30, 0.64) : SIMD4(0.84, 0.88, 0.96, 0.64)))
-        ctx.addRect(thumbR, radiusPt: is1984 ? 0 : Float(thumbW * 0.5), fill: thumbCol, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
+        ctx.addRect(thumbR, radiusPt: isMono ? 0 : Float(thumbW * 0.5), fill: thumbCol, clipPt: listClip, layer: .cardOverlays, bypassStyleTransform: true)
         ctx.registerHit(HitRegion(id: "ios_md_scrubber", rectPt: scrubHitRect, clipRectPt: listClip, zOrder: 40, role: .slider, label: "100 MB Markdown Fast Scrubber", value: String(format: "%.0f%%", scrollFraction * 100)))
 
         if isDraggingThumb || isAutoScrubbing {
@@ -1859,9 +1868,9 @@ public final class MobileMarkdown100MBLab {
             let bw = CGFloat(ctx.atlas.measureWidth(text: badge, role: .monoMedium, sizePt: 10.5)) + 18
             let by = max(listClip.minY + 6, min(listClip.maxY - 30, thumbR.midY - 12))
             let br = CGRect(x: trackR.minX - bw - 8, y: by, width: bw, height: 24)
-            let bFill = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0.10, 0.12, 0.18, 0.94) : SIMD4<Float>(0.94, 0.96, 1.0, 0.94))
-            let bInk = is1984 ? SIMD4<Float>(1, 1, 1, 1) : (cardIsLight ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.05, 0.06, 0.09, 0.98))
-            ctx.addRect(br, radiusPt: is1984 ? 0 : 12, fill: bFill, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
+            let bFill = isMono ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0.10, 0.12, 0.18, 0.94) : SIMD4<Float>(0.94, 0.96, 1.0, 0.94))
+            let bInk = isMono ? SIMD4<Float>(1, 1, 1, 1) : (cardIsLight ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.05, 0.06, 0.09, 0.98))
+            ctx.addRect(br, radiusPt: isMono ? 0 : 12, fill: bFill, clipPt: listClip, layer: .cardOverlays, bypassStyleTransform: true)
             ctx.drawText(badge, xPt: Float(br.minX + 9), yPt: Float(br.midY - 6.0), role: .monoMedium, sizePt: 10.5, color: bInk, clipPt: listClip, layer: .cardOverlays)
         }
     }
@@ -1884,15 +1893,15 @@ public final class MobileMarkdown100MBLab {
         case .quote:
             let clean = String(rawText.drop(while: { $0 == ">" || $0 == " " }))
             let atoms = inlineAtoms(for: blockIndex, text: clean, sizePt: 12.0, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: max(100, widthPt - 20), sizePt: 12.0, lineH: 17.0, clipPt: .zero, is1984: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: max(100, widthPt - 20), sizePt: 12.0, lineH: 17.0, clipPt: .zero, isMonochrome: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
             return Double(h) + 12.0
         case .bullet:
             let atoms = inlineAtoms(for: blockIndex, text: rawText, sizePt: 12.5, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: max(100, widthPt - 10), sizePt: 12.5, lineH: 17.5, clipPt: .zero, is1984: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: max(100, widthPt - 10), sizePt: 12.5, lineH: 17.5, clipPt: .zero, isMonochrome: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
             return max(18.0, Double(h) + 4.0)
         case .paragraph:
             let atoms = inlineAtoms(for: blockIndex, text: rawText, sizePt: 12.5, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: widthPt, sizePt: 12.5, lineH: 18.0, clipPt: .zero, is1984: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: 0, yPt: 0, maxW: widthPt, sizePt: 12.5, lineH: 18.0, clipPt: .zero, isMonochrome: false, priInk: .zero, bodyInk: .zero, accentInk: .zero, chipBg: .zero, dryRun: true)
             return max(18.0, Double(h) + 4.0)
         case .codeBlock:
             let cb = cachedWrappedCode(for: blockIndex, raw: rawText, maxLineWidthPt: max(80, widthPt - 20), atlas: ctx.atlas)
@@ -1909,7 +1918,7 @@ public final class MobileMarkdown100MBLab {
         yPt: Float,
         widthPt: Float,
         clipPt: CGRect,
-        is1984: Bool,
+        isMonochrome: Bool,
         cardIsLight: Bool,
         priInk: SIMD4<Float>,
         secInk: SIMD4<Float>,
@@ -1933,8 +1942,8 @@ public final class MobileMarkdown100MBLab {
                 cy += lineH
             }
             if block.kind == .h1 {
-                let ruleCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.14))
-                ctx.addRect(CGRect(x: CGFloat(xPt), y: CGFloat(cy + 2), width: CGFloat(widthPt), height: is1984 ? 1.0 : 0.75), fill: ruleCol, clipPt: clipPt, bypassEraMorph: true)
+                let ruleCol = isMonochrome ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.14))
+                ctx.addRect(CGRect(x: CGFloat(xPt), y: CGFloat(cy + 2), width: CGFloat(widthPt), height: isMonochrome ? 1.0 : 0.75), fill: ruleCol, clipPt: clipPt, bypassStyleTransform: true)
                 cy += 8.0
             } else {
                 cy += 4.0
@@ -1942,30 +1951,30 @@ public final class MobileMarkdown100MBLab {
             return max(20.0, cy - yPt)
 
         case .divider:
-            let ruleCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.14))
-            ctx.addRect(CGRect(x: CGFloat(xPt), y: CGFloat(yPt + 6), width: CGFloat(widthPt), height: is1984 ? 1.25 : 0.75), fill: ruleCol, clipPt: clipPt, bypassEraMorph: true)
+            let ruleCol = isMonochrome ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.14))
+            ctx.addRect(CGRect(x: CGFloat(xPt), y: CGFloat(yPt + 6), width: CGFloat(widthPt), height: isMonochrome ? 1.25 : 0.75), fill: ruleCol, clipPt: clipPt, bypassStyleTransform: true)
             return 14.0
 
         case .quote:
             let clean = String(rawText.drop(while: { $0 == ">" || $0 == " " }))
             let innerW = max(100, widthPt - 20)
             let atoms = inlineAtoms(for: blockIndex, text: clean, sizePt: 12.0, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 14, yPt: yPt + 6, maxW: innerW, sizePt: 12.0, lineH: 17.0, clipPt: clipPt, is1984: is1984, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: true)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 14, yPt: yPt + 6, maxW: innerW, sizePt: 12.0, lineH: 17.0, clipPt: clipPt, isMonochrome: isMonochrome, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: true)
             let boxH = h + 12.0
             let boxR = CGRect(x: CGFloat(xPt), y: CGFloat(yPt), width: CGFloat(widthPt), height: CGFloat(boxH))
-            ctx.addRect(boxR, radiusPt: is1984 ? 0 : 6, fill: quoteBg, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 1.0 : 0, clipPt: clipPt, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: boxR.minX, y: boxR.minY, width: 3.5, height: boxR.height), radiusPt: is1984 ? 0 : 1.75, fill: accentInk, clipPt: clipPt, bypassEraMorph: true)
-            _ = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 14, yPt: yPt + 6, maxW: innerW, sizePt: 12.0, lineH: 17.0, clipPt: clipPt, is1984: is1984, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
+            ctx.addRect(boxR, radiusPt: isMonochrome ? 0 : 6, fill: quoteBg, border: isMonochrome ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: isMonochrome ? 1.0 : 0, clipPt: clipPt, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: boxR.minX, y: boxR.minY, width: 3.5, height: boxR.height), radiusPt: isMonochrome ? 0 : 1.75, fill: accentInk, clipPt: clipPt, bypassStyleTransform: true)
+            _ = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 14, yPt: yPt + 6, maxW: innerW, sizePt: 12.0, lineH: 17.0, clipPt: clipPt, isMonochrome: isMonochrome, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
             return boxH
 
         case .bullet:
             let atoms = inlineAtoms(for: blockIndex, text: rawText, sizePt: 12.5, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 8, yPt: yPt + 1, maxW: max(100, widthPt - 10), sizePt: 12.5, lineH: 17.5, clipPt: clipPt, is1984: is1984, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt + 8, yPt: yPt + 1, maxW: max(100, widthPt - 10), sizePt: 12.5, lineH: 17.5, clipPt: clipPt, isMonochrome: isMonochrome, priInk: priInk, bodyInk: secInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
             return max(18.0, h + 4.0)
 
         case .paragraph:
             let atoms = inlineAtoms(for: blockIndex, text: rawText, sizePt: 12.5, atlas: ctx.atlas)
-            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt, yPt: yPt + 1, maxW: widthPt, sizePt: 12.5, lineH: 18.0, clipPt: clipPt, is1984: is1984, priInk: priInk, bodyInk: priInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
+            let h = drawWrappedAtoms(ctx: ctx, atoms: atoms, xPt: xPt, yPt: yPt + 1, maxW: widthPt, sizePt: 12.5, lineH: 18.0, clipPt: clipPt, isMonochrome: isMonochrome, priInk: priInk, bodyInk: priInk, accentInk: accentInk, chipBg: chipBg, dryRun: false)
             return max(18.0, h + 4.0)
 
         case .codeBlock:
@@ -1975,13 +1984,13 @@ public final class MobileMarkdown100MBLab {
             let headerH: Float = 22.0
             let boxH = headerH + Float(max(1, cb.wrappedLines.count)) * lineH + 10.0
             let boxR = CGRect(x: CGFloat(xPt), y: CGFloat(yPt), width: CGFloat(widthPt), height: CGFloat(boxH))
-            ctx.addRect(boxR, radiusPt: is1984 ? 0 : 8, fill: codeBg, border: codeBord, borderWidthPt: is1984 ? 1.25 : 0.75, clipPt: clipPt, bypassEraMorph: true)
+            ctx.addRect(boxR, radiusPt: isMonochrome ? 0 : 8, fill: codeBg, border: codeBord, borderWidthPt: isMonochrome ? 1.25 : 0.75, clipPt: clipPt, bypassStyleTransform: true)
 
             let langIdx = Int(block.langIndex)
             let langName = langIdx < Self.languageNames.count ? Self.languageNames[langIdx] : "Code"
             ctx.drawText(langName.uppercased(), xPt: xPt + 10, yPt: yPt + 5.5, role: .monoMedium, sizePt: 9.5, color: secInk, clipPt: boxR.intersection(clipPt))
-            let headSep = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.08))
-            ctx.addRect(CGRect(x: boxR.minX, y: boxR.minY + CGFloat(headerH), width: boxR.width, height: is1984 ? 1.0 : 0.5), fill: headSep, clipPt: clipPt, bypassEraMorph: true)
+            let headSep = isMonochrome ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.08))
+            ctx.addRect(CGRect(x: boxR.minX, y: boxR.minY + CGFloat(headerH), width: boxR.width, height: isMonochrome ? 1.0 : 0.5), fill: headSep, clipPt: clipPt, bypassStyleTransform: true)
 
             let codeClip = boxR.insetBy(dx: 8, dy: 2).intersection(clipPt)
             if !codeClip.isNull && !codeClip.isEmpty {
@@ -1989,7 +1998,7 @@ public final class MobileMarkdown100MBLab {
                 for toks in cb.wrappedLines {
                     var cx = xPt + 10
                     for tok in toks {
-                        let col = syntaxColor(for: tok.kind, is1984: is1984, isLight: cardIsLight)
+                        let col = syntaxColor(for: tok.kind, isMonochrome: isMonochrome, isLight: cardIsLight)
                         let w = ctx.drawText(tok.text, xPt: cx, yPt: ly, role: .mono, sizePt: 10.5, color: col, clipPt: codeClip)
                         cx += w
                     }
@@ -2000,8 +2009,8 @@ public final class MobileMarkdown100MBLab {
         }
     }
 
-    private func syntaxColor(for kind: SyntaxTokenKind, is1984: Bool, isLight: Bool) -> SIMD4<Float> {
-        if is1984 { return SIMD4(0, 0, 0, 1) }
+    private func syntaxColor(for kind: SyntaxTokenKind, isMonochrome: Bool, isLight: Bool) -> SIMD4<Float> {
+        if isMonochrome { return SIMD4(0, 0, 0, 1) }
         if isLight {
             switch kind {
             case .keyword: return SIMD4(0.58, 0.08, 0.42, 1.0)
@@ -2034,7 +2043,7 @@ public final class MobileMarkdown100MBLab {
         sizePt: CGFloat,
         lineH: Float,
         clipPt: CGRect,
-        is1984: Bool,
+        isMonochrome: Bool,
         priInk: SIMD4<Float>,
         bodyInk: SIMD4<Float>,
         accentInk: SIMD4<Float>,
@@ -2055,7 +2064,7 @@ public final class MobileMarkdown100MBLab {
                 switch atom.style {
                 case .code:
                     let chipR = CGRect(x: CGFloat(dx), y: CGFloat(curY - 1), width: CGFloat(min(maxW - curX, atom.widthPt - 2.0)), height: CGFloat(lineH - 2))
-                    ctx.addRect(chipR, radiusPt: is1984 ? 0 : 4, fill: chipBg, border: is1984 ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: is1984 ? 0.75 : 0, clipPt: clipPt, bypassEraMorph: true)
+                    ctx.addRect(chipR, radiusPt: isMonochrome ? 0 : 4, fill: chipBg, border: isMonochrome ? SIMD4(0, 0, 0, 1) : .zero, borderWidthPt: isMonochrome ? 0.75 : 0, clipPt: clipPt, bypassStyleTransform: true)
                     ctx.drawText(atom.text, xPt: dx + 4, yPt: curY + 1, role: .monoMedium, sizePt: max(9.5, sizePt - 1.0), color: priInk, maxWidthPt: CGFloat(max(8, maxW - curX - 8)), clipPt: clipPt)
                 case .bold:
                     ctx.drawText(atom.text, xPt: dx, yPt: curY, role: .semibold, sizePt: sizePt, color: priInk, maxWidthPt: CGFloat(max(8, maxW - curX)), clipPt: clipPt)

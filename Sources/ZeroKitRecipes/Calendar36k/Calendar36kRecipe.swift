@@ -1141,7 +1141,8 @@ public final class Calendar36kLab {
         let stressLabel = isStressTestRunning ? "Stop" : "Start 5s Test"
         let stressW = ceil(CGFloat(ctx.atlas.measureWidth(text: stressLabel, role: .semibold, sizePt: 11))) + 44
         let stressR = CGRect(x: rx - stressW, y: toolbarRect.minY + 4, width: stressW, height: 30)
-        ctx.button(
+        drawRecipeButton(
+            ctx: ctx,
             id: "lab13_stress",
             rect: stressR,
             label: stressLabel,
@@ -1158,7 +1159,8 @@ public final class Calendar36kLab {
 
         let todayW: CGFloat = 60
         let todayR = CGRect(x: rx - todayW, y: toolbarRect.minY + 4, width: todayW, height: 30)
-        ctx.button(
+        drawRecipeButton(
+            ctx: ctx,
             id: "lab13_today",
             rect: todayR,
             label: "Today",
@@ -1182,7 +1184,8 @@ public final class Calendar36kLab {
             if rx - pw < toolbarRightMinX + 6 { break }
             let pr = CGRect(x: rx - pw, y: toolbarRect.minY + 4, width: pw, height: 30)
             let isSel = abs(targetVisibleDays - daysVal) < 0.45
-            ctx.button(
+            drawRecipeButton(
+                ctx: ctx,
                 id: pid,
                 rect: pr,
                 label: lbl,
@@ -1207,7 +1210,8 @@ public final class Calendar36kLab {
         let allLbl = enabledCount == 12 ? "12 Calendars" : "\(enabledCount)/12 On"
         let allW = ceil(CGFloat(ctx.atlas.measureWidth(text: allLbl, role: .semibold, sizePt: 10.5))) + 18
         let allR = CGRect(x: fx, y: filterBarR.minY + 3, width: allW, height: 24)
-        ctx.button(
+        drawRecipeButton(
+            ctx: ctx,
             id: "lab13_cal_all",
             rect: allR,
             label: allLbl,
@@ -1595,13 +1599,14 @@ public final class Calendar36kLab {
             ctx.drawText("\(cal.name) · \(timeStr)", xPt: Float(inspR.minX + 20), yPt: Float(inspR.minY + 30), role: .monoMedium, sizePt: 10, color: ctx.palette.textSecondary, maxWidthPt: inspW - 122, clipPt: inspR, layer: .overlay)
 
             let extR = CGRect(x: inspR.maxX - 88, y: inspR.midY - 13, width: 52, height: 26)
-            ctx.button(id: "lab13_insp_extend", rect: extR, label: "+30m", style: .subtle, isHovered: hoveredID == "lab13_insp_extend", fontSizePt: 10.5, radiusPt: 13, layer: .overlay, zOrder: 90)
+            drawRecipeButton(ctx: ctx, id: "lab13_insp_extend", rect: extR, label: "+30m", style: .subtle, isHovered: hoveredID == "lab13_insp_extend", fontSizePt: 10.5, radiusPt: 13, layer: .overlay, zOrder: 90)
             let clsR = CGRect(x: inspR.maxX - 32, y: inspR.midY - 11, width: 22, height: 22)
-            ctx.button(id: "lab13_insp_close", rect: clsR, label: "", symbol: "xmark", style: .subtle, isHovered: hoveredID == "lab13_insp_close", accessibilityLabel: "Close Event Inspector", fontSizePt: 10, radiusPt: 11, layer: .overlay, zOrder: 90)
+            drawRecipeButton(ctx: ctx, id: "lab13_insp_close", rect: clsR, label: "", symbol: "xmark", style: .subtle, isHovered: hoveredID == "lab13_insp_close", accessibilityLabel: "Close Event Inspector", fontSizePt: 10, radiusPt: 11, layer: .overlay, zOrder: 90)
         }
 
         // MARK: 9. Crisp Vertical & Horizontal Scrollbars (scrub all 24h & all 365 days!)
-        ctx.scrollbar(
+        drawRecipeScrollbar(
+            ctx: ctx,
             id: "sb_lab13_y",
             trackRect: CGRect(x: cardR.maxX - sbThick + 1, y: gridViewport.minY + 4, width: sbThick - 3, height: max(24, gridViewport.height - 8)),
             contentExtent: Float(totalH),
@@ -1611,7 +1616,8 @@ public final class Calendar36kLab {
             isHovered: hoveredID == "sb_lab13_y",
             layer: .glassChrome
         )
-        ctx.scrollbar(
+        drawRecipeScrollbar(
+            ctx: ctx,
             id: "sb_lab13_x",
             trackRect: CGRect(x: gridViewport.minX + 4, y: cardR.maxY - sbThick + 1, width: max(24, gridViewport.width - 8), height: sbThick - 3),
             contentExtent: Float(totalW),
@@ -1754,113 +1760,116 @@ public final class Calendar36kLab {
         _ zOrder: Int
     ) -> Void
 
+    /// Generic visual theme for compact mobile rendering (defaults to modern Liquid Glass Light/Dark).
+    public struct MobileTheme: Sendable {
+        public var cardIsLight: Bool
+        public var isMonochrome: Bool
+        public var useContinuousCorners: Bool
+        public var useGlassInspector: Bool
+        public var hardShadow: Bool
+        public var whiteBevelShadow: Bool
+        public var softShadow: Bool
+        public var cardBg: SIMD4<Float>
+        public var headerBg: SIMD4<Float>
+        public var headerBotBg: SIMD4<Float>?
+        public var cardBorder: SIMD4<Float>
+        public var cardRadius: Float
+        public var cardBorderW: Float
+
+        public init(
+            cardIsLight: Bool,
+            isMonochrome: Bool = false,
+            useContinuousCorners: Bool = true,
+            useGlassInspector: Bool = true,
+            hardShadow: Bool = false,
+            whiteBevelShadow: Bool = false,
+            softShadow: Bool = true,
+            cardBg: SIMD4<Float>,
+            headerBg: SIMD4<Float>,
+            headerBotBg: SIMD4<Float>? = nil,
+            cardBorder: SIMD4<Float>,
+            cardRadius: Float = 14,
+            cardBorderW: Float = 0.75
+        ) {
+            self.cardIsLight = cardIsLight
+            self.isMonochrome = isMonochrome
+            self.useContinuousCorners = useContinuousCorners
+            self.useGlassInspector = useGlassInspector
+            self.hardShadow = hardShadow
+            self.whiteBevelShadow = whiteBevelShadow
+            self.softShadow = softShadow
+            self.cardBg = cardBg
+            self.headerBg = headerBg
+            self.headerBotBg = headerBotBg
+            self.cardBorder = cardBorder
+            self.cardRadius = cardRadius
+            self.cardBorderW = cardBorderW
+        }
+
+        public static func modern(isLightMode: Bool) -> MobileTheme {
+            MobileTheme(
+                cardIsLight: isLightMode,
+                cardBg: isLightMode ? SIMD4(0.990, 0.992, 0.996, 1.0) : SIMD4(0.088, 0.094, 0.110, 1.0),
+                headerBg: isLightMode ? SIMD4(0.955, 0.960, 0.972, 1.0) : SIMD4(0.118, 0.125, 0.146, 1.0),
+                headerBotBg: nil,
+                cardBorder: isLightMode ? SIMD4(0, 0, 0, 0.10) : SIMD4(1, 1, 1, 0.11),
+                cardRadius: 14,
+                cardBorderW: 0.75
+            )
+        }
+    }
+
     public func buildMobileScene(
         ctx: RenderContext,
         gridCardRect cardR: CGRect,
-        eraProgress: Float,
+        theme: MobileTheme? = nil,
         pressedID: String?,
         drawButton: MobileButtonDrawer? = nil
     ) {
         ensureDataLoaded()
 
-        let p = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
-        let is1984 = (p < 0.5)
-        let is2001 = (p >= 0.5 && p < 1.5)
-        let isIOS1 = (p >= 1.5 && p < 2.5)
-        let isIOS6 = (p >= 2.5 && p < 3.5)
-        let isIOS7 = (p >= 3.5 && p < 4.5)
-        let isModern = (p >= 4.5)
+        let th = theme ?? .modern(isLightMode: ctx.isLightMode)
+        let isMono = th.isMonochrome
+        let cardIsLight = th.cardIsLight
+        let cardBg = th.cardBg
+        let headerBg = th.headerBg
+        let headerBotBg = th.headerBotBg
+        let cardBorder = th.cardBorder
+        let cardRadius = th.cardRadius
+        let cardBorderW = th.cardBorderW
 
-        let cardIsLight: Bool
-        let cardBg: SIMD4<Float>
-        let headerBg: SIMD4<Float>
-        let headerBotBg: SIMD4<Float>?
-        let cardBorder: SIMD4<Float>
-        let cardRadius: Float
-        let cardBorderW: Float
-
-        if is1984 {
-            cardIsLight = true
-            cardBg = SIMD4(1, 1, 1, 1)
-            headerBg = SIMD4(1, 1, 1, 1)
-            headerBotBg = nil
-            cardBorder = SIMD4(0, 0, 0, 1)
-            cardRadius = 0
-            cardBorderW = 1.5
-        } else if is2001 {
-            cardIsLight = true
-            cardBg = SIMD4(0.992, 0.994, 0.998, 1)
-            headerBg = SIMD4(0.945, 0.958, 0.980, 1)
-            headerBotBg = SIMD4(0.885, 0.905, 0.940, 1)
-            cardBorder = SIMD4(0.64, 0.71, 0.80, 0.96)
-            cardRadius = 8
-            cardBorderW = 1.0
-        } else if isIOS1 {
-            cardIsLight = true
-            cardBg = SIMD4(1, 1, 1, 1)
-            headerBg = SIMD4(0.940, 0.952, 0.970, 1)
-            headerBotBg = SIMD4(0.870, 0.888, 0.916, 1)
-            cardBorder = SIMD4(0.663, 0.686, 0.710, 1.0)
-            cardRadius = 10
-            cardBorderW = 1.0
-        } else if isIOS6 {
-            cardIsLight = ctx.isLightMode
-            cardBg = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.118, 0.130, 0.158, 1.0)
-            headerBg = cardIsLight ? SIMD4(0.945, 0.955, 0.972, 1) : SIMD4(0.165, 0.180, 0.214, 1.0)
-            headerBotBg = cardIsLight ? SIMD4(0.880, 0.896, 0.922, 1) : SIMD4(0.125, 0.138, 0.168, 1.0)
-            cardBorder = cardIsLight ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.04, 0.05, 0.07, 0.96)
-            cardRadius = 10
-            cardBorderW = 1.0
-        } else if isIOS7 {
-            cardIsLight = ctx.isLightMode
-            cardBg = cardIsLight ? SIMD4(1, 1, 1, 1) : SIMD4(0.105, 0.105, 0.114, 1.0)
-            headerBg = cardIsLight ? SIMD4(0.972, 0.972, 0.978, 1) : SIMD4(0.135, 0.135, 0.146, 1.0)
-            headerBotBg = nil
-            cardBorder = cardIsLight ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
-            cardRadius = 9
-            cardBorderW = 0.5
-        } else {
-            cardIsLight = ctx.isLightMode
-            cardBg = cardIsLight ? SIMD4(0.990, 0.992, 0.996, 1.0) : SIMD4(0.088, 0.094, 0.110, 1.0)
-            headerBg = cardIsLight ? SIMD4(0.955, 0.960, 0.972, 1.0) : SIMD4(0.118, 0.125, 0.146, 1.0)
-            headerBotBg = nil
-            cardBorder = cardIsLight ? SIMD4(0, 0, 0, 0.10) : SIMD4(1, 1, 1, 0.11)
-            cardRadius = 14
-            cardBorderW = 0.75
-        }
-
-        let primaryInk: SIMD4<Float> = is1984
+        let primaryInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.06, 0.07, 0.10, 0.98) : SIMD4(0.95, 0.96, 0.99, 0.98))
-        let secondaryInk: SIMD4<Float> = is1984
+        let secondaryInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.88)
             : (cardIsLight ? SIMD4(0.26, 0.29, 0.36, 0.96) : SIMD4(0.76, 0.80, 0.88, 0.96))
-        let mutedInk: SIMD4<Float> = is1984
+        let mutedInk: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.84)
             : (cardIsLight ? SIMD4(0.30, 0.33, 0.40, 0.96) : SIMD4(0.74, 0.78, 0.85, 0.96))
-        let accentCol: SIMD4<Float> = is1984
+        let accentCol: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 1)
             : (cardIsLight ? SIMD4(0.0, 0.36, 0.82, 1.0) : SIMD4(0.32, 0.72, 1.0, 1.0))
 
-        let gridLine: SIMD4<Float> = is1984
+        let gridLine: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.22)
             : (cardIsLight ? SIMD4(0, 0, 0, 0.08) : SIMD4(1, 1, 1, 0.08))
-        let halfLine: SIMD4<Float> = is1984
+        let halfLine: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.10)
             : (cardIsLight ? SIMD4(0, 0, 0, 0.038) : SIMD4(1, 1, 1, 0.036))
-        let dayDiv: SIMD4<Float> = is1984
+        let dayDiv: SIMD4<Float> = isMono
             ? SIMD4(0, 0, 0, 0.55)
             : (cardIsLight ? SIMD4(0, 0, 0, 0.11) : SIMD4(1, 1, 1, 0.10))
 
         // Card Container
-        if is1984 {
-            ctx.addRect(cardR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), layer: .cards, bypassEraMorph: true)
-        } else if isIOS1 || (isIOS6 && cardIsLight) {
-            ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), layer: .cards, bypassEraMorph: true)
-        } else if isModern || is2001 {
+        if th.hardShadow {
+            ctx.addRect(cardR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.88), layer: .cards, bypassStyleTransform: true)
+        } else if th.whiteBevelShadow {
+            ctx.addRect(cardR.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), layer: .cards, bypassStyleTransform: true)
+        } else if th.softShadow {
             ctx.addSoftShadow(cardR, radiusPt: cardRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, cardIsLight ? 0.09 : 0.34), occluderOpaque: true, layer: .cards)
         }
-        ctx.addRect(cardR, radiusPt: cardRadius, fill: cardBg, border: cardBorder, borderWidthPt: cardBorderW, continuous: isModern, layer: .cards, bypassEraMorph: true)
+        ctx.addRect(cardR, radiusPt: cardRadius, fill: cardBg, border: cardBorder, borderWidthPt: cardBorderW, continuous: th.useContinuousCorners, layer: .cards, bypassStyleTransform: true)
 
         let gutterW: CGFloat = 46
         let headerH: CGFloat = min(46, max(28, cardR.height * 0.35))
@@ -1914,9 +1923,9 @@ public final class Calendar36kLab {
         // Sticky Top Header & Left Gutter Divider
         let innerClip = cardR.insetBy(dx: 1, dy: 1)
         let headerBarR = CGRect(x: cardR.minX + 1, y: cardR.minY + 1, width: cardR.width - 2, height: headerH - 1)
-        ctx.addRect(headerBarR, radiusPt: 0, fill: headerBg, fillBottom: headerBotBg, clipPt: innerClip, layer: .cards, bypassEraMorph: true)
-        ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY + headerH - 1, width: cardR.width, height: is1984 ? 1.25 : 1.0), fill: is1984 ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassEraMorph: true)
-        ctx.addRect(CGRect(x: cardR.minX + gutterW - 1, y: cardR.minY, width: is1984 ? 1.25 : 1.0, height: cardR.height), fill: is1984 ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassEraMorph: true)
+        ctx.addRect(headerBarR, radiusPt: 0, fill: headerBg, fillBottom: headerBotBg, clipPt: innerClip, layer: .cards, bypassStyleTransform: true)
+        ctx.addRect(CGRect(x: cardR.minX, y: cardR.minY + headerH - 1, width: cardR.width, height: isMono ? 1.25 : 1.0), fill: isMono ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassStyleTransform: true)
+        ctx.addRect(CGRect(x: cardR.minX + gutterW - 1, y: cardR.minY, width: isMono ? 1.25 : 1.0, height: cardR.height), fill: isMono ? SIMD4(0, 0, 0, 1) : dayDiv, layer: .cards, bypassStyleTransform: true)
 
         let leadMeta = Self.dayHeaders[firstDay]
         let isCompactHead = headerH < 40
@@ -1924,10 +1933,10 @@ public final class Calendar36kLab {
         ctx.drawText("2026", xPt: Float(cardR.minX + 7), yPt: Float(cardR.minY + (isCompactHead ? 16.0 : 25)), role: .monoMedium, sizePt: isCompactHead ? 8.5 : 9.5, color: mutedInk, clipPt: headerBarR, layer: .cards)
 
         let headerClip = CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: headerH)
-        let weekendBg = is1984
+        let weekendBg = isMono
             ? SIMD4<Float>(0, 0, 0, 0.04)
             : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.024) : SIMD4<Float>(1, 1, 1, 0.020))
-        let todayColBg = is1984
+        let todayColBg = isMono
             ? SIMD4<Float>(0, 0, 0, 0.03)
             : SIMD4<Float>(accentCol.x, accentCol.y, accentCol.z, cardIsLight ? 0.045 : 0.060)
         let topLblSz: CGFloat = isCompactHead ? 8.5 : 9.5
@@ -1944,11 +1953,11 @@ public final class Calendar36kLab {
             let meta = Self.dayHeaders[day]
 
             if isToday {
-                ctx.addRect(colR, fill: todayColBg, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                ctx.addRect(colR, fill: todayColBg, clipPt: gridViewport, layer: .cards, bypassStyleTransform: true)
             } else if meta.isWeekend {
-                ctx.addRect(colR, fill: weekendBg, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                ctx.addRect(colR, fill: weekendBg, clipPt: gridViewport, layer: .cards, bypassStyleTransform: true)
             }
-            ctx.addRect(CGRect(x: round(x), y: cardR.minY + 4, width: 1, height: cardR.height - 6), fill: dayDiv, clipPt: CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: cardR.height), layer: .cards, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: round(x), y: cardR.minY + 4, width: 1, height: cardR.height - 6), fill: dayDiv, clipPt: CGRect(x: gridViewport.minX, y: cardR.minY, width: gridViewport.width, height: cardR.height), layer: .cards, bypassStyleTransform: true)
 
             let topLbl = dayW < 54 ? String(meta.weekday.prefix(1)) : ((meta.domInt == 1 || day == firstDay) && dayW >= 78 ? meta.weekdayMonth : meta.weekday)
             let topW = Float(ctx.atlas.measureWidth(text: topLbl, role: .semibold, sizePt: topLblSz))
@@ -1957,8 +1966,8 @@ public final class Calendar36kLab {
 
             let numW = Float(ctx.atlas.measureWidth(text: meta.domStr, role: .bold, sizePt: dayNumSz))
             if isToday {
-                let todayPillFill = is1984 ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.0, 0.35, 0.80, 1.0)
-                ctx.addRect(CGRect(x: x + dayW * 0.5 - pillSz * 0.5, y: pillY, width: pillSz, height: pillSz), radiusPt: is1984 ? 0 : Float(pillSz * 0.5), fill: todayPillFill, clipPt: headerClip, layer: .cards, bypassEraMorph: true)
+                let todayPillFill = isMono ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.0, 0.35, 0.80, 1.0)
+                ctx.addRect(CGRect(x: x + dayW * 0.5 - pillSz * 0.5, y: pillY, width: pillSz, height: pillSz), radiusPt: isMono ? 0 : Float(pillSz * 0.5), fill: todayPillFill, clipPt: headerClip, layer: .cards, bypassStyleTransform: true)
                 ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: SIMD4(1, 1, 1, 1), clipPt: headerClip, layer: .cards)
             } else {
                 ctx.drawText(meta.domStr, xPt: midX - numW * 0.5, yPt: dayNumY, role: .bold, sizePt: dayNumSz, color: meta.isWeekend ? secondaryInk : primaryInk, clipPt: headerClip, layer: .cards)
@@ -1976,9 +1985,9 @@ public final class Calendar36kLab {
         for h in firstHour...lastHour {
             let y = gridViewport.minY + CGFloat(h) * hourH - offY
             if h < 24 {
-                ctx.addRect(CGRect(x: gridViewport.minX, y: round(y), width: gridViewport.width, height: 1), fill: gridLine, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: gridViewport.minX, y: round(y), width: gridViewport.width, height: 1), fill: gridLine, clipPt: gridViewport, layer: .cards, bypassStyleTransform: true)
                 if hourH >= 48 {
-                    ctx.addRect(CGRect(x: gridViewport.minX, y: round(y + hourH * 0.5), width: gridViewport.width, height: 1), fill: halfLine, clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: gridViewport.minX, y: round(y + hourH * 0.5), width: gridViewport.width, height: 1), fill: halfLine, clipPt: gridViewport, layer: .cards, bypassStyleTransform: true)
                 }
             }
             if h > 0 && h < 24 {
@@ -1993,12 +2002,12 @@ public final class Calendar36kLab {
 
         // Draw current-time hairline strictly BENEATH event cards & text so event glyphs never lose contrast!
         let nowY = gridViewport.minY + CGFloat(Self.nowMinuteOfDay) / 60.0 * hourH - offY
-        let nowCol = is1984 ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.78, 0.12, 0.12, 1.0)
+        let nowCol = isMono ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(0.78, 0.12, 0.12, 1.0)
         if nowY >= gridViewport.minY - 8 && nowY <= gridViewport.maxY + 8 {
-            ctx.addRect(CGRect(x: gridViewport.minX, y: round(nowY), width: gridViewport.width, height: 1.5), fill: SIMD4(nowCol.x, nowCol.y, nowCol.z, is1984 ? 0.85 : 0.72), clipPt: gridViewport, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: gridViewport.minX, y: round(nowY), width: gridViewport.width, height: 1.5), fill: SIMD4(nowCol.x, nowCol.y, nowCol.z, isMono ? 0.85 : 0.72), clipPt: gridViewport, layer: .cards, bypassStyleTransform: true)
         }
 
-        // Direct GPU Instanced Event Cards (36,500 Events · 0 MB Cache · Full 6-Era Fidelity!)
+        // Direct GPU Instanced Event Cards (36,500 Events · 0 MB Cache)
         lastRenderedSegments.removeAll(keepingCapacity: true)
         var visTotal = 0
         var renderedCards = 0
@@ -2031,7 +2040,7 @@ public final class Calendar36kLab {
                     let sc = CGFloat(0.88 + 0.12 * vis)
                     let er = CGRect(x: rawR.midX - rawR.width * sc * 0.5, y: rawR.midY - rawR.height * sc * 0.5, width: rawR.width * sc, height: rawR.height * sc)
                     if er.maxY < gridViewport.minY || er.minY > gridViewport.maxY || er.maxX < gridViewport.minX || er.minX > gridViewport.maxX { continue }
-                    drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: false, is1984: is1984, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: false)
+                    drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: false, isMonochrome: isMono, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: false)
                 }
             }
 
@@ -2070,7 +2079,7 @@ public final class Calendar36kLab {
 
                 lastRenderedSegments.append((seg, er))
                 renderedCards += 1
-                drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: selectedEventID == seg.eventID, is1984: is1984, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: emitPerCardHitRegions)
+                drawMobileEventCard(ctx: ctx, seg: seg, ev: ev, rect: er, clip: gridViewport, isSelected: selectedEventID == seg.eventID, isMonochrome: isMono, cardIsLight: cardIsLight, cardOpacity: vis, registerHit: emitPerCardHitRegions)
             }
         }
         lastVisibleEventCount = visTotal
@@ -2084,36 +2093,36 @@ public final class Calendar36kLab {
         if nowY >= gridViewport.minY - 8 && nowY <= gridViewport.maxY + 8 {
             if Self.todayDayIndex >= firstDay && Self.todayDayIndex <= lastDay {
                 let todayX = gridViewport.minX + CGFloat(Self.todayDayIndex) * dayW - offX
-                ctx.addRect(CGRect(x: todayX - 3.5, y: round(nowY) - 3.5, width: 7, height: 7), radiusPt: is1984 ? 0 : 3.5, fill: nowCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: todayX - 3.5, y: round(nowY) - 3.5, width: 7, height: 7), radiusPt: isMono ? 0 : 3.5, fill: nowCol, clipPt: gridViewport, layer: .cardOverlays, bypassStyleTransform: true)
             }
             let nowPill = CGRect(x: cardR.minX + 3, y: round(nowY) - 8, width: gutterW - 7, height: 16)
-            ctx.addRect(nowPill, radiusPt: is1984 ? 0 : 8, fill: nowCol, clipPt: gutterClip, layer: .cardOverlays, bypassEraMorph: true)
+            ctx.addRect(nowPill, radiusPt: isMono ? 0 : 8, fill: nowCol, clipPt: gutterClip, layer: .cardOverlays, bypassStyleTransform: true)
             let nowTxt = "10:38"
             let nw = Float(ctx.atlas.measureWidth(text: nowTxt, role: .monoMedium, sizePt: 8.5))
             ctx.drawText(nowTxt, xPt: Float(nowPill.midX) - nw * 0.5, yPt: Float(nowPill.midY - 5.0), role: .monoMedium, sizePt: 8.5, color: SIMD4(1, 1, 1, 1), clipPt: gutterClip, layer: .cardOverlays)
         }
 
         // Subtle Overlay Scroll Indicators (Vertical & Horizontal)
-        let sbCol = is1984 ? SIMD4<Float>(0, 0, 0, 0.65) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.25) : SIMD4<Float>(1, 1, 1, 0.28))
+        let sbCol = isMono ? SIMD4<Float>(0, 0, 0, 0.65) : (cardIsLight ? SIMD4<Float>(0, 0, 0, 0.25) : SIMD4<Float>(1, 1, 1, 0.28))
         if scrollY.maxOffset > 1 {
             let trackH = max(24, gridViewport.height - 12)
             let thumbH = max(22, trackH * min(1, gridViewport.height / max(1, totalH)))
             let frac = CGFloat(max(0, min(1, scrollY.offset / max(1, scrollY.maxOffset))))
-            ctx.addRect(CGRect(x: cardR.maxX - 4.5, y: gridViewport.minY + 6 + (trackH - thumbH) * frac, width: 2.5, height: thumbH), radiusPt: is1984 ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: cardR.maxX - 4.5, y: gridViewport.minY + 6 + (trackH - thumbH) * frac, width: 2.5, height: thumbH), radiusPt: isMono ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassStyleTransform: true)
         }
         if scrollX.maxOffset > 1 {
             let trackW = max(24, gridViewport.width - 12)
             let thumbW = max(22, trackW * min(1, gridViewport.width / max(1, totalW)))
             let frac = CGFloat(max(0, min(1, scrollX.offset / max(1, scrollX.maxOffset))))
-            ctx.addRect(CGRect(x: gridViewport.minX + 6 + (trackW - thumbW) * frac, y: cardR.maxY - 4.5, width: thumbW, height: 2.5), radiusPt: is1984 ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: gridViewport.minX + 6 + (trackW - thumbW) * frac, y: cardR.maxY - 4.5, width: thumbW, height: 2.5), radiusPt: isMono ? 0 : 1.25, fill: sbCol, clipPt: gridViewport, layer: .cardOverlays, bypassStyleTransform: true)
         }
 
-        // Floating Era-Adapted Event Inspector Pill (strictly inside gridViewport — zero overlap with Era bar!)
+        // Floating Event Inspector Pill (strictly inside gridViewport)
         lastInspectorRectPt = .zero
         if let eid = selectedEventID, eid >= 0 && eid < events.count, gridViewport.height >= 48 {
             let ev = events[eid]
             let cal = Self.calendars[ev.calendarIndex]
-            let col = is1984 ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? cal.colorLight : cal.colorDark)
+            let col = isMono ? SIMD4<Float>(0, 0, 0, 1) : (cardIsLight ? cal.colorLight : cal.colorDark)
             let inspW: CGFloat = min(336, max(120, gridViewport.width - 12))
             let inspH: CGFloat = min(58, max(38, gridViewport.height - 8))
             let inspY = max(gridViewport.minY + 4, gridViewport.maxY - inspH - 8)
@@ -2121,19 +2130,19 @@ public final class Calendar36kLab {
             lastInspectorRectPt = inspR
             // Register full-surface consuming hit blocker above events (z=22) and below action buttons (z=90)!
             ctx.registerHit(HitRegion(id: "lab13_insp_bg", rectPt: inspR, zOrder: 85, role: .group, label: "Selected event: \(ev.title)", isInteractive: true))
-            if is1984 {
-                ctx.addRect(inspR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.9), layer: .overlay, bypassEraMorph: true)
-                ctx.addRect(inspR, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.5, layer: .overlay, bypassEraMorph: true)
-            } else if isModern {
+            if isMono {
+                ctx.addRect(inspR.offsetBy(dx: 2, dy: 2), radiusPt: 0, fill: SIMD4(0, 0, 0, 0.9), layer: .overlay, bypassStyleTransform: true)
+                ctx.addRect(inspR, radiusPt: 0, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 1), borderWidthPt: 1.5, layer: .overlay, bypassStyleTransform: true)
+            } else if th.useGlassInspector {
                 ctx.addSoftShadow(inspR, radiusPt: 14, sigmaPt: 12, offsetYPt: 4, color: SIMD4(0, 0, 0, cardIsLight ? 0.16 : 0.44), layer: .overlay)
                 ctx.addLiquidGlass(inspR, radiusPt: 14, layer: .overlay)
                 let scrim = cardIsLight ? SIMD4<Float>(0.98, 0.985, 0.995, 0.88) : SIMD4<Float>(0.08, 0.09, 0.115, 0.90)
-                ctx.addRect(inspR.insetBy(dx: 1, dy: 1), radiusPt: 13, fill: scrim, continuous: true, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(inspR.insetBy(dx: 1, dy: 1), radiusPt: 13, fill: scrim, continuous: true, layer: .overlay, bypassStyleTransform: true)
             } else {
                 ctx.addSoftShadow(inspR, radiusPt: 10, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, cardIsLight ? 0.16 : 0.42), layer: .overlay)
-                ctx.addRect(inspR, radiusPt: 10, fill: cardBg, border: cardBorder, borderWidthPt: max(1.0, cardBorderW), layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(inspR, radiusPt: 10, fill: cardBg, border: cardBorder, borderWidthPt: max(1.0, cardBorderW), layer: .overlay, bypassStyleTransform: true)
             }
-            ctx.addRect(CGRect(x: inspR.minX + 9, y: inspR.minY + 11, width: 3.5, height: inspH - 22), radiusPt: is1984 ? 0 : 1.75, fill: col, layer: .overlay, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: inspR.minX + 9, y: inspR.minY + 11, width: 3.5, height: inspH - 22), radiusPt: isMono ? 0 : 1.75, fill: col, layer: .overlay, bypassStyleTransform: true)
 
             let meta = Self.dayHeaders[ev.dayIndex]
             let endMinMod = (ev.startMinute + ev.durationMinutes) % 1440
@@ -2149,8 +2158,8 @@ public final class Calendar36kLab {
                 drawButton(ctx, "lab13_insp_extend", extR, "+30m", nil, false, pressedID == "lab13_insp_extend", 10.5, 15, inspR, .overlay, 90)
                 drawButton(ctx, "lab13_insp_close", clsR, "", "xmark", false, pressedID == "lab13_insp_close", 11.0, 15, inspR, .overlay, 90)
             } else {
-                ctx.button(id: "lab13_insp_extend", rect: extR, label: "+30m", style: .subtle, isHovered: pressedID == "lab13_insp_extend", fontSizePt: 10.5, radiusPt: 15, layer: .overlay, zOrder: 90)
-                ctx.button(id: "lab13_insp_close", rect: clsR, label: "", symbol: "xmark", style: .subtle, isHovered: pressedID == "lab13_insp_close", accessibilityLabel: "Close Event Inspector", fontSizePt: 11.0, radiusPt: 15, layer: .overlay, zOrder: 90)
+                drawRecipeButton(ctx: ctx, id: "lab13_insp_extend", rect: extR, label: "+30m", style: .subtle, isHovered: pressedID == "lab13_insp_extend", fontSizePt: 10.5, radiusPt: 15, layer: .overlay, zOrder: 90)
+                drawRecipeButton(ctx: ctx, id: "lab13_insp_close", rect: clsR, label: "", symbol: "xmark", style: .subtle, isHovered: pressedID == "lab13_insp_close", accessibilityLabel: "Close Event Inspector", fontSizePt: 11.0, radiusPt: 15, layer: .overlay, zOrder: 90)
             }
         }
     }
@@ -2162,23 +2171,23 @@ public final class Calendar36kLab {
         rect er: CGRect,
         clip: CGRect,
         isSelected: Bool,
-        is1984: Bool,
+        isMonochrome: Bool,
         cardIsLight: Bool,
         cardOpacity: Float,
         registerHit: Bool
     ) {
         let cal = Self.calendars[seg.calendarIndex]
         let col = cardIsLight ? cal.colorLight : cal.colorDark
-        let radius: Float = is1984 ? 0 : (er.width >= 26 ? 5.0 : 3.0)
+        let radius: Float = isMonochrome ? 0 : (er.width >= 26 ? 5.0 : 3.0)
 
-        if is1984 {
+        if isMonochrome {
             let fill = isSelected ? SIMD4<Float>(0, 0, 0, cardOpacity) : SIMD4<Float>(1, 1, 1, cardOpacity)
             let bord = SIMD4<Float>(0, 0, 0, cardOpacity)
-            ctx.addRect(er, radiusPt: 0, fill: fill, border: bord, borderWidthPt: isSelected ? 1.5 : 1.0, clipPt: clip, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(er, radiusPt: 0, fill: fill, border: bord, borderWidthPt: isSelected ? 1.5 : 1.0, clipPt: clip, layer: .cards, bypassStyleTransform: true)
             let barInset: CGFloat = min(1.0, er.width * 0.15)
             let barW: CGFloat = min(er.width >= 20 ? 3.0 : 2.0, max(0.5, er.width - barInset * 2))
             let stripeClip = er.intersection(clip)
-            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 1, width: barW, height: max(3.0, er.height - 2.0)), radiusPt: 0, fill: isSelected ? SIMD4(1, 1, 1, cardOpacity) : SIMD4(0, 0, 0, cardOpacity), clipPt: stripeClip, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 1, width: barW, height: max(3.0, er.height - 2.0)), radiusPt: 0, fill: isSelected ? SIMD4(1, 1, 1, cardOpacity) : SIMD4(0, 0, 0, cardOpacity), clipPt: stripeClip, layer: .cards, bypassStyleTransform: true)
 
             let cardClip = er.insetBy(dx: 1, dy: 1).intersection(clip)
             if !cardClip.isNull && er.width >= 22 && cardClip.height >= 12 {
@@ -2197,12 +2206,12 @@ public final class Calendar36kLab {
         } else {
             let fillAlpha: Float = (isSelected ? (cardIsLight ? 0.28 : 0.38) : (cardIsLight ? 0.15 : 0.21)) * cardOpacity
             let bordAlpha: Float = (isSelected ? 0.95 : 0.42) * cardOpacity
-            ctx.addRect(er, radiusPt: radius, fill: SIMD4(col.x, col.y, col.z, fillAlpha), border: SIMD4(col.x, col.y, col.z, bordAlpha), borderWidthPt: isSelected ? 1.5 : 0.75, clipPt: clip, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(er, radiusPt: radius, fill: SIMD4(col.x, col.y, col.z, fillAlpha), border: SIMD4(col.x, col.y, col.z, bordAlpha), borderWidthPt: isSelected ? 1.5 : 0.75, clipPt: clip, layer: .cards, bypassStyleTransform: true)
 
             let barInset: CGFloat = min(1.5, er.width * 0.15)
             let barW: CGFloat = min(er.width >= 20 ? 3.0 : 2.0, max(0.5, er.width - barInset * 2))
             let stripeClip = er.intersection(clip)
-            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 2.5, width: barW, height: max(4.0, er.height - 5.0)), radiusPt: 0, fill: SIMD4(col.x, col.y, col.z, cardOpacity), clipPt: stripeClip, layer: .cards, bypassEraMorph: true)
+            ctx.addRect(CGRect(x: er.minX + barInset, y: er.minY + 2.5, width: barW, height: max(4.0, er.height - 5.0)), radiusPt: 0, fill: SIMD4(col.x, col.y, col.z, cardOpacity), clipPt: stripeClip, layer: .cards, bypassStyleTransform: true)
 
             let cardClip = er.insetBy(dx: 1, dy: 1).intersection(clip)
             if !cardClip.isNull && er.width >= 22 && cardClip.height >= 12 {
@@ -2241,5 +2250,149 @@ public final class Calendar36kLab {
                 isSelected: isSelected
             ))
         }
+    }
+
+    // MARK: - Self-Contained Standalone UI Helpers (Zero Dependency on UIPrimitives.swift)
+
+    private enum RecipeButtonStyle {
+        case primary
+        case subtle
+        case glass
+        case accent
+    }
+
+    private func drawRecipeButton(
+        ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        label: String,
+        symbol: String? = nil,
+        style: RecipeButtonStyle = .subtle,
+        isSelected: Bool = false,
+        isHovered: Bool = false,
+        role: AXRole = .button,
+        accessibilityLabel: String? = nil,
+        groupID: String? = nil,
+        fontSizePt: CGFloat = 12.5,
+        radiusPt: Float? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 10
+    ) {
+        let radius = radiusPt ?? (style == .glass ? Float(rect.height * 0.5) : 8.0)
+        let textColor: SIMD4<Float>
+        var textVibrancy: GlyphVibrancy = .none
+        let textRole: FontRole = (style == .glass) ? .semibold : .medium
+        switch style {
+        case .primary:
+            let effLight = ctx.palette.isLight
+            let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
+            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
+            ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
+            textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
+        case .accent:
+            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
+            ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
+            textColor = SIMD4<Float>(1, 1, 1, 0.98)
+        case .glass:
+            let tint: SIMD4<Float>
+            let glassBorder: SIMD4<Float>
+            if isSelected {
+                tint = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.isLightMode ? 0.24 : 0.30)
+                glassBorder = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55)
+            } else if ctx.isLightMode {
+                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : SIMD4<Float>(1, 1, 1, 0.08)
+                glassBorder = SIMD4<Float>(0.08, 0.10, 0.14, 0.22)
+            } else {
+                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(1, 1, 1, 0.06)
+                glassBorder = ctx.palette.glassBorder
+            }
+            ctx.addLiquidGlass(rect, radiusPt: radius, tint: tint, border: glassBorder, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
+            if isSelected {
+                textColor = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.92) : SIMD4<Float>(1, 1, 1, 1)
+            } else {
+                let vp = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                textColor = vp.color
+                textVibrancy = vp.vibrancy
+            }
+        case .subtle:
+            let baseFill: SIMD4<Float> = isSelected
+                ? ctx.palette.accentSoft
+                : (isHovered ? (ctx.palette.isLight ? SIMD4(0.06, 0.07, 0.10, 0.10) : SIMD4(1, 1, 1, 0.12)) : ctx.palette.surfaceSubtle)
+            let border = isSelected ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : ctx.palette.border
+            ctx.addRect(rect, radiusPt: radius, fill: baseFill, border: border, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
+            textColor = isSelected ? ctx.palette.accent : ctx.palette.textPrimary
+        }
+
+        let iconW: Float = symbol != nil ? Float(fontSizePt + 3) : 0
+        let iconGap: Float = (symbol != nil && !label.isEmpty) ? 5.0 : 0
+        let maxTextW = CGFloat(max(8, Float(rect.width) - 16 - iconW - iconGap))
+        let fitted = label.isEmpty ? "" : ctx.atlas.truncateSingleLine(text: label, role: textRole, sizePt: fontSizePt, maxWidthPt: maxTextW)
+        let textW = Float(ctx.atlas.measureWidth(text: fitted, role: textRole, sizePt: fontSizePt))
+        let totalW = iconW + iconGap + textW
+        let startX = Float(rect.minX) + (Float(rect.width) - totalW) * 0.5
+        let midY = Float(rect.midY)
+
+        if let sym = symbol {
+            ctx.drawSymbol(sym, centerXPt: startX + iconW * 0.5, centerYPt: midY, pointSize: fontSizePt, role: textRole, color: textColor, clipPt: clipPt, layer: layer, vibrancy: textVibrancy)
+        }
+        if !fitted.isEmpty {
+            ctx.drawText(fitted, xPt: startX + iconW + iconGap, yPt: midY - Float(fontSizePt) * 0.62, role: textRole, sizePt: fontSizePt, color: textColor, clipPt: clipPt, layer: layer, vibrancy: textVibrancy)
+        }
+        ctx.registerHit(HitRegion(
+            id: id,
+            rectPt: rect,
+            clipRectPt: clipPt,
+            zOrder: zOrder,
+            role: role,
+            label: accessibilityLabel ?? (label.isEmpty ? (symbol ?? id) : label),
+            value: isSelected ? "selected" : "",
+            groupID: groupID,
+            isSelected: isSelected
+        ))
+    }
+
+    private func drawRecipeScrollbar(
+        ctx: RenderContext,
+        id: String,
+        trackRect: CGRect,
+        contentExtent: Float,
+        viewportExtent: Float,
+        scrollOffset: Float,
+        isHorizontal: Bool,
+        isHovered: Bool,
+        layer: RenderLayer
+    ) {
+        let maxOff = contentExtent - viewportExtent
+        guard maxOff > 1, contentExtent > 1 else { return }
+        let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
+        let frac = max(0, min(1, scrollOffset / maxOff))
+        let trackFill = ctx.isLightMode
+            ? SIMD4<Float>(0.08, 0.10, 0.14, isHovered ? 0.10 : 0.04)
+            : SIMD4<Float>(1.0, 1.0, 1.0, isHovered ? 0.10 : 0.04)
+        let thumbColor = ctx.isLightMode
+            ? SIMD4<Float>(0.10, 0.12, 0.18, isHovered ? 0.54 : 0.36)
+            : SIMD4<Float>(1.0, 1.0, 1.0, isHovered ? 0.52 : 0.34)
+        let thick: CGFloat = isHovered ? 9.0 : 7.0
+        let thumbRect: CGRect
+        let visualTrack: CGRect
+        let hitRect: CGRect
+        if isHorizontal {
+            visualTrack = CGRect(x: trackRect.minX, y: trackRect.maxY - thick, width: trackRect.width, height: thick)
+            let thumbW = max(34, Float(visualTrack.width) * ratio)
+            let travel = max(0, Float(visualTrack.width) - thumbW)
+            thumbRect = CGRect(x: visualTrack.minX + CGFloat(travel * frac), y: visualTrack.minY, width: CGFloat(thumbW), height: thick)
+            hitRect = CGRect(x: visualTrack.minX - 2, y: visualTrack.maxY - 16, width: visualTrack.width + 4, height: 18)
+        } else {
+            visualTrack = CGRect(x: trackRect.maxX - thick, y: trackRect.minY, width: thick, height: trackRect.height)
+            let thumbH = max(34, Float(visualTrack.height) * ratio)
+            let travel = max(0, Float(visualTrack.height) - thumbH)
+            thumbRect = CGRect(x: visualTrack.minX, y: visualTrack.minY + CGFloat(travel * frac), width: thick, height: CGFloat(thumbH))
+            hitRect = CGRect(x: visualTrack.maxX - 16, y: visualTrack.minY - 2, width: 18, height: visualTrack.height + 4)
+        }
+        ctx.addRect(visualTrack, radiusPt: Float(thick * 0.5), fill: trackFill, layer: layer)
+        ctx.addRect(thumbRect, radiusPt: Float(thick * 0.5), fill: thumbColor, border: SIMD4<Float>(1, 1, 1, isHovered ? 0.25 : 0.10), borderWidthPt: 0.5, layer: layer)
+        ctx.registerScrollbar(ScrollbarGeometry(id: id, trackRectPt: visualTrack, thumbRectPt: thumbRect, hitRectPt: hitRect, maxOffset: maxOff, isHorizontal: isHorizontal))
+        ctx.registerHit(HitRegion(id: id, rectPt: hitRect, zOrder: 160, role: .button, label: isHorizontal ? "Horizontal Scrollbar" : "Vertical Scrollbar"))
     }
 }

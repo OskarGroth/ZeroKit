@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 
@@ -265,15 +266,15 @@ public final class MacOSControlsLab {
             ? CGRect(x: leftArea.minX, y: leftArea.minY - 8, width: max(180, leftArea.width), height: 38)
             : CGRect(x: leftArea.minX + 16, y: leftArea.minY + 6, width: max(180, leftArea.width - 32), height: 36)
         if isSnowHeader {
-            ctx.addRect(headerRect, radiusPt: 0, fill: SIMD4<Float>(0.894, 0.894, 0.900, 1), fillBottom: SIMD4<Float>(0.812, 0.812, 0.820, 1), layer: .glassChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.minY, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(headerRect, radiusPt: 0, fill: SIMD4<Float>(0.894, 0.894, 0.900, 1), fillBottom: SIMD4<Float>(0.812, 0.812, 0.820, 1), layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.minY, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassStyleTransform: true)
         } else if isYosHeader {
             let yHdrTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
             let yHdrBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
             let yHdrRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
-            ctx.addRect(headerRect, radiusPt: 0, fill: yHdrTop, fillBottom: yHdrBot, layer: .glassChrome, bypassEraMorph: true)
-            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: yHdrRule, layer: .glassChrome, bypassEraMorph: true)
+            ctx.addRect(headerRect, radiusPt: 0, fill: yHdrTop, fillBottom: yHdrBot, layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: yHdrRule, layer: .glassChrome, bypassStyleTransform: true)
         } else {
             ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 10, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24), layer: .glassChrome)
             ctx.addLiquidGlass(headerRect, radiusPt: 18, layer: .glassChrome)
@@ -374,13 +375,13 @@ public final class MacOSControlsLab {
         // 1. BUTTONS
         sectionLabel("BUTTONS")
         var bx = contentX
-        let b1 = ctx.macPushButton(id: "ctrl_btn_primary", rect: CGRect(x: bx, y: y, width: 71, height: 24), title: "Primary", style: .borderedProminent, isHovered: hoveredID == "ctrl_btn_primary", isPressed: pressedControlID == "ctrl_btn_primary", isFocused: focusedID == "ctrl_btn_primary", isWindowActive: effWindowActive, clipPt: listClip)
+        let b1 = ctx.eraMacPushButton(id: "ctrl_btn_primary", rect: CGRect(x: bx, y: y, width: 71, height: 24), title: "Primary", style: .borderedProminent, isHovered: hoveredID == "ctrl_btn_primary", isPressed: pressedControlID == "ctrl_btn_primary", isFocused: focusedID == "ctrl_btn_primary", isWindowActive: effWindowActive, clipPt: listClip)
         bx = b1.maxX + 10
-        let b2 = ctx.macPushButton(id: "ctrl_btn_secondary", rect: CGRect(x: bx, y: y, width: 89, height: 24), title: "Secondary", style: .bordered, isHovered: hoveredID == "ctrl_btn_secondary", isPressed: pressedControlID == "ctrl_btn_secondary", isFocused: focusedID == "ctrl_btn_secondary", isWindowActive: effWindowActive, clipPt: listClip)
+        let b2 = ctx.eraMacPushButton(id: "ctrl_btn_secondary", rect: CGRect(x: bx, y: y, width: 89, height: 24), title: "Secondary", style: .bordered, isHovered: hoveredID == "ctrl_btn_secondary", isPressed: pressedControlID == "ctrl_btn_secondary", isFocused: focusedID == "ctrl_btn_secondary", isWindowActive: effWindowActive, clipPt: listClip)
         bx = b2.maxX + 10
-        let b3 = ctx.macPushButton(id: "ctrl_btn_delete", rect: CGRect(x: bx, y: y, width: 64, height: 24), title: "Delete", style: .destructiveProminent, isHovered: hoveredID == "ctrl_btn_delete", isPressed: pressedControlID == "ctrl_btn_delete", isFocused: focusedID == "ctrl_btn_delete", isWindowActive: effWindowActive, clipPt: listClip)
+        let b3 = ctx.eraMacPushButton(id: "ctrl_btn_delete", rect: CGRect(x: bx, y: y, width: 64, height: 24), title: "Delete", style: .destructiveProminent, isHovered: hoveredID == "ctrl_btn_delete", isPressed: pressedControlID == "ctrl_btn_delete", isFocused: focusedID == "ctrl_btn_delete", isWindowActive: effWindowActive, clipPt: listClip)
         bx = b3.maxX + 10
-        let b4 = ctx.macPushButton(id: "ctrl_btn_disabled", rect: CGRect(x: bx, y: y, width: 77, height: 24), title: "Disabled", style: .bordered, isEnabled: false, isWindowActive: effWindowActive, clipPt: listClip)
+        let b4 = ctx.eraMacPushButton(id: "ctrl_btn_disabled", rect: CGRect(x: bx, y: y, width: 77, height: 24), title: "Disabled", style: .bordered, isEnabled: false, isWindowActive: effWindowActive, clipPt: listClip)
         if contentX + contentW - b4.maxX > 52 {
             ctx.drawText("Clicks: \(buttonClicks)", xPt: Float(b4.maxX + 12), yPt: Float(y + 5), role: .mono, sizePt: 11, color: m.labelSecondary, clipPt: listClip, layer: .baseChrome)
         }
@@ -391,7 +392,7 @@ public final class MacOSControlsLab {
         var sx = contentX
         let sw1Pressed = (pressedControlID == "ctrl_sw_on" || draggingSwitchID == "ctrl_sw_on")
         let sw2Pressed = (pressedControlID == "ctrl_sw_off" || draggingSwitchID == "ctrl_sw_off")
-        switchOnRect = ctx.macSwitch(
+        switchOnRect = ctx.eraMacSwitch(
             id: "ctrl_sw_on",
             origin: CGPoint(x: sx, y: y),
             label: "Enabled",
@@ -405,7 +406,7 @@ public final class MacOSControlsLab {
             clipPt: listClip
         )
         sx = switchOnRect.maxX + 20
-        switchOffRect = ctx.macSwitch(
+        switchOffRect = ctx.eraMacSwitch(
             id: "ctrl_sw_off",
             origin: CGPoint(x: sx, y: y),
             label: "Off",
@@ -420,7 +421,7 @@ public final class MacOSControlsLab {
         )
         sx = switchOffRect.maxX + 20
         if sx + 115 <= leftArea.maxX - 10 {
-            _ = ctx.macSwitch(
+            _ = ctx.eraMacSwitch(
                 id: "ctrl_sw_disabled",
                 origin: CGPoint(x: sx, y: y),
                 label: "Disabled",
@@ -438,23 +439,23 @@ public final class MacOSControlsLab {
         // 3. CHECKBOXES & RADIOS
         sectionLabel("CHECKBOXES & RADIO GROUP")
         var cx = contentX
-        let cb1 = ctx.macCheckbox(id: "ctrl_cb_a", origin: CGPoint(x: cx, y: y), label: "Checked", state: checkboxA, isPressed: pressedControlID == "ctrl_cb_a", isFocused: focusedID == "ctrl_cb_a", isWindowActive: effWindowActive, clipPt: listClip)
+        let cb1 = ctx.eraMacCheckbox(id: "ctrl_cb_a", origin: CGPoint(x: cx, y: y), label: "Checked", state: checkboxA, isPressed: pressedControlID == "ctrl_cb_a", isFocused: focusedID == "ctrl_cb_a", isWindowActive: effWindowActive, clipPt: listClip)
         cx = cb1.maxX + 16
-        let cb2 = ctx.macCheckbox(id: "ctrl_cb_b", origin: CGPoint(x: cx, y: y), label: "Unchecked", state: checkboxB, isPressed: pressedControlID == "ctrl_cb_b", isFocused: focusedID == "ctrl_cb_b", isWindowActive: effWindowActive, clipPt: listClip)
+        let cb2 = ctx.eraMacCheckbox(id: "ctrl_cb_b", origin: CGPoint(x: cx, y: y), label: "Unchecked", state: checkboxB, isPressed: pressedControlID == "ctrl_cb_b", isFocused: focusedID == "ctrl_cb_b", isWindowActive: effWindowActive, clipPt: listClip)
         cx = cb2.maxX + 16
-        let cb3 = ctx.macCheckbox(id: "ctrl_cb_mixed", origin: CGPoint(x: cx, y: y), label: "Mixed", state: checkboxMixed, isPressed: pressedControlID == "ctrl_cb_mixed", isFocused: focusedID == "ctrl_cb_mixed", isWindowActive: effWindowActive, clipPt: listClip)
+        let cb3 = ctx.eraMacCheckbox(id: "ctrl_cb_mixed", origin: CGPoint(x: cx, y: y), label: "Mixed", state: checkboxMixed, isPressed: pressedControlID == "ctrl_cb_mixed", isFocused: focusedID == "ctrl_cb_mixed", isWindowActive: effWindowActive, clipPt: listClip)
         cx = cb3.maxX + 16
         if cx + 75 <= leftArea.maxX - 10 {
-            _ = ctx.macCheckbox(id: "ctrl_cb_dis", origin: CGPoint(x: cx, y: y), label: "Disabled", state: .on, isEnabled: false, isWindowActive: effWindowActive, clipPt: listClip)
+            _ = ctx.eraMacCheckbox(id: "ctrl_cb_dis", origin: CGPoint(x: cx, y: y), label: "Disabled", state: .on, isEnabled: false, isWindowActive: effWindowActive, clipPt: listClip)
         }
         y += 28.0
 
         var rx = contentX
-        let r1 = ctx.macRadioButton(id: "ctrl_radio_0", origin: CGPoint(x: rx, y: y), label: "Option A", isSelected: radioSelected == 0, isPressed: pressedControlID == "ctrl_radio_0", isFocused: focusedID == "ctrl_radio_0", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
+        let r1 = ctx.eraMacRadioButton(id: "ctrl_radio_0", origin: CGPoint(x: rx, y: y), label: "Option A", isSelected: radioSelected == 0, isPressed: pressedControlID == "ctrl_radio_0", isFocused: focusedID == "ctrl_radio_0", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
         rx = r1.maxX + 18
-        let r2 = ctx.macRadioButton(id: "ctrl_radio_1", origin: CGPoint(x: rx, y: y), label: "Option B", isSelected: radioSelected == 1, isPressed: pressedControlID == "ctrl_radio_1", isFocused: focusedID == "ctrl_radio_1", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
+        let r2 = ctx.eraMacRadioButton(id: "ctrl_radio_1", origin: CGPoint(x: rx, y: y), label: "Option B", isSelected: radioSelected == 1, isPressed: pressedControlID == "ctrl_radio_1", isFocused: focusedID == "ctrl_radio_1", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
         rx = r2.maxX + 18
-        _ = ctx.macRadioButton(id: "ctrl_radio_2", origin: CGPoint(x: rx, y: y), label: "Option C", isSelected: radioSelected == 2, isPressed: pressedControlID == "ctrl_radio_2", isFocused: focusedID == "ctrl_radio_2", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
+        _ = ctx.eraMacRadioButton(id: "ctrl_radio_2", origin: CGPoint(x: rx, y: y), label: "Option C", isSelected: radioSelected == 2, isPressed: pressedControlID == "ctrl_radio_2", isFocused: focusedID == "ctrl_radio_2", isWindowActive: effWindowActive, groupID: "ctrl_radio", clipPt: listClip)
         y += 36.0
 
         // 4. SEGMENTED CONTROL (Proportional macOS NSSegmentedControl — instant mouseUp commit + mouseDown press highlight!)
@@ -464,7 +465,7 @@ public final class MacOSControlsLab {
             return idx
         }()
         let segW = min(296.0, contentW)
-        _ = ctx.macSegmentedControl(
+        _ = ctx.eraMacSegmentedControl(
             idPrefix: "ctrl_seg",
             rect: CGRect(x: contentX, y: y, width: segW, height: 24),
             segments: Self.segmentTitles,
@@ -481,7 +482,7 @@ public final class MacOSControlsLab {
         let contDrag = (draggingSliderID == "ctrl_slider_cont")
         let discDrag = (draggingSliderID == "ctrl_slider_tick")
         continuousSliderRect = CGRect(x: contentX, y: y, width: sliderW, height: 16)
-        _ = ctx.macSlider(
+        _ = ctx.eraMacSlider(
             id: "ctrl_slider_cont",
             rect: continuousSliderRect,
             value: sliderContinuous,
@@ -496,7 +497,7 @@ public final class MacOSControlsLab {
         y += 28.0
 
         discreteSliderRect = CGRect(x: contentX, y: y, width: sliderW, height: 16)
-        _ = ctx.macSlider(
+        _ = ctx.eraMacSlider(
             id: "ctrl_slider_tick",
             rect: discreteSliderRect,
             value: Float(sliderDiscreteStep) / 5.0,
@@ -514,7 +515,7 @@ public final class MacOSControlsLab {
         sectionLabel("POP-UP MENU & STEPPER")
         popUpButtonRect = CGRect(x: contentX, y: y, width: 156, height: 24)
         let selTitle = Self.popUpOptions[max(0, min(Self.popUpOptions.count - 1, popUpSelectedIndex))]
-        _ = ctx.macPopUpButton(
+        _ = ctx.eraMacPopUpButton(
             id: "ctrl_popup",
             rect: popUpButtonRect,
             selectedTitle: selTitle,
@@ -524,7 +525,7 @@ public final class MacOSControlsLab {
             clipPt: listClip
         )
         let stepperHalf: Int? = (pressedControlID == "ctrl_stepper_inc") ? 1 : ((pressedControlID == "ctrl_stepper_dec") ? -1 : nil)
-        _ = ctx.macStepper(
+        _ = ctx.eraMacStepper(
             idPrefix: "ctrl_stepper",
             origin: CGPoint(x: popUpButtonRect.maxX + 24, y: y),
             label: "Value: \(stepperValue)",
@@ -547,13 +548,13 @@ public final class MacOSControlsLab {
         // 8. PROGRESS INDICATORS (8pt Determinate Bar + 8-Spoke SDF Spinner — paused by default for 0 Hz idle!)
         sectionLabel("PROGRESS INDICATORS")
         let progW = min(240.0, contentW - 130)
-        ctx.macProgressBar(rect: CGRect(x: contentX, y: y + 4, width: progW, height: 16), progress: sliderContinuous, isWindowActive: effWindowActive, clipPt: listClip)
+        ctx.eraMacProgressBar(rect: CGRect(x: contentX, y: y + 4, width: progW, height: 16), progress: sliderContinuous, isWindowActive: effWindowActive, clipPt: listClip)
         if isSpinnerAnimating && !effReduceMotion {
             ctx.addMacSpinner(CGRect(x: contentX + progW + 18, y: y + 4, width: 16, height: 16), phaseSeconds: spinnerPhase, clipPt: listClip)
         } else {
             ctx.drawSymbol("pause.circle", centerXPt: Float(contentX + progW + 26), centerYPt: Float(y + 12), pointSize: 13.5, role: .regular, color: m.labelSecondary, clipPt: listClip, layer: .baseChrome)
         }
-        _ = ctx.macPushButton(
+        _ = ctx.eraMacPushButton(
             id: "ctrl_toggle_spin",
             rect: CGRect(x: contentX + progW + 46, y: y, width: 64, height: 24),
             title: isSpinnerAnimating ? "Pause" : "Spin",
@@ -607,7 +608,7 @@ public final class MacOSControlsLab {
                     border: SIMD4<Float>(0, 0, 0, 0.24),
                     borderWidthPt: 0.65,
                     layer: .overlay,
-                    bypassEraMorph: true
+                    bypassStyleTransform: true
                 )
             } else if useYosMenu {
                 ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.26 : 0.48), layer: .overlay)
@@ -640,9 +641,9 @@ public final class MacOSControlsLab {
                 let isSel = (i == popUpSelectedIndex)
                 if isHov {
                     if useSnowMenu {
-                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.361, 0.639, 0.976, 1.0), fillBottom: SIMD4<Float>(0.114, 0.424, 0.902, 1.0), layer: .overlay, bypassEraMorph: true)
+                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.361, 0.639, 0.976, 1.0), fillBottom: SIMD4<Float>(0.114, 0.424, 0.902, 1.0), layer: .overlay, bypassStyleTransform: true)
                     } else if useYosMenu {
-                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.0, 0.478, 1.0, 1.0), layer: .overlay, bypassEraMorph: true)
+                        ctx.addRect(rowR, radiusPt: 0, fill: SIMD4<Float>(0.0, 0.478, 1.0, 1.0), layer: .overlay, bypassStyleTransform: true)
                     } else {
                         ctx.addRect(rowR, radiusPt: 9.0, fill: m.accentBlue, continuous: true, layer: .overlay)
                     }
@@ -692,7 +693,7 @@ public final class MacOSControlsLab {
         let fieldMat: Float = (isHistorical && (sw.w01 + sw.w97) > 0.4) ? 5.0 : 0.0
         if isFocused && isWindowActive {
             let focusCol = isHistorical ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55) : m.focusRing
-            ctx.addRect(rect.insetBy(dx: -3.5, dy: -3.5), radiusPt: fieldR + 3.5, fill: .zero, border: focusCol, borderWidthPt: 3.5, continuous: !isHistorical, clipPt: clipPt, layer: .baseChrome, bypassEraMorph: isHistorical)
+            ctx.addRect(rect.insetBy(dx: -3.5, dy: -3.5), radiusPt: fieldR + 3.5, fill: .zero, border: focusCol, borderWidthPt: 3.5, continuous: !isHistorical, clipPt: clipPt, layer: .baseChrome, bypassStyleTransform: isHistorical)
         } else {
             let bCol: SIMD4<Float>
             if isHistorical {
@@ -709,7 +710,7 @@ public final class MacOSControlsLab {
                 continuous: !isHistorical,
                 clipPt: clipPt,
                 layer: .baseChrome,
-                bypassEraMorph: isHistorical
+                bypassStyleTransform: isHistorical
             )
         }
         let fieldFill = isHistorical ? (ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : m.fieldBg) : m.fieldBg
@@ -720,8 +721,8 @@ public final class MacOSControlsLab {
             continuous: !isHistorical,
             clipPt: clipPt,
             layer: .baseChrome,
-            specialMaterial: fieldMat,
-            bypassEraMorph: isHistorical
+            materialTag: fieldMat,
+            bypassStyleTransform: isHistorical
         )
         if isHistorical && sw.w07 > 0.05 && ctx.eraTimeline == .macOS {
             // Crisp 10.6 recessed inner top shadow + darker top border edge so NSTextField & NSSearchField look carved into the canvas!
@@ -733,10 +734,10 @@ public final class MacOSControlsLab {
                 fillBottom: SIMD4<Float>(0, 0, 0, 0.0),
                 clipPt: clipPt,
                 layer: .baseChrome,
-                bypassEraMorph: true
+                bypassStyleTransform: true
             )
             if !isSnowSearch {
-                ctx.addRect(CGRect(x: rect.minX - 1, y: rect.minY - 1, width: rect.width + 2, height: 1.0), fill: SIMD4<Float>(0.471, 0.471, 0.494, 0.95 * sw.w07), clipPt: clipPt, layer: .baseChrome, bypassEraMorph: true)
+                ctx.addRect(CGRect(x: rect.minX - 1, y: rect.minY - 1, width: rect.width + 2, height: 1.0), fill: SIMD4<Float>(0.471, 0.471, 0.494, 0.95 * sw.w07), clipPt: clipPt, layer: .baseChrome, bypassStyleTransform: true)
             } else {
                 ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 13.0), centerYPt: Float(rect.midY), pointSize: 10.5, role: .semibold, color: SIMD4<Float>(0.42, 0.42, 0.46, 0.90 * sw.w07), clipPt: clipPt, layer: .baseChrome)
             }

@@ -4,6 +4,7 @@ import Metal
 import QuartzCore
 import simd
 import ZeroKitCore
+import ZeroKitRecipes
 
 extension Lab12TimeMachineDesktop {
 
@@ -34,10 +35,10 @@ extension Lab12TimeMachineDesktop {
                 dockBarRect = csR
                 dockIconCentersX = []
             }
-            ctx.addRect(csR, radiusPt: 0, fill: SIMD4(0.865, 0.865, 0.875, 1), border: SIMD4(0.14, 0.14, 0.16, 1), borderWidthPt: 1.0, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
+            ctx.addRect(csR, radiusPt: 0, fill: SIMD4(0.865, 0.865, 0.875, 1), border: SIMD4(0.14, 0.14, 0.16, 1), borderWidthPt: 1.0, opacity: sw.w97, clipPt: deskR, layer: .overlay, materialTag: 6.0, bypassStyleTransform: true)
             // Classic Platinum rounded pull-tab on right end of Control Strip
             let tabR = CGRect(x: csR.maxX - 9 * uiScale, y: csR.minY + 1.5, width: 8 * uiScale, height: csH - 3)
-            ctx.addRect(tabR, radiusPt: Float(3.5 * uiScale), fill: SIMD4(0.80, 0.80, 0.84, 1), border: SIMD4(0.24, 0.24, 0.28, 0.92), borderWidthPt: 0.85, opacity: sw.w97, clipPt: deskR, layer: .overlay, specialMaterial: 6.0, bypassEraMorph: true)
+            ctx.addRect(tabR, radiusPt: Float(3.5 * uiScale), fill: SIMD4(0.80, 0.80, 0.84, 1), border: SIMD4(0.24, 0.24, 0.28, 0.92), borderWidthPt: 0.85, opacity: sw.w97, clipPt: deskR, layer: .overlay, materialTag: 6.0, bypassStyleTransform: true)
 
             let stripItems: [(String, String, String)] = [
                 ("tm_cs_finder", "face.smiling", "Finder"),
@@ -51,7 +52,7 @@ extension Lab12TimeMachineDesktop {
             for (i, item) in stripItems.enumerated() {
                 let sr = CGRect(x: csR.minX + 3 + CGFloat(i) * cellStep, y: csR.minY + 2, width: cellStep - 2, height: csH - 4)
                 if hoveredID == item.0 {
-                    ctx.addRect(sr, radiusPt: 1, fill: SIMD4(0.72, 0.72, 0.76, 1), opacity: sw.w97, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(sr, radiusPt: 1, fill: SIMD4(0.72, 0.72, 0.76, 1), opacity: sw.w97, clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                 }
                 if item.0 == "tm_cs_zerokit",
                    let dev = iconDevice,
@@ -153,9 +154,9 @@ extension Lab12TimeMachineDesktop {
                 opacity: dockVis,
                 clipPt: deskR,
                 layer: .overlay,
-                specialMaterial: 9.0,
-                specialStrength: topRPt,
-                bypassEraMorph: true
+                materialTag: 9.0,
+                materialStrength: topRPt,
+                bypassStyleTransform: true
             )
         } else {
             // 2014 Yosemite flush frosted slab <-> 2026 Floating Liquid Glass capsule:
@@ -206,7 +207,7 @@ extension Lab12TimeMachineDesktop {
                         : ((d14 > 0.5)
                             ? (ctx.isLightMode ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW) : SIMD4<Float>(1, 1, 1, 0.24 * straightW))
                             : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW)))
-                    ctx.addRect(CGRect(x: divX, y: dockR.minY + 9 * uiScale, width: 1.0, height: dockH - 18 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: divX, y: dockR.minY + 9 * uiScale, width: 1.0, height: dockH - 18 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                 }
                 let crossW = d07 * dockVis
                 if crossW > 0.01 {
@@ -219,7 +220,7 @@ extension Lab12TimeMachineDesktop {
                         let dx = divX + (t - 0.32) * 5.2 * uiScale
                         let dw = (2.2 + t * 2.4) * uiScale
                         let dh = (1.6 + t * 1.4) * uiScale
-                        ctx.addRect(CGRect(x: dx, y: dy, width: dw, height: dh), radiusPt: 0.4, fill: SIMD4(0.96, 0.98, 1.0, (0.38 + Float(t) * 0.52) * crossW), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                        ctx.addRect(CGRect(x: dx, y: dy, width: dw, height: dh), radiusPt: 0.4, fill: SIMD4(0.96, 0.98, 1.0, (0.38 + Float(t) * 0.52) * crossW), clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                     }
                 }
                 curX += dividerPad
@@ -274,9 +275,9 @@ extension Lab12TimeMachineDesktop {
                 if d07 > 0.01 {
                     let aLed = d07 * d07 * dockVis
                     let ledY = dockR.maxY - 3.6 * uiScale
-                    ctx.addRect(CGRect(x: cx - 7.0 * uiScale, y: ledY - 2.8 * uiScale, width: 14 * uiScale, height: 5.6 * uiScale), radiusPt: Float(2.8 * uiScale), fill: SIMD4(0.18, 0.78, 1.0, 0.56 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                    ctx.addRect(CGRect(x: cx - 4.2 * uiScale, y: ledY - 2.0 * uiScale, width: 8.4 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.48, 0.90, 1.0, 0.88 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
-                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: ledY - 1.3 * uiScale, width: 4.4 * uiScale, height: 2.6 * uiScale), radiusPt: Float(1.3 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                    ctx.addRect(CGRect(x: cx - 7.0 * uiScale, y: ledY - 2.8 * uiScale, width: 14 * uiScale, height: 5.6 * uiScale), radiusPt: Float(2.8 * uiScale), fill: SIMD4(0.18, 0.78, 1.0, 0.56 * aLed), clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
+                    ctx.addRect(CGRect(x: cx - 4.2 * uiScale, y: ledY - 2.0 * uiScale, width: 8.4 * uiScale, height: 4.0 * uiScale), radiusPt: Float(2.0 * uiScale), fill: SIMD4(0.48, 0.90, 1.0, 0.88 * aLed), clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
+                    ctx.addRect(CGRect(x: cx - 2.2 * uiScale, y: ledY - 1.3 * uiScale, width: 4.4 * uiScale, height: 2.6 * uiScale), radiusPt: Float(1.3 * uiScale), fill: SIMD4(0.96, 1.0, 1.0, 1.0 * aLed), clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                 }
                 let dDot = d14 + d26
                 if dDot > 0.01 {
@@ -296,7 +297,7 @@ extension Lab12TimeMachineDesktop {
                         fill: SIMD4<Float>(cDot.x, cDot.y, cDot.z, cDot.w * dDot * dockVis),
                         clipPt: deskR,
                         layer: .overlay,
-                        bypassEraMorph: true
+                        bypassStyleTransform: true
                     )
                 }
             }
@@ -305,7 +306,7 @@ extension Lab12TimeMachineDesktop {
             if hoveredID == app.id && dockVis > 0.45 {
                 let tw = CGFloat(ctx.atlas.measureWidth(text: app.name, role: .semibold, sizePt: 11)) + 16
                 let tipR = CGRect(x: cx - tw * 0.5, y: ir.minY - 26, width: tw, height: 20)
-                ctx.addRect(tipR, radiusPt: 6, fill: SIMD4(0.12, 0.13, 0.16, 0.88), border: SIMD4(1, 1, 1, 0.18), borderWidthPt: 0.6, clipPt: deskR, layer: .overlay, bypassEraMorph: true)
+                ctx.addRect(tipR, radiusPt: 6, fill: SIMD4(0.12, 0.13, 0.16, 0.88), border: SIMD4(1, 1, 1, 0.18), borderWidthPt: 0.6, clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                 ctx.drawText(app.name, xPt: Float(tipR.minX + 8), yPt: Float(tipR.minY + 3), role: .semibold, sizePt: 11, color: SIMD4(1, 1, 1, 0.98), clipPt: deskR, layer: .overlay)
             }
 

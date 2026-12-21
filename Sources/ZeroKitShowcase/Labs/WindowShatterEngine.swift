@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import QuartzCore
 import ZeroKitCore
+import ZeroKitRecipes
 import simd
 
 /// Live-Component Full-Screen Desktop Shatter Physics Engine.
@@ -337,7 +338,7 @@ public final class WindowShatterEngine {
                 border: borderCol,
                 borderWidthPt: 0.75,
                 layer: .baseChrome,
-                bypassEraMorph: true
+                bypassStyleTransform: true
             )
         } else {
             for sq in backingSquares {
@@ -362,7 +363,7 @@ public final class WindowShatterEngine {
                         border: moved ? borderCol : .zero,
                         borderWidthPt: moved ? 0.75 : 0.0,
                         layer: .baseChrome,
-                        bypassEraMorph: true
+                        bypassStyleTransform: true
                     )
                 }
             }
@@ -372,7 +373,7 @@ public final class WindowShatterEngine {
         for m in trafficMarbles {
             let mr = CGRect(x: CGFloat(m.x - 6), y: CGFloat(m.y - 6), width: 12, height: 12)
             ctx.addSoftShadow(mr, radiusPt: 6, sigmaPt: 6, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, 0.32), layer: .overlay)
-            ctx.addRect(mr, radiusPt: 6, fill: m.color, border: SIMD4<Float>(0, 0, 0, 0.18), borderWidthPt: 0.6, layer: .overlay, bypassEraMorph: true)
+            ctx.addRect(mr, radiusPt: 6, fill: m.color, border: SIMD4<Float>(0, 0, 0, 0.18), borderWidthPt: 0.6, layer: .overlay, bypassStyleTransform: true)
             if phase == .shattered {
                 let actionID: String
                 let label: String

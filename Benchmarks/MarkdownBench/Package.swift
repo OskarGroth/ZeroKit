@@ -29,6 +29,7 @@ let package = Package(
                 "BenchShared",
                 .product(name: "ZeroKitCore", package: "ZeroKit"),
                 .product(name: "ZeroKitMac", package: "ZeroKit"),
+                .product(name: "ZeroKitRecipes", package: "ZeroKit"),
                 .product(name: "ZeroKitShowcaseKit", package: "ZeroKit")
             ],
             path: "Sources/BenchZeroKit"

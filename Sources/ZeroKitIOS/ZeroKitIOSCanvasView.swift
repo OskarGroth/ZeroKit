@@ -85,6 +85,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
     public let renderContext: RenderContext
     public weak var controller: ZeroKitIOSPageController?
 
+    /// Optional custom Metal render-pass hooks (`preGlass`, `postGlass`, `overlay`), forwarded to `compositor.renderHooks`.
+    public var renderHooks: CompositorRenderHooks {
+        get { compositor.renderHooks }
+        set { compositor.renderHooks = newValue }
+    }
+
     public var onAppearanceDidChange: ((Bool) -> Void)?
     public var isLightMode: Bool = false {
         didSet {

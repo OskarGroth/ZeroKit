@@ -173,11 +173,96 @@ public enum CompositorError: Error {
     case failedToCreateOffscreenTarget
 }
 
+/// Optional custom/extended Metal shader library override (with optional build-time precompiled `.metallib` provider)
+/// so host apps or showcases can supply extended shader variants without polluting `ZeroKitCore`'s default `.metallib`.
+public struct ShaderLibraryOverride: Sendable {
+    public let source: String
+    public let sourceHash: UInt64
+    public let precompiledDataProvider: @Sendable (UInt64) -> DispatchData?
+
+    public init(
+        source: String,
+        sourceHash: UInt64? = nil,
+        precompiledDataProvider: @escaping @Sendable (UInt64) -> DispatchData? = { _ in nil }
+    ) {
+        self.source = source
+        self.sourceHash = sourceHash ?? CompositorSharedResources.fnv64(source)
+        self.precompiledDataProvider = precompiledDataProvider
+    }
+}
+
+/// Live Metal pass context supplied to `CompositorRenderHooks` (`preGlass`, `postGlass`, `overlay`),
+/// enabling apps to inject custom Metal rendering (e.g. 3D starfields, meshes, particle sims, depth-buffered passes)
+/// directly into ZeroKit's single command buffer before or after Liquid Glass compositing.
+public struct CompositorPassContext {
+    public let commandBuffer: MTLCommandBuffer
+    /// Offscreen scene texture (`nil` on the fast single-pass path when no Liquid Glass blur pyramid is active).
+    public let sceneTexture: MTLTexture?
+    /// Final presentation or offscreen target texture.
+    public let targetTexture: MTLTexture
+    /// 6-level `.rgba16Float` optical blur pyramid (`nil` during `preGlass` or on single-pass frames).
+    public let glassMipTexture: MTLTexture?
+    public let viewportPx: SIMD2<Int>
+    public let uvScale: SIMD2<Float>
+    public let scale: Float
+    public let scene: RenderScene
+    public let compositor: Compositor
+}
+
+/// Custom Metal render-pass hooks injected into `Compositor`'s frame graph (identical order on single-pass and multi-pass):
+/// - `preGlass`: Runs right after layers `0...2` and **before** the 6-mip Liquid Glass blur pyramid (multi-pass) or cutouts/layers `3...4` (single-pass) —
+///   anything drawn into `sceneTexture ?? targetTexture` is automatically blurred & refracted by ZeroKit Liquid Glass!
+/// - `postGlass`: Runs right after cutouts, `scrollEdgePocket`, and layers `3...4` (`.glassChrome`, `.promotedCard`),
+///   and strictly **before** layer `5` (`.overlay`), rendering into `targetTexture`.
+/// - `overlay`: Runs after all ZeroKit layers (`0...5`) finish, rendering final custom overlays into `targetTexture`.
+public struct CompositorRenderHooks {
+    public var preGlass: ((CompositorPassContext) -> Int)?
+    public var postGlass: ((CompositorPassContext) -> Int)?
+    public var overlay: ((CompositorPassContext) -> Int)?
+
+    public init(
+        preGlass: ((CompositorPassContext) -> Int)? = nil,
+        postGlass: ((CompositorPassContext) -> Int)? = nil,
+        overlay: ((CompositorPassContext) -> Int)? = nil
+    ) {
+        self.preGlass = preGlass
+        self.postGlass = postGlass
+        self.overlay = overlay
+    }
+
+    public var hasAnyHook: Bool {
+        preGlass != nil || postGlass != nil || overlay != nil
+    }
+}
+
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
 /// fallback dummy textures, and the multi-page `GlyphAtlas` across any number of windows/canvases.
 public final class CompositorSharedResources {
+    private struct CacheKey: Hashable {
+        let registryID: UInt64
+        let shaderHash: UInt64
+    }
+
     private static let lock = NSLock()
-    private static var cache: [UInt64: CompositorSharedResources] = [:]
+    private static var cache: [CacheKey: CompositorSharedResources] = [:]
+    private static var defaultShaderOverride: ShaderLibraryOverride?
+
+    /// Registers a process-wide default shader library override (pass `nil` to restore pure `ZeroKitCore` shaders).
+    public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
+        lock.lock()
+        defaultShaderOverride = override
+        lock.unlock()
+    }
+
+    public static func fnv64(_ text: String) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        let prime: UInt64 = 1099511628211
+        for b in text.utf8 {
+            h ^= UInt64(b)
+            h &*= prime
+        }
+        return h
+    }
 
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
@@ -258,22 +343,36 @@ public final class CompositorSharedResources {
 
     public static func shared(
         for device: MTLDevice,
-        symbolRasterizer: SymbolRasterizer? = nil
+        symbolRasterizer: SymbolRasterizer? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil
     ) throws -> CompositorSharedResources {
         lock.lock()
         defer { lock.unlock() }
-        if let existing = cache[device.registryID] {
+        let activeOverride = shaderOverride ?? defaultShaderOverride
+        let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
+        let key = CacheKey(registryID: device.registryID, shaderHash: srcHash)
+        if let existing = cache[key] {
             if let r = symbolRasterizer, existing.atlas.symbolRasterizer == nil {
                 existing.atlas.symbolRasterizer = r
             }
             return existing
         }
-        let created = try CompositorSharedResources(device: device, symbolRasterizer: symbolRasterizer)
-        cache[device.registryID] = created
+        let created = try CompositorSharedResources(
+            device: device,
+            symbolRasterizer: symbolRasterizer,
+            shaderOverride: activeOverride,
+            sourceHash: srcHash
+        )
+        cache[key] = created
         return created
     }
 
-    private init(device: MTLDevice, symbolRasterizer: SymbolRasterizer?) throws {
+    private init(
+        device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer?,
+        shaderOverride: ShaderLibraryOverride?,
+        sourceHash srcHash: UInt64
+    ) throws {
         self.device = device
         guard let queue = device.makeCommandQueue() else {
             throw CompositorError.failedToCreateCommandQueue
@@ -293,12 +392,13 @@ public final class CompositorSharedResources {
         self.fallbackTexture = fb
 
         // Prefer build-time precompiled `.metallib` (0 runtime MSL compiler heap, ~120ms faster launch!)
-        // Load build-time precompiled Metal AIR library (.metallib) for macOS, iOS device, and iOS Simulator,
-        // verified by exact FNV-1a hash against ZeroKitShaderSource.source; fall back to runtime compile if edited.
-        let srcHash = Self.shaderSourceFNV64()
+        // Verified by exact FNV-1a hash against shader source; falls back to runtime compile if edited.
+        let shaderSource = shaderOverride?.source ?? ZeroKitShaderSource.source
+        let precompiledData = shaderOverride?.precompiledDataProvider(srcHash)
+            ?? (shaderOverride == nil ? ZeroKitCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: srcHash) : nil)
         let library: MTLLibrary
         var usedPrecompiled = false
-        if let precompiled = ZeroKitCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: srcHash),
+        if let precompiled = precompiledData,
            let preLib = try? device.makeLibrary(data: precompiled) {
             library = preLib
             usedPrecompiled = true
@@ -306,7 +406,7 @@ public final class CompositorSharedResources {
             let opts = MTLCompileOptions()
             opts.fastMathEnabled = true
             do {
-                library = try device.makeLibrary(source: ZeroKitShaderSource.source, options: opts)
+                library = try device.makeLibrary(source: shaderSource, options: opts)
             } catch {
                 throw CompositorError.failedToCompileShaders("\(error)")
             }
@@ -459,13 +559,7 @@ public final class CompositorSharedResources {
     }
 
     private static func shaderSourceFNV64() -> UInt64 {
-        var h: UInt64 = 14695981039346656037
-        let prime: UInt64 = 1099511628211
-        for b in ZeroKitShaderSource.source.utf8 {
-            h ^= UInt64(b)
-            h &*= prime
-        }
-        return h
+        fnv64(ZeroKitShaderSource.source)
     }
 
     private static func psoArchiveURL(for device: MTLDevice, sourceHash: UInt64) -> URL? {
@@ -509,6 +603,8 @@ public final class Compositor {
         return _lastMetrics
     }
     public var onGpuCompleted: ((Double) -> Void)?
+    /// Optional custom Metal pass hooks (`preGlass`, `postGlass`, `overlay`).
+    public var renderHooks = CompositorRenderHooks()
 
     // Triple-buffered ring buffers with post-burst hysteresis shrink
     private let inflightSemaphore = DispatchSemaphore(value: 3)
@@ -530,10 +626,11 @@ public final class Compositor {
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
     private var sceneTex: MTLTexture?
-    private var arDepthTex: MTLTexture?
+    private var depthTex: MTLTexture?
     private var glassMipTex: MTLTexture?
     private var glassMipViews: [MTLTexture] = []
     private var cachedOffscreenDstTex: MTLTexture?
+    private var activeStaging: StagingLayout?
 
     private let displayP3 = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -543,8 +640,16 @@ public final class Compositor {
             + glyphBuffers.reduce(0) { $0 + $1.length }
     }
 
-    public init(device: MTLDevice, symbolRasterizer: SymbolRasterizer? = nil) throws {
-        self.resources = try CompositorSharedResources.shared(for: device, symbolRasterizer: symbolRasterizer)
+    public init(
+        device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil
+    ) throws {
+        self.resources = try CompositorSharedResources.shared(
+            for: device,
+            symbolRasterizer: symbolRasterizer,
+            shaderOverride: shaderOverride
+        )
         for i in 0..<3 {
             uiBuffers.append(device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!)
             cardBuffers.append(device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!)
@@ -554,7 +659,7 @@ public final class Compositor {
 
     public func releaseOffscreenTargets() {
         sceneTex = nil
-        arDepthTex = nil
+        depthTex = nil
         glassMipTex = nil
         glassMipViews.removeAll(keepingCapacity: false)
         cachedOffscreenDstTex = nil
@@ -847,6 +952,126 @@ public final class Compositor {
         return (cgImage, metrics)
     }
 
+    /// Encodes all staged glyph batches for `layer` with custom per-slice `stage3D2` uniforms
+    /// into `targetTexture`, optionally using a lazily-allocated `.depth32Float` depth buffer for 3D extrusion passes.
+    /// Call from inside `CompositorRenderHooks` (`preGlass`, `postGlass`, or `overlay`).
+    @discardableResult
+    public func encodeGlyphSlicePasses(
+        commandBuffer: MTLCommandBuffer,
+        targetTexture: MTLTexture,
+        layer: RenderLayer,
+        viewportPx: SIMD2<Int>,
+        uvScale: SIMD2<Float>,
+        scene: RenderScene,
+        slices: [(stage3D2: SIMD4<Float>, vibrancy: GlyphVibrancy?)],
+        useDepthBuffer: Bool = false
+    ) -> Int {
+        guard !slices.isEmpty,
+              let staging = activeStaging else {
+            return 0
+        }
+        let layerIdx = layer.rawValue
+        let batches = staging.glyphRanges[layerIdx]
+        guard !batches.isEmpty else { return 0 }
+
+        let passDesc = MTLRenderPassDescriptor()
+        passDesc.colorAttachments[0].texture = targetTexture
+        passDesc.colorAttachments[0].loadAction = .load
+        passDesc.colorAttachments[0].storeAction = .store
+        if useDepthBuffer {
+            if depthTex == nil || depthTex?.width != targetTexture.width || depthTex?.height != targetTexture.height {
+                let dDesc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .depth32Float,
+                    width: targetTexture.width,
+                    height: targetTexture.height,
+                    mipmapped: false
+                )
+                dDesc.usage = [.renderTarget]
+                dDesc.storageMode = .private
+                depthTex = device.makeTexture(descriptor: dDesc)
+            }
+            guard let dTex = depthTex else { return 0 }
+            passDesc.depthAttachment.texture = dTex
+            passDesc.depthAttachment.loadAction = .clear
+            passDesc.depthAttachment.clearDepth = 1.0
+            passDesc.depthAttachment.storeAction = .dontCare
+        }
+
+        guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) else {
+            return 0
+        }
+        enc.setViewport(MTLViewport(
+            originX: 0,
+            originY: 0,
+            width: Double(viewportPx.x),
+            height: Double(viewportPx.y),
+            znear: 0,
+            zfar: 1
+        ))
+
+        let s3d = scene.stage3D
+        let layerUses3D = s3d.isActive(forLayer: layerIdx)
+        let s3d0 = layerUses3D
+            ? SIMD4<Float>(s3d.centerPt.x * scene.scale, s3d.centerPt.y * scene.scale, s3d.perspDistPt * scene.scale, s3d.scaleFactor)
+            : .zero
+        let s3d1 = layerUses3D
+            ? SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount)
+            : .zero
+        let baseFrameU = UIFrameUniformsGPU(
+            resolution: SIMD2<Float>(Float(viewportPx.x), Float(viewportPx.y)),
+            uvScale: uvScale,
+            aux: SIMD4<Float>(scene.styleAuxParams.x, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.styleAuxParams.y),
+            stage3D0: s3d0,
+            stage3D1: s3d1
+        )
+
+        var draws = 0
+        if useDepthBuffer {
+            enc.setRenderPipelineState(resources.glyphDepthPipeline)
+            enc.setDepthStencilState(resources.glyphDepthStencilWrite)
+            for slice in slices {
+                var passU = baseFrameU
+                passU.stage3D2 = slice.stage3D2
+                enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                    let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                    enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                    enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                    draws += 1
+                }
+            }
+        } else {
+            var activeVibrancy: GlyphVibrancy? = nil
+            for slice in slices {
+                var passU = baseFrameU
+                passU.stage3D2 = slice.stage3D2
+                enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                    let targetVib: GlyphVibrancy = slice.vibrancy ?? batch.vibrancy
+                    if activeVibrancy != targetVib {
+                        switch targetVib {
+                        case .none:
+                            enc.setRenderPipelineState(resources.glyphPipeline)
+                        case .plusLighter:
+                            enc.setRenderPipelineState(resources.glyphVibrantLighterPipeline)
+                        case .plusDarker:
+                            enc.setRenderPipelineState(resources.glyphVibrantDarkerPipeline)
+                        }
+                        activeVibrancy = targetVib
+                    }
+                    let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                    enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                    enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                    draws += 1
+                }
+            }
+        }
+        enc.endEncoding()
+        return draws
+    }
+
     // MARK: - Core Multi-Pass Frame Graph
 
     private func encodeFrameGraph(
@@ -859,12 +1084,29 @@ public final class Compositor {
         let pxH = dstTex.height
         let res = SIMD2<Float>(Float(pxW), Float(pxH))
         let staging = uploadBuffers(scene: scene, slot: slot)
+        activeStaging = staging
+        defer { activeStaging = nil }
         var drawCalls = 0
+        let hooks = renderHooks
 
         if !scene.needsBlurPyramid {
             // Fast single-pass path (zero offscreen VRAM allocations when no glass is present)
+            // Deterministic hook order matching multi-pass:
+            //   backdrop + layers 0...2 -> preGlass -> cutouts + layers 3...4 -> postGlass -> layer 5 (.overlay) -> overlay
+            let passCtx = CompositorPassContext(
+                commandBuffer: cmdBuf,
+                sceneTexture: nil,
+                targetTexture: dstTex,
+                glassMipTexture: nil,
+                viewportPx: SIMD2<Int>(pxW, pxH),
+                uvScale: SIMD2<Float>(1, 1),
+                scale: scene.scale,
+                scene: scene,
+                compositor: self
+            )
             let passDesc = makeRenderPass(texture: dstTex, clear: scene.clearColor)
-            if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) {
+            var currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc)
+            if let enc = currentEnc {
                 enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
                 drawCalls += encodeBackdrop(enc: enc, backdrop: scene.backdrop, res: res)
                 for layerIdx in 0...2 {
@@ -879,10 +1121,40 @@ public final class Compositor {
                         sceneTex: resources.fallbackTexture
                     )
                 }
+            }
+            if let preGlass = hooks.preGlass {
+                currentEnc?.endEncoding()
+                drawCalls += preGlass(passCtx)
+                let passMid = makeLoadRenderPass(texture: dstTex)
+                currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passMid)
+                currentEnc?.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            }
+            if let enc = currentEnc {
                 for cutout in scene.cutouts {
                     drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res)
                 }
-                for layerIdx in 3..<RenderLayer.allCases.count {
+                for layerIdx in 3...4 {
+                    drawCalls += encodeLayer(
+                        enc: enc,
+                        layerIdx: layerIdx,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: SIMD2<Float>(1, 1),
+                        glassMipTex: resources.fallbackTexture,
+                        sceneTex: resources.fallbackTexture
+                    )
+                }
+            }
+            if let postGlass = hooks.postGlass {
+                currentEnc?.endEncoding()
+                drawCalls += postGlass(passCtx)
+                let passOverlay = makeLoadRenderPass(texture: dstTex)
+                currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passOverlay)
+                currentEnc?.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            }
+            if let enc = currentEnc {
+                for layerIdx in 5..<RenderLayer.allCases.count {
                     drawCalls += encodeLayer(
                         enc: enc,
                         layerIdx: layerIdx,
@@ -895,6 +1167,9 @@ public final class Compositor {
                     )
                 }
                 enc.endEncoding()
+            }
+            if let overlay = hooks.overlay {
+                drawCalls += overlay(passCtx)
             }
             return drawCalls
         }
@@ -930,61 +1205,19 @@ public final class Compositor {
         }
         enc0.endEncoding()
 
-        // Pass 0.5: Hardware Z-buffered 3D AR Crystal Glyph Extrusion (ONLY active in 3D AR mode; 0 overhead on 2D frames!)
-        let s3dAR = scene.stage3D
-        let arExtrudePx = (s3dAR.isActive(forLayer: 2) && s3dAR.arCrystalStrength > 0.01 && s3dAR.glyphExtrudeDepthPt > 0.05)
-            ? (s3dAR.glyphExtrudeDepthPt * scene.scale)
-            : 0.0
-        if arExtrudePx > 0.1 && !staging.glyphRanges[2].isEmpty {
-            if arDepthTex == nil || arDepthTex?.width != sTex.width || arDepthTex?.height != sTex.height {
-                let dDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: sTex.width, height: sTex.height, mipmapped: false)
-                dDesc.usage = [.renderTarget]
-                dDesc.storageMode = .private
-                arDepthTex = device.makeTexture(descriptor: dDesc)
-            }
-            if let depthTex = arDepthTex {
-                let passAR = MTLRenderPassDescriptor()
-                passAR.colorAttachments[0].texture = sTex
-                passAR.colorAttachments[0].loadAction = .load
-                passAR.colorAttachments[0].storeAction = .store
-                passAR.depthAttachment.texture = depthTex
-                passAR.depthAttachment.loadAction = .clear
-                passAR.depthAttachment.clearDepth = 1.0
-                passAR.depthAttachment.storeAction = .dontCare
-                if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passAR) {
-                    enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-                    enc.setRenderPipelineState(resources.glyphDepthPipeline)
-                    enc.setDepthStencilState(resources.glyphDepthStencilWrite)
-                    let baseFrameU = UIFrameUniformsGPU(
-                        resolution: res,
-                        uvScale: uvScale,
-                        aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue),
-                        stage3D0: SIMD4<Float>(s3dAR.centerPt.x * scene.scale, s3dAR.centerPt.y * scene.scale, s3dAR.perspDistPt * scene.scale, s3dAR.scaleFactor),
-                        stage3D1: SIMD4<Float>(s3dAR.pitchRad, s3dAR.yawRad, s3dAR.foldRad, s3dAR.amount)
-                    )
-                    let arStr = s3dAR.arCrystalStrength
-                    let batches = staging.glyphRanges[2]
-                    func drawARDepthSlice(stage3D2: SIMD4<Float>) {
-                        var passU = baseFrameU
-                        passU.stage3D2 = stage3D2
-                        enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-                        for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                            let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
-                            enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
-                            enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
-                            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
-                            drawCalls += 1
-                        }
-                    }
-                    let sliceCount = min(140, max(0, Int(ceilf(arExtrudePx * 3.5))))
-                    for sIdx in 0..<sliceCount {
-                        let h = Float(sIdx) / Float(max(1, sliceCount))
-                        drawARDepthSlice(stage3D2: SIMD4<Float>(h * arExtrudePx, max(0.002, min(0.996, h)), arStr, arExtrudePx))
-                    }
-                    drawARDepthSlice(stage3D2: SIMD4<Float>(arExtrudePx, 1.0, arStr, arExtrudePx))
-                    enc.endEncoding()
-                }
-            }
+        // Optional preGlass custom Metal pass hook (renders into sceneTex BEFORE blur pyramid!)
+        if let preGlass = hooks.preGlass {
+            drawCalls += preGlass(CompositorPassContext(
+                commandBuffer: cmdBuf,
+                sceneTexture: sTex,
+                targetTexture: dstTex,
+                glassMipTexture: nil,
+                viewportPx: SIMD2<Int>(pxW, pxH),
+                uvScale: uvScale,
+                scale: scene.scale,
+                scene: scene,
+                compositor: self
+            ))
         }
 
         // Pass 1: Apple QuartzCore variable_blur mip pyramid (0.25x base copy + 13-tap Gaussian downsamples)
@@ -993,14 +1226,12 @@ public final class Compositor {
             sceneTex: sTex,
             glassMipTex: gMip,
             mipViews: glassMipViews,
-            maxUV: uvScale,
-            glassBandsPx: scene.glassBandsPx,
-            viewportPx: SIMD2<Int>(pxW, pxH)
+            maxUV: uvScale
         )
         drawCalls += pyramid.draws
         let activeGlassMip = pyramid.valid ? gMip : resources.fallbackTexture
 
-        // Pass 2: Blit crisp sceneTex -> dstTex + composite glassChrome / promotedCard / overlay
+        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket + optional postGlass + layers 3..5
         let pass2 = makeRenderPass(texture: dstTex, clear: nil)
         if let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2) {
             enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
@@ -1045,7 +1276,9 @@ public final class Compositor {
                 }
             }
 
-            for layerIdx in 3..<RenderLayer.allCases.count {
+            // Layers 3...4 (.glassChrome & .promotedCard) render BEFORE postGlass so postGlass sits
+            // strictly after Liquid Glass + chrome and strictly before layer 5 (.overlay).
+            for layerIdx in 3...4 {
                 drawCalls += encodeLayer(
                     enc: enc,
                     layerIdx: layerIdx,
@@ -1057,7 +1290,66 @@ public final class Compositor {
                     sceneTex: sTex
                 )
             }
-            enc.endEncoding()
+
+            if let postGlass = hooks.postGlass {
+                enc.endEncoding()
+                drawCalls += postGlass(CompositorPassContext(
+                    commandBuffer: cmdBuf,
+                    sceneTexture: sTex,
+                    targetTexture: dstTex,
+                    glassMipTexture: activeGlassMip,
+                    viewportPx: SIMD2<Int>(pxW, pxH),
+                    uvScale: uvScale,
+                    scale: scene.scale,
+                    scene: scene,
+                    compositor: self
+                ))
+                let pass2b = makeLoadRenderPass(texture: dstTex)
+                if let encB = cmdBuf.makeRenderCommandEncoder(descriptor: pass2b) {
+                    encB.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                    for layerIdx in 5..<RenderLayer.allCases.count {
+                        drawCalls += encodeLayer(
+                            enc: encB,
+                            layerIdx: layerIdx,
+                            scene: scene,
+                            staging: staging,
+                            res: res,
+                            uvScale: uvScale,
+                            glassMipTex: activeGlassMip,
+                            sceneTex: sTex
+                        )
+                    }
+                    encB.endEncoding()
+                }
+            } else {
+                for layerIdx in 5..<RenderLayer.allCases.count {
+                    drawCalls += encodeLayer(
+                        enc: enc,
+                        layerIdx: layerIdx,
+                        scene: scene,
+                        staging: staging,
+                        res: res,
+                        uvScale: uvScale,
+                        glassMipTex: activeGlassMip,
+                        sceneTex: sTex
+                    )
+                }
+                enc.endEncoding()
+            }
+        }
+
+        if let overlay = hooks.overlay {
+            drawCalls += overlay(CompositorPassContext(
+                commandBuffer: cmdBuf,
+                sceneTexture: sTex,
+                targetTexture: dstTex,
+                glassMipTexture: activeGlassMip,
+                viewportPx: SIMD2<Int>(pxW, pxH),
+                uvScale: uvScale,
+                scale: scene.scale,
+                scene: scene,
+                compositor: self
+            ))
         }
 
         return drawCalls
@@ -1085,15 +1377,11 @@ public final class Compositor {
         sceneTex: MTLTexture,
         glassMipTex: MTLTexture,
         mipViews: [MTLTexture],
-        maxUV: SIMD2<Float>,
-        glassBandsPx: [SIMD4<Float>],
-        viewportPx: SIMD2<Int>
+        maxUV: SIMD2<Float>
     ) -> (draws: Int, valid: Bool) {
         var draws = 0
         let mipCount = glassMipTex.mipmapLevelCount
         guard mipCount >= 1, mipViews.count == mipCount else { return (0, false) }
-        _ = glassBandsPx
-        _ = viewportPx
 
         // Mip 0: 4x4 box-averaged 0.25x capture from full-res sceneTex (clamping bucket border!)
         // Always fill 100% of every mip level (no scissor with `.dontCare`) and abort on any encoder
@@ -1173,7 +1461,7 @@ public final class Compositor {
         var layerFrameU = UIFrameUniformsGPU(
             resolution: res,
             uvScale: uvScale,
-            aux: SIMD4<Float>(scene.eraProgress, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.eraTimeline.rawValue),
+            aux: SIMD4<Float>(scene.styleAuxParams.x, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.styleAuxParams.y),
             stage3D0: s3d0,
             stage3D1: s3d1
         )
@@ -1221,10 +1509,9 @@ public final class Compositor {
         }
 
         // 3. Retina Glyphs & SF Symbols (1 instanced draw call per active atlas page + vibrancy blend mode)
-        //    When 3D glyph extrusion is active (e.g. Immersive 3D Reflow), reuse the EXACT SAME GPU glyph buffer
-        //    to emit paper cast shadow + 14 sculpted 3D side-wall slices + illuminated top face with 0.00 ms CPU overhead!
+        //    When `suppressDefaultGlyphPass` is true on a 3D layer, the host owns glyph rendering via `renderHooks`.
         let pageBatches = staging.glyphRanges[layerIdx]
-        if !pageBatches.isEmpty {
+        if !pageBatches.isEmpty && !(layerUses3D && s3d.suppressDefaultGlyphPass) {
             let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
 
             func drawGlyphPass(stage3D2: SIMD4<Float>, overrideVibrancy: GlyphVibrancy? = nil) {
@@ -1255,40 +1542,14 @@ public final class Compositor {
 
             if extrudePx > 0.1 {
                 let t3D = s3d.amount
-                let arStr = s3d.arCrystalStrength
-                if arStr > 0.01 {
-                    // 3D AR Crystal Typography Pipeline (0.00 ms extra CPU — reuses exact live GPU glyph buffer!)
-                    // 1. Live mirrored wooden-desk reflection & anisotropic sheen (5 blurred wood-grain shimmer taps)
-                    if s3d.arDeskHorizonYPt > 1.0 {
-                        let deskYPx = s3d.arDeskHorizonYPt * scene.scale
-                        for shimmer in [-12.0, -6.0, 0.0, 6.0, 12.0] as [Float] {
-                            drawGlyphPass(stage3D2: SIMD4<Float>(deskYPx, -2.0, shimmer * scene.scale, arStr), overrideVibrancy: .plusLighter)
-                        }
-                    }
-                    // 2. Delicate spatial ambient bloom halo around illuminated AR crystal glyphs
-                    for bloomOff in [-1.8, 1.8] as [Float] {
-                        drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * scene.scale, arStr), overrideVibrancy: .plusLighter)
-                    }
-                    // Steps 3 & 4 (hardware Z-buffered 3D extruded crystal walls + front face) execute in Pass 0.5
-                    // with a `.depth32Float` depth attachment for exact inter-letter and inter-line 3D occlusion!
-                    if layerIdx != 2 {
-                        let sliceCount = min(140, max(0, Int(ceilf(extrudePx * 3.5))))
-                        for sIdx in 0..<sliceCount {
-                            let h = Float(sIdx) / Float(max(1, sliceCount))
-                            drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), overrideVibrancy: GlyphVibrancy.none)
-                        }
-                        drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), overrideVibrancy: nil)
-                    }
-                } else {
-                    // Standard letterpress extrusion (when non-AR depth is requested)
-                    drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)
-                    let sliceCount = 12
-                    for sIdx in 0..<sliceCount {
-                        let h = Float(sIdx + 1) / Float(sliceCount + 1)
-                        drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, 0.0, 0.0), overrideVibrancy: GlyphVibrancy.none)
-                    }
-                    drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
+                // Standard 3D letterpress extrusion (cast shadow + 12 side-wall slices + top face)
+                drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)
+                let sliceCount = 12
+                for sIdx in 0..<sliceCount {
+                    let h = Float(sIdx + 1) / Float(sliceCount + 1)
+                    drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, 0.0, 0.0), overrideVibrancy: GlyphVibrancy.none)
                 }
+                drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
             } else {
                 drawGlyphPass(stage3D2: .zero, overrideVibrancy: nil)
             }
@@ -1306,6 +1567,14 @@ public final class Compositor {
         } else {
             d.colorAttachments[0].loadAction = .dontCare
         }
+        d.colorAttachments[0].storeAction = .store
+        return d
+    }
+
+    private func makeLoadRenderPass(texture: MTLTexture) -> MTLRenderPassDescriptor {
+        let d = MTLRenderPassDescriptor()
+        d.colorAttachments[0].texture = texture
+        d.colorAttachments[0].loadAction = .load
         d.colorAttachments[0].storeAction = .store
         return d
     }

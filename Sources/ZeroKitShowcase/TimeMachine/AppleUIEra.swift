@@ -1,5 +1,10 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
+import ZeroKitRecipes
+#if os(macOS)
+import ZeroKitMac
+#endif
 import simd
 
 /// Selects the platform-authentic 40-year Apple UI timeline:
@@ -609,3 +614,207 @@ public struct AppleUIEraTour: Sendable {
         return true
     }
 }
+
+// MARK: - RenderStyleTransform Bridge & Showcase Convenience Extensions
+
+/// Pluggable `RenderStyleTransform` implementing the 40-year Apple UI Time Machine morph
+/// completely outside `ZeroKitCore`.
+public struct AppleEraStyleTransform: RenderStyleTransform {
+    public let eraProgress: Float
+    public let timeline: AppleUIEraTimeline
+
+    public init(eraProgress: Float, timeline: AppleUIEraTimeline = .platformDefault) {
+        self.eraProgress = max(0, min(AppleUIEra.maxProgress, eraProgress))
+        self.timeline = timeline
+    }
+
+    public var shaderAuxParams: SIMD2<Float> {
+        let retro = eraProgress >= AppleUIEra.identityThreshold ? 0.0 : (AppleUIEra.maxProgress - eraProgress)
+        return SIMD2<Float>(retro, timeline.rawValue)
+    }
+
+    public func resolvePalette(
+        isLight: Bool,
+        reduceTransparency: Bool,
+        increaseContrast: Bool
+    ) -> ZeroKitPalette {
+        AppleUIEra.palette(
+            isLight: isLight,
+            eraProgress: eraProgress,
+            timeline: timeline,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        )
+    }
+
+    public func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float {
+        AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: timeline)
+    }
+
+    public func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float> {
+        AppleUIEra.morphFill(color, eraProgress: eraProgress, isLightMode: isLightMode, timeline: timeline, rectPt: rectPt)
+    }
+
+    public func transformRectBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float,
+        fill: SIMD4<Float>,
+        rectPt: CGRect
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
+        guard eraProgress < 1.0, rectPt.width >= 16, rectPt.height >= 16, fill.w >= 0.45 else {
+            return (border, borderWidthPt)
+        }
+        let w84 = AppleUIEra.weights(for: eraProgress).w0
+        let effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
+        let effBorderW = max(borderWidthPt, 1.25 * w84)
+        return (effBorder, effBorderW)
+    }
+
+    public func transformCardBorder(
+        _ border: SIMD4<Float>,
+        borderWidthPt: Float
+    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
+        guard eraProgress < 1.0 else { return (border, borderWidthPt) }
+        let w84 = AppleUIEra.weights(for: eraProgress).w0
+        let effBorder = border + (SIMD4<Float>(0, 0, 0, 1) - border) * w84
+        let effBorderW = max(borderWidthPt, 1.5 * w84)
+        return (effBorder, effBorderW)
+    }
+
+    public func transformShadow(
+        radiusPt: Float,
+        sigmaPt: Float,
+        offsetYPt: Float,
+        color: SIMD4<Float>,
+        opacity: Float,
+        rectPt: CGRect
+    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float) {
+        var effRadius = AppleUIEra.morphRadius(radiusPt, rectPt: rectPt, eraProgress: eraProgress, timeline: timeline)
+        guard eraProgress < AppleUIEra.identityThreshold else {
+            return (effRadius, sigmaPt, 0, offsetYPt, color, opacity)
+        }
+        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
+        let effSigma = max(0.6, 0.65 * sw.w84 + 1.5 * sw.w97 + sigmaPt * 1.15 * sw.w01 + sigmaPt * 0.90 * sw.w07 + sigmaPt * 0.72 * sw.w12 + sigmaPt * 0.6 * sw.w14 + sigmaPt * sw.w26)
+        let effOffX = 3.0 * sw.w84 + 1.0 * sw.w97
+        let effOffY = 3.0 * sw.w84 + 1.5 * sw.w97 + offsetYPt * (1.0 - sw.w84 - sw.w97)
+        let effOp = opacity * (1.0 * sw.w84 + 0.55 * sw.w97 + 1.05 * sw.w01 + 0.90 * sw.w07 + 0.95 * sw.w12 + 0.16 * sw.w14 + 1.0 * sw.w26)
+        let hardBlack = SIMD4<Float>(0, 0, 0, 0.88)
+        let effColor = color + (hardBlack - color) * sw.w84
+        if sw.w84 > 0.5 { effRadius = min(effRadius, 0.5) }
+        return (effRadius, effSigma, effOffX, effOffY, effColor, effOp)
+    }
+
+    public func transformGlyph(
+        color: SIMD4<Float>,
+        vibrancy: GlyphVibrancy,
+        isLightMode: Bool,
+        sizePt: CGFloat
+    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float) {
+        let morphed = AppleUIEra.morphGlyph(
+            color: color,
+            vibrancy: vibrancy,
+            eraProgress: eraProgress,
+            isLightMode: isLightMode,
+            timeline: timeline
+        )
+        let hint: Float = eraProgress < 1.0 ? AppleUIEra.weights(for: eraProgress).w0 : -Float(sizePt)
+        return (morphed.color, morphed.vibrancy, hint)
+    }
+
+    public func textSelectionStyle(
+        palette: ZeroKitPalette,
+        isLightMode: Bool,
+        isOverlay: Bool
+    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
+        let modernFill = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34)
+        if eraProgress >= AppleUIEra.identityThreshold {
+            return (modernFill, 3.0, false)
+        }
+        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
+        let c84 = isOverlay ? SIMD4<Float>(0.0, 0.0, 0.0, 0.22) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+        let c97 = SIMD4<Float>(0.702, 0.702, 0.855, isOverlay ? 0.48 : 0.88)
+        let c01 = SIMD4<Float>(0.55, 0.78, 1.0, isOverlay ? 0.42 : 0.65)
+        let cSL = SIMD4<Float>(0.45, 0.72, 1.0, isOverlay ? 0.36 : 0.56)
+        let c14 = (palette.isLight || timeline != .macOS)
+            ? cSL
+            : SIMD4<Float>(0.16, 0.40, 0.72, isOverlay ? 0.42 : 0.58)
+        let fill = c84 * sw.w84
+            + c97 * sw.w97
+            + c01 * sw.w01
+            + cSL * (sw.w07 + sw.w12)
+            + c14 * sw.w14
+            + modernFill * sw.w26
+        let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
+        return (fill, radius, !isOverlay && sw.w84 > 0.5)
+    }
+}
+
+public extension RenderContext {
+    var eraProgress: Float {
+        (styleTransform as? AppleEraStyleTransform)?.eraProgress ?? AppleUIEra.maxProgress
+    }
+
+    var eraTimeline: AppleUIEraTimeline {
+        (styleTransform as? AppleEraStyleTransform)?.timeline ?? .platformDefault
+    }
+
+    var lockModernChrome: Bool {
+        styleTransformSuspended
+    }
+
+    func beginFrame(
+        viewportPt: CGSize,
+        scale: Float,
+        isLightMode: Bool,
+        time: Float = 0,
+        reduceTransparency: Bool = false,
+        increaseContrast: Bool = false,
+        eraProgress: Float,
+        eraTimeline: AppleUIEraTimeline = .platformDefault
+    ) {
+        let clamped = max(0, min(AppleUIEra.maxProgress, eraProgress))
+        let transform: (any RenderStyleTransform)? = clamped >= AppleUIEra.identityThreshold
+            ? nil
+            : AppleEraStyleTransform(eraProgress: clamped, timeline: eraTimeline)
+        beginFrame(
+            viewportPt: viewportPt,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: time,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast,
+            styleTransform: transform
+        )
+    }
+
+    func setEraProgress(_ progress: Float, timeline: AppleUIEraTimeline = .platformDefault) {
+        let clamped = max(0, min(AppleUIEra.maxProgress, progress))
+        if clamped >= AppleUIEra.identityThreshold {
+            setStyleTransform(nil)
+        } else {
+            setStyleTransform(AppleEraStyleTransform(eraProgress: clamped, timeline: timeline))
+        }
+    }
+
+    func withLockedModernChrome(_ body: () -> Void) {
+        withoutStyleTransform(body)
+    }
+}
+
+#if os(macOS)
+public extension ZeroKitWindow {
+    /// Adapts the outer macOS `NSWindow` corner radius and native traffic-light visibility
+    /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
+    func applyEraChrome(eraProgress: Float, timeline: AppleUIEraTimeline = .macOS) {
+        let w = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
+        let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
+        let isModern = eraProgress >= AppleUIEra.identityThreshold
+        applyWindowChrome(
+            cornerRadius: isModern ? 16.0 : targetRadius,
+            isContinuous: isModern || w.w26 > 0.5,
+            showNativeButtons: isModern,
+            isOpaque: isModern
+        )
+    }
+}
+#endif

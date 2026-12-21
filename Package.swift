@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "ZeroKitCore", targets: ["ZeroKitCore"]),
         .library(name: "ZeroKitMac", targets: ["ZeroKitMac"]),
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
+        .library(name: "ZeroKitRecipes", targets: ["ZeroKitRecipes"]),
         .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
         .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"])
     ],
@@ -52,8 +53,14 @@ let package = Package(
             ]
         ),
         .target(
+            name: "ZeroKitRecipes",
+            dependencies: ["ZeroKitCore"],
+            path: "Sources/ZeroKitRecipes",
+            exclude: ["README.md"]
+        ),
+        .target(
             name: "ZeroKitShowcaseKit",
-            dependencies: ["ZeroKitCore", "ZeroKitMac"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes"],
             path: "Sources/ZeroKitShowcase",
             exclude: [
                 "Resources/AppIcon.icns"
@@ -75,7 +82,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "ZeroKitShowcase",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitShowcaseKit"],
             path: "Sources/ZeroKitShowcaseApp",
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -86,7 +93,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZeroKitTests",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         )
     ]

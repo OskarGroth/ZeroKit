@@ -24,16 +24,22 @@ swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR"
     -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitIOS.o" \
     $(find "$ROOT/Sources/ZeroKitIOS" -name '*.swift' | sort)
 
+echo "=== 2b. Compiling ZeroKitRecipes module for iOS Simulator ==="
+swiftc -O -whole-module-optimization -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
+    -module-name ZeroKitRecipes -emit-module -emit-module-path "$OUT_DIR/ZeroKitRecipes.swiftmodule" \
+    -parse-as-library -emit-object -o "$OUT_DIR/ZeroKitRecipes.o" \
+    $(find "$ROOT/Sources/ZeroKitRecipes" -name '*.swift' | sort)
+
 echo "=== 3. Compiling & linking ZeroKitIOSShowcase.app ==="
 rm -rf "$APP"
 mkdir -p "$APP/Photos"
 SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     -parse-as-library \
-    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab3_StreamingTranscript.swift" \
-    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab3_Markdown100MBMobile.swift" \
-    "$ROOT/Sources/ZeroKitShowcase/Labs/Lab13_Calendar36k.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/TimeMachine/AppleUIEra.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseShaders.swift" \
+    "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseCompiledShaders.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
-    "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" \
+    "$OUT_DIR/ZeroKitCore.o" "$OUT_DIR/ZeroKitIOS.o" "$OUT_DIR/ZeroKitRecipes.o" \
     -framework UIKit -framework Metal -framework QuartzCore -framework CoreText \
     -framework CoreGraphics -framework ImageIO -framework CoreVideo -framework AVFoundation -framework IOSurface -framework SwiftUI -framework CoreMotion \
     -o "$APP/ZeroKitIOSShowcase"

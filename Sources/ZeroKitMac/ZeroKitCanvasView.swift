@@ -24,6 +24,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public let compositor: Compositor
     public let renderContext: RenderContext
     public let metalLayer: CAMetalLayer
+
+    /// Optional custom Metal render-pass hooks (`preGlass`, `postGlass`, `overlay`), forwarded to `compositor.renderHooks`.
+    public var renderHooks: CompositorRenderHooks {
+        get { compositor.renderHooks }
+        set { compositor.renderHooks = newValue }
+    }
     private let rootLayer: CALayer
     private var caBackdropLayer: CALayer?
     private var systemBackdropView: PassThroughDesktopGlassView?

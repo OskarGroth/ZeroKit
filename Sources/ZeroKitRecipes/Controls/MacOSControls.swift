@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
 import simd
 
 /// Pixel-calibrated macOS 27 (Dark Aqua & Light Aqua) native control primitives rendered
@@ -306,9 +307,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalPushButton(id: id, rect: rect, title: title, symbol: symbol, style: style, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let r: Float = 6.0
 
@@ -402,9 +400,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalSwitch(id: id, origin: origin, label: label, progress: progress, isOn: isOn, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         var x = origin.x
         let switchH: CGFloat = 24.0
@@ -545,9 +540,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalCheckbox(id: id, origin: origin, label: label, state: state, isPressed: isPressed, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let boxRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
@@ -612,9 +604,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalRadioButton(id: id, origin: origin, label: label, isSelected: isSelected, isEnabled: isEnabled, isWindowActive: isWindowActive, groupID: groupID, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let circleRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
@@ -677,9 +666,6 @@ public extension RenderContext {
         zOrder: Int = 20
     ) -> CGRect {
         guard !segments.isEmpty else { return rect }
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         _ = animatedIndex
         _ = hoveredIndex
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
@@ -770,9 +756,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalSlider(id: id, rect: rect, value: value, label: label, tickCount: tickCount, isDragging: isDragging, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let v = max(0, min(1, value))
         let thumbW: CGFloat = 20.0
@@ -887,9 +870,6 @@ public extension RenderContext {
         zOrder: Int = 20
     ) -> CGRect {
         _ = isHovered
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalPopUpButton(id: id, rect: rect, selectedTitle: selectedTitle, isOpen: isOpen, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let fill: SIMD4<Float>
         if isLightMode {
@@ -930,9 +910,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            return drawHistoricalStepper(idPrefix: idPrefix, origin: origin, label: label, pressedHalf: pressedHalf, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
         drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: m.labelPrimary, clipPt: clipPt, layer: layer)
@@ -968,10 +945,6 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
-        if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
-            drawHistoricalProgressBar(rect: rect, progress: progress, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer)
-            return
-        }
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         let p = max(0, min(1, progress))
         let h: CGFloat = 8.0

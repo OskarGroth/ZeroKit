@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import UniformTypeIdentifiers
 import ZeroKitCore
+import ZeroKitRecipes
 import ZeroKitMac
 import simd
 
@@ -1831,7 +1832,7 @@ public final class Markdown100MBLab {
             let segTotalW = modeButtons.reduce(CGFloat(4)) { $0 + $1.3 }
             let segTrack = CGRect(x: cx, y: segY, width: segTotalW, height: segH)
             if is1984List {
-                ctx.addRect(segTrack, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassEraMorph: true)
+                ctx.addRect(segTrack, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, layer: .glassChrome, bypassStyleTransform: true)
             } else {
                 let segTrackFill = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.065)
                 ctx.addRect(segTrack, radiusPt: isAquaList ? Float(segH * 0.5) : 7, fill: segTrackFill, border: ctx.palette.border, borderWidthPt: 0.5, layer: .glassChrome)
@@ -1848,7 +1849,7 @@ public final class Markdown100MBLab {
                     : CGRect(x: sx, y: segY + 2, width: w, height: segH - 4)
                 if isSelected {
                     if is1984List {
-                        ctx.addRect(segR, radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .glassChrome, bypassEraMorph: true)
+                        ctx.addRect(segR, radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .glassChrome, bypassStyleTransform: true)
                     } else if isAquaList {
                         ctx.addRect(segR, radiusPt: Float(segR.height * 0.5), fill: SIMD4<Float>(0.08, 0.44, 0.92, 1), layer: .glassChrome)
                     } else {
@@ -1884,7 +1885,7 @@ public final class Markdown100MBLab {
                         CGRect(x: segR.maxX - 0.5, y: is1984List ? segY : (segY + 6), width: is1984List ? 1.0 : 0.5, height: is1984List ? segH : (segH - 12)),
                         fill: is1984List ? SIMD4<Float>(0, 0, 0, 1) : ctx.palette.border,
                         layer: .glassChrome,
-                        bypassEraMorph: is1984List
+                        bypassStyleTransform: is1984List
                     )
                 }
                 sx += w
@@ -1974,16 +1975,16 @@ public final class Markdown100MBLab {
             let searchLeftX: CGFloat
             if useTwoRowToolbar {
                 // Row 2: [✓ Scroll] [✓ Resize] [Search field fills remaining width...]
-                _ = ctx.macCheckbox(id: "btn_lists_opt_scroll", origin: CGPoint(x: bar.minX, y: cbRowY + 4), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
-                _ = ctx.macCheckbox(id: "btn_lists_opt_resize", origin: CGPoint(x: bar.minX + scrollCbW + checkGap, y: cbRowY + 4), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
+                _ = ctx.eraMacCheckbox(id: "btn_lists_opt_scroll", origin: CGPoint(x: bar.minX, y: cbRowY + 4), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
+                _ = ctx.eraMacCheckbox(id: "btn_lists_opt_resize", origin: CGPoint(x: bar.minX + scrollCbW + checkGap, y: cbRowY + 4), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
                 searchLeftX = bar.minX + scrollCbW + checkGap + resizeCbW + 10
                 cbRightLimit = bar.maxX
             } else {
                 // Single Row: ... [Search] [✓ Scroll] [✓ Resize] [▶ Start 5s Test] [Compare SwiftUI]
                 let resizeCbX = runRect.minX - resizeCbW - 10
                 let scrollCbX = resizeCbX - scrollCbW - checkGap
-                _ = ctx.macCheckbox(id: "btn_lists_opt_scroll", origin: CGPoint(x: scrollCbX, y: cbRowY + 4), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
-                _ = ctx.macCheckbox(id: "btn_lists_opt_resize", origin: CGPoint(x: resizeCbX, y: cbRowY + 4), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
+                _ = ctx.eraMacCheckbox(id: "btn_lists_opt_scroll", origin: CGPoint(x: scrollCbX, y: cbRowY + 4), label: "Scroll", state: testScrollEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
+                _ = ctx.eraMacCheckbox(id: "btn_lists_opt_resize", origin: CGPoint(x: resizeCbX, y: cbRowY + 4), label: "Resize", state: testResizeEnabled ? .on : .off, layer: .glassChrome, zOrder: 65)
                 searchLeftX = cx
                 cbRightLimit = scrollCbX - 10
             }
@@ -2161,7 +2162,7 @@ public final class Markdown100MBLab {
                 if ctx.eraProgress < 0.5 && !ctx.lockModernChrome {
                     let pw = min(max(60, searchRightX - searchAvailW - statusX - 10), CGFloat(ctx.atlas.measureWidth(text: progressMeta, role: .mono, sizePt: 11)) + 12)
                     let plateR = CGRect(x: statusX, y: bar.minY + 6, width: pw, height: 22)
-                    ctx.addRect(plateR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .glassChrome, bypassEraMorph: true)
+                    ctx.addRect(plateR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .glassChrome, bypassStyleTransform: true)
                     ctx.drawText(progressMeta, xPt: Float(plateR.minX + 6), yPt: Float(bar.minY + 10), role: .mono, sizePt: 11, color: SIMD4<Float>(0, 0, 0, 1), maxWidthPt: max(40, pw - 10), layer: .glassChrome)
                 } else {
                     ctx.drawText(progressMeta, xPt: Float(statusX), yPt: Float(bar.minY + 10), role: .mono, sizePt: 11, color: ctx.palette.textMuted, maxWidthPt: max(60, searchRightX - searchAvailW - statusX - 10), layer: .glassChrome)
@@ -2187,8 +2188,8 @@ public final class Markdown100MBLab {
         // In 1984 System 1, mount Markdown prose on a crisp solid white MacWrite document sheet (never directly on 50% checkerboard!)
         if ctx.eraProgress < 0.5 && !ctx.lockModernChrome {
             let sheetR = CGRect(x: listClip.minX + 2, y: listClip.minY + 6, width: listClip.width - 4, height: max(40, listClip.height - 10))
-            ctx.addRect(sheetR.offsetBy(dx: 1.5, dy: 1.5), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), clipPt: listClip, layer: .baseChrome, bypassEraMorph: true)
-            ctx.addRect(sheetR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, layer: .baseChrome, bypassEraMorph: true)
+            ctx.addRect(sheetR.offsetBy(dx: 1.5, dy: 1.5), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), clipPt: listClip, layer: .baseChrome, bypassStyleTransform: true)
+            ctx.addRect(sheetR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, layer: .baseChrome, bypassStyleTransform: true)
         }
 
         // Render ONLY visible blocks inside strictly clipped `listClip` (0 header bleed!)
@@ -2232,7 +2233,7 @@ public final class Markdown100MBLab {
         if textSelection.hasSelection {
             let selStyle = ctx.textSelectionStyle(isOverlay: true)
             for sr in textSelection.selectionRects(atlas: ctx.atlas) {
-                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
+                ctx.addRect(sr, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: listClip, layer: .cardOverlays, bypassStyleTransform: true)
             }
         }
 
@@ -2340,7 +2341,7 @@ public final class Markdown100MBLab {
             let avR = CGRect(x: cardR.minX + 14, y: cardR.minY + 14, width: 32, height: 32)
             let is1984Feed = ctx.eraProgress < 0.5 && !ctx.lockModernChrome
             if is1984Feed {
-                ctx.addRect(avR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, bypassEraMorph: true)
+                ctx.addRect(avR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, bypassStyleTransform: true)
             } else {
                 ctx.addRect(avR, radiusPt: 16, fill: SIMD4<Float>(author.color.x, author.color.y, author.color.z, ctx.palette.isLight ? 0.14 : 0.18), clipPt: listClip)
             }
@@ -2413,7 +2414,7 @@ public final class Markdown100MBLab {
                 )
                 if ctx.eraProgress < 0.5 && !ctx.lockModernChrome {
                     let capR = CGRect(x: thumbR.minX, y: thumbR.maxY - 26, width: thumbR.width, height: 26)
-                    ctx.addRect(capR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, layer: .cardOverlays, bypassEraMorph: true)
+                    ctx.addRect(capR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.25, clipPt: listClip, layer: .cardOverlays, bypassStyleTransform: true)
                     ctx.drawText(title, xPt: Float(thumbR.minX + 10), yPt: Float(thumbR.maxY - 20), role: .semibold, sizePt: 11.5, color: SIMD4<Float>(0, 0, 0, 1), maxWidthPt: thumbR.width - 20, clipPt: listClip, layer: .cardOverlays)
                 } else {
                     ctx.drawText(title, xPt: Float(thumbR.minX + 12), yPt: Float(thumbR.maxY - 24), role: .semibold, sizePt: 11.5, color: SIMD4<Float>(1, 1, 1, 0.95), maxWidthPt: thumbR.width - 24, clipPt: listClip, layer: .cardOverlays)
