@@ -97,6 +97,7 @@ public final class StreamingTranscriptLab {
     private var scrollbarDragMaxOffset: Float = 0
     private var lastScrollbarTrack: CGRect = .zero
     private var lastScrollbarThumb: CGRect = .zero
+    private var lastJumpToLiveRect: CGRect = .zero
     private var lastAtlas: GlyphAtlas?
     private var lastViewportClip: CGRect = .zero
     private var lastViewportH: Float = -1
@@ -852,6 +853,10 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
 
         guard lastViewportClip.contains(pointPt), let atlas = lastAtlas else {
             textSelection.clear()
+            return false
+        }
+        // Let floating "Jump to live stream" pill win cleanly over underlying selectable text!
+        if !isAutoFollow && !lastJumpToLiveRect.isEmpty && lastJumpToLiveRect.insetBy(dx: -4, dy: -4).contains(pointPt) {
             return false
         }
         if clickCount >= 2, textSelection.selectWord(at: pointPt, atlas: atlas) != nil {
@@ -1903,9 +1908,11 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         }
 
         // Floating Liquid Glass "Jump to Live Stream ↓" pill whenever the user is scrolled up reading earlier messages
+        lastJumpToLiveRect = .zero
         if !isAutoFollow && scroll.maxOffset > 20 {
             let pillW: CGFloat = 158
             let pillR = CGRect(x: vp.midX - pillW * 0.5, y: vp.maxY - 38, width: pillW, height: 28)
+            lastJumpToLiveRect = pillR
             ctx.addSoftShadow(pillR, radiusPt: 14, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.28), clipPt: vp, layer: .glassChrome)
             ctx.addLiquidGlass(pillR, radiusPt: 14, clipPt: vp, layer: .glassChrome)
             let lbl = "Jump to live stream"
@@ -2304,9 +2311,11 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         }
 
         // Floating "Jump to live stream" pill when scrolled up reading earlier turns
+        lastJumpToLiveRect = .zero
         if !isAutoFollow && scroll.maxOffset > 20 {
             let pillW: CGFloat = 158
             let pillR = CGRect(x: vp.midX - pillW * 0.5, y: vp.maxY - 38, width: pillW, height: 30)
+            lastJumpToLiveRect = pillR
             if let drawButton {
                 drawButton(ctx, "stream_jump_live", pillR, "Jump to live", "arrow.down", true, pressedID == "stream_jump_live", 11.5, 15, vp, .glassChrome, 80)
             } else {
