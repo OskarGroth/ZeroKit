@@ -144,6 +144,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public var isTrackingButton: Bool { trackingHitID != nil }
     /// True ONLY when focus came from keyboard/VoiceOver navigation (prevents sticky focus rings on mouse click).
     public private(set) var focusIsKeyboardDriven: Bool = false
+    /// Visual focus ring ID passed to `buildScene`: matches macOS HIG where mouse clicks on
+    /// buttons/tabs/controls never leave sticky blue focus rings — focus rings appear ONLY on
+    /// keyboard/VoiceOver navigation (`focusIsKeyboardDriven`) or inside an active text input field.
+    public var visibleFocusedElementID: String? {
+        if focusIsKeyboardDriven { return focusedElementID }
+        if let activeTextID = controller?.activeTextInputContext?.id, activeTextID == focusedElementID {
+            return activeTextID
+        }
+        return nil
+    }
     public var focusedElementID: String? {
         didSet {
             if focusedElementID != oldValue {
@@ -1232,7 +1242,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             scale: scale,
             isLightMode: isLightMode,
             hoveredID: hoveredElementID,
-            focusedID: focusedElementID,
+            focusedID: visibleFocusedElementID,
             pointerPt: pointerPt
         )
         if !renderContext.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
@@ -1367,7 +1377,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             scale: scale,
             isLightMode: isLightMode,
             hoveredID: hoveredElementID,
-            focusedID: focusedElementID,
+            focusedID: visibleFocusedElementID,
             pointerPt: pointerPt
         )
         if !renderContext.didConfigureScrollEdgeEffect, let scrollY = controller?.topScrollEdgeScrollOffsetY {
@@ -2673,7 +2683,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
         }
         // Space or Return activates the keyboard-focused button/tab/toggle when not editing text
-        if activeText == nil, (event.keyCode == 36 || event.keyCode == 49),
+        if activeText == nil, focusIsKeyboardDriven, (event.keyCode == 36 || event.keyCode == 49),
            let fid = focusedElementID,
            let region = lastScene?.hitRegions.first(where: { r in
                guard r.id == fid && r.isEnabled else { return false }
