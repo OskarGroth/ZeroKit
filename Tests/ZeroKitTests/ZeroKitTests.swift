@@ -4038,4 +4038,51 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(ed3.text, "ab")
         XCTAssertTrue(ed3.canRedo, "Cancelling IME composition must preserve existing redo history")
     }
+
+    // 61. Live macOS global Liquid Glass opacity/tint setting (`NSGlassTintAmount`: 0.0 Clear -> 0.5 Default -> 1.0 Max Tinted)
+    func testGlobalGlassTintAmountMatchesAppleClearDefaultAndTintedRanges() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 240, height: 120)
+
+        func measureGlass(isLight: Bool, tintAmt: Float) throws -> (meanLuma: Double, contrast: Double) {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, glassTintAmount: tintAmt)
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            // High-contrast vertical stripes behind the glass capsule so refraction clarity & frost tint are directly measurable
+            for i in 0..<12 {
+                let c: SIMD4<Float> = (i % 2 == 0) ? SIMD4(0.95, 0.95, 0.98, 1) : SIMD4(0.06, 0.07, 0.10, 1)
+                ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 120), fill: c, layer: .cards)
+            }
+            ctx.addLiquidGlass(CGRect(x: 20, y: 40, width: 200, height: 38), radiusPt: 19, layer: .glassChrome)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            let px = extractRGBA(img)
+            var sumL = 0.0, count = 0.0, minL = 255.0, maxL = 0.0
+            let yPx = 118 // y=59pt center of glass pill
+            for x in stride(from: 80, to: img.width - 80, by: 2) {
+                let off = (yPx * img.width + x) * 4
+                let l = 0.2126 * Double(px[off]) + 0.7152 * Double(px[off + 1]) + 0.0722 * Double(px[off + 2])
+                sumL += l
+                count += 1
+                minL = min(minL, l)
+                maxL = max(maxL, l)
+            }
+            return (sumL / max(1, count), maxL - minL)
+        }
+
+        // Light mode: Clear (0.0) < Default (0.5) < Max Tinted (1.0) in white frost luminance, while contrast drops monotonically
+        let lClear = try measureGlass(isLight: true, tintAmt: 0.0)
+        let lDefault = try measureGlass(isLight: true, tintAmt: 0.5)
+        let lTinted = try measureGlass(isLight: true, tintAmt: 1.0)
+        XCTAssertLessThan(lClear.meanLuma + 5.0, lDefault.meanLuma, "Light Default (0.5) must be more frosted than Clear (0.0)")
+        XCTAssertLessThan(lDefault.meanLuma + 10.0, lTinted.meanLuma, "Light Max Tinted (1.0) must be more opaque/frosted than Default (0.5)")
+        XCTAssertGreaterThan(lClear.contrast, lTinted.contrast + 10.0, "Light Max Tinted (1.0) must soften stripe contrast vs Clear (0.0)")
+
+        // Dark mode: Clear (0.0) keeps sharper backdrop contrast than Max Tinted (1.0), and Max Tinted pulls toward charcoal frost
+        let dClear = try measureGlass(isLight: false, tintAmt: 0.0)
+        let dDefault = try measureGlass(isLight: false, tintAmt: 0.5)
+        let dTinted = try measureGlass(isLight: false, tintAmt: 1.0)
+        XCTAssertGreaterThan(dClear.contrast, dTinted.contrast + 8.0, "Dark Max Tinted (1.0) must soften stripe contrast vs Clear (0.0)")
+        XCTAssertGreaterThan(dDefault.contrast, dTinted.contrast + 5.0, "Dark Max Tinted (1.0) must add charcoal frost vs Default (0.5)")
+    }
 }

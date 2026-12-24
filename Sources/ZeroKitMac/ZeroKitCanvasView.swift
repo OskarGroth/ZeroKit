@@ -99,6 +99,34 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var reduceMotion: Bool = false
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
+    /// Live macOS global Liquid Glass opacity/tint setting (`NSGlobalDomain.NSGlassTintAmount`: `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
+    public private(set) var glassTintAmount: Float = 0.5
+
+    /// Reads macOS 26/27's global Liquid Glass opacity/tint preference (`NSGlassTintAmount`), honoring per-process
+    /// launch arguments (`-NSGlassTintAmount <0..1>`) first and synchronizing live `NSGlobalDomain` changes cleanly.
+    public static func readSystemGlassTintAmount() -> Float {
+        if let argVal = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["NSGlassTintAmount"] {
+            if let num = argVal as? NSNumber {
+                return max(0.0, min(1.0, num.floatValue))
+            }
+            if let str = argVal as? String, let f = Float(str) {
+                return max(0.0, min(1.0, f))
+            }
+        }
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        if let raw = CFPreferencesCopyAppValue("NSGlassTintAmount" as CFString, kCFPreferencesAnyApplication) {
+            if let num = raw as? NSNumber {
+                return max(0.0, min(1.0, num.floatValue))
+            }
+            if let str = raw as? String, let f = Float(str) {
+                return max(0.0, min(1.0, f))
+            }
+        }
+        if let num = UserDefaults.standard.object(forKey: "NSGlassTintAmount") as? NSNumber {
+            return max(0.0, min(1.0, num.floatValue))
+        }
+        return 0.5
+    }
 
     public private(set) var lastScene: RenderScene?
     public private(set) var sceneGeneration: UInt64 = 0
@@ -346,6 +374,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
     }
 
     public func cancelActiveInteractionsForModal() {
@@ -477,12 +506,21 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        glassTintAmount = Self.readSystemGlassTintAmount()
         if notifyController {
             controller?.handleSystemPreferencesChanged(
                 reduceMotion: reduceMotion,
                 reduceTransparency: reduceTransparency,
                 increaseContrast: increaseContrast
             )
+        }
+    }
+
+    @objc private func handleSystemGlassPreferenceChanged() {
+        let updated = Self.readSystemGlassTintAmount()
+        if abs(updated - glassTintAmount) > 0.0005 {
+            glassTintAmount = updated
+            requestRender(immediateWake: true)
         }
     }
 
@@ -564,6 +602,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         guard let win = window else {
             dismissContextMenu(animated: false)
             cancelActivePointerAndScrollTracking()
@@ -583,6 +622,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         NotificationCenter.default.addObserver(self, selector: #selector(handleWillMiniaturize), name: NSWindow.didMiniaturizeNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSystemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: NSApplication.didBecomeActiveNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleGlassTintAmountChangedNotification"), object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(handleWorkspaceAccessibilityChange),
@@ -727,6 +769,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if window?.isKeyWindow == false {
             dismissContextMenu(animated: false)
             cancelActivePointerAndScrollTracking()
+        } else {
+            glassTintAmount = Self.readSystemGlassTintAmount()
         }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
@@ -735,6 +779,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     @objc private func handleSystemColorsChanged() {
+        glassTintAmount = Self.readSystemGlassTintAmount()
         requestRender()
     }
 
@@ -1157,6 +1202,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
+            glassTintAmount: glassTintAmount,
             pressedElementID: pressedElementID
         )
         ctrl.buildScene(
@@ -1291,6 +1337,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
+            glassTintAmount: glassTintAmount,
             pressedElementID: pressedElementID
         )
         controller?.buildScene(

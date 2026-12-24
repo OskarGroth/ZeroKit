@@ -1995,11 +1995,23 @@ fragment float4 uiSurfaceFragment(
             float3 baseRGB = baseRaw.rgb + ambientBgRGB * (1.0 - saturate(baseRaw.a));
             float3 bfRGB = bfAvg.rgb + ambientBgRGB * (1.0 - saturate(bfAvg.a));
 
-            float3 bfDarkCard = 0.9 * min(baseRGB, bfRGB) + 0.1 * baseRGB;
+            // Calibrated macOS 27.2 global Liquid Glass opacity/tint setting (`NSGlassTintAmount`, default 0.5):
+            //   0.0 = Clear (BlurFillNormal=0, BlurFillEdge=0.675, DarkCardMaxLuma=0.45, LightFillA=0.0)
+            //   0.5 = Default (BlurFillNormal=0.5, BlurFillEdge=0.9, DarkCardMaxLuma=0.35, LightFillA=0.2)
+            //   1.0 = Max Tinted (BlurFillNormal=1.0, BlurFillEdge=0.9, DarkFill=(0.125,0.5), LightFillA=0.5)
+            float glassTintAmt = (in.params3.y > 0.5) ? saturate(in.params3.x) : 0.5;
+            float bfEdgeOp = mix(0.675, 0.9, saturate(glassTintAmt * 2.0));
+            float3 bfDarkCard = bfEdgeOp * min(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
             float bfLift = isFloatingSidebar * 0.46;
             float3 bfDark = mix(bfDarkCard, mix(baseRGB, bfRGB, 0.5), 0.45 * bfLift);
-            float3 bfLight = 0.9 * max(baseRGB, bfRGB) + 0.1 * baseRGB;
-            faceRGB = mix(mix(bfDark, bfLight, lightMode), bfRGB, 0.5);
+            float3 bfLight = bfEdgeOp * max(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
+            faceRGB = mix(mix(bfDark, bfLight, lightMode), bfRGB, glassTintAmt);
+
+            float cardDarkMaxLuma = mix(0.45, 0.35, saturate(glassTintAmt * 2.0));
+            float darkFillA = max(0.0, glassTintAmt - 0.5);
+            float4 darkGlassFill = float4(float3(0.25 * darkFillA), darkFillA);
+            float lightFillA = (glassTintAmt <= 0.5) ? (glassTintAmt * 0.4) : (0.2 + (glassTintAmt - 0.5) * 0.6);
+            float4 lightGlassFill = float4(1.0, 1.0, 1.0, lightFillA);
 
             // Step 3: Outer Refraction (Card: +49/39.2, Bar: +28/24, Pill: +16/16, opacity 0.6 on d in [-1, 0])
             float outerAmt = mix(16.0, 49.0, refrT) * refrScale;
@@ -2017,8 +2029,8 @@ fragment float4 uiSurfaceFragment(
             faceRGB = mix(faceRGB, outerRGB, rt);
 
             if (in.params2.x > 0.5) {
-                float3 pDark = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
-                float3 pLight = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+                float3 pDark = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - cardDarkMaxLuma), 1.125, 0.125, 1.3, darkGlassFill);
+                float3 pLight = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.94), 1.03, 0.40, 1.2, lightGlassFill);
                 float3 pFace = mix(pDark, pLight, lightMode);
                 float lodParentBleed = appleBlurRadiusToLod(68.6);
                 float4 pbRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(lodParentBleed));
@@ -2034,14 +2046,14 @@ fragment float4 uiSurfaceFragment(
             }
 
             // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
-            float darkMaxLuma = mix(mix(0.60, 0.35, max(cardT, barT)), 0.54, isFloatingSidebar);
+            float darkMaxLuma = mix(mix(0.60, cardDarkMaxLuma, max(cardT, barT)), 0.54, isFloatingSidebar);
             float3 darkPre = appleApplyMaxLuma(faceRGB, 1.0 - darkMaxLuma);
             float darkB = mix(0.125, 0.115, isFloatingSidebar);
             float darkS = mix(1.30, 1.18, isFloatingSidebar);
-            float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, darkB, darkS, float4(0.0));
+            float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, darkB, darkS, darkGlassFill);
 
             float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - 0.94);
-            float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+            float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, lightGlassFill);
 
             faceRGB = mix(darkFace, lightFace, lightMode);
 

@@ -1379,6 +1379,8 @@ public final class RenderContext {
     public var textScale: Float = 1.0
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
+    /// Global macOS Liquid Glass opacity / tint amount (`NSGlassTintAmount`, `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
+    public var glassTintAmount: Float = 0.5
     public private(set) var styleTransform: (any RenderStyleTransform)? = nil
     public private(set) var styleTransformSuspended: Bool = false
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
@@ -1580,6 +1582,7 @@ public final class RenderContext {
         textScale: Float = 1.0,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false,
+        glassTintAmount: Float = 0.5,
         pressedElementID: String? = nil,
         styleTransform: (any RenderStyleTransform)? = nil
     ) {
@@ -1594,6 +1597,7 @@ public final class RenderContext {
         self.textScale = max(0.75, textScale)
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
+        self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.styleTransform = styleTransform
         self.styleTransformSuspended = false
         self.pressedElementID = pressedElementID
@@ -2316,7 +2320,8 @@ public final class RenderContext {
             borderColor: border ?? palette.glassBorder,
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, backdrop.time, scale),
-            params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0)
+            params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
+            params3: SIMD4<Float>(glassTintAmount, 1.0, 0.0, 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }

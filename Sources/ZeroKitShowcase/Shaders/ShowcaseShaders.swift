@@ -2713,9 +2713,17 @@ fragment float4 uiSurfaceFragment(
             float4 bfAvg = (bf0 + bf1) * 0.5;
             float3 bfRGB = bfAvg.rgb / max(bfAvg.a, 1e-6);
 
-            float3 bfDark = 0.9 * min(baseRGB, bfRGB) + 0.1 * baseRGB;
-            float3 bfLight = 0.9 * max(baseRGB, bfRGB) + 0.1 * baseRGB;
-            faceRGB = mix(mix(bfDark, bfLight, lightMode), bfRGB, 0.5);
+            float glassTintAmt = (in.params3.y > 0.5) ? saturate(in.params3.x) : 0.5;
+            float bfEdgeOp = mix(0.675, 0.9, saturate(glassTintAmt * 2.0));
+            float3 bfDark = bfEdgeOp * min(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
+            float3 bfLight = bfEdgeOp * max(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
+            faceRGB = mix(mix(bfDark, bfLight, lightMode), bfRGB, glassTintAmt);
+
+            float cardDarkMaxLuma = mix(0.45, 0.35, saturate(glassTintAmt * 2.0));
+            float darkFillA = max(0.0, glassTintAmt - 0.5);
+            float4 darkGlassFill = float4(float3(0.25 * darkFillA), darkFillA);
+            float lightFillA = (glassTintAmt <= 0.5) ? (glassTintAmt * 0.4) : (0.2 + (glassTintAmt - 0.5) * 0.6);
+            float4 lightGlassFill = float4(1.0, 1.0, 1.0, lightFillA);
 
             // Step 3: Outer Refraction (Card: +49/39.2, Pill: +16/16, opacity 0.6 on d in [-1, 0])
             float outerAmt = mix(16.0, 49.0, cardT) * refrScale;
@@ -2736,8 +2744,8 @@ fragment float4 uiSurfaceFragment(
             // CABackdropLayer capturing the ALREADY-RENDERED parent card (MaxLuma + FaceCM + parent Edge Bleed)
             // before applying the child pill's own glass matrix (verified 1.0/255 vs macOS active key-window).
             if (in.params2.x > 0.5) {
-                float3 pDark = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
-                float3 pLight = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+                float3 pDark = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - cardDarkMaxLuma), 1.125, 0.125, 1.3, darkGlassFill);
+                float3 pLight = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - 0.94), 1.03, 0.40, 1.2, lightGlassFill);
                 float3 pFace = mix(pDark, pLight, lightMode);
                 // Apply parent card's Edge Bleed (bDist = 1.0 inside parent card, op = 0.8 Dark / 0.5 Light)
                 float lodParentBleed = appleBlurRadiusToLod(68.6);
@@ -2754,12 +2762,12 @@ fragment float4 uiSurfaceFragment(
             }
 
             // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
-            float darkMaxLuma = mix(0.60, 0.35, cardT);
+            float darkMaxLuma = mix(0.60, cardDarkMaxLuma, cardT);
             float3 darkPre = appleApplyMaxLuma(faceRGB, 1.0 - darkMaxLuma);
-            float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, 0.125, 1.3, float4(0.0));
+            float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, 0.125, 1.3, darkGlassFill);
 
             float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - 0.94);
-            float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+            float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, lightGlassFill);
 
             faceRGB = mix(darkFace, lightFace, lightMode);
 
