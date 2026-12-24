@@ -249,6 +249,15 @@ public protocol ZeroKitPageController: AnyObject {
     func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?)
     func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool
     var prefersPureMetalContextMenu: Bool { get }
+
+    // MARK: - Optional macOS Drag-and-Drop Hooks
+
+    /// Pasteboard types this controller accepts for drag-and-drop (e.g. `[.fileURL, .string]`).
+    /// Empty by default (canvas does not register as a drop target unless opted in).
+    var acceptedDragTypes: [NSPasteboard.PasteboardType] { get }
+    func handleDragUpdated(urls: [URL], strings: [String], pointPt: CGPoint) -> NSDragOperation
+    func handleDragExited()
+    func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool
 }
 
 public extension ZeroKitPageController {
@@ -336,6 +345,10 @@ public extension ZeroKitPageController {
     func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?) {}
     func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool { true }
     var prefersPureMetalContextMenu: Bool { true }
+    var acceptedDragTypes: [NSPasteboard.PasteboardType] { [] }
+    func handleDragUpdated(urls: [URL], strings: [String], pointPt: CGPoint) -> NSDragOperation { [] }
+    func handleDragExited() {}
+    func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool { false }
 }
 
 /// macOS SF Symbols rasterizer plugged into `ZeroKitCore.GlyphAtlas` without importing AppKit in Core.

@@ -7,6 +7,23 @@ import SwiftUI
 import UIKit
 import ZeroKitCore
 
+/// Optional UIKit keyboard/IME text input delegate for pure-Metal iOS text fields backed by `ZeroKitCore.TextEditorState`.
+@MainActor
+public protocol ZeroKitIOSTextInputDelegate: AnyObject {
+    var hasText: Bool { get }
+    func insertText(_ text: String)
+    func deleteBackward()
+    var keyboardType: UIKeyboardType { get }
+    var returnKeyType: UIReturnKeyType { get }
+    func handleReturnKey()
+}
+
+public extension ZeroKitIOSTextInputDelegate {
+    var keyboardType: UIKeyboardType { .default }
+    var returnKeyType: UIReturnKeyType { .default }
+    func handleReturnKey() {}
+}
+
 /// Thin iOS controller protocol paired with `ZeroKitIOSCanvasView` (1 UIView, 0 UIKit widgets).
 @MainActor
 public protocol ZeroKitIOSPageController: AnyObject {
@@ -29,6 +46,10 @@ public protocol ZeroKitIOSPageController: AnyObject {
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool)
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
+    var modalMinZOrder: Int? { get }
+    var textInputDelegate: ZeroKitIOSTextInputDelegate? { get }
+    func handleAccessibilityIncrement(id: String)
+    func handleAccessibilityDecrement(id: String)
 }
 
 public extension ZeroKitIOSPageController {
@@ -46,6 +67,10 @@ public extension ZeroKitIOSPageController {
     }
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool { false }
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
+    var modalMinZOrder: Int? { nil }
+    var textInputDelegate: ZeroKitIOSTextInputDelegate? { nil }
+    func handleAccessibilityIncrement(id: String) {}
+    func handleAccessibilityDecrement(id: String) {}
 }
 
 /// Native iOS SF Symbol rasterizer bridging UIKit's SF Symbol vector engine into `GlyphAtlas`.
@@ -78,7 +103,7 @@ public enum IOSSymbolRasterizer {
 /// Single `UIView` Metal host for iOS / iPadOS (120 Hz ProMotion `CADisplayLink`, true 0 Hz idle,
 /// Display P3 `CAMetalLayer`, direct touch routing, and lazy `UIAccessibilityElement` projection).
 @MainActor
-public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
+public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UIKeyInput {
     public override class var layerClass: AnyClass { CAMetalLayer.self }
     public var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
@@ -131,6 +156,56 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
     private var pinchRecognizer: UIPinchGestureRecognizer?
     private var lastPinchScale: CGFloat = 1.0
     private var isPinchActive: Bool = false
+    public private(set) var reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled
+    public private(set) var reduceTransparency: Bool = UIAccessibility.isReduceTransparencyEnabled
+    public private(set) var increaseContrast: Bool = UIAccessibility.isDarkerSystemColorsEnabled
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+    private let lightImpactFeedback = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpactFeedback = UIImpactFeedbackGenerator(style: .medium)
+    private let notificationFeedback = UINotificationFeedbackGenerator()
+
+    public func triggerSelectionHaptic() { selectionFeedback.selectionChanged() }
+    public func triggerImpactHaptic(heavy: Bool = false) {
+        if heavy { mediumImpactFeedback.impactOccurred() } else { lightImpactFeedback.impactOccurred() }
+    }
+    public func triggerNotificationHaptic(_ type: UINotificationFeedbackGenerator.FeedbackType) {
+        notificationFeedback.notificationOccurred(type)
+    }
+
+    // MARK: - UIKeyInput (Native iOS Software & Hardware Keyboard Bridge)
+
+    public override var canBecomeFirstResponder: Bool { controller?.textInputDelegate != nil }
+    public var hasText: Bool { controller?.textInputDelegate?.hasText ?? false }
+    public var keyboardType: UIKeyboardType {
+        get { controller?.textInputDelegate?.keyboardType ?? .default }
+        set { _ = newValue }
+    }
+    public var returnKeyType: UIReturnKeyType {
+        get { controller?.textInputDelegate?.returnKeyType ?? .default }
+        set { _ = newValue }
+    }
+
+    public func insertText(_ text: String) {
+        if text == "\n" {
+            controller?.textInputDelegate?.handleReturnKey()
+        } else {
+            controller?.textInputDelegate?.insertText(text)
+        }
+        requestRender(immediateWake: true)
+    }
+
+    public func deleteBackward() {
+        controller?.textInputDelegate?.deleteBackward()
+        requestRender(immediateWake: true)
+    }
+
+    @objc private func handleIOSAccessibilityChange() {
+        reduceMotion = UIAccessibility.isReduceMotionEnabled
+        reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+        increaseContrast = UIAccessibility.isDarkerSystemColorsEnabled
+        requestRender(immediateWake: true)
+    }
+
     private var cachedAXElements: [UIAccessibilityElement]?
     private var cachedAXGeneration: UInt64 = 0
     private var sceneGeneration: UInt64 = 0
@@ -157,9 +232,13 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
         metalLayer.isOpaque = true
 
         syncAppearanceFromTraitCollection()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ZeroKitIOSCanvasView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: ZeroKitIOSCanvasView, _) in
             self.syncAppearanceFromTraitCollection()
+            self.requestRender(immediateWake: true)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
         pinch.delegate = self
@@ -313,7 +392,21 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
         let now = CACurrentMediaTime()
         let time = Float(now - startTime)
         compositor.atlas.beginFrame()
-        renderContext.beginFrame(viewportPt: bounds.size, scale: scale, isLightMode: isLightMode, time: time)
+        let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        let textScale = Float(max(0.85, min(2.0, UIFontMetrics.default.scaledValue(for: 17.0) / 17.0)))
+        renderContext.beginFrame(
+            viewportPt: bounds.size,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: time,
+            isRTL: isRTL,
+            leadingSafeAreaPt: isRTL ? safeAreaInsets.right : safeAreaInsets.left,
+            trailingSafeAreaPt: isRTL ? safeAreaInsets.left : safeAreaInsets.right,
+            topSafeAreaPt: safeAreaInsets.top,
+            textScale: textScale,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        )
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,
@@ -422,10 +515,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let minZ = controller?.modalMinZOrder
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             let pt = touch.location(in: self)
-            let hit = lastScene?.hitTest(pointPt: pt)
+            let hit = lastScene?.hitTest(pointPt: pt, minZOrder: minZ)
             let claimed = controller?.handleTouchBegan(id: tid, pointPt: pt, time: touch.timestamp) ?? false
             trackedTouches[tid] = TrackedTouch(downPt: pt, currentPt: pt, pressedID: hit?.id, claimed: claimed)
             if primaryTouchID == nil {
@@ -469,7 +563,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
                 controller?.handleTouchEnded(id: tid, pointPt: pt, time: touch.timestamp, cancelled: false)
             }
             if !tr.tapDisqualified, !isPinchActive, wasTap, let id = tr.pressedID {
-                controller?.handleTap(id: id, pointPt: pt)
+                let minZ = controller?.modalMinZOrder
+                if let currentHit = lastScene?.hitTest(pointPt: pt, minZOrder: minZ),
+                   currentHit.id == id || currentHit.actionID == id {
+                    controller?.handleTap(id: currentHit.actionID, pointPt: pt)
+                }
             }
             if tid == primaryTouchID {
                 primaryTouchID = trackedTouches.keys.first
@@ -505,17 +603,42 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate {
             if let cached = cachedAXElements, cachedAXGeneration == sceneGeneration {
                 return cached
             }
+            let minZ = controller?.modalMinZOrder
             var built: [UIAccessibilityElement] = []
             built.reserveCapacity(scene.hitRegions.count)
             for region in scene.hitRegions where region.isEnabled {
-                let el = UIAccessibilityElement(accessibilityContainer: self)
+                if let minZ, region.zOrder < minZ { continue }
+                let el: UIAccessibilityElement
+                if region.role == .slider || region.role == .carousel {
+                    final class AdjustableAXElement: UIAccessibilityElement {
+                        weak var host: ZeroKitIOSCanvasView?
+                        let regionID: String
+                        init(container: Any, host: ZeroKitIOSCanvasView, regionID: String) {
+                            self.host = host
+                            self.regionID = regionID
+                            super.init(accessibilityContainer: container)
+                        }
+                        override func accessibilityIncrement() {
+                            host?.controller?.handleAccessibilityIncrement(id: regionID)
+                            host?.requestRender(immediateWake: true)
+                        }
+                        override func accessibilityDecrement() {
+                            host?.controller?.handleAccessibilityDecrement(id: regionID)
+                            host?.requestRender(immediateWake: true)
+                        }
+                    }
+                    el = AdjustableAXElement(container: self, host: self, regionID: region.id)
+                } else {
+                    el = UIAccessibilityElement(accessibilityContainer: self)
+                }
                 el.accessibilityIdentifier = region.id
                 el.accessibilityLabel = region.label
                 el.accessibilityValue = region.value
+                el.accessibilityHint = region.help
                 el.accessibilityFrameInContainerSpace = region.rectPt
                 switch region.role {
                 case .button, .tab, .toggle, .popUpButton: el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
-                case .slider: el.accessibilityTraits = [.adjustable]
+                case .slider, .carousel: el.accessibilityTraits = [.adjustable]
                 case .link: el.accessibilityTraits = [.link]
                 case .image: el.accessibilityTraits = [.image]
                 case .progressIndicator: el.accessibilityTraits = [.updatesFrequently]

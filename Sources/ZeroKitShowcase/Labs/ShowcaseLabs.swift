@@ -1648,7 +1648,7 @@ public final class ShowcaseController: ZeroKitPageController {
             id: "lab4_root",
             axis: .horizontal,
             gap: 16,
-            padding: EdgeInsets(top: 10, right: 20, bottom: 52, left: 20),
+            padding: ZKEdgeInsets(top: 10, right: 20, bottom: 52, left: 20),
             children: [
                 LayoutBox(id: "lab4_editor_col", axis: .vertical, gap: 10, flexGrow: 2.3),
                 LayoutBox(id: "lab4_ax_col", axis: .vertical, gap: 10, width: 320, minWidth: 270, flexGrow: 0.7)
@@ -1868,7 +1868,7 @@ public final class ShowcaseController: ZeroKitPageController {
             id: "lab5_root",
             axis: .horizontal,
             gap: 18,
-            padding: EdgeInsets(top: 12, right: 20, bottom: 56, left: 20),
+            padding: ZKEdgeInsets(top: 12, right: 20, bottom: 56, left: 20),
             children: [
                 LayoutBox(id: "lab5_power_col", axis: .vertical, gap: 12, width: 380, minWidth: 300, flexGrow: 0.7),
                 LayoutBox(id: "lab5_agent_col", axis: .vertical, gap: 12, flexGrow: 1.3)

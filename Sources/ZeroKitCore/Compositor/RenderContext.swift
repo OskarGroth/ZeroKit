@@ -577,8 +577,8 @@ public struct ZeroKitPalette: Sendable {
     public let textPrimary: SIMD4<Float>
     public let textSecondary: SIMD4<Float>
     public let textMuted: SIMD4<Float>
-    public let accent: SIMD4<Float>
-    public let accentSoft: SIMD4<Float>
+    public var accent: SIMD4<Float>
+    public var accentSoft: SIMD4<Float>
     public let good: SIMD4<Float>
     public let warn: SIMD4<Float>
     public let danger: SIMD4<Float>
@@ -1569,6 +1569,11 @@ public final class RenderContext {
         self.atlas = atlas
     }
 
+    /// Live macOS/iOS system accent color (e.g. `NSColor.controlAccentColor`), optionally applied to `palette.accent`
+    /// and gently desaturated when `!isWindowKey` to match native inactive window appearance.
+    public private(set) var systemAccentColor: SIMD4<Float>? = nil
+    public var followSystemAccent: Bool = true
+
     public func beginFrame(
         viewportPt: CGSize,
         scale: Float,
@@ -1583,6 +1588,7 @@ public final class RenderContext {
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false,
         glassTintAmount: Float = 0.5,
+        systemAccentColor: SIMD4<Float>? = nil,
         pressedElementID: String? = nil,
         styleTransform: (any RenderStyleTransform)? = nil
     ) {
@@ -1598,6 +1604,7 @@ public final class RenderContext {
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
+        self.systemAccentColor = systemAccentColor
         self.styleTransform = styleTransform
         self.styleTransformSuspended = false
         self.pressedElementID = pressedElementID
@@ -1618,7 +1625,7 @@ public final class RenderContext {
         self.requiresOffscreenSceneTexture = false
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
-        self.palette = styleTransform?.resolvePalette(
+        let resolvedPalette = styleTransform?.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
@@ -1627,6 +1634,7 @@ public final class RenderContext {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        self.palette = (styleTransform == nil) ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
 
         for i in 0..<layerUI.count {
             layerUI[i].removeAll(keepingCapacity: true)
@@ -1810,11 +1818,27 @@ public final class RenderContext {
         )
     }
 
+    private func applySystemAccentIfNeeded(to base: ZeroKitPalette) -> ZeroKitPalette {
+        guard followSystemAccent, let sysAcc = systemAccentColor else { return base }
+        var out = base
+        let finalAccent: SIMD4<Float>
+        if isWindowKey {
+            finalAccent = sysAcc
+        } else {
+            let luma = 0.2126 * sysAcc.x + 0.7152 * sysAcc.y + 0.0722 * sysAcc.z
+            let g = max(0.32, min(0.62, luma))
+            finalAccent = SIMD4<Float>(g, g, g + 0.02, sysAcc.w)
+        }
+        out.accent = finalAccent
+        out.accentSoft = SIMD4<Float>(finalAccent.x, finalAccent.y, finalAccent.z, base.accentSoft.w)
+        return out
+    }
+
     /// Dynamically updates the optional `RenderStyleTransform` inside a frame before emitting UI geometry,
     /// refreshing the resolved palette and backdrop custom uniforms.
     public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
         self.styleTransform = transform
-        self.palette = activeStyleTransform?.resolvePalette(
+        let base = activeStyleTransform?.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
@@ -1823,6 +1847,7 @@ public final class RenderContext {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        self.palette = (activeStyleTransform == nil) ? applySystemAccentIfNeeded(to: base) : base
         let auxParams = transform?.shaderAuxParams ?? .zero
         backdrop.pad0 = auxParams.x
         backdrop.pad1 = auxParams.y
@@ -1836,11 +1861,11 @@ public final class RenderContext {
         let prevSuspended = self.styleTransformSuspended
         let prevPalette = self.palette
         self.styleTransformSuspended = true
-        self.palette = ZeroKitPalette.resolved(
+        self.palette = applySystemAccentIfNeeded(to: ZeroKitPalette.resolved(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
-        )
+        ))
         defer {
             self.styleTransformSuspended = prevSuspended
             self.palette = prevPalette
@@ -2081,6 +2106,14 @@ public final class RenderContext {
                 for i in uiStarts[l]..<layerUI[l].count {
                     layerUI[l][i].rect.x += dxPx
                     layerUI[l][i].rect.y += dyPx
+                    if layerUI[l][i].params0.z > 10.5 {
+                        layerUI[l][i].params2.x += dxPx
+                        layerUI[l][i].params2.y += dyPx
+                        if layerUI[l][i].params4.x < 0.5 {
+                            layerUI[l][i].params2.z += dxPx
+                            layerUI[l][i].params2.w += dyPx
+                        }
+                    }
                     if hasAngle {
                         layerUI[l][i].clipRect = .zero
                         layerUI[l][i].xform = xf
@@ -2448,11 +2481,12 @@ public final class RenderContext {
         lf.meta = SIMD4<Float>(Float(n), max(2.0, smoothKPt), max(0.0, min(1.0, frost)), Float(rN))
         lf.style = SIMD4<Float>(isLightMode ? 1.0 : 0.0, backdrop.time, 1.0, 1.0)
 
+        let subOff = SIMD2<Float>(Float(subCanvasOffsetPt.x), Float(subCanvasOffsetPt.y))
         func packShape(_ idx: Int) -> (SIMD4<Float>, SIMD4<Float>) {
             guard idx < n else { return (.zero, .zero) }
             let s = shapes[idx]
             return (
-                SIMD4<Float>(s.centerPt.x, s.centerPt.y, max(2.0, s.halfSizePt.x), max(2.0, s.halfSizePt.y)),
+                SIMD4<Float>(s.centerPt.x + subOff.x, s.centerPt.y + subOff.y, max(2.0, s.halfSizePt.x), max(2.0, s.halfSizePt.y)),
                 SIMD4<Float>(s.radiusPt, sinf(s.angleRad), cosf(s.angleRad), 1.0)
             )
         }
@@ -2466,9 +2500,9 @@ public final class RenderContext {
         (lf.shapes7, lf.radii7) = packShape(7)
         (lf.shapes8, lf.radii8) = packShape(8)
         (lf.shapes9, lf.radii9) = packShape(9)
-        if rN > 0 { lf.ripple0 = SIMD4<Float>(ripples[0].centerPt.x, ripples[0].centerPt.y, ripples[0].age, ripples[0].amplitude) }
-        if rN > 1 { lf.ripple1 = SIMD4<Float>(ripples[1].centerPt.x, ripples[1].centerPt.y, ripples[1].age, ripples[1].amplitude) }
-        if rN > 2 { lf.ripple2 = SIMD4<Float>(ripples[2].centerPt.x, ripples[2].centerPt.y, ripples[2].age, ripples[2].amplitude) }
+        if rN > 0 { lf.ripple0 = SIMD4<Float>(ripples[0].centerPt.x + subOff.x, ripples[0].centerPt.y + subOff.y, ripples[0].age, ripples[0].amplitude) }
+        if rN > 1 { lf.ripple1 = SIMD4<Float>(ripples[1].centerPt.x + subOff.x, ripples[1].centerPt.y + subOff.y, ripples[1].age, ripples[1].amplitude) }
+        if rN > 2 { lf.ripple2 = SIMD4<Float>(ripples[2].centerPt.x + subOff.x, ripples[2].centerPt.y + subOff.y, ripples[2].age, ripples[2].amplitude) }
         self.liquidField = lf
 
         let inst = UIInstanceGPU(
@@ -3080,6 +3114,216 @@ public final class RenderContext {
         let cxPt = Float(cardRectPt.midX) + p3.x / clipW
         let cyPt = Float(cardRectPt.midY) + p3.y / clipW
         return CGPoint(x: CGFloat(cxPt), y: CGFloat(cyPt))
+    }
+
+    // MARK: - Analytical GPU Vector Paths, Polylines, Beziers, Arcs & Sparklines (Mode 11)
+
+    public enum VectorCapStyle: Sendable {
+        case round
+        case butt
+    }
+
+    /// Emits a single GPU-antialiased SDF vector line segment (Mode 11) with optional gradient, dash pattern, and HDR/EDR glow.
+    public func addLine(
+        from startPt: CGPoint,
+        to endPt: CGPoint,
+        widthPt: Float = 1.5,
+        color: SIMD4<Float>,
+        endColor: SIMD4<Float>? = nil,
+        cap: VectorCapStyle = .round,
+        dashPt: (length: Float, gap: Float, phase: Float)? = nil,
+        glowRadiusPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard widthPt > 0.05, opacity > 0.002 else { return }
+        let ox = subCanvasOffsetPt.x
+        let oy = subCanvasOffsetPt.y
+        let p0 = CGPoint(x: startPt.x + ox, y: startPt.y + oy)
+        let p1 = CGPoint(x: endPt.x + ox, y: endPt.y + oy)
+        let pad = CGFloat(widthPt * 0.5 + max(2.0, glowRadiusPt * 2.0))
+        let minX = min(p0.x, p1.x) - pad
+        let minY = min(p0.y, p1.y) - pad
+        let maxX = max(p0.x, p1.x) + pad
+        let maxY = max(p0.y, p1.y) + pad
+        let bboxPt = CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+        let rectPx = SIMD4<Float>(
+            Float(bboxPt.origin.x) * scale,
+            Float(bboxPt.origin.y) * scale,
+            Float(bboxPt.width) * scale,
+            Float(bboxPt.height) * scale
+        )
+        let halfWPx = widthPt * 0.5 * scale
+        let dashLenPx = (dashPt?.length ?? 0) * scale
+        let dashGapPx = (dashPt?.gap ?? 0) * scale
+        let dashPhasePx = (dashPt?.phase ?? 0) * scale
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: color,
+            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
+            borderColor: .zero,
+            params0: SIMD4<Float>(0, 0, 11.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
+            params2: SIMD4<Float>(Float(p0.x) * scale, Float(p0.y) * scale, Float(p1.x) * scale, Float(p1.y) * scale),
+            params3: SIMD4<Float>(halfWPx, dashLenPx, dashGapPx, dashPhasePx),
+            params4: SIMD4<Float>(0.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, 0.0)
+        )
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+    }
+
+    /// Emits a connected sequence of GPU-antialiased SDF vector segments with optional closed loop & gradient along path.
+    public func addPolyline(
+        _ pointsPt: [CGPoint],
+        widthPt: Float = 1.75,
+        color: SIMD4<Float>,
+        endColor: SIMD4<Float>? = nil,
+        closed: Bool = false,
+        cap: VectorCapStyle = .round,
+        dashPt: (length: Float, gap: Float)? = nil,
+        glowRadiusPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard pointsPt.count >= 2 else { return }
+        let segCount = closed ? pointsPt.count : (pointsPt.count - 1)
+        var accumLen: Float = 0
+        for i in 0..<segCount {
+            let a = pointsPt[i]
+            let b = pointsPt[(i + 1) % pointsPt.count]
+            let t0 = Float(i) / Float(max(1, segCount))
+            let t1 = Float(i + 1) / Float(max(1, segCount))
+            let c0: SIMD4<Float>
+            let c1: SIMD4<Float>?
+            if let ec = endColor {
+                c0 = color + (ec - color) * t0
+                c1 = color + (ec - color) * t1
+            } else {
+                c0 = color
+                c1 = nil
+            }
+            let dSpec: (length: Float, gap: Float, phase: Float)? = dashPt.map { ($0.length, $0.gap, accumLen) }
+            addLine(
+                from: a,
+                to: b,
+                widthPt: widthPt,
+                color: c0,
+                endColor: c1,
+                cap: cap,
+                dashPt: dSpec,
+                glowRadiusPt: glowRadiusPt,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+            let dx = Float(b.x - a.x)
+            let dy = Float(b.y - a.y)
+            accumLen += sqrtf(dx * dx + dy * dy)
+        }
+    }
+
+    /// Emits a smooth GPU-antialiased cubic Bezier stroke adaptively subdivided into SDF capsule segments.
+    public func addCubicBezier(
+        from p0: CGPoint,
+        control1 p1: CGPoint,
+        control2 p2: CGPoint,
+        to p3: CGPoint,
+        segments: Int = 20,
+        widthPt: Float = 1.75,
+        color: SIMD4<Float>,
+        endColor: SIMD4<Float>? = nil,
+        glowRadiusPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        let n = max(4, min(64, segments))
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(n + 1)
+        for i in 0...n {
+            let t = CGFloat(i) / CGFloat(n)
+            let mt = 1 - t
+            let mt2 = mt * mt
+            let t2 = t * t
+            let x = mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x
+            let y = mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y
+            pts.append(CGPoint(x: x, y: y))
+        }
+        addPolyline(pts, widthPt: widthPt, color: color, endColor: endColor, glowRadiusPt: glowRadiusPt, opacity: opacity, clipPt: clipPt, layer: layer)
+    }
+
+    /// Emits an exact analytical GPU circular arc / ring / progress gauge (zero polygon faceting at any zoom!).
+    /// Angles are in radians (`0` = 3 o'clock, `-.pi/2` = 12 o'clock; positive sweep runs clockwise in screen space).
+    public func addArc(
+        centerPt: CGPoint,
+        radiusPt: Float,
+        startAngleRad: Float,
+        sweepAngleRad: Float,
+        widthPt: Float = 3.0,
+        color: SIMD4<Float>,
+        endColor: SIMD4<Float>? = nil,
+        cap: VectorCapStyle = .round,
+        glowRadiusPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard radiusPt > 0.5, widthPt > 0.1, abs(sweepAngleRad) > 1e-4, opacity > 0.002 else { return }
+        let cx = centerPt.x + subCanvasOffsetPt.x
+        let cy = centerPt.y + subCanvasOffsetPt.y
+        let extent = CGFloat(radiusPt + widthPt * 0.5 + max(2.0, glowRadiusPt * 2.0))
+        let bboxPt = CGRect(x: cx - extent, y: cy - extent, width: extent * 2, height: extent * 2)
+        let rectPx = SIMD4<Float>(
+            Float(bboxPt.origin.x) * scale,
+            Float(bboxPt.origin.y) * scale,
+            Float(bboxPt.width) * scale,
+            Float(bboxPt.height) * scale
+        )
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: color,
+            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
+            borderColor: .zero,
+            params0: SIMD4<Float>(0, 0, 11.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
+            params2: SIMD4<Float>(Float(cx) * scale, Float(cy) * scale, radiusPt * scale, widthPt * 0.5 * scale),
+            params3: SIMD4<Float>(startAngleRad, sweepAngleRad, 0, 0),
+            params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, 0.0)
+        )
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+    }
+
+    /// Emits a normalized data sparkline inside `rectPt` using Mode 11 analytical GPU vector strokes.
+    public func addSparkline(
+        values: [Float],
+        in rectPt: CGRect,
+        minValue: Float? = nil,
+        maxValue: Float? = nil,
+        widthPt: Float = 1.75,
+        color: SIMD4<Float>,
+        endColor: SIMD4<Float>? = nil,
+        glowRadiusPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard values.count >= 2, rectPt.width > 2, rectPt.height > 2 else { return }
+        let lo = minValue ?? (values.min() ?? 0)
+        let hi = maxValue ?? (values.max() ?? 1)
+        let span = max(1e-5, hi - lo)
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(values.count)
+        let stepX = rectPt.width / CGFloat(values.count - 1)
+        for (i, v) in values.enumerated() {
+            let norm = max(0, min(1, (v - lo) / span))
+            let x = rectPt.minX + CGFloat(i) * stepX
+            let y = rectPt.maxY - CGFloat(norm) * rectPt.height
+            pts.append(CGPoint(x: x, y: y))
+        }
+        addPolyline(pts, widthPt: widthPt, color: color, endColor: endColor, glowRadiusPt: glowRadiusPt, opacity: opacity, clipPt: clipPt, layer: layer)
     }
 
     /// Merges overlapping or nearby Liquid Glass rects into at most `maxBands` scissor bands

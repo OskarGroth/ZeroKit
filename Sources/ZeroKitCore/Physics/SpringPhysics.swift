@@ -164,8 +164,18 @@ public enum ScrollAxisLock: Equatable, Sendable {
     case horizontal(zoneID: String)
 }
 
-/// 1D momentum + Apple `NSScrollView` hyperbolic rubber-band scroll physics for 120Hz trackpad and mouse-wheel input.
+/// Platform-tuned rubber-band and inertia profile for `ScrollAxisState`.
+public enum ScrollPhysicsProfile: Equatable, Sendable {
+    /// macOS trackpad (accounts for macOS pointer acceleration on `NSEvent.scrollingDeltaY`
+    /// and AppKit `_NSElasticDeltaForTimeDelta` amplitude `0.31`, decay `12.5/s`).
+    case macOSTrackpad
+    /// iOS / iPadOS direct touch (`UIScrollView` `c = 0.55`, `d = viewportExtent`, `0.998/ms` deceleration).
+    case iOSTouch
+}
+
+/// 1D momentum + Apple `NSScrollView` / `UIScrollView` rubber-band scroll physics for 120Hz trackpad, touch, and mouse-wheel input.
 public struct ScrollAxisState: Equatable, Sendable {
+    public var profile: ScrollPhysicsProfile = .macOSTrackpad
     public var offset: Float = 0
     public var velocity: Float = 0
     public var contentExtent: Float = 0
@@ -267,14 +277,25 @@ public struct ScrollAxisState: Equatable, Sendable {
     /// (which AppKit switches to while stretched in `ScrollingEffectsController.mm`), so `c = 0.25` and
     /// `d = clamp(viewport * 0.28, 140...240)` reproduces native `NSScrollView` trackpad stretch depth 1:1.
     @inline(__always)
+    private func appleRubberBandCoefficient() -> Double {
+        switch profile {
+        case .macOSTrackpad: return 0.25
+        case .iOSTouch: return 0.55
+        }
+    }
+
+    @inline(__always)
     private func appleRubberBandDimension() -> Double {
-        min(240.0, max(140.0, Double(viewportExtent) * 0.28))
+        switch profile {
+        case .macOSTrackpad: return min(240.0, max(140.0, Double(viewportExtent) * 0.28))
+        case .iOSTouch: return max(1.0, Double(viewportExtent))
+        }
     }
 
     @inline(__always)
     private func appleRubberBandForward(_ rawOver: Float) -> Float {
         guard rawOver > 0 else { return 0 }
-        let c: Double = 0.25
+        let c = appleRubberBandCoefficient()
         let d = appleRubberBandDimension()
         let x = Double(rawOver)
         return Float((c * x * d) / (d + c * x))
@@ -284,7 +305,7 @@ public struct ScrollAxisState: Equatable, Sendable {
     @inline(__always)
     private func appleRubberBandInverse(_ stretchedOver: Float) -> Float {
         guard stretchedOver > 0 else { return 0 }
-        let c: Double = 0.25
+        let c = appleRubberBandCoefficient()
         let d = appleRubberBandDimension()
         let y = min(Double(stretchedOver), d - 1.0)
         return Float((y * d) / (c * max(1.0, d - y)))
@@ -471,6 +492,9 @@ public struct ScrollAxisState: Equatable, Sendable {
                 }
                 startRubberBandBounce(isUpper: isUpper, over0: overSigned, initialRate: vOut)
                 ignoringMomentum = true
+            } else if profile == .iOSTouch && abs(freshVel) >= 40 {
+                // Transfer finger release velocity into UIScrollView exponential deceleration inertia
+                velocity = max(-12_000, min(12_000, freshVel))
             }
             return
         }
@@ -658,16 +682,20 @@ public struct ScrollAxisState: Equatable, Sendable {
             return true
         }
 
-        // Smooth wheel/mouse inertia decay when OS does not drive momentum phases.
+        // Smooth wheel/mouse or iOS touch inertia decay when OS does not drive momentum phases.
         if abs(velocity) > 1.5 {
             offset += velocity * dt
-            velocity *= expf(-7.5 * dt)
-            if offset < 0 {
-                offset = 0
-                velocity = 0
-                return false
-            } else if offset > maxOffset {
-                offset = maxOffset
+            let decayRate: Float = (profile == .iOSTouch) ? 2.002 : 7.5
+            velocity *= expf(-decayRate * dt)
+            if offset < 0 || offset > maxOffset {
+                if profile == .iOSTouch {
+                    let isUpper = offset > maxOffset
+                    let bound = isUpper ? maxOffset : 0
+                    let overSigned = offset - bound
+                    startRubberBandBounce(isUpper: isUpper, over0: overSigned, initialRate: velocity * 0.55)
+                    return true
+                }
+                offset = offset < 0 ? 0 : maxOffset
                 velocity = 0
                 return false
             }

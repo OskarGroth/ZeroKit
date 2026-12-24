@@ -79,12 +79,69 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 lastScene = nil
                 sceneGeneration &+= 1
                 axBridge.invalidateAll()
+                refreshDraggedTypes()
                 requestRender()
             }
         }
     }
 
+    /// Optional shared GPU backdrop hub this canvas publishes its rendered scene texture into
+    /// (zero CPU readback — pure GPU blit) so floating sibling canvases can refract it through Liquid Glass.
+    public var sharedBackdropPublisher: ZeroKitBackdropShare? {
+        didSet {
+            if sharedBackdropPublisher !== oldValue {
+                oldValue?.clear()
+                configureBackdropSharePublisherHook()
+                requestRender()
+            }
+        }
+    }
+
+    /// Optional shared GPU backdrop hub this canvas refracts through its Liquid Glass surfaces
+    /// (e.g. a floating sidebar or HUD bar sitting above a primary scrollable stage).
+    public var sharedBackdropSource: ZeroKitBackdropShare? {
+        didSet {
+            if sharedBackdropSource !== oldValue {
+                if let tok = sharedBackdropObserverToken {
+                    oldValue?.removeObserver(tok)
+                    sharedBackdropObserverToken = nil
+                }
+                if let src = sharedBackdropSource, src !== sharedBackdropPublisher {
+                    sharedBackdropObserverToken = src.addObserver { [weak self] in
+                        guard let self, self.window != nil, !self.isHiddenOrHasHiddenAncestor else { return }
+                        self.requestRender()
+                    }
+                }
+                requestRender()
+            }
+        }
+    }
+    private var sharedBackdropObserverToken: UUID?
+
     public var followSystemAppearance: Bool = true
+    /// When `true` (default), `ctx.palette.accent` tracks macOS's live System Accent Color
+    /// (`NSColor.controlAccentColor`) and automatically desaturates to graphite when unfocused.
+    public var followSystemAccent: Bool = true {
+        didSet {
+            if followSystemAccent != oldValue { requestRender() }
+        }
+    }
+    /// Enables 16-bit half-float Extended Dynamic Range (EDR / HDR) rendering on XDR MacBook Pro
+    /// and Pro Display XDR panels (`pixelFormat = .rgba16Float`, `wantsExtendedDynamicRangeContent = true`).
+    /// SDR colors remain 100% identical while HDR values (`RGB > 1.0`) glow above SDR white.
+    public var enableEDR: Bool = false {
+        didSet {
+            guard enableEDR != oldValue else { return }
+            compositor.enableEDR = enableEDR
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metalLayer.pixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
+            metalLayer.wantsExtendedDynamicRangeContent = enableEDR
+            metalLayer.colorspace = CGColorSpace(name: enableEDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
+            CATransaction.commit()
+            requestRender(immediateWake: true)
+        }
+    }
     public var isLightMode: Bool = false {
         didSet {
             if isLightMode != oldValue { requestRender() }
@@ -379,12 +436,66 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         scrollerFadeWorkItem?.cancel()
         scrollHoverRecheckWorkItem?.cancel()
         hoverExitGraceWorkItem?.cancel()
+        if let tok = sharedBackdropObserverToken, let src = sharedBackdropSource {
+            Task { @MainActor in src.removeObserver(tok) }
+        }
         if let token = appNapActivityToken {
             ProcessInfo.processInfo.endActivity(token)
         }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    private func configureBackdropSharePublisherHook() {
+        guard sharedBackdropPublisher != nil else {
+            compositor.onSceneTextureReady = nil
+            return
+        }
+        compositor.onSceneTextureReady = { [weak self] cmdBuf, sTex, viewportPx in
+            MainActor.assumeIsolated {
+                guard let self, let pub = self.sharedBackdropPublisher else { return }
+                let copyW = min(viewportPx.x, sTex.width)
+                let copyH = min(viewportPx.y, sTex.height)
+                guard copyW > 1, copyH > 1,
+                      let dst = pub.ensureTexture(device: self.compositor.device, widthPx: copyW, heightPx: copyH, pixelFormat: sTex.pixelFormat),
+                      let blit = cmdBuf.makeBlitCommandEncoder() else { return }
+                blit.copy(
+                    from: sTex,
+                    sourceSlice: 0,
+                    sourceLevel: 0,
+                    sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                    sourceSize: MTLSize(width: copyW, height: copyH, depth: 1),
+                    to: dst,
+                    destinationSlice: 0,
+                    destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+                blit.endEncoding()
+            }
+        }
+    }
+
+    private func readSystemAccentColor() -> SIMD4<Float> {
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = NSColor.controlAccentColor.usingColorSpace(.displayP3)
+                ?? NSColor.controlAccentColor.usingColorSpace(.sRGB)
+        }
+        guard let rgbColor = resolved else {
+            return SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
+        }
+        var r: CGFloat = 0, g: CGFloat = 0.478, b: CGFloat = 1.0, a: CGFloat = 1.0
+        rgbColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return SIMD4<Float>(Float(r), Float(g), Float(b), 1.0)
+    }
+
+    /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes`.
+    public func refreshDraggedTypes() {
+        unregisterDraggedTypes()
+        if let types = controller?.acceptedDragTypes, !types.isEmpty {
+            registerForDraggedTypes(types)
+        }
     }
 
     public func cancelActiveInteractionsForModal() {
@@ -631,6 +742,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             stopDisplayLink()
             endAppNapOptOut()
             compositor.enterIdleMemoryReclaim()
+            sharedBackdropPublisher?.clear()
             reportVisibility(false)
             return
         }
@@ -1220,6 +1332,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
+        renderContext.followSystemAccent = followSystemAccent
         renderContext.beginFrame(
             viewportPt: bounds.size,
             scale: scale,
@@ -1234,8 +1348,21 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
             glassTintAmount: glassTintAmount,
+            systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )
+        if sharedBackdropPublisher != nil {
+            renderContext.requiresOffscreenSceneTexture = true
+        }
+        if let src = sharedBackdropSource,
+           src !== sharedBackdropPublisher,
+           let tex = src.texture,
+           src.deviceRegistryID == compositor.device.registryID,
+           src.validSizePx.x > 1, src.validSizePx.y > 1 {
+            renderContext.externalGlassBackdropTexture = tex
+            renderContext.externalGlassBackdropSizePx = src.validSizePx
+            renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+        }
         ctrl.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,
@@ -1306,6 +1433,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).
         lastScene?.releaseGeometryStorage()
         guard m.wasSubmitted else { return false }
+        if let pub = sharedBackdropPublisher, window != nil {
+            let pxW = drawable.texture.width
+            let pxH = drawable.texture.height
+            pub.publish(widthPx: pxW, heightPx: pxH, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
+        }
         syncToolTipsIfNeeded(for: scene)
         syncOverlayScroller(flash: false)
         axBridge.syncNotifications(for: scene)
@@ -1355,6 +1487,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let topSafe = max(safeAreaInsets.top, controller?.minimumTopSafeAreaPt ?? 0)
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
+        renderContext.followSystemAccent = followSystemAccent
         renderContext.beginFrame(
             viewportPt: size,
             scale: scale,
@@ -1369,8 +1503,21 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
             glassTintAmount: glassTintAmount,
+            systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )
+        if sharedBackdropPublisher != nil {
+            renderContext.requiresOffscreenSceneTexture = true
+        }
+        if let src = sharedBackdropSource,
+           src !== sharedBackdropPublisher,
+           let tex = src.texture,
+           src.deviceRegistryID == compositor.device.registryID,
+           src.validSizePx.x > 1, src.validSizePx.y > 1 {
+            renderContext.externalGlassBackdropTexture = tex
+            renderContext.externalGlassBackdropSizePx = src.validSizePx
+            renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+        }
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: size,
@@ -1395,6 +1542,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
         let (img, metrics) = try compositor.encodeOffscreen(scene: scene)
+        if let pub = sharedBackdropPublisher {
+            pub.publish(widthPx: img.width, heightPx: img.height, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
+        }
         return (img, scene, metrics)
     }
 
@@ -1542,9 +1692,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     // MARK: - Tooltips & Pure-Metal 120Hz Overlay Scrollbar
 
     private func syncToolTipsIfNeeded(for scene: RenderScene) {
+        let minZ = activeModalMinZOrder
         var hasher = Hasher()
+        hasher.combine(minZ ?? Int.min)
         var helpRegions: [HitRegion] = []
         for r in scene.hitRegions where r.help != nil && !(r.help?.isEmpty ?? true) {
+            if let minZ, r.zOrder < minZ { continue }
             helpRegions.append(r)
             hasher.combine(r.id)
             hasher.combine(r.help)
@@ -3167,6 +3320,45 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public func postAccessibilityAnnouncement(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
         axBridge.postAnnouncement(message, priority: priority)
+    }
+
+    // MARK: - NSDraggingDestination
+
+    private func extractDragPayload(from info: NSDraggingInfo) -> (urls: [URL], strings: [String], pointPt: CGPoint) {
+        let pb = info.draggingPasteboard
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: false]) as? [URL]) ?? []
+        let strings = (pb.readObjects(forClasses: [NSString.self], options: nil) as? [String]) ?? []
+        let pt = convert(info.draggingLocation, from: nil)
+        return (urls, strings, pt)
+    }
+
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        let payload = extractDragPayload(from: sender)
+        let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender(immediateWake: true)
+        return op
+    }
+
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        let payload = extractDragPayload(from: sender)
+        let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender()
+        return op
+    }
+
+    public override func draggingExited(_ sender: NSDraggingInfo?) {
+        controller?.handleDragExited()
+        requestRender()
+    }
+
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return false }
+        let payload = extractDragPayload(from: sender)
+        let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender(immediateWake: true)
+        return ok
     }
 }
 #endif

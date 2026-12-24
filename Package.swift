@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "ZeroKitMac", targets: ["ZeroKitMac"]),
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
         .library(name: "ZeroKitRecipes", targets: ["ZeroKitRecipes"]),
+        .library(name: "ZeroKitTestKit", targets: ["ZeroKitTestKit"]),
         .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
         .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"])
     ],
@@ -59,6 +60,11 @@ let package = Package(
             exclude: ["README.md"]
         ),
         .target(
+            name: "ZeroKitTestKit",
+            dependencies: ["ZeroKitCore", "ZeroKitMac"],
+            path: "Sources/ZeroKitTestKit"
+        ),
+        .target(
             name: "ZeroKitShowcaseKit",
             dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes"],
             path: "Sources/ZeroKitShowcase",
@@ -93,7 +99,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZeroKitTests",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         )
     ]

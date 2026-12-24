@@ -1069,6 +1069,108 @@ fragment float4 uiSurfaceFragment(
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
 
+    // Mode 11: Analytical GPU Vector Capsule Stroke & Circular Arc (subpixel AA, dashes, gradients, HDR/EDR glow)
+    if (mode > 10.5) {
+        float aa = max(1.0, 0.75 * max(in.params1.w, 1.0));
+        float subMode = in.params4.x;
+        float capStyle = in.params4.y;    // 0 = round, 1 = butt
+        float glowPx = max(0.0, in.params4.z);
+        float dPx = 1e6;
+        float gradT = 0.0;
+        float dashMask = 1.0;
+
+        if (subMode < 0.5) {
+            // Segment AB in pixel space
+            float2 a = in.params2.xy;
+            float2 b = in.params2.zw;
+            float halfW = max(0.35, in.params3.x);
+            float2 pa = in.pixelPos - a;
+            float2 ba = b - a;
+            float baLen2 = dot(ba, ba);
+            if (baLen2 < 1e-4) {
+                if (capStyle > 0.5) {
+                    discard_fragment();
+                }
+                dPx = length(pa) - halfW;
+                gradT = 0.0;
+            } else {
+                float baLen = sqrt(baLen2);
+                float clampedT = saturate(dot(pa, ba) / baLen2);
+                gradT = clampedT;
+                if (capStyle > 0.5) {
+                    float2 dir = ba / baLen;
+                    float along = dot(pa, dir);
+                    float perp = abs(pa.x * (-dir.y) + pa.y * dir.x);
+                    float endDist = max(-along, along - baLen);
+                    float dx = max(endDist, 0.0);
+                    float dy = max(perp - halfW, 0.0);
+                    dPx = (endDist < 0.0 && perp < halfW) ? max(endDist, perp - halfW) : length(float2(dx, dy));
+                } else {
+                    dPx = length(pa - ba * clampedT) - halfW;
+                }
+                float dashLen = in.params3.y;
+                float dashGap = in.params3.z;
+                if (dashLen > 0.5 && dashGap > 0.5) {
+                    float period = dashLen + dashGap;
+                    float rawS = clampedT * baLen + in.params3.w;
+                    float sPos = fmod(fmod(rawS, period) + period, period);
+                    float dDash = min(sPos, dashLen - sPos);
+                    dashMask = smoothstep(-aa * 0.5, aa * 0.5, dDash);
+                }
+            }
+        } else {
+            // Exact analytical circular arc (zero polygon faceting!)
+            float2 center = in.params2.xy;
+            float arcR = max(1.0, in.params2.z);
+            float halfW = max(0.35, in.params2.w);
+            float startA = in.params3.x;
+            float sweepA = in.params3.y;
+            float absSweep = abs(sweepA);
+            float2 rel = in.pixelPos - center;
+            float distC = length(rel);
+            float pixA = atan2(rel.y, rel.x);
+            float signedDelta = (sweepA >= 0.0) ? (pixA - startA) : (startA - pixA);
+            float twoPi = 6.2831853;
+            float wrapped = fmod(fmod(signedDelta, twoPi) + twoPi, twoPi);
+            if (absSweep >= twoPi - 1e-3) {
+                dPx = abs(distC - arcR) - halfW;
+                gradT = wrapped / twoPi;
+            } else if (wrapped <= absSweep) {
+                dPx = abs(distC - arcR) - halfW;
+                gradT = wrapped / max(absSweep, 1e-4);
+            } else {
+                float endA = startA + sweepA;
+                float2 u0 = float2(cos(startA), sin(startA));
+                float2 u1 = float2(cos(endA), sin(endA));
+                if (capStyle > 0.5) {
+                    // Exact unsigned distance to the two radial butt-cap end segments [arcR - halfW, arcR + halfW]
+                    float rMin = max(0.0, arcR - halfW);
+                    float rMax = arcR + halfW;
+                    float proj0 = clamp(dot(rel, u0), rMin, rMax);
+                    float proj1 = clamp(dot(rel, u1), rMin, rMax);
+                    float d0 = length(rel - u0 * proj0);
+                    float d1 = length(rel - u1 * proj1);
+                    dPx = min(d0, d1);
+                    gradT = (d0 < d1) ? 0.0 : 1.0;
+                } else {
+                    float d0 = length(rel - u0 * arcR);
+                    float d1 = length(rel - u1 * arcR);
+                    dPx = min(d0, d1) - halfW;
+                    gradT = (d0 < d1) ? 0.0 : 1.0;
+                }
+            }
+        }
+
+        float coreAlpha = saturate(0.5 - dPx / aa) * dashMask;
+        float glowAlpha = (glowPx > 0.5 && dPx > 0.0)
+            ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42 * dashMask
+            : 0.0;
+        float alpha = saturate(max(coreAlpha, glowAlpha));
+        if (alpha <= 0.002) discard_fragment();
+        float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
+        return float4(max(col.rgb, float3(0.0)), col.a * alpha * opacity);
+    }
+
     // Mode 10: N-Body Calibrated Apple Liquid Glass SDF Field (up to 10 live capsules + capillary ripple waves!)
     // Uses ZeroKit's exact macOS 27 calibrated Apple Liquid Glass optics (0.31/255 MAE): variable-blur inner refraction,
     // 2-tap BlurFill, outer refraction, MaxLuma + decoupled FaceColorMatrix, edge bleed, erfc ring shadow,
@@ -1858,10 +1960,10 @@ fragment float4 uiSurfaceFragment(
         float4 fill = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
         if (in.fillColorBottom.a >= 0.0) {
             float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) / 255.0;
-            fill.rgb = saturate(fill.rgb + dither);
+            fill.rgb = max(fill.rgb + dither, float3(0.0));
             fill.a = saturate(fill.a + dither);
         }
-        return float4(fill.rgb, fill.a * opacity);
+        return float4(max(fill.rgb, float3(0.0)), fill.a * opacity);
     }
 
     // Mode 1: Calibrated macOS 26/27 Liquid Glass Shader
@@ -2285,7 +2387,7 @@ fragment float4 uiSurfaceFragment(
     }
 
     if (in.fillColorBottom.a >= 0.0) {
-        rgb = saturate(rgb + tpdfDither3(in.position.xy));
+        rgb = max(rgb + tpdfDither3(in.position.xy), float3(0.0));
     }
 
     return float4(rgb, alpha * shapeMask * opacity);

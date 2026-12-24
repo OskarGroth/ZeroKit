@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations
 """
 ZeroKit Thin MCP Stdio Server Wrapper (zero external dependencies).
 
@@ -19,6 +20,7 @@ Usage in MCP config:
 import base64
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -32,8 +34,64 @@ VALID_SUBMODES = [
 ]
 
 
-def resolve_binary() -> tuple[list[str], int]:
-    """Return the freshest executable binary by mtime, or fall back to `swift run`."""
+def _resolve_bundle_executable(app_path: str) -> str | None:
+    info_plist = os.path.join(app_path, "Contents", "Info.plist")
+    macos_dir = os.path.join(app_path, "Contents", "MacOS")
+    if os.path.isfile(info_plist):
+        try:
+            with open(info_plist, "rb") as f:
+                info = plistlib.load(f)
+            exe_name = info.get("CFBundleExecutable")
+            if isinstance(exe_name, str) and exe_name:
+                cand = os.path.join(macos_dir, exe_name)
+                if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                    return cand
+        except Exception:
+            pass
+    if os.path.isdir(macos_dir):
+        for name in sorted(os.listdir(macos_dir)):
+            cand = os.path.join(macos_dir, name)
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+    return None
+
+
+def _is_trusted_binary(path: str) -> bool:
+    real = os.path.realpath(path)
+    trusted_roots = [os.path.realpath(REPO_ROOT)]
+    env_bin = os.environ.get("ZEROKIT_APP_BINARY")
+    if env_bin:
+        trusted_roots.append(os.path.realpath(os.path.expanduser(env_bin)))
+    extra = os.environ.get("ZEROKIT_TRUSTED_BINARIES", "")
+    for item in extra.split(os.pathsep):
+        item = item.strip()
+        if item:
+            trusted_roots.append(os.path.realpath(os.path.expanduser(item)))
+    for root in trusted_roots:
+        if real == root or real.startswith(root + os.sep):
+            return True
+    return False
+
+
+def resolve_binary(override_binary: str | None = None) -> tuple[list[str], int]:
+    """Return the requested trusted binary, `ZEROKIT_APP_BINARY`, freshest Showcase binary, or `swift run`."""
+    explicit = override_binary or os.environ.get("ZEROKIT_APP_BINARY")
+    if explicit:
+        expanded = os.path.expanduser(explicit).rstrip(os.sep)
+        resolved = expanded
+        if os.path.isdir(expanded) and expanded.endswith(".app"):
+            bundle_exe = _resolve_bundle_executable(expanded)
+            if bundle_exe:
+                resolved = bundle_exe
+        if override_binary and not _is_trusted_binary(resolved):
+            raise PermissionError(
+                f"Binary '{override_binary}' is outside trusted roots. "
+                "Set ZEROKIT_APP_BINARY or ZEROKIT_TRUSTED_BINARIES to authorize external ZeroKit binaries."
+            )
+        if os.path.isfile(resolved) and os.access(resolved, os.X_OK):
+            return [resolved], 60
+        raise FileNotFoundError(f"ZeroKit binary not found or not executable: {resolved}")
+
     candidates = [
         os.path.join(REPO_ROOT, "ZeroKitShowcase.app", "Contents", "MacOS", "ZeroKitShowcase"),
         os.path.join(REPO_ROOT, ".build", "release", "ZeroKitShowcase"),
@@ -47,7 +105,10 @@ def resolve_binary() -> tuple[list[str], int]:
 
 
 def run_inspect(arguments: dict) -> dict:
-    cmd, timeout_s = resolve_binary()
+    try:
+        cmd, timeout_s = resolve_binary(arguments.get("binary"))
+    except (PermissionError, FileNotFoundError) as exc:
+        return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
     cmd = cmd + ["--agent-inspect"]
     if arguments.get("tab"):
         cmd += ["--tab", str(arguments["tab"])]
@@ -57,6 +118,8 @@ def run_inspect(arguments: dict) -> dict:
         cmd += ["--size", str(arguments["size"])]
     if arguments.get("light"):
         cmd.append("--light")
+    if arguments.get("extra_args") and isinstance(arguments["extra_args"], list):
+        cmd += [str(a) for a in arguments["extra_args"]]
 
     include_image = bool(arguments.get("include_image"))
     screenshot_path = arguments.get("screenshot")
@@ -127,18 +190,30 @@ TOOLS = [
     {
         "name": "zerokit_inspect",
         "description": (
-            "Render a ZeroKit tab offscreen at 2x Retina, inspect its semantic HitRegion & "
+            "Render any ZeroKit app or tab offscreen at 2x Retina, inspect its semantic HitRegion & "
             "NSAccessibility tree, run deterministic interaction steps (click/scroll/step/resize/type/key), "
             "and verify 120 Hz encode & ghost-click invariants."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "binary": {
+                    "type": "string",
+                    "description": "Optional path to any ZeroKit-powered executable or .app bundle (defaults to ZEROKIT_APP_BINARY or ZeroKitShowcase).",
+                },
                 "tab": {
                     "type": "string",
-                    "enum": ["grid", "lists", "glass", "motion", "controls", "text", "timemachine"],
+                    "description": "Tab or route name (e.g. 'grid', 'lists', 'glass', 'motion', 'controls', 'text', 'timemachine', or custom app route).",
                 },
-                "submode": {"type": "string", "enum": VALID_SUBMODES},
+                "submode": {
+                    "type": "string",
+                    "description": "Optional submode identifier (e.g. '100k', 'liquid', 'reflow', '2026', or custom app submode).",
+                },
+                "extra_args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional extra CLI arguments forwarded to custom ZeroKit binaries.",
+                },
                 "size": {"type": "string", "description": "Viewport size in pt, e.g. '1280x820'"},
                 "light": {"type": "boolean"},
                 "screenshot": {"type": "string", "description": "Optional output PNG path"},
@@ -184,11 +259,15 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "binary": {
+                    "type": "string",
+                    "description": "Optional path to any ZeroKit-powered executable or .app bundle.",
+                },
                 "tab": {
                     "type": "string",
-                    "enum": ["grid", "lists", "glass", "motion", "controls", "text", "timemachine"],
+                    "description": "Tab or route name.",
                 },
-                "submode": {"type": "string", "enum": VALID_SUBMODES},
+                "submode": {"type": "string"},
                 "target_id": {"type": "string"},
                 "size": {"type": "string"},
             },
@@ -255,6 +334,7 @@ def main() -> None:
                     }
                 else:
                     res = run_inspect({
+                        "binary": args.get("binary"),
                         "tab": args.get("tab", "lists"),
                         "submode": args.get("submode", ""),
                         "size": args.get("size", "1280x820"),

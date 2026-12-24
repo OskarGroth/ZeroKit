@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
 
-public struct EdgeInsets: Equatable, Sendable {
+/// Zero-collision edge insets for `ZeroKitCore` layouts (avoids colliding with `SwiftUI.EdgeInsets`
+/// in hybrid repos that import both `SwiftUI` and `ZeroKitCore`).
+public struct ZKEdgeInsets: Equatable, Sendable {
     public var top: Float
     public var right: Float
     public var bottom: Float
@@ -14,9 +16,9 @@ public struct EdgeInsets: Equatable, Sendable {
         self.left = left
     }
 
-    public static let zero = EdgeInsets()
-    public static func all(_ v: Float) -> EdgeInsets { EdgeInsets(top: v, right: v, bottom: v, left: v) }
-    public static func xy(_ h: Float, _ v: Float) -> EdgeInsets { EdgeInsets(top: v, right: h, bottom: v, left: h) }
+    public static let zero = ZKEdgeInsets()
+    public static func all(_ v: Float) -> ZKEdgeInsets { ZKEdgeInsets(top: v, right: v, bottom: v, left: v) }
+    public static func xy(_ h: Float, _ v: Float) -> ZKEdgeInsets { ZKEdgeInsets(top: v, right: h, bottom: v, left: h) }
 
     public var horizontal: Float { left + right }
     public var vertical: Float { top + bottom }
@@ -61,7 +63,7 @@ public struct LayoutBox: Sendable {
     public var id: String?
     public var axis: FlexAxis
     public var gap: Float
-    public var padding: EdgeInsets
+    public var padding: ZKEdgeInsets
     public var align: FlexAlign
     public var justify: FlexJustify
     public var width: Float?
@@ -71,13 +73,15 @@ public struct LayoutBox: Sendable {
     public var minHeight: Float
     public var flexGrow: Float
     public var flexShrink: Float
+    public var aspectRatio: Float?
+    public var alignSelf: FlexAlign?
     public var children: [LayoutBox]
 
     public init(
         id: String? = nil,
         axis: FlexAxis = .vertical,
         gap: Float = 0,
-        padding: EdgeInsets = .zero,
+        padding: ZKEdgeInsets = .zero,
         align: FlexAlign = .stretch,
         justify: FlexJustify = .start,
         width: Float? = nil,
@@ -87,6 +91,8 @@ public struct LayoutBox: Sendable {
         minHeight: Float = 0,
         flexGrow: Float = 0,
         flexShrink: Float = 1,
+        aspectRatio: Float? = nil,
+        alignSelf: FlexAlign? = nil,
         children: [LayoutBox] = []
     ) {
         self.id = id
@@ -102,6 +108,8 @@ public struct LayoutBox: Sendable {
         self.minHeight = minHeight
         self.flexGrow = flexGrow
         self.flexShrink = flexShrink
+        self.aspectRatio = aspectRatio
+        self.alignSelf = alignSelf
         self.children = children
     }
 }
@@ -174,6 +182,30 @@ public enum FlexLayout {
         return rects
     }
 
+    /// Auto-fit responsive grid helper choosing `columns` cleanly from `minColumnWidth` and `bounds.width`.
+    public static func computeAutoGrid(
+        itemCount: Int,
+        minColumnWidth: Float,
+        maxColumns: Int = 12,
+        gapX: Float = 12,
+        gapY: Float = 12,
+        aspectRatio: Float = 1.0,
+        in bounds: CGRect
+    ) -> (columns: Int, rects: [CGRect], totalHeight: Float) {
+        guard itemCount > 0, bounds.width > 1 else { return (1, [], 0) }
+        let safeMinW = max(16, minColumnWidth)
+        let safeGapX = max(0, gapX)
+        let safeGapY = max(0, gapY)
+        let fitCols = Int(floorf((Float(bounds.width) + safeGapX) / (safeMinW + safeGapX)))
+        let cols = max(1, min(max(1, maxColumns), fitCols))
+        let cellW = max(1, (Float(bounds.width) - safeGapX * Float(cols - 1)) / Float(cols))
+        let cellH = cellW / max(0.1, aspectRatio)
+        let rects = computeGrid(itemCount: itemCount, columns: cols, gapX: safeGapX, gapY: safeGapY, itemHeight: cellH, in: bounds)
+        let rows = (itemCount + cols - 1) / cols
+        let totalH = Float(rows) * cellH + Float(max(0, rows - 1)) * safeGapY
+        return (cols, rects, totalH)
+    }
+
     private static func resolve(_ box: LayoutBox, in frame: CGRect) -> ResolvedRect {
         guard !box.children.isEmpty else {
             return ResolvedRect(id: box.id, frame: frame, children: [])
@@ -244,19 +276,22 @@ public enum FlexLayout {
 
         for (i, child) in box.children.enumerated() {
             let mSize = mainSizes[i]
+            let effectiveAlign = child.alignSelf ?? box.align
             let explicitCross = isRow ? child.height : child.width
             let minCross = isRow ? child.minHeight : child.minWidth
             let cSize: Float
             if let exp = explicitCross {
                 cSize = max(minCross, exp)
-            } else if box.align == .stretch {
+            } else if let ar = child.aspectRatio, ar > 0.01 {
+                cSize = max(minCross, isRow ? (mSize / ar) : (mSize * ar))
+            } else if effectiveAlign == .stretch {
                 cSize = max(minCross, crossAvail)
             } else {
                 cSize = max(minCross, min(crossAvail, isRow ? 32 : innerW))
             }
 
             let crossOffset: Float
-            switch box.align {
+            switch effectiveAlign {
             case .start, .stretch: crossOffset = 0
             case .center: crossOffset = (crossAvail - cSize) * 0.5
             case .end: crossOffset = crossAvail - cSize
@@ -312,6 +347,18 @@ public struct VirtualListLayout: Sendable {
         }
     }
 
+    /// Appends a single row height in O(1) time without rebuilding the entire prefix-sum table.
+    public mutating func append(height: Float) {
+        let clampedH = max(1, height)
+        if count == 0 {
+            offsets = [0, clampedH]
+            return
+        }
+        let prevEnd = offsets[offsets.count - 1]
+        offsets[offsets.count - 1] = prevEnd + itemSpacing
+        offsets.append(prevEnd + itemSpacing + clampedH)
+    }
+
     public func topY(for index: Int) -> Float {
         guard index >= 0 && index < count else { return 0 }
         return offsets[index]
@@ -354,5 +401,145 @@ public struct VirtualListLayout: Sendable {
             }
         }
         return first..<min(lo, n)
+    }
+}
+
+/// Zero-allocation shortest-column waterfall Masonry layout engine for 10,000+ variable-aspect cards
+/// with O(N) rebuild and O(log N + K) visible-item culling via prefix-maximum bottom bounds.
+public struct MasonryLayout: Sendable {
+    public struct Item: Equatable, Sendable {
+        public let index: Int
+        public let column: Int
+        public let frame: CGRect
+
+        public init(index: Int, column: Int, frame: CGRect) {
+            self.index = index
+            self.column = column
+            self.frame = frame
+        }
+    }
+
+    public private(set) var items: [Item] = []
+    /// Items sorted by `frame.minY` for O(log N) visibility culling.
+    private var sortedByTop: [Item] = []
+    /// `prefixMaxBottom[i]` is `max(sortedByTop[0...i].frame.maxY)`.
+    private var prefixMaxBottom: [Float] = []
+    public private(set) var columns: Int = 1
+    public private(set) var columnWidth: Float = 0
+    public private(set) var totalHeight: Float = 0
+
+    public var count: Int { items.count }
+
+    public init() {}
+
+    /// Rebuilds the waterfall layout by placing each item into the current shortest column.
+    /// `aspectRatios[i]` is `width / height` (e.g. `16.0/9.0`, `1.0`, `3.0/4.0`); `extraHeight` adds optional caption height.
+    public mutating func rebuild(
+        aspectRatios: [Float],
+        containerWidth: Float,
+        minColumnWidth: Float = 200,
+        maxColumns: Int = 8,
+        gapX: Float = 12,
+        gapY: Float = 12,
+        extraHeight: Float = 0,
+        originX: Float = 0,
+        originY: Float = 0
+    ) {
+        items.removeAll(keepingCapacity: true)
+        sortedByTop.removeAll(keepingCapacity: true)
+        prefixMaxBottom.removeAll(keepingCapacity: true)
+        guard !aspectRatios.isEmpty, containerWidth > 4 else {
+            columns = 1
+            columnWidth = 0
+            totalHeight = 0
+            return
+        }
+        let safeMinW = max(24, minColumnWidth)
+        let safeGapX = max(0, gapX)
+        let safeGapY = max(0, gapY)
+        let fitCols = Int(floorf((containerWidth + safeGapX) / (safeMinW + safeGapX)))
+        let cols = max(1, min(max(1, maxColumns), fitCols))
+        let colW = max(1, (containerWidth - safeGapX * Float(cols - 1)) / Float(cols))
+        self.columns = cols
+        self.columnWidth = colW
+
+        var colHeights = [Float](repeating: originY, count: cols)
+        items.reserveCapacity(aspectRatios.count)
+
+        for (idx, rawAR) in aspectRatios.enumerated() {
+            var bestCol = 0
+            var bestY = colHeights[0]
+            if cols > 1 {
+                for c in 1..<cols where colHeights[c] < bestY {
+                    bestY = colHeights[c]
+                    bestCol = c
+                }
+            }
+            let ar = max(0.25, min(4.0, rawAR.isFinite ? rawAR : 1.0))
+            let itemH = max(16, colW / ar + extraHeight)
+            let x = originX + Float(bestCol) * (colW + safeGapX)
+            let rect = CGRect(x: CGFloat(x), y: CGFloat(bestY), width: CGFloat(colW), height: CGFloat(itemH))
+            items.append(Item(index: idx, column: bestCol, frame: rect))
+            colHeights[bestCol] = bestY + itemH + safeGapY
+        }
+
+        let maxColH = colHeights.max() ?? originY
+        totalHeight = max(0, maxColH - originY - safeGapY)
+
+        sortedByTop = items.sorted {
+            if $0.frame.minY != $1.frame.minY { return $0.frame.minY < $1.frame.minY }
+            return $0.index < $1.index
+        }
+        prefixMaxBottom.reserveCapacity(sortedByTop.count)
+        var runMax: Float = -Float.greatestFiniteMagnitude
+        for it in sortedByTop {
+            let bot = Float(it.frame.maxY)
+            if bot > runMax { runMax = bot }
+            prefixMaxBottom.append(runMax)
+        }
+    }
+
+    /// Invokes `visit` for every item overlapping `[scrollOffsetY - overscan, scrollOffsetY + viewportHeight + overscan]`
+    /// in O(log N + K) time with zero allocations.
+    public func forEachVisible(
+        scrollOffsetY: Float,
+        viewportHeight: Float,
+        overscan: Float = 160,
+        _ visit: (Item) -> Void
+    ) {
+        let n = sortedByTop.count
+        guard n > 0 else { return }
+        let safeOverscan = max(0, overscan)
+        let minY = scrollOffsetY - safeOverscan
+        let maxY = scrollOffsetY + viewportHeight + safeOverscan
+
+        // Lower bound via monotonic prefixMaxBottom: first i where prefixMaxBottom[i] >= minY
+        var lo = 0, hi = n
+        while lo < hi {
+            let mid = (lo + hi) >> 1
+            if prefixMaxBottom[mid] < minY {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        var i = lo
+        while i < n {
+            let it = sortedByTop[i]
+            if Float(it.frame.minY) > maxY { break }
+            if Float(it.frame.maxY) >= minY {
+                visit(it)
+            }
+            i += 1
+        }
+    }
+
+    /// Convenience array variant of `forEachVisible`.
+    public func visibleItems(scrollOffsetY: Float, viewportHeight: Float, overscan: Float = 160) -> [Item] {
+        var out: [Item] = []
+        forEachVisible(scrollOffsetY: scrollOffsetY, viewportHeight: viewportHeight, overscan: overscan) {
+            out.append($0)
+        }
+        return out
     }
 }
