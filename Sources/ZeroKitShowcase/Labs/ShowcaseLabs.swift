@@ -1188,6 +1188,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let dev = canvasView?.compositor.device
         ctx.compositePromotedCardIntoBlurPyramid = true
+        let duelHitClip = CGRect(x: gridClip.minX, y: stripRect.maxY, width: gridClip.width, height: max(0, gridClip.maxY - stripRect.maxY))
         duelCardRects.removeAll(keepingCapacity: true)
         for (i, cardRect) in allRects.enumerated() {
             if cardRect.maxY < gridClip.minY - 40 || cardRect.minY > gridClip.maxY + 40 { continue }
@@ -1243,7 +1244,9 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.drawText(title, xPt: Float(cardRect.minX + 10), yPt: Float(artRect.maxY + 8), role: .semibold, sizePt: 12, color: ctx.palette.textPrimary, maxWidthPt: cardRect.width - 20, clipPt: gridClip, layer: layer)
             ctx.drawText(subtitle, xPt: Float(cardRect.minX + 10), yPt: Float(artRect.maxY + 26), role: .regular, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: cardRect.width - 20, clipPt: gridClip, layer: layer)
 
-            ctx.registerHit(HitRegion(id: cid, rectPt: cardRect, clipRectPt: gridClip, zOrder: isPromoted ? 25 : 5, role: .card, label: title, groupID: "duel_grid"))
+            if cardRect.maxY > duelHitClip.minY {
+                ctx.registerHit(HitRegion(id: cid, rectPt: cardRect, clipRectPt: duelHitClip, zOrder: isPromoted ? 25 : 5, role: .card, label: title, groupID: "duel_grid"))
+            }
         }
 
         ctx.scrollbar(
@@ -3669,8 +3672,8 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func isWindowDragRegion(pointPt: CGPoint) -> Bool {
-        // Drag window smoothly from empty titlebar area (top 54pt) when no button is hit
-        pointPt.y <= 54
+        // Drag window smoothly from empty titlebar area (full 62pt top toolbar band) when no button is hit
+        pointPt.y <= 62
     }
 
     public func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {

@@ -357,6 +357,10 @@ public final class CollectionGridLab {
         // Cached in O(N) only on width/column/filter changes (< 0.15ms for 2,000 items), O(visible) during scroll!
         let topInset = Float(barRect.maxY + 10)
         let gridClip = CGRect(x: area.minX + pad, y: 0, width: area.width - pad * 2, height: max(120, area.maxY - 6))
+        // Visually cards scroll all the way to y=0 beneath ScrollEdgePocket & floating Liquid Glass chrome,
+        // but hit-testing must stay strictly below the floating toolbar so empty titlebar/toolbar areas
+        // always drag the window and scrolled cards behind the pocket never steal hovers or clicks.
+        let cardHitClip = CGRect(x: gridClip.minX, y: barRect.maxY, width: gridClip.width, height: max(0, gridClip.maxY - barRect.maxY))
         let maxFitCols = max(2, min(10, Int(floor((Float(gridClip.width) + 10.0) / 86.0))))
         let spanCols = Float(max(1, maxFitCols - 2))
         let cols = max(2, min(maxFitCols, Int(round(Float(maxFitCols) - thumbnailSizeNorm * spanCols))))
@@ -596,15 +600,17 @@ public final class CollectionGridLab {
                 }
             }
 
-            ctx.registerHit(HitRegion(
-                id: item.id,
-                rectPt: screenRect,
-                clipRectPt: gridClip,
-                zOrder: isPromoted ? 28 : 8,
-                role: .card,
-                label: "\(item.title) by \(item.creator)",
-                groupID: "lab6_masonry"
-            ))
+            if screenRect.maxY > cardHitClip.minY {
+                ctx.registerHit(HitRegion(
+                    id: item.id,
+                    rectPt: screenRect,
+                    clipRectPt: cardHitClip,
+                    zOrder: isPromoted ? 28 : 8,
+                    role: .card,
+                    label: "\(item.title) by \(item.creator)",
+                    groupID: "lab6_masonry"
+                ))
+            }
         }
         if cardSprings.count > activeSpringIDs.count + 64 {
             cardSprings = cardSprings.filter { activeSpringIDs.contains($0.key) }
