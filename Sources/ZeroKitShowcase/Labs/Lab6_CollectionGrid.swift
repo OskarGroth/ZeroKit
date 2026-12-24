@@ -394,8 +394,9 @@ public final class CollectionGridLab {
         let pocketIntensity = min(1.0, max(0.0, scroll.offset / 28.0))
         if pocketIntensity > 0.002 {
             ctx.setScrollEdgePocket(
-                barHeightPt: topInset - 4,
-                pocketExtentPt: topInset + 56,
+                barHeightPt: topInset + (useTwoRowBar ? 18 : 6),
+                pocketExtentPt: topInset + (useTwoRowBar ? 74 : 56),
+                trailingInsetPt: (showSwiftUITwin && viewMode == .gallery) ? Float(rect.width - metalW) : 0,
                 intensity: pocketIntensity
             )
         }
@@ -407,6 +408,9 @@ public final class CollectionGridLab {
 
         lastCardRects.removeAll(keepingCapacity: true)
         let expandT = max(0, min(1, heroExpandSpring.position))
+        // Keep hovered masonry cards above sibling cards yet strictly underneath ScrollEdgePocket & floating
+        // `.glassChrome` toolbars; only let `.promotedCard` sit above chrome during fullscreen Hero Lightbox morph.
+        ctx.compositePromotedCardIntoBlurPyramid = (expandT <= 0.005)
         let visMinY = CGFloat(scroll.offset) + gridClip.minY - 220
         let visMaxY = CGFloat(scroll.offset) + gridClip.maxY + 220
         let cardRadius: Float = cols >= 7 ? 8.0 : 14.0
@@ -458,7 +462,7 @@ public final class CollectionGridLab {
 
             let hAmt = hover.hoverAmount(for: item.id)
             let tilt = hover.tiltNorm(for: item.id)
-            let isPromoted = hAmt > 0.05
+            let isPromoted = hAmt > 0.05 && expandT <= 0.005
             let layer: RenderLayer = isPromoted ? .promotedCard : .cards
             let useLiveVid = item.hasLiveVideo && hAmt > 0.08 ? hoverVideoFrame : nil
             let photoTex = useLiveVid == nil ? ShowcasePhotoLibrary.shared.texture(at: item.photoIndex, device: device) : nil

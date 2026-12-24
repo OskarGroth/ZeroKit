@@ -1187,6 +1187,7 @@ public final class ShowcaseController: ZeroKitPageController {
         )
 
         let dev = canvasView?.compositor.device
+        ctx.compositePromotedCardIntoBlurPyramid = true
         duelCardRects.removeAll(keepingCapacity: true)
         for (i, cardRect) in allRects.enumerated() {
             if cardRect.maxY < gridClip.minY - 40 || cardRect.minY > gridClip.maxY + 40 { continue }

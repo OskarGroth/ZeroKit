@@ -934,6 +934,27 @@ final class ZeroKitTests: XCTestCase {
         let lowerContentContrast = rowContrast(yPx: 440) // y=220pt (outside pocket)
         XCTAssertGreaterThan(lowerContentContrast, 200.0, "Content below scroll pocket must stay razor-sharp")
         XCTAssertLessThan(topPocketContrast, lowerContentContrast * 0.45, "Top NSScrollPocket band must substantially blur and soften scrolled content")
+
+        // Verify floating `.glassChrome` Liquid Glass pills sitting inside the top scroll pocket
+        // refract the pocketed surface (not raw un-darkened full-contrast stripes punching through!).
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        for i in 0..<20 {
+            let col: SIMD4<Float> = (i % 2 == 0) ? SIMD4(1, 1, 1, 1) : SIMD4(0.05, 0.05, 0.08, 1)
+            ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 300), fill: col, layer: .cards)
+        }
+        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0)
+        ctx.addLiquidGlass(CGRect(x: 40, y: 8, width: 320, height: 30), radiusPt: 15, layer: .glassChrome)
+        let (glassImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let gpx = extractRGBA(glassImg)
+        var minGL = 255.0, maxGL = 0.0
+        for x in stride(from: 120, to: glassImg.width - 120, by: 4) {
+            let off = (46 * glassImg.width + x) * 4 // y=23pt (center of glass pill inside pocket)
+            let l = 0.2126 * Double(gpx[off]) + 0.7152 * Double(gpx[off + 1]) + 0.0722 * Double(gpx[off + 2])
+            minGL = min(minGL, l)
+            maxGL = max(maxGL, l)
+        }
+        XCTAssertLessThan(maxGL - minGL, 45.0, "Glass pill inside active ScrollEdgePocket must refract the pocketed blur rather than raw un-scrimmed stripes")
     }
 
     // 24. Zero-copy UTF-8 block prefix-sum virtualization & O(log N) binary search accuracy
