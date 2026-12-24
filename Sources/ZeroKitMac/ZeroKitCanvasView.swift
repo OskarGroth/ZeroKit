@@ -522,6 +522,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if abs(updated - glassTintAmount) > 0.0005 {
             glassTintAmount = updated
             requestRender(immediateWake: true)
+        } else {
+            // Guard against tiny cfprefsd flush lag when SkyLight/AppKit fires the glass
+            // preference notification immediately before NSGlobalDomain finishes committing.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                guard let self else { return }
+                let deferred = Self.readSystemGlassTintAmount()
+                if abs(deferred - self.glassTintAmount) > 0.0005 {
+                    self.glassTintAmount = deferred
+                    self.requestRender(immediateWake: true)
+                }
+            }
         }
     }
 
@@ -624,10 +635,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         NotificationCenter.default.addObserver(self, selector: #selector(handleDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSystemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: NSApplication.didBecomeActiveNotification, object: nil)
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleColorPreferencesChangedNotification"), object: nil)
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleNoRedisplayAppearancePreferenceChanged"), object: nil)
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleGlassTintAmountChangedNotification"), object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("NSGlassEffectDiffusionDidChangeNotification"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("kSLSCoordinatedGlassAppearanceSettingsChangeNotificationName"), object: nil, suspensionBehavior: .deliverImmediately)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, suspensionBehavior: .deliverImmediately)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleColorPreferencesChangedNotification"), object: nil, suspensionBehavior: .deliverImmediately)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleNoRedisplayAppearancePreferenceChanged"), object: nil, suspensionBehavior: .deliverImmediately)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleSystemGlassPreferenceChanged),
+            name: Notification.Name("NSGlassEffectDiffusionDidChangeNotification"),
+            object: nil
+        )
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(handleWorkspaceAccessibilityChange),
