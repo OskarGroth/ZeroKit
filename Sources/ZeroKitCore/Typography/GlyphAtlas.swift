@@ -17,13 +17,16 @@ public enum FontRole: Int, Hashable, Sendable, CaseIterable {
     case mono = 6
     case monoMedium = 7
     case serifMedium = 8
+    case serifRegular = 9
+    case serifSemibold = 10
+    case serifBold = 11
 
     public var weight: CGFloat {
         switch self {
-        case .regular, .italic, .mono: return 0.0
+        case .regular, .italic, .mono, .serifRegular: return 0.0
         case .medium, .monoMedium, .serifMedium: return 0.23
-        case .semibold: return 0.30
-        case .bold: return 0.40
+        case .semibold, .serifSemibold: return 0.30
+        case .bold, .serifBold: return 0.40
         case .heavy: return 0.56
         }
     }
@@ -31,7 +34,7 @@ public enum FontRole: Int, Hashable, Sendable, CaseIterable {
 
 /// Pluggable platform rasterizer for SF Symbols (installed by `ZeroKitMac` or `ZeroKitUIKit`
 /// so `ZeroKitCore` remains 100% AppKit-free and UIKit-free).
-public typealias SymbolRasterizer = (
+public typealias SymbolRasterizer = @Sendable (
     _ name: String,
     _ pointSize: CGFloat,
     _ role: FontRole,
@@ -86,6 +89,7 @@ public struct SymbolEntry: Sendable {
     public let v1: Float
     public let widthPt: Float
     public let heightPt: Float
+    public let isR8: Bool
 }
 
 public struct PositionedGlyph: Sendable {
@@ -187,11 +191,13 @@ public final class GlyphAtlas {
         let sizeTenths: Int
         let scaleTenths: Int
         let isRTL: Bool
+        let trackingTenths: Int
     }
     private struct WidthKey: Hashable {
         let text: UTF16ExactStringKey
         let role: FontRole
         let sizeTenths: Int
+        let trackingTenths: Int
     }
     private struct WrapKey: Hashable {
         let text: UTF16ExactStringKey
@@ -199,12 +205,14 @@ public final class GlyphAtlas {
         let sizeTenths: Int
         let widthBucket: Int
         let maxLines: Int
+        let trackingTenths: Int
     }
     private struct TruncateKey: Hashable {
         let text: UTF16ExactStringKey
         let role: FontRole
         let sizeTenths: Int
         let widthBucket: Int
+        let trackingTenths: Int
     }
 
     private struct FontMeta {
@@ -238,12 +246,18 @@ public final class GlyphAtlas {
     private var scratchPositions: [CGPoint] = []
     private var monoAdvanceCache: [FontKey: CGFloat] = [:]
     private var glyphCache: [GlyphKey: GlyphEntry] = [:]
+    private static let emptyGlyphEntry = GlyphEntry(
+        pageIndex: -1, u0: 0, v0: 0, u1: 0, v1: 0,
+        bearingXPt: 0, bearingYPt: 0, widthPt: 0, heightPt: 0,
+        isColor: false, isR8: true
+    )
     private var symbolCache: [SymbolKey: SymbolEntry] = [:]
     private var shapedLineCache: [LineKey: ShapedLine] = [:]
     private var shapedLineCachePrev: [LineKey: ShapedLine] = [:]
     private var fullWidthCache: [WidthKey: CGFloat] = [:]
     private var fullWidthCachePrev: [WidthKey: CGFloat] = [:]
     private var wrapCache: [WrapKey: [WrappedLine]] = [:]
+    private var wrapCachePrev: [WrapKey: [WrappedLine]] = [:]
     private var truncateCache: [TruncateKey: String] = [:]
     private var truncateCachePrev: [TruncateKey: String] = [:]
 
@@ -252,6 +266,10 @@ public final class GlyphAtlas {
     public var cachedGlyphCount: Int { glyphCache.count }
     public var cachedSymbolCount: Int { symbolCache.count }
     public var pageCount: Int { pages.count }
+    public func texture(forPage index: Int) -> MTLTexture? {
+        guard index >= 0, index < pages.count else { return nil }
+        return pages[index]
+    }
 
     public init(device: MTLDevice, pageSize: Int = 2048, symbolRasterizer: SymbolRasterizer? = nil) {
         self.device = device
@@ -398,15 +416,16 @@ public final class GlyphAtlas {
             } else {
                 created = CTFontCreateUIFontForLanguage(.userFixedPitch, scaledSize, nil) ?? menlo
             }
-        case .serifMedium:
-            // Pure CoreText editorial serif (Charter -> Georgia fallback; zero AppKit dependency!)
-            let charter = CTFontCreateWithName("Charter-Roman" as CFString, scaledSize, nil)
+        case .serifRegular, .serifMedium, .serifSemibold, .serifBold:
+            // Pure CoreText editorial serif ramp (Charter -> Georgia fallback; zero AppKit dependency!)
+            let charterName: String = (role == .serifSemibold || role == .serifBold) ? "Charter-Bold" : "Charter-Roman"
+            let charter = CTFontCreateWithName(charterName as CFString, scaledSize, nil)
             let charterFamily = CTFontCopyFamilyName(charter) as String
             if charterFamily.localizedCaseInsensitiveContains("Charter") {
                 created = charter
             } else {
-                let georgia = CTFontCreateWithName("Georgia" as CFString, scaledSize, nil)
-                created = georgia
+                let georgiaName: String = (role == .serifSemibold || role == .serifBold) ? "Georgia-Bold" : "Georgia"
+                created = CTFontCreateWithName(georgiaName as CFString, scaledSize, nil)
             }
         case .italic:
             let base = CTFontCreateUIFontForLanguage(.system, scaledSize, nil)
@@ -441,13 +460,14 @@ public final class GlyphAtlas {
         return Float(max(natural, sizePt * systemTextScale * multiplier).rounded(.up))
     }
 
-    public func measureWidth(text: String, role: FontRole, sizePt: CGFloat) -> CGFloat {
+    public func measureWidth(text: String, role: FontRole, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let scaledSize = max(6.0, sizePt * systemTextScale)
         let sizeTenths = Int((scaledSize * 10).rounded())
+        let trackingTenths = Int((trackingPt * 10).rounded())
 
         // O(1) fixed-pitch ASCII fast path for `.mono` / `.monoMedium` (~2 ns vs ~3,000 ns CTLine!)
-        if role == .mono || role == .monoMedium {
+        if trackingTenths == 0 && (role == .mono || role == .monoMedium) {
             var isPrintableASCII = true
             var asciiCount = 0
             for b in text.utf8 {
@@ -470,7 +490,7 @@ public final class GlyphAtlas {
             }
         }
 
-        let key = WidthKey(text: UTF16ExactStringKey(text), role: role, sizeTenths: sizeTenths)
+        let key = WidthKey(text: UTF16ExactStringKey(text), role: role, sizeTenths: sizeTenths, trackingTenths: trackingTenths)
         if let cached = fullWidthCache[key] { return cached }
         if let cachedPrev = fullWidthCachePrev[key] {
             fullWidthCache[key] = cachedPrev
@@ -478,7 +498,11 @@ public final class GlyphAtlas {
         }
 
         let ctFont = font(role: role, sizePt: sizePt)
-        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+        if trackingTenths != 0 {
+            attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: trackingPt)
+        }
+        let attr = NSAttributedString(string: text, attributes: attrs)
         let line = CTLineCreateWithAttributedString(attr)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         if fullWidthCache.count >= 2400 {
@@ -511,17 +535,19 @@ public final class GlyphAtlas {
         return CTLineGetOffsetForStringIndex(line, clamped, nil)
     }
 
-    public func truncateSingleLine(text: String, role: FontRole, sizePt: CGFloat, maxWidthPt: CGFloat) -> String {
+    public func truncateSingleLine(text: String, role: FontRole, sizePt: CGFloat, maxWidthPt: CGFloat, trackingPt: Float = 0) -> String {
         guard !text.isEmpty, maxWidthPt > 4 else { return "" }
-        if measureWidth(text: text, role: role, sizePt: sizePt) <= maxWidthPt { return text }
+        if measureWidth(text: text, role: role, sizePt: sizePt, trackingPt: trackingPt) <= maxWidthPt { return text }
 
         let scaledSize = max(6.0, sizePt * systemTextScale)
         let bucket = max(1, Int((maxWidthPt / 4.0).rounded(.down)))
+        let trackingTenths = Int((trackingPt * 10).rounded())
         let key = TruncateKey(
             text: UTF16ExactStringKey(text),
             role: role,
             sizeTenths: Int((scaledSize * 10).rounded()),
-            widthBucket: bucket
+            widthBucket: bucket,
+            trackingTenths: trackingTenths
         )
         if let cached = truncateCache[key] { return cached }
         if let cachedPrev = truncateCachePrev[key] {
@@ -530,16 +556,30 @@ public final class GlyphAtlas {
         }
 
         let ellipsis = "…"
-        let ellW = measureWidth(text: ellipsis, role: role, sizePt: sizePt)
+        let ellW = measureWidth(text: ellipsis, role: role, sizePt: sizePt, trackingPt: trackingPt)
         let bucketFloorW = CGFloat(bucket) * 4.0
-        let avail = max(0, min(maxWidthPt, bucketFloorW) - ellW)
+        let targetW = min(maxWidthPt, bucketFloorW)
+        let avail = max(0, targetW - ellW)
         let ctFont = font(role: role, sizePt: sizePt)
-        let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+        var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+        if trackingTenths != 0 {
+            attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: trackingPt)
+        }
+        let attr = NSAttributedString(string: text, attributes: attrs)
         let typesetter = CTTypesetterCreateWithAttributedString(attr)
-        let count = CTTypesetterSuggestClusterBreak(typesetter, 0, Double(avail))
         let ns = text as NSString
-        let safeCount = max(0, min(ns.length, count))
-        let result = (safeCount > 0 ? ns.substring(to: safeCount).trimmingCharacters(in: .whitespaces) : "") + ellipsis
+        var safeCount = max(0, min(ns.length, CTTypesetterSuggestClusterBreak(typesetter, 0, Double(avail))))
+        var result = (safeCount > 0 ? ns.substring(to: safeCount).trimmingCharacters(in: .whitespaces) : "") + ellipsis
+        // Exact grapheme-cluster backward guard against ligature/kerning overshoot
+        while safeCount > 0 {
+            let candidateLine = CTLineCreateWithAttributedString(NSAttributedString(string: result, attributes: attrs))
+            if CGFloat(CTLineGetTypographicBounds(candidateLine, nil, nil, nil)) <= targetW {
+                break
+            }
+            let seq = ns.rangeOfComposedCharacterSequence(at: safeCount - 1)
+            safeCount = seq.location
+            result = (safeCount > 0 ? ns.substring(to: safeCount).trimmingCharacters(in: .whitespaces) : "") + ellipsis
+        }
 
         if truncateCache.count >= 1600 {
             truncateCachePrev = truncateCache
@@ -555,26 +595,37 @@ public final class GlyphAtlas {
         role: FontRole,
         sizePt: CGFloat,
         maxWidthPt: CGFloat,
-        maxLines: Int = 0
+        maxLines: Int = 0,
+        trackingPt: Float = 0
     ) -> [WrappedLine] {
         guard !text.isEmpty else { return [WrappedLine(text: "", trailingJoin: .newline)] }
         let safeMaxW = max(16.0, maxWidthPt)
-        if !text.contains("\n"), measureWidth(text: text, role: role, sizePt: sizePt) <= safeMaxW {
+        if !text.contains("\n"), measureWidth(text: text, role: role, sizePt: sizePt, trackingPt: trackingPt) <= safeMaxW {
             return [WrappedLine(text: text, trailingJoin: .newline)]
         }
 
         let scaledSize = max(6.0, sizePt * systemTextScale)
         let bucket = max(1, Int((safeMaxW / 4.0).rounded(.down)))
+        let trackingTenths = Int((trackingPt * 10).rounded())
         let key = WrapKey(
             text: UTF16ExactStringKey(text),
             role: role,
             sizeTenths: Int((scaledSize * 10).rounded()),
             widthBucket: bucket,
-            maxLines: maxLines
+            maxLines: maxLines,
+            trackingTenths: trackingTenths
         )
         if let cached = wrapCache[key] { return cached }
+        if let cachedPrev = wrapCachePrev[key] {
+            wrapCache[key] = cachedPrev
+            return cachedPrev
+        }
 
         let ctFont = font(role: role, sizePt: sizePt)
+        var baseAttrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+        if trackingTenths != 0 {
+            baseAttrs[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: trackingPt)
+        }
         var out: [WrappedLine] = []
         let paragraphs = text.split(separator: "\n", omittingEmptySubsequences: false)
 
@@ -585,14 +636,14 @@ public final class GlyphAtlas {
                 if maxLines > 0, out.count >= maxLines { break outer }
                 continue
             }
-            let attr = NSAttributedString(string: para, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): ctFont])
+            let attr = NSAttributedString(string: para, attributes: baseAttrs)
             let typesetter = CTTypesetterCreateWithAttributedString(attr)
             let ns = para as NSString
             var start = 0
             while start < ns.length {
                 if maxLines > 0, out.count == maxLines - 1 {
                     let rem = ns.substring(from: start)
-                    let fitted = truncateSingleLine(text: rem, role: role, sizePt: sizePt, maxWidthPt: safeMaxW)
+                    let fitted = truncateSingleLine(text: rem, role: role, sizePt: sizePt, maxWidthPt: safeMaxW, trackingPt: trackingPt)
                     out.append(WrappedLine(text: fitted, trailingJoin: .newline))
                     break outer
                 }
@@ -609,7 +660,10 @@ public final class GlyphAtlas {
             if pIdx < paragraphs.count - 1, maxLines > 0, out.count >= maxLines { break }
         }
 
-        if wrapCache.count > 1600 { wrapCache.removeAll(keepingCapacity: true) }
+        if wrapCache.count >= 1600 {
+            wrapCachePrev = wrapCache
+            wrapCache.removeAll(keepingCapacity: true)
+        }
         wrapCache[key] = out
         return out
     }
@@ -647,19 +701,25 @@ public final class GlyphAtlas {
         role: FontRole,
         sizePt: CGFloat,
         scale: Float,
-        isRTL: Bool = false
+        isRTL: Bool = false,
+        trackingPt: Float = 0
     ) -> ShapedLine {
+        if isMarkedVolatile {
+            _ = setIdlePurgeable(false)
+        }
         guard !text.isEmpty else {
             return ShapedLine(glyphs: [], widthPt: 0, ascentPt: Float(sizePt * 0.8), descentPt: Float(sizePt * 0.2), heightPt: Float(sizePt * 1.2))
         }
         let scaledSize = max(6.0, sizePt * systemTextScale)
         let safeScale = max(1.0, scale)
+        let trackingTenths = Int((trackingPt * 10).rounded())
         let key = LineKey(
             text: UTF16ExactStringKey(text),
             role: role,
             sizeTenths: Int((scaledSize * 10).rounded()),
             scaleTenths: Int((safeScale * 10).rounded()),
-            isRTL: isRTL
+            isRTL: isRTL,
+            trackingTenths: trackingTenths
         )
         if let cached = shapedLineCache[key] { return cached }
         if let cachedPrev = shapedLineCachePrev[key] {
@@ -669,6 +729,9 @@ public final class GlyphAtlas {
 
         let ctFont = font(role: role, sizePt: sizePt)
         var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
+        if trackingTenths != 0 {
+            attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: trackingPt)
+        }
         if isRTL {
             var dir: CTWritingDirection = .rightToLeft
             let setting = withUnsafePointer(to: &dir) { ptr in
@@ -703,7 +766,13 @@ public final class GlyphAtlas {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
             let runAttrs = CTRunGetAttributes(run) as NSDictionary
-            let runFont = (runAttrs[kCTFontAttributeName as String] as! CTFont?) ?? ctFont
+            let runFont: CTFont
+            if let rawFont = runAttrs[kCTFontAttributeName as String],
+               CFGetTypeID(rawFont as CFTypeRef) == CTFontGetTypeID() {
+                runFont = rawFont as! CTFont
+            } else {
+                runFont = ctFont
+            }
             let meta = fontMeta(for: runFont)
 
             let glyphsPtr = CTRunGetGlyphsPtr(run)
@@ -799,12 +868,17 @@ public final class GlyphAtlas {
             glyph: glyph,
             subpixelPhase: effectivePhase
         )
-        if let cached = glyphCache[key] { return cached }
+        if let cached = glyphCache[key] {
+            return cached.pageIndex >= 0 ? cached : nil
+        }
 
         var g = glyph
         var rect = CGRect.zero
-        CTFontGetBoundingRectsForGlyphs(ctFont, .default, &g, &rect, 1)
-        guard rect.width > 0.01 && rect.height > 0.01 else { return nil }
+        CTFontGetBoundingRectsForGlyphs(ctFont, .horizontal, &g, &rect, 1)
+        guard rect.width > 0.01 && rect.height > 0.01 else {
+            glyphCache[key] = Self.emptyGlyphEntry
+            return nil
+        }
 
         let cgScale = CGFloat(scale)
         let padPx = 2
@@ -928,8 +1002,11 @@ public final class GlyphAtlas {
         return entry
     }
 
-    /// Rasterizes an SF Symbol via the platform-installed `symbolRasterizer` into the same multi-page atlas.
+    /// Rasterizes an SF Symbol via the platform-installed `symbolRasterizer` into 1 B/px `.r8Unorm` mono atlas pages.
     public func symbolEntry(name: String, pointSize: CGFloat, role: FontRole = .medium, scale: Float) -> SymbolEntry? {
+        if isMarkedVolatile {
+            _ = setIdlePurgeable(false)
+        }
         guard let rasterizer = symbolRasterizer else { return nil }
         let scaledSize = max(6.0, pointSize * systemTextScale)
         let safeScale = max(1.0, scale)
@@ -947,8 +1024,8 @@ public final class GlyphAtlas {
         guard pixW > 0, pixH > 0, pixW < pageSize - 8, pixH < pageSize - 8 else { return nil }
 
         let bytesPerRow = pixW * 4
-        var pixels = [UInt8](repeating: 0, count: pixH * bytesPerRow)
-        let drew = pixels.withUnsafeMutableBytes { rawBuf -> Bool in
+        var rgba = [UInt8](repeating: 0, count: pixH * bytesPerRow)
+        let drew = rgba.withUnsafeMutableBytes { rawBuf -> Bool in
             guard let base = rawBuf.baseAddress,
                   let cgCtx = CGContext(
                       data: base,
@@ -961,15 +1038,23 @@ public final class GlyphAtlas {
                   ) else { return false }
             let rect = CGRect(x: 0, y: 0, width: pixW, height: pixH)
             cgCtx.draw(cgImage, in: rect)
-            // Pure-white sourceIn mask guarantees tinting is 100% immune to system Dark/Light shifts
-            cgCtx.setBlendMode(.sourceIn)
-            cgCtx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-            cgCtx.fill(rect)
             return true
         }
         guard drew else { return nil }
 
-        guard let slot = allocateSlot(widthPx: pixW, heightPx: pixH, pixels: pixels, isR8: false) else { return nil }
+        // Extract alpha channel into 1 B/px `.r8Unorm` mono atlas page (4x less VRAM than `.rgba8Unorm`)
+        let countPx = pixW * pixH
+        var r8 = [UInt8](repeating: 0, count: countPx)
+        rgba.withUnsafeBufferPointer { src in
+            r8.withUnsafeMutableBufferPointer { dst in
+                guard let sBase = src.baseAddress, let dBase = dst.baseAddress else { return }
+                for p in 0..<countPx {
+                    dBase[p] = sBase[p &* 4 &+ 3]
+                }
+            }
+        }
+
+        guard let slot = allocateSlot(widthPx: pixW, heightPx: pixH, pixels: r8, isR8: true) else { return nil }
         let entry = SymbolEntry(
             pageIndex: slot.pageIndex,
             u0: slot.u0,
@@ -977,7 +1062,8 @@ public final class GlyphAtlas {
             u1: slot.u1,
             v1: slot.v1,
             widthPt: Float(CGFloat(pixW) / CGFloat(safeScale)),
-            heightPt: Float(CGFloat(pixH) / CGFloat(safeScale))
+            heightPt: Float(CGFloat(pixH) / CGFloat(safeScale)),
+            isR8: true
         )
         symbolCache[key] = entry
         return entry

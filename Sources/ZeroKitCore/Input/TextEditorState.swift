@@ -200,9 +200,10 @@ public struct TextEditorState: Equatable, Sendable {
 
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
-    private var lastCoalescedInsertTime: TimeInterval = 0
+    private var lastCoalescedInsertTime: TimeInterval? = nil
     private var preCompositionText: String?
     private var preCompositionSelection: Range<Int>?
+    private var preCompositionRedoStack: [Snapshot]?
     private var killBuffer: String = ""
 
     public var utf16Length: Int { (text as NSString).length }
@@ -230,8 +231,10 @@ public struct TextEditorState: Equatable, Sendable {
         markedClauses = []
         preCompositionText = nil
         preCompositionSelection = nil
+        preCompositionRedoStack = nil
         undoStack.removeAll()
         redoStack.removeAll()
+        lastCoalescedInsertTime = nil
         lastEditWallTime = now
     }
 
@@ -381,7 +384,7 @@ public struct TextEditorState: Equatable, Sendable {
     // MARK: - Undo / Redo
 
     private mutating func pushUndoSnapshot(coalesce: Bool, now: TimeInterval) {
-        if coalesce && !undoStack.isEmpty && (now - lastCoalescedInsertTime) < 0.75 {
+        if coalesce, !undoStack.isEmpty, let lastT = lastCoalescedInsertTime, (now - lastT) < 0.75 {
             lastCoalescedInsertTime = now
             return
         }
@@ -391,7 +394,7 @@ public struct TextEditorState: Equatable, Sendable {
             if undoStack.count > 128 { undoStack.removeFirst() }
         }
         redoStack.removeAll()
-        lastCoalescedInsertTime = coalesce ? now : 0
+        lastCoalescedInsertTime = coalesce ? now : nil
     }
 
     public mutating func undo(now: TimeInterval = Date().timeIntervalSinceReferenceDate) -> Bool {
@@ -402,6 +405,7 @@ public struct TextEditorState: Equatable, Sendable {
         selectionUTF16 = prev.selectionUTF16
         selectionAnchorUTF16 = prev.anchorUTF16
         preferredCaretXPt = nil
+        lastCoalescedInsertTime = nil
         lastEditWallTime = now
         return true
     }
@@ -414,6 +418,7 @@ public struct TextEditorState: Equatable, Sendable {
         selectionUTF16 = next.selectionUTF16
         selectionAnchorUTF16 = next.anchorUTF16
         preferredCaretXPt = nil
+        lastCoalescedInsertTime = nil
         lastEditWallTime = now
         return true
     }
@@ -437,8 +442,12 @@ public struct TextEditorState: Equatable, Sendable {
             targetRange = selectionUTF16
         }
 
-        let coalesce = (markedRangeUTF16 == nil && targetRange.isEmpty && string.count == 1 && string != "\n")
-        pushUndoSnapshot(coalesce: coalesce, now: now)
+        // When committing an active IME composition (`markedRangeUTF16 != nil`), `setMarkedText` already pushed
+        // the exact pre-composition snapshot, so skip pushing a duplicate snapshot of the provisional marked string.
+        if markedRangeUTF16 == nil {
+            let coalesce = (targetRange.isEmpty && string.count == 1 && string != "\n")
+            pushUndoSnapshot(coalesce: coalesce, now: now)
+        }
 
         let ns = text as NSString
         text = ns.replacingCharacters(
@@ -453,6 +462,7 @@ public struct TextEditorState: Equatable, Sendable {
         markedClauses = []
         preCompositionText = nil
         preCompositionSelection = nil
+        preCompositionRedoStack = nil
         preferredCaretXPt = nil
         lastEditWallTime = now
     }
@@ -467,6 +477,7 @@ public struct TextEditorState: Equatable, Sendable {
         if markedRangeUTF16 == nil {
             preCompositionText = text
             preCompositionSelection = selectionUTF16
+            preCompositionRedoStack = redoStack
             pushUndoSnapshot(coalesce: false, now: now)
         }
 
@@ -491,6 +502,9 @@ public struct TextEditorState: Equatable, Sendable {
                 if let last = undoStack.last, last.text == saved && last.selectionUTF16 == savedSel {
                     undoStack.removeLast()
                 }
+                if let savedRedo = preCompositionRedoStack {
+                    redoStack = savedRedo
+                }
             } else {
                 let ns = text as NSString
                 text = ns.replacingCharacters(in: NSRange(location: targetRange.lowerBound, length: targetRange.count), with: "")
@@ -502,6 +516,7 @@ public struct TextEditorState: Equatable, Sendable {
             markedClauses = []
             preCompositionText = nil
             preCompositionSelection = nil
+            preCompositionRedoStack = nil
             lastEditWallTime = now
             return
         }
@@ -528,6 +543,7 @@ public struct TextEditorState: Equatable, Sendable {
         markedClauses = []
         preCompositionText = nil
         preCompositionSelection = nil
+        preCompositionRedoStack = nil
     }
 
     public mutating func setSelection(utf16Range: Range<Int>, anchor: Int? = nil, now: TimeInterval = Date().timeIntervalSinceReferenceDate) {
@@ -536,6 +552,7 @@ public struct TextEditorState: Equatable, Sendable {
         selectionUTF16 = lo..<hi
         selectionAnchorUTF16 = clampGrapheme(anchor ?? lo)
         preferredCaretXPt = nil
+        lastCoalescedInsertTime = nil
         lastEditWallTime = now
     }
 

@@ -50,15 +50,16 @@ public extension ZeroKitIOSPageController {
 
 /// Native iOS SF Symbol rasterizer bridging UIKit's SF Symbol vector engine into `GlyphAtlas`.
 public enum IOSSymbolRasterizer {
-    public static func rasterizer(_ name: String, _ pointSize: CGFloat, _ role: FontRole, _ scale: CGFloat) -> CGImage? {
+    @Sendable public static func rasterizer(_ name: String, _ pointSize: CGFloat, _ role: FontRole, _ scale: CGFloat) -> CGImage? {
         let weight: UIImage.SymbolWeight = switch role {
         case .medium, .serifMedium, .monoMedium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
+        case .semibold, .serifSemibold: .semibold
+        case .bold, .serifBold: .bold
         case .heavy: .heavy
-        case .regular, .italic, .mono: .regular
+        case .regular, .italic, .mono, .serifRegular: .regular
         }
         let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
+            .applying(UIImage.SymbolConfiguration.preferringMonochrome())
         guard let sym = UIImage(systemName: name, withConfiguration: cfg) else { return nil }
         let sz = sym.size
         guard sz.width > 0 && sz.height > 0 else { return nil }

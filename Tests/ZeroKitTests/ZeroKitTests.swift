@@ -3776,4 +3776,245 @@ final class ZeroKitTests: XCTestCase {
         ctrl.lab11Controls.handlePointerUp(pointPt: awayPt, scene: ctrlScene)
         XCTAssertEqual(ctrl.lab11Controls.buttonClicks, clicksBefore, "Releasing outside Primary button must cancel click")
     }
+
+    // 57. GPU struct ABI parity + Aurora background shader offscreen render
+    @MainActor
+    func testAuroraUniforms80ByteABIAndOffscreenRender() throws {
+        XCTAssertEqual(MemoryLayout<AuroraUniformsGPU>.stride, 80, "AuroraUniformsGPU must be 80 bytes matching MSL")
+        XCTAssertEqual(MemoryLayout<BlurUniformsGPU>.stride, 64, "BlurUniformsGPU must be 64 bytes matching MSL")
+        XCTAssertEqual(MemoryLayout<CutoutUniformsGPU>.stride, 48, "CutoutUniformsGPU must be 48 bytes matching MSL")
+        XCTAssertEqual(MemoryLayout<GlyphInstanceGPU>.stride, 128, "GlyphInstanceGPU must be 128 bytes matching MSL")
+
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 320, height: 200), scale: 2.0, isLightMode: false, time: 0.5)
+        ctx.aurora = AuroraBackgroundState(
+            enabled: true,
+            tintColor: SIMD4<Float>(0.22, 0.52, 0.94, 0.45),
+            secondaryTintColor: SIMD4<Float>(0.68, 0.28, 0.86, 0.35),
+            baseColorOverride: SIMD4<Float>(0.05, 0.06, 0.09, 1.0),
+            intensity: 1.0
+        )
+        let scene = ctx.finishScene()
+        let (img, _) = try comp.encodeOffscreen(scene: scene)
+        let rgba = extractRGBA(img)
+        // Verify Aurora actually painted colorful non-black gradients across the framebuffer
+        let topLeftIdx = (Int(Double(img.height) * 0.25) * img.width + Int(Double(img.width) * 0.20)) * 4
+        let topRightIdx = (Int(Double(img.height) * 0.20) * img.width + Int(Double(img.width) * 0.76)) * 4
+        let topBlue = Int(rgba[topLeftIdx + 2])
+        let topRightRed = Int(rgba[topRightIdx])
+        XCTAssertGreaterThan(topBlue, 20, "Aurora primary blue wash must illuminate top-left")
+        XCTAssertGreaterThan(topRightRed, 15, "Aurora secondary purple/magenta wash must illuminate top-right")
+    }
+
+    // 58. TexturePool O(1) LRU eviction + ambient primary/secondary swatches
+    func testTexturePoolAmbientSwatchesO1LRUAndEviction() throws {
+        let dev = try requireMetalDevice()
+        let queue = try XCTUnwrap(dev.makeCommandQueue())
+        let pool = TexturePool(device: dev, commandQueue: queue, maxBudgetMB: 16)
+        pool.maxBudgetBytes = 1_000_000
+
+        func makeSolidCGImage(r: UInt8, g: UInt8, b: UInt8, size: Int = 256) -> CGImage {
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.setFillColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            return ctx.makeImage()!
+        }
+
+        XCTAssertNotNil(pool.uploadCGImage(makeSolidCGImage(r: 230, g: 60, b: 40), forKey: "img_red"))
+        let e1 = pool.entry(for: "img_red")
+        XCTAssertNotNil(e1)
+        XCTAssertGreaterThan(e1?.ambientPrimary.x ?? 0, 0.65, "Ambient primary swatch must reflect dominant red hue")
+        XCTAssertNotNil(pool.uploadCGImage(makeSolidCGImage(r: 40, g: 90, b: 230), forKey: "img_blue"))
+        // Touch img_red so img_blue becomes LRU, then insert 4 more 256x256 images (~350KB each w/ mips) to trigger LRU eviction
+        _ = pool.texture(forKey: "img_red")
+        for i in 0..<4 {
+            _ = pool.uploadCGImage(makeSolidCGImage(r: 30, g: 200, b: 80), forKey: "img_green_\(i)")
+        }
+        XCTAssertLessThanOrEqual(pool.allocatedBytes, 1_100_000, "O(1) LRU eviction must keep pool within 1 MB budget")
+        XCTAssertNil(pool.entry(for: "img_blue"), "Least-recently-used key img_blue should be evicted first")
+    }
+
+    // 59. Pure-Metal Liquid Glass context menu + modal AX trapping + VoiceOver slider/carousel increment/decrement
+    @MainActor
+    func testPureMetalContextMenuModalAXTrapAndVoiceOverSliderIncrement() throws {
+        final class SliderAndMenuController: ZeroKitPageController {
+            var sliderValue: Int = 50
+            var carouselIndex: Int = 0
+            var bgClicks: Int = 0
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                ctx.registerHit(HitRegion(
+                    id: "bg_btn",
+                    actionID: "bg_btn",
+                    rectPt: CGRect(x: 20, y: 20, width: 120, height: 32),
+                    zOrder: 10,
+                    role: .button,
+                    label: "Background Button"
+                ))
+                ctx.registerHit(HitRegion(
+                    id: "vol_slider",
+                    actionID: "vol_slider",
+                    rectPt: CGRect(x: 20, y: 70, width: 180, height: 24),
+                    zOrder: 10,
+                    role: .slider,
+                    label: "Volume",
+                    value: "\(sliderValue)%"
+                ))
+                ctx.registerHit(HitRegion(
+                    id: "hero_carousel",
+                    actionID: "hero_carousel",
+                    rectPt: CGRect(x: 20, y: 110, width: 220, height: 40),
+                    zOrder: 10,
+                    role: .carousel,
+                    label: "Featured",
+                    carouselSectionID: "featured"
+                ))
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                if id == "bg_btn" { bgClicks += 1 }
+            }
+            func handleSliderStep(actionID: String, delta: Int) {
+                if actionID == "vol_slider" { sliderValue += delta * 5 }
+            }
+            func handleCarouselStep(sectionID: String, delta: Int) {
+                if sectionID == "featured" { carouselIndex += delta }
+            }
+        }
+
+        let dev = try requireMetalDevice()
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420), device: dev)
+        let ctrl = SliderAndMenuController()
+        canvas.controller = ctrl
+        _ = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+
+        let kids = try XCTUnwrap(canvas.accessibilityChildren() as? [ZeroKitAXElement])
+        let sliderAX = try XCTUnwrap(kids.first(where: { $0.regionID == "vol_slider" }))
+        let carouselAX = try XCTUnwrap(kids.first(where: { $0.regionID == "hero_carousel" }))
+        let bgAX = try XCTUnwrap(kids.first(where: { $0.regionID == "bg_btn" }))
+
+        // VoiceOver slider increment/decrement (fixes surviving slider AX bug!)
+        XCTAssertTrue(sliderAX.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformIncrement)))
+        XCTAssertTrue(sliderAX.isAccessibilitySelectorAllowed(#selector(NSAccessibilityElement.accessibilityPerformDecrement)))
+        XCTAssertTrue(sliderAX.accessibilityPerformIncrement())
+        XCTAssertEqual(ctrl.sliderValue, 55)
+        XCTAssertTrue(sliderAX.accessibilityPerformDecrement())
+        XCTAssertEqual(ctrl.sliderValue, 50)
+
+        // VoiceOver carousel increment/decrement
+        XCTAssertTrue(carouselAX.accessibilityPerformIncrement())
+        XCTAssertEqual(ctrl.carouselIndex, 1)
+
+        // Pure-Metal Context Menu opens at zOrder 9100 -> traps AX tree, blocks stale background AX press,
+        // AND VoiceOver AXPress on a menu item invokes its target/action and dismisses the menu!
+        final class MenuTarget: NSObject {
+            var fired = 0
+            @objc func fire() { fired += 1 }
+        }
+        let target = MenuTarget()
+        let menu = NSMenu(title: "Test")
+        let item1 = NSMenuItem(title: "Action One", action: #selector(MenuTarget.fire), keyEquivalent: "")
+        item1.target = target
+        item1.zeroKitSymbolName = "star.fill"
+        menu.addItem(item1)
+        XCTAssertTrue(canvas.openPureMetalContextMenu(menu: menu, at: CGPoint(x: 100, y: 100)))
+        XCTAssertEqual(canvas.activeModalMinZOrder, 9100)
+        canvas.stepAnimationsForTesting(dt: 1.0 / 30.0)
+        _ = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+        // Stale background element captured BEFORE menu opened must be rejected by live modal gate!
+        XCTAssertFalse(bgAX.accessibilityPerformPress(), "Stale background AX element must not fire while context menu is open")
+        XCTAssertEqual(ctrl.bgClicks, 0)
+        // Rebuilt AX tree must only expose the menu container (not background buttons)
+        let modalChildren = canvas.accessibilityChildren() ?? []
+        let menuContainer = try XCTUnwrap(modalChildren.compactMap { $0 as? ZeroKitAXContainerElement }.first(where: { $0.id == "ax-context-menu-root" }))
+        XCTAssertFalse(modalChildren.contains(where: { ($0 as? ZeroKitAXElement)?.regionID == "bg_btn" }))
+        let menuItems = try XCTUnwrap(menuContainer.accessibilityChildren() as? [ZeroKitAXElement])
+        let actionOneAX = try XCTUnwrap(menuItems.first(where: { $0.accessibilityTitle() == "Action One" }))
+        XCTAssertTrue(actionOneAX.accessibilityPerformPress(), "VoiceOver AXPress on a pure-Metal context menu item must succeed")
+        XCTAssertEqual(target.fired, 1, "VoiceOver AXPress on a pure-Metal context menu item must invoke its NSMenuItem target/action")
+        canvas.dismissContextMenu(animated: false)
+        XCTAssertNil(canvas.activeModalMinZOrder)
+        // Clearing controller must drop lastScene immediately so stale elements cannot be rebuilt under new epoch
+        canvas.controller = nil
+        XCTAssertNil(canvas.lastScene)
+    }
+
+    @MainActor
+    func testUndoCoalescingBoundaryScrollEdgeFlagAndGpuTimingSummary() throws {
+        // 1. Typing immediately after Undo must NOT coalesce onto stale timestamp and MUST clear redoStack
+        var ed = TextEditorState()
+        let t0: TimeInterval = 100.0
+        ed.insertText("a", now: t0)
+        ed.insertText("b", now: t0 + 0.05)
+        XCTAssertEqual(ed.text, "ab")
+        XCTAssertTrue(ed.undo(now: t0 + 0.10))
+        XCTAssertEqual(ed.text, "")
+        XCTAssertTrue(ed.canRedo)
+        // Re-seed two distinct snapshots: "" -> "a" -> "ab", undo to "a", then immediately type "c" within 750ms
+        var ed2 = TextEditorState()
+        ed2.insertText("a", now: t0)
+        ed2.insertText("b", now: t0 + 1.0) // non-coalesced (>0.75s) -> stack has ["", "a"]
+        XCTAssertEqual(ed2.text, "ab")
+        XCTAssertTrue(ed2.undo(now: t0 + 1.05))
+        XCTAssertEqual(ed2.text, "a")
+        XCTAssertTrue(ed2.canRedo)
+        ed2.insertText("c", now: t0 + 1.10) // within 0.10s of prior insert!
+        XCTAssertEqual(ed2.text, "ac")
+        XCTAssertFalse(ed2.canRedo, "Typing immediately after Undo must clear Redo history")
+        XCTAssertTrue(ed2.undo(now: t0 + 1.15))
+        XCTAssertEqual(ed2.text, "a", "Undo after post-undo edit must restore 'a', not ''")
+
+        // 2. RenderContext.didConfigureScrollEdgeEffect tracks explicit configuration and resets per frame
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 800, height: 600), scale: 2.0, isLightMode: true)
+        XCTAssertFalse(ctx.didConfigureScrollEdgeEffect)
+        ctx.configureTopScrollEdgeEffect(scrollOffsetY: 32, barHeightPt: 52, isLightModeOverride: false)
+        XCTAssertTrue(ctx.didConfigureScrollEdgeEffect)
+        XCTAssertEqual(ctx.finishScene().scrollEdgePocket?.isLightModeOverride, false)
+        ctx.beginFrame(viewportPt: CGSize(width: 800, height: 600), scale: 2.0, isLightMode: true)
+        XCTAssertFalse(ctx.didConfigureScrollEdgeEffect, "didConfigureScrollEdgeEffect must reset on beginFrame")
+
+        // 3. FrameTimingRing computes true avgGpuMs & p95GpuMs independent of presented intervals
+        let ring = FrameTimingRing(capacity: 32)
+        for i in 1...20 {
+            ring.recordSubmission(cpuMs: 0.4, gpuMs: Double(i) * 0.1, drawableWaitMs: 0.1)
+            ring.recordPresented(time: Double(i) * 0.0166, expectedVsyncMs: 8.333)
+        }
+        let summary = ring.summary()
+        XCTAssertGreaterThan(summary.p95PresentedMs, 15.0)
+        XCTAssertLessThan(summary.p95GpuMs, 2.5, "p95GpuMs must reflect GPU execution time, not 16.6ms presentation intervals")
+        XCTAssertEqual(summary.avgGpuMs, 1.05, accuracy: 0.05)
+
+        // 4. Pipelined out-of-order GPU completions bind to their exact reserved frame slot
+        let pipeRing = FrameTimingRing(capacity: 16)
+        let s1 = pipeRing.reserveSubmissionSlot()
+        let s2 = pipeRing.reserveSubmissionSlot()
+        pipeRing.recordGpuExecution(slot: s1, gpuMs: 20.0)
+        pipeRing.recordGpuExecution(slot: s2, gpuMs: 2.0)
+        let pipeSummary = pipeRing.summary()
+        XCTAssertEqual(pipeSummary.avgGpuMs, 11.0, accuracy: 0.01)
+        XCTAssertEqual(pipeSummary.p95GpuMs, 20.0, accuracy: 0.01)
+
+        // 5. Caret movement resets undo coalescing, and cancelling IME preserves redoStack
+        var ed3 = TextEditorState()
+        ed3.insertText("a", now: t0)
+        ed3.insertText("b", now: t0 + 0.05)
+        ed3.perform(.moveLeft, now: t0 + 0.10)
+        ed3.insertText("c", now: t0 + 0.15)
+        XCTAssertEqual(ed3.text, "acb")
+        XCTAssertTrue(ed3.undo(now: t0 + 0.20))
+        XCTAssertEqual(ed3.text, "ab", "Undo must stop at caret-movement boundary instead of wiping 'ab'")
+        XCTAssertTrue(ed3.canRedo)
+        ed3.setMarkedText("x", selectedRangeRelative: 1..<1, now: t0 + 0.25)
+        ed3.setMarkedText("", selectedRangeRelative: 0..<0, now: t0 + 0.30)
+        XCTAssertEqual(ed3.text, "ab")
+        XCTAssertTrue(ed3.canRedo, "Cancelling IME composition must preserve existing redo history")
+    }
 }

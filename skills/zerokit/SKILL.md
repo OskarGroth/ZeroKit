@@ -6,10 +6,13 @@ description: Build native macOS & Apple Silicon Metal UIs directly on a 1-NSView
 # ZeroKit UI — Metal-First macOS UI Skill
 
 ## Philosophy
-ZeroKit is **not** a third-party widget library to lock into. It is a **copy-and-own Metal UI substrate** (like shadcn, for native Metal) proving that with frontier coding agents, owning your own UI domain beats waiting on legacy UI frameworks.
+ZeroKit is a **Kit, not a UI framework** — structured as a **shared behavioral & GPU core + copy-and-own visual recipes** (Radix + shadcn/ui, for native Metal):
+- **Share the core (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`):** Import as a real SwiftPM dependency — **do not copy-paste or fork per app**. This headless substrate owns the invisible GPU & OS contracts (compositor, shaders, glyph atlas, one `TextEditorState`/IME engine, focus/Tab/Escape routing, lazy `NSAccessibility`/`UIAccessibility` projection, hit-testing, and scroll/spring physics) so behavioral fixes stay unified across apps.
+- **Copy-and-own the recipes (`ZeroKitRecipes`):** Starting UI patterns (controls, transcripts, Markdown, calendar) you can import or copy directly into your app and reshape freely — owning 100% of visual appearance, layout, transitions, and shaders without framework lock-in.
 
 **Source of truth:** When ZeroKit is present in the workspace, **read the canonical source files directly** instead of relying on prose summaries:
-- macOS host view, resize lock, events, IME, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- macOS host view, resize lock, events, IME (`ZeroKitTextInputDelegate`), overlay scrollbar, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- Pure-Metal Liquid Glass context menus (`ZeroKitContextMenuOverlay`): `Sources/ZeroKitMac/ZeroKitContextMenu.swift`
 - iOS host view (1-`UIView` ProMotion, multi-touch, haptics, `UIAccessibilityElement`): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`
 - Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge: `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`

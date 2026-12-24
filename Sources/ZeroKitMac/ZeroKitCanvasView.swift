@@ -33,6 +33,21 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private let rootLayer: CALayer
     private var caBackdropLayer: CALayer?
     private var systemBackdropView: PassThroughDesktopGlassView?
+    private var behindWindowBackdropView: NSVisualEffectView?
+    private var lastBehindWindowRectPt: CGRect = .zero
+    private var lastBehindWindowRadiusPt: CGFloat = 0
+
+    /// Transparent passthrough host mounted lazily behind `metalLayer` (`zPosition = 0/1`)
+    /// ONLY when a controller reports `hasLiveOverlayHosts == true` (keeps `subviews.count == 0` otherwise!).
+    private final class PassthroughHostView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    private var liveMirrorContainer: PassthroughHostView?
+    private var liveSceneContainer: PassthroughHostView?
+    private var lastLiveSceneHasBg: Bool = false
+    private var overlayHideGen: UInt64 = 0
+
     public private(set) lazy var axBridge = ZeroKitAccessibilityBridge(hostView: self)
 
     /// Controls live behind-window desktop blending (`opaque`, public `NSGlassEffectView`/`NSVisualEffectView`,
@@ -52,10 +67,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public weak var controller: ZeroKitPageController? {
         didSet {
             if controller !== oldValue {
+                if let oldCtrl = oldValue, oldCtrl.hasLiveOverlayHosts {
+                    oldCtrl.teardownLiveOverlayHosts(mirrorContainer: liveMirrorContainer, sceneContainer: liveSceneContainer)
+                }
+                dismissContextMenu(animated: false)
+                cancelActivePointerAndScrollTracking(for: oldValue)
+                discardIMEIfNeeded(for: oldValue)
                 hoveredElementID = nil
                 focusedElementID = nil
-                trackingHitID = nil
-                isTrackingHitInside = false
+                focusIsKeyboardDriven = false
+                lastScene = nil
+                sceneGeneration &+= 1
+                axBridge.invalidateAll()
                 requestRender()
             }
         }
@@ -68,6 +91,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    /// Optional passive hardware telemetry hooks (zero extra CADisplayLink or CAMetalLayer).
+    public var onFramePresented: (@Sendable (_ presentedTime: CFTimeInterval, _ targetTimestamp: CFTimeInterval) -> Void)?
+    public var onFrameCommitted: ((_ canvas: ZeroKitCanvasView, _ targetTimestamp: CFTimeInterval, _ willEnterIdle: Bool) -> Void)?
+    public var onIdleStateChanged: ((_ isIdle: Bool) -> Void)?
+
     public private(set) var reduceMotion: Bool = false
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
@@ -76,6 +104,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var sceneGeneration: UInt64 = 0
     public private(set) var hoveredElementID: String?
     private var trackingHitID: String?
+    private var trackingHitActionID: String?
+    private var trackingHitRole: AXRole?
+    private var trackingMouseDownPt: CGPoint = .zero
     private var trackingHitModifiers: KeyModifiers = []
     private var trackingHitClickCount: Int = 1
     private var isTrackingHitInside: Bool = false
@@ -83,13 +114,76 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public var pressedElementID: String? { isTrackingHitInside ? trackingHitID : nil }
     /// True while a mouseDown-to-mouseUp button press tracking session is active.
     public var isTrackingButton: Bool { trackingHitID != nil }
+    /// True ONLY when focus came from keyboard/VoiceOver navigation (prevents sticky focus rings on mouse click).
+    public private(set) var focusIsKeyboardDriven: Bool = false
     public var focusedElementID: String? {
         didSet {
             if focusedElementID != oldValue {
+                controller?.handleAccessibilityFocusChanged(to: focusedElementID)
                 axBridge.notifyFocusChanged()
             }
         }
     }
+    /// Minimum zOrder of any open modal overlay (pure-Metal context menu or controller modal popover).
+    public var activeModalMinZOrder: Int? {
+        if activeContextMenu != nil { return 9100 }
+        if let z = controller?.modalMinZOrder { return z }
+        if controller?.isModalOverlayOpen == true { return 190 }
+        return nil
+    }
+    /// When `true` (e.g. floating HUD bar), clicking controls never steals first responder from the active page.
+    public var refusesFirstResponderOnMouseDown: Bool = false
+    /// Explicit minimum leading safe area in points (e.g. floating sidebar clearance), sprung at 120Hz.
+    public private(set) var minimumLeadingSafeAreaPt: CGFloat = 0
+    private var leadingSafeAreaSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: 0, epsilon: 0.05)
+    private var hasInitializedLeadingSafeArea: Bool = false
+
+    public func setMinimumLeadingSafeAreaPt(_ value: CGFloat, animated: Bool = true) {
+        let clamped = max(0, value)
+        guard abs(clamped - minimumLeadingSafeAreaPt) > 0.05 || !hasInitializedLeadingSafeArea else { return }
+        minimumLeadingSafeAreaPt = clamped
+        if !hasInitializedLeadingSafeArea || !animated || reduceMotion {
+            hasInitializedLeadingSafeArea = true
+            leadingSafeAreaSpring.snap(to: Float(clamped))
+        } else {
+            leadingSafeAreaSpring.target = Float(clamped)
+        }
+        requestRender(immediateWake: true)
+    }
+
+    public var effectiveLeadingSafeAreaPt: CGFloat {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let systemLeading = isRTL ? safeAreaInsets.right : safeAreaInsets.left
+        return max(systemLeading, CGFloat(max(0, leadingSafeAreaSpring.value)))
+    }
+
+    public var effectiveTrailingSafeAreaPt: CGFloat {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        return isRTL ? safeAreaInsets.left : safeAreaInsets.right
+    }
+
+    public private(set) var lastScrollEventInvertedFromDevice: Bool = false
+    public var isContextMenuOpen: Bool { activeContextMenu != nil }
+    private var activeContextMenu: ZeroKitContextMenuOverlay?
+    private var contextMenuOriginModalZOrder: Int = 0
+    private var lastReportedVisible: Bool?
+
+    // Tooltips & Pure-Metal 120Hz macOS overlay scrollbar state
+    private var lastToolTipSignature: Int = 0
+    private var toolTipStringsByTag: [NSView.ToolTipTag: String] = [:]
+    private var scrollerFadeWorkItem: DispatchWorkItem?
+    private var isScrollerVisible: Bool = false
+    private var scrollerAlpha: Float = 0
+    private var scrollerHoverProgress: Float = 0
+    private var isScrollerHovered: Bool = false
+    private var isDraggingScroller: Bool = false
+    private var scrollerDragGrabOffsetY: CGFloat = 0
+    private var lastScrollerTrackRectPt: CGRect = .zero
+    private var lastScrollerKnobRectPt: CGRect = .zero
+    private var lastScrollerHitRectPt: CGRect = .zero
+    private var scrollHoverRecheckWorkItem: DispatchWorkItem?
+    private var hoverExitGraceWorkItem: DispatchWorkItem?
+    private var pendingHoverGraceRegion: HitRegion?
     public private(set) var pointerPt: CGPoint?
     public func setSyntheticPointer(_ pt: CGPoint?, hoveredID: String? = nil) {
         self.pointerPt = pt
@@ -180,6 +274,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var scrollSignedDY: Float = 0
     private var scrollGestureDispatchedBegan: Bool = false
     private var isStatelessScrollActive: Bool = false
+    private var isMomentumScrollActive: Bool = false
     private var scrollStatelessEndWorkItem: DispatchWorkItem?
     private var trackingAreaRef: NSTrackingArea?
     private var startTime: CFTimeInterval = CACurrentMediaTime()
@@ -191,11 +286,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
     }
 
-    public init(frame: NSRect = .zero, device: MTLDevice? = nil) throws {
+    public init(frame: NSRect = .zero, device: MTLDevice? = nil, shaderOverride: ShaderLibraryOverride? = nil) throws {
         guard let dev = device ?? MTLCreateSystemDefaultDevice() else {
             throw CompositorError.failedToCreateCommandQueue
         }
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: shaderOverride)
         self.compositor = comp
         self.renderContext = RenderContext(atlas: comp.atlas)
 
@@ -213,6 +308,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // dynamically bumped to 3 drawables during live resize so `presentsWithTransaction = true` never starves `nextDrawable()`!
         layer.maximumDrawableCount = 2
         layer.isOpaque = true
+        layer.isGeometryFlipped = true
+        layer.contentsGravity = .bottomLeft
         layer.zPosition = 10
         layer.actions = Self.disabledLayerActions
         self.metalLayer = layer
@@ -241,11 +338,114 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         displayLink?.invalidate()
         caretBlinkTimer?.invalidate()
         idleReclaimWorkItem?.cancel()
+        scrollerFadeWorkItem?.cancel()
+        scrollHoverRecheckWorkItem?.cancel()
+        hoverExitGraceWorkItem?.cancel()
         if let token = appNapActivityToken {
             ProcessInfo.processInfo.endActivity(token)
         }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    public func cancelActiveInteractionsForModal() {
+        dismissContextMenu(animated: false)
+        cancelActivePointerAndScrollTracking()
+        if hasMarkedText() {
+            inputContext?.discardMarkedText()
+        }
+    }
+
+    @discardableResult
+    private func dismissStaleContextMenuIfBlockedByModal() -> Bool {
+        guard activeContextMenu != nil else { return false }
+        let currentModalZ = controller?.modalMinZOrder ?? (controller?.isModalOverlayOpen == true ? 190 : 0)
+        if currentModalZ > contextMenuOriginModalZOrder {
+            dismissContextMenu(animated: false)
+            return true
+        }
+        return false
+    }
+
+    private func isActionAllowedByActiveModal(actionID: String) -> Bool {
+        guard let minZ = activeModalMinZOrder else { return true }
+        guard let region = lastScene?.hitRegions.first(where: { $0.actionID == actionID || $0.id == actionID }) else { return false }
+        return region.zOrder >= minZ
+    }
+
+    private func cancelActivePointerAndScrollTracking(for targetController: ZeroKitPageController? = nil) {
+        let ctrl = targetController ?? controller
+        let hadPress = (trackingHitID != nil)
+        let wasDragging = isPointerDragging
+        let hadActiveScroll = scrollGestureDispatchedBegan || isStatelessScrollActive
+        let hadMomentumScroll = isMomentumScrollActive
+        let prevScrollLock = scrollAxisLock
+        isPointerDragging = false
+        isDraggingScroller = false
+        trackingHitID = nil
+        trackingHitActionID = nil
+        trackingHitRole = nil
+        isTrackingHitInside = false
+        scrollStatelessEndWorkItem?.cancel()
+        scrollStatelessEndWorkItem = nil
+        isStatelessScrollActive = false
+        isMomentumScrollActive = false
+        scrollAxisLock = .undecided
+        scrollAccumDX = 0
+        scrollAccumDY = 0
+        scrollSignedDX = 0
+        scrollSignedDY = 0
+        scrollGestureDispatchedBegan = false
+        if hadActiveScroll {
+            switch prevScrollLock {
+            case .horizontal(let zoneID):
+                ctrl?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: .cancelled, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+            case .vertical, .undecided:
+                ctrl?.handleVerticalScroll(deltaY: 0, phase: .cancelled, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+            }
+        } else if hadMomentumScroll {
+            switch prevScrollLock {
+            case .horizontal(let zoneID):
+                ctrl?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: [], momentumPhase: .cancelled, isPrecise: true, viewportPt: bounds.size)
+            case .vertical, .undecided:
+                ctrl?.handleVerticalScroll(deltaY: 0, phase: [], momentumPhase: .cancelled, isPrecise: true, viewportPt: bounds.size)
+            }
+        }
+        if wasDragging {
+            ctrl?.cancelActiveGestures()
+        }
+        if hadPress || hadActiveScroll || hadMomentumScroll {
+            requestRender()
+        }
+    }
+
+    public func discardIMEIfNeeded() {
+        discardIMEIfNeeded(for: controller)
+    }
+
+    private func discardIMEIfNeeded(for targetController: ZeroKitPageController?) {
+        if let textInput = targetController?.textInputDelegate, textInput.hasMarkedText() {
+            textInput.discardMarkedText()
+            inputContext?.discardMarkedText()
+        } else if targetController?.readActiveTextEditor()?.hasMarkedText == true {
+            targetController?.mutateActiveTextEditor { $0.unmarkText() }
+            inputContext?.discardMarkedText()
+        }
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if let controller, !controller.hitTestContains(pointPt: local) {
+            return nil
+        }
+        let leadingSafe = effectiveLeadingSafeAreaPt
+        if userInterfaceLayoutDirection == .rightToLeft {
+            if leadingSafe > 0.5 && local.x > bounds.width - leadingSafe { return nil }
+        } else {
+            if leadingSafe > 0.5 && local.x < leadingSafe { return nil }
+        }
+        return super.hitTest(point)
     }
 
     /// Recursively counts all live `NSView` instances hosted inside this view's `window.contentView`.
@@ -365,9 +565,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         guard let win = window else {
+            dismissContextMenu(animated: false)
+            cancelActivePointerAndScrollTracking()
             stopDisplayLink()
             endAppNapOptOut()
             compositor.enterIdleMemoryReclaim()
+            reportVisibility(false)
             return
         }
         NotificationCenter.default.addObserver(self, selector: #selector(handleBackingChange), name: NSWindow.didChangeBackingPropertiesNotification, object: win)
@@ -377,10 +580,25 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         NotificationCenter.default.addObserver(self, selector: #selector(handleKeyWindowChange), name: NSWindow.didResignKeyNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleOcclusionChange), name: NSWindow.didChangeOcclusionStateNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWillMiniaturize), name: NSWindow.willMiniaturizeNotification, object: win)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleWillMiniaturize), name: NSWindow.didMiniaturizeNotification, object: win)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: win)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSystemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(handleWorkspaceAccessibilityChange),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleScreenChange),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleScreenChange),
+            name: NSWorkspace.screensDidWakeNotification,
             object: nil
         )
         if followSystemAppearance {
@@ -391,7 +609,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         applyBehindWindowMode()
         beginAppNapOptOutIfNeeded()
         setupDisplayLinkIfNeeded()
+        reportVisibility(!isHiddenOrHasHiddenAncestor && win.isVisible && !win.isMiniaturized && win.occlusionState.contains(.visible))
         presentAtomically(reason: .windowAttach)
+    }
+
+    private func reportVisibility(_ visible: Bool) {
+        guard lastReportedVisible != visible else { return }
+        lastReportedVisible = visible
+        if !visible {
+            cancelActivePointerAndScrollTracking()
+        }
+        controller?.handleVisibilityChanged(isVisible: visible)
     }
 
     private func beginAppNapOptOutIfNeeded() {
@@ -416,12 +644,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         stopDisplayLink()
         endAppNapOptOut()
         compositor.enterIdleMemoryReclaim()
+        reportVisibility(false)
     }
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
         beginAppNapOptOutIfNeeded()
         setupDisplayLinkIfNeeded()
+        reportVisibility(window?.isVisible == true && window?.isMiniaturized == false && window?.occlusionState.contains(.visible) == true)
         requestRender()
     }
 
@@ -495,23 +725,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @objc private func handleKeyWindowChange() {
         if window?.isKeyWindow == false {
-            isPointerDragging = false
-            trackingHitID = nil
-            isTrackingHitInside = false
-            scrollStatelessEndWorkItem?.cancel()
-            scrollStatelessEndWorkItem = nil
-            isStatelessScrollActive = false
-            scrollAxisLock = .undecided
-            scrollAccumDX = 0
-            scrollAccumDY = 0
-            scrollSignedDX = 0
-            scrollSignedDY = 0
-            scrollGestureDispatchedBegan = false
-            controller?.cancelActiveGestures()
+            dismissContextMenu(animated: false)
+            cancelActivePointerAndScrollTracking()
         }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
         syncCaretBlinkTimer()
+        requestRender()
+    }
+
+    @objc private func handleSystemColorsChanged() {
         requestRender()
     }
 
@@ -521,8 +744,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             pauseDisplayLinkForIdle(renderFinalIdleFrame: false, countAsIdleRest: false)
             endAppNapOptOut()
             compositor.enterIdleMemoryReclaim()
+            reportVisibility(false)
         } else {
             beginAppNapOptOutIfNeeded()
+            reportVisibility(!isHiddenOrHasHiddenAncestor && win.isVisible && !win.isMiniaturized)
             requestRender()
         }
     }
@@ -531,6 +756,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pauseDisplayLinkForIdle(renderFinalIdleFrame: false, countAsIdleRest: false)
         endAppNapOptOut()
         compositor.enterIdleMemoryReclaim()
+        reportVisibility(false)
+    }
+
+    @objc private func handleDidDeminiaturize() {
+        beginAppNapOptOutIfNeeded()
+        reportVisibility(window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
+        requestRender()
     }
 
     private func currentBackingScale() -> Float {
@@ -630,6 +862,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         isDirty = true
         isIdleSuspended = false
         lastActivityTime = CACurrentMediaTime()
+        if wasIdle {
+            _ = compositor.wakeFromIdleMemoryReclaim()
+            onIdleStateChanged?(false)
+        }
         beginAppNapOptOutIfNeeded()
         setupDisplayLinkIfNeeded()
         if let dl = displayLink, dl.isPaused {
@@ -767,6 +1003,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if !isIdleSuspended {
                 isIdleSuspended = true
                 idleSuspensionCount += 1
+                onIdleStateChanged?(true)
             }
             liveFPS = 0
             recentFrameTimestamps.removeAll(keepingCapacity: true)
@@ -787,6 +1024,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         } else if !isIdleSuspended {
             isIdleSuspended = true
             idleSuspensionCount += 1
+            onIdleStateChanged?(true)
             liveFPS = 0
             recentFrameTimestamps.removeAll(keepingCapacity: true)
             if renderFinalIdleFrame, window != nil {
@@ -800,6 +1038,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         guard let dl = displayLink, !dl.isPaused else { return }
         dl.isPaused = true
         isIdleSuspended = true
+        onIdleStateChanged?(true)
         if countAsIdleRest {
             idleSuspensionCount += 1
         }
@@ -849,17 +1088,33 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         let physDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
         lastPhysicsStepTime = now
+        let safeAreaAnimating: Bool
+        if reduceMotion {
+            if abs(leadingSafeAreaSpring.value - leadingSafeAreaSpring.target) > 0.05 {
+                leadingSafeAreaSpring.snap(to: leadingSafeAreaSpring.target)
+            }
+            safeAreaAnimating = false
+        } else {
+            safeAreaAnimating = leadingSafeAreaSpring.step(dt: physDt)
+        }
         let tStep0 = CACurrentMediaTime()
         let ctrlAnimating = controller?.step(dt: physDt, viewportPt: bounds.size, now: now) ?? false
         lastStepMs = (CACurrentMediaTime() - tStep0) * 1000.0
+        _ = dismissStaleContextMenuIfBlockedByModal()
+        let menuAnimating = activeContextMenu?.step(dt: physDt, reduceMotion: reduceMotion) ?? false
+        if activeContextMenu?.isFinishedClosing == true {
+            activeContextMenu = nil
+        }
+        let scrollerAnimating = stepOverlayScroller(dt: physDt)
         let hasVideo = controller?.hasActiveVideo ?? false
-        let needsFrame = isDirty || ctrlAnimating || (lastScene?.isAnimating ?? false)
+        let needsFrame = isDirty || safeAreaAnimating || ctrlAnimating || menuAnimating || scrollerAnimating || (lastScene?.isAnimating ?? false)
 
         if !needsFrame {
             if hasVideo {
                 // Native 30 Hz video idle cadence
                 link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
                 if (now - lastVideoDrawTime) < (1.0 / 32.0) { return }
+                if controller?.hasNewVideoFrame(at: now) == false { return }
                 lastVideoDrawTime = now
                 renderSingleFrame(dt: dt, scale: geom.scale, presentsWithTransaction: false)
                 return
@@ -883,17 +1138,27 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let effectiveSyncPresent = presentsWithTransaction || metalLayer.presentsWithTransaction
         let now = CACurrentMediaTime()
         let tBuild0 = CACurrentMediaTime()
+        _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
 
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
+        let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         renderContext.beginFrame(
             viewportPt: bounds.size,
             scale: scale,
             isLightMode: isLightMode,
             time: Float(now - startTime),
+            isRTL: isRTL,
+            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
+            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
+            topSafeAreaPt: topSafe,
+            isWindowKey: window?.isKeyWindow ?? true,
+            textScale: textScale,
             reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
+            increaseContrast: increaseContrast,
+            pressedElementID: pressedElementID
         )
-        renderContext.pressedElementID = pressedElementID
         ctrl.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,
@@ -903,15 +1168,50 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             focusedID: focusedElementID,
             pointerPt: pointerPt
         )
+        if !renderContext.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
+            renderContext.configureTopScrollEdgeEffect(
+                scrollOffsetY: scrollY,
+                barHeightPt: ctrl.topScrollEdgeBarHeightPt
+            )
+        }
+        drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
+        if let menu = activeContextMenu {
+            menu.draw(into: renderContext, viewportPt: bounds.size)
+        }
         let scene = renderContext.finishScene()
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
+        syncBehindWindowBackdropCard(for: ctrl)
+        let deferHide = syncLiveOverlayHostsIfNeeded(for: ctrl, scene: scene, synchronousTransaction: effectiveSyncPresent)
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
 
+        overlayHideGen &+= 1
+        let hideGen = overlayHideGen
         let tDrawable0 = CACurrentMediaTime()
         guard let drawable = metalLayer.nextDrawable() else { return false }
         let drawableWaitMs = (CACurrentMediaTime() - tDrawable0) * 1000.0
+        if deferHide.hideScene || deferHide.hideMirror {
+            drawable.addPresentedHandler { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.overlayHideGen == hideGen else { return }
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    if deferHide.hideScene { self.liveSceneContainer?.isHidden = true }
+                    if deferHide.hideMirror { self.liveMirrorContainer?.isHidden = true }
+                    CATransaction.commit()
+                }
+            }
+        }
+        if let onPresented = onFramePresented {
+            let targetTs = displayLink?.targetTimestamp ?? (CACurrentMediaTime() + (1.0 / 120.0))
+            drawable.addPresentedHandler { presentedDrawable in
+                let pt = presentedDrawable.presentedTime
+                if pt > 0 {
+                    onPresented(pt, targetTs)
+                }
+            }
+        }
         let vsyncMs: Double = {
             if let screen = window?.screen ?? NSScreen.main, screen.maximumFramesPerSecond > 0 {
                 return 1000.0 / Double(screen.maximumFramesPerSecond)
@@ -929,8 +1229,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).
         lastScene?.releaseGeometryStorage()
         guard m.wasSubmitted else { return false }
+        syncToolTipsIfNeeded(for: scene)
+        syncOverlayScroller(flash: false)
+        axBridge.syncNotifications(for: scene)
+        if hasMarkedText() {
+            inputContext?.invalidateCharacterCoordinates()
+        }
         let totalAppWorkMs = lastStepMs + lastSceneBuildMs + m.cpuEncodeMs
         ctrl.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: m.gpuTimingValid ? m.gpuExecMs : nil)
+        let targetTs = displayLink?.targetTimestamp ?? (CACurrentMediaTime() + (vsyncMs / 1000.0))
+        onFrameCommitted?(self, targetTs, isFinalIdleFrame)
         // Drawable-queue drain recovery: if nextDrawable() stalled > 0.5*vsync while frame work
         // was fast (< 0.7*vsync), skip 1 display-link tick to drain the 2-drawable queue immediately.
         let frameWorkMs = m.cpuEncodeMs + (m.gpuTimingValid ? m.gpuExecMs : 0.0)
@@ -965,16 +1273,26 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let scale = scaleOverride ?? currentBackingScale()
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
         let now = CACurrentMediaTime()
+        _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let topSafe = max(safeAreaInsets.top, controller?.minimumTopSafeAreaPt ?? 0)
+        let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         renderContext.beginFrame(
             viewportPt: size,
             scale: scale,
             isLightMode: isLightMode,
             time: Float(now - startTime),
+            isRTL: isRTL,
+            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
+            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
+            topSafeAreaPt: topSafe,
+            isWindowKey: window?.isKeyWindow ?? true,
+            textScale: textScale,
             reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
+            increaseContrast: increaseContrast,
+            pressedElementID: pressedElementID
         )
-        renderContext.pressedElementID = pressedElementID
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: size,
@@ -984,12 +1302,482 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             focusedID: focusedElementID,
             pointerPt: pointerPt
         )
+        if !renderContext.didConfigureScrollEdgeEffect, let scrollY = controller?.topScrollEdgeScrollOffsetY {
+            renderContext.configureTopScrollEdgeEffect(
+                scrollOffsetY: scrollY,
+                barHeightPt: controller?.topScrollEdgeBarHeightPt ?? 52
+            )
+        }
+        drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
+        if let menu = activeContextMenu {
+            menu.draw(into: renderContext, viewportPt: size)
+        }
         let scene = renderContext.finishScene()
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
         let (img, metrics) = try compositor.encodeOffscreen(scene: scene)
         return (img, scene, metrics)
+    }
+
+    /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
+    public func installSceneForTesting(_ scene: RenderScene) {
+        lastScene = scene
+        sceneGeneration &+= 1
+    }
+
+    /// Deterministically advances host springs, active context menu, and overlay scroller (for headless tests).
+    public func stepAnimationsForTesting(dt: Float = 1.0 / 60.0) {
+        _ = leadingSafeAreaSpring.step(dt: dt)
+        _ = activeContextMenu?.step(dt: dt, reduceMotion: reduceMotion)
+        if activeContextMenu?.isFinishedClosing == true {
+            activeContextMenu = nil
+        }
+        _ = stepOverlayScroller(dt: dt)
+    }
+
+    private func syncBehindWindowBackdropCard(for ctrl: ZeroKitPageController) {
+        let bwSpec = ctrl.behindWindowBackdropSpec
+        if let bwSpec, bwSpec.rectPt.width > 4, bwSpec.rectPt.height > 4 {
+            let vev: NSVisualEffectView
+            if let existing = behindWindowBackdropView {
+                vev = existing
+            } else {
+                let v = NSVisualEffectView(frame: bwSpec.rectPt)
+                v.material = .sidebar
+                v.blendingMode = .behindWindow
+                v.state = .active
+                v.wantsLayer = true
+                v.layer?.cornerCurve = .continuous
+                v.layer?.masksToBounds = true
+                v.layer?.zPosition = -2
+                v.layer?.actions = Self.disabledLayerActions
+                addSubview(v, positioned: .below, relativeTo: liveMirrorContainer)
+                behindWindowBackdropView = v
+                vev = v
+            }
+            if vev.isHidden || lastBehindWindowRectPt != bwSpec.rectPt || abs(lastBehindWindowRadiusPt - bwSpec.cornerRadiusPt) > 0.25 {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                vev.frame = bwSpec.rectPt
+                vev.layer?.cornerRadius = bwSpec.cornerRadiusPt
+                vev.isHidden = false
+                CATransaction.commit()
+                lastBehindWindowRectPt = bwSpec.rectPt
+                lastBehindWindowRadiusPt = bwSpec.cornerRadiusPt
+            }
+        } else if let vev = behindWindowBackdropView {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            vev.removeFromSuperview()
+            CATransaction.commit()
+            behindWindowBackdropView = nil
+            lastBehindWindowRectPt = .zero
+            lastBehindWindowRadiusPt = 0
+        }
+    }
+
+    private func syncLiveOverlayHostsIfNeeded(
+        for ctrl: ZeroKitPageController,
+        scene: RenderScene,
+        synchronousTransaction: Bool
+    ) -> (hideScene: Bool, hideMirror: Bool) {
+        let hasCutout = !scene.cutouts.isEmpty
+        let needsOverlaySync = ctrl.hasLiveOverlayHosts
+            || lastLiveSceneHasBg
+            || (liveMirrorContainer?.isHidden == false)
+            || (liveSceneContainer?.isHidden == false)
+        var deferHideScene = false
+        var deferHideMirror = false
+        if needsOverlaySync {
+            if liveMirrorContainer == nil {
+                let m = PassthroughHostView(frame: bounds)
+                m.wantsLayer = true
+                m.layer?.masksToBounds = true
+                m.layer?.zPosition = 0
+                m.layer?.actions = Self.disabledLayerActions
+                m.autoresizingMask = [.width, .height]
+                m.isHidden = true
+                addSubview(m)
+                liveMirrorContainer = m
+            }
+            if liveSceneContainer == nil {
+                let s = PassthroughHostView(frame: bounds)
+                s.wantsLayer = true
+                s.layer?.masksToBounds = true
+                s.layer?.zPosition = 1
+                s.layer?.actions = Self.disabledLayerActions
+                s.isHidden = true
+                addSubview(s)
+                liveSceneContainer = s
+            }
+            if let mirror = liveMirrorContainer, let sceneHost = liveSceneContainer {
+                let wasSceneVisible = !sceneHost.isHidden
+                let wasMirrorVisible = !mirror.isHidden
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                if mirror.frame != bounds { mirror.frame = bounds }
+                if hasCutout != lastLiveSceneHasBg {
+                    sceneHost.layer?.backgroundColor = hasCutout
+                        ? NSColor(srgbRed: 0.035, green: 0.035, blue: 0.045, alpha: 1).cgColor
+                        : nil
+                    lastLiveSceneHasBg = hasCutout
+                }
+                ctrl.syncLiveOverlayHosts(mirrorContainer: mirror, sceneContainer: sceneHost, scene: scene)
+                if !synchronousTransaction {
+                    if wasSceneVisible && sceneHost.isHidden {
+                        sceneHost.isHidden = false
+                        deferHideScene = true
+                    }
+                    if wasMirrorVisible && mirror.isHidden {
+                        mirror.isHidden = false
+                        deferHideMirror = true
+                    }
+                }
+                CATransaction.commit()
+            }
+        } else if !ctrl.hasLiveOverlayHosts && !hasCutout && (liveMirrorContainer != nil || liveSceneContainer != nil) {
+            liveMirrorContainer?.removeFromSuperview()
+            liveMirrorContainer = nil
+            liveSceneContainer?.removeFromSuperview()
+            liveSceneContainer = nil
+            lastLiveSceneHasBg = false
+        }
+        // Dynamic layer opacity: let WindowServer detach onto a hardware flip plane whenever opaque.
+        let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
+            ? .transparentOverlay
+            : (reduceTransparency ? .opaque : behindWindowMode)
+        if effectiveMode == .opaque {
+            let mirrorVis = (liveMirrorContainer?.isHidden == false) && !deferHideMirror
+            let sceneVis = (liveSceneContainer?.isHidden == false) && !deferHideScene
+            let wantOpaque = !hasCutout && !mirrorVis && !sceneVis && scene.clearColor.w >= 0.999 && ctrl.behindWindowBackdropSpec == nil
+            if metalLayer.isOpaque != wantOpaque {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                metalLayer.isOpaque = wantOpaque
+                CATransaction.commit()
+            }
+        }
+        return (deferHideScene, deferHideMirror)
+    }
+
+    // MARK: - Tooltips & Pure-Metal 120Hz Overlay Scrollbar
+
+    private func syncToolTipsIfNeeded(for scene: RenderScene) {
+        var hasher = Hasher()
+        var helpRegions: [HitRegion] = []
+        for r in scene.hitRegions where r.help != nil && !(r.help?.isEmpty ?? true) {
+            helpRegions.append(r)
+            hasher.combine(r.id)
+            hasher.combine(r.help)
+            hasher.combine(Int(r.rectPt.minX.rounded()))
+            hasher.combine(Int(r.rectPt.minY.rounded()))
+            hasher.combine(Int(r.rectPt.width.rounded()))
+            hasher.combine(Int(r.rectPt.height.rounded()))
+        }
+        let sig = hasher.finalize()
+        guard sig != lastToolTipSignature else { return }
+        lastToolTipSignature = sig
+        removeAllToolTips()
+        toolTipStringsByTag.removeAll(keepingCapacity: true)
+        for r in helpRegions {
+            guard let help = r.help, !help.isEmpty else { continue }
+            let visible = r.clipRectPt.map { r.rectPt.intersection($0) } ?? r.rectPt
+            guard !visible.isNull, visible.width >= 4, visible.height >= 4 else { continue }
+            let tag = addToolTip(visible, owner: self, userData: nil)
+            toolTipStringsByTag[tag] = help
+        }
+    }
+
+    @objc public func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        toolTipStringsByTag[tag] ?? ""
+    }
+
+    private func stepOverlayScroller(dt: Float) -> Bool {
+        let style = NSScroller.preferredScrollerStyle
+        let hasScrollableContent: Bool = {
+            guard let state = controller?.verticalScrollIndicatorState,
+                  state.contentExtent > state.viewportExtent + 1.0,
+                  bounds.height > 40 else { return false }
+            return true
+        }()
+        let alwaysShow = (style == .legacy) && hasScrollableContent
+        let targetAlpha: Float = hasScrollableContent && (alwaysShow || isScrollerVisible || isScrollerHovered || isDraggingScroller) ? 1.0 : 0.0
+        let targetHover: Float = (isScrollerHovered || isDraggingScroller || alwaysShow) ? 1.0 : 0.0
+        var animating = false
+
+        if reduceMotion {
+            if scrollerAlpha != targetAlpha { scrollerAlpha = targetAlpha; animating = true }
+            if scrollerHoverProgress != targetHover { scrollerHoverProgress = targetHover; animating = true }
+        } else {
+            let alphaDur: Float = (targetAlpha > scrollerAlpha) ? 0.12 : 0.25
+            let alphaStep = max(0.001, dt / alphaDur)
+            if abs(scrollerAlpha - targetAlpha) > 0.002 {
+                scrollerAlpha = max(0, min(1, scrollerAlpha + (targetAlpha > scrollerAlpha ? alphaStep : -alphaStep)))
+                if abs(scrollerAlpha - targetAlpha) <= 0.002 { scrollerAlpha = targetAlpha }
+                else { animating = true }
+            } else {
+                scrollerAlpha = targetAlpha
+            }
+            let hoverStep = max(0.001, dt / 0.14)
+            if abs(scrollerHoverProgress - targetHover) > 0.002 {
+                scrollerHoverProgress = max(0, min(1, scrollerHoverProgress + (targetHover > scrollerHoverProgress ? hoverStep : -hoverStep)))
+                if abs(scrollerHoverProgress - targetHover) <= 0.002 { scrollerHoverProgress = targetHover }
+                else { animating = true }
+            } else {
+                scrollerHoverProgress = targetHover
+            }
+        }
+        return animating
+    }
+
+    private func computeOverlayScrollerGeometry(isRTL: Bool) -> (track: CGRect, knob: CGRect, hit: CGRect, maxOff: Float)? {
+        guard let state = controller?.verticalScrollIndicatorState,
+              state.contentExtent > state.viewportExtent + 1.0,
+              bounds.height > 40 else {
+            lastScrollerTrackRectPt = .zero
+            lastScrollerKnobRectPt = .zero
+            lastScrollerHitRectPt = .zero
+            return nil
+        }
+        let topInset = max(safeAreaInsets.top, max(state.topInsetPt, controller?.minimumTopSafeAreaPt ?? 0))
+        let bottomInset = max(0, state.bottomInsetPt)
+        let trackH = max(24, bounds.height - topInset - bottomInset - 8)
+        let trackY = topInset + 4
+        let edgeMargin: CGFloat = 3.0
+        let hoverT = CGFloat(scrollerHoverProgress)
+        let knobW: CGFloat = 6.0 + 2.5 * hoverT
+        let knobX: CGFloat = isRTL ? edgeMargin : max(0, bounds.width - edgeMargin - knobW)
+        let trackRect = CGRect(x: knobX, y: trackY, width: knobW, height: trackH)
+
+        let maxOff = max(1.0, state.contentExtent - state.viewportExtent)
+        let proportion = CGFloat(max(0.05, min(1.0, state.viewportExtent / state.contentExtent)))
+        let fraction = CGFloat(max(0, min(1, state.offset / maxOff)))
+        let knobH = max(32, min(trackH, trackH * proportion))
+        let travel = max(0, trackH - knobH)
+        let knobRect = CGRect(x: knobX, y: trackY + travel * fraction, width: knobW, height: knobH)
+
+        let hitW: CGFloat = 17.0
+        let hitX: CGFloat = isRTL ? 0 : max(0, bounds.width - hitW)
+        let hitRect = CGRect(x: hitX, y: trackY - 2, width: hitW, height: trackH + 4)
+
+        lastScrollerTrackRectPt = trackRect
+        lastScrollerKnobRectPt = knobRect
+        lastScrollerHitRectPt = hitRect
+        return (trackRect, knobRect, hitRect, maxOff)
+    }
+
+    private func drawPureMetalOverlayScroller(into ctx: RenderContext, isLightMode: Bool, isRTL: Bool) {
+        guard let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return }
+        let style = NSScroller.preferredScrollerStyle
+        let effectiveAlpha = (style == .legacy) ? 1.0 : scrollerAlpha
+        guard effectiveAlpha > 0.005 else { return }
+
+        let hoverT = scrollerHoverProgress
+        ctx.withLayer(.overlay) {
+            if hoverT > 0.01 || style == .legacy {
+                let trackW: CGFloat = 14.0
+                let trackX: CGFloat = isRTL ? 1.0 : max(0, bounds.width - trackW - 1.0)
+                let bgTrack = CGRect(x: trackX, y: geom.track.minY - 2, width: trackW, height: geom.track.height + 4)
+                let trackStrength = (style == .legacy) ? Float(1.0) : hoverT
+                let trackFill = isLightMode
+                    ? SIMD4<Float>(0.0, 0.0, 0.0, 0.055 * trackStrength * effectiveAlpha)
+                    : SIMD4<Float>(1.0, 1.0, 1.0, 0.065 * trackStrength * effectiveAlpha)
+                let trackBorder = isLightMode
+                    ? SIMD4<Float>(0.0, 0.0, 0.0, 0.06 * trackStrength * effectiveAlpha)
+                    : SIMD4<Float>(1.0, 1.0, 1.0, 0.07 * trackStrength * effectiveAlpha)
+                ctx.addRect(bgTrack, radiusPt: Float(trackW * 0.5), fill: trackFill, border: trackBorder, borderWidthPt: 0.5, layer: .overlay)
+            }
+            let knobFillA: Float = isDraggingScroller ? 0.62 : (0.34 + 0.14 * hoverT)
+            let knobFill = isLightMode
+                ? SIMD4<Float>(0.0, 0.0, 0.0, (knobFillA + 0.02) * effectiveAlpha)
+                : SIMD4<Float>(1.0, 1.0, 1.0, knobFillA * effectiveAlpha)
+            let knobBorder = isLightMode
+                ? SIMD4<Float>(1.0, 1.0, 1.0, 0.36 * effectiveAlpha)
+                : SIMD4<Float>(0.0, 0.0, 0.0, 0.34 * effectiveAlpha)
+            ctx.addRect(geom.knob, radiusPt: Float(geom.knob.width * 0.5), fill: knobFill, border: knobBorder, borderWidthPt: 0.5, layer: .overlay)
+        }
+    }
+
+    private func updateOverlayScrollerHover(at pt: CGPoint) -> Bool {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        guard computeOverlayScrollerGeometry(isRTL: isRTL) != nil else {
+            isScrollerHovered = false
+            return false
+        }
+        let style = NSScroller.preferredScrollerStyle
+        let canHit = (style == .legacy) || scrollerAlpha > 0.05 || isScrollerVisible || isDraggingScroller
+        let over = canHit && lastScrollerHitRectPt.contains(pt)
+        if over != isScrollerHovered {
+            isScrollerHovered = over
+            if over {
+                scrollerFadeWorkItem?.cancel()
+                isScrollerVisible = true
+            } else {
+                scheduleOverlayScrollerFadeIfNeeded()
+            }
+            requestRender()
+        }
+        return over
+    }
+
+    private func scheduleOverlayScrollerFadeIfNeeded() {
+        let style = NSScroller.preferredScrollerStyle
+        guard style != .legacy, !isDraggingScroller, !isScrollerHovered else { return }
+        scrollerFadeWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isDraggingScroller, !self.isScrollerHovered else { return }
+            self.isScrollerVisible = false
+            self.requestRender()
+        }
+        scrollerFadeWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+
+    private func syncOverlayScroller(flash: Bool) {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        guard computeOverlayScrollerGeometry(isRTL: isRTL) != nil else {
+            if isScrollerVisible || scrollerAlpha > 0.005 {
+                isScrollerVisible = false
+                scrollerAlpha = 0
+                isScrollerHovered = false
+                isDraggingScroller = false
+            }
+            return
+        }
+        let style = NSScroller.preferredScrollerStyle
+        let alwaysShow = (style == .legacy)
+        if alwaysShow || flash || isDraggingScroller || isScrollerHovered {
+            let wasHidden = !isScrollerVisible
+            isScrollerVisible = true
+            if wasHidden || scrollerAlpha < 0.99 {
+                requestRender()
+            }
+            if !alwaysShow {
+                scrollerFadeWorkItem?.cancel()
+                if !isDraggingScroller && !isScrollerHovered {
+                    scheduleOverlayScrollerFadeIfNeeded()
+                }
+            }
+        }
+    }
+
+    private func handleOverlayScrollerMouseDown(at pt: CGPoint) -> Bool {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        guard let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return false }
+        let style = NSScroller.preferredScrollerStyle
+        let visible = (style == .legacy) || scrollerAlpha > 0.05 || isScrollerVisible
+        guard visible && geom.hit.contains(pt) else { return false }
+
+        isDraggingScroller = true
+        isScrollerHovered = true
+        isScrollerVisible = true
+        scrollerFadeWorkItem?.cancel()
+        if pt.y >= geom.knob.minY - 2 && pt.y <= geom.knob.maxY + 2 {
+            scrollerDragGrabOffsetY = pt.y - geom.knob.minY
+        } else {
+            scrollerDragGrabOffsetY = geom.knob.height * 0.5
+            scrubOverlayScroller(toPointY: pt.y, isRTL: isRTL)
+        }
+        requestRender(immediateWake: true)
+        return true
+    }
+
+    private func scrubOverlayScroller(toPointY pointY: CGFloat, isRTL: Bool) {
+        guard let controller, let geom = computeOverlayScrollerGeometry(isRTL: isRTL) else { return }
+        let travel = max(1.0, geom.track.height - geom.knob.height)
+        let frac = Float(max(0.0, min(1.0, (pointY - geom.track.minY - scrollerDragGrabOffsetY) / travel)))
+        controller.handleVerticalScrollIndicatorDrag(toOffset: frac * geom.maxOff, viewportPt: bounds.size)
+        syncOverlayScroller(flash: true)
+        requestRender(immediateWake: true)
+    }
+
+    // MARK: - Pure-Metal Context Menu Helpers
+
+    public func dismissContextMenu(animated: Bool = true) {
+        guard let menu = activeContextMenu else { return }
+        if animated && !reduceMotion {
+            menu.beginDismiss()
+            requestRender()
+        } else {
+            activeContextMenu = nil
+            requestRender()
+        }
+    }
+
+    @discardableResult
+    public func openPureMetalContextMenu(menu nsMenu: NSMenu, at pt: CGPoint, openedViaControlClick: Bool = false) -> Bool {
+        guard let overlay = ZeroKitContextMenuOverlay(menu: nsMenu, anchorPt: pt, openedViaControlClick: openedViaControlClick) else {
+            return false
+        }
+        if !refusesFirstResponderOnMouseDown {
+            window?.makeFirstResponder(self)
+        }
+        if hoveredElementID != nil {
+            hoveredElementID = nil
+            controller?.handleHover(id: nil, pointerPt: nil)
+        }
+        cancelActivePointerAndScrollTracking()
+        NSCursor.arrow.set()
+        contextMenuOriginModalZOrder = controller?.modalMinZOrder ?? (controller?.isModalOverlayOpen == true ? 190 : 0)
+        activeContextMenu = overlay
+        requestRender(immediateWake: true)
+        return true
+    }
+
+    private func applyContextMenuResult(_ result: ZeroKitContextMenuOverlay.EventResult) {
+        if dismissStaleContextMenuIfBlockedByModal() { return }
+        switch result {
+        case .consumed:
+            requestRender(immediateWake: true)
+        case .dismiss:
+            dismissContextMenu(animated: true)
+        case .activate(let item):
+            dismissContextMenu(animated: true)
+            ZeroKitContextMenuOverlay.invoke(item)
+            requestRender(immediateWake: true)
+        }
+    }
+
+    private func handleWindowDragClick(with event: NSEvent) {
+        guard let window else { return }
+        if event.clickCount == 2 {
+            let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+            switch action {
+            case "Minimize":
+                window.miniaturize(nil)
+            case "None":
+                break
+            default:
+                window.performZoom(nil)
+            }
+        } else {
+            window.performDrag(with: event)
+        }
+    }
+
+    private func isObscuredByFrontView(atWindowPoint windowPoint: CGPoint) -> Bool {
+        guard let cv = window?.contentView else { return false }
+        let ptInCV = cv.convert(windowPoint, from: nil)
+        guard let hit = cv.hitTest(ptInCV) else { return false }
+        return hit !== self && !hit.isDescendant(of: self)
+    }
+
+    private func clearHoverWithoutTouchingCursor() {
+        hoverExitGraceWorkItem?.cancel()
+        hoverExitGraceWorkItem = nil
+        pendingHoverGraceRegion = nil
+        pointerPt = nil
+        if isScrollerHovered {
+            isScrollerHovered = false
+            scheduleOverlayScrollerFadeIfNeeded()
+            requestRender()
+        }
+        if hoveredElementID != nil {
+            hoveredElementID = nil
+            controller?.handleHover(id: nil, pointerPt: nil)
+            requestRender()
+        }
     }
 
     // MARK: - Pointer, Scroll, Pinch & Keyboard Events
@@ -1012,6 +1800,28 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             NSCursor.arrow.set()
             return
         }
+        switch hit.cursor {
+        case .pointingHand:
+            NSCursor.pointingHand.set()
+            return
+        case .iBeam:
+            NSCursor.iBeam.set()
+            return
+        case .openHand:
+            NSCursor.openHand.set()
+            return
+        case .closedHand:
+            NSCursor.closedHand.set()
+            return
+        case .resizeLeftRight:
+            NSCursor.resizeLeftRight.set()
+            return
+        case .resizeUpDown:
+            NSCursor.resizeUpDown.set()
+            return
+        case .arrow:
+            break
+        }
         switch hit.role {
         case .textField, .textArea, .searchField:
             NSCursor.iBeam.set()
@@ -1021,18 +1831,88 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func mouseMoved(with event: NSEvent) {
+        if activeContextMenu == nil && isObscuredByFrontView(atWindowPoint: event.locationInWindow) {
+            clearHoverWithoutTouchingCursor()
+            return
+        }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
+        if let menu = activeContextMenu {
+            NSCursor.arrow.set()
+            if menu.handlePointerMoved(to: pt) {
+                requestRender()
+            }
+            return
+        }
+        if updateOverlayScrollerHover(at: pt) {
+            NSCursor.arrow.set()
+            if hoveredElementID != nil {
+                hoveredElementID = nil
+                controller?.handleHover(id: nil, pointerPt: nil)
+            }
+            requestRender()
+            return
+        }
         if (CACurrentMediaTime() - lastScrollTime) < 0.14 { return }
-        let hit = lastScene?.hitTest(pointPt: pt)
-        hoveredElementID = hit?.id
+        if !(controller?.ignoresSafeAreaHoverExclusion ?? false) {
+            let topSafe = max(safeAreaInsets.top, controller?.minimumTopSafeAreaPt ?? 0)
+            let isRTL = userInterfaceLayoutDirection == .rightToLeft
+            let leadingSafe = effectiveLeadingSafeAreaPt
+            let inSidebarStrip = isRTL
+                ? (leadingSafe > 0.5 && pt.x > bounds.width - leadingSafe)
+                : (leadingSafe > 0.5 && pt.x < leadingSafe)
+            if (topSafe > 0.5 && pt.y < topSafe) || inSidebarStrip {
+                clearHoverWithoutTouchingCursor()
+                return
+            }
+        }
+        let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
+        if hit == nil, let curID = hoveredElementID,
+           let curRegion = lastScene?.hitRegions.first(where: { ($0.actionID == curID || $0.id == curID) && $0.supportsHoverPromotion }) {
+            if curRegion.rectPt.insetBy(dx: -2, dy: -2).contains(pt) {
+                return
+            }
+            if pendingHoverGraceRegion?.id != curRegion.id {
+                pendingHoverGraceRegion = curRegion
+                hoverExitGraceWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.pendingHoverGraceRegion = nil
+                    self.hoverExitGraceWorkItem = nil
+                    if self.hoveredElementID == curID {
+                        self.hoveredElementID = nil
+                        self.controller?.handleHover(id: nil, pointerPt: nil)
+                        NSCursor.arrow.set()
+                        self.requestRender()
+                    }
+                }
+                hoverExitGraceWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+            }
+            return
+        }
+        hoverExitGraceWorkItem?.cancel()
+        hoverExitGraceWorkItem = nil
+        pendingHoverGraceRegion = nil
+        hoveredElementID = hit?.actionID
         updateCursor(for: hit, pointPt: pt)
-        controller?.handleHover(id: hit?.id, pointerPt: pt)
+        controller?.handleHover(id: hit?.actionID, pointerPt: pt)
         requestRender()
     }
 
     public override func mouseExited(with event: NSEvent) {
         pointerPt = nil
+        if isScrollerHovered {
+            isScrollerHovered = false
+            scheduleOverlayScrollerFadeIfNeeded()
+            requestRender()
+        }
+        if let menu = activeContextMenu {
+            if menu.handlePointerMoved(to: CGPoint(x: -10_000, y: -10_000)) {
+                requestRender()
+            }
+            return
+        }
         hoveredElementID = nil
         NSCursor.arrow.set()
         controller?.handleHover(id: nil, pointerPt: nil)
@@ -1041,7 +1921,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private static func tracksMouseUpAction(_ role: AXRole) -> Bool {
         switch role {
-        case .button, .toggle, .tab, .link:
+        case .button, .toggle, .toggleChip, .tab, .radioButton, .link, .pageDot, .disclosure, .card:
             return true
         default:
             return false
@@ -1049,7 +1929,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -1058,26 +1937,61 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pointerPt = pt
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            applyContextMenuResult(menu.handleLeftMouseDown(at: pt))
+            return
+        }
+        if handleOverlayScrollerMouseDown(at: pt) {
+            return
+        }
+        if event.modifierFlags.contains(.control),
+           let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder),
+           hit.supportsContextMenu,
+           let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil),
+           !menu.items.isEmpty {
+            if controller?.prefersPureMetalContextMenu != false {
+                if openPureMetalContextMenu(menu: menu, at: pt, openedViaControlClick: true) { return }
+            } else {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+                requestRender()
+                return
+            }
+        }
+        if !refusesFirstResponderOnMouseDown {
+            window?.makeFirstResponder(self)
+        }
+        focusIsKeyboardDriven = false
         let mods = mapModifiers(event.modifierFlags)
-        if hasMarkedText(), let curCtx = controller?.activeTextInputContext, !curCtx.rectPt.contains(pt) {
-            inputContext?.discardMarkedText()
-            controller?.mutateActiveTextEditor { $0.unmarkText() }
+        if hasMarkedText() {
+            let insideField: Bool = {
+                if let curCtx = controller?.activeTextInputContext { return curCtx.rectPt.contains(pt) }
+                if let ti = controller?.textInputDelegate { return ti.textFieldRectPt?.contains(pt) ?? false }
+                return false
+            }()
+            if !insideField {
+                controller?.textInputDelegate?.unmarkText()
+                inputContext?.discardMarkedText()
+                controller?.mutateActiveTextEditor { $0.unmarkText() }
+            }
         }
         if controller?.handlePointerDown(pointPt: pt, clickCount: event.clickCount, modifiers: mods) == true {
             isPointerDragging = true
             if let activeID = controller?.activeTextInputContext?.id {
                 focusedElementID = activeID
+            } else if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
+                focusedElementID = hit.id
             }
             syncCaretBlinkTimer()
             requestRender(immediateWake: true)
             return
         }
-        if let hit = lastScene?.hitTest(pointPt: pt) {
+        if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
             if hit.role == .group && controller?.isWindowDragRegion(pointPt: pt) == true {
-                window?.performDrag(with: event)
+                handleWindowDragClick(with: event)
                 return
             }
             if focusedElementID != hit.id && hasMarkedText() {
+                controller?.textInputDelegate?.unmarkText()
                 inputContext?.discardMarkedText()
                 controller?.mutateActiveTextEditor { $0.unmarkText() }
             }
@@ -1086,60 +2000,72 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 // Authentic macOS NSButton tracking: highlight on mouseDown, unhighlight if pointer
                 // leaves bounds during drag, and fire action on mouseUp ONLY if released inside.
                 trackingHitID = hit.id
+                trackingHitActionID = hit.actionID
+                trackingHitRole = hit.role
+                trackingMouseDownPt = pt
                 trackingHitModifiers = mods
                 trackingHitClickCount = event.clickCount
                 isTrackingHitInside = true
-                hoveredElementID = hit.id
+                hoveredElementID = hit.actionID
                 requestRender(immediateWake: true)
                 return
             }
-            controller?.handleAction(id: hit.id, pointPt: pt, modifiers: mods, clickCount: event.clickCount)
+            controller?.handleAction(id: hit.actionID, pointPt: pt, modifiers: mods, clickCount: event.clickCount)
             requestRender(immediateWake: true)
             return
         }
-        // Drag window smoothly from empty titlebar/chrome areas
+        // Drag window smoothly from empty titlebar/chrome areas (with double-click maximize/minimize!)
         if controller?.isWindowDragRegion(pointPt: pt) == true {
-            window?.performDrag(with: event)
+            handleWindowDragClick(with: event)
         }
     }
 
     public override func rightMouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
+        if !refusesFirstResponderOnMouseDown {
+            window?.makeFirstResponder(self)
+        }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
-        let hit = lastScene?.hitTest(pointPt: pt)
+        let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
 
         // If right-clicking directly inside an editable text field/area, focus it first
         if let h = hit, (h.role == .textField || h.role == .textArea || h.role == .searchField) {
-            if controller?.activeTextInputContext?.id != h.id {
+            if controller?.activeTextInputContext?.id != h.id && controller?.textInputDelegate == nil {
                 if hasMarkedText() {
                     inputContext?.discardMarkedText()
                     controller?.mutateActiveTextEditor { $0.unmarkText() }
                 }
                 focusedElementID = h.id
-                controller?.handleAction(id: h.id, pointPt: pt, modifiers: [], clickCount: 1)
+                controller?.handleAction(id: h.actionID, pointPt: pt, modifiers: [], clickCount: 1)
                 requestRender()
             }
         }
 
         let defaultMenu: NSMenu?
         if let h = hit, (h.role == .textField || h.role == .textArea || h.role == .searchField),
-           controller?.activeTextInputContext != nil {
+           (controller?.activeTextInputContext != nil || controller?.textInputDelegate != nil) {
             let menu = NSMenu(title: "Edit")
-            menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "")
-            menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
-            menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+            func addEdit(_ title: String, _ sel: Selector, _ sym: String) {
+                let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+                item.target = self
+                item.zeroKitSymbolName = sym
+                item.isEnabled = validateMenuItem(item)
+                menu.addItem(item)
+            }
+            addEdit("Cut", #selector(cut(_:)), "scissors")
+            addEdit("Copy", #selector(copy(_:)), "doc.on.doc")
+            addEdit("Paste", #selector(paste(_:)), "doc.on.clipboard")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Select All", action: #selector(selectAll(_:)), keyEquivalent: "")
+            addEdit("Select All", #selector(selectAll(_:)), "selection.pin.in.out")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Undo", action: #selector(undo(_:)), keyEquivalent: "")
-            menu.addItem(withTitle: "Redo", action: #selector(redo(_:)), keyEquivalent: "")
-            for item in menu.items { item.target = self }
+            addEdit("Undo", #selector(undo(_:)), "arrow.uturn.backward")
+            addEdit("Redo", #selector(redo(_:)), "arrow.uturn.forward")
             defaultMenu = menu
         } else if controller?.canCopyReadOnlySelection() == true {
             let menu = NSMenu(title: "Selection")
             let copyItem = NSMenuItem(title: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
             copyItem.target = self
+            copyItem.zeroKitSymbolName = "doc.on.doc"
             menu.addItem(copyItem)
             defaultMenu = menu
         } else {
@@ -1147,12 +2073,39 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
 
         if let finalMenu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: defaultMenu), !finalMenu.items.isEmpty {
+            if controller?.prefersPureMetalContextMenu != false {
+                if openPureMetalContextMenu(menu: finalMenu, at: pt) { return }
+            }
             updateLayer()
             NSMenu.popUpContextMenu(finalMenu, with: event, for: self)
             requestRender()
+        } else if activeContextMenu != nil {
+            dismissContextMenu()
         } else {
             super.rightMouseDown(with: event)
         }
+    }
+
+    public override func rightMouseDragged(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        pointerPt = pt
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            if menu.handleRightMouseDragged(to: pt) {
+                requestRender()
+            }
+            return
+        }
+        super.rightMouseDragged(with: event)
+    }
+
+    public override func rightMouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        pointerPt = pt
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            applyContextMenuResult(menu.handleRightMouseUp(at: pt))
+            return
+        }
+        super.rightMouseUp(with: event)
     }
 
     public override func quickLook(with event: NSEvent) {
@@ -1171,11 +2124,27 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            if menu.handleLeftMouseDragged(to: pt) {
+                requestRender()
+            }
+            return
+        }
+        if isDraggingScroller {
+            scrubOverlayScroller(toPointY: pt.y, isRTL: userInterfaceLayoutDirection == .rightToLeft)
+            return
+        }
         if let tid = trackingHitID {
-            let inside = (lastScene?.hitTest(pointPt: pt)?.id == tid)
-            if inside != isTrackingHitInside || hoveredElementID != (inside ? tid : nil) {
+            let tAction = trackingHitActionID ?? tid
+            let inside: Bool
+            if trackingHitRole == .card && hypot(pt.x - trackingMouseDownPt.x, pt.y - trackingMouseDownPt.y) > 5.0 {
+                inside = false
+            } else {
+                inside = (lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)?.id == tid)
+            }
+            if inside != isTrackingHitInside || hoveredElementID != (inside ? tAction : nil) {
                 isTrackingHitInside = inside
-                hoveredElementID = inside ? tid : nil
+                hoveredElementID = inside ? tAction : nil
                 requestRender(immediateWake: true)
             }
             return
@@ -1193,15 +2162,32 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            applyContextMenuResult(menu.handleLeftMouseUp(at: pt))
+            return
+        }
+        if isDraggingScroller {
+            isDraggingScroller = false
+            _ = updateOverlayScrollerHover(at: pt)
+            scheduleOverlayScrollerFadeIfNeeded()
+            requestRender()
+            return
+        }
         if let tid = trackingHitID {
+            let actionID = trackingHitActionID ?? tid
             let mods = trackingHitModifiers
             let clicks = trackingHitClickCount
+            let role = trackingHitRole
+            let downPt = trackingMouseDownPt
             trackingHitID = nil
+            trackingHitActionID = nil
+            trackingHitRole = nil
             isTrackingHitInside = false
-            let hitNow = lastScene?.hitTest(pointPt: pt)
-            hoveredElementID = hitNow?.id
-            if hitNow?.id == tid {
-                controller?.handleAction(id: tid, pointPt: pt, modifiers: mods, clickCount: clicks)
+            let hitNow = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
+            hoveredElementID = hitNow?.actionID
+            let withinCardDragLimit = (role != .card) || (hypot(pt.x - downPt.x, pt.y - downPt.y) <= 5.0)
+            if hitNow?.id == tid && withinCardDragLimit {
+                controller?.handleAction(id: actionID, pointPt: pt, modifiers: mods, clickCount: clicks)
             }
             requestRender(immediateWake: true)
             return
@@ -1214,10 +2200,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        if let menu = activeContextMenu, !menu.isDismissing {
+            if abs(event.scrollingDeltaY) > 1.0 || abs(event.scrollingDeltaX) > 1.0 {
+                dismissContextMenu()
+            }
+            return
+        }
+        lastScrollEventInvertedFromDevice = event.isDirectionInvertedFromDevice
+        ScrollAxisState.activeEventTimestamp = event.timestamp
+        defer { ScrollAxisState.activeEventTimestamp = nil }
         let pt = convert(event.locationInWindow, from: nil)
         let isPrecise = event.hasPreciseScrollingDeltas
-        let dx = Float(-event.scrollingDeltaX) * (isPrecise ? 1.0 : 10.0)
-        let dy = Float(-event.scrollingDeltaY) * (isPrecise ? 1.0 : 10.0)
+        let dx = Float(-event.scrollingDeltaX) * (isPrecise ? 1.0 : 12.0)
+        let dy = Float(-event.scrollingDeltaY) * (isPrecise ? 1.0 : 12.0)
         processScrollEvent(
             deltaX: dx,
             deltaY: dy,
@@ -1226,6 +2221,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             phase: event.phase,
             momentumPhase: event.momentumPhase
         )
+        syncOverlayScroller(flash: true)
     }
 
     /// Unified precise/discrete scroll dispatcher (public for deterministic XCTest verification).
@@ -1248,34 +2244,32 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let statelessPrecise = isPrecise && phase == [] && !isMomentum
 
         if mayBegin || began {
-            scrollStatelessEndWorkItem?.cancel()
-            scrollStatelessEndWorkItem = nil
-            isStatelessScrollActive = false
-            scrollAxisLock = .undecided
+            terminateActiveScrollGesture(cancelled: true)
             scrollAccumDX = 0
             scrollAccumDY = 0
             scrollSignedDX = 0
             scrollSignedDY = 0
-            scrollGestureDispatchedBegan = false
-            if mayBegin { return }
+            if mayBegin {
+                if let hZone = lastScene?.horizontalScrollZone(at: pt) {
+                    controller?.handleHorizontalScroll(zoneID: hZone.id, deltaX: 0, phase: .mayBegin, momentumPhase: [], isPrecise: isPrecise, viewportPt: bounds.size)
+                }
+                return
+            }
         }
 
         if isPrecise {
             if statelessPrecise {
                 if !isStatelessScrollActive {
-                    scrollAxisLock = .undecided
+                    terminateActiveScrollGesture(cancelled: true)
                     scrollAccumDX = 0
                     scrollAccumDY = 0
                     scrollSignedDX = 0
                     scrollSignedDY = 0
-                    scrollGestureDispatchedBegan = false
                     isStatelessScrollActive = true
                 }
                 scheduleStatelessScrollEnd()
             } else if isStatelessScrollActive {
-                scrollStatelessEndWorkItem?.cancel()
-                scrollStatelessEndWorkItem = nil
-                isStatelessScrollActive = false
+                terminateActiveScrollGesture(cancelled: true)
             }
 
             var justLocked = false
@@ -1295,38 +2289,55 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 } else if !gestureEnded && !momentumEnded {
                     return
                 }
+            } else if case .horizontal(let zoneID) = scrollAxisLock, !isMomentum {
+                scrollAccumDX += abs(dx)
+                scrollAccumDY += abs(dy)
+                scrollSignedDY += dy
+                // 3x vertical hand-back during a diagonal swipe
+                if scrollAccumDY >= 18.0 && scrollAccumDY > scrollAccumDX * 3.0 {
+                    if scrollGestureDispatchedBegan {
+                        controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: .cancelled, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+                        scrollGestureDispatchedBegan = false
+                    }
+                    scrollAxisLock = .vertical
+                    justLocked = true
+                }
             }
 
             let effDX = justLocked ? scrollSignedDX : dx
             let effDY = justLocked ? scrollSignedDY : dy
+            let basePhase: NSEvent.Phase = (phase == [] && !isMomentum) ? .changed : phase
+            let effPhase: NSEvent.Phase = (justLocked && !isMomentum && !gestureEnded) ? .began : basePhase
 
             switch scrollAxisLock {
             case .horizontal(let zoneID):
                 if !isMomentum {
+                    isMomentumScrollActive = false
                     if cancelled {
                         if scrollGestureDispatchedBegan {
-                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, isMomentum: false, cancelled: true, viewportPt: bounds.size)
+                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: .cancelled, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
                             scrollGestureDispatchedBegan = false
                         }
                         scrollAxisLock = .undecided
                     } else {
-                        // Never synthesize a bogus zero-delta movement sample on terminal .ended!
                         if abs(effDX) > 0.05 {
-                            let sendBegan = !scrollGestureDispatchedBegan
+                            let sendPhase: NSEvent.Phase = !scrollGestureDispatchedBegan ? .began : effPhase
                             scrollGestureDispatchedBegan = true
-                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: effDX, isPrecise: true, began: sendBegan, ended: false, isMomentum: false, cancelled: false, viewportPt: bounds.size)
+                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: effDX, phase: sendPhase, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
                         }
                         if gestureEnded && scrollGestureDispatchedBegan {
-                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, isMomentum: false, cancelled: false, viewportPt: bounds.size)
+                            controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: .ended, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
                             scrollGestureDispatchedBegan = false
                         }
                     }
                 } else {
+                    isMomentumScrollActive = !(momentumEnded || cancelled)
                     if abs(effDX) > 0.05 && !cancelled {
-                        controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: effDX, isPrecise: true, began: false, ended: false, isMomentum: true, cancelled: false, viewportPt: bounds.size)
+                        controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: effDX, phase: [], momentumPhase: momentumPhase, isPrecise: true, viewportPt: bounds.size)
                     }
                     if momentumEnded || abs(effDX) < 0.05 {
-                        controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, isMomentum: true, cancelled: cancelled, viewportPt: bounds.size)
+                        controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: [], momentumPhase: cancelled ? .cancelled : .ended, isPrecise: true, viewportPt: bounds.size)
+                        isMomentumScrollActive = false
                     }
                     if momentumEnded {
                         scrollAxisLock = .undecided
@@ -1334,23 +2345,38 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     }
                 }
             case .vertical, .undecided:
-                let effectiveEnded = gestureEnded || momentumEnded || isMomentum
-                if (!isMomentum && !cancelled && abs(effDY) > 0.05) || (isMomentum && !cancelled && abs(effDY) > 0.05) {
-                    let sendBegan = !isMomentum && !scrollGestureDispatchedBegan
-                    if sendBegan { scrollGestureDispatchedBegan = true }
-                    controller?.handleVerticalScroll(deltaY: effDY, isPrecise: true, began: sendBegan, ended: false, viewportPt: bounds.size)
-                }
-                if effectiveEnded {
-                    controller?.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: bounds.size)
-                    if gestureEnded { scrollGestureDispatchedBegan = false }
-                }
-                if momentumEnded || cancelled {
-                    scrollAxisLock = .undecided
-                    scrollGestureDispatchedBegan = false
+                if !isMomentum {
+                    isMomentumScrollActive = false
+                    if cancelled {
+                        controller?.handleVerticalScroll(deltaY: 0, phase: .cancelled, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+                        scrollAxisLock = .undecided
+                        scrollGestureDispatchedBegan = false
+                    } else {
+                        if abs(effDY) > 0.05 {
+                            let sendPhase: NSEvent.Phase = !scrollGestureDispatchedBegan ? .began : effPhase
+                            scrollGestureDispatchedBegan = true
+                            controller?.handleVerticalScroll(deltaY: effDY, phase: sendPhase, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+                        }
+                        if gestureEnded {
+                            controller?.handleVerticalScroll(deltaY: 0, phase: .ended, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+                            scrollGestureDispatchedBegan = false
+                        }
+                    }
+                } else {
+                    isMomentumScrollActive = !(momentumEnded || cancelled)
+                    if abs(effDY) > 0.05 && !cancelled {
+                        controller?.handleVerticalScroll(deltaY: effDY, phase: [], momentumPhase: momentumPhase, isPrecise: true, viewportPt: bounds.size)
+                    }
+                    if momentumEnded || cancelled {
+                        controller?.handleVerticalScroll(deltaY: 0, phase: [], momentumPhase: cancelled ? .cancelled : .ended, isPrecise: true, viewportPt: bounds.size)
+                        isMomentumScrollActive = false
+                        scrollAxisLock = .undecided
+                        scrollGestureDispatchedBegan = false
+                    }
                 }
             }
         } else {
-            controller?.handleVerticalScroll(deltaY: dy, isPrecise: false, began: false, ended: false, viewportPt: bounds.size)
+            controller?.handleVerticalScroll(deltaY: dy, phase: [], momentumPhase: [], isPrecise: false, viewportPt: bounds.size)
         }
         inputContext?.invalidateCharacterCoordinates()
         requestRender(immediateWake: true)
@@ -1366,24 +2392,45 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: item)
     }
 
+    /// Cleanly terminates any in-flight touch, phase-less, or momentum scroll gesture before starting a new one.
+    private func terminateActiveScrollGesture(cancelled: Bool) {
+        let hadActive = scrollGestureDispatchedBegan || isStatelessScrollActive
+        let hadMomentum = isMomentumScrollActive
+        let prevLock = scrollAxisLock
+        scrollStatelessEndWorkItem?.cancel()
+        scrollStatelessEndWorkItem = nil
+        isStatelessScrollActive = false
+        isMomentumScrollActive = false
+        scrollAxisLock = .undecided
+        scrollAccumDX = 0
+        scrollAccumDY = 0
+        scrollSignedDX = 0
+        scrollSignedDY = 0
+        scrollGestureDispatchedBegan = false
+        let endPhase: NSEvent.Phase = cancelled ? .cancelled : .ended
+        if hadActive {
+            switch prevLock {
+            case .horizontal(let zoneID):
+                controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: endPhase, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+            case .vertical, .undecided:
+                controller?.handleVerticalScroll(deltaY: 0, phase: endPhase, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
+            }
+        } else if hadMomentum {
+            switch prevLock {
+            case .horizontal(let zoneID):
+                controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: [], momentumPhase: endPhase, isPrecise: true, viewportPt: bounds.size)
+            case .vertical, .undecided:
+                controller?.handleVerticalScroll(deltaY: 0, phase: [], momentumPhase: endPhase, isPrecise: true, viewportPt: bounds.size)
+            }
+        }
+    }
+
     /// Terminates an active phase-less precise scroll gesture (invoked on inactivity timeout or tests).
     public func finishStatelessScrollGesture() {
         scrollStatelessEndWorkItem?.cancel()
         scrollStatelessEndWorkItem = nil
         guard isStatelessScrollActive else { return }
-        isStatelessScrollActive = false
-        switch scrollAxisLock {
-        case .horizontal(let zoneID):
-            if scrollGestureDispatchedBegan {
-                controller?.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, isMomentum: false, cancelled: false, viewportPt: bounds.size)
-            }
-        case .vertical, .undecided:
-            if scrollGestureDispatchedBegan {
-                controller?.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: bounds.size)
-            }
-        }
-        scrollAxisLock = .undecided
-        scrollGestureDispatchedBegan = false
+        terminateActiveScrollGesture(cancelled: false)
         requestRender()
     }
 
@@ -1403,27 +2450,40 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func cycleKeyboardFocus(backward: Bool) -> Bool {
         guard let scene = lastScene else { return false }
-        let modalTrapped = controller?.isModalOverlayOpen ?? false
+        let minZ = activeModalMinZOrder
         let focusable = scene.hitRegions.filter { r in
             guard r.isEnabled else { return false }
-            if modalTrapped && r.zOrder < 190 { return false }
+            if let minZ, r.zOrder < minZ { return false }
             switch r.role {
-            case .button, .toggle, .tab, .slider, .popUpButton, .textField, .textArea, .searchField:
+            case .button, .toggle, .toggleChip, .tab, .radioButton, .pageDot, .disclosure, .slider, .popUpButton, .textField, .textArea, .searchField, .menuItem:
                 return r.rectPt.width >= 6 && r.rectPt.height >= 6
             default:
                 return false
             }
         }
         guard !focusable.isEmpty else { return false }
+        let nextID: String
         if let cur = focusedElementID, let idx = focusable.firstIndex(where: { $0.id == cur }) {
             let nextIdx = backward
                 ? (idx - 1 + focusable.count) % focusable.count
                 : (idx + 1) % focusable.count
-            focusedElementID = focusable[nextIdx].id
+            nextID = focusable[nextIdx].id
         } else {
-            focusedElementID = (backward ? focusable.last : focusable.first)?.id
+            nextID = (backward ? focusable.last : focusable.first)!.id
         }
+        setKeyboardFocus(to: nextID)
+        _ = scrollElementToVisible(id: nextID)
         return true
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        dismissContextMenu(animated: false)
+        cancelActivePointerAndScrollTracking()
+        focusIsKeyboardDriven = false
+        discardIMEIfNeeded()
+        controller?.handleResignFirstResponder()
+        requestRender()
+        return super.resignFirstResponder()
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1469,11 +2529,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func keyDown(with event: NSEvent) {
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu {
+            if !menu.isDismissing {
+                applyContextMenuResult(menu.handleKeyDown(event))
+            }
+            return
+        }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
         let activeTextBefore = controller?.activeTextInputContext
+        let hasTextDelegate = (controller?.textInputDelegate != nil)
         // Escape during active IME composition cancels marked text FIRST before switching logical focus!
-        if event.keyCode == 53 && activeTextBefore != nil && hasMarkedText() {
+        if event.keyCode == 53 && (activeTextBefore != nil || hasTextDelegate) && hasMarkedText() {
             interpretKeyEvents([event])
             ensureActiveEditorCaretVisible()
             requestRender()
@@ -1496,6 +2563,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             requestRender(immediateWake: true)
             return
         }
+        if hasTextDelegate {
+            interpretKeyEvents([event])
+            requestRender(immediateWake: true)
+            return
+        }
+        var nextFocus = focusedElementID
+        if controller?.handleNativeKeyDown(event, focusedElementID: &nextFocus) == true {
+            if nextFocus != nil { focusIsKeyboardDriven = true }
+            focusedElementID = nextFocus
+            syncCaretBlinkTimer()
+            requestRender(immediateWake: true)
+            return
+        }
         let activeText = controller?.activeTextInputContext
         // Keyboard Tab / Shift+Tab focus loop across interactive controls (except multiline Tab indent)
         if event.keyCode == 48 {
@@ -1509,7 +2589,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                             inputContext?.discardMarkedText()
                             controller?.mutateActiveTextEditor { $0.unmarkText() }
                         }
-                        controller?.handleAction(id: region.id, pointPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY), modifiers: [], clickCount: 1)
+                        controller?.handleAction(id: region.actionID, pointPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY), modifiers: [], clickCount: 1)
                     }
                     syncCaretBlinkTimer()
                     requestRender()
@@ -1520,8 +2600,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // Space or Return activates the keyboard-focused button/tab/toggle when not editing text
         if activeText == nil, (event.keyCode == 36 || event.keyCode == 49),
            let fid = focusedElementID,
-           let region = lastScene?.hitRegions.first(where: { $0.id == fid && $0.isEnabled }) {
-            performAccessibilityPress(regionID: region.id, centerPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY))
+           let region = lastScene?.hitRegions.first(where: { r in
+               guard r.id == fid && r.isEnabled else { return false }
+               if let minZ = activeModalMinZOrder, r.zOrder < minZ { return false }
+               return true
+           }) {
+            performAccessibilityPress(regionID: region.id, actionID: region.actionID, centerPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY))
             return
         }
         if activeText != nil {
@@ -1569,6 +2653,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         else if let s = string as? String { str = s }
         else { return }
 
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.insertText(str, replacementRange: replacementRange)
+            requestRender()
+            return
+        }
         let rep: Range<Int>? = (replacementRange.location != NSNotFound)
             ? replacementRange.location..<(replacementRange.location + replacementRange.length)
             : nil
@@ -1595,6 +2684,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
 
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.setMarkedText(str, selectedRange: selectedRange, replacementRange: replacementRange, clauses: clauses)
+            requestRender()
+            return
+        }
         let selRel = selectedRange.location..<(selectedRange.location + selectedRange.length)
         let rep: Range<Int>? = (replacementRange.location != NSNotFound)
             ? replacementRange.location..<(replacementRange.location + replacementRange.length)
@@ -1607,6 +2701,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public func unmarkText() {
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.unmarkText()
+            requestRender()
+            return
+        }
         controller?.mutateActiveTextEditor { $0.unmarkText() }
         requestRender()
     }
@@ -1614,28 +2713,36 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public func selectedRange() -> NSRange {
         // Never return NSNotFound when a text client is queried — third-party CJK IMEs
         // (Sogou, WeType, Rime, Apple Pinyin) can abort candidate placement on NSNotFound.
-        guard let ed = controller?.readActiveTextEditor() else { return NSRange(location: 0, length: 0) }
-        return NSRange(location: ed.selectionUTF16.lowerBound, length: ed.selectionUTF16.count)
+        if let ed = controller?.readActiveTextEditor() {
+            return NSRange(location: ed.selectionUTF16.lowerBound, length: ed.selectionUTF16.count)
+        }
+        return controller?.textInputDelegate?.selectedRange() ?? NSRange(location: 0, length: 0)
     }
 
     public func markedRange() -> NSRange {
-        guard let mr = controller?.readActiveTextEditor()?.markedRangeUTF16 else {
-            return NSRange(location: NSNotFound, length: 0)
+        if let mr = controller?.readActiveTextEditor()?.markedRangeUTF16 {
+            return NSRange(location: mr.lowerBound, length: mr.count)
         }
-        return NSRange(location: mr.lowerBound, length: mr.count)
+        return controller?.textInputDelegate?.markedRange() ?? NSRange(location: NSNotFound, length: 0)
     }
 
     public func hasMarkedText() -> Bool {
-        controller?.readActiveTextEditor()?.hasMarkedText ?? false
+        if let ed = controller?.readActiveTextEditor() {
+            return ed.hasMarkedText
+        }
+        return controller?.textInputDelegate?.hasMarkedText() ?? false
     }
 
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        guard let ed = controller?.readActiveTextEditor(), range.location != NSNotFound else { return nil }
-        let len = ed.utf16Length
-        let lo = max(0, min(len, range.location))
-        let hi = max(lo, min(len, range.location + range.length))
-        actualRange?.pointee = NSRange(location: lo, length: hi - lo)
-        return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
+        if let ed = controller?.readActiveTextEditor() {
+            guard range.location != NSNotFound else { return nil }
+            let len = ed.utf16Length
+            let lo = max(0, min(len, range.location))
+            let hi = max(lo, min(len, range.location + range.length))
+            actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+            return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
+        }
+        return controller?.textInputDelegate?.attributedSubstring(forProposedRange: range, actualRange: actualRange)
     }
 
     public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
@@ -1643,37 +2750,56 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        guard let ctx = controller?.activeTextInputContext,
-              let ed = controller?.readActiveTextEditor(),
-              let win = window else { return .zero }
-        let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
-        let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
-        let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: compositor.atlas)
-        let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: compositor.atlas)
-        let sameLine = (p0.lineIndex == p1.lineIndex)
-        let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
-        let rawX = ctx.rectPt.minX + 12 + CGFloat(p0.xPt - ed.scrollX)
-        let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
-        let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
-        let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
-        let width = sameLine ? max(2, CGFloat(p1.xPt - p0.xPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
-        actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
-        let localRect = NSRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
-        let inWin = convert(localRect, to: nil)
-        return win.convertToScreen(inWin)
+        guard let win = window else { return .zero }
+        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
+            let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
+            let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
+            let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: compositor.atlas)
+            let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: compositor.atlas)
+            let sameLine = (p0.lineIndex == p1.lineIndex)
+            let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
+            let rawX = ctx.rectPt.minX + 12 + CGFloat(p0.xPt - ed.scrollX)
+            let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
+            let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
+            let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
+            let width = sameLine ? max(2, CGFloat(p1.xPt - p0.xPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
+            actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
+            let localRect = NSRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
+            let inWin = convert(localRect, to: nil)
+            return win.convertToScreen(inWin)
+        }
+        if let textInput = controller?.textInputDelegate {
+            let viewRect = textInput.firstRectInViewPt(forCharacterRange: range, actualRange: actualRange)
+            return win.convertToScreen(convert(viewRect, to: nil))
+        }
+        return .zero
     }
 
     public func characterIndex(for point: NSPoint) -> Int {
-        guard let ctx = controller?.activeTextInputContext,
-              let ed = controller?.readActiveTextEditor(),
-              let win = window else { return NSNotFound }
+        guard let win = window else { return NSNotFound }
         let winPt = win.convertPoint(fromScreen: point)
         let viewPt = convert(winPt, from: nil)
-        let localPt = CGPoint(x: viewPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: viewPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
-        return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: compositor.atlas)
+        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
+            let localPt = CGPoint(x: viewPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: viewPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
+            return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: compositor.atlas)
+        }
+        return controller?.textInputDelegate?.characterIndexInViewPt(for: viewPt) ?? NSNotFound
     }
 
     public override func doCommand(by selector: Selector) {
+        if controller?.activeTextInputContext == nil {
+            if let textInput = controller?.textInputDelegate, textInput.handleEditorCommand(selector) {
+                requestRender()
+                return
+            }
+            var nextFocus = focusedElementID
+            if controller?.handleCommandSelector(selector, focusedElementID: &nextFocus) == true {
+                focusedElementID = nextFocus
+                requestRender()
+                return
+            }
+            return
+        }
         guard let ctx = controller?.activeTextInputContext else { return }
         if selector == #selector(NSResponder.insertNewline(_:)) {
             if ctx.multiline {
@@ -1749,80 +2875,213 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             NSPasteboard.general.setString(ed.selectedText, forType: .string)
             return
         }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.copy(_:))) {
+            requestRender()
+            return
+        }
         _ = controller?.copyReadOnlySelection()
     }
 
     @objc public func cut(_ sender: Any?) {
-        guard let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ed.selectedText, forType: .string)
-        controller?.mutateActiveTextEditor { $0.perform(.deleteBackward) }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ed.selectedText, forType: .string)
+            controller?.mutateActiveTextEditor { $0.perform(.deleteBackward) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        discardIMEIfNeeded()
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.cut(_:))) {
+            requestRender()
+        }
     }
 
     @objc public func paste(_ sender: Any?) {
-        guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return }
-        let multiline = controller?.activeTextInputContext?.multiline ?? true
-        let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-        controller?.mutateActiveTextEditor { $0.insertText(s) }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        if controller?.activeTextInputContext != nil {
+            guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return }
+            let multiline = controller?.activeTextInputContext?.multiline ?? true
+            let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            controller?.mutateActiveTextEditor { $0.insertText(s) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        discardIMEIfNeeded()
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.paste(_:))) {
+            requestRender()
+        }
     }
 
     @objc public override func selectAll(_ sender: Any?) {
-        controller?.mutateActiveTextEditor { $0.perform(.selectAll) }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { $0.perform(.selectAll) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSResponder.selectAll(_:))) {
+            requestRender()
+            return
+        }
+        super.selectAll(sender)
     }
 
     @objc public func undo(_ sender: Any?) {
-        controller?.mutateActiveTextEditor { _ = $0.undo() }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { _ = $0.undo() }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if hasMarkedText() { inputContext?.discardMarkedText() }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.undo)) {
+            requestRender()
+        }
     }
 
     @objc public func redo(_ sender: Any?) {
-        controller?.mutateActiveTextEditor { _ = $0.redo() }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { _ = $0.redo() }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if hasMarkedText() { inputContext?.discardMarkedText() }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.redo)) {
+            requestRender()
+        }
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(copy(_:)) {
+        guard let action = menuItem.action else { return false }
+        if action == #selector(copy(_:)) {
             if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty { return true }
+            if let ti = controller?.textInputDelegate, ti.canPerformEditMenuAction(#selector(NSText.copy(_:))) { return true }
             return controller?.canCopyReadOnlySelection() ?? false
         }
-        guard controller?.activeTextInputContext != nil,
-              let ed = controller?.readActiveTextEditor() else { return false }
-        switch menuItem.action {
-        case #selector(cut(_:)):
-            return !ed.selectedText.isEmpty
-        case #selector(paste(_:)):
-            return NSPasteboard.general.string(forType: .string) != nil
-        case #selector(undo(_:)):
-            return ed.canUndo
-        case #selector(redo(_:)):
-            return ed.canRedo
-        case #selector(selectAll(_:)):
-            return !ed.text.isEmpty
-        default:
-            return true
+        if controller?.activeTextInputContext != nil, let ed = controller?.readActiveTextEditor() {
+            switch action {
+            case #selector(cut(_:)):
+                return !ed.selectedText.isEmpty
+            case #selector(paste(_:)):
+                return NSPasteboard.general.string(forType: .string) != nil
+            case #selector(undo(_:)):
+                return ed.canUndo
+            case #selector(redo(_:)):
+                return ed.canRedo
+            case #selector(selectAll(_:)):
+                return !ed.text.isEmpty
+            default:
+                return true
+            }
         }
+        if let ti = controller?.textInputDelegate {
+            switch action {
+            case #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:)):
+                return ti.canPerformEditMenuAction(action)
+            case #selector(undo(_:)), #selector(UndoManager.undo):
+                return ti.canPerformEditMenuAction(#selector(UndoManager.undo))
+            case #selector(redo(_:)), #selector(UndoManager.redo):
+                return ti.canPerformEditMenuAction(#selector(UndoManager.redo))
+            default:
+                break
+            }
+        }
+        return false
     }
 
     // MARK: - Lazy NSAccessibility Delegation
 
     public override func isAccessibilityElement() -> Bool { false }
-    public override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    public override func accessibilityRole() -> NSAccessibility.Role? { controller?.accessibilityContainerRole ?? .group }
+    public override func accessibilityLabel() -> String? { controller?.accessibilityPageTitle }
     public override func accessibilityChildren() -> [Any]? { axBridge.children() }
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? { axBridge.hitTest(point) ?? self }
     public override var accessibilityFocusedUIElement: Any? { axBridge.focusedElement() ?? self }
 
-    public func performAccessibilityPress(regionID: String, centerPt: CGPoint) {
-        focusedElementID = regionID
-        controller?.handleAction(id: regionID, pointPt: centerPt, modifiers: [], clickCount: 1)
+    public func setKeyboardFocus(to elementID: String?) {
+        focusIsKeyboardDriven = (elementID != nil)
+        focusedElementID = elementID
+        axBridge.postFocusChanged(for: elementID)
         requestRender()
+    }
+
+    public func performAccessibilityPress(regionID: String, actionID: String? = nil, centerPt: CGPoint) {
+        let targetAction = actionID ?? regionID
+        guard isActionAllowedByActiveModal(actionID: targetAction) else { return }
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            applyContextMenuResult(menu.activateItem(forActionID: targetAction))
+            return
+        }
+        focusedElementID = regionID
+        controller?.handleAction(id: targetAction, pointPt: centerPt, modifiers: [], clickCount: 1)
+        requestRender()
+    }
+
+    public func presentContextMenu(forActionID actionID: String, atViewPoint pt: CGPoint) -> Bool {
+        guard isActionAllowedByActiveModal(actionID: actionID) else { return false }
+        let hit = lastScene?.hitRegions.first(where: { $0.actionID == actionID || $0.id == actionID })
+        guard let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil), !menu.items.isEmpty else {
+            return false
+        }
+        return openPureMetalContextMenu(menu: menu, at: pt)
+    }
+
+    public func performCarouselStep(sectionID: String, delta: Int) {
+        controller?.handleCarouselStep(sectionID: sectionID, delta: delta)
+        requestRender()
+    }
+
+    public func performSliderStep(actionID: String, delta: Int) {
+        guard isActionAllowedByActiveModal(actionID: actionID) else { return }
+        controller?.handleSliderStep(actionID: actionID, delta: delta)
+        requestRender()
+    }
+
+    public func scrollElementToVisible(id elementID: String) -> Bool {
+        guard let controller else { return false }
+        let scrolled = controller.scrollRegionToVisible(regionID: elementID, viewportPt: bounds.size)
+        if scrolled { requestRender() }
+        return scrolled
+    }
+
+    public func accessibilityCustomActions(for actionID: String, supportsContextMenu: Bool) -> [NSAccessibilityCustomAction] {
+        guard let controller, isActionAllowedByActiveModal(actionID: actionID) else { return [] }
+        let explicit = controller.accessibilityCustomActions(for: actionID)
+        if !explicit.isEmpty {
+            return explicit.map { entry in
+                NSAccessibilityCustomAction(name: entry.name) { [weak self] in
+                    guard let self, self.isActionAllowedByActiveModal(actionID: actionID) else { return false }
+                    return entry.handler()
+                }
+            }
+        }
+        let hit = lastScene?.hitRegions.first(where: { $0.actionID == actionID || $0.id == actionID })
+        guard supportsContextMenu, let menu = controller.contextMenu(at: hit?.screenCenterPt ?? .zero, hit: hit, defaultMenu: nil) else { return [] }
+        var actions: [NSAccessibilityCustomAction] = []
+        for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.hasSubmenu && item.isEnabled && !item.title.isEmpty {
+            let capturedAction = item.action
+            let capturedTarget = item.target
+            let capturedItem = item
+            actions.append(NSAccessibilityCustomAction(name: item.title) { [weak self] in
+                guard let self, self.isActionAllowedByActiveModal(actionID: actionID) else { return false }
+                if let action = capturedAction {
+                    NSApp.sendAction(action, to: capturedTarget, from: capturedItem)
+                    return true
+                }
+                return false
+            })
+        }
+        return actions
+    }
+
+    public func notifyAccessibilityLayoutChanged() {
+        axBridge.postLayoutChanged()
+    }
+
+    public func postAccessibilityAnnouncement(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        axBridge.postAnnouncement(message, priority: priority)
     }
 }
 #endif

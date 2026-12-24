@@ -2,32 +2,443 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import IOSurface
-import Metal
+@preconcurrency import Metal
 import simd
 
-/// Bounded asynchronous Display P3 GPU texture pool with non-blocking mipmap generation,
-/// O(1) LRU eviction, memory-pressure trimming, and zero-copy `IOSurface` wrapping.
-public final class TexturePool {
-    public struct Entry {
+/// Bounded asynchronous Display P3 GPU texture pool with non-blocking mipmap uploads (32 MiB hard
+/// backpressure cap), true O(1) intrusive doubly-linked-list LRU eviction, failure backoff, ambient
+/// color swatch extraction, memory-pressure trimming, and zero-copy `IOSurface` wrapping.
+public final class TexturePool: @unchecked Sendable {
+    public struct Entry: @unchecked Sendable {
         public let texture: MTLTexture
         public let width: Int
         public let height: Int
         public let byteSize: Int
         public var lastUsedTick: UInt64
+        public let loadedAt: CFAbsoluteTime
+        public let averageColor: SIMD4<Float>
+        /// Chroma-weighted primary & secondary ambient swatches extracted during decode for GPU Aurora.
+        public let ambientPrimary: SIMD3<Float>
+        public let ambientSecondary: SIMD3<Float>
+
+        public var pixelWidth: Int { width }
+        public var pixelHeight: Int { height }
+        public var byteCost: Int { byteSize }
+
+        public init(
+            texture: MTLTexture,
+            width: Int,
+            height: Int,
+            byteSize: Int,
+            lastUsedTick: UInt64 = 0,
+            loadedAt: CFAbsoluteTime = 0,
+            averageColor: SIMD4<Float> = SIMD4<Float>(0.05, 0.05, 0.07, 1.0),
+            ambientPrimary: SIMD3<Float> = SIMD3<Float>(0.24, 0.42, 0.78),
+            ambientSecondary: SIMD3<Float> = SIMD3<Float>(0.38, 0.28, 0.68)
+        ) {
+            self.texture = texture
+            self.width = width
+            self.height = height
+            self.byteSize = byteSize
+            self.lastUsedTick = lastUsedTick
+            self.loadedAt = loadedAt
+            self.averageColor = averageColor
+            self.ambientPrimary = ambientPrimary
+            self.ambientSecondary = ambientSecondary
+        }
+
+        public init(
+            texture: MTLTexture,
+            pixelWidth: Int,
+            pixelHeight: Int,
+            byteCost: Int,
+            loadedAt: CFAbsoluteTime,
+            averageColor: SIMD4<Float>,
+            ambientPrimary: SIMD3<Float> = SIMD3<Float>(0.24, 0.42, 0.78),
+            ambientSecondary: SIMD3<Float> = SIMD3<Float>(0.38, 0.28, 0.68)
+        ) {
+            self.init(
+                texture: texture,
+                width: pixelWidth,
+                height: pixelHeight,
+                byteSize: byteCost,
+                lastUsedTick: 0,
+                loadedAt: loadedAt,
+                averageColor: averageColor,
+                ambientPrimary: ambientPrimary,
+                ambientSecondary: ambientSecondary
+            )
+        }
+    }
+
+    private final class LRUNode {
+        let key: String
+        var entry: Entry
+        weak var prev: LRUNode?
+        var next: LRUNode?
+
+        init(key: String, entry: Entry) {
+            self.key = key
+            self.entry = entry
+        }
+    }
+
+    private final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return _cancelled
+        }
+
+        func cancel() {
+            lock.lock()
+            _cancelled = true
+            lock.unlock()
+        }
+    }
+
+    private struct InFlightRequest {
+        let cancelFlag: CancellationFlag
+        let task: Task<Void, Never>?
+    }
+
+    private struct DecodedBitmap: Sendable {
+        let bgra: [UInt8]
+        let width: Int
+        let height: Int
+        let averageColor: SIMD4<Float>
+        let ambientPrimary: SIMD3<Float>
+        let ambientSecondary: SIMD3<Float>
+    }
+
+    private struct PendingUpload: @unchecked Sendable {
+        let key: String
+        let flag: CancellationFlag
+        let preserveLoadedAt: Bool
+        let bitmap: DecodedBitmap
+        let completion: @Sendable (Entry?) -> Void
+    }
+
+    /// Non-blocking async GPU upload scheduler (max 1 blit+mipmap command buffer in flight at a time
+    /// without ever blocking decode worker threads on a semaphore, with a strict 32 MiB byte cap).
+    private final class UploadScheduler: @unchecked Sendable {
+        private let device: MTLDevice
+        private let queue: MTLCommandQueue
+        private let uploadQueue = DispatchQueue(label: "dev.zerokit.texture-upload", qos: .userInitiated)
+        private let lock = NSLock()
+        private var pending: [PendingUpload?] = []
+        private var headIndex: Int = 0
+        private var pendingBytes: Int = 0
+        private var activeUploadBytes: Int = 0
+        private var unacknowledgedBytes: Int = 0
+        private let maxPendingBytes: Int = 32 * 1024 * 1024
+        private var isUploading: Bool = false
+
+        init(device: MTLDevice, queue: MTLCommandQueue) {
+            self.device = device
+            self.queue = queue
+        }
+
+        private func makeTextureDescriptors(width: Int, height: Int) -> (staging: MTLTextureDescriptor, privateTex: MTLTextureDescriptor, mipCount: Int) {
+            let mipCount = max(1, min(6, Int(floor(log2(Double(max(width, height))))) + 1))
+            let stagingDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            stagingDesc.storageMode = .shared
+            stagingDesc.usage = [.shaderRead]
+
+            let privateDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: width,
+                height: height,
+                mipmapped: mipCount > 1
+            )
+            privateDesc.mipmapLevelCount = mipCount
+            privateDesc.storageMode = .private
+            privateDesc.usage = [.shaderRead]
+            return (stagingDesc, privateDesc, mipCount)
+        }
+
+        private func exactActiveBytes(for bitmap: DecodedBitmap) -> Int {
+            let descs = makeTextureDescriptors(width: bitmap.width, height: bitmap.height)
+            let stagingEst = max(bitmap.bgra.count, device.heapTextureSizeAndAlign(descriptor: descs.staging).size)
+            let privateRaw = Int(ceil(Double(bitmap.width * bitmap.height * 4) * (descs.mipCount > 1 ? 1.34 : 1.0)))
+            let privateEst = max(privateRaw, device.heapTextureSizeAndAlign(descriptor: descs.privateTex).size)
+            return stagingEst + privateEst
+        }
+
+        func enqueue(_ job: PendingUpload) {
+            let pendingCost = job.bitmap.bgra.count
+            let activeEstimate = exactActiveBytes(for: job.bitmap)
+            guard pendingCost <= maxPendingBytes, activeEstimate <= maxPendingBytes else {
+                job.completion(nil)
+                return
+            }
+
+            var dropped: [PendingUpload] = []
+            var admitted = true
+            lock.lock()
+            while pendingBytes + activeUploadBytes + unacknowledgedBytes + pendingCost > maxPendingBytes && headIndex < pending.count {
+                if let old = pending[headIndex] {
+                    pending[headIndex] = nil
+                    pendingBytes = max(0, pendingBytes - old.bitmap.bgra.count)
+                    dropped.append(old)
+                }
+                headIndex += 1
+            }
+            if headIndex >= pending.count {
+                pending.removeAll(keepingCapacity: true)
+                headIndex = 0
+                pendingBytes = 0
+            } else if headIndex > 32 {
+                pending.removeFirst(headIndex)
+                headIndex = 0
+            }
+            if pendingBytes + activeUploadBytes + unacknowledgedBytes + pendingCost > maxPendingBytes {
+                admitted = false
+            } else {
+                pending.append(job)
+                pendingBytes += pendingCost
+            }
+            let shouldStart = admitted && !isUploading && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
+            if shouldStart { isUploading = true }
+            lock.unlock()
+
+            for old in dropped { old.completion(nil) }
+            if !admitted {
+                job.completion(nil)
+                return
+            }
+            if shouldStart {
+                uploadQueue.async { [weak self] in self?.drainNext() }
+            }
+        }
+
+        func acknowledgeCompletion(bytes: Int) {
+            lock.lock()
+            unacknowledgedBytes = max(0, unacknowledgedBytes - bytes)
+            let shouldResume = !isUploading && headIndex < pending.count && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
+            if shouldResume { isUploading = true }
+            lock.unlock()
+            if shouldResume {
+                uploadQueue.async { [weak self] in self?.drainNext() }
+            }
+        }
+
+        private func drainNext() {
+            while true {
+                var evictedForHeadroom: [PendingUpload] = []
+                lock.lock()
+                var nextJob: PendingUpload?
+                var nextActiveEstimate = 0
+                while headIndex < pending.count {
+                    guard let candidate = pending[headIndex] else {
+                        headIndex += 1
+                        continue
+                    }
+                    if candidate.flag.isCancelled {
+                        pending[headIndex] = nil
+                        headIndex += 1
+                        pendingBytes = max(0, pendingBytes - candidate.bitmap.bgra.count)
+                        lock.unlock()
+                        candidate.completion(nil)
+                        lock.lock()
+                        continue
+                    }
+                    let pendingCost = candidate.bitmap.bgra.count
+                    let activeEst = exactActiveBytes(for: candidate.bitmap)
+                    if activeUploadBytes + unacknowledgedBytes + activeEst > maxPendingBytes {
+                        isUploading = false
+                        lock.unlock()
+                        return
+                    }
+                    pending[headIndex] = nil
+                    headIndex += 1
+                    pendingBytes = max(0, pendingBytes - pendingCost)
+                    while pendingBytes + activeUploadBytes + activeEst + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
+                        if let extra = pending[headIndex] {
+                            pending[headIndex] = nil
+                            pendingBytes = max(0, pendingBytes - extra.bitmap.bgra.count)
+                            evictedForHeadroom.append(extra)
+                        }
+                        headIndex += 1
+                    }
+                    nextJob = candidate
+                    nextActiveEstimate = activeEst
+                    break
+                }
+                if headIndex >= pending.count {
+                    pending.removeAll(keepingCapacity: true)
+                    headIndex = 0
+                    pendingBytes = 0
+                } else if headIndex > 32 {
+                    pending.removeFirst(headIndex)
+                    headIndex = 0
+                }
+                guard let job = nextJob else {
+                    isUploading = false
+                    lock.unlock()
+                    for old in evictedForHeadroom { old.completion(nil) }
+                    return
+                }
+                activeUploadBytes += nextActiveEstimate
+                lock.unlock()
+
+                for old in evictedForHeadroom { old.completion(nil) }
+
+                if submit(job, reservedBudgetBytes: nextActiveEstimate) {
+                    return
+                }
+                lock.lock()
+                activeUploadBytes = max(0, activeUploadBytes - nextActiveEstimate)
+                lock.unlock()
+                job.completion(nil)
+            }
+        }
+
+        private func submit(_ job: PendingUpload, reservedBudgetBytes: Int) -> Bool {
+            let bmp = job.bitmap
+            let descs = makeTextureDescriptors(width: bmp.width, height: bmp.height)
+            let mipCount = descs.mipCount
+
+            guard let staging = device.makeTexture(descriptor: descs.staging),
+                  let privateTex = device.makeTexture(descriptor: descs.privateTex) else {
+                return false
+            }
+
+            let estimatedPrivateBytes = Int(ceil(Double(bmp.width * bmp.height * 4) * (mipCount > 1 ? 1.34 : 1.0)))
+            let privateByteCost = max(estimatedPrivateBytes, privateTex.allocatedSize)
+            let stagingByteCost = max(bmp.bgra.count, staging.allocatedSize)
+            let actualActiveBytes = stagingByteCost + privateByteCost
+
+            var evictedOverflow: [PendingUpload] = []
+            lock.lock()
+            let baseActive = max(0, activeUploadBytes - reservedBudgetBytes)
+            if baseActive + unacknowledgedBytes + actualActiveBytes > maxPendingBytes {
+                lock.unlock()
+                return false
+            }
+            while pendingBytes + baseActive + actualActiveBytes + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
+                if let extra = pending[headIndex] {
+                    pending[headIndex] = nil
+                    pendingBytes = max(0, pendingBytes - extra.bitmap.bgra.count)
+                    evictedOverflow.append(extra)
+                }
+                headIndex += 1
+            }
+            activeUploadBytes = baseActive + actualActiveBytes
+            lock.unlock()
+            for old in evictedOverflow { old.completion(nil) }
+
+            guard let cmdBuf = queue.makeCommandBuffer(),
+                  let blit = cmdBuf.makeBlitCommandEncoder() else {
+                lock.lock()
+                activeUploadBytes = max(0, activeUploadBytes - actualActiveBytes) + reservedBudgetBytes
+                lock.unlock()
+                return false
+            }
+
+            staging.replace(
+                region: MTLRegionMake2D(0, 0, bmp.width, bmp.height),
+                mipmapLevel: 0,
+                withBytes: bmp.bgra,
+                bytesPerRow: bmp.width * 4
+            )
+            blit.copy(
+                from: staging,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: bmp.width, height: bmp.height, depth: 1),
+                to: privateTex,
+                destinationSlice: 0,
+                destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+            if mipCount > 1 {
+                blit.generateMipmaps(for: privateTex)
+            }
+            blit.endEncoding()
+
+            let width = bmp.width
+            let height = bmp.height
+            let avgColor = bmp.averageColor
+            let ambientPrimary = bmp.ambientPrimary
+            let ambientSecondary = bmp.ambientSecondary
+
+            var stagingRef: MTLTexture? = staging
+            var privateRef: MTLTexture? = privateTex
+            cmdBuf.addCompletedHandler { [weak self] cb in
+                stagingRef = nil
+                _ = stagingRef
+                let succeeded = (cb.status == .completed && !job.flag.isCancelled)
+                let finishedTex = succeeded ? privateRef : nil
+                privateRef = nil
+                if let self {
+                    self.lock.lock()
+                    self.activeUploadBytes = max(0, self.activeUploadBytes - actualActiveBytes)
+                    if succeeded {
+                        self.unacknowledgedBytes += privateByteCost
+                    }
+                    self.lock.unlock()
+                }
+                if let finishedTex {
+                    let entry = Entry(
+                        texture: finishedTex,
+                        width: width,
+                        height: height,
+                        byteSize: privateByteCost,
+                        loadedAt: 0,
+                        averageColor: avgColor,
+                        ambientPrimary: ambientPrimary,
+                        ambientSecondary: ambientSecondary
+                    )
+                    job.completion(entry)
+                } else {
+                    job.completion(nil)
+                }
+                if let self {
+                    self.uploadQueue.async { [weak self] in self?.drainNext() }
+                }
+            }
+            cmdBuf.commit()
+            return true
+        }
     }
 
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
     public var maxBudgetBytes: Int
+    /// Invoked on the main queue whenever a newly decoded texture arrives or fails so 0Hz idle canvases wake cleanly.
     public var onTextureReady: ((String) -> Void)?
+    /// Alias for `onTextureReady`.
+    public var onTextureAvailable: ((String) -> Void)? {
+        get { onTextureReady }
+        set { onTextureReady = newValue }
+    }
+    /// Key prefixes exempt from `cancelPending(except:)` (e.g. shell-level ambient wallpaper decodes).
+    public var protectedPendingPrefixes: [String] = []
 
-    private var entries: [String: Entry] = [:]
-    private var inFlight: Set<String> = []
+    private var entries: [String: LRUNode] = [:]
+    private var lruHead: LRUNode?
+    private var lruTail: LRUNode?
+    private var inFlight: [String: InFlightRequest] = [:]
+    private var failedAt: [String: CFAbsoluteTime] = [:]
+    private static let failureBackoffSeconds: CFAbsoluteTime = 30.0
     private var currentBytes: Int = 0
     private var tick: UInt64 = 0
+    private var ioSurfaceWrappers: [String: MTLTexture] = [:]
     private let lock = NSLock()
     private let decodeQueue: OperationQueue
-    private let displayP3 = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+    private let uploadScheduler: UploadScheduler
+    private static let displayP3ColorSpace: CGColorSpace =
+        CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     public var allocatedBytes: Int {
@@ -35,17 +446,20 @@ public final class TexturePool {
         defer { lock.unlock() }
         return currentBytes
     }
+    public var cachedBytes: Int { allocatedBytes }
 
     public var textureCount: Int {
         lock.lock()
         defer { lock.unlock() }
         return entries.count
     }
+    public var cachedCount: Int { textureCount }
 
     public init(device: MTLDevice, commandQueue: MTLCommandQueue, maxBudgetMB: Int = 128) {
         self.device = device
         self.commandQueue = commandQueue
-        self.maxBudgetBytes = max(16, maxBudgetMB) * 1024 * 1024
+        self.maxBudgetBytes = max(8, maxBudgetMB) * 1024 * 1024
+        self.uploadScheduler = UploadScheduler(device: device, queue: commandQueue)
 
         let q = OperationQueue()
         q.name = "dev.zerokit.texture-decode"
@@ -55,7 +469,9 @@ public final class TexturePool {
 
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
         source.setEventHandler { [weak self] in
-            self?.trim(toFraction: 0.35)
+            guard let self else { return }
+            let fraction = source.data.contains(.critical) ? 0.25 : 0.50
+            self.trim(toFraction: fraction)
         }
         source.resume()
         self.memoryPressureSource = source
@@ -65,17 +481,55 @@ public final class TexturePool {
         memoryPressureSource?.cancel()
     }
 
-    public func texture(forKey key: String) -> MTLTexture? {
+    /// True O(1) cache lookup and intrusive doubly-linked list promotion.
+    public func entry(for key: String) -> Entry? {
         lock.lock()
         defer { lock.unlock() }
-        guard var entry = entries[key] else { return nil }
+        guard let node = entries[key] else { return nil }
         tick &+= 1
-        entry.lastUsedTick = tick
-        entries[key] = entry
-        return entry.texture
+        node.entry.lastUsedTick = tick
+        moveToHeadLocked(node)
+        return node.entry
     }
 
-    /// Uploads a `CGImage` into a Display P3 mipmapped `.private` texture (non-blocking GPU blit).
+    public func texture(forKey key: String) -> MTLTexture? {
+        entry(for: key)?.texture
+    }
+
+    public func hasEntry(for key: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key] != nil
+    }
+
+    public func isLoading(for key: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return inFlight[key] != nil
+    }
+
+    public var hasInFlightRequests: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !inFlight.isEmpty
+    }
+
+    public func isRecentlyFailed(for key: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRecentlyFailedLocked(for: key)
+    }
+
+    private func isRecentlyFailedLocked(for key: String) -> Bool {
+        guard let ts = failedAt[key] else { return false }
+        if CFAbsoluteTimeGetCurrent() - ts < Self.failureBackoffSeconds {
+            return true
+        }
+        failedAt.removeValue(forKey: key)
+        return false
+    }
+
+    /// Uploads a `CGImage` synchronously into a Display P3 mipmapped `.private` texture.
     @discardableResult
     public func uploadCGImage(_ image: CGImage, forKey key: String, generateMipmaps: Bool = true) -> MTLTexture? {
         let w = image.width
@@ -92,13 +546,15 @@ public final class TexturePool {
                       height: h,
                       bitsPerComponent: 8,
                       bytesPerRow: bytesPerRow,
-                      space: displayP3,
+                      space: Self.displayP3ColorSpace,
                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
                   ) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
         guard drew else { return nil }
+
+        let sampled = Self.sampleDominantAndAmbientColors(bgra: pixels, width: w, height: h)
 
         let stagingDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
@@ -116,18 +572,36 @@ public final class TexturePool {
             bytesPerRow: bytesPerRow
         )
 
+        let mipCount = generateMipmaps && w > 1 && h > 1
+            ? max(1, min(6, Int(floor(log2(Double(max(w, h))))) + 1))
+            : 1
         let privateDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: w,
             height: h,
-            mipmapped: generateMipmaps && w > 1 && h > 1
+            mipmapped: mipCount > 1
         )
+        privateDesc.mipmapLevelCount = mipCount
         privateDesc.usage = [.shaderRead]
         privateDesc.storageMode = .private
+        let now = CFAbsoluteTimeGetCurrent()
         guard let dst = device.makeTexture(descriptor: privateDesc),
               let cb = commandQueue.makeCommandBuffer(),
               let blit = cb.makeBlitCommandEncoder() else {
-            store(texture: staging, width: w, height: h, mipmapped: false, forKey: key)
+            let cost = max(w * h * 4, staging.allocatedSize)
+            storeEntry(
+                Entry(
+                    texture: staging,
+                    width: w,
+                    height: h,
+                    byteSize: cost,
+                    loadedAt: now,
+                    averageColor: sampled.average,
+                    ambientPrimary: sampled.primary,
+                    ambientSecondary: sampled.secondary
+                ),
+                forKey: key
+            )
             return staging
         }
         blit.copy(
@@ -141,48 +615,140 @@ public final class TexturePool {
             destinationLevel: 0,
             destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
         )
-        if privateDesc.mipmapLevelCount > 1 {
+        if mipCount > 1 {
             blit.generateMipmaps(for: dst)
         }
         blit.endEncoding()
         cb.commit()
 
-        store(texture: dst, width: w, height: h, mipmapped: privateDesc.mipmapLevelCount > 1, forKey: key)
+        let baseBytes = w * h * 4
+        let estimated = mipCount > 1 ? Int(ceil(Double(baseBytes) * 1.34)) : baseBytes
+        let total = max(estimated, dst.allocatedSize)
+        storeEntry(
+            Entry(
+                texture: dst,
+                width: w,
+                height: h,
+                byteSize: total,
+                loadedAt: now,
+                averageColor: sampled.average,
+                ambientPrimary: sampled.primary,
+                ambientSecondary: sampled.secondary
+            ),
+            forKey: key
+        )
         return dst
     }
 
     /// Async disk thumbnail decode via ImageIO -> Display P3 mipmapped `.private` GPU texture.
     public func requestImage(url: URL, key: String, maxPixelSize: Int = 720) {
+        requestFile(key: key, url: url, maxPixelDimension: maxPixelSize)
+    }
+
+    /// Requests an async decode & non-blocking GPU mipmap upload from a file URL.
+    public func requestFile(
+        key: String,
+        url: URL,
+        maxPixelDimension: Int = 1024,
+        priority: TaskPriority = .userInitiated
+    ) {
+        guard !key.isEmpty else { return }
         lock.lock()
-        if entries[key] != nil || inFlight.contains(key) {
+        guard entries[key] == nil, inFlight[key] == nil, !isRecentlyFailedLocked(for: key) else {
             lock.unlock()
             return
         }
-        inFlight.insert(key)
+        let flag = CancellationFlag()
+        inFlight[key] = InFlightRequest(cancelFlag: flag, task: nil)
         lock.unlock()
+        scheduleDecodeAndUpload(key: key, flag: flag, preserveLoadedAt: false) {
+            Self.decodeFileToBGRA(url: url, maxPixelDimension: maxPixelDimension)
+        }
+    }
 
-        decodeQueue.addOperation { [weak self] in
+    /// Requests an async fetch (caller-supplied URL loader) + bounded off-thread decode + non-blocking GPU upload.
+    public func requestAsync(
+        key: String,
+        maxPixelDimension: Int = 1024,
+        priority: TaskPriority = .userInitiated,
+        fetch: @escaping @Sendable () async -> URL?
+    ) {
+        guard !key.isEmpty else { return }
+        lock.lock()
+        guard entries[key] == nil, inFlight[key] == nil, !isRecentlyFailedLocked(for: key) else {
+            lock.unlock()
+            return
+        }
+        let flag = CancellationFlag()
+        let task = Task(priority: priority) { [weak self] in
+            let url = await fetch()
             guard let self else { return }
-            defer {
-                self.lock.lock()
-                self.inFlight.remove(key)
-                self.lock.unlock()
-            }
-            let opts: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true
-            ]
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+            if flag.isCancelled || url == nil {
+                if self.completeFailedFetch(key: key, flag: flag) {
+                    DispatchQueue.main.async { [weak self] in self?.onTextureReady?(key) }
+                }
                 return
             }
-            if self.uploadCGImage(cgImage, forKey: key) != nil {
-                DispatchQueue.main.async { [weak self] in
-                    self?.onTextureReady?(key)
+            if let url {
+                self.scheduleDecodeAndUpload(key: key, flag: flag, preserveLoadedAt: false) {
+                    Self.decodeFileToBGRA(url: url, maxPixelDimension: maxPixelDimension)
                 }
             }
+        }
+        inFlight[key] = InFlightRequest(cancelFlag: flag, task: task)
+        lock.unlock()
+    }
+
+    private func completeFailedFetch(key: String, flag: CancellationFlag) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard inFlight[key]?.cancelFlag === flag else { return false }
+        inFlight.removeValue(forKey: key)
+        if !flag.isCancelled {
+            failedAt[key] = CFAbsoluteTimeGetCurrent()
+            return true
+        }
+        return false
+    }
+
+    /// Uploads an already-in-memory `CGImage` off the main thread (no-op if already cached).
+    public func requestCGImage(
+        key: String,
+        cgImage: CGImage,
+        maxPixelDimension: Int = 1024,
+        priority: TaskPriority = .userInitiated
+    ) {
+        guard !key.isEmpty else { return }
+        lock.lock()
+        guard entries[key] == nil, inFlight[key] == nil else {
+            lock.unlock()
+            return
+        }
+        let flag = CancellationFlag()
+        inFlight[key] = InFlightRequest(cancelFlag: flag, task: nil)
+        lock.unlock()
+        scheduleDecodeAndUpload(key: key, flag: flag, preserveLoadedAt: false) {
+            Self.renderCGImageToBGRA(cgImage, maxPixelDimension: maxPixelDimension)
+        }
+    }
+
+    /// Replaces an existing cached texture in-place without stalling the main thread or resetting fade-in timestamps.
+    public func updateCGImage(
+        key: String,
+        cgImage: CGImage,
+        maxPixelDimension: Int = 320
+    ) {
+        guard !key.isEmpty else { return }
+        lock.lock()
+        guard inFlight[key] == nil else {
+            lock.unlock()
+            return
+        }
+        let flag = CancellationFlag()
+        inFlight[key] = InFlightRequest(cancelFlag: flag, task: nil)
+        lock.unlock()
+        scheduleDecodeAndUpload(key: key, flag: flag, preserveLoadedAt: true) {
+            Self.renderCGImageToBGRA(cgImage, maxPixelDimension: maxPixelDimension)
         }
     }
 
@@ -202,6 +768,54 @@ public final class TexturePool {
         return device.makeTexture(descriptor: desc, iosurface: surface, plane: 0)
     }
 
+    /// Keyed zero-copy `IOSurface` -> `MTLTexture` binding for live interactive scenes.
+    public func wrapIOSurface(_ surface: IOSurfaceRef, key: String, pixelFormat: MTLPixelFormat = .bgra8Unorm) -> MTLTexture? {
+        guard let tex = wrapIOSurface(surface, pixelFormat: pixelFormat) else { return nil }
+        lock.lock()
+        ioSurfaceWrappers[key] = tex
+        lock.unlock()
+        return tex
+    }
+
+    public func liveSurfaceTexture(for key: String) -> MTLTexture? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ioSurfaceWrappers[key]
+    }
+
+    public func clearLiveSurface(for key: String) {
+        lock.lock()
+        ioSurfaceWrappers.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    public func invalidate(key: String) {
+        lock.lock()
+        if let req = inFlight.removeValue(forKey: key) {
+            req.cancelFlag.cancel()
+            req.task?.cancel()
+        }
+        if let removed = entries.removeValue(forKey: key) {
+            unlinkLocked(removed)
+            currentBytes = max(0, currentBytes - removed.entry.byteSize)
+        }
+        failedAt.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    /// Cancels offscreen in-flight decodes so rapid scrolling prioritizes currently visible items.
+    public func cancelPending(except activeKeys: Set<String>, protectedPrefixes: [String]? = nil) {
+        lock.lock()
+        let prefixes = protectedPrefixes ?? protectedPendingPrefixes
+        for (key, req) in inFlight where !activeKeys.contains(key) {
+            if prefixes.contains(where: { key.hasPrefix($0) }) { continue }
+            req.cancelFlag.cancel()
+            req.task?.cancel()
+            inFlight.removeValue(forKey: key)
+        }
+        lock.unlock()
+    }
+
     public func trim(toFraction fraction: Double) {
         lock.lock()
         defer { lock.unlock() }
@@ -210,35 +824,318 @@ public final class TexturePool {
     }
 
     public func removeAll() {
-        lock.lock()
-        defer { lock.unlock() }
-        entries.removeAll(keepingCapacity: true)
-        currentBytes = 0
+        evictAll()
     }
 
-    private func store(texture: MTLTexture, width: Int, height: Int, mipmapped: Bool, forKey key: String) {
-        let baseBytes = width * height * 4
-        let total = mipmapped ? (baseBytes * 4) / 3 : baseBytes
+    public func evictAll() {
         lock.lock()
-        if let old = entries[key] {
-            currentBytes = max(0, currentBytes - old.byteSize)
+        for req in inFlight.values {
+            req.cancelFlag.cancel()
+            req.task?.cancel()
         }
-        tick &+= 1
-        entries[key] = Entry(texture: texture, width: width, height: height, byteSize: total, lastUsedTick: tick)
-        currentBytes += total
-        if currentBytes > maxBudgetBytes {
-            evictLocked(untilBelow: (maxBudgetBytes * 3) / 4)
+        inFlight.removeAll()
+        var cursor = lruHead
+        while let node = cursor {
+            let next = node.next
+            node.prev = nil
+            node.next = nil
+            cursor = next
         }
+        entries.removeAll(keepingCapacity: true)
+        lruHead = nil
+        lruTail = nil
+        ioSurfaceWrappers.removeAll()
+        failedAt.removeAll()
+        currentBytes = 0
         lock.unlock()
     }
 
-    private func evictLocked(untilBelow targetBytes: Int) {
-        guard currentBytes > targetBytes else { return }
-        let sorted = entries.sorted { $0.value.lastUsedTick < $1.value.lastUsedTick }
-        for (k, v) in sorted {
-            if currentBytes <= targetBytes { break }
-            entries.removeValue(forKey: k)
-            currentBytes = max(0, currentBytes - v.byteSize)
+    // MARK: - Internal Bounded Decode + Non-Blocking GPU Blit
+
+    private func scheduleDecodeAndUpload(
+        key: String,
+        flag: CancellationFlag,
+        preserveLoadedAt: Bool,
+        produceBitmap: @escaping @Sendable () -> DecodedBitmap?
+    ) {
+        let scheduler = self.uploadScheduler
+        decodeQueue.addOperation { [weak self] in
+            autoreleasepool {
+                guard let self else { return }
+                guard !flag.isCancelled else {
+                    self.lock.lock()
+                    if self.inFlight[key]?.cancelFlag === flag {
+                        self.inFlight.removeValue(forKey: key)
+                    }
+                    self.lock.unlock()
+                    return
+                }
+
+                let bitmap = produceBitmap()
+                guard !flag.isCancelled, let bmp = bitmap else {
+                    var notifyFailure = false
+                    self.lock.lock()
+                    if self.inFlight[key]?.cancelFlag === flag {
+                        self.inFlight.removeValue(forKey: key)
+                        if !flag.isCancelled {
+                            self.failedAt[key] = CFAbsoluteTimeGetCurrent()
+                            notifyFailure = true
+                        }
+                    }
+                    self.lock.unlock()
+                    if notifyFailure {
+                        DispatchQueue.main.async { [weak self] in self?.onTextureReady?(key) }
+                    }
+                    return
+                }
+
+                scheduler.enqueue(PendingUpload(
+                    key: key,
+                    flag: flag,
+                    preserveLoadedAt: preserveLoadedAt,
+                    bitmap: bmp,
+                    completion: { [weak self] uploaded in
+                        let ackBytes = uploaded?.byteSize ?? 0
+                        DispatchQueue.main.async { [weak self] in
+                            defer {
+                                if ackBytes > 0 {
+                                    scheduler.acknowledgeCompletion(bytes: ackBytes)
+                                }
+                            }
+                            guard let self else { return }
+                            var installed = false
+                            self.lock.lock()
+                            if self.inFlight[key]?.cancelFlag === flag {
+                                self.inFlight.removeValue(forKey: key)
+                            }
+                            if !flag.isCancelled, let uploaded {
+                                let loadedAt = preserveLoadedAt ? (self.entries[key]?.entry.loadedAt ?? 0) : CFAbsoluteTimeGetCurrent()
+                                let finalEntry = Entry(
+                                    texture: uploaded.texture,
+                                    width: uploaded.width,
+                                    height: uploaded.height,
+                                    byteSize: uploaded.byteSize,
+                                    loadedAt: loadedAt,
+                                    averageColor: uploaded.averageColor,
+                                    ambientPrimary: uploaded.ambientPrimary,
+                                    ambientSecondary: uploaded.ambientSecondary
+                                )
+                                self.failedAt.removeValue(forKey: key)
+                                self.storeEntryLocked(finalEntry, forKey: key)
+                                installed = true
+                            }
+                            self.lock.unlock()
+                            if installed {
+                                self.onTextureReady?(key)
+                            }
+                        }
+                    }
+                ))
+            }
         }
+    }
+
+    private func insertAtHeadLocked(_ node: LRUNode) {
+        node.prev = nil
+        node.next = lruHead
+        lruHead?.prev = node
+        lruHead = node
+        if lruTail == nil {
+            lruTail = node
+        }
+    }
+
+    private func unlinkLocked(_ node: LRUNode) {
+        let p = node.prev
+        let n = node.next
+        if let p { p.next = n } else { lruHead = n }
+        if let n { n.prev = p } else { lruTail = p }
+        node.prev = nil
+        node.next = nil
+    }
+
+    private func moveToHeadLocked(_ node: LRUNode) {
+        guard lruHead !== node else { return }
+        unlinkLocked(node)
+        insertAtHeadLocked(node)
+    }
+
+    private func storeEntry(_ entry: Entry, forKey key: String) {
+        lock.lock()
+        storeEntryLocked(entry, forKey: key)
+        lock.unlock()
+    }
+
+    private func storeEntryLocked(_ entry: Entry, forKey key: String) {
+        var nextEntry = entry
+        tick &+= 1
+        nextEntry.lastUsedTick = tick
+        if let existing = entries[key] {
+            currentBytes = max(0, currentBytes - existing.entry.byteSize)
+            existing.entry = nextEntry
+            moveToHeadLocked(existing)
+        } else {
+            let node = LRUNode(key: key, entry: nextEntry)
+            entries[key] = node
+            insertAtHeadLocked(node)
+        }
+        currentBytes += nextEntry.byteSize
+        if currentBytes > maxBudgetBytes {
+            evictLocked(untilBelow: maxBudgetBytes, preserving: key)
+        }
+    }
+
+    /// True O(1)-per-eviction LRU pop from tail (zero sorting, zero temporary array allocations).
+    private func evictLocked(untilBelow targetBytes: Int, preserving protectedKey: String? = nil) {
+        var cursor = lruTail
+        while currentBytes > targetBytes, let victim = cursor {
+            cursor = victim.prev
+            if victim.key == protectedKey { continue }
+            unlinkLocked(victim)
+            entries.removeValue(forKey: victim.key)
+            currentBytes = max(0, currentBytes - victim.entry.byteSize)
+        }
+    }
+
+    private static func decodeFileToBGRA(url: URL, maxPixelDimension: Int) -> DecodedBitmap? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelDimension)
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        return renderCGImageToBGRA(cgImage, maxPixelDimension: maxPixelDimension)
+    }
+
+    private static func renderCGImageToBGRA(_ cgImage: CGImage, maxPixelDimension: Int) -> DecodedBitmap? {
+        let srcW = cgImage.width
+        let srcH = cgImage.height
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let maxDim = max(64, maxPixelDimension)
+        let scale = min(1.0, Double(maxDim) / Double(max(srcW, srcH)))
+        let dstW = max(1, Int((Double(srcW) * scale).rounded()))
+        let dstH = max(1, Int((Double(srcH) * scale).rounded()))
+
+        let bytesPerRow = dstW * 4
+        var bgra = [UInt8](repeating: 0, count: bytesPerRow * dstH)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+        let rendered = bgra.withUnsafeMutableBytes { buf -> Bool in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: dstW,
+                      height: dstH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: displayP3ColorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else { return false }
+            ctx.interpolationQuality = .high
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            return true
+        }
+        guard rendered else { return nil }
+
+        let sampled = sampleDominantAndAmbientColors(bgra: bgra, width: dstW, height: dstH)
+        return DecodedBitmap(
+            bgra: bgra,
+            width: dstW,
+            height: dstH,
+            averageColor: sampled.average,
+            ambientPrimary: sampled.primary,
+            ambientSecondary: sampled.secondary
+        )
+    }
+
+    private static func normalizeAmbientSwatch(_ rgb: SIMD3<Float>) -> SIMD3<Float> {
+        let maxC = max(rgb.x, max(rgb.y, rgb.z))
+        let minC = min(rgb.x, min(rgb.y, rgb.z))
+        let chroma = maxC - minC
+        if chroma < 0.035 {
+            return SIMD3<Float>(0.36, 0.40, 0.48)
+        }
+        let luma = max(0.001, 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z)
+        let targetLuma: Float = max(0.42, min(0.62, luma * 0.55 + 0.28))
+        var scaled = rgb * (targetLuma / luma)
+        let newLuma = 0.2126 * scaled.x + 0.7152 * scaled.y + 0.0722 * scaled.z
+        scaled = SIMD3<Float>(repeating: newLuma) + (scaled - SIMD3<Float>(repeating: newLuma)) * 1.18
+        return simd_clamp(scaled, SIMD3<Float>(repeating: 0.06), SIMD3<Float>(repeating: 0.96))
+    }
+
+    private static func sampleDominantAndAmbientColors(
+        bgra: [UInt8],
+        width: Int,
+        height: Int
+    ) -> (average: SIMD4<Float>, primary: SIMD3<Float>, secondary: SIMD3<Float>) {
+        let stepX = max(1, width / 16)
+        let stepY = max(1, height / 16)
+        let halfW = max(1, width / 2)
+        var sumR: Float = 0
+        var sumG: Float = 0
+        var sumB: Float = 0
+        var count: Float = 0
+
+        var leftSum = SIMD3<Float>.zero
+        var leftW: Float = 0
+        var rightSum = SIMD3<Float>.zero
+        var rightW: Float = 0
+
+        var y = 0
+        while y < height {
+            var x = 0
+            while x < width {
+                let idx = (y * width + x) * 4
+                if idx + 2 < bgra.count {
+                    let b = Float(bgra[idx]) / 255.0
+                    let g = Float(bgra[idx + 1]) / 255.0
+                    let r = Float(bgra[idx + 2]) / 255.0
+                    sumB += b
+                    sumG += g
+                    sumR += r
+                    count += 1
+
+                    let maxC = max(r, max(g, b))
+                    let minC = min(r, min(g, b))
+                    let chroma = maxC - minC
+                    let w: Float = 0.06 + chroma * chroma * 4.0
+                    let rgb = SIMD3<Float>(r, g, b)
+                    if x < halfW {
+                        leftSum += rgb * w
+                        leftW += w
+                    } else {
+                        rightSum += rgb * w
+                        rightW += w
+                    }
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        guard count > 0 else {
+            let fallback = SIMD3<Float>(0.24, 0.42, 0.78)
+            return (SIMD4<Float>(0.05, 0.05, 0.07, 1.0), fallback, SIMD3<Float>(0.42, 0.28, 0.68))
+        }
+        let r = (sumR / count) * 0.28 + 0.025
+        let g = (sumG / count) * 0.28 + 0.025
+        let b = (sumB / count) * 0.28 + 0.032
+        let avg = SIMD4<Float>(r, g, b, 1.0)
+
+        let totalW = leftW + rightW
+        let totalRGB = totalW > 0 ? (leftSum + rightSum) / totalW : SIMD3<Float>(sumR / count, sumG / count, sumB / count)
+        let leftRGB = leftW > 0 ? leftSum / leftW : totalRGB
+        let rightRGB = rightW > 0 ? rightSum / rightW : totalRGB
+
+        let primary = normalizeAmbientSwatch(leftRGB * 0.65 + totalRGB * 0.35)
+        let secondary = normalizeAmbientSwatch(rightRGB * 0.75 + totalRGB * 0.25)
+        return (avg, primary, secondary)
     }
 }

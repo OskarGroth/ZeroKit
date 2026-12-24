@@ -22,6 +22,112 @@ public struct ActiveTextInputContext {
     }
 }
 
+/// Optional UTF-16 IME and Cocoa text-editing delegate for custom pure-Metal text inputs
+/// alongside ZeroKit's built-in `ActiveTextInputContext` + `TextEditorState`.
+@MainActor
+public protocol ZeroKitTextInputDelegate: AnyObject {
+    func insertText(_ string: String, replacementRange: NSRange)
+    func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange)
+    func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan])
+    func unmarkText()
+    func discardMarkedText()
+    func selectedRange() -> NSRange
+    func markedRange() -> NSRange
+    func hasMarkedText() -> Bool
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString?
+    func firstRectInViewPt(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> CGRect
+    func characterIndexInViewPt(for pointPt: CGPoint) -> Int
+    func handleEditorCommand(_ selector: Selector) -> Bool
+    func handleEditMenuAction(_ selector: Selector) -> Bool
+    func canPerformEditMenuAction(_ selector: Selector) -> Bool
+    var activeTextRegionID: String? { get }
+    var textFieldRectPt: CGRect? { get }
+    var currentText: String { get }
+    func setSelectedRange(_ range: NSRange)
+    func replaceAllText(_ text: String)
+    func handleSubmit() -> Bool
+}
+
+public extension ZeroKitTextInputDelegate {
+    func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan]) {
+        setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+    func handleEditMenuAction(_ selector: Selector) -> Bool { false }
+    func canPerformEditMenuAction(_ selector: Selector) -> Bool { false }
+    var activeTextRegionID: String? { nil }
+    var textFieldRectPt: CGRect? { nil }
+    var currentText: String { "" }
+    func setSelectedRange(_ range: NSRange) {}
+    func replaceAllText(_ text: String) {}
+    func handleSubmit() -> Bool { false }
+}
+
+/// Scroll indicator geometry reported by a `ZeroKitPageController` to drive the pure-Metal macOS overlay scrollbar.
+public struct ScrollIndicatorState: Equatable, Sendable {
+    public var offset: Float
+    public var contentExtent: Float
+    public var viewportExtent: Float
+    public var topInsetPt: CGFloat
+    public var bottomInsetPt: CGFloat
+
+    public init(
+        offset: Float,
+        contentExtent: Float,
+        viewportExtent: Float,
+        topInsetPt: CGFloat = 0,
+        bottomInsetPt: CGFloat = 0
+    ) {
+        self.offset = offset
+        self.contentExtent = contentExtent
+        self.viewportExtent = viewportExtent
+        self.topInsetPt = topInsetPt
+        self.bottomInsetPt = bottomInsetPt
+    }
+
+    public init(
+        offset: CGFloat,
+        contentExtent: CGFloat,
+        viewportExtent: CGFloat,
+        topInsetPt: CGFloat = 0,
+        bottomInsetPt: CGFloat = 0
+    ) {
+        self.offset = Float(offset)
+        self.contentExtent = Float(contentExtent)
+        self.viewportExtent = Float(viewportExtent)
+        self.topInsetPt = topInsetPt
+        self.bottomInsetPt = bottomInsetPt
+    }
+}
+
+public extension ScrollAxisState {
+    /// AppKit `NSEvent.Phase` convenience wrapper around `applyScrollInput(...)`.
+    @MainActor
+    mutating func applyScrollInput(
+        delta: Float,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        allowBounce: Bool = true,
+        now: CFAbsoluteTime? = nil
+    ) {
+        let ts = now ?? ScrollAxisState.activeEventTimestamp ?? CFAbsoluteTimeGetCurrent()
+        let isTouchActive = phase == .began || phase == .changed
+        let isTouchEnded = phase == .ended || phase == .cancelled
+        let isMomentum = momentumPhase == .began || momentumPhase == .changed
+        let isMomentumEnded = momentumPhase == .ended || momentumPhase == .cancelled
+        let isDiscrete = (phase == [] && momentumPhase == [])
+        applyScrollInput(
+            delta: delta,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: isDiscrete,
+            allowBounce: allowBounce,
+            now: ts
+        )
+    }
+}
+
 /// Primary interface for a Metal-first ZeroKit surface.
 @MainActor
 public protocol ZeroKitPageController: AnyObject {
@@ -52,8 +158,12 @@ public protocol ZeroKitPageController: AnyObject {
 
     /// Vertical & horizontal scroll events (after unified H/V axis disambiguation).
     func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize)
+    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
     func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize)
     func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, isMomentum: Bool, cancelled: Bool, viewportPt: CGSize)
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
+    /// Optional AppKit `NSEvent` keyDown hook (receives live `focusedElementID` inout before default Tab/Space handling).
+    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool
 
     /// Called when the host window loses focus, resigns key, or an active interaction must be cleanly aborted.
     func cancelActiveGestures()
@@ -105,10 +215,38 @@ public protocol ZeroKitPageController: AnyObject {
 
     /// Optional hook to scroll a virtualized list / document so an accessibility element becomes fully visible.
     func scrollRegionToVisible(regionID: String) -> Bool
+    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
 
     /// Called immediately after a frame has finished `step + buildScene + finishScene + Metal encode`
     /// so stress benchmarks record frame-matched total main-thread app work (independent of HUD visibility).
     func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?)
+
+    // MARK: - Optional Extended Desktop Shell, Modal, Overlay, Scrollbar & AX Hooks
+
+    var accessibilityPageTitle: String? { get }
+    var accessibilityContainerRole: NSAccessibility.Role { get }
+    var textInputDelegate: ZeroKitTextInputDelegate? { get }
+    func handleResignFirstResponder()
+    func handleAccessibilityFocusChanged(to elementID: String?)
+    var minimumTopSafeAreaPt: CGFloat { get }
+    var topScrollEdgeScrollOffsetY: CGFloat? { get }
+    var topScrollEdgeBarHeightPt: CGFloat { get }
+    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
+    func handleCarouselStep(sectionID: String, delta: Int)
+    func handleSliderStep(actionID: String, delta: Int)
+    var modalMinZOrder: Int? { get }
+    var verticalScrollIndicatorState: ScrollIndicatorState? { get }
+    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize)
+    func handleVisibilityChanged(isVisible: Bool)
+    var hasLiveOverlayHosts: Bool { get }
+    func hitTestContains(pointPt: CGPoint) -> Bool
+    var ignoresSafeAreaHoverExclusion: Bool { get }
+    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { get }
+    func syncLiveOverlayHosts(mirrorContainer: NSView, sceneContainer: NSView, scene: RenderScene)
+    func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?)
+    func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool
+    var prefersPureMetalContextMenu: Bool { get }
 }
 
 public extension ZeroKitPageController {
@@ -117,10 +255,34 @@ public extension ZeroKitPageController {
     func handlePointerUp(pointPt: CGPoint) {}
     func handleHover(id: String?, pointerPt: CGPoint?) {}
     func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+        let isMomentum = momentumPhase != []
+        let began = (phase == .began)
+        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled || isMomentum)
+        if !isPrecise {
+            handleVerticalScroll(deltaY: deltaY, isPrecise: false, began: false, ended: false, viewportPt: viewportPt)
+        } else {
+            let cancelled = (phase == .cancelled || momentumPhase == .cancelled)
+            if !cancelled && abs(deltaY) > 0.05 {
+                handleVerticalScroll(deltaY: deltaY, isPrecise: true, began: began && !isMomentum, ended: false, viewportPt: viewportPt)
+            }
+            if ended {
+                handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: viewportPt)
+            }
+        }
+    }
     func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
     func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, isMomentum: Bool, cancelled: Bool, viewportPt: CGSize) {
         handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended || cancelled, viewportPt: viewportPt)
     }
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+        let isMomentum = momentumPhase != []
+        let cancelled = (phase == .cancelled || momentumPhase == .cancelled)
+        let began = (phase == .began) && !isMomentum
+        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled)
+        handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, viewportPt: viewportPt)
+    }
+    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool { false }
     func cancelActiveGestures() {}
     func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {}
     func handleKeyDown(_ event: KeyEvent) -> Bool { false }
@@ -143,7 +305,35 @@ public extension ZeroKitPageController {
     func handleQuickLook(at pointPt: CGPoint) -> Bool { false }
     func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool { false }
     func scrollRegionToVisible(regionID: String) -> Bool { false }
+    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool {
+        scrollRegionToVisible(regionID: regionID)
+    }
     func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?) {}
+
+    var accessibilityPageTitle: String? { nil }
+    var accessibilityContainerRole: NSAccessibility.Role { .group }
+    var textInputDelegate: ZeroKitTextInputDelegate? { nil }
+    func handleResignFirstResponder() {}
+    func handleAccessibilityFocusChanged(to elementID: String?) {}
+    var minimumTopSafeAreaPt: CGFloat { 0 }
+    var topScrollEdgeScrollOffsetY: CGFloat? { nil }
+    var topScrollEdgeBarHeightPt: CGFloat { 52 }
+    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool { false }
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
+    func handleCarouselStep(sectionID: String, delta: Int) {}
+    func handleSliderStep(actionID: String, delta: Int) {}
+    var modalMinZOrder: Int? { nil }
+    var verticalScrollIndicatorState: ScrollIndicatorState? { nil }
+    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize) {}
+    func handleVisibilityChanged(isVisible: Bool) {}
+    var hasLiveOverlayHosts: Bool { false }
+    func hitTestContains(pointPt: CGPoint) -> Bool { true }
+    var ignoresSafeAreaHoverExclusion: Bool { false }
+    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { nil }
+    func syncLiveOverlayHosts(mirrorContainer: NSView, sceneContainer: NSView, scene: RenderScene) {}
+    func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?) {}
+    func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool { true }
+    var prefersPureMetalContextMenu: Bool { true }
 }
 
 /// macOS SF Symbols rasterizer plugged into `ZeroKitCore.GlyphAtlas` without importing AppKit in Core.
@@ -151,13 +341,14 @@ public enum MacSymbolRasterizer {
     public static let rasterizer: SymbolRasterizer = { name, pointSize, role, scale in
         let weight: NSFont.Weight
         switch role {
-        case .regular, .italic, .mono: weight = .regular
+        case .regular, .italic, .mono, .serifRegular: weight = .regular
         case .medium, .monoMedium, .serifMedium: weight = .medium
-        case .semibold: weight = .semibold
-        case .bold: weight = .bold
+        case .semibold, .serifSemibold: weight = .semibold
+        case .bold, .serifBold: weight = .bold
         case .heavy: weight = .heavy
         }
         let cfg = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            .applying(.preferringMonochrome())
         guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) else {
             return nil
         }

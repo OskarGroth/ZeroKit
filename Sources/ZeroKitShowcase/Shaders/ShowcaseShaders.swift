@@ -41,6 +41,20 @@ struct BlurUniforms {
     float pad0;
     float pad1;
     float pad2;
+    float2 uvOrigin;
+    float2 uvScale;
+    float4 opaqueBgRGB;
+};
+
+struct AuroraUniforms {
+    float2 resolution;
+    float4 baseColor;
+    float4 tintColor;
+    float4 secondaryTintColor;
+    float leadingInsetPx;
+    float backingScale;
+    float isLightMode;
+    float intensity;
 };
 
 struct BlitUniforms {
@@ -103,6 +117,10 @@ struct CutoutUniforms {
     float2 resolution;          // viewport px
     float radiusPx;
     float opacity;
+    float bottomFadePx;
+    float bottomCutoffPx;
+    float pad0;
+    float pad1;
 };
 
 struct ScrollEdgePocketUniforms {
@@ -209,6 +227,8 @@ struct GlyphInstance {
     float4 clipRect;            // x, y, w, h in px (w <= 0 disables)
     float4 flags;               // x = isColorGlyph, y = isR8Mono, z = vibrancyMode (0=alpha, 1=plusLighter, 2=plusDarker)
     float4 xform;               // pivotPx.xy, sinA, cosA
+    float4 cardTransform0;      // cardCenterPx.xy, tiltXRad, tiltYRad
+    float4 cardTransform1;      // hoverScale, focalPx, unused, unused
 };
 
 struct GlyphVertexOut {
@@ -857,6 +877,64 @@ fragment float4 livingBackdropFragment(
     return float4(c * outAlpha, outAlpha);
 }
 
+inline uint pcgHashU32(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+inline float2 atmosphericGrainAndTPDF(float2 px, float backingScale) {
+    uint2 p = uint2(max(floor(px), float2(0.0)));
+    uint2 tile = uint2(max(floor(px * (2.0 / max(backingScale, 1.0))), float2(0.0))) & 127u;
+    uint seedTile = tile.x + tile.y * 131u;
+    float h1 = float(pcgHashU32(seedTile ^ 0x9E3779B9u)) * (1.0 / 4294967296.0);
+    float h2 = float(pcgHashU32(seedTile ^ 0xBF58476Du)) * (1.0 / 4294967296.0);
+    float grain = (h1 + h2) * (2.0 / 255.0);
+    uint seedPx = p.x * 1973u ^ p.y * 9277u;
+    float d1 = float(pcgHashU32(seedPx ^ 0x94D049BBu)) * (1.0 / 4294967296.0);
+    float d2 = float(pcgHashU32(seedPx ^ 0x517CC1B7u)) * (1.0 / 4294967296.0);
+    float tpdf = (d1 - d2) / 255.0;
+    return float2(grain, tpdf);
+}
+
+fragment float4 auroraBackgroundFragment(
+    FullscreenOut in [[stage_in]],
+    constant AuroraUniforms &u [[buffer(0)]]
+) {
+    float2 px = in.uv * u.resolution;
+    float availW = max(1.0, u.resolution.x - u.leadingInsetPx);
+    float centerX = u.leadingInsetPx + availW * 0.5;
+    float centerY = u.resolution.y * 0.06;
+    float radiusX = max(1.0, availW * 0.5 * 2.9);
+    float radiusY = max(1.0, availW * 0.5);
+    float2 d = float2((px.x - centerX) / radiusX, (px.y - centerY) / radiusY);
+    float r = saturate(length(d));
+    float inv = 1.0 - r;
+    float glow = inv * inv * inv * (1.0 + 3.0 * r + 6.0 * r * r) * saturate(u.intensity);
+    float2 d2 = float2((px.x - (centerX + availW * 0.24)) / (radiusX * 0.76), (px.y - u.resolution.y * 0.12) / (radiusY * 0.85));
+    float r2 = saturate(length(d2));
+    float inv2 = 1.0 - r2;
+    float glow2 = inv2 * inv2 * inv2 * (1.0 + 3.0 * r2 + 6.0 * r2 * r2) * saturate(u.intensity);
+    float3 primaryTint = u.tintColor.rgb;
+    float primaryStrength = u.tintColor.a;
+    float3 secondaryTint = u.secondaryTintColor.rgb;
+    float secondaryStrength = u.secondaryTintColor.a;
+    float3 base = u.baseColor.rgb;
+    float3 rgb;
+    if (u.isLightMode > 0.5) {
+        float w1 = saturate(glow * primaryStrength * 0.42);
+        float w2 = saturate(glow2 * secondaryStrength * 0.36);
+        float wTotal = saturate(w1 + w2);
+        float3 blendedTint = (wTotal > 0.0001) ? ((primaryTint * w1 + secondaryTint * w2) / (w1 + w2)) : primaryTint;
+        rgb = mix(base, mix(base, blendedTint, 0.42) + float3(0.012), wTotal);
+    } else {
+        rgb = base + primaryTint * (glow * primaryStrength) + secondaryTint * (glow2 * secondaryStrength);
+    }
+    float2 grainAndDither = atmosphericGrainAndTPDF(px, u.backingScale);
+    rgb = saturate(rgb + grainAndDither.x * (u.isLightMode > 0.5 ? 0.0022 : 0.0038) + grainAndDither.y * (1.15 / 255.0));
+    return float4(rgb, 1.0);
+}
+
 // 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
 fragment float4 appleBlurCopyFragment(
     FullscreenOut in [[stage_in]],
@@ -864,16 +942,23 @@ fragment float4 appleBlurCopyFragment(
     constant BlurUniforms& u [[buffer(0)]]
 ) {
     constexpr sampler s(address::clamp_to_edge, filter::linear);
-    float2 lo = u.texelSize * 0.5;
+    float2 scaleUV = (u.uvScale.x > 1e-4 && u.uvScale.y > 1e-4) ? u.uvScale : float2(1.0);
+    float2 lo = u.uvOrigin + u.texelSize * 0.5;
     float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
+    float2 uv = u.uvOrigin + in.uv * scaleUV;
     float2 d = u.texelSize;
     float4 avg = 0.25 * (
-        srcTex.sample(s, clamp(in.uv + float2(-d.x, -d.y), lo, hi)) +
-        srcTex.sample(s, clamp(in.uv + float2( d.x, -d.y), lo, hi)) +
-        srcTex.sample(s, clamp(in.uv + float2(-d.x,  d.y), lo, hi)) +
-        srcTex.sample(s, clamp(in.uv + float2( d.x,  d.y), lo, hi))
+        srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)) +
+        srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)) +
+        srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)) +
+        srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi))
     );
-    return select(float4(0.0, 0.0, 0.0, 1.0), avg, isfinite(avg));
+    float4 clean = select(float4(0.0, 0.0, 0.0, 1.0), avg, isfinite(avg));
+    if (u.opaqueBgRGB.a > 0.5) {
+        float a = saturate(clean.a);
+        return float4(clean.rgb + (1.0 - a) * u.opaqueBgRGB.rgb, 1.0);
+    }
+    return clean;
 }
 
 // 13-tap Gaussian mipmap downsample kernel (calibrated to macOS Liquid Glass blur pyramid)
