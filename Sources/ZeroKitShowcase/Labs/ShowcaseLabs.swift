@@ -3428,6 +3428,108 @@ public final class ShowcaseController: ZeroKitPageController {
         lab7Motion.cancelActiveSwipeGesture()
     }
 
+    public func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+        guard !showCommandPalette else { return }
+        let effPhase: NSEvent.Phase = isPrecise ? phase : []
+        let effMom: NSEvent.Phase = isPrecise ? momentumPhase : []
+        let ts = ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
+        let isTouchMayBegin = effPhase == .mayBegin
+        let isTouchActive = effPhase == .began || effPhase == .changed
+        let isTouchEnded = effPhase == .ended || effPhase == .cancelled
+        let isMomentum = effMom == .began || effMom == .changed
+        let isMomentumEnded = effMom == .ended || effMom == .cancelled
+        let isDiscrete = (effPhase == [] && effMom == [])
+        switch activeTab {
+        case .resizeDuel:
+            duelScroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .virtualFeedPinch:
+            if lab3Markdown.listMode == .stream {
+                lab3Markdown.streamingTranscript.handleVerticalScrollInput(
+                    deltaY: deltaY,
+                    isTouchMayBegin: isTouchMayBegin,
+                    isTouchActive: isTouchActive,
+                    isTouchEnded: isTouchEnded,
+                    isMomentum: isMomentum,
+                    isMomentumEnded: isMomentumEnded,
+                    isDiscrete: isDiscrete,
+                    now: ts
+                )
+            } else {
+                lab3Markdown.isAutoScrubbing = false
+                lab3Markdown.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+            }
+        case .textImeAccessibility:
+            if let ctx = editorContexts["lab4_main_editor"] {
+                let innerH = max(20, Float(ctx.rectPt.height) - 20)
+                let maxY = max(0, ctx.layout.totalHeightPt - innerH)
+                mainEditor.scrollY = max(0, min(maxY, mainEditor.scrollY + deltaY))
+            }
+        case .idleAndAgent:
+            agentJsonScroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .collectionGrid:
+            if lab6Grid.viewMode == .millionCells {
+                lab8Sheet.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+            } else if lab6Grid.viewMode == .calendar {
+                lab13Calendar.handleScrollYInput(
+                    deltaY: deltaY,
+                    isTouchMayBegin: isTouchMayBegin,
+                    isTouchActive: isTouchActive,
+                    isTouchEnded: isTouchEnded,
+                    isMomentum: isMomentum,
+                    isMomentumEnded: isMomentumEnded,
+                    isDiscrete: isDiscrete,
+                    now: ts
+                )
+            } else {
+                lab6Grid.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+            }
+        case .millionCellSheet:
+            lab8Sheet.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .zipperDiff:
+            lab9Zipper.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .macOSControls:
+            lab11Controls.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .beyondCoreAnimation:
+            if lab7Motion.mode == .springChoreography {
+                lab7Motion.handleSwipeVerticalScroll(deltaY: deltaY, phase: effPhase, momentumPhase: effMom, isPrecise: isPrecise)
+            }
+        default:
+            break
+        }
+    }
+
+    public func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+        guard !showCommandPalette else { return }
+        let effPhase: NSEvent.Phase = isPrecise ? phase : []
+        let effMom: NSEvent.Phase = isPrecise ? momentumPhase : []
+        let ts = ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
+        let isTouchMayBegin = effPhase == .mayBegin
+        let isTouchActive = effPhase == .began || effPhase == .changed
+        let isTouchEnded = effPhase == .ended || effPhase == .cancelled
+        let isMomentum = effMom == .began || effMom == .changed
+        let isMomentumEnded = effMom == .ended || effMom == .cancelled
+        let isDiscrete = (effPhase == [] && effMom == [])
+        if zoneID == "lab8_hscroll" && isMillionCellsActive {
+            lab8Sheet.scrollX.applyScrollInput(delta: deltaX, phase: effPhase, momentumPhase: effMom)
+        } else if zoneID == "lab13_cal_hscroll" && isCalendarActive {
+            lab13Calendar.handleScrollXInput(
+                deltaX: deltaX,
+                isTouchMayBegin: isTouchMayBegin,
+                isTouchActive: isTouchActive,
+                isTouchEnded: isTouchEnded,
+                isMomentum: isMomentum,
+                isMomentumEnded: isMomentumEnded,
+                isDiscrete: isDiscrete,
+                now: ts
+            )
+        } else if zoneID == "lab7_swipe_hscroll" && activeTab == .beyondCoreAnimation && lab7Motion.mode == .springChoreography {
+            let began = (effPhase == .began) && !isMomentum
+            let cancelled = (effPhase == .cancelled || effMom == .cancelled)
+            let ended = (effPhase == .ended || effPhase == .cancelled || effMom == .ended || effMom == .cancelled)
+            _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
+        }
+    }
+
     public func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {
         guard !showCommandPalette else { return }
         switch activeTab {

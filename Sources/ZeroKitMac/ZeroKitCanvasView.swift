@@ -2321,6 +2321,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 if let hZone = lastScene?.horizontalScrollZone(at: pt) {
                     controller?.handleHorizontalScroll(zoneID: hZone.id, deltaX: 0, phase: .mayBegin, momentumPhase: [], isPrecise: isPrecise, viewportPt: bounds.size)
                 }
+                controller?.handleVerticalScroll(deltaY: 0, phase: .mayBegin, momentumPhase: [], isPrecise: isPrecise, viewportPt: bounds.size)
                 return
             }
         }
@@ -2346,8 +2347,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 scrollAccumDY += abs(dy)
                 scrollSignedDX += dx
                 scrollSignedDY += dy
-                if scrollAccumDX + scrollAccumDY >= 4.0 {
-                    if let hZone = lastScene?.horizontalScrollZone(at: pt),
+                let hZoneAtPt = lastScene?.horizontalScrollZone(at: pt)
+                if hZoneAtPt == nil {
+                    // No horizontal scroll zone under the pointer: lock vertically immediately
+                    // with zero 4pt deadzone so gentle trackpad pulls & rubber-banding start on pixel 1.
+                    scrollAxisLock = .vertical
+                    justLocked = true
+                } else if scrollAccumDX + scrollAccumDY >= 4.0 {
+                    if let hZone = hZoneAtPt,
                        scrollAccumDX > scrollAccumDY * 1.15 {
                         scrollAxisLock = .horizontal(zoneID: hZone.id)
                     } else {
@@ -2420,7 +2427,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                         scrollAxisLock = .undecided
                         scrollGestureDispatchedBegan = false
                     } else {
-                        if abs(effDY) > 0.05 {
+                        if abs(effDY) > 0.001 || effPhase == .began {
                             let sendPhase: NSEvent.Phase = !scrollGestureDispatchedBegan ? .began : effPhase
                             scrollGestureDispatchedBegan = true
                             controller?.handleVerticalScroll(deltaY: effDY, phase: sendPhase, momentumPhase: [], isPrecise: true, viewportPt: bounds.size)
@@ -2432,7 +2439,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     }
                 } else {
                     isMomentumScrollActive = !(momentumEnded || cancelled)
-                    if abs(effDY) > 0.05 && !cancelled {
+                    if abs(effDY) > 0.001 && !cancelled {
                         controller?.handleVerticalScroll(deltaY: effDY, phase: [], momentumPhase: momentumPhase, isPrecise: true, viewportPt: bounds.size)
                     }
                     if momentumEnded || cancelled {

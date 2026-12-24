@@ -957,11 +957,62 @@ public final class Calendar36kLab {
         scrollY.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
     }
 
+    public func handleScrollYInput(
+        deltaY: Float,
+        isTouchMayBegin: Bool,
+        isTouchActive: Bool,
+        isTouchEnded: Bool,
+        isMomentum: Bool,
+        isMomentumEnded: Bool,
+        isDiscrete: Bool,
+        now: CFAbsoluteTime
+    ) {
+        isStressTestRunning = false
+        isAnimatingToTargetY = false
+        scrollY.applyScrollInput(
+            delta: deltaY,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: isDiscrete,
+            isTouchMayBegin: isTouchMayBegin,
+            allowBounce: true,
+            now: now
+        )
+    }
+
     public func handleScrollX(deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool) {
         isStressTestRunning = false
         isAnimatingToTargetX = false
         isZoomAnchoring = false
         scrollX.applyDelta(deltaX, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
+    }
+
+    public func handleScrollXInput(
+        deltaX: Float,
+        isTouchMayBegin: Bool,
+        isTouchActive: Bool,
+        isTouchEnded: Bool,
+        isMomentum: Bool,
+        isMomentumEnded: Bool,
+        isDiscrete: Bool,
+        now: CFAbsoluteTime
+    ) {
+        isStressTestRunning = false
+        isAnimatingToTargetX = false
+        isZoomAnchoring = false
+        scrollX.applyScrollInput(
+            delta: deltaX,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: isDiscrete,
+            isTouchMayBegin: isTouchMayBegin,
+            allowBounce: true,
+            now: now
+        )
     }
 
     public func handleTouchPan2D(

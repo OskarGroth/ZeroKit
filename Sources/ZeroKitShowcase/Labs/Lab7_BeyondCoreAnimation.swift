@@ -888,6 +888,18 @@ public final class BeyondCoreAnimationLab {
         swipeScroll.applyDelta(deltaY, isPreciseTrackpad: isPrecise, isGestureBegan: began, isGestureEnded: ended)
     }
 
+    public func handleSwipeVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool) {
+        guard mode == .springChoreography else { return }
+        if abs(deltaY) > 0.5 {
+            closeOtherSwipeRows(except: nil)
+        }
+        if isPrecise {
+            swipeScroll.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
+        } else {
+            swipeScroll.applyScrollInput(delta: deltaY, phase: [], momentumPhase: [])
+        }
+    }
+
     public func handleSwipeHorizontalScroll(deltaX: Float, began: Bool, ended: Bool, isMomentum: Bool = false, cancelled: Bool = false, pointerPt: CGPoint?) -> Bool {
         guard mode == .springChoreography else { return false }
         // CRITICAL: Never let macOS post-flick trackpad momentum re-acquire or continue swiping rows

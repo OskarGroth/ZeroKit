@@ -756,6 +756,36 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         captureScrollAnchor()
     }
 
+    public func handleVerticalScrollInput(
+        deltaY: Float,
+        isTouchMayBegin: Bool,
+        isTouchActive: Bool,
+        isTouchEnded: Bool,
+        isMomentum: Bool,
+        isMomentumEnded: Bool,
+        isDiscrete: Bool,
+        now: CFAbsoluteTime
+    ) {
+        if deltaY < -0.5 {
+            isAutoFollow = false
+        }
+        scroll.applyScrollInput(
+            delta: deltaY,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: isDiscrete,
+            isTouchMayBegin: isTouchMayBegin,
+            allowBounce: true,
+            now: now
+        )
+        if scroll.offset >= max(0, scroll.maxOffset - 6) && deltaY > 0.5 {
+            isAutoFollow = true
+        }
+        captureScrollAnchor()
+    }
+
     public func handleTouchScroll(deltaY: Float, began: Bool, ended: Bool, releaseVelocityY: Float = 0) {
         if began {
             // Touching moving content immediately arrests stale fling momentum

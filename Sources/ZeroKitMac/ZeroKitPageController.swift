@@ -109,7 +109,8 @@ public extension ScrollAxisState {
         allowBounce: Bool = true,
         now: CFAbsoluteTime? = nil
     ) {
-        let ts = now ?? ScrollAxisState.activeEventTimestamp ?? CFAbsoluteTimeGetCurrent()
+        let ts = now ?? ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
+        let isTouchMayBegin = phase == .mayBegin
         let isTouchActive = phase == .began || phase == .changed
         let isTouchEnded = phase == .ended || phase == .cancelled
         let isMomentum = momentumPhase == .began || momentumPhase == .changed
@@ -122,6 +123,7 @@ public extension ScrollAxisState {
             isMomentum: isMomentum,
             isMomentumEnded: isMomentumEnded,
             isDiscrete: isDiscrete,
+            isTouchMayBegin: isTouchMayBegin,
             allowBounce: allowBounce,
             now: ts
         )
@@ -257,13 +259,13 @@ public extension ZeroKitPageController {
     func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
         let isMomentum = momentumPhase != []
-        let began = (phase == .began)
-        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled || isMomentum)
+        let began = (phase == .began || phase == .mayBegin)
+        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled)
         if !isPrecise {
             handleVerticalScroll(deltaY: deltaY, isPrecise: false, began: false, ended: false, viewportPt: viewportPt)
         } else {
             let cancelled = (phase == .cancelled || momentumPhase == .cancelled)
-            if !cancelled && abs(deltaY) > 0.05 {
+            if !cancelled && (abs(deltaY) > 0.001 || began) {
                 handleVerticalScroll(deltaY: deltaY, isPrecise: true, began: began && !isMomentum, ended: false, viewportPt: viewportPt)
             }
             if ended {

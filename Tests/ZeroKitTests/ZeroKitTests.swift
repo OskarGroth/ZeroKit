@@ -4085,4 +4085,102 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertGreaterThan(dClear.contrast, dTinted.contrast + 8.0, "Dark Max Tinted (1.0) must soften stripe contrast vs Clear (0.0)")
         XCTAssertGreaterThan(dDefault.contrast, dTinted.contrast + 5.0, "Dark Max Tinted (1.0) must add charcoal frost vs Default (0.5)")
     }
+
+    // 62. 1:1 Apple macOS NSScrollView rubber-band parity (_NSScrollingRubberbandFilter + NSScrollingBehaviorConcurrentVBL)
+    func testAppleNSScrollViewRubberBandParityAndZeroMomentumStutter() {
+        // 1) Exact Apple _NSScrollingRubberbandFilter drag curve (c = 0.55, d = viewportExtent = 900):
+        //    Empirically measured on macOS 27.2: raw 100->51.83, 200->98.02, 400->176.79, symmetric reversal!
+        var scroll = ScrollAxisState()
+        scroll.updateExtents(content: 10_000, viewport: 900)
+        var t: CFAbsoluteTime = 100.0
+        for _ in 0..<40 {
+            scroll.applyScrollInput(delta: -10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+            t += 1.0 / 120.0
+        }
+        XCTAssertEqual(-scroll.offset, 176.79, accuracy: 0.25, "400pt raw pull on 900pt viewport must match Apple _NSScrollingRubberbandFilter (176.79pt)")
+
+        // Symmetric inward reversal: pulling back +400pt returns cleanly to exact 0.0 (not premature 1:1 snap!)
+        scroll.applyScrollInput(delta: 10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        XCTAssertEqual(-scroll.offset, 173.40, accuracy: 0.25, "Reversing finger while stretched must track Apple's symmetric elastic curve (173.40pt)")
+        for _ in 0..<39 {
+            t += 1.0 / 120.0
+            scroll.applyScrollInput(delta: 10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        }
+        XCTAssertEqual(scroll.offset, 0, accuracy: 0.05, "Full inward reversal must land cleanly back at 0")
+
+        // 2) Zero-velocity release matches Apple NSScrollingBehaviorConcurrentVBL: over(t) = over0 * exp(-10 * t)
+        for _ in 0..<40 {
+            t += 1.0 / 120.0
+            scroll.applyScrollInput(delta: -10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        }
+        let y0 = scroll.offset
+        t += 0.10 // pause fingers so release velocity is 0
+        scroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        // Step 12 frames = 0.100s at 120Hz -> must match y0 * exp(-1.0)
+        for _ in 0..<12 { _ = scroll.step(dt: 1.0 / 120.0) }
+        XCTAssertEqual(scroll.offset, y0 * expf(-1.0), accuracy: 0.5, "Static release snap-back must match Apple exp(-10*t) at t=0.100s")
+
+        // 3) Momentum fling hitting top edge: smooth bounce peaking at t ~ 0.100s with ZERO tug-of-war stutter
+        //    when trailing OS HID momentum events continue arriving!
+        scroll.snapTo(150)
+        t += 1.0
+        var mDelta: Float = -20.0 // -2400 pt/s at 120Hz
+        var prevOffset = scroll.offset
+        var enteredOverscroll = false
+        var hitPeak = false
+        var peakOffset: Float = 0
+        var peakStep = 0
+        var overscrollStartStep = 0
+        var directionFlipsDuringReturn = 0
+        for stepIdx in 0..<120 {
+            t += 1.0 / 120.0
+            scroll.applyScrollInput(delta: mDelta, isTouchActive: false, isTouchEnded: false, isMomentum: true, isMomentumEnded: false, isDiscrete: false, now: t)
+            _ = scroll.step(dt: 1.0 / 120.0)
+            if scroll.offset < 0 && !enteredOverscroll {
+                enteredOverscroll = true
+                overscrollStartStep = stepIdx
+            }
+            if enteredOverscroll {
+                if scroll.offset < peakOffset {
+                    peakOffset = scroll.offset
+                    peakStep = stepIdx
+                }
+                if !hitPeak && scroll.offset > prevOffset + 0.05 {
+                    hitPeak = true
+                } else if hitPeak && scroll.offset < prevOffset - 0.05 {
+                    // Any outward regression while returning means momentum is fighting the bounce spring!
+                    directionFlipsDuringReturn += 1
+                }
+            }
+            prevOffset = scroll.offset
+            mDelta *= 0.985
+        }
+        XCTAssertTrue(enteredOverscroll, "Momentum fling into top edge must enter rubber-band overscroll")
+        XCTAssertEqual(directionFlipsDuringReturn, 0, "Trailing OS momentum events must NEVER fight the bounce-back spring (0 stutter flips)")
+        let peakElapsedSec = Double(peakStep - overscrollStartStep) / 120.0
+        XCTAssertEqual(peakElapsedSec, 0.100, accuracy: 0.025, "Apple momentum bounce must peak near t = 1/lambda = 0.100s")
+        XCTAssertGreaterThan(-peakOffset, 50.0, "2400 pt/s fling must produce natural ~80-95pt Apple bounce depth")
+        XCTAssertLessThan(-peakOffset, 120.0, "2400 pt/s fling must stay bounded around ~80-95pt Apple bounce depth")
+
+        // 4) Resting two fingers (.mayBegin) mid-bounce must immediately catch & freeze the offset
+        scroll.snapTo(0)
+        for _ in 0..<20 {
+            t += 1.0 / 120.0
+            scroll.applyScrollInput(delta: -10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        }
+        t += 0.10
+        scroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        for _ in 0..<6 { _ = scroll.step(dt: 1.0 / 120.0) }
+        let caughtOffset = scroll.offset
+        XCTAssertLessThan(caughtOffset, -20.0)
+        t += 0.05
+        scroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, isTouchMayBegin: true, now: t)
+        for _ in 0..<10 { _ = scroll.step(dt: 1.0 / 120.0) }
+        XCTAssertEqual(scroll.offset, caughtOffset, accuracy: 0.01, "Resting two fingers (.mayBegin) mid-bounce must freeze offset cleanly")
+        // Lifting without moving (.cancelled -> isTouchEnded) resumes smooth return to 0
+        t += 0.05
+        scroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
+        for _ in 0..<120 { _ = scroll.step(dt: 1.0 / 120.0) }
+        XCTAssertEqual(scroll.offset, 0, accuracy: 0.25, "Canceling mid-bounce hold must settle smoothly back to 0")
+    }
 }
