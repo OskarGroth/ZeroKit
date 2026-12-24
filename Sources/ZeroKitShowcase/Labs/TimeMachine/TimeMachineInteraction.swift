@@ -50,6 +50,7 @@ extension Lab12TimeMachineDesktop {
         if eraTrackRect.insetBy(dx: -10, dy: -12).contains(pt) {
             eraTour.isRunning = false
             isDraggingEraScrubber = true
+            dragEraTrackRect = eraTrackRect
             dragMode = .eraScrubber
             updateEraFromX(pt.x)
             return true
@@ -230,6 +231,7 @@ extension Lab12TimeMachineDesktop {
             isTrackingPointerInside = false
             dragMode = .none
             isDraggingEraScrubber = false
+            dragEraTrackRect = nil
             let releasedInside: Bool
             if let pt = pointPt, let scene {
                 releasedInside = (scene.hitTest(pointPt: pt)?.id == pid)
@@ -248,6 +250,7 @@ extension Lab12TimeMachineDesktop {
         }
         dragMode = .none
         isDraggingEraScrubber = false
+        dragEraTrackRect = nil
         return wasDragging
     }
 
@@ -560,8 +563,9 @@ extension Lab12TimeMachineDesktop {
     }
 
     func updateEraFromX(_ x: CGFloat) {
-        guard eraTrackRect.width > 10 else { return }
-        let frac = Float(max(0, min(1, (x - eraTrackRect.minX) / eraTrackRect.width)))
+        let track = dragEraTrackRect ?? eraTrackRect
+        guard track.width > 10 else { return }
+        let frac = Float(max(0, min(1, (x - track.minX) / track.width)))
         eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
     }
 

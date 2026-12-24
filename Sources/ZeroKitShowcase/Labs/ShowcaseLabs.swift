@@ -290,6 +290,12 @@ public final class ShowcaseController: ZeroKitPageController {
     public let lab11Controls = MacOSControlsLab()
     public let lab13Calendar = Calendar36kLab()
 
+    // Smooth 120Hz Liquid Glass top tab bar selection pill springs (snaps on first layout / resize)
+    private var tabPillX = Spring1D.apple(response: 0.24, dampingFraction: 0.86, initial: 0)
+    private var tabPillW = Spring1D.apple(response: 0.24, dampingFraction: 0.86, initial: 0)
+    private var tabPillInitialized: Bool = false
+    private var lastTabBarLayoutWidth: CGFloat = 0
+
     public init(swiftUIModel: SwiftUIComparisonModel) {
         ShowcaseShaderSource.register()
         self.swiftUIModel = swiftUIModel
@@ -376,6 +382,10 @@ public final class ShowcaseController: ZeroKitPageController {
     public func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
         var active = false
         if eraTour.step(dt: dt, eraProgress: &eraProgress) { active = true }
+        if tabPillInitialized {
+            if tabPillX.step(dt: dt) { active = true }
+            if tabPillW.step(dt: dt) { active = true }
+        }
 
         switch activeTab {
         case .resizeDuel:
@@ -698,7 +708,7 @@ public final class ShowcaseController: ZeroKitPageController {
             let unifiedH: CGFloat = 54
             let uBar = CGRect(x: winBounds.minX, y: winBounds.minY, width: winBounds.width, height: unifiedH)
             let midH: CGFloat = 24
-            let yosBarOpacity: Float = (yosW > 0.45 && yosW >= snowW && !ctx.isLightMode) ? min(1.0, yosW + snowW) : yosW
+            let yosBarOpacity: Float = yosW
             let yosTop = ctx.isLightMode ? SIMD4<Float>(0.925, 0.925, 0.933, 1) : SIMD4<Float>(0.212, 0.216, 0.235, 1)
             let yosMid = ctx.isLightMode ? SIMD4<Float>(0.894, 0.894, 0.910, 1) : SIMD4<Float>(0.188, 0.192, 0.212, 1)
             let yosBot = ctx.isLightMode ? SIMD4<Float>(0.835, 0.835, 0.855, 1) : SIMD4<Float>(0.161, 0.165, 0.184, 1)
@@ -810,19 +820,24 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
 
-        // Helper for authentic 10.6 Snow Leopard & 10.10 Yosemite NSSegmentStyleTexturedRounded flush-joined unified toolbars (mutually exclusive at 3.5!)
-        let useSnowToolbar = snowW > 0.45 && snowW > yosW && !windowShatter.isActive
-        let useYosToolbar = yosW > 0.45 && yosW >= snowW && !windowShatter.isActive
-        let useUnifiedToolbar = useSnowToolbar || useYosToolbar
+        // Continuous 10.6 Snow Leopard <-> 10.10 Yosemite <-> 2026 Liquid Glass top toolbar morph
+        // (zero hard `> 0.45` boolean pops when scrubbing the Time Machine with Sync Style active!).
+        let unifiedF: Float = windowShatter.isActive ? 0.0 : min(1.0, snowW + yosW)
+        let glassF: Float = max(0.0, 1.0 - unifiedF)
+        let unifiedT = CGFloat(unifiedF)
+        let glassT = CGFloat(glassF)
+        let snowFrac: Float = unifiedF > 0.001 ? (snowW / max(0.001, snowW + yosW)) : 0.0
+        let yosFrac: Float = 1.0 - snowFrac
         let snowBarY = winBounds.minY + 15.0
         let snowBarH: CGFloat = 24.0
+        let effBarY = barY * glassT + snowBarY * unifiedT
+        let effBarH = barH * glassT + snowBarH * unifiedT
+        let effCornerR: Float = 19.0 * glassF + (4.0 * yosFrac + 3.5 * snowFrac) * unifiedF
 
-        // 1. Left Brand Capsule (in Snow Leopard & Yosemite: clean borderless title sitting directly on the unified titlebar!)
+        // 1. Left Brand Capsule (smoothly dissolves from 2026 Liquid Glass capsule into borderless unified titlebar title)
         let compactTop = winBounds.width < 680
         let brandW: CGFloat = compactTop ? 38 : 92
-        let brandRect = useUnifiedToolbar
-            ? CGRect(x: winBounds.minX + 78, y: snowBarY, width: brandW, height: snowBarH)
-            : CGRect(x: winBounds.minX + 78, y: barY, width: brandW, height: barH)
+        let brandRect = CGRect(x: winBounds.minX + 78, y: effBarY, width: brandW, height: effBarH)
         ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
         let brandEraYear: String = {
             if eraProgress < 0.5 { return "1984" }
@@ -836,69 +851,63 @@ public final class ShowcaseController: ZeroKitPageController {
         let brandIconTex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: brandEraYear, appKey: "zerokit", device: canvasView?.compositor.device)
 
         windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
-            if useSnowToolbar {
-                ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                if let iconTex = brandIconTex {
-                    let isz: CGFloat = 17
-                    ctx.addIconSprite(CGRect(x: brandRect.minX + 5, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
-                } else {
-                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY) + 1.0, pointSize: 12.0, role: .bold, color: SIMD4(1, 1, 1, 0.65), layer: .glassChrome)
-                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .bold, color: SIMD4(0.18, 0.19, 0.22, 0.96), layer: .glassChrome)
-                }
-                if !compactTop {
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.0) + 1.0, role: .bold, sizePt: 13, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.0), role: .bold, sizePt: 13, color: SIMD4(0.14, 0.14, 0.16, 0.98), layer: .glassChrome)
-                }
-            } else if useYosToolbar {
-                ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                if let iconTex = brandIconTex {
-                    let isz: CGFloat = 17
-                    ctx.addIconSprite(CGRect(x: brandRect.minX + 5, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
-                } else {
-                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 14), centerYPt: Float(brandRect.midY), pointSize: 12.0, role: .semibold, color: ctx.isLightMode ? SIMD4(0.0, 0.478, 1.0, 1.0) : SIMD4(0.16, 0.58, 1.0, 1.0), layer: .glassChrome)
-                }
-                if !compactTop {
-                    let yosBrandCol = ctx.isLightMode ? SIMD4<Float>(0.11, 0.11, 0.12, 0.94) : SIMD4<Float>(0.95, 0.96, 0.98, 0.95)
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 26), yPt: Float(brandRect.midY - 7.5), role: .semibold, sizePt: 13, color: yosBrandCol, layer: .glassChrome)
-                }
+            if glassF > 0.01 {
+                ctx.addSoftShadow(brandRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addLiquidGlass(brandRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+            }
+            ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
+            let iconInsetX: CGFloat = 9.0 * glassT + 5.0 * unifiedT
+            if let iconTex = brandIconTex {
+                let isz: CGFloat = 20.0 * glassT + 17.0 * unifiedT
+                ctx.addIconSprite(CGRect(x: brandRect.minX + iconInsetX, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
             } else {
-                ctx.addSoftShadow(brandRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * (1.0 - snowW - yosW)), layer: .glassChrome)
-                ctx.addLiquidGlass(brandRect, radiusPt: 19, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
-                if let iconTex = brandIconTex {
-                    let isz: CGFloat = 20
-                    ctx.addIconSprite(CGRect(x: brandRect.minX + 9, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
-                } else {
-                    ctx.drawSymbol("bolt.fill", centerXPt: Float(brandRect.minX + 19), centerYPt: Float(brandRect.midY), pointSize: 12.5, role: .bold, color: ctx.palette.accent, layer: .glassChrome)
+                let symX = Float(brandRect.minX + 19.0 * glassT + 14.0 * unifiedT)
+                if snowW > 0.02 {
+                    ctx.drawSymbol("bolt.fill", centerXPt: symX, centerYPt: Float(brandRect.midY) + 1.0, pointSize: 12.0, role: .bold, color: SIMD4(1, 1, 1, 0.65 * snowW), layer: .glassChrome)
                 }
-                if !compactTop {
-                    ctx.drawText("ZeroKit", xPt: Float(brandRect.minX + 32), yPt: Float(brandRect.midY - 8), role: .bold, sizePt: 13, color: ctx.palette.textPrimary, layer: .glassChrome)
+                let yosSymCol = ctx.isLightMode ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.16, 0.58, 1.0, 1.0)
+                let snowSymCol = SIMD4<Float>(0.18, 0.19, 0.22, 0.96)
+                let symCol = ctx.palette.accent * glassF + yosSymCol * yosW + snowSymCol * snowW
+                ctx.drawSymbol("bolt.fill", centerXPt: symX, centerYPt: Float(brandRect.midY), pointSize: 12.5 * glassT + 12.0 * unifiedT, role: .bold, color: symCol, layer: .glassChrome)
+            }
+            if !compactTop {
+                let txtX = Float(brandRect.minX + 32.0 * glassT + 26.0 * unifiedT)
+                let txtY = Float(brandRect.midY - (8.0 * glassT + 7.2 * unifiedT))
+                if snowW > 0.02 {
+                    ctx.drawText("ZeroKit", xPt: txtX, yPt: txtY + 1.0, role: .bold, sizePt: 13, color: SIMD4(1, 1, 1, 0.68 * snowW), layer: .glassChrome)
                 }
+                let yosBrandCol = ctx.isLightMode ? SIMD4<Float>(0.11, 0.11, 0.12, 0.94) : SIMD4<Float>(0.95, 0.96, 0.98, 0.95)
+                let snowBrandCol = SIMD4<Float>(0.14, 0.14, 0.16, 0.98)
+                let brandCol = ctx.palette.textPrimary * glassF + yosBrandCol * yosW + snowBrandCol * snowW
+                ctx.drawText("ZeroKit", xPt: txtX, yPt: txtY, role: .bold, sizePt: 13, color: brandCol, layer: .glassChrome)
             }
         }
 
-        // 2. Right Utility Cluster Capsule (in Snow Leopard & Yosemite: ONE single flush-joined 4-icon NSSegmentStyleTexturedRounded strip!)
-        let utilW: CGFloat = useUnifiedToolbar ? 128 : 139
-        let utilRect = useUnifiedToolbar
-            ? CGRect(x: winBounds.maxX - utilW - 14, y: snowBarY, width: utilW, height: snowBarH)
-            : CGRect(x: winBounds.maxX - utilW - 18, y: barY, width: utilW, height: barH)
+        // 2. Right Utility Cluster Capsule (continuous morph: 2026 Liquid Glass capsule <-> joined 4-icon Snow Leopard / Yosemite strip)
+        let utilW: CGFloat = 139.0 * glassT + 128.0 * unifiedT
+        let utilRightPad: CGFloat = 18.0 * glassT + 14.0 * unifiedT
+        let utilRect = CGRect(x: winBounds.maxX - utilW - utilRightPad, y: effBarY, width: utilW, height: effBarH)
         ctx.recordNamedRect("toolbar_utility_capsule", rectPt: utilRect)
         windowShatter.wrap(ctx: ctx, id: "util_capsule", homeRectPt: utilRect) {
             let eraSyncActive = self.showEraScrubber || self.lab12TimeMachine.temporalVortexEnabled || self.eraProgress < AppleUIEra.identityThreshold
-            if useUnifiedToolbar {
-                let cr: Float = useYosToolbar ? 4.0 : 3.5
-                let utilItems: [(id: String, sym: String, sel: Bool, label: String)] = [
-                    ("btn_cmd_palette", "command", self.showCommandPalette, "Command Palette"),
-                    ("btn_toggle_era", "clock.arrow.circlepath", eraSyncActive, "40-Year Apple UI Era Time-Slider"),
-                    ("btn_toggle_theme", ctx.isLightMode ? "moon.fill" : "sun.max.fill", false, "Toggle Light or Dark Mode"),
-                    ("btn_toggle_hud", "gauge.with.dots.needle.67percent", self.showTelemetryPopover, "Performance Telemetry")
-                ]
-                let segW = utilRect.width / 4.0
-                if useSnowToolbar {
-                    ctx.addRect(utilRect.offsetBy(dx: 0, dy: 0.9), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.48), layer: .glassChrome, bypassStyleTransform: true)
-                } else {
-                    ctx.addRect(utilRect.offsetBy(dx: 0, dy: 0.8), radiusPt: cr, fill: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.06 : 0.32), layer: .glassChrome, bypassStyleTransform: true)
-                }
+            let utilItems: [(id: String, sym: String, sel: Bool, label: String)] = [
+                ("btn_cmd_palette", "command", self.showCommandPalette, "Command Palette"),
+                ("btn_toggle_era", "clock.arrow.circlepath", eraSyncActive, "40-Year Apple UI Era Time-Slider"),
+                ("btn_toggle_theme", ctx.isLightMode ? "moon.fill" : "sun.max.fill", false, "Toggle Light or Dark Mode"),
+                ("btn_toggle_hud", "gauge.with.dots.needle.67percent", self.showTelemetryPopover, "Performance Telemetry")
+            ]
+
+            // Glass backdrop (fades continuously with glassF)
+            if glassF > 0.01 {
+                ctx.addSoftShadow(utilRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addLiquidGlass(utilRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+            }
+
+            // Unified Snow Leopard / Yosemite joined 4-segment backdrop (fades continuously with unifiedF)
+            let segW = utilRect.width / 4.0
+            if unifiedF > 0.01 {
+                let underCol = SIMD4<Float>(1, 1, 1, 0.48) * snowFrac + SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.06 : 0.32) * yosFrac
+                ctx.addRect(utilRect.offsetBy(dx: 0, dy: 0.85), radiusPt: effCornerR, fill: underCol, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
                 for (i, item) in utilItems.enumerated() {
                     let sr = CGRect(x: utilRect.minX + CGFloat(i) * segW, y: utilRect.minY, width: segW, height: utilRect.height)
                     let isHov = (hoveredID == item.id)
@@ -906,81 +915,97 @@ public final class ShowcaseController: ZeroKitPageController {
                     let extR: CGFloat = (i == utilItems.count - 1) ? 0 : 8
                     let shapeR = CGRect(x: sr.minX - extL, y: sr.minY, width: sr.width + extL + extR, height: sr.height)
                     if item.sel {
-                        if useYosToolbar {
-                            let ySelTop = ctx.isLightMode ? SIMD4<Float>(0.424, 0.424, 0.447, 1) : SIMD4<Float>(0.365, 0.373, 0.412, 1)
-                            let ySelBot = ctx.isLightMode ? SIMD4<Float>(0.392, 0.392, 0.416, 1) : SIMD4<Float>(0.322, 0.329, 0.369, 1)
-                            ctx.addRect(shapeR, radiusPt: cr, fill: ySelTop, fillBottom: ySelBot, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.drawSymbol(item.sym, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.5, role: .medium, color: SIMD4(1, 1, 1, 0.98), clipPt: sr, layer: .glassChrome)
-                        } else {
-                            ctx.addRect(shapeR, radiusPt: cr, fill: SIMD4<Float>(0.353, 0.353, 0.369, 1), fillBottom: SIMD4<Float>(0.424, 0.424, 0.447, 1), clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.addRect(CGRect(x: sr.minX, y: sr.minY + 0.8, width: sr.width, height: 2.8), fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0), clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.drawSymbol(item.sym, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY) - 0.8, pointSize: 11.5, role: .medium, color: SIMD4(0, 0, 0, 0.46), clipPt: sr, layer: .glassChrome)
-                            ctx.drawSymbol(item.sym, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.5, role: .medium, color: SIMD4(1, 1, 1, 0.98), clipPt: sr, layer: .glassChrome)
+                        let ySelTop = ctx.isLightMode ? SIMD4<Float>(0.424, 0.424, 0.447, 1) : SIMD4<Float>(0.365, 0.373, 0.412, 1)
+                        let ySelBot = ctx.isLightMode ? SIMD4<Float>(0.392, 0.392, 0.416, 1) : SIMD4<Float>(0.322, 0.329, 0.369, 1)
+                        let sSelTop = SIMD4<Float>(0.353, 0.353, 0.369, 1)
+                        let sSelBot = SIMD4<Float>(0.424, 0.424, 0.447, 1)
+                        ctx.addRect(shapeR, radiusPt: effCornerR, fill: ySelTop * yosFrac + sSelTop * snowFrac, fillBottom: ySelBot * yosFrac + sSelBot * snowFrac, opacity: unifiedF, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
+                        if snowW > 0.02 {
+                            ctx.addRect(CGRect(x: sr.minX, y: sr.minY + 0.8, width: sr.width, height: 2.8), fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0), opacity: snowW, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
                         }
                     } else {
-                        let topS = useYosToolbar
-                            ? (ctx.isLightMode
-                                ? SIMD4<Float>(1.0, 1.0, 1.0, 1)
-                                : (isHov ? SIMD4<Float>(0.29, 0.295, 0.325, 1) : SIMD4<Float>(0.245, 0.250, 0.275, 1)))
-                            : (isHov ? SIMD4<Float>(1.0, 1.0, 1.0, 1) : SIMD4<Float>(0.980, 0.980, 0.984, 1))
-                        let botS = useYosToolbar
-                            ? (ctx.isLightMode
-                                ? (isHov ? SIMD4<Float>(0.94, 0.94, 0.96, 1) : SIMD4<Float>(0.965, 0.965, 0.973, 1))
-                                : (isHov ? SIMD4<Float>(0.26, 0.265, 0.295, 1) : SIMD4<Float>(0.212, 0.216, 0.239, 1)))
-                            : (isHov ? SIMD4<Float>(0.855, 0.855, 0.867, 1) : SIMD4<Float>(0.812, 0.812, 0.824, 1))
-                        ctx.addRect(shapeR, radiusPt: cr, fill: topS, fillBottom: botS, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                        if useSnowToolbar {
-                            ctx.drawSymbol(item.sym, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY) + 0.9, pointSize: 11.5, role: .medium, color: SIMD4(1, 1, 1, 0.65), clipPt: sr, layer: .glassChrome)
-                        }
-                        let yosIconCol = ctx.isLightMode ? SIMD4<Float>(0.24, 0.24, 0.26, 0.95) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92)
-                        ctx.drawSymbol(item.sym, centerXPt: Float(sr.midX), centerYPt: Float(sr.midY), pointSize: 11.5, role: .medium, color: useYosToolbar ? yosIconCol : SIMD4(0.14, 0.14, 0.16, 0.96), clipPt: sr, layer: .glassChrome)
+                        let yTop = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 1) : (isHov ? SIMD4<Float>(0.29, 0.295, 0.325, 1) : SIMD4<Float>(0.245, 0.250, 0.275, 1))
+                        let yBot = ctx.isLightMode ? (isHov ? SIMD4<Float>(0.94, 0.94, 0.96, 1) : SIMD4<Float>(0.965, 0.965, 0.973, 1)) : (isHov ? SIMD4<Float>(0.26, 0.265, 0.295, 1) : SIMD4<Float>(0.212, 0.216, 0.239, 1))
+                        let sTop = isHov ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.980, 0.980, 0.984, 1)
+                        let sBot = isHov ? SIMD4<Float>(0.855, 0.855, 0.867, 1) : SIMD4<Float>(0.812, 0.812, 0.824, 1)
+                        ctx.addRect(shapeR, radiusPt: effCornerR, fill: yTop * yosFrac + sTop * snowFrac, fillBottom: yBot * yosFrac + sBot * snowFrac, opacity: unifiedF, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
                     }
-                    ctx.registerHit(HitRegion(id: item.id, rectPt: sr, zOrder: 100, role: .button, label: item.label, isSelected: item.sel))
                 }
-                let divCol = useYosToolbar
-                    ? (ctx.isLightMode ? SIMD4<Float>(0.784, 0.784, 0.804, 0.95) : SIMD4<Float>(1, 1, 1, 0.12))
-                    : SIMD4<Float>(0.478, 0.478, 0.494, 0.95)
-                let bordCol = useYosToolbar
-                    ? (ctx.isLightMode ? SIMD4<Float>(0.722, 0.722, 0.745, 0.96) : SIMD4<Float>(1, 1, 1, 0.16))
-                    : SIMD4<Float>(0.408, 0.408, 0.424, 0.96)
+                let yDiv = ctx.isLightMode ? SIMD4<Float>(0.784, 0.784, 0.804, 0.95) : SIMD4<Float>(1, 1, 1, 0.12)
+                let sDiv = SIMD4<Float>(0.478, 0.478, 0.494, 0.95)
+                let yBord = ctx.isLightMode ? SIMD4<Float>(0.722, 0.722, 0.745, 0.96) : SIMD4<Float>(1, 1, 1, 0.16)
+                let sBord = SIMD4<Float>(0.408, 0.408, 0.424, 0.96)
                 for i in 1..<utilItems.count {
                     let dx = round(utilRect.minX + CGFloat(i) * segW)
-                    ctx.addRect(CGRect(x: dx, y: utilRect.minY + 1, width: 0.75, height: utilRect.height - 2), fill: divCol, layer: .glassChrome, bypassStyleTransform: true)
+                    ctx.addRect(CGRect(x: dx, y: utilRect.minY + 1, width: 0.75, height: utilRect.height - 2), fill: yDiv * yosFrac + sDiv * snowFrac, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
                 }
-                ctx.addRect(utilRect, radiusPt: cr, fill: .zero, border: bordCol, borderWidthPt: useYosToolbar ? 0.75 : 0.85, layer: .glassChrome, bypassStyleTransform: true)
-                ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
-            } else {
-                ctx.addSoftShadow(utilRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * (1.0 - snowW - yosW)), layer: .glassChrome)
-                ctx.addLiquidGlass(utilRect, radiusPt: 19, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
+                ctx.addRect(utilRect, radiusPt: effCornerR, fill: .zero, border: yBord * yosFrac + sBord * snowFrac, borderWidthPt: 0.75 * yosFrac + 0.85 * snowFrac, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
+            }
+            ctx.registerHit(HitRegion(id: "top_glass_util_bg", rectPt: utilRect, zOrder: 90, role: .group, label: "Toolbar Utilities"))
 
-                let btnY = utilRect.minY + 4
-                let cmdRect = CGRect(x: utilRect.minX + 5, y: btnY, width: 30, height: 30)
-                let eraRect = CGRect(x: utilRect.minX + 38, y: btnY, width: 30, height: 30)
-                let themeRect = CGRect(x: utilRect.minX + 71, y: btnY, width: 30, height: 30)
-                let hudRect = CGRect(x: utilRect.minX + 104, y: btnY, width: 30, height: 30)
-
-                ctx.eraButton(id: "btn_cmd_palette", rect: cmdRect, label: "", symbol: "command", style: .subtle, isSelected: self.showCommandPalette, isHovered: hoveredID == "btn_cmd_palette", accessibilityLabel: "Command Palette", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.eraButton(id: "btn_toggle_era", rect: eraRect, label: "", symbol: "clock.arrow.circlepath", style: eraSyncActive ? .primary : .subtle, isSelected: eraSyncActive, isHovered: hoveredID == "btn_toggle_era", accessibilityLabel: "40-Year Apple UI Era Time-Slider", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.eraButton(id: "btn_toggle_theme", rect: themeRect, label: "", symbol: ctx.isLightMode ? "moon.fill" : "sun.max.fill", style: .subtle, isHovered: hoveredID == "btn_toggle_theme", accessibilityLabel: "Toggle Light or Dark Mode", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
-                ctx.eraButton(id: "btn_toggle_hud", rect: hudRect, label: "", symbol: "gauge.with.dots.needle.67percent", style: .subtle, isSelected: self.showTelemetryPopover, isHovered: hoveredID == "btn_toggle_hud", accessibilityLabel: "Performance Telemetry", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 100)
+            // Utility icons & hover/selected glass circles (single hit registration pass!)
+            let utilPadX = 5.0 * glassT
+            let utilItemW = (utilRect.width - utilPadX * 2) / 4.0
+            let utilItemH = utilRect.height - 8.0 * glassT
+            let utilItemY = utilRect.minY + 4.0 * glassT
+            for (i, item) in utilItems.enumerated() {
+                let ir = CGRect(x: utilRect.minX + utilPadX + CGFloat(i) * utilItemW, y: utilItemY, width: utilItemW, height: utilItemH)
+                let isHov = hoveredID == item.id
+                let isFoc = focusedID == item.id
+                let isPrs = ctx.pressedElementID == item.id
+                if glassF > 0.01 && (item.sel || isHov || isPrs) {
+                    let fillCol: SIMD4<Float>
+                    if item.sel {
+                        fillCol = ctx.isLightMode
+                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.14 : 0.10)
+                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.24 : 0.18)
+                    } else {
+                        fillCol = ctx.isLightMode
+                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.10 : 0.06)
+                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.15 : 0.09)
+                    }
+                    let rimCol: SIMD4<Float> = isFoc
+                        ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92)
+                        : (item.sel ? (ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.36) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
+                    ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: fillCol, border: rimCol, borderWidthPt: isFoc ? 2.0 : (item.sel ? 0.75 : 0), opacity: glassF, layer: .glassChrome)
+                } else if isFoc {
+                    ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
+                }
+                if snowW > 0.02 {
+                    let shadowCol = item.sel ? SIMD4<Float>(0, 0, 0, 0.46 * snowW) : SIMD4<Float>(1, 1, 1, 0.65 * snowW)
+                    let shadowDY: Float = item.sel ? -0.8 : 0.9
+                    ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY) + shadowDY, pointSize: 11.5, role: .medium, color: shadowCol, layer: .glassChrome)
+                }
+                let glassIconCol: SIMD4<Float> = item.sel
+                    ? (ctx.isLightMode ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98))
+                    : (ctx.isLightMode
+                        ? SIMD4<Float>(0.10, 0.11, 0.13, isHov ? 0.92 : 0.74)
+                        : SIMD4<Float>(1, 1, 1, isHov ? 0.95 : 0.78))
+                let yosIconCol: SIMD4<Float> = item.sel
+                    ? SIMD4<Float>(1, 1, 1, 0.98)
+                    : (ctx.isLightMode ? SIMD4<Float>(0.24, 0.24, 0.26, 0.95) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92))
+                let snowIconCol: SIMD4<Float> = item.sel ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.14, 0.14, 0.16, 0.96)
+                let iconCol = glassIconCol * glassF + yosIconCol * yosW + snowIconCol * snowW
+                ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY), pointSize: 12.0 * glassT + 11.5 * unifiedT, role: item.sel ? .semibold : .medium, color: iconCol, layer: .glassChrome)
+                ctx.registerHit(HitRegion(id: item.id, rectPt: ir, zOrder: 100, role: .button, label: item.label, isSelected: item.sel))
             }
         }
 
-        // 3. Center Navigation Tabs Capsule — in Snow Leopard & Yosemite: ONE single joined 24pt NSSegmentStyleTexturedRounded bar!
+        // 3. Center Navigation Tabs Capsule — continuous morph between 2026 Liquid Glass capsule & 2009/2014 joined segmented bar!
         let tabs = ShowcaseTab.primaryTabs
         let maxCenterW = max(300, utilRect.minX - brandRect.maxX - gap * 2)
-        let tabGap: CGFloat = useUnifiedToolbar ? 0 : 4
-        let innerPad: CGFloat = useUnifiedToolbar ? 0 : 5
-        let naturalWidths: [CGFloat] = tabs.map { max(useUnifiedToolbar ? 58 : 66, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: .medium, sizePt: useUnifiedToolbar ? 11.5 : 12.0))) + (useUnifiedToolbar ? 22 : 24)) }
+        let tabGap: CGFloat = 4.0 * glassT
+        let innerPad: CGFloat = 5.0 * glassT
+        let minTabW: CGFloat = 66.0 * glassT + 58.0 * unifiedT
+        let tabPadW: CGFloat = 24.0 * glassT + 22.0 * unifiedT
+        let tabFontSize: CGFloat = 12.5 * glassT + 11.5 * unifiedT
+        let naturalWidths: [CGFloat] = tabs.map { max(minTabW, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: .medium, sizePt: tabFontSize))) + tabPadW) }
         let rawSum = naturalWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap + innerPad * 2
         let scaleDown = rawSum > maxCenterW ? max(0.72, (maxCenterW - innerPad * 2 - CGFloat(tabs.count - 1) * tabGap) / max(1, naturalWidths.reduce(0, +))) : 1.0
         let tabWidths = naturalWidths.map { floor($0 * scaleDown) }
         let navW = innerPad * 2 + tabWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap
         let navX = brandRect.maxX + gap + max(0, (maxCenterW - navW) * 0.5)
-        let navRect = useUnifiedToolbar
-            ? CGRect(x: navX, y: snowBarY, width: navW, height: snowBarH)
-            : CGRect(x: navX, y: barY, width: navW, height: barH)
+        let navRect = CGRect(x: navX, y: effBarY, width: navW, height: effBarH)
         ctx.recordNamedRect("top_glass_bar", rectPt: navRect)
 
         if !windowShatter.isActive {
@@ -992,101 +1017,163 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         windowShatter.wrap(ctx: ctx, id: "nav_capsule", homeRectPt: navRect) {
-            if useUnifiedToolbar {
-                let cr: Float = useYosToolbar ? 4.0 : 3.5
-                if useSnowToolbar {
-                    ctx.addRect(navRect.offsetBy(dx: 0, dy: 0.9), radiusPt: cr, fill: SIMD4<Float>(1, 1, 1, 0.48), layer: .glassChrome, bypassStyleTransform: true)
-                } else {
-                    ctx.addRect(navRect.offsetBy(dx: 0, dy: 0.8), radiusPt: cr, fill: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.06 : 0.32), layer: .glassChrome, bypassStyleTransform: true)
+            let displayTab = self.pendingTabAfterReform ?? self.activeTab
+            var tabRects: [CGRect] = []
+            tabRects.reserveCapacity(tabs.count)
+            var selectedIdx = 0
+            let innerTabY = navRect.minY + 4.0 * glassT
+            let innerTabH = navRect.height - 8.0 * glassT
+            var curTabX = navRect.minX + innerPad
+            for (i, tab) in tabs.enumerated() {
+                let tw = tabWidths[i]
+                let r = CGRect(x: curTabX, y: innerTabY, width: tw, height: innerTabH)
+                tabRects.append(r)
+                curTabX += tw + tabGap
+                if (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet) {
+                    selectedIdx = i
                 }
-                var curTabX = navRect.minX
+            }
+
+            // A) Modern 2026 Liquid Glass outer capsule + sliding translucent glass selection pill (fades smoothly with glassF)
+            if glassF > 0.01 {
+                ctx.addSoftShadow(navRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addLiquidGlass(navRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+
+                let selTarget = tabRects[selectedIdx]
+                let relX = Float(selTarget.minX - navRect.minX)
+                let relW = Float(selTarget.width)
+                let resized = abs(navRect.width - lastTabBarLayoutWidth) > 0.5
+                lastTabBarLayoutWidth = navRect.width
+                let reduceMotionActive = (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                if !tabPillInitialized || resized || reduceMotionActive || unifiedF > 0.01 {
+                    tabPillX.snap(to: relX)
+                    tabPillW.snap(to: relW)
+                    tabPillInitialized = true
+                } else {
+                    tabPillX.animate(to: relX)
+                    tabPillW.animate(to: relW)
+                }
+
+                for (i, tab) in tabs.enumerated() where i != selectedIdx {
+                    if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
+                        let isPrs = ctx.pressedElementID == tab.shortID
+                        let hovFill: SIMD4<Float> = ctx.isLightMode
+                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.095 : 0.055)
+                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.13 : 0.075)
+                        ctx.addRect(tabRects[i], radiusPt: Float(innerTabH * 0.5), fill: hovFill, opacity: glassF, layer: .glassChrome)
+                    }
+                }
+
+                let pillRect = CGRect(
+                    x: navRect.minX + CGFloat(tabPillX.position),
+                    y: innerTabY,
+                    width: max(28, CGFloat(tabPillW.position)),
+                    height: innerTabH
+                )
+                let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID
+                let pillTop: SIMD4<Float> = ctx.isLightMode
+                    ? SIMD4<Float>(0, 0, 0, selPressed ? 0.135 : 0.095)
+                    : SIMD4<Float>(1, 1, 1, selPressed ? 0.23 : 0.175)
+                let pillBot: SIMD4<Float> = ctx.isLightMode
+                    ? SIMD4<Float>(0, 0, 0, selPressed ? 0.110 : 0.072)
+                    : SIMD4<Float>(1, 1, 1, selPressed ? 0.18 : 0.125)
+                let pillRim: SIMD4<Float> = ctx.isLightMode
+                    ? SIMD4<Float>(1, 1, 1, 0.42)
+                    : SIMD4<Float>(1, 1, 1, 0.18)
+                ctx.addRect(
+                    pillRect,
+                    radiusPt: Float(innerTabH * 0.5),
+                    fill: pillTop,
+                    fillBottom: pillBot,
+                    border: pillRim,
+                    borderWidthPt: 0.75,
+                    opacity: glassF,
+                    layer: .glassChrome
+                )
+            }
+
+            // B) Unified Snow Leopard / Yosemite joined segmented bar (fades smoothly with unifiedF)
+            if unifiedF > 0.01 {
+                let underCol = SIMD4<Float>(1, 1, 1, 0.48) * snowFrac + SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.06 : 0.32) * yosFrac
+                ctx.addRect(navRect.offsetBy(dx: 0, dy: 0.85), radiusPt: effCornerR, fill: underCol, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
                 var divXs: [CGFloat] = []
                 for (i, tab) in tabs.enumerated() {
-                    let tw = tabWidths[i]
-                    let sr = CGRect(x: curTabX, y: navRect.minY, width: tw, height: navRect.height)
-                    if i > 0 { divXs.append(curTabX) }
-                    curTabX += tw
-                    let displayTab = self.pendingTabAfterReform ?? self.activeTab
-                    let isSelected = (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet)
+                    let sr = CGRect(x: tabRects[i].minX, y: navRect.minY, width: tabRects[i].width + (i < tabs.count - 1 ? tabGap : 0), height: navRect.height)
+                    if i > 0 { divXs.append(sr.minX) }
+                    let isSelected = (i == selectedIdx)
                     let isHov = (hoveredID == tab.shortID)
                     let extL: CGFloat = (i == 0) ? 0 : 8
                     let extR: CGFloat = (i == tabs.count - 1) ? 0 : 8
                     let shapeR = CGRect(x: sr.minX - extL, y: sr.minY, width: sr.width + extL + extR, height: sr.height)
-                    let role: FontRole = isSelected ? .semibold : .medium
-                    let labelW = Float(ctx.atlas.measureWidth(text: tab.title, role: role, sizePt: 11.5))
-                    let tx = Float(sr.midX) - labelW * 0.5
-                    let ty = Float(sr.midY - 7.0)
                     if isSelected {
-                        if useYosToolbar {
-                            let ySelTop = ctx.isLightMode ? SIMD4<Float>(0.424, 0.424, 0.447, 1) : SIMD4<Float>(0.365, 0.373, 0.412, 1)
-                            let ySelBot = ctx.isLightMode ? SIMD4<Float>(0.392, 0.392, 0.416, 1) : SIMD4<Float>(0.322, 0.329, 0.369, 1)
-                            ctx.addRect(shapeR, radiusPt: cr, fill: ySelTop, fillBottom: ySelBot, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: 11.5, color: SIMD4(1, 1, 1, 0.98), clipPt: sr, layer: .glassChrome)
-                        } else {
-                            ctx.addRect(shapeR, radiusPt: cr, fill: SIMD4<Float>(0.353, 0.353, 0.369, 1), fillBottom: SIMD4<Float>(0.424, 0.424, 0.447, 1), clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.addRect(CGRect(x: sr.minX, y: sr.minY + 0.8, width: sr.width, height: 2.8), fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0), clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                            ctx.drawText(tab.title, xPt: tx, yPt: ty - 0.9, role: role, sizePt: 11.5, color: SIMD4(0, 0, 0, 0.48), clipPt: sr, layer: .glassChrome)
-                            ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: 11.5, color: SIMD4(1, 1, 1, 0.98), clipPt: sr, layer: .glassChrome)
+                        let ySelTop = ctx.isLightMode ? SIMD4<Float>(0.424, 0.424, 0.447, 1) : SIMD4<Float>(0.365, 0.373, 0.412, 1)
+                        let ySelBot = ctx.isLightMode ? SIMD4<Float>(0.392, 0.392, 0.416, 1) : SIMD4<Float>(0.322, 0.329, 0.369, 1)
+                        let sSelTop = SIMD4<Float>(0.353, 0.353, 0.369, 1)
+                        let sSelBot = SIMD4<Float>(0.424, 0.424, 0.447, 1)
+                        ctx.addRect(shapeR, radiusPt: effCornerR, fill: ySelTop * yosFrac + sSelTop * snowFrac, fillBottom: ySelBot * yosFrac + sSelBot * snowFrac, opacity: unifiedF, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
+                        if snowW > 0.02 {
+                            ctx.addRect(CGRect(x: sr.minX, y: sr.minY + 0.8, width: sr.width, height: 2.8), fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0), opacity: snowW, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
                         }
                     } else {
-                        let topS = useYosToolbar
-                            ? (ctx.isLightMode
-                                ? SIMD4<Float>(1.0, 1.0, 1.0, 1)
-                                : (isHov ? SIMD4<Float>(0.29, 0.295, 0.325, 1) : SIMD4<Float>(0.245, 0.250, 0.275, 1)))
-                            : (isHov ? SIMD4<Float>(1.0, 1.0, 1.0, 1) : SIMD4<Float>(0.980, 0.980, 0.984, 1))
-                        let botS = useYosToolbar
-                            ? (ctx.isLightMode
-                                ? (isHov ? SIMD4<Float>(0.94, 0.94, 0.96, 1) : SIMD4<Float>(0.965, 0.965, 0.973, 1))
-                                : (isHov ? SIMD4<Float>(0.26, 0.265, 0.295, 1) : SIMD4<Float>(0.212, 0.216, 0.239, 1)))
-                            : (isHov ? SIMD4<Float>(0.855, 0.855, 0.867, 1) : SIMD4<Float>(0.812, 0.812, 0.824, 1))
-                        ctx.addRect(shapeR, radiusPt: cr, fill: topS, fillBottom: botS, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
-                        if useSnowToolbar {
-                            ctx.drawText(tab.title, xPt: tx, yPt: ty + 0.9, role: role, sizePt: 11.5, color: SIMD4(1, 1, 1, 0.68), clipPt: sr, layer: .glassChrome)
-                        }
-                        let yosTabTxt = ctx.isLightMode ? SIMD4<Float>(0.18, 0.18, 0.20, 0.96) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92)
-                        ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: 11.5, color: useYosToolbar ? yosTabTxt : SIMD4(0.125, 0.125, 0.135, 0.98), clipPt: sr, layer: .glassChrome)
+                        let yTop = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 1) : (isHov ? SIMD4<Float>(0.29, 0.295, 0.325, 1) : SIMD4<Float>(0.245, 0.250, 0.275, 1))
+                        let yBot = ctx.isLightMode ? (isHov ? SIMD4<Float>(0.94, 0.94, 0.96, 1) : SIMD4<Float>(0.965, 0.965, 0.973, 1)) : (isHov ? SIMD4<Float>(0.26, 0.265, 0.295, 1) : SIMD4<Float>(0.212, 0.216, 0.239, 1))
+                        let sTop = isHov ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.980, 0.980, 0.984, 1)
+                        let sBot = isHov ? SIMD4<Float>(0.855, 0.855, 0.867, 1) : SIMD4<Float>(0.812, 0.812, 0.824, 1)
+                        ctx.addRect(shapeR, radiusPt: effCornerR, fill: yTop * yosFrac + sTop * snowFrac, fillBottom: yBot * yosFrac + sBot * snowFrac, opacity: unifiedF, clipPt: sr, layer: .glassChrome, bypassStyleTransform: true)
                     }
-                    ctx.registerHit(HitRegion(id: tab.shortID, rectPt: sr, zOrder: 100, role: .tab, label: tab.title, groupID: "nav_tabs", isSelected: isSelected))
                 }
-                let divCol = useYosToolbar
-                    ? (ctx.isLightMode ? SIMD4<Float>(0.784, 0.784, 0.804, 0.95) : SIMD4<Float>(1, 1, 1, 0.12))
-                    : SIMD4<Float>(0.478, 0.478, 0.494, 0.95)
-                let bordCol = useYosToolbar
-                    ? (ctx.isLightMode ? SIMD4<Float>(0.722, 0.722, 0.745, 0.96) : SIMD4<Float>(1, 1, 1, 0.16))
-                    : SIMD4<Float>(0.408, 0.408, 0.424, 0.96)
+                let yDiv = ctx.isLightMode ? SIMD4<Float>(0.784, 0.784, 0.804, 0.95) : SIMD4<Float>(1, 1, 1, 0.12)
+                let sDiv = SIMD4<Float>(0.478, 0.478, 0.494, 0.95)
+                let yBord = ctx.isLightMode ? SIMD4<Float>(0.722, 0.722, 0.745, 0.96) : SIMD4<Float>(1, 1, 1, 0.16)
+                let sBord = SIMD4<Float>(0.408, 0.408, 0.424, 0.96)
                 for dx in divXs {
-                    ctx.addRect(CGRect(x: round(dx), y: navRect.minY + 1, width: 0.75, height: navRect.height - 2), fill: divCol, layer: .glassChrome, bypassStyleTransform: true)
+                    ctx.addRect(CGRect(x: round(dx), y: navRect.minY + 1, width: 0.75, height: navRect.height - 2), fill: yDiv * yosFrac + sDiv * snowFrac, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
                 }
-                ctx.addRect(navRect, radiusPt: cr, fill: .zero, border: bordCol, borderWidthPt: useYosToolbar ? 0.75 : 0.85, layer: .glassChrome, bypassStyleTransform: true)
-                ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
-            } else {
-                ctx.addSoftShadow(navRect, radiusPt: 19, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * (1.0 - snowW - yosW)), layer: .glassChrome)
-                ctx.addLiquidGlass(navRect, radiusPt: 19, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
+                ctx.addRect(navRect, radiusPt: effCornerR, fill: .zero, border: yBord * yosFrac + sBord * snowFrac, borderWidthPt: 0.75 * yosFrac + 0.85 * snowFrac, opacity: unifiedF, layer: .glassChrome, bypassStyleTransform: true)
+            }
+            ctx.registerHit(HitRegion(id: "top_glass_nav_bg", rectPt: navRect, zOrder: 90, role: .group, label: "Navigation Tabs Bar"))
 
-                var curTabX = navRect.minX + innerPad
-                for (i, tab) in tabs.enumerated() {
-                    let tw = tabWidths[i]
-                    let r = CGRect(x: curTabX, y: navRect.minY + 4, width: tw, height: 30)
-                    curTabX += tw + tabGap
-                    let displayTab = self.pendingTabAfterReform ?? self.activeTab
-                    let isSelected = (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet)
-                    ctx.eraButton(
-                        id: tab.shortID,
-                        rect: r,
-                        label: tab.title,
-                        style: isSelected ? .primary : .subtle,
-                        isSelected: isSelected,
-                        isHovered: hoveredID == tab.shortID,
-                        isFocused: focusedID == tab.shortID,
-                        role: .tab,
-                        groupID: "nav_tabs",
-                        fontSizePt: 12,
-                        radiusPt: 15,
-                        layer: .glassChrome,
-                        zOrder: 100
-                    )
+            // C) Single unified text + focus ring + hit region pass (zero duplicate labels or hit targets!)
+            for (i, tab) in tabs.enumerated() {
+                let r = tabRects[i]
+                let isSelected = (i == selectedIdx)
+                let isHov = hoveredID == tab.shortID
+                let isFoc = focusedID == tab.shortID
+                if isFoc {
+                    ctx.addRect(r, radiusPt: Float(r.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
                 }
+                let role: FontRole = isSelected ? .semibold : .medium
+                let textW = Float(ctx.atlas.measureWidth(text: tab.title, role: role, sizePt: tabFontSize))
+                let tx = Float(r.midX) - textW * 0.5
+                let ty = Float(r.midY) - Float(7.5 * glassT + 7.0 * unifiedT)
+                if snowW > 0.02 {
+                    let sShad = isSelected ? SIMD4<Float>(0, 0, 0, 0.48 * snowW) : SIMD4<Float>(1, 1, 1, 0.68 * snowW)
+                    let sDY: Float = isSelected ? -0.9 : 0.9
+                    ctx.drawText(tab.title, xPt: tx, yPt: ty + sDY, role: role, sizePt: tabFontSize, color: sShad, clipPt: r, layer: .glassChrome)
+                }
+                let glassTxt: SIMD4<Float>
+                if isSelected {
+                    glassTxt = ctx.isLightMode ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+                } else {
+                    glassTxt = ctx.isLightMode
+                        ? SIMD4<Float>(0.08, 0.09, 0.11, isHov ? 0.90 : 0.68)
+                        : SIMD4<Float>(1, 1, 1, isHov ? 0.94 : 0.76)
+                }
+                let yosTxt: SIMD4<Float> = isSelected
+                    ? SIMD4<Float>(1, 1, 1, 0.98)
+                    : (ctx.isLightMode ? SIMD4<Float>(0.18, 0.18, 0.20, 0.96) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92))
+                let snowTxt: SIMD4<Float> = isSelected ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.125, 0.125, 0.135, 0.98)
+                let textCol = glassTxt * glassF + yosTxt * yosW + snowTxt * snowW
+                ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: tabFontSize, color: textCol, clipPt: r, layer: .glassChrome)
+                ctx.registerHit(HitRegion(
+                    id: tab.shortID,
+                    rectPt: r,
+                    zOrder: 100,
+                    role: .tab,
+                    label: tab.title,
+                    groupID: "nav_tabs",
+                    isSelected: isSelected
+                ))
             }
         }
     }

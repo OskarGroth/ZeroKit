@@ -26,6 +26,9 @@ public final class Lab12TimeMachineDesktop {
     /// into the entire ZeroKit host app window (top nav bar, toolbar, scrubber, footer, and all tabs).
     public var temporalVortexEnabled: Bool = false
     var eraTrackRect: CGRect = .zero
+    /// Frozen snapshot of `eraTrackRect` captured at pointer-down so dragging the slider can never
+    /// create a layout-vs-pointer feedback oscillation across era transitions.
+    var dragEraTrackRect: CGRect? = nil
 
     // MARK: - Desktop & Window State
 
@@ -513,40 +516,49 @@ public final class Lab12TimeMachineDesktop {
         let syncSW = (!ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold)
             ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS)
             : (w84: Float(0), w97: Float(0), w01: Float(0), w07: Float(0), w12: Float(0), w14: Float(0), w26: Float(1))
-        let isSnowScope = syncSW.w07 > 0.45 && syncSW.w07 > syncSW.w14
-        let isYosScope = syncSW.w14 > 0.45 && syncSW.w14 >= syncSW.w07
-        let isFlushScope = isSnowScope || isYosScope
+        let snowW = syncSW.w07
+        let yosW = syncSW.w14
+        let classic84W = syncSW.w84
+        let flushF = min(1.0, snowW + yosW)
+        let flushT = CGFloat(flushF)
+        let glassW = max(0.0, 1.0 - flushF)
 
-        if isSnowScope {
-            // Authentic Mac OS X 10.6 Snow Leopard Scope Bar: 100% FLUSH edge-to-edge directly under the 54pt unified toolbar hairline!
-            ctx.addRect(barRect, radiusPt: 0, fill: SIMD4<Float>(0.894, 0.894, 0.900, 1), fillBottom: SIMD4<Float>(0.812, 0.812, 0.820, 1), layer: .glassChrome, bypassStyleTransform: true)
-            ctx.addRect(CGRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassStyleTransform: true)
-            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassStyleTransform: true)
-        } else if isYosScope {
-            // Authentic OS X 10.10 Yosemite Scope Bar (Light Mode & NSAppearanceNameVibrantDark): 100% FLUSH edge-to-edge directly under the 54pt unified toolbar hairline!
+        // Continuous backdrop morph: floating 23pt Liquid Glass capsule <-> full-bleed 0pt Snow Leopard / Yosemite scope bar.
+        // Zero hard `> 0.45` boolean pop anywhere along the 1984..2026 timeline!
+        let barRadius: Float = 23.0 * glassW
+        if glassW > 0.01 {
+            ctx.addSoftShadow(barRect, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, (ctx.isLightMode ? 0.10 : 0.32) * glassW), layer: .glassChrome)
+            ctx.addLiquidGlass(barRect, radiusPt: barRadius, opacity: glassW, layer: .glassChrome)
+        }
+        if snowW > 0.01 {
+            ctx.addRect(barRect, radiusPt: barRadius, fill: SIMD4<Float>(0.894, 0.894, 0.900, 1), fillBottom: SIMD4<Float>(0.812, 0.812, 0.820, 1), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+        }
+        if yosW > 0.01 {
             let yosScopeTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
             let yosScopeBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
             let yosScopeRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
-            ctx.addRect(barRect, radiusPt: 0, fill: yosScopeTop, fillBottom: yosScopeBot, layer: .glassChrome, bypassStyleTransform: true)
-            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: yosScopeRule, layer: .glassChrome, bypassStyleTransform: true)
-        } else {
-            ctx.addSoftShadow(barRect, radiusPt: 23, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.10 : 0.32), layer: .glassChrome)
-            ctx.addLiquidGlass(barRect, radiusPt: 23, layer: .glassChrome)
+            ctx.addRect(barRect, radiusPt: barRadius, fill: yosScopeTop, fillBottom: yosScopeBot, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: yosScopeRule, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
         }
 
-        let btnH: CGFloat = isFlushScope ? 24 : 30
+        // Continuous button height & radius, AND keep `barRect.minX + sideInset` 100% invariant of `flushT`!
+        // Since `barPadX = 14 * (1 - flushT)`, `sideInset = 8 + 14 * flushT` guarantees `barRect.minX + sideInset == stage.minX + 22`
+        // for EVERY `eraProgress` -> the scrubber track never shifts a single pixel horizontally while dragging!
+        let btnH: CGFloat = 30.0 * (1.0 - flushT) + 24.0 * flushT
         let btnY: CGFloat = barRect.midY - btnH * 0.5
-        let btnR: Float = isSnowScope ? 3.5 : (isYosScope ? 4.0 : 15)
-        let sideInset: CGFloat = isFlushScope ? 14 : 8
+        let btnR: Float = 15.0 * glassW + 4.0 * yosW + 3.5 * snowW
+        let sideInset: CGFloat = 8.0 + 14.0 * flushT
 
-        // Left: Auto-Tour button (crisp flat/silver when idle in Snow Leopard & Yosemite!)
+        // Left: Auto-Tour button
         let tourBtnR = CGRect(x: barRect.minX + sideInset, y: btnY, width: 84, height: btnH)
         ctx.eraButton(
             id: "tm_era_tour",
             rect: tourBtnR,
             label: eraTour.isRunning ? "Stop" : "Tour",
             symbol: eraTour.isRunning ? "stop.fill" : "play.fill",
-            style: eraTour.isRunning ? .accent : (isFlushScope ? .subtle : .primary),
+            style: eraTour.isRunning ? .accent : (flushF > 0.5 ? .subtle : .primary),
             isSelected: eraTour.isRunning,
             isHovered: hoveredID == "tm_era_tour",
             accessibilityLabel: eraTour.isRunning ? "Stop 40-Year Tour" : "Play 40-Year Tour",
@@ -593,66 +605,75 @@ public final class Lab12TimeMachineDesktop {
         let eraInfo = AppleUIEra.nearest(to: eraProgress)
         let badgeW: CGFloat = 162
         let badgeX = syncR.minX - badgeW - 8
-        if isSnowScope {
-            ctx.drawText(eraInfo.fullLabel, xPt: Float(badgeX), yPt: Float(barRect.midY - 7.5) + 0.9, role: .semibold, sizePt: 12.5, color: SIMD4(1, 1, 1, 0.68), maxWidthPt: badgeW, layer: .glassChrome)
+        if snowW > 0.02 {
+            ctx.drawText(eraInfo.fullLabel, xPt: Float(badgeX), yPt: Float(barRect.midY - 7.5) + 0.9, role: .semibold, sizePt: 12.5, color: SIMD4(1, 1, 1, 0.68 * snowW), maxWidthPt: badgeW, layer: .glassChrome)
         }
-        ctx.drawText(eraInfo.fullLabel, xPt: Float(badgeX), yPt: Float(barRect.midY - 7.5), role: .semibold, sizePt: 12.5, color: isSnowScope ? SIMD4(0.125, 0.125, 0.135, 0.98) : ctx.palette.textPrimary, maxWidthPt: badgeW, layer: .glassChrome)
+        let snowInk = SIMD4<Float>(0.125, 0.125, 0.135, 0.98)
+        let badgeCol = ctx.palette.textPrimary * (1.0 - snowW) + snowInk * snowW
+        ctx.drawText(eraInfo.fullLabel, xPt: Float(badgeX), yPt: Float(barRect.midY - 7.5), role: .semibold, sizePt: 12.5, color: badgeCol, maxWidthPt: badgeW, layer: .glassChrome)
 
         // Center: Continuous 6-Stop Scrubber Track (`1984 · 1997 · 2001 · 2009 · 2014 · 2026`)
         let trackL = tourBtnR.maxX + 20
         let trackRMax = badgeX - 20
         let trackW = max(180, trackRMax - trackL)
         let trackY = barRect.minY + 14
-        let trackH: CGFloat = isSnowScope ? 4.5 : (isYosScope ? 3.0 : 5.0)
+        let trackH: CGFloat = 5.0 * CGFloat(glassW) + 3.0 * CGFloat(yosW) + 4.5 * CGFloat(snowW)
         let trackR = CGRect(x: trackL, y: trackY - trackH * 0.5, width: trackW, height: trackH)
         eraTrackRect = trackR
         let displayEra: Float = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
         let frac = CGFloat(max(0, min(1, displayEra / AppleUIEra.maxProgress)))
 
-        if isSnowScope {
-            // Authentic 10.6 NSSlider recessed metallic groove (ZERO blue fill!)
-            ctx.addRect(trackR.offsetBy(dx: 0, dy: 0.9), radiusPt: 2.25, fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .glassChrome, bypassStyleTransform: true)
-            ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, layer: .glassChrome, bypassStyleTransform: true)
-        } else if isYosScope {
-            // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (Light & Dark Mode; no blue track fill on macOS 10.10!)
-            let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
-            ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
-        } else if syncSW.w84 > 0.45 {
-            // Authentic 1984 System 1 1-bit stippled scrollbar/slider track with crisp 1px black frame
-            ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .glassChrome, materialTag: 1.0, bypassStyleTransform: true)
+        // Smoothly crossfade track materials across Modern Glass / 1984 1-bit / 2009 Snow Leopard / 2014 Yosemite!
+        let modernTrackW = max(0.0, glassW - classic84W)
+        if modernTrackW > 0.01 {
+            ctx.addRect(trackR, radiusPt: Float(trackH * 0.5), fill: ctx.palette.borderStrong, opacity: modernTrackW, layer: .glassChrome)
+            ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(6, trackW * frac), height: trackH), radiusPt: Float(trackH * 0.5), fill: ctx.palette.accent, opacity: modernTrackW, layer: .glassChrome)
+        }
+        if classic84W > 0.01 {
+            ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, opacity: classic84W, layer: .glassChrome, materialTag: 1.0, bypassStyleTransform: true)
             if frac > 0.005 {
-                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .glassChrome, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), opacity: classic84W, layer: .glassChrome, bypassStyleTransform: true)
             }
-        } else {
-            ctx.addRect(trackR, radiusPt: 2.5, fill: ctx.palette.borderStrong, layer: .glassChrome)
-            ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(6, trackW * frac), height: 5), radiusPt: 2.5, fill: ctx.palette.accent, layer: .glassChrome)
+        }
+        if snowW > 0.01 {
+            ctx.addRect(trackR.offsetBy(dx: 0, dy: 0.9), radiusPt: 2.25, fill: SIMD4<Float>(1, 1, 1, 0.55), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+            ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+        }
+        if yosW > 0.01 {
+            let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+            ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
         }
 
         for era in AppleUIEra.allCases {
             let t = CGFloat(era.progress / AppleUIEra.maxProgress)
             let tx = trackR.minX + t * trackW
             let isNear = (era == eraInfo)
-            if isSnowScope {
-                ctx.addRect(CGRect(x: tx + 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .glassChrome, bypassStyleTransform: true)
-                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), layer: .glassChrome, bypassStyleTransform: true)
-            } else if isYosScope {
+            if glassW > 0.01 {
+                ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 4.5, width: 2, height: 9), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, opacity: glassW, layer: .glassChrome)
+            }
+            if snowW > 0.01 {
+                ctx.addRect(CGRect(x: tx + 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(1, 1, 1, 0.55), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
+            }
+            if yosW > 0.01 {
                 let yosTick = ctx.isLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
-                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, layer: .glassChrome, bypassStyleTransform: true)
-            } else {
-                ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 4.5, width: 2, height: 9), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, layer: .glassChrome)
+                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
             }
             let yw = Float(ctx.atlas.measureWidth(text: era.yearLabel, role: isNear ? .semibold : .regular, sizePt: 10))
-            let yrY: CGFloat = isSnowScope ? (barRect.minY + 25.5) : (barRect.minY + 27)
-            if isSnowScope {
-                ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(yrY) + 0.8, role: isNear ? .semibold : .regular, sizePt: 10, color: SIMD4(1, 1, 1, 0.60), layer: .glassChrome)
+            let yrY: CGFloat = barRect.minY + 27.0 - 1.5 * CGFloat(snowW)
+            if snowW > 0.02 {
+                ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(yrY) + 0.8, role: isNear ? .semibold : .regular, sizePt: 10, color: SIMD4(1, 1, 1, 0.60 * snowW), layer: .glassChrome)
             }
-            ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(yrY), role: isNear ? .semibold : .regular, sizePt: 10, color: isNear ? (isSnowScope ? SIMD4(0.10, 0.10, 0.12, 1) : ctx.palette.textPrimary) : (isSnowScope ? SIMD4(0.32, 0.32, 0.35, 1) : ctx.palette.textSecondary), layer: .glassChrome)
+            let nearCol = ctx.palette.textPrimary * (1.0 - snowW) + SIMD4<Float>(0.10, 0.10, 0.12, 1) * snowW
+            let farCol = ctx.palette.textSecondary * (1.0 - snowW) + SIMD4<Float>(0.32, 0.32, 0.35, 1) * snowW
+            ctx.drawText(era.yearLabel, xPt: Float(tx) - yw * 0.5, yPt: Float(yrY), role: isNear ? .semibold : .regular, sizePt: 10, color: isNear ? nearCol : farCol, layer: .glassChrome)
             ctx.registerHit(HitRegion(id: "tm_era_\(era.rawValue)", rectPt: CGRect(x: tx - 24, y: barRect.minY + 20, width: 48, height: 22), zOrder: 122, role: .button, label: era.fullLabel, isSelected: isNear))
         }
 
+        let isSnowScope = snowW > 0.5 && snowW > yosW
+        let knobW: CGFloat = 15.0 * CGFloat(snowW) + (isDraggingEraScrubber ? 24.0 : 16.0) * CGFloat(1.0 - snowW)
+        let knobH: CGFloat = 15.0 * CGFloat(snowW) + (isDraggingEraScrubber ? 19.0 : 16.0) * CGFloat(1.0 - snowW)
         let knobX = trackR.minX + frac * trackW
-        let knobW: CGFloat = isSnowScope ? 15 : (isDraggingEraScrubber ? 24 : 16)
-        let knobH: CGFloat = isSnowScope ? 15 : (isDraggingEraScrubber ? 19 : 16)
         let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
         if isDraggingEraScrubber && !isSnowScope {
             ctx.addClearGlassLens(knobR, radiusPt: Float(knobH * 0.5), strength: 1.0, layer: .glassChrome)
