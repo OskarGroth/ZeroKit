@@ -131,7 +131,22 @@ public extension RenderContext {
                 let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
                 let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
                 let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
-                addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                if layer.rawValue >= RenderLayer.glassChrome.rawValue {
+                    addLiquidGlass(
+                        rect,
+                        radiusPt: radius,
+                        tint: SIMD4<Float>(fill.x, fill.y, fill.z, 0.90),
+                        border: isFocused ? focusRing : .zero,
+                        borderWidthPt: isFocused ? 2.0 : 0,
+                        strength: 1.0,
+                        opacity: isEnabled ? 1 : 0.45,
+                        isNested: isNestedGlass,
+                        clipPt: clipPt,
+                        layer: layer
+                    )
+                } else {
+                    addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                }
                 textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
             }
 
@@ -155,7 +170,22 @@ public extension RenderContext {
             } else {
                 let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
                 let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
-                addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                if !isHistorical && layer.rawValue >= RenderLayer.glassChrome.rawValue {
+                    addLiquidGlass(
+                        rect,
+                        radiusPt: radius,
+                        tint: SIMD4<Float>(fill.x, fill.y, fill.z, 0.94),
+                        border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero,
+                        borderWidthPt: isFocused ? 2.0 : 0,
+                        strength: 1.0,
+                        opacity: isEnabled ? 1 : 0.45,
+                        isNested: isNestedGlass,
+                        clipPt: clipPt,
+                        layer: layer
+                    )
+                } else {
+                    addRect(rect, radiusPt: radius, fill: fill, border: isFocused ? SIMD4<Float>(1, 1, 1, 0.9) : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer)
+                }
                 textColor = SIMD4<Float>(1, 1, 1, 0.98)
             }
 

@@ -2787,9 +2787,26 @@ fragment float4 uiSurfaceFragment(
             float rsBand = saturate(appleApproxErfcHalf(rd0 * 0.7071) - appleApproxErfcHalf((rd0 + 0.8) * 0.7071));
             faceRGB *= (1.0 - 0.06 * rsBand);
 
-            // Optional caller tint veil (0.0 for pure Liquid Glass; >0 for Command Palette / Frosted Sheet / hover pills)
+            // Calibrated macOS 27.2 luminance-modulated Liquid Glass tint (`NSGlassEffectView.tintColor` / `.glassProminent`)
             if (in.fillColor.a > 0.001) {
-                faceRGB = mix(faceRGB, in.fillColor.rgb, saturate(in.fillColor.a));
+                float tintA = saturate(in.fillColor.a);
+                float3 T = in.fillColor.rgb;
+                float cMax = max(T.r, max(T.g, T.b));
+                float cMin = min(T.r, min(T.g, T.b));
+                float chroma = smoothstep(0.12, 0.35, cMax - cMin);
+                float L = dot(faceRGB, float3(0.2126, 0.7152, 0.0722));
+                float3 chromDark = saturate((0.204 - 0.242 * T) * L + (1.037 * T - 0.031));
+                float3 chromLight = saturate(T * (0.60 + 0.40 * L));
+                float3 chromTint = mix(chromDark, chromLight, lightMode);
+                float promW = smoothstep(0.35, 0.75, tintA);
+                float isBrightNeutral = step(0.5, dot(T, float3(0.2126, 0.7152, 0.0722)));
+                float3 neutralProm = mix(
+                    saturate(0.32 * faceRGB + 0.88 * T),
+                    saturate(0.28 * faceRGB + 0.84 * T),
+                    isBrightNeutral
+                );
+                float3 targetTint = mix(mix(T, neutralProm, promW), chromTint, chroma);
+                faceRGB = mix(faceRGB, targetTint, tintA);
             }
 
             // Explicit keyboard focus ring (when borderW >= 1.75pt)
