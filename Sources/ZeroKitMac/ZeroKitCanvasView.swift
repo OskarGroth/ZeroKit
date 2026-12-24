@@ -488,6 +488,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        handleSystemGlassPreferenceChanged()
         guard followSystemAppearance else { return }
         let match = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let light = (match == .aqua)
@@ -624,6 +625,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         NotificationCenter.default.addObserver(self, selector: #selector(handleSystemColorsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: NSApplication.didBecomeActiveNotification, object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleColorPreferencesChangedNotification"), object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleNoRedisplayAppearancePreferenceChanged"), object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(handleSystemGlassPreferenceChanged), name: Notification.Name("AppleGlassTintAmountChangedNotification"), object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
