@@ -2709,6 +2709,13 @@ public final class RenderContext {
                         if subMode < 0.5 {
                             layerUI[l][i].params2.z += composed.dx
                             layerUI[l][i].params2.w += composed.dy
+                        } else if subMode > 3.5 {
+                            layerUI[l][i].params2.z += composed.dx
+                            layerUI[l][i].params2.w += composed.dy
+                            layerUI[l][i].params3.x += composed.dx
+                            layerUI[l][i].params3.y += composed.dy
+                            layerUI[l][i].params3.z += composed.dx
+                            layerUI[l][i].params3.w += composed.dy
                         } else if subMode > 2.5 {
                             layerUI[l][i].params2.z += composed.dx
                             layerUI[l][i].params2.w += composed.dy
@@ -4002,7 +4009,9 @@ public final class RenderContext {
         }
     }
 
-    /// Emits a smooth GPU-antialiased cubic Bezier stroke adaptively subdivided into SDF capsule segments.
+    /// Emits a true single-quad analytical GPU Cubic Bezier SDF stroke (Mode 11 SubMode 4):
+    /// zero segment overlap beads, silky continuous glow falloff, smooth start-to-end gradient, and zero faceting at any zoom.
+    /// (`segments` is retained for API compatibility; GPU evaluation is exact per-pixel.)
     public func addCubicBezier(
         from p0: CGPoint,
         control1 p1: CGPoint,
@@ -4017,19 +4026,42 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        let n = max(4, min(64, segments))
-        var pts: [CGPoint] = []
-        pts.reserveCapacity(n + 1)
-        for i in 0...n {
-            let t = CGFloat(i) / CGFloat(n)
-            let mt = 1 - t
-            let mt2 = mt * mt
-            let t2 = t * t
-            let x = mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x
-            let y = mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y
-            pts.append(CGPoint(x: x, y: y))
-        }
-        addPolyline(pts, widthPt: widthPt, color: color, endColor: endColor, glowRadiusPt: glowRadiusPt, opacity: opacity, clipPt: clipPt, layer: layer)
+        _ = segments
+        guard widthPt.isFinite, widthPt > 0.05, opacity.isFinite, (opacity * activeOpacity) > 0.002 else { return }
+        guard p0.x.isFinite, p0.y.isFinite, p1.x.isFinite, p1.y.isFinite,
+              p2.x.isFinite, p2.y.isFinite, p3.x.isFinite, p3.y.isFinite else { return }
+        let safeGlowPt: Float = glowRadiusPt.isFinite ? max(0, glowRadiusPt) : 0
+        let sx0 = Float(p0.x + subCanvasOffsetPt.x) * scale
+        let sy0 = Float(p0.y + subCanvasOffsetPt.y) * scale
+        let sx1 = Float(p1.x + subCanvasOffsetPt.x) * scale
+        let sy1 = Float(p1.y + subCanvasOffsetPt.y) * scale
+        let sx2 = Float(p2.x + subCanvasOffsetPt.x) * scale
+        let sy2 = Float(p2.y + subCanvasOffsetPt.y) * scale
+        let sx3 = Float(p3.x + subCanvasOffsetPt.x) * scale
+        let sy3 = Float(p3.y + subCanvasOffsetPt.y) * scale
+
+        let halfWPx = max(0.35, widthPt * 0.5 * scale)
+        let glowPx = safeGlowPt * scale
+        let padPx = halfWPx + glowPx * 2.6 + 4.0 * scale
+        let minXPx = min(min(sx0, sx1), min(sx2, sx3)) - padPx
+        let maxXPx = max(max(sx0, sx1), max(sx2, sx3)) + padPx
+        let minYPx = min(min(sy0, sy1), min(sy2, sy3)) - padPx
+        let maxYPx = max(max(sy0, sy1), max(sy2, sy3)) + padPx
+        let rectPx = SIMD4<Float>(minXPx, minYPx, max(1, maxXPx - minXPx), max(1, maxYPx - minYPx))
+
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: color,
+            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
+            borderColor: .zero,
+            params0: SIMD4<Float>(halfWPx, 0, 11.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
+            params2: SIMD4<Float>(sx0, sy0, sx1, sy1),
+            params3: SIMD4<Float>(sx2, sy2, sx3, sy3),
+            params4: SIMD4<Float>(4.0, 0.0, glowPx, 0.0)
+        )
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
 
     /// Emits an exact analytical GPU circular arc / ring / progress gauge (zero polygon faceting at any zoom!).

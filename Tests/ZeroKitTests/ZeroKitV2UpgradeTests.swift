@@ -3027,6 +3027,29 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 32, y: 15), timestamp: 0.1, clickCount: 2))
         cv.clearInteractiveControlClick()
         XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 32, y: 15), timestamp: 0.1, clickCount: 2))
+
+        // 7. Single-quad analytical GPU Cubic Bezier SDF (Mode 11 SubMode 4): 1 instance, smooth gradient, zero joint beads
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0.08, 0.08, 0.09, 1.0)
+        ctx.addCubicBezier(
+            from: CGPoint(x: 80, y: 240),
+            control1: CGPoint(x: 200, y: 240),
+            control2: CGPoint(x: 120, y: 60),
+            to: CGPoint(x: 260, y: 60),
+            widthPt: 3.0,
+            color: SIMD4<Float>(0.2, 0.92, 0.55, 1.0),
+            endColor: SIMD4<Float>(0.98, 0.65, 0.2, 1.0),
+            glowRadiusPt: 4.0,
+            layer: .baseChrome
+        )
+        let bezScene = ctx.finishScene()
+        XCTAssertEqual(bezScene.layerUI[RenderLayer.baseChrome.rawValue].count, 1, "addCubicBezier must emit 1 single analytical GPU quad (zero segment overlap beads)")
+        let (bezImg, _) = try compositor.encodeOffscreen(scene: bezScene)
+        // Evaluate midpoint B(0.5) = 0.125*p0 + 0.375*p1 + 0.375*p2 + 0.125*p3 = (162.5, 150) -> px (325, 300)
+        let midPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: bezImg, x: 325, y: 300))
+        XCTAssertGreaterThan(midPx.x, 0.45, "Midpoint of green->amber Bezier must smoothly blend red channel")
+        XCTAssertGreaterThan(midPx.y, 0.65, "Midpoint of green->amber Bezier must stay bright green/yellow")
     }
 }
 

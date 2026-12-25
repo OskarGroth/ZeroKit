@@ -277,7 +277,7 @@ public final class InfiniteCanvasNodeGraphBlueprint {
         let z = CGFloat(camera.zoom)
         let strokeW = max(1.25, 2.25 * camera.zoom)
         let glowR = 2.0 * camera.zoom
-        let edgePad = CGFloat(strokeW + glowR + 6.0)
+        let edgePad = CGFloat(strokeW + glowR * 2.6 + 6.0)
         for edge in edges {
             guard let a = byID[edge.fromNodeID], let b = byID[edge.toNodeID] else { continue }
             let p0Local = camera.worldToScreen(a.outputPortWorldPt)

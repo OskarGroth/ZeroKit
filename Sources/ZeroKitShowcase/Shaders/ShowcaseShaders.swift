@@ -1661,6 +1661,72 @@ fragment float4 uiSurfaceFragment(
         float capStyle = in.params4.y;    // 0 = round, 1 = butt
         float glowPx = max(0.0, in.params4.z);
 
+        // SubMode 4: True single-quad analytical GPU Cubic Bezier SDF (zero joint beads, zero glow double-blending, infinite zoom!)
+        if (subMode > 3.5) {
+            float2 p0 = in.params2.xy;
+            float2 p1 = in.params2.zw;
+            float2 p2 = in.params3.xy;
+            float2 p3 = in.params3.zw;
+            float halfW = max(0.35, in.params0.x);
+            float2 c = 3.0 * (p1 - p0);
+            float2 b = 3.0 * (p2 - p1) - c;
+            float2 a = p3 - p0 - c - b;
+
+            float bestDist2 = 1e30;
+            float bestT = 0.0;
+            float2 prevPt = p0;
+            constexpr float invN = 1.0 / 16.0;
+            for (int seg = 1; seg <= 16; ++seg) {
+                float t1 = float(seg) * invN;
+                float2 currPt = ((a * t1 + b) * t1 + c) * t1 + p0;
+                float2 e = currPt - prevPt;
+                float eLen2 = dot(e, e);
+                float u = (eLen2 > 1e-5) ? saturate(dot(evalPos - prevPt, e) / eLen2) : 0.0;
+                float2 proj = prevPt + e * u;
+                float2 dv = evalPos - proj;
+                float d2 = dot(dv, dv);
+                if (d2 < bestDist2) {
+                    bestDist2 = d2;
+                    bestT = (float(seg - 1) + u) * invN;
+                }
+                prevPt = currPt;
+            }
+
+            float t = bestT;
+            float2 q = ((a * t + b) * t + c) * t + p0;
+            float2 diff = q - evalPos;
+            float curDist2 = dot(diff, diff);
+            for (int iter = 0; iter < 4; ++iter) {
+                float2 d1 = (3.0 * a * t + 2.0 * b) * t + c;
+                float2 d2 = 6.0 * a * t + 2.0 * b;
+                float denom = dot(d1, d1) + dot(diff, d2);
+                if (abs(denom) <= 1e-4) break;
+                float stepT = clamp(dot(diff, d1) / denom, -invN, invN);
+                float tCand = clamp(t - stepT, 0.0, 1.0);
+                float2 qCand = ((a * tCand + b) * tCand + c) * tCand + p0;
+                float2 diffCand = qCand - evalPos;
+                float d2Cand = dot(diffCand, diffCand);
+                if (d2Cand <= curDist2) {
+                    t = tCand;
+                    q = qCand;
+                    diff = diffCand;
+                    curDist2 = d2Cand;
+                } else {
+                    break;
+                }
+            }
+
+            float dPx = sqrt(max(curDist2, 0.0)) - halfW;
+            float coreAlpha = saturate(0.5 - dPx / aa);
+            float glowAlpha = (glowPx > 0.5 && dPx > 0.0)
+                ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42
+                : 0.0;
+            float alpha = saturate(max(coreAlpha, glowAlpha));
+            if (alpha <= 0.002) discard_fragment();
+            float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, t) : in.fillColor;
+            return float4(max(col.rgb, float3(0.0)), col.a * alpha * opacity);
+        }
+
         // SubMode 3: Exact analytical 2D triangle SDF (filled + vertical gradient + inner border + zero-seam convex polygon edge mask)
         if (subMode > 2.5) {
             float2 p0 = in.params2.xy;
