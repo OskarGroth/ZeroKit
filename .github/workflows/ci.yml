@@ -81,12 +81,12 @@ jobs:
           swift run zerokit init SmokeApp "$SMOKE_DIR/SmokeApp" --blueprint settings --theme graphite --platform macos
           (cd "$SMOKE_DIR/SmokeApp" && swift build)
           if [ "$HAS_GPU" = "1" ]; then
-            (cd "$SMOKE_DIR/SmokeApp" && swift run SmokeApp --agent-inspect --assert-invariants > /dev/null)
+            (cd "$SMOKE_DIR/SmokeApp" && swift run SmokeApp --agent-inspect --assert-invariants > "$SMOKE_DIR/smoke_app.json" || { cat "$SMOKE_DIR/smoke_app.json"; exit 1; })
           fi
           swift run zerokit init SmokeMenuBar "$SMOKE_DIR/SmokeMenuBar" --template menubar --theme graphite --platform macos
           (cd "$SMOKE_DIR/SmokeMenuBar" && swift build)
           if [ "$HAS_GPU" = "1" ]; then
-            (cd "$SMOKE_DIR/SmokeMenuBar" && swift run SmokeMenuBar --agent-inspect --assert-invariants > /dev/null)
+            (cd "$SMOKE_DIR/SmokeMenuBar" && swift run SmokeMenuBar --agent-inspect --assert-invariants > "$SMOKE_DIR/smoke_menubar.json" || { cat "$SMOKE_DIR/smoke_menubar.json"; exit 1; })
           fi
           swift run zerokit init SmokeBoth "$SMOKE_DIR/SmokeBoth" --blueprint whiteboard --platform both
           test -f "$SMOKE_DIR/SmokeBoth/Sources/SmokeBothIOS/SmokeBothIOSViewController.swift"
