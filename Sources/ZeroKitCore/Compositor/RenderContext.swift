@@ -565,7 +565,7 @@ public struct GlyphInstanceGPU {
 
 // MARK: - OKLab Perceptual Palette
 
-public struct ZeroKitPalette: Sendable {
+public struct ZeroKitPalette: Sendable, Equatable {
     public let isLight: Bool
     public let light: Float
     public let canvasBg: SIMD4<Float>
@@ -1387,6 +1387,48 @@ public final class RenderContext {
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
     public private(set) var palette: ZeroKitPalette = .resolved(isLight: false)
+    /// Active composable design token theme (defaults to `.apple` — macOS 26 / iOS 26 calibrated Liquid Glass).
+    /// Setting `ctx.theme` inside `buildScene(...)` refreshes `palette`, `backdrop.baseColor`, and `clearColor`
+    /// immediately for the active frame.
+    public var theme: ZeroKitTheme = .apple {
+        didSet {
+            if theme != oldValue {
+                refreshResolvedPalette(updateBackdropAndClear: true)
+            }
+        }
+    }
+
+    /// Scales `basePt` corner radius by `theme.radiusScale` (for consistent shadcn-style radius theming).
+    @inline(__always)
+    public func themeRadius(_ basePt: Float) -> Float {
+        theme.radius(basePt)
+    }
+
+    /// Scales a nominal Liquid Glass strength by `theme.glassStrength`, clamped to `[0, 2]`.
+    @inline(__always)
+    public func themeGlassStrength(_ base: Float = 1.0) -> Float {
+        guard base.isFinite, base > 0 else { return 0 }
+        return max(0, min(2.0, base * theme.glassStrength))
+    }
+
+    /// Temporarily applies `temporaryTheme` for enclosed draw calls (e.g., live theme swatch previews)
+    /// without permanently altering the frame's `theme`, `palette`, `backdrop.baseColor`, or `clearColor`.
+    public func withTheme(_ temporaryTheme: ZeroKitTheme, _ body: () -> Void) {
+        let prevTheme = self.theme
+        let prevPalette = self.palette
+        let prevBackdropBase = self.backdrop.baseColor
+        let prevClear = self.clearColor
+        self.theme = temporaryTheme
+        self.backdrop.baseColor = prevBackdropBase
+        self.clearColor = prevClear
+        defer {
+            self.theme = prevTheme
+            self.palette = prevPalette
+            self.backdrop.baseColor = prevBackdropBase
+            self.clearColor = prevClear
+        }
+        body()
+    }
 
     /// Current active layer for calls that omit an explicit `layer:` override.
     public var activeLayer: RenderLayer = .baseChrome
@@ -1631,12 +1673,13 @@ public final class RenderContext {
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
-        ) ?? ZeroKitPalette.resolved(
+        ) ?? theme.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        self.palette = (styleTransform == nil) ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
+        let shouldApplySysAccent = (styleTransform == nil && theme.accentOverride == nil)
+        self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
 
         for i in 0..<layerUI.count {
             layerUI[i].removeAll(keepingCapacity: true)
@@ -1838,38 +1881,41 @@ public final class RenderContext {
         return out
     }
 
-    /// Dynamically updates the optional `RenderStyleTransform` inside a frame before emitting UI geometry,
-    /// refreshing the resolved palette and backdrop custom uniforms.
-    public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
-        self.styleTransform = transform
+    private func refreshResolvedPalette(updateBackdropAndClear: Bool) {
         let base = activeStyleTransform?.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
-        ) ?? ZeroKitPalette.resolved(
+        ) ?? theme.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        self.palette = (activeStyleTransform == nil) ? applySystemAccentIfNeeded(to: base) : base
+        let shouldApplySysAccent = (activeStyleTransform == nil && theme.accentOverride == nil)
+        self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: base) : base
+        if updateBackdropAndClear {
+            backdrop.baseColor = palette.canvasBg
+            clearColor = palette.canvasBg
+        }
+    }
+
+    /// Dynamically updates the optional `RenderStyleTransform` inside a frame before emitting UI geometry,
+    /// refreshing the resolved palette and backdrop custom uniforms.
+    public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
+        self.styleTransform = transform
+        refreshResolvedPalette(updateBackdropAndClear: true)
         let auxParams = transform?.shaderAuxParams ?? .zero
         backdrop.pad0 = auxParams.x
         backdrop.pad1 = auxParams.y
-        backdrop.baseColor = palette.canvasBg
-        clearColor = palette.canvasBg
     }
 
     /// Temporarily suspends any active `RenderStyleTransform` for enclosed UI draw calls,
-    /// restoring pure default Liquid Glass rendering and palette inside `body`.
+    /// restoring the active `theme` palette inside `body`.
     public func withoutStyleTransform(_ body: () -> Void) {
         let prevSuspended = self.styleTransformSuspended
         let prevPalette = self.palette
         self.styleTransformSuspended = true
-        self.palette = applySystemAccentIfNeeded(to: ZeroKitPalette.resolved(
-            isLight: isLightMode,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        ))
+        refreshResolvedPalette(updateBackdropAndClear: false)
         defer {
             self.styleTransformSuspended = prevSuspended
             self.palette = prevPalette

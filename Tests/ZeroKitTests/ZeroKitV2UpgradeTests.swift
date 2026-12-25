@@ -1279,4 +1279,71 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         wb.reorderSelection(forward: false)
         XCTAssertTrue(wb.history.canRedo, "No-op reorder must not destroy redo stack")
     }
+
+    @MainActor
+    func testWave8ZeroKitThemeTokensAndLivePaletteSwitching() throws {
+        // 1. All 5 built-in presets resolve cleanly across Dark/Light & ReduceTransparency/IncreaseContrast
+        XCTAssertEqual(ZeroKitTheme.allPresets.count, 5)
+        for preset in ZeroKitTheme.allPresets {
+            let dark = preset.resolvePalette(isLight: false)
+            let light = preset.resolvePalette(isLight: true)
+            XCTAssertFalse(dark.isLight)
+            XCTAssertTrue(light.isLight)
+            XCTAssertGreaterThanOrEqual(preset.radius(16), 0)
+            XCTAssertEqual(preset.radius(-10), 0)
+            XCTAssertEqual(preset.radius(.nan), 0)
+
+            let accessible = preset.resolvePalette(isLight: false, reduceTransparency: true, increaseContrast: true)
+            XCTAssertEqual(accessible.surface.w, 1.0, accuracy: 1e-4, "Reduce Transparency must force opaque surface on \(preset.id)")
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textPrimary, accessible.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textSecondary, accessible.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textMuted, accessible.canvasBg), 7.0)
+
+            // Accessible foreground on accent must guarantee >= 4.5:1 WCAG AA contrast across every preset
+            for pal in [dark, light] {
+                let fg = ZeroKitTheme.accessibleForeground(on: pal.accent)
+                XCTAssertGreaterThanOrEqual(
+                    ZeroKitTheme.contrastRatio(fg, pal.accent), 4.5,
+                    "Accessible foreground on \(preset.id) (\(pal.isLight ? "light" : "dark")) accent failed 4.5:1"
+                )
+            }
+        }
+
+        // High-Contrast preset must strictly satisfy WCAG AAA (>= 7.0:1) across primary, secondary & muted text in Dark & Light
+        for isLight in [false, true] {
+            let hc = ZeroKitTheme.highContrast.resolvePalette(isLight: isLight)
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textPrimary, hc.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textSecondary, hc.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textMuted, hc.canvasBg), 7.0)
+        }
+
+        // Non-finite init parameters clamp cleanly
+        let weird = ZeroKitTheme(id: "weird", displayName: "Weird", radiusScale: .nan, glassStrength: -.infinity)
+        XCTAssertEqual(weird.radiusScale, 1.0)
+        XCTAssertEqual(weird.glassStrength, 1.0)
+
+        // 2. Setting ctx.theme INSIDE buildScene immediately updates ctx.palette & rendered pixels on Frame 1!
+        var activeTheme: ZeroKitTheme = .midnightOLED
+        var previewRadius: Float = -1
+        let harness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 240, height: 160),
+            buildScene: { ctx, vp, _, _, _ in
+                ctx.theme = activeTheme
+                ctx.skipDefaultBackdrop = true
+                ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                ctx.withTheme(.graphite) {
+                    previewRadius = ctx.themeRadius(20)
+                }
+            }
+        )
+        harness.canvasView.isLightMode = false
+        let (oledImg, _, _) = try harness.renderFrame()
+        XCTAssertEqual(previewRadius, 20.0 * ZeroKitTheme.graphite.radiusScale, accuracy: 1e-3)
+        XCTAssertLessThan(ZeroKitPixelOracle.averageLuminance(in: oledImg), 0.01, "Midnight OLED dark canvas must render pure black")
+
+        activeTheme = .editorial
+        harness.canvasView.isLightMode = true
+        let (paperImg, _, _) = try harness.renderFrame()
+        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperImg), 0.85, "Warm Paper light canvas must render warm bright paper")
+    }
 }
