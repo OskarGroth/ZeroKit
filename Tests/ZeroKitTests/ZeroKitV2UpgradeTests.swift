@@ -664,4 +664,130 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let bpScene = ctx.finishScene()
         XCTAssertGreaterThanOrEqual(bpScene.hitRegions.count, 16)
     }
+
+    func testWave3ShaderProbeFloat32MathOracleAndExplicitShaderEffect() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+
+        // 1. ZeroKitShaderProbe (.rgba32Float): directly execute live ZeroKitShaders.source helpers on GPU
+        let probe = try ZeroKitShaderProbe(device: dev)
+        let sdfOut = try probe.evaluate1D(sampleCount: 4, includeZeroKitCoreHelpers: true) {
+            """
+            float2 halfSz = float2(20.0, 20.0);
+            float r = 8.0;
+            if (idx == 0u) {
+                // Center of 40x40 box -> exact interior distance -20.0
+                float3 s = appleSupercircleSDF(float2(0.0, 0.0), halfSz, r);
+                return float4(s.x, s.y, s.z, 1.0);
+            } else if (idx == 1u) {
+                // Right boundary -> d == 0.0, outward normal (+1, 0)
+                float3 s = appleSupercircleSDF(float2(20.0, 0.0), halfSz, r);
+                return float4(s.x, s.y, s.z, 1.0);
+            } else if (idx == 2u) {
+                // 10pt outside right boundary -> d == +10.0, normal (+1, 0)
+                float3 s = appleSupercircleSDF(float2(30.0, 0.0), halfSz, r);
+                return float4(s.x, s.y, s.z, 1.0);
+            } else {
+                // Exact 3x3 vibrant rim matrix check on (0.5, 0.25, 0.1)
+                float3 rim = appleVibrantRimColor(float3(0.5, 0.25, 0.1));
+                return float4(rim, 1.0);
+            }
+            """
+        }
+        XCTAssertEqual(sdfOut.count, 4)
+        XCTAssertEqual(sdfOut[0].x, -20.0, accuracy: 1e-3, "Supercircle SDF at center must be exact -20.0 (signed .rgba32Float)")
+        try ZeroKitShaderProbe.assertClose(sdfOut[1], expected: SIMD4(0.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_edge")
+        try ZeroKitShaderProbe.assertClose(sdfOut[2], expected: SIMD4(10.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_outside")
+
+        // Independent Swift reference calculation for appleVibrantRimColor(0.5, 0.25, 0.1)
+        let refR: Float = 0.5 * 1.1202 + 0.25 * (-0.1894) + 0.1 * (-0.0190) + 0.1471
+        let refG: Float = 0.5 * (-0.0563) + 0.25 * 0.9871 + 0.1 * (-0.0191) + 0.1471
+        let refB: Float = 0.5 * (-0.0563) + 0.25 * (-0.1893) + 0.1 * 1.1574 + 0.1471
+        try ZeroKitShaderProbe.assertClose(sdfOut[3], expected: SIMD4(refR, refG, refB, 1.0), tolerance: 1e-4, label: "vibrant_rim_matrix")
+
+        // 2. Explicit ZeroKitShaderEffect: user-declared Params struct, .rgba32Float probe + CompositorRenderHooks (SDR & EDR!)
+        struct ExplicitEffectParams {
+            var color: SIMD4<Float>
+            var gain: Float
+            var _pad0: Float = 0
+            var _pad1: Float = 0
+            var _pad2: Float = 0
+        }
+        let effectMSL = """
+        struct ExplicitEffectParams {
+            float4 color;
+            float gain;
+            float _pad0;
+            float _pad1;
+            float _pad2;
+        };
+        fragment float4 customWaveEffect(
+            ZeroKitEffectVertexOut in [[stage_in]],
+            constant ExplicitEffectParams& params [[buffer(0)]]
+        ) {
+            return float4(params.color.rgb * params.gain, params.color.a);
+        }
+        """
+        let effect = try ZeroKitShaderEffect(device: dev, mslSource: effectMSL, fragmentFunction: "customWaveEffect", blendMode: .opaque)
+        let queue = try XCTUnwrap(dev.makeCommandQueue())
+        let f32 = try effect.encodeOffscreenFloat32(
+            commandQueue: queue,
+            width: 4,
+            height: 2,
+            uniforms: ExplicitEffectParams(color: SIMD4(-0.5, 1.25, 0.75, 1.0), gain: 2.0)
+        )
+        XCTAssertEqual(f32.count, 8)
+        try ZeroKitShaderProbe.assertClose(f32[0], expected: SIMD4(-1.0, 2.5, 1.5, 1.0), tolerance: 1e-4, label: "explicit_shader_effect_f32")
+
+        // Wire into CompositorRenderHooks.preGlass in EDR (.rgba16Float) mode and verify HDR output > 1.5!
+        let comp = try Compositor(device: dev)
+        comp.enableEDR = true
+        comp.renderHooks = CompositorRenderHooks(preGlass: { pass in
+            effect.encode(into: pass, uniforms: ExplicitEffectParams(color: SIMD4(0.9, 0.4, 0.2, 1.0), gain: 2.0))
+        })
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0, 0, 0, 1)
+        let hookScene = ctx.finishScene()
+        let (hdrOut, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: hookScene)
+        let maxR = stride(from: 0, to: hdrOut.count, by: 4).map { hdrOut[$0] }.max() ?? 0
+        XCTAssertGreaterThan(maxR, 1.7, "ZeroKitShaderEffect in preGlass EDR hook must emit HDR R > 1.7 (got \(maxR))")
+
+        // 3. Verify ZeroKitShaderEffect in multi-pass `.overlay` hook writes to targetTexture (visible above glass!)
+        //    AND unpadded struct (size < stride) copies safely without out-of-bounds reads, AND NaN expected fails assertClose.
+        struct UnpaddedParams {
+            var color: SIMD4<Float>
+            var gain: Float // size=20, stride=32!
+        }
+        let unpaddedMSL = """
+        struct UnpaddedParams {
+            float4 color;
+            float gain;
+        };
+        fragment float4 overlayBannerEffect(
+            ZeroKitEffectVertexOut in [[stage_in]],
+            constant UnpaddedParams& params [[buffer(0)]]
+        ) {
+            return float4(params.color.rgb * params.gain, params.color.a);
+        }
+        """
+        let overlayEff = try ZeroKitShaderEffect(device: dev, mslSource: unpaddedMSL, fragmentFunction: "overlayBannerEffect", blendMode: .opaque)
+        comp.enableEDR = false
+        comp.renderHooks = CompositorRenderHooks(overlay: { pass in
+            overlayEff.encode(into: pass, uniforms: UnpaddedParams(color: SIMD4(0.2, 0.9, 0.3, 1.0), gain: 1.0))
+        })
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0, 0, 0, 1)
+        // Force multi-pass pipeline by emitting Liquid Glass, then overlay hook MUST still render visibly on top!
+        ctx.addLiquidGlass(CGRect(x: 8, y: 8, width: 48, height: 48), radiusPt: 10, layer: .glassChrome)
+        let multiOverlayScene = ctx.finishScene()
+        let (ovImg, _) = try comp.encodeOffscreen(scene: multiOverlayScene)
+        let ovLuma = ZeroKitPixelOracle.averageLuminance(in: ovImg)
+        XCTAssertGreaterThan(ovLuma, 0.45, "Multi-pass .overlay hook must render into targetTexture (not stale sceneTexture)")
+
+        // assertClose must reject NaN expected or negative tolerance
+        XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(.nan, 0, 0, 1)))
+        XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(1, 0, 0, 1), tolerance: -0.1))
+    }
 }

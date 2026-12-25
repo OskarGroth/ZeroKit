@@ -246,22 +246,43 @@ public struct ShaderLibraryOverride: Sendable {
     }
 }
 
-/// Live Metal pass context supplied to `CompositorRenderHooks` (`preGlass`, `postGlass`, `overlay`),
+/// Phase of `CompositorRenderHooks` in which a custom Metal pass is executing.
+public enum CompositorHookPhase: Equatable, Sendable {
+    case background
+    case preGlass
+    case postGlass
+    case overlay
+}
+
+/// Live Metal pass context supplied to `CompositorRenderHooks` (`background`, `preGlass`, `postGlass`, `overlay`),
 /// enabling apps to inject custom Metal rendering (e.g. 3D starfields, meshes, particle sims, depth-buffered passes)
 /// directly into ZeroKit's single command buffer before or after Liquid Glass compositing.
 public struct CompositorPassContext {
+    public let phase: CompositorHookPhase
     public let commandBuffer: MTLCommandBuffer
     /// Offscreen scene texture (`nil` on the fast single-pass path when no Liquid Glass blur pyramid is active).
     public let sceneTexture: MTLTexture?
     /// Final presentation or offscreen target texture.
     public let targetTexture: MTLTexture
-    /// 6-level `.rgba16Float` optical blur pyramid (`nil` during `preGlass` or on single-pass frames).
+    /// 6-level `.rgba16Float` optical blur pyramid (`nil` during `background`/`preGlass` or on single-pass frames).
     public let glassMipTexture: MTLTexture?
     public let viewportPx: SIMD2<Int>
     public let uvScale: SIMD2<Float>
     public let scale: Float
     public let scene: RenderScene
     public let compositor: Compositor
+
+    /// The canonical texture this hook phase should draw into:
+    /// `sceneTexture ?? targetTexture` for `.background` / `.preGlass` (so Liquid Glass refracts it),
+    /// and `targetTexture` for `.postGlass` / `.overlay` (so output composites cleanly on top).
+    public var activeTargetTexture: MTLTexture {
+        switch phase {
+        case .background, .preGlass:
+            return sceneTexture ?? targetTexture
+        case .postGlass, .overlay:
+            return targetTexture
+        }
+    }
 }
 
 /// Custom Metal render-pass hooks injected into `Compositor`'s frame graph (identical order on single-pass and multi-pass):
@@ -1409,20 +1430,23 @@ public final class Compositor {
             // Fast single-pass path (zero offscreen VRAM allocations when no glass is present)
             // Deterministic hook order matching multi-pass:
             //   backdrop + layers 0...2 -> preGlass -> cutouts + layers 3...4 -> postGlass -> layer 5 (.overlay) -> overlay
-            let passCtx = CompositorPassContext(
-                commandBuffer: cmdBuf,
-                sceneTexture: nil,
-                targetTexture: dstTex,
-                glassMipTexture: nil,
-                viewportPx: SIMD2<Int>(pxW, pxH),
-                uvScale: SIMD2<Float>(1, 1),
-                scale: scene.scale,
-                scene: scene,
-                compositor: self
-            )
+            func singlePassCtx(_ phase: CompositorHookPhase) -> CompositorPassContext {
+                CompositorPassContext(
+                    phase: phase,
+                    commandBuffer: cmdBuf,
+                    sceneTexture: nil,
+                    targetTexture: dstTex,
+                    glassMipTexture: nil,
+                    viewportPx: SIMD2<Int>(pxW, pxH),
+                    uvScale: SIMD2<Float>(1, 1),
+                    scale: scene.scale,
+                    scene: scene,
+                    compositor: self
+                )
+            }
             var didCustomBg = false
             if let bgHook = hooks.background {
-                let bgDraws = bgHook(passCtx)
+                let bgDraws = bgHook(singlePassCtx(.background))
                 if bgDraws > 0 {
                     drawCalls += bgDraws
                     didCustomBg = true
@@ -1457,7 +1481,7 @@ public final class Compositor {
             }
             if let preGlass = hooks.preGlass {
                 currentEnc?.endEncoding()
-                drawCalls += preGlass(passCtx)
+                drawCalls += preGlass(singlePassCtx(.preGlass))
                 let passMid = makeLoadRenderPass(texture: dstTex)
                 currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passMid)
                 currentEnc?.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
@@ -1482,7 +1506,7 @@ public final class Compositor {
             }
             if let postGlass = hooks.postGlass {
                 currentEnc?.endEncoding()
-                drawCalls += postGlass(passCtx)
+                drawCalls += postGlass(singlePassCtx(.postGlass))
                 let passOverlay = makeLoadRenderPass(texture: dstTex)
                 currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passOverlay)
                 currentEnc?.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
@@ -1504,7 +1528,7 @@ public final class Compositor {
                 enc.endEncoding()
             }
             if let overlay = hooks.overlay {
-                drawCalls += overlay(passCtx)
+                drawCalls += overlay(singlePassCtx(.overlay))
             }
             return drawCalls
         }
@@ -1523,6 +1547,7 @@ public final class Compositor {
         var didCustomBg = false
         if let bgHook = hooks.background {
             let bgDraws = bgHook(CompositorPassContext(
+                phase: .background,
                 commandBuffer: cmdBuf,
                 sceneTexture: sTex,
                 targetTexture: dstTex,
@@ -1571,6 +1596,7 @@ public final class Compositor {
         // Optional preGlass custom Metal pass hook (renders into sceneTex BEFORE blur pyramid!)
         if let preGlass = hooks.preGlass {
             drawCalls += preGlass(CompositorPassContext(
+                phase: .preGlass,
                 commandBuffer: cmdBuf,
                 sceneTexture: sTex,
                 targetTexture: dstTex,
@@ -1746,6 +1772,7 @@ public final class Compositor {
             if let postGlass = hooks.postGlass {
                 enc.endEncoding()
                 drawCalls += postGlass(CompositorPassContext(
+                    phase: .postGlass,
                     commandBuffer: cmdBuf,
                     sceneTexture: sTex,
                     targetTexture: dstTex,
@@ -1794,6 +1821,7 @@ public final class Compositor {
 
         if let overlay = hooks.overlay {
             drawCalls += overlay(CompositorPassContext(
+                phase: .overlay,
                 commandBuffer: cmdBuf,
                 sceneTexture: sTex,
                 targetTexture: dstTex,

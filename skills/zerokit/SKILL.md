@@ -28,11 +28,15 @@ ZeroKit is a **Kit, not a UI framework** — structured as a **shared behavioral
 - CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
 - Springs, macOS/iOS scroll rubber-banding (`ScrollPhysicsProfile`), & 120 Hz shared-element / Liquid Glass SDF morphing (`ZeroKitMorphGroup`, `LiquidGlassMorphField`): `Sources/ZeroKitCore/Physics/SpringPhysics.swift`, `Sources/ZeroKitCore/Physics/ZeroKitMorph.swift`
 - Zero-collision `ZKEdgeInsets`, Flexbox + `computeAutoGrid` + `MasonryLayout` + `VirtualListLayout`: `Sources/ZeroKitCore/Layout/FlexLayout.swift`
-- Headless verification & Apple-parity test library (`ZeroKitTestHarness`, `ZeroKitPixelOracle`): `Sources/ZeroKitTestKit/ZeroKitTestHarness.swift`
+- Headless verification & Apple-parity test library (`ZeroKitTestHarness`, `ZeroKitPixelOracle`, `.rgba32Float` `ZeroKitShaderProbe`): `Sources/ZeroKitTestKit/ZeroKitTestHarness.swift`, `Sources/ZeroKitTestKit/ZeroKitShaderProbe.swift`
+- Explicit custom MSL pass helper (`ZeroKitShaderEffect`) for `CompositorRenderHooks`: `Sources/ZeroKitCore/Compositor/ZeroKitShaderEffect.swift`
+- Offline agent CLI bundled in SwiftPM (`swift run zerokit doctor | checklist | docs | blueprints`): `Sources/ZeroKitCLI/main.swift`
 - Copy-and-own recipes & 8 app blueprints (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Blueprints/` (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`) + `Controls/`, `StreamingTranscript/`, `Markdown100MB/`, `Calendar36k/`
 - Forensic failure log & production gotchas: `Docs/BUILD_LOG.md`, `Docs/METAL_UI_GOTCHAS.md`
 
-**Autonomous verification loop (`ZeroKitTestKit` + `--agent-inspect` + universal MCP):** After editing any ZeroKit scene or control, verify deterministically without brittle pixel-only guesswork:
+**Autonomous verification loop (`swift run zerokit` + `ZeroKitTestKit` + `--agent-inspect` + universal MCP):** After editing any ZeroKit scene, shader, or control, verify deterministically without brittle pixel-only guesswork:
+- Offline CLI: `swift run zerokit doctor` (checks GPU, metallib hash sync, iOS SDK, MCP), `swift run zerokit checklist`, `swift run zerokit blueprints copy <Name> <DestDir>`.
+- Shader math oracle (`ZeroKitShaderProbe`): render live `ZeroKitShaders.source` helpers or custom MSL into `.rgba32Float` and assert exact signed floats in XCTest.
 - Swift test harness (`import ZeroKitTestKit`): `ZeroKitTestHarness` drives headless Retina clicks, drags, phase-accurate trackpad scrolls, Tab focus cycling, IME text input, and built-in ghost-click / focus-ring / bounce-stutter / AX / 120 Hz encode invariant audits on ANY `ZeroKitPageController`.
 - Headless CLI: `./ZeroKitShowcase.app/Contents/MacOS/ZeroKitShowcase --agent-inspect --tab lists --submode stream --assert-invariants` (supports `--actions` JSON for `step`, `click`, `scroll`, `resize`, `type`, `key`, `diagnose_click`, plus `--screenshot`).
 - Universal MCP wrapper: `Scripts/zerokit-mcp.py` (`zerokit_inspect`, `zerokit_diagnose_click` — pass `binary` or set `ZEROKIT_APP_BINARY` to inspect any ZeroKit app, not just Showcase).

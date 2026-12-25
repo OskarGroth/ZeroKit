@@ -123,9 +123,10 @@ Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular
 
 ---
 
-### 8. Agent Verification, Swipe & Multilingual Text (`Agent`, `Motion → Swipe`, `Text`)
+### 8. Agent Verification, Shader Probing, CLI & Multilingual Text (`Agent`, `zerokit` CLI, `Motion → Swipe`, `Text`)
 
-- **`Agent`:** Peel the live UI into 3D layers (`Click X-Ray`) to catch invisible hit-region blockers with `diagnoseClick`, or run on-demand headless 2× Retina snapshots + watch `0 Hz` idle telemetry (`Headless & 0 Hz`).
+- **`Agent` & `ZeroKitTestKit`:** Peel the live UI into 3D layers (`Click X-Ray`) to catch invisible hit-region blockers with `diagnoseClick`, run headless Retina invariant audits via `ZeroKitTestHarness`, and unit-test Metal shader math directly in IEEE-754 `.rgba32Float` via `ZeroKitShaderProbe` + explicit `ZeroKitShaderEffect`.
+- **Offline Agent CLI:** Run `swift run zerokit doctor`, `swift run zerokit checklist`, `swift run zerokit docs`, or `swift run zerokit blueprints copy <Name> <DestDir>` straight from any SwiftPM workspace.
 - **`Motion → Swipe` & `Text`:** Tactile rubber-banding swipe actions and a CoreText-shaped Metal text editor with dead keys, CJK IME, Arabic RTL, Emoji, `⌘F` search, and live `NSAccessibility` / VoiceOver inspection.
 
 ---
