@@ -314,15 +314,25 @@ extension Lab12TimeMachineDesktop {
         let useAdaptInk = (wAdaptInk > 0.62)
         let txtPrimary = useAdaptInk ? adaptP : lightP
         let txtSecondary = useAdaptInk ? adaptS : (crossDark35 ? SIMD4<Float>(0.08, 0.09, 0.11, 0.96) : lightS)
-        let hairline = ink * w84 + SIMD4<Float>(0.40, 0.40, 0.44, 1) * w97 + SIMD4<Float>(0.66, 0.69, 0.75, 1) * wAqua + h14 * w14 + h26 * w26
+        var hairline: SIMD4<Float> = ink * w84
+        hairline += SIMD4<Float>(0.40, 0.40, 0.44, 1) * w97
+        hairline += SIMD4<Float>(0.66, 0.69, 0.75, 1) * wAqua
+        hairline += h14 * w14
+        hairline += h26 * w26
         let yosInactiveSel = yosIsDark ? SIMD4<Float>(0.29, 0.295, 0.32, 1) : SIMD4<Float>(0.78, 0.78, 0.81, 1)
-        let activeFill: SIMD4<Float> = crossDark35
-            ? (isActive ? SIMD4<Float>(0.0, 0.36, 0.84, 1.0) : SIMD4<Float>(0.20, 0.21, 0.24, 1.0))
-            : (ink * w84
-                + Self.tmPlatinumIndigo * w97
-                + (isActive ? SIMD4<Float>(0.10, 0.46, 0.94, 1) : SIMD4<Float>(0.70, 0.72, 0.76, 1)) * wAqua
-                + (isActive ? Self.tmYosBlue : yosInactiveSel) * w14
-                + sel26 * w26)
+        let activeFill: SIMD4<Float>
+        if crossDark35 {
+            activeFill = isActive ? SIMD4<Float>(0.0, 0.36, 0.84, 1.0) : SIMD4<Float>(0.20, 0.21, 0.24, 1.0)
+        } else {
+            let aquaSel = isActive ? SIMD4<Float>(0.10, 0.46, 0.94, 1) : SIMD4<Float>(0.70, 0.72, 0.76, 1)
+            let yosSel = isActive ? Self.tmYosBlue : yosInactiveSel
+            var sum: SIMD4<Float> = ink * w84
+            sum += Self.tmPlatinumIndigo * w97
+            sum += aquaSel * wAqua
+            sum += yosSel * w14
+            sum += sel26 * w26
+            activeFill = sum
+        }
         let bodyLightFrac: Float = (useAdaptInk && !ctx.isLightMode) ? 0.0 : 1.0
 
         let contentX = bodyR.minX + sbW
@@ -968,7 +978,11 @@ extension Lab12TimeMachineDesktop {
         if settingsActionNote != nil {
             let cw = min(clickMaxW, CGFloat(ctx.atlas.measureWidth(text: clickStr, role: readoutRole, sizePt: readoutSz)) + 10)
             let pillR = CGRect(x: clickX, y: y + 3, width: cw, height: 18)
-            let pillFill = SIMD4<Float>(0, 0, 0, 1) * w84 + Self.tmPlatinumIndigo * w97 + SIMD4<Float>(0.10, 0.46, 0.94, 1) * (w01 + w07) + Self.tmYosBlue * w14 + ctx.palette.accent * w26
+            var pillFill: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1) * w84
+            pillFill += Self.tmPlatinumIndigo * w97
+            pillFill += SIMD4<Float>(0.10, 0.46, 0.94, 1) * (w01 + w07)
+            pillFill += Self.tmYosBlue * w14
+            pillFill += ctx.palette.accent * w26
             let pillRad: Float = 0.0 * (w84 + w97) + 9.0 * (w01 + w07 + w26) + 4.0 * w14
             ctx.addRect(pillR, radiusPt: pillRad, fill: pillFill, clipPt: bodyClip, layer: layer, bypassStyleTransform: true)
             ctx.drawText(clickStr, xPt: Float(clickX + 5), yPt: Float(y + 5), role: readoutRole, sizePt: readoutSz, color: SIMD4(1, 1, 1, 1), maxWidthPt: cw - 8, clipPt: bodyClip, layer: layer)
@@ -1123,9 +1137,21 @@ extension Lab12TimeMachineDesktop {
         let yosTitleC = yosIsDark ? SIMD4<Float>(0.96, 0.97, 0.99, 0.96) : Self.tmYosInk
         let yosSubC = yosIsDark ? SIMD4<Float>(0.90, 0.92, 0.96, 0.80) : SIMD4<Float>(0.30, 0.30, 0.33, 1)
         let yosMutedC = yosIsDark ? SIMD4<Float>(0.88, 0.90, 0.95, 0.72) : SIMD4<Float>(0.44, 0.44, 0.47, 1)
-        let titleCol = SIMD4<Float>(0, 0, 0, 1) * w84 + SIMD4<Float>(0, 0, 0, 0.96) * w97 + SIMD4<Float>(0.06, 0.06, 0.08, 1) * (w01 + w07) + yosTitleC * w14 + ctx.palette.textPrimary * w26
-        let subCol = SIMD4<Float>(0, 0, 0, 1) * w84 + SIMD4<Float>(0.12, 0.12, 0.14, 1) * w97 + SIMD4<Float>(0.26, 0.28, 0.32, 1) * (w01 + w07) + yosSubC * w14 + ctx.palette.textSecondary * w26
-        let mutedCol = SIMD4<Float>(0, 0, 0, 1) * w84 + SIMD4<Float>(0.22, 0.22, 0.26, 1) * w97 + SIMD4<Float>(0.40, 0.42, 0.46, 1) * (w01 + w07) + yosMutedC * w14 + ctx.palette.textMuted * w26
+        var titleCol: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1) * w84
+        titleCol += SIMD4<Float>(0, 0, 0, 0.96) * w97
+        titleCol += SIMD4<Float>(0.06, 0.06, 0.08, 1) * (w01 + w07)
+        titleCol += yosTitleC * w14
+        titleCol += ctx.palette.textPrimary * w26
+        var subCol: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1) * w84
+        subCol += SIMD4<Float>(0.12, 0.12, 0.14, 1) * w97
+        subCol += SIMD4<Float>(0.26, 0.28, 0.32, 1) * (w01 + w07)
+        subCol += yosSubC * w14
+        subCol += ctx.palette.textSecondary * w26
+        var mutedCol: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1) * w84
+        mutedCol += SIMD4<Float>(0.22, 0.22, 0.26, 1) * w97
+        mutedCol += SIMD4<Float>(0.40, 0.42, 0.46, 1) * (w01 + w07)
+        mutedCol += yosMutedC * w14
+        mutedCol += ctx.palette.textMuted * w26
 
         let iconSz: CGFloat = 54.0
         let iconR = CGRect(x: (bodyR.midX - iconSz * 0.5).rounded(), y: bodyR.minY + 18, width: iconSz, height: iconSz)

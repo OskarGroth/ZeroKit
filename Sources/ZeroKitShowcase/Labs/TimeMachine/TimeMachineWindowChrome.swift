@@ -190,11 +190,23 @@ extension Lab12TimeMachineDesktop {
                 ? (isActive ? (hasUnifiedToolbar ? tmHex(0x323338) : tmHex(0x2B2C31)) : tmHex(0x2D2E33))
                 : (isActive ? (hasUnifiedToolbar ? tmHex(0xE4E4E8) : tmHex(0xDCDCE0)) : tmHex(0xF5F5F7))
 
-            let tbTop = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + top07 * o07 + top14 * o14
-            let tbBot = white * o84 + platinum * o97 + tmHex(0xFAFAFB) * o01 + bot07 * o07 + bot14 * o14
-            let tbRim = black * o84 + black * o97 + SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
-                + SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26) * o07
-                + (yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)) * o14
+            var tbTop: SIMD4<Float> = white * o84
+            tbTop += platinum * o97
+            tbTop += tmHex(0xFAFAFB) * o01
+            tbTop += top07 * o07
+            tbTop += top14 * o14
+            var tbBot: SIMD4<Float> = white * o84
+            tbBot += platinum * o97
+            tbBot += tmHex(0xFAFAFB) * o01
+            tbBot += bot07 * o07
+            tbBot += bot14 * o14
+            let rim07 = SIMD4<Float>(0, 0, 0, isActive ? 0.42 : 0.26)
+            let rim14 = yosIsDark ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11) : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
+            var tbRim: SIMD4<Float> = black * o84
+            tbRim += black * o97
+            tbRim += SIMD4<Float>(0.36, 0.38, 0.42, 0.55) * o01
+            tbRim += rim07 * o07
+            tbRim += rim14 * o14
             let tbRimW: Float = 1.0 * o84 + 1.0 * o97 + 0.75 * o01 + 0.75 * o07 + 0.60 * o14
 
             let tbShape = CGRect(x: tbR.minX, y: tbR.minY, width: tbR.width, height: tbR.height + CGFloat(topR) * 2 + 2)
@@ -281,11 +293,13 @@ extension Lab12TimeMachineDesktop {
             }
 
             // Titlebar bottom separator line (omitted in 2009 Snow Leopard & 2014 Yosemite unified-toolbar Finder!)
-            let sepColor = black * o84
-                + tmHex(0x88888E) * o97
-                + tmHex(0x7A808A) * o01
-                + (isActive ? tmHex(0x8B8B90) : tmHex(0xB6B6BA)) * o07
-                + (yosIsDark ? tmHex(0x141518) : tmHex(0xB8B8BE)) * o14
+            let sep07Col = isActive ? tmHex(0x8B8B90) : tmHex(0xB6B6BA)
+            let sep14Col = yosIsDark ? tmHex(0x141518) : tmHex(0xB8B8BE)
+            var sepColor: SIMD4<Float> = black * o84
+            sepColor += tmHex(0x88888E) * o97
+            sepColor += tmHex(0x7A808A) * o01
+            sepColor += sep07Col * o07
+            sepColor += sep14Col * o14
             let sep07H: Float = hasUnifiedToolbar ? 0.0 : 1.0
             let sep14H: Float = hasUnifiedToolbar ? 0.0 : 0.75
             let sepH = CGFloat(1.0 * o84 + 0.0 * o97 + 0.75 * o01 + sep07H * o07 + sep14H * o14)
@@ -524,10 +538,14 @@ extension Lab12TimeMachineDesktop {
         let wHistTitle = w84 + w97 + w01 + w07
         let wAdaptTitle = w14 + w26
         let crossDark35 = !ctx.isLightMode && w07 > 0.1 && w14 > 0.1
-        let histTitle = (black * w84
-            + (isActive ? black : tmHex(0x6E6E74)) * w97
-            + (isActive ? tmHex(0x101218) : tmHex(0x8A8E98)) * w01
-            + (isActive ? tmHex(0x141416) : (crossDark35 ? tmHex(0x18181C) : tmHex(0x6E6E74))) * w07) / max(0.001, wHistTitle)
+        let t97Col = isActive ? black : tmHex(0x6E6E74)
+        let t01Col = isActive ? tmHex(0x101218) : tmHex(0x8A8E98)
+        let t07Col = isActive ? tmHex(0x141416) : (crossDark35 ? tmHex(0x18181C) : tmHex(0x6E6E74))
+        var histTitleSum: SIMD4<Float> = black * w84
+        histTitleSum += t97Col * w97
+        histTitleSum += t01Col * w01
+        histTitleSum += t07Col * w07
+        let histTitle = histTitleSum / max(0.001, wHistTitle)
         let adaptTitle = (col14 * w14 + col26 * w26) / max(0.001, wAdaptTitle)
         // Keep dark ink while Snow Leopard satin-silver still holds titlebar luminance above 0.46 sRGB (crosses at ~0.62)
         let titleCol: SIMD4<Float> = (wAdaptTitle > 0.62) ? adaptTitle : histTitle
