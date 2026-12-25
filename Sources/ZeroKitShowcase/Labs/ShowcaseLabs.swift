@@ -150,7 +150,22 @@ ZeroKit — One Metal canvas. Zero NSTextViews.
 public final class ShowcaseController: ZeroKitPageController {
     public weak var canvasView: ZeroKitCanvasView? {
         didSet {
-            canvasView?.renderHooks = ShowcaseRenderHooks.makeARExtrusionHooks()
+            var hooks = ShowcaseRenderHooks.makeARExtrusionHooks()
+            hooks.background = { [weak self] pass in
+                guard let self, self.activeTab == .infiniteCanvas,
+                      self.lab14Canvas.gpuBackdropEnabled,
+                      self.canvasGPUWave.isReady(for: pass.commandBuffer.device) else { return 0 }
+                return self.canvasGPUWave.encode(
+                    into: pass,
+                    isLightMode: self.canvasView?.isLightMode ?? false,
+                    cameraOrigin: self.lab14Canvas.camera.originWorldPt,
+                    cameraZoom: self.lab14Canvas.camera.zoom
+                )
+            }
+            canvasView?.renderHooks = hooks
+            if let dev = canvasView?.compositor.device, lab14Canvas.gpuBackdropEnabled {
+                _ = canvasGPUWave.warmUp(device: dev)
+            }
         }
     }
     public weak var hostWindow: NSWindow?
@@ -294,6 +309,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public let lab10Living = LivingTextAndXRayLab()
     public let lab11Controls = MacOSControlsLab()
     public let lab14Canvas = InfiniteCanvasWhiteboardBlueprint()
+    public let canvasGPUWave = CanvasGPUWaveBackdrop()
     public let lab13Calendar = Calendar36kLab()
 
     // Smooth 120Hz Liquid Glass top tab bar selection pill springs (snaps on first layout / resize)
@@ -481,7 +497,12 @@ public final class ShowcaseController: ZeroKitPageController {
                 eraProgress = lab12TimeMachine.eraProgress
             }
         case .infiniteCanvas:
-            if lab14Canvas.step(dt: dt, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { active = true }
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if lab14Canvas.step(dt: dt, reduceMotion: rm) { active = true }
+            if lab14Canvas.gpuBackdropEnabled, let dev = canvasView?.compositor.device, canvasGPUWave.isReady(for: dev), !rm {
+                canvasGPUWave.time += dt
+                active = true
+            }
         }
 
         if windowShatter.isActive {
@@ -658,6 +679,11 @@ public final class ShowcaseController: ZeroKitPageController {
         case .timeMachine:
             lab12TimeMachine.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
         case .infiniteCanvas:
+            let waveReady = lab14Canvas.gpuBackdropEnabled && canvasGPUWave.isReady(for: canvasView?.compositor.device)
+            lab14Canvas.gpuBackdropReady = waveReady
+            if waveReady {
+                ctx.skipDefaultBackdrop = true
+            }
             lab14Canvas.draw(into: ctx, boundsPt: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         }
 
@@ -3165,7 +3191,12 @@ public final class ShowcaseController: ZeroKitPageController {
             if isCalendarActive && lab13Calendar.handleAction(id: id) { return }
             if lab9Zipper.handleAction(id: id) { return }
             if lab10Living.handleAction(id: id) { return }
-            if activeTab == .infiniteCanvas && lab14Canvas.handleAction(id: id) { return }
+            if activeTab == .infiniteCanvas && lab14Canvas.handleAction(id: id) {
+                if id == "wb_toggle_gpu", lab14Canvas.gpuBackdropEnabled, let dev = canvasView?.compositor.device {
+                    _ = canvasGPUWave.warmUp(device: dev)
+                }
+                return
+            }
             if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
                 if id == "tm_toggle_vortex" || id == "tm_dd_sync_style" {
                     showEraScrubber = lab12TimeMachine.temporalVortexEnabled

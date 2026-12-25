@@ -1256,6 +1256,10 @@ private func runAgentInspect(args: [String]) throws {
             controller.lab7Motion.mode = .metaballs
         case (.infiniteCanvas, "stress"):
             controller.lab14Canvas.spawnStressCity(count: 500)
+        case (.infiniteCanvas, "gpu"):
+            controller.lab14Canvas.gpuBackdropEnabled = true
+            controller.canvasGPUWave.time = 1.4
+            _ = controller.canvasGPUWave.warmUp(device: canvas.compositor.device)
         case (.beyondCoreAnimation, "reflow"):
             controller.lab7Motion.mode = .reflow
             controller.lab10Living.set3DMode(false, immediate: true)

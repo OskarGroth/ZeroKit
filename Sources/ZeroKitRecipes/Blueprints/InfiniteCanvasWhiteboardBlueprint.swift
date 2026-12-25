@@ -59,14 +59,14 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         }
     }
 
-    public enum ShapeKind: String, Sendable, Equatable {
+    public enum ShapeKind: String, Codable, Sendable, Equatable {
         case rectangle
         case ellipse
         case stickyNote
         case frame
     }
 
-    public enum FillStyle: Int, CaseIterable, Sendable, Equatable {
+    public enum FillStyle: Int, CaseIterable, Codable, Sendable, Equatable {
         case glass = 0
         case solid = 1
         case outline = 2
@@ -84,7 +84,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         case nw, n, ne, e, se, s, sw, w
     }
 
-    public struct Shape: Identifiable, Equatable, Sendable {
+    public struct Shape: Identifiable, Codable, Equatable, Sendable {
         public let id: String
         public var kind: ShapeKind
         public var frameWorldPt: CGRect
@@ -109,7 +109,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         }
     }
 
-    public struct Arrow: Identifiable, Equatable, Sendable {
+    public struct Arrow: Identifiable, Codable, Equatable, Sendable {
         public let id: String
         public var fromWorldPt: CGPoint
         public var toWorldPt: CGPoint
@@ -137,7 +137,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         }
     }
 
-    public struct Stroke: Identifiable, Equatable, Sendable {
+    public struct Stroke: Identifiable, Codable, Equatable, Sendable {
         public let id: String
         public var pointsWorldPt: [CGPoint]
         public var colorIndex: Int
@@ -162,7 +162,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         }
     }
 
-    public struct BoardState: Equatable, Sendable {
+    public struct BoardState: Codable, Equatable, Sendable {
         public var shapes: [Shape]
         public var arrows: [Arrow]
         public var strokes: [Stroke]
@@ -197,6 +197,13 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     public var activeColorIndex: Int = 0
     public var activeFillStyle: FillStyle = .glass
     public var dashedArrows: Bool = false
+    public var snapEnabled: Bool = true
+    /// User toggle for the live GPU compute backdrop.
+    public var gpuBackdropEnabled: Bool = false
+    /// Set by the host when its GPU compute backdrop is actually compiled and ready to draw.
+    public var gpuBackdropReady: Bool = true
+    public var showMinimap: Bool = true
+    public private(set) var activeSnapGuides: [ZeroKitSnapEngine.Guide] = []
 
     /// Inline double-click text editing state (pure ZeroKitCore `TextEditorState`).
     public var editingShapeID: String? = nil
@@ -213,16 +220,21 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     private enum DragMode {
         case none
         case pan(lastScreenPt: CGPoint, lastTime: Double, velScreen: SIMD2<Float>)
+        case minimap
         case moveSelection(startWorldPt: CGPoint, baseState: BoardState)
         case resizeShape(shapeID: String, handle: ResizeHandle, startWorldPt: CGPoint, initialFrame: CGRect)
         case marquee
-        case createShape(id: String, kind: ShapeKind, startWorldPt: CGPoint)
+        case createShape(kind: ShapeKind, startWorldPt: CGPoint)
         case createArrow(startWorldPt: CGPoint, fromShapeID: String?)
-        case drawStroke(id: String)
+        case drawStroke
     }
 
     private var dragMode: DragMode = .none
+    private var provisionalShape: Shape? = nil
     private var provisionalArrow: Arrow? = nil
+    private var provisionalStroke: Stroke? = nil
+    private var frozenMinimapWorldBounds: CGRect? = nil
+    private var lastMinimapWorldBounds: CGRect = .zero
     private var lastBoundsPt: CGRect = CGRect(x: 0, y: 0, width: 1200, height: 760)
     private var nextIDCounter: Int = 100
     private var usedIDs: Set<String> = []
@@ -238,14 +250,69 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         registerDefaultShortcuts()
     }
 
-    private static func sanitized(_ state: BoardState) -> BoardState {
+    private static let maxSafeWorldCoord: CGFloat = 1_000_000
+
+    private static func isSafePoint(_ p: CGPoint) -> Bool {
+        p.x.isFinite && p.y.isFinite && abs(p.x) <= maxSafeWorldCoord && abs(p.y) <= maxSafeWorldCoord
+    }
+
+    private static func validateAndSanitize(_ state: BoardState) -> BoardState? {
         var seen = Set<String>()
         var shapes: [Shape] = []
-        for s in state.shapes where seen.insert(s.id).inserted { shapes.append(s) }
+        for s in state.shapes {
+            guard !s.id.isEmpty, seen.insert(s.id).inserted else { continue }
+            guard s.frameWorldPt.origin.x.isFinite, s.frameWorldPt.origin.y.isFinite,
+                  s.frameWorldPt.size.width.isFinite, s.frameWorldPt.size.height.isFinite,
+                  s.frameWorldPt.size.width > 0, s.frameWorldPt.size.height > 0 else {
+                return nil
+            }
+            let r = s.frameWorldPt.standardized
+            guard isSafePoint(r.origin),
+                  isSafePoint(CGPoint(x: r.maxX, y: r.maxY)),
+                  r.width <= maxSafeWorldCoord, r.height <= maxSafeWorldCoord else {
+                return nil
+            }
+            let clampedColor = max(0, min(Self.swatches.count - 1, s.colorIndex))
+            shapes.append(Shape(id: s.id, kind: s.kind, frameWorldPt: r, colorIndex: clampedColor, fillStyle: s.fillStyle, text: s.text))
+        }
         var arrows: [Arrow] = []
-        for a in state.arrows where seen.insert(a.id).inserted { arrows.append(a) }
+        for a in state.arrows {
+            guard !a.id.isEmpty, seen.insert(a.id).inserted else { continue }
+            guard isSafePoint(a.fromWorldPt), isSafePoint(a.toWorldPt) else { return nil }
+            let clampedColor = max(0, min(Self.swatches.count - 1, a.colorIndex))
+            arrows.append(Arrow(id: a.id, fromWorldPt: a.fromWorldPt, toWorldPt: a.toWorldPt, fromShapeID: a.fromShapeID, toShapeID: a.toShapeID, colorIndex: clampedColor, dashed: a.dashed))
+        }
         var strokes: [Stroke] = []
-        for st in state.strokes where seen.insert(st.id).inserted { strokes.append(st) }
+        for st in state.strokes {
+            guard !st.id.isEmpty, seen.insert(st.id).inserted else { continue }
+            guard st.widthWorldPt.isFinite, st.widthWorldPt > 0, st.widthWorldPt <= 200 else { return nil }
+            for p in st.pointsWorldPt where !isSafePoint(p) { return nil }
+            let clampedColor = max(0, min(Self.swatches.count - 1, st.colorIndex))
+            strokes.append(Stroke(id: st.id, pointsWorldPt: st.pointsWorldPt, colorIndex: clampedColor, widthWorldPt: st.widthWorldPt))
+        }
+        return BoardState(shapes: shapes, arrows: arrows, strokes: strokes)
+    }
+
+    private static func sanitized(_ state: BoardState) -> BoardState {
+        if let valid = validateAndSanitize(state) { return valid }
+        var seen = Set<String>()
+        var shapes: [Shape] = []
+        for s in state.shapes where !s.id.isEmpty && seen.insert(s.id).inserted {
+            let r = s.frameWorldPt.standardized
+            guard isSafePoint(r.origin), r.width.isFinite, r.height.isFinite, r.width > 0, r.height > 0,
+                  r.width <= maxSafeWorldCoord, r.height <= maxSafeWorldCoord else { continue }
+            shapes.append(Shape(id: s.id, kind: s.kind, frameWorldPt: r, colorIndex: max(0, min(Self.swatches.count - 1, s.colorIndex)), fillStyle: s.fillStyle, text: s.text))
+        }
+        var arrows: [Arrow] = []
+        for a in state.arrows where !a.id.isEmpty && seen.insert(a.id).inserted {
+            guard isSafePoint(a.fromWorldPt), isSafePoint(a.toWorldPt) else { continue }
+            arrows.append(a)
+        }
+        var strokes: [Stroke] = []
+        for st in state.strokes where !st.id.isEmpty && seen.insert(st.id).inserted {
+            guard st.widthWorldPt.isFinite, st.widthWorldPt > 0, st.pointsWorldPt.allSatisfy(isSafePoint) else { continue }
+            strokes.append(st)
+        }
         return BoardState(shapes: shapes, arrows: arrows, strokes: strokes)
     }
 
@@ -349,15 +416,74 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             return
         case .marquee:
             selection.cancelMarquee()
+        case .createShape:
+            provisionalShape = nil
         case .createArrow:
             provisionalArrow = nil
-        case .moveSelection, .resizeShape, .createShape, .drawStroke:
+        case .drawStroke:
+            provisionalStroke = nil
+        case .moveSelection, .resizeShape:
             history.sealCoalescingBoundary()
-        case .pan:
+        case .pan, .minimap:
             break
         }
+        activeSnapGuides.removeAll(keepingCapacity: true)
+        frozenMinimapWorldBounds = nil
         dragMode = .none
         isPanningOrDragging = false
+    }
+
+    /// Cancels an interrupted touch/pointer gesture (e.g. iOS touch cancel or pinch takeover)
+    /// without committing provisional shapes/arrows/strokes or launching pan inertia.
+    public func cancelPointerGesture() {
+        switch dragMode {
+        case .none:
+            return
+        case .pan:
+            camera.stopMotion()
+        case .marquee:
+            selection.cancelMarquee()
+        case .createShape:
+            provisionalShape = nil
+        case .createArrow:
+            provisionalArrow = nil
+        case .drawStroke:
+            provisionalStroke = nil
+        case .moveSelection, .resizeShape:
+            history.sealCoalescingBoundary()
+        case .minimap:
+            break
+        }
+        activeSnapGuides.removeAll(keepingCapacity: true)
+        frozenMinimapWorldBounds = nil
+        dragMode = .none
+        isPanningOrDragging = false
+    }
+
+    /// Exports the current board state as deterministic pretty-printed JSON (agent-readable & restorable).
+    public func exportJSON() -> String? {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? enc.encode(state) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Imports a JSON-encoded `BoardState`, validating finite safe geometry and recording a clean undo step.
+    @discardableResult
+    public func importJSON(_ json: String) -> Bool {
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(BoardState.self, from: data),
+              let clean = Self.validateAndSanitize(decoded) else {
+            return false
+        }
+        finishActiveGestureIfNeeded()
+        commitInlineEditIfNeeded()
+        for id in clean.allItemIDs { usedIDs.insert(id) }
+        selection.clearSelection()
+        history.record(clean, label: "Import JSON Board")
+        history.sealCoalescingBoundary()
+        fitAll(animated: true)
+        return true
     }
 
     private func registerDefaultShortcuts() {
@@ -756,6 +882,12 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         case "wb_arrow_dash":
             dashedArrows.toggle()
             return true
+        case "wb_toggle_gpu":
+            gpuBackdropEnabled.toggle()
+            return true
+        case "wb_toggle_snap":
+            snapEnabled.toggle()
+            return true
         default:
             return false
         }
@@ -783,6 +915,15 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         timestamp: Double = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
         guard lastBoundsPt.contains(screenPt) else { return false }
+        // Interactive minimap click/drag jumps camera smoothly across the infinite world (frozen bounds during drag)!
+        if showsMinimap && minimapRect(in: lastBoundsPt).contains(screenPt) {
+            commitInlineEditIfNeeded()
+            frozenMinimapWorldBounds = lastMinimapWorldBounds.isEmpty ? computeBoardWorldBounds() : lastMinimapWorldBounds
+            jumpCameraViaMinimap(screenPt: screenPt)
+            dragMode = .minimap
+            isPanningOrDragging = true
+            return true
+        }
         // Ignore clicks landing on floating HUD toolbars so `handleAction` handles them cleanly
         if isPointInHUD(screenPt) { return false }
 
@@ -861,19 +1002,15 @@ public final class InfiniteCanvasWhiteboardBlueprint {
 
         case .rectangle, .ellipse:
             let kind: ShapeKind = (activeTool == .ellipse) ? .ellipse : .rectangle
-            let id = makeID(kind == .ellipse ? "ellipse" : "rect")
-            var next = state
-            next.shapes.append(Shape(
-                id: id,
+            provisionalShape = Shape(
+                id: "__provisional_shape",
                 kind: kind,
                 frameWorldPt: CGRect(x: worldPt.x, y: worldPt.y, width: 2, height: 2),
                 colorIndex: activeColorIndex,
                 fillStyle: activeFillStyle,
                 text: ""
-            ))
-            history.record(next, label: "Add \(activeTool.title)", coalesceKey: "canvas.create.\(id)", timestamp: timestamp)
-            selection.handleClick(id: id, orderedIDs: next.allItemIDs, modifiers: [])
-            dragMode = .createShape(id: id, kind: kind, startWorldPt: worldPt)
+            )
+            dragMode = .createShape(kind: kind, startWorldPt: worldPt)
             isPanningOrDragging = true
             return true
 
@@ -912,11 +1049,8 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             return true
 
         case .draw:
-            let id = makeID("ink")
-            var next = state
-            next.strokes.append(Stroke(id: id, pointsWorldPt: [worldPt], colorIndex: activeColorIndex, widthWorldPt: 3.2))
-            history.record(next, label: "Freehand Draw", coalesceKey: "canvas.ink.\(id)", timestamp: timestamp)
-            dragMode = .drawStroke(id: id)
+            provisionalStroke = Stroke(id: "__provisional_ink", pointsWorldPt: [worldPt], colorIndex: activeColorIndex, widthWorldPt: 3.2)
+            dragMode = .drawStroke
             isPanningOrDragging = true
             return true
 
@@ -943,10 +1077,37 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             let smoothVel = prevVel * 0.45 + instVel * 0.55
             dragMode = .pan(lastScreenPt: local, lastTime: timestamp, velScreen: smoothVel)
 
+        case .minimap:
+            jumpCameraViaMinimap(screenPt: screenPt)
+
         case .moveSelection(let startWorld, let baseState):
-            let dx = worldPt.x - startWorld.x
-            let dy = worldPt.y - startWorld.y
+            var dx = worldPt.x - startWorld.x
+            var dy = worldPt.y - startWorld.y
             let sel = selection.selectedIDs
+
+            // Magnetic Smart Alignment Guides (Figma / tldraw style) against visible sibling shapes
+            var guides: [ZeroKitSnapEngine.Guide] = []
+            if snapEnabled {
+                var movingUnion = CGRect.null
+                for s in baseState.shapes where sel.contains(s.id) {
+                    let moved = s.frameWorldPt.offsetBy(dx: dx, dy: dy)
+                    movingUnion = movingUnion.isNull ? moved : movingUnion.union(moved)
+                }
+                if !movingUnion.isNull {
+                    let visWorld = camera.visibleWorldRect(viewportPt: lastBoundsPt.size, overscanPt: 120)
+                    let targets = baseState.shapes.compactMap { s -> CGRect? in
+                        guard !sel.contains(s.id), s.kind != .frame, visWorld.intersects(s.frameWorldPt) else { return nil }
+                        return s.frameWorldPt
+                    }
+                    let thresh = CGFloat(6.5 / max(0.2, camera.zoom))
+                    let snap = ZeroKitSnapEngine.snapMove(candidateRect: movingUnion, targets: targets, thresholdWorldPt: thresh)
+                    dx += snap.deltaX
+                    dy += snap.deltaY
+                    guides = snap.guides
+                }
+            }
+            activeSnapGuides = guides
+
             var next = baseState
             for i in next.shapes.indices where sel.contains(next.shapes[i].id) {
                 next.shapes[i].frameWorldPt = baseState.shapes[i].frameWorldPt.offsetBy(dx: dx, dy: dy)
@@ -979,6 +1140,30 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             case .sw: minX = min(maxX - minDim, initial.minX + dx); maxY = max(minY + minDim, initial.maxY + dy)
             case .w:  minX = min(maxX - minDim, initial.minX + dx)
             }
+            var guides: [ZeroKitSnapEngine.Guide] = []
+            if snapEnabled {
+                let visWorld = camera.visibleWorldRect(viewportPt: lastBoundsPt.size, overscanPt: 120)
+                let targets = state.shapes.compactMap { s -> CGRect? in
+                    guard s.id != shapeID, s.kind != .frame, visWorld.intersects(s.frameWorldPt) else { return nil }
+                    return s.frameWorldPt
+                }
+                let thresh = CGFloat(6.5 / max(0.2, camera.zoom))
+                if handle == .w || handle == .nw || handle == .sw {
+                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: minX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
+                    if maxX - r.snappedValue >= minDim { minX = r.snappedValue; if let g = r.guide { guides.append(g) } }
+                } else if handle == .e || handle == .ne || handle == .se {
+                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: maxX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
+                    if r.snappedValue - minX >= minDim { maxX = r.snappedValue; if let g = r.guide { guides.append(g) } }
+                }
+                if handle == .n || handle == .nw || handle == .ne {
+                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: minY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
+                    if maxY - r.snappedValue >= minDim { minY = r.snappedValue; if let g = r.guide { guides.append(g) } }
+                } else if handle == .s || handle == .sw || handle == .se {
+                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: maxY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
+                    if r.snappedValue - minY >= minDim { maxY = r.snappedValue; if let g = r.guide { guides.append(g) } }
+                }
+            }
+            activeSnapGuides = guides
             var next = state
             if let idx = next.shapes.firstIndex(where: { $0.id == shapeID }) {
                 next.shapes[idx].frameWorldPt = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
@@ -1002,18 +1187,14 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             }
             selection.updateMarquee(to: worldPt, itemFrames: frames)
 
-        case .createShape(let id, _, let startWorld):
+        case .createShape(_, let startWorld):
             let rect = CGRect(
                 x: min(startWorld.x, worldPt.x),
                 y: min(startWorld.y, worldPt.y),
                 width: max(48, abs(worldPt.x - startWorld.x)),
                 height: max(36, abs(worldPt.y - startWorld.y))
             )
-            var next = state
-            if let idx = next.shapes.firstIndex(where: { $0.id == id }) {
-                next.shapes[idx].frameWorldPt = rect
-                history.record(next, label: "Add Shape", coalesceKey: "canvas.create.\(id)", timestamp: timestamp)
-            }
+            provisionalShape?.frameWorldPt = rect
 
         case .createArrow(_, let fromShapeID):
             let toShape = hitTestShape(atWorldPt: worldPt, includeFrames: false)
@@ -1021,16 +1202,12 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             provisionalArrow?.toWorldPt = worldPt
             provisionalArrow?.toShapeID = boundTarget
 
-        case .drawStroke(let id):
-            var next = state
-            if let idx = next.strokes.firstIndex(where: { $0.id == id }) {
-                let minDist = CGFloat(max(1.5, 2.5 / max(0.25, camera.zoom)))
-                if let last = next.strokes[idx].pointsWorldPt.last {
-                    let dist = hypot(worldPt.x - last.x, worldPt.y - last.y)
-                    if dist >= minDist {
-                        next.strokes[idx].pointsWorldPt.append(worldPt)
-                        history.record(next, label: "Freehand Draw", coalesceKey: "canvas.ink.\(id)", timestamp: timestamp)
-                    }
+        case .drawStroke:
+            let minDist = CGFloat(max(1.5, 2.5 / max(0.25, camera.zoom)))
+            if let last = provisionalStroke?.pointsWorldPt.last {
+                let dist = hypot(worldPt.x - last.x, worldPt.y - last.y)
+                if dist >= minDist {
+                    provisionalStroke?.pointsWorldPt.append(worldPt)
                 }
             }
         }
@@ -1040,19 +1217,44 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         switch dragMode {
         case .pan(_, _, let vel):
             camera.endPan(velocityScreenPtPerSec: vel)
-        case .moveSelection, .resizeShape, .drawStroke:
+        case .moveSelection, .resizeShape:
             history.sealCoalescingBoundary()
-        case .createShape(let id, _, _):
-            // If user just clicked without dragging, give the shape a clean default size!
-            var next = state
-            if let idx = next.shapes.firstIndex(where: { $0.id == id }),
-               next.shapes[idx].frameWorldPt.width < 12 && next.shapes[idx].frameWorldPt.height < 12 {
-                let o = next.shapes[idx].frameWorldPt.origin
-                next.shapes[idx].frameWorldPt = CGRect(x: o.x - 90, y: o.y - 52, width: 180, height: 104)
-                history.record(next, label: "Add Shape", coalesceKey: "canvas.create.\(id)")
+        case .createShape(let kind, _):
+            if var draft = provisionalShape {
+                if draft.frameWorldPt.width < 12 && draft.frameWorldPt.height < 12 {
+                    let o = draft.frameWorldPt.origin
+                    draft.frameWorldPt = CGRect(x: o.x - 90, y: o.y - 52, width: 180, height: 104)
+                }
+                let committedID = makeID(kind == .ellipse ? "ellipse" : "rect")
+                var next = state
+                next.shapes.append(Shape(
+                    id: committedID,
+                    kind: draft.kind,
+                    frameWorldPt: draft.frameWorldPt,
+                    colorIndex: draft.colorIndex,
+                    fillStyle: draft.fillStyle,
+                    text: draft.text
+                ))
+                history.record(next, label: "Add Shape")
+                history.sealCoalescingBoundary()
+                selection.handleClick(id: committedID, orderedIDs: next.allItemIDs, modifiers: [])
             }
-            history.sealCoalescingBoundary()
+            provisionalShape = nil
             activeTool = .select
+        case .drawStroke:
+            if let draft = provisionalStroke, draft.pointsWorldPt.count >= 2 {
+                let committedID = makeID("ink")
+                var next = state
+                next.strokes.append(Stroke(
+                    id: committedID,
+                    pointsWorldPt: draft.pointsWorldPt,
+                    colorIndex: draft.colorIndex,
+                    widthWorldPt: draft.widthWorldPt
+                ))
+                history.record(next, label: "Freehand Draw")
+                history.sealCoalescingBoundary()
+            }
+            provisionalStroke = nil
         case .createArrow(let startWorld, _):
             // Only commit valid arrows into history so accidental taps/cancels never pollute undo/redo!
             if let draft = provisionalArrow,
@@ -1076,9 +1278,11 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             activeTool = .select
         case .marquee:
             selection.endMarquee()
-        case .none:
+        case .minimap, .none:
             break
         }
+        activeSnapGuides.removeAll(keepingCapacity: true)
+        frozenMinimapWorldBounds = nil
         dragMode = .none
         isPanningOrDragging = false
     }
@@ -1194,24 +1398,61 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         return CGPoint(x: cx + dx * t, y: cy + dy * t)
     }
 
+    private var showsZoomPill: Bool { lastBoundsPt.width >= 860 }
+    private var showsMinimap: Bool { showMinimap && lastBoundsPt.width >= 860 }
+    private var isCompactStyleBar: Bool { lastBoundsPt.width < 560 }
+
     private func dockRect(in boundsPt: CGRect) -> CGRect {
-        let w: CGFloat = min(boundsPt.width - 32, 464)
+        let w: CGFloat = min(boundsPt.width - 24, 464)
         return CGRect(x: boundsPt.midX - w * 0.5, y: boundsPt.maxY - 62, width: w, height: 48)
     }
 
     private func styleBarRect(in boundsPt: CGRect) -> CGRect {
-        let w: CGFloat = min(boundsPt.width - 32, 434)
-        return CGRect(x: boundsPt.maxX - w - 16, y: boundsPt.minY + 14, width: w, height: 40)
+        let maxW: CGFloat = boundsPt.width < 560 ? min(boundsPt.width - 24, 332) : min(boundsPt.width - 32, 486)
+        return CGRect(x: boundsPt.maxX - maxW - 12, y: boundsPt.minY + 12, width: maxW, height: 40)
     }
 
     private func zoomPillRect(in boundsPt: CGRect) -> CGRect {
-        CGRect(x: boundsPt.minX + 16, y: boundsPt.maxY - 54, width: 288, height: 40)
+        CGRect(x: boundsPt.minX + 16, y: boundsPt.maxY - 54, width: 240, height: 40)
     }
 
-    private func isPointInHUD(_ pt: CGPoint) -> Bool {
+    private func minimapRect(in boundsPt: CGRect) -> CGRect {
+        CGRect(x: boundsPt.maxX - 180, y: boundsPt.maxY - 120, width: 164, height: 104)
+    }
+
+    private func computeBoardWorldBounds() -> CGRect {
+        var union = camera.visibleWorldRect(viewportPt: lastBoundsPt.size, overscanPt: 0)
+        for s in state.shapes {
+            union = union.union(s.frameWorldPt)
+        }
+        return union.insetBy(dx: -80, dy: -80)
+    }
+
+    private func jumpCameraViaMinimap(screenPt: CGPoint) {
+        let mm = minimapRect(in: lastBoundsPt)
+        let pad: CGFloat = 8
+        let inner = mm.insetBy(dx: pad, dy: pad)
+        let worldBounds = frozenMinimapWorldBounds ?? (lastMinimapWorldBounds.isEmpty ? computeBoardWorldBounds() : lastMinimapWorldBounds)
+        guard inner.width > 4, inner.height > 4, worldBounds.width > 1, worldBounds.height > 1 else { return }
+        let fx = max(0, min(1, (screenPt.x - inner.minX) / inner.width))
+        let fy = max(0, min(1, (screenPt.y - inner.minY) / inner.height))
+        let targetWorldCenter = CGPoint(
+            x: worldBounds.minX + fx * worldBounds.width,
+            y: worldBounds.minY + fy * worldBounds.height
+        )
+        let z = CGFloat(max(camera.minZoom, camera.zoom))
+        camera.stopMotion()
+        camera.originWorldPt = CGPoint(
+            x: targetWorldCenter.x - (lastBoundsPt.width * 0.5) / z,
+            y: targetWorldCenter.y - (lastBoundsPt.height * 0.5) / z
+        )
+    }
+
+    public func isPointInHUD(_ pt: CGPoint) -> Bool {
         dockRect(in: lastBoundsPt).contains(pt)
             || styleBarRect(in: lastBoundsPt).contains(pt)
-            || zoomPillRect(in: lastBoundsPt).contains(pt)
+            || (showsZoomPill && zoomPillRect(in: lastBoundsPt).contains(pt))
+            || (showsMinimap && minimapRect(in: lastBoundsPt).contains(pt))
     }
 
     // MARK: - 120 Hz Metal Render Scene Builder
@@ -1227,36 +1468,48 @@ public final class InfiniteCanvasWhiteboardBlueprint {
 
         let isLight = ctx.isLightMode
         let z = CGFloat(camera.zoom)
-        let canvasBg = isLight ? SIMD4<Float>(0.965, 0.968, 0.978, 1.0) : SIMD4<Float>(0.075, 0.082, 0.098, 1.0)
-        ctx.addRect(boundsPt, radiusPt: 0, fill: canvasBg, clipPt: boundsPt, layer: .baseChrome)
+        if !(gpuBackdropEnabled && gpuBackdropReady) {
+            let canvasBg = isLight ? SIMD4<Float>(0.965, 0.968, 0.978, 1.0) : SIMD4<Float>(0.075, 0.082, 0.098, 1.0)
+            ctx.addRect(boundsPt, radiusPt: 0, fill: canvasBg, clipPt: boundsPt, layer: .baseChrome)
+        }
 
         // Register horizontal scroll zone covering the canvas so macOS 2-finger trackpad delivers both X and Y pan!
         ctx.registerScrollZone(id: "lab14_canvas_hscroll", rectPt: boundsPt, isHorizontal: true)
 
-        // 1. Adaptive LOD infinite world dot grid
+        // 1. Adaptive LOD infinite world dot grid (independently bounded X/Y loops with strict progress guards)
         let visWorld = camera.visibleWorldRect(viewportPt: boundsPt.size, overscanPt: 48)
         let stepW = camera.adaptiveGridStep(baseWorldStep: 28, minScreenStepPt: 22)
-        let startX = floor(visWorld.minX / stepW) * stepW
-        let startY = floor(visWorld.minY / stepW) * stepW
-        let dotCol = isLight ? SIMD4<Float>(0.10, 0.14, 0.22, 0.16) : SIMD4<Float>(0.78, 0.84, 0.96, 0.16)
-        let majorCol = isLight ? SIMD4<Float>(0.10, 0.14, 0.22, 0.30) : SIMD4<Float>(0.78, 0.84, 0.96, 0.30)
-        let majorStep = stepW * 4
-        var wx = startX
-        var dots = 0
-        while wx <= visWorld.maxX && dots < 1600 {
-            let isMajorX = abs(wx.truncatingRemainder(dividingBy: majorStep)) < 0.5
-            var wy = startY
-            while wy <= visWorld.maxY && dots < 1600 {
-                let sp = camera.worldToScreen(CGPoint(x: wx, y: wy))
-                let px = boundsPt.minX + sp.x
-                let py = boundsPt.minY + sp.y
-                let isMajor = isMajorX && abs(wy.truncatingRemainder(dividingBy: majorStep)) < 0.5
-                let r: CGFloat = isMajor ? 1.5 : 1.0
-                ctx.addRect(CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2), radiusPt: Float(r), fill: isMajor ? majorCol : dotCol, clipPt: boundsPt, layer: .baseChrome)
-                wy += stepW
-                dots += 1
+        if stepW.isFinite && stepW > 0 && visWorld.minX.isFinite && visWorld.maxX.isFinite && visWorld.minY.isFinite && visWorld.maxY.isFinite {
+            let startX = floor(visWorld.minX / stepW) * stepW
+            let startY = floor(visWorld.minY / stepW) * stepW
+            let dotCol = isLight ? SIMD4<Float>(0.10, 0.14, 0.22, 0.16) : SIMD4<Float>(0.78, 0.84, 0.96, 0.16)
+            let majorCol = isLight ? SIMD4<Float>(0.10, 0.14, 0.22, 0.30) : SIMD4<Float>(0.78, 0.84, 0.96, 0.30)
+            let majorStep = stepW * 4
+            var wx = startX
+            var dots = 0
+            var xIter = 0
+            while wx <= visWorld.maxX && dots < 1600 && xIter < 128 {
+                let isMajorX = abs(wx.truncatingRemainder(dividingBy: majorStep)) < 0.5
+                var wy = startY
+                var yIter = 0
+                while wy <= visWorld.maxY && dots < 1600 && yIter < 128 {
+                    let sp = camera.worldToScreen(CGPoint(x: wx, y: wy))
+                    let px = boundsPt.minX + sp.x
+                    let py = boundsPt.minY + sp.y
+                    let isMajor = isMajorX && abs(wy.truncatingRemainder(dividingBy: majorStep)) < 0.5
+                    let r: CGFloat = isMajor ? 1.5 : 1.0
+                    ctx.addRect(CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2), radiusPt: Float(r), fill: isMajor ? majorCol : dotCol, clipPt: boundsPt, layer: .baseChrome)
+                    let nextWY = wy + stepW
+                    guard nextWY > wy else { break }
+                    wy = nextWY
+                    dots += 1
+                    yIter += 1
+                }
+                let nextWX = wx + stepW
+                guard nextWX > wx else { break }
+                wx = nextWX
+                xIter += 1
             }
-            wx += stepW
         }
 
         let st = state
@@ -1339,15 +1592,17 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             }
         }
 
-        // 4. Non-frame Shapes & Sticky Notes (viewport-culled!)
+        // 4. Non-frame Shapes & Sticky Notes (viewport-culled, including live provisional draft shape!)
         editingTextRectPt = nil
-        for shape in st.shapes where shape.kind != .frame && visWorld.intersects(shape.frameWorldPt) {
+        let shapesToDraw = provisionalShape.map { st.shapes + [$0] } ?? st.shapes
+        for shape in shapesToDraw where shape.kind != .frame && visWorld.intersects(shape.frameWorldPt) {
             visibleCount += 1
             drawShape(shape, into: ctx, boundsPt: boundsPt, z: z, isLight: isLight, isSelected: selection.isSelected(shape.id), isHovered: hoveredID == shape.id)
         }
 
-        // 5. Mode 11 Analytical GPU Freehand Ink Polylines (viewport-culled!)
-        for stroke in st.strokes where stroke.pointsWorldPt.count >= 2 && visWorld.intersects(stroke.worldBounds) {
+        // 5. Mode 11 Analytical GPU Freehand Ink Polylines (viewport-culled, including live provisional stroke!)
+        let strokesToDraw = provisionalStroke.map { st.strokes + [$0] } ?? st.strokes
+        for stroke in strokesToDraw where stroke.pointsWorldPt.count >= 2 && visWorld.intersects(stroke.worldBounds) {
             visibleCount += 1
             let isSel = selection.isSelected(stroke.id)
             let sw = Self.swatches[max(0, min(Self.swatches.count - 1, stroke.colorIndex))].color
@@ -1385,6 +1640,28 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             if mScreen.width > 1 || mScreen.height > 1 {
                 let ac = ctx.palette.accent
                 ctx.addRect(mScreen, radiusPt: 4, fill: SIMD4(ac.x, ac.y, ac.z, 0.14), border: SIMD4(ac.x, ac.y, ac.z, 0.90), borderWidthPt: 1.25, clipPt: boundsPt, layer: .overlay)
+            }
+        }
+
+        // 7b. Magnetic Smart Alignment Guides (glowing coral-magenta GPU lines during drag/resize!)
+        if !activeSnapGuides.isEmpty {
+            let guideCol = SIMD4<Float>(1.0, 0.24, 0.52, 0.95)
+            for g in activeSnapGuides {
+                let p0: CGPoint
+                let p1: CGPoint
+                switch g.axis {
+                case .vertical:
+                    let s0 = camera.worldToScreen(CGPoint(x: g.positionWorldPt, y: g.spanMinWorldPt))
+                    let s1 = camera.worldToScreen(CGPoint(x: g.positionWorldPt, y: g.spanMaxWorldPt))
+                    p0 = CGPoint(x: boundsPt.minX + s0.x, y: boundsPt.minY + s0.y)
+                    p1 = CGPoint(x: boundsPt.minX + s1.x, y: boundsPt.minY + s1.y)
+                case .horizontal:
+                    let s0 = camera.worldToScreen(CGPoint(x: g.spanMinWorldPt, y: g.positionWorldPt))
+                    let s1 = camera.worldToScreen(CGPoint(x: g.spanMaxWorldPt, y: g.positionWorldPt))
+                    p0 = CGPoint(x: boundsPt.minX + s0.x, y: boundsPt.minY + s0.y)
+                    p1 = CGPoint(x: boundsPt.minX + s1.x, y: boundsPt.minY + s1.y)
+                }
+                ctx.addLine(from: p0, to: p1, widthPt: 1.35, color: guideCol, glowRadiusPt: 2.0, clipPt: boundsPt, layer: .overlay)
             }
         }
 
@@ -1633,13 +1910,15 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             ))
         }
 
-        // B. Top-Right Floating Liquid Glass Style & Action Bar
+        // B. Top-Right Floating Liquid Glass Style & Action Bar (adapts cleanly on compact phone widths!)
         let bar = styleBarRect(in: boundsPt)
         ctx.addSoftShadow(bar, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
         ctx.addLiquidGlass(bar, radiusPt: 20, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
 
         var x = bar.minX + 12
-        for (idx, sw) in Self.swatches.enumerated() {
+        let swatchLimit = isCompactStyleBar ? 4 : Self.swatches.count
+        for idx in 0..<swatchLimit {
+            let sw = Self.swatches[idx]
             let sid = "wb_color_\(idx)"
             let r = CGRect(x: x, y: bar.midY - 9, width: 18, height: 18)
             let isSel = (activeColorIndex == idx)
@@ -1648,16 +1927,18 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             x += 23
         }
         x += 6
-        for style in FillStyle.allCases {
-            let fid = "wb_fill_\(style.rawValue)"
-            let r = CGRect(x: x, y: bar.midY - 12, width: 42, height: 24)
-            let isSel = (activeFillStyle == style)
-            ctx.addRect(r, radiusPt: 12, fill: isSel ? ctx.palette.accent : (hoveredID == fid ? hoverFill : SIMD4(0, 0, 0, 0)), clipPt: bar, layer: .overlay)
-            drawCenteredLabel(style.label, in: r, yPt: r.minY + 6, role: .medium, sizePt: 10.5, color: isSel ? SIMD4(1, 1, 1, 1) : hudInk, clipPt: bar, into: ctx)
-            ctx.registerHit(HitRegion(id: fid, rectPt: r, clipRectPt: bar, zOrder: 80, role: .button, label: "\(style.label) Fill Style", isSelected: isSel))
-            x += 44
+        if !isCompactStyleBar {
+            for style in FillStyle.allCases {
+                let fid = "wb_fill_\(style.rawValue)"
+                let r = CGRect(x: x, y: bar.midY - 12, width: 42, height: 24)
+                let isSel = (activeFillStyle == style)
+                ctx.addRect(r, radiusPt: 12, fill: isSel ? ctx.palette.accent : (hoveredID == fid ? hoverFill : SIMD4(0, 0, 0, 0)), clipPt: bar, layer: .overlay)
+                drawCenteredLabel(style.label, in: r, yPt: r.minY + 6, role: .medium, sizePt: 10.5, color: isSel ? SIMD4(1, 1, 1, 1) : hudInk, clipPt: bar, into: ctx)
+                ctx.registerHit(HitRegion(id: fid, rectPt: r, clipRectPt: bar, zOrder: 80, role: .button, label: "\(style.label) Fill Style", isSelected: isSel))
+                x += 44
+            }
+            x += 4
         }
-        x += 4
         let iconButtons: [(id: String, sym: String, label: String, enabled: Bool)] = [
             ("wb_undo", "arrow.uturn.backward", "Undo", history.canUndo),
             ("wb_redo", "arrow.uturn.forward", "Redo", history.canRedo),
@@ -1673,33 +1954,85 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             ctx.registerHit(HitRegion(id: btn.id, rectPt: r, clipRectPt: bar, zOrder: 80, role: .button, label: btn.label, isEnabled: btn.enabled))
             x += 28
         }
-        let stressRect = CGRect(x: x + 2, y: bar.midY - 12, width: 54, height: 24)
-        ctx.addRect(stressRect, radiusPt: 12, fill: hoveredID == "wb_stress_500" ? ctx.palette.accent : SIMD4(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.16 : 0.24), clipPt: bar, layer: .overlay)
-        drawCenteredLabel("+500", in: stressRect, yPt: stressRect.minY + 6, role: .semibold, sizePt: 10.5, color: hoveredID == "wb_stress_500" ? SIMD4(1, 1, 1, 1) : (isLight ? ctx.palette.accent : hudInk), clipPt: bar, into: ctx)
-        ctx.registerHit(HitRegion(id: "wb_stress_500", rectPt: stressRect, clipRectPt: bar, zOrder: 80, role: .button, label: "Spawn 500 Shapes Stress Test"))
-
-        // C. Bottom-Left Zoom + Viewport Culling Telemetry Pill
-        let zp = zoomPillRect(in: boundsPt)
-        ctx.addSoftShadow(zp, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
-        ctx.addLiquidGlass(zp, radiusPt: 20, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
-
-        let zoomBtns: [(id: String, text: String, w: CGFloat, label: String)] = [
-            ("wb_zoom_out", "−", 26, "Zoom Out"),
-            ("wb_zoom_reset", "\(Int((camera.zoom * 100).rounded()))%", 48, "Reset Zoom 100%"),
-            ("wb_zoom_in", "+", 26, "Zoom In"),
-            ("wb_fit_all", "Fit", 36, "Fit All to View")
-        ]
-        var zx = zp.minX + 8
-        for zb in zoomBtns {
-            let r = CGRect(x: zx, y: zp.midY - 12, width: zb.w, height: 24)
-            if hoveredID == zb.id {
-                ctx.addRect(r, radiusPt: 12, fill: hoverFill, clipPt: zp, layer: .overlay)
-            }
-            drawCenteredLabel(zb.text, in: r, yPt: r.minY + 5.5, role: .semibold, sizePt: 11, color: hudInk, clipPt: zp, into: ctx)
-            ctx.registerHit(HitRegion(id: zb.id, rectPt: r, clipRectPt: zp, zOrder: 80, role: .button, label: zb.label))
-            zx += zb.w + 2
+        let stressRect = CGRect(x: x + 2, y: bar.midY - 12, width: 52, height: 24)
+        if stressRect.maxX <= bar.maxX - 6 {
+            ctx.addRect(stressRect, radiusPt: 12, fill: hoveredID == "wb_stress_500" ? ctx.palette.accent : SIMD4(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.16 : 0.24), clipPt: bar, layer: .overlay)
+            drawCenteredLabel("+500", in: stressRect, yPt: stressRect.minY + 6, role: .semibold, sizePt: 10.5, color: hoveredID == "wb_stress_500" ? SIMD4(1, 1, 1, 1) : (isLight ? ctx.palette.accent : hudInk), clipPt: bar, into: ctx)
+            ctx.registerHit(HitRegion(id: "wb_stress_500", rectPt: stressRect, clipRectPt: bar, zOrder: 80, role: .button, label: "Spawn 500 Shapes Stress Test"))
         }
-        let cullText = "\(lastVisibleCount)/\(lastTotalCount) visible"
-        ctx.drawText(cullText, xPt: Float(zx + 6), yPt: Float(zp.midY - 6), role: .mono, sizePt: 10, color: hudSubInk, maxWidthPt: max(40, zp.maxX - zx - 14), clipPt: zp, layer: .overlay)
+
+        let gpuRect = CGRect(x: stressRect.maxX + 6, y: bar.midY - 12, width: 46, height: 24)
+        if !isCompactStyleBar && gpuRect.maxX <= bar.maxX - 6 {
+            let gpuFill: SIMD4<Float> = gpuBackdropEnabled
+                ? SIMD4(0.95, 0.34, 0.62, 1.0)
+                : (hoveredID == "wb_toggle_gpu" ? hoverFill : SIMD4(0.5, 0.5, 0.56, isLight ? 0.14 : 0.20))
+            ctx.addRect(gpuRect, radiusPt: 12, fill: gpuFill, clipPt: bar, layer: .overlay)
+            drawCenteredLabel("GPU", in: gpuRect, yPt: gpuRect.minY + 6, role: .semibold, sizePt: 10.5, color: gpuBackdropEnabled ? SIMD4(1, 1, 1, 1) : hudInk, clipPt: bar, into: ctx)
+            ctx.registerHit(HitRegion(id: "wb_toggle_gpu", rectPt: gpuRect, clipRectPt: bar, zOrder: 80, role: .toggle, label: "Live GPU Compute Backdrop", isSelected: gpuBackdropEnabled))
+        }
+
+        // C. Bottom-Left Zoom + Viewport Culling Telemetry Pill (desktop/iPad widths >= 860pt so it never overlaps dock!)
+        if showsZoomPill {
+            let zp = zoomPillRect(in: boundsPt)
+            ctx.addSoftShadow(zp, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
+            ctx.addLiquidGlass(zp, radiusPt: 20, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+
+            let zoomBtns: [(id: String, text: String, w: CGFloat, label: String)] = [
+                ("wb_zoom_out", "−", 24, "Zoom Out"),
+                ("wb_zoom_reset", "\(Int((camera.zoom * 100).rounded()))%", 44, "Reset Zoom 100%"),
+                ("wb_zoom_in", "+", 24, "Zoom In"),
+                ("wb_fit_all", "Fit", 32, "Fit All to View")
+            ]
+            var zx = zp.minX + 8
+            for zb in zoomBtns {
+                let r = CGRect(x: zx, y: zp.midY - 12, width: zb.w, height: 24)
+                if hoveredID == zb.id {
+                    ctx.addRect(r, radiusPt: 12, fill: hoverFill, clipPt: zp, layer: .overlay)
+                }
+                drawCenteredLabel(zb.text, in: r, yPt: r.minY + 5.5, role: .semibold, sizePt: 11, color: hudInk, clipPt: zp, into: ctx)
+                ctx.registerHit(HitRegion(id: zb.id, rectPt: r, clipRectPt: zp, zOrder: 80, role: .button, label: zb.label))
+                zx += zb.w + 2
+            }
+            let cullText = "\(lastVisibleCount)/\(lastTotalCount) vis"
+            ctx.drawText(cullText, xPt: Float(zx + 6), yPt: Float(zp.midY - 6), role: .mono, sizePt: 10, color: hudSubInk, maxWidthPt: max(40, zp.maxX - zx - 10), clipPt: zp, layer: .overlay)
+        }
+
+        // D. Bottom-Right Interactive Liquid Glass Minimap (desktop / iPad viewports >= 860pt; frozen transform during drag!)
+        if showsMinimap {
+            let mm = minimapRect(in: boundsPt)
+            ctx.addSoftShadow(mm, radiusPt: 14, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.34), clipPt: boundsPt, layer: .overlay)
+            ctx.addLiquidGlass(mm, radiusPt: 14, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+            let inner = mm.insetBy(dx: 8, dy: 8)
+            let worldB = frozenMinimapWorldBounds ?? computeBoardWorldBounds()
+            lastMinimapWorldBounds = worldB
+            let sx = inner.width / max(1, worldB.width)
+            let sy = inner.height / max(1, worldB.height)
+            let stShapes = state.shapes
+            let stepStride = max(1, stShapes.count / 400)
+            var idx = 0
+            while idx < stShapes.count {
+                let s = stShapes[idx]
+                idx += stepStride
+                guard s.kind != .frame else { continue }
+                let rx = inner.minX + (s.frameWorldPt.minX - worldB.minX) * sx
+                let ry = inner.minY + (s.frameWorldPt.minY - worldB.minY) * sy
+                let rw = max(2.5, s.frameWorldPt.width * sx)
+                let rh = max(2.0, s.frameWorldPt.height * sy)
+                let sw = Self.swatches[max(0, min(Self.swatches.count - 1, s.colorIndex))].color
+                ctx.addRect(CGRect(x: rx, y: ry, width: rw, height: rh), radiusPt: 1.5, fill: SIMD4(sw.x, sw.y, sw.z, 0.72), clipPt: inner, layer: .overlay)
+            }
+            // Live viewport rectangle
+            let vis = camera.visibleWorldRect(viewportPt: boundsPt.size, overscanPt: 0)
+            let vx = inner.minX + (vis.minX - worldB.minX) * sx
+            let vy = inner.minY + (vis.minY - worldB.minY) * sy
+            let vw = max(8, vis.width * sx)
+            let vh = max(6, vis.height * sy)
+            let vpRect = CGRect(x: vx, y: vy, width: vw, height: vh).intersection(inner)
+            if !vpRect.isEmpty {
+                let ac = ctx.palette.accent
+                ctx.addRect(vpRect, radiusPt: 3, fill: SIMD4(ac.x, ac.y, ac.z, 0.14), border: SIMD4(ac.x, ac.y, ac.z, 0.92), borderWidthPt: 1.25, clipPt: inner, layer: .overlay)
+            }
+            ctx.registerHit(HitRegion(id: "wb_minimap", rectPt: mm, clipRectPt: boundsPt, zOrder: 80, role: .group, label: "Canvas Minimap"))
+        }
     }
 }

@@ -5,6 +5,7 @@ import XCTest
 import ZeroKitCore
 import ZeroKitMac
 import ZeroKitRecipes
+import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd
 
@@ -1120,5 +1121,97 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         reloaded.handlePointerUp()
         let ids = reloaded.state.allItemIDs
         XCTAssertEqual(ids.count, Set(ids).count, "All whiteboard IDs must stay globally unique after reload")
+    }
+
+    @MainActor
+    func testWave6SnapEngineMinimapJSONAndGPUWaveCanvas() throws {
+        // 1. ZeroKitSnapEngine magnetic move & edge resize alignment guides
+        let sibling = CGRect(x: 300, y: 200, width: 160, height: 100) // minX=300, midX=380, maxX=460, minY=200, midY=250, maxY=300
+        let moving = CGRect(x: 304, y: 410, width: 160, height: 80)   // 4pt away from sibling.minX=300
+        let snapRes = ZeroKitSnapEngine.snapMove(candidateRect: moving, targets: [sibling], thresholdWorldPt: 6.5)
+        XCTAssertEqual(snapRes.snappedRect.minX, 300, accuracy: 1e-4, "Moving shape must magnetically snap left edge to sibling")
+        XCTAssertEqual(snapRes.guides.count, 1)
+        XCTAssertEqual(snapRes.guides.first?.axis, .vertical)
+        XCTAssertEqual(snapRes.guides.first?.positionWorldPt ?? -1, 300, accuracy: 1e-4)
+
+        let edgeSnap = ZeroKitSnapEngine.snapEdge(valueWorldPt: 457, axis: .vertical, targets: [sibling], thresholdWorldPt: 6.5, activeSpanMin: 400, activeSpanMax: 480)
+        XCTAssertEqual(edgeSnap.snappedValue, 460, accuracy: 1e-4)
+        XCTAssertNotNil(edgeSnap.guide)
+
+        // Non-finite inputs must never produce NaN guides
+        let nanSnap = ZeroKitSnapEngine.snapMove(candidateRect: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 50), targets: [sibling], thresholdWorldPt: 6.5)
+        XCTAssertTrue(nanSnap.guides.isEmpty)
+
+        // 2. Whiteboard JSON export/import roundtrip + Minimap interaction + GPU backdrop toggle
+        let wb = InfiniteCanvasWhiteboardBlueprint()
+        let json = try XCTUnwrap(wb.exportJSON())
+        XCTAssertTrue(json.contains("card_core"))
+        let wb2 = InfiniteCanvasWhiteboardBlueprint(initialState: .init(shapes: [], arrows: [], strokes: []))
+        XCTAssertTrue(wb2.importJSON(json))
+        XCTAssertEqual(wb2.state.shapes.count, wb.state.shapes.count)
+        XCTAssertEqual(wb2.state.arrows.count, wb.state.arrows.count)
+        XCTAssertEqual(wb2.state.strokes.count, wb.state.strokes.count)
+        XCTAssertFalse(wb2.importJSON("{invalid json"))
+
+        // Minimap click jumps camera cleanly
+        let harness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 1200, height: 760),
+            buildScene: { ctx, vp, hoveredID, _, focusedID in
+                wb.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hoveredID, focusedID: focusedID)
+            },
+            onAction: { id in _ = wb.handleAction(id: id) }
+        )
+        _ = try harness.renderFrame()
+        let rep = try harness.auditInvariants()
+        XCTAssertTrue(rep.passed, "Canvas with minimap & GPU pill invariants failed: \(rep.violations)")
+        let beforeOrigin = wb.camera.originWorldPt
+        // Click top-left corner inside minimap (bounds 1200x760 -> minimap at x: 1020..1184, y: 640..744)
+        XCTAssertTrue(wb.handlePointerDown(at: CGPoint(x: 1036, y: 656)))
+        wb.handlePointerUp()
+        XCTAssertNotEqual(wb.camera.originWorldPt.x, beforeOrigin.x, "Clicking minimap must jump camera position")
+
+        // 3. GPU Wave Compute Backdrop renders non-black refracted Liquid Glass scene on Apple Silicon GPU
+        let gpuCtrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        gpuCtrl.activeTab = .infiniteCanvas
+        gpuCtrl.lab14Canvas.gpuBackdropEnabled = true
+        gpuCtrl.canvasGPUWave.time = 1.4
+        let gpuHarness = try ZeroKitTestHarness(controller: gpuCtrl, viewportPt: CGSize(width: 960, height: 600), scale: 1.0)
+        gpuCtrl.canvasView = gpuHarness.canvasView
+        // Warmed up on canvasView.didSet -> even Frame 1 encodes cleanly under 120 Hz budget!
+        let (gpuImg, _, gpuMetrics) = try gpuHarness.renderFrame()
+        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: gpuImg), 0.08, "Live GPU compute wave backdrop must render visible wave field behind Liquid Glass cards")
+        XCTAssertLessThan(gpuMetrics.cpuEncodeMs, 8.33)
+
+        // 4. Wave 6 Astra hardening: extreme coordinate & negative-size JSON rejection + cancelled gesture rollback + compact phone HUD non-overlap
+        let badHugeJSON = """
+        {"shapes":[{"id":"huge","kind":"rectangle","frameWorldPt":[[1e20,1e20],[100,100]],"colorIndex":0,"fillStyle":0,"text":""}],"arrows":[],"strokes":[]}
+        """
+        XCTAssertFalse(wb2.importJSON(badHugeJSON), "Extreme out-of-range coordinates must be rejected before history mutation")
+        let badNegJSON = """
+        {"shapes":[{"id":"neg","kind":"rectangle","frameWorldPt":[[100,100],[-44,44]],"colorIndex":0,"fillStyle":0,"text":""}],"arrows":[],"strokes":[]}
+        """
+        XCTAssertFalse(wb2.importJSON(badNegJSON), "Negative-width rectangles must be rejected on JSON import")
+
+        // Cancelled rectangle creation must NOT commit any shape or pollute undo/redo!
+        let cancelWB = InfiniteCanvasWhiteboardBlueprint()
+        let baseShapeCount = cancelWB.state.shapes.count
+        _ = cancelWB.handleAction(id: "wb_tool_rectangle")
+        XCTAssertTrue(cancelWB.handlePointerDown(at: CGPoint(x: 400, y: 300)))
+        cancelWB.cancelPointerGesture()
+        XCTAssertEqual(cancelWB.state.shapes.count, baseShapeCount, "Cancelled shape gesture must not commit")
+        XCTAssertFalse(cancelWB.history.canUndo, "Cancelled provisional shape must not pollute undo stack")
+
+        // Compact 390pt iPhone viewport must have zero overlapping HUD buttons (0 ghost clicks!)
+        let phoneWB = InfiniteCanvasWhiteboardBlueprint()
+        let phoneHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 390, height: 680),
+            buildScene: { ctx, vp, hov, _, foc in
+                phoneWB.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = phoneWB.handleAction(id: id) }
+        )
+        _ = try phoneHarness.renderFrame()
+        let phoneRep = try phoneHarness.auditInvariants()
+        XCTAssertTrue(phoneRep.passed, "Compact 390pt iPhone Canvas HUD invariants failed: \(phoneRep.violations)")
     }
 }

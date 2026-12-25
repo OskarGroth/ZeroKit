@@ -112,6 +112,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case liquid = 0
         case shatter = 1
         case vector = 2
+        case canvas = 3
     }
 
     enum ReflowMode: Int {
@@ -180,6 +181,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case shatterSwirl
         case frostSlider
         case vectorBezier(Int)
+        case canvasInteract
     }
 
     weak var canvasView: ZeroKitIOSCanvasView?
@@ -187,6 +189,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     var listsSubmode: ListsSubmode = .stream
     var gridSubmode: GridSubmode = .calendar
     var glassSubmode: GlassSubmode = .liquid
+    let iosCanvas = InfiniteCanvasWhiteboardBlueprint()
     var reflowMode: ReflowMode = .flat2D
     private var tabIndicatorSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.82, initial: 0)
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
@@ -1191,6 +1194,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 if iosMorphFieldA.step(dt: dt, reduceMotion: rm) { active = true }
                 if iosMorphFieldB.step(dt: dt, reduceMotion: rm) { active = true }
                 if iosVectorCardMorph.step(dt: dt, reduceMotion: rm) { active = true }
+            case .canvas:
+                if iosCanvas.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
             }
         case .reflow:
             if reflow3DSpring.step(dt: dt) { active = true }
@@ -2919,7 +2924,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             segments: [
                 ("ios_glass_sub_liquid", "Liquid"),
                 ("ios_glass_sub_shatter", "Shatter"),
-                ("ios_glass_sub_vector", "Vector")
+                ("ios_glass_sub_vector", "Vector"),
+                ("ios_glass_sub_canvas", "Canvas")
             ],
             selectedIndex: glassSubmode.rawValue,
             pressedID: pressedID
@@ -2991,6 +2997,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 )
             }
             buildVectorMorphSubmode(ctx: ctx, stage: stageR)
+        case .canvas:
+            iosCanvas.showMinimap = viewport.width >= 760
+            iosCanvas.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
         }
     }
 
@@ -4124,10 +4133,14 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     }
 
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool {
-        guard activeTab == .grid && gridSubmode == .calendar && eraTouchID == nil else {
+        guard eraTouchID == nil else { return false }
+        if lastEraBarRect.insetBy(dx: -8, dy: -8).contains(pointPt) || lastTabBarRect.contains(pointPt) {
             return false
         }
-        if lastEraBarRect.insetBy(dx: -8, dy: -8).contains(pointPt) || lastTabBarRect.contains(pointPt) {
+        if activeTab == .glass && glassSubmode == .canvas {
+            return !iosCanvas.isPointInHUD(pointPt)
+        }
+        guard activeTab == .grid && gridSubmode == .calendar else {
             return false
         }
         guard calendarLab.gridViewportRect.contains(pointPt) else {
@@ -4140,6 +4153,21 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     }
 
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {
+        if activeTab == .glass && glassSubmode == .canvas && eraTouchID == nil {
+            if began {
+                if case .canvasInteract = touchAxis {
+                    iosCanvas.cancelPointerGesture()
+                    touchAxis = .undecided
+                }
+                return
+            }
+            if !ended && delta.isFinite {
+                // ZeroKitIOSCanvasView sends log2-scaled pinch deltas (1.55x); convert to linear magnificationDelta
+                let magDelta = exp2f(delta * 1.55) - 1.0
+                iosCanvas.handlePinch(magnificationDelta: magDelta, pointerPt: centerPt)
+            }
+            return
+        }
         guard activeTab == .grid && gridSubmode == .calendar && eraTouchID == nil else {
             isCalendarPinching = false
             return
@@ -4299,6 +4327,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     }
                 }
                 return false
+            case .canvas:
+                if iosCanvas.handlePointerDown(at: pointPt, clickCount: 1, modifiers: [], timestamp: time) {
+                    touchAxis = .canvasInteract
+                    return true
+                }
+                return false
             }
         case .reflow:
             if !reflowPagerRect.isEmpty && reflowPagerRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
@@ -4441,6 +4475,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 let nx = Float(max(0.06, min(0.94, (pointPt.x - iosVectorBezierRect.minX) / iosVectorBezierRect.width)))
                 let ny = Float(max(0.10, min(0.90, (pointPt.y - iosVectorBezierRect.minY) / iosVectorBezierRect.height)))
                 if handle == 1 { iosVectorBezierP1 = SIMD2(nx, ny) } else { iosVectorBezierP2 = SIMD2(nx, ny) }
+            } else if case .canvasInteract = touchAxis {
+                iosCanvas.handlePointerDrag(to: pointPt, timestamp: time)
             }
         case .reflow:
             if case .orbDrag = touchAxis {
@@ -4508,6 +4544,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             shatterSwirlPt = nil
         case .vectorBezier:
             break
+        case .canvasInteract:
+            if cancelled {
+                iosCanvas.cancelPointerGesture()
+            } else {
+                iosCanvas.handlePointerUp()
+            }
         case .reflowOrbit:
             break
         case .calFilterScroll:
@@ -4600,6 +4642,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if id == "ios_glass_sub_vector" {
             setGlassSubmode(.vector)
             hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_glass_sub_canvas" {
+            setGlassSubmode(.canvas)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if activeTab == .glass && glassSubmode == .canvas && iosCanvas.handleAction(id: id) {
+            hapticLight.impactOccurred()
             return
         }
         if id == "ios_vector_morph_toggle" {
@@ -4807,6 +4858,9 @@ final class ShowcaseViewController: UIViewController {
             case "vector":
                 controller.setInitialTab(.glass)
                 controller.glassSubmode = .vector
+            case "canvas", "whiteboard":
+                controller.setInitialTab(.glass)
+                controller.glassSubmode = .canvas
             case "reflow", "reflow-2d":
                 controller.setInitialTab(.reflow)
                 controller.setReflowMode(.flat2D, snap: true)
