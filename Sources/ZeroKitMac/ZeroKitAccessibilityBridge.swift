@@ -3,6 +3,55 @@ import AppKit
 import Foundation
 import ZeroKitCore
 
+/// VoiceOver Custom Rotor categories supported by `ZeroKitAccessibilityBridge` (`NSAccessibilityCustomRotor`).
+public enum ZeroKitAXRotorKind: Hashable, Sendable {
+    case headings
+    case links
+    case textFields
+    case landmarks
+    case custom(String)
+
+    public var systemType: NSAccessibilityCustomRotor.RotorType? {
+        switch self {
+        case .headings: return .heading
+        case .links: return .link
+        case .textFields: return .textField
+        case .landmarks: return .landmark
+        case .custom: return nil
+        }
+    }
+
+    public var customLabel: String {
+        switch self {
+        case .headings: return "Headings"
+        case .links: return "Links"
+        case .textFields: return "Text Fields"
+        case .landmarks: return "Landmarks"
+        case .custom(let title): return title
+        }
+    }
+}
+
+/// Weak delegate bridging `NSAccessibilityCustomRotor` queries to live `ZeroKitAccessibilityBridge` elements.
+@MainActor
+private final class ZeroKitAXRotorSearchDelegate: NSObject, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
+    weak var bridge: ZeroKitAccessibilityBridge?
+    let kind: ZeroKitAXRotorKind
+
+    init(bridge: ZeroKitAccessibilityBridge, kind: ZeroKitAXRotorKind) {
+        self.bridge = bridge
+        self.kind = kind
+        super.init()
+    }
+
+    func rotor(
+        _ rotor: NSAccessibilityCustomRotor,
+        resultFor searchParameters: NSAccessibilityCustomRotor.SearchParameters
+    ) -> NSAccessibilityCustomRotor.ItemResult? {
+        bridge?.searchRotor(kind: kind, parameters: searchParameters)
+    }
+}
+
 /// Strictly lazy on-demand hierarchical semantic `NSAccessibility` projector for `ZeroKitCanvasView`:
 /// - Zero `NSAccessibilityElement` allocations and zero notifications on 120Hz render frames when AX is inactive.
 /// - Epoch + handle validation: evicted/detached elements and elements behind open modals cannot invoke actions.
@@ -19,6 +68,10 @@ public final class ZeroKitAccessibilityBridge {
     private var orderedElements: [ZeroKitAXElement] = []
     private var topLevelElements: [NSAccessibilityElement] = []
     private var allLeafElements: [ZeroKitAXElement] = []
+    private var cachedRotors: [NSAccessibilityCustomRotor] = []
+    private var cachedRotorDelegates: [ZeroKitAXRotorSearchDelegate] = []
+    private var cachedRotorKinds: [ZeroKitAXRotorKind] = []
+    private var cachedRotorEpoch: UInt64 = 0
     private(set) var controllerEpoch: UInt64 = 1
     private var lastBuiltGeneration: UInt64 = 0
     private var lastBuiltEpoch: UInt64 = 0
@@ -64,6 +117,10 @@ public final class ZeroKitAccessibilityBridge {
         orderedElements.removeAll(keepingCapacity: true)
         topLevelElements.removeAll(keepingCapacity: true)
         allLeafElements.removeAll(keepingCapacity: true)
+        cachedRotors.removeAll(keepingCapacity: false)
+        cachedRotorDelegates.removeAll(keepingCapacity: false)
+        cachedRotorKinds.removeAll(keepingCapacity: false)
+        cachedRotorEpoch = 0
         lastBuiltGeneration = 0
         lastBuiltEpoch = 0
         lastBuiltModalMinZ = nil
@@ -80,6 +137,107 @@ public final class ZeroKitAccessibilityBridge {
         hasBeenQueried = true
         rebuildIfNeeded()
         return orderedContainerElements.isEmpty ? orderedElements : topLevelElements
+    }
+
+    /// Lazily constructs `NSAccessibilityCustomRotor` entries for VoiceOver navigation (Headings, Links, Text Fields, or custom app rotors).
+    public func customRotors() -> [NSAccessibilityCustomRotor] {
+        hasBeenQueried = true
+        let kinds = hostView?.controller?.accessibilityCustomRotors ?? [.headings, .links, .textFields]
+        if cachedRotorEpoch == controllerEpoch && cachedRotorKinds == kinds && !cachedRotors.isEmpty {
+            return cachedRotors
+        }
+        var rotors: [NSAccessibilityCustomRotor] = []
+        var delegates: [ZeroKitAXRotorSearchDelegate] = []
+        rotors.reserveCapacity(kinds.count)
+        delegates.reserveCapacity(kinds.count)
+        for kind in kinds {
+            let del = ZeroKitAXRotorSearchDelegate(bridge: self, kind: kind)
+            let rotor: NSAccessibilityCustomRotor
+            if let sysType = kind.systemType {
+                rotor = NSAccessibilityCustomRotor(rotorType: sysType, itemSearchDelegate: del)
+            } else {
+                rotor = NSAccessibilityCustomRotor(label: kind.customLabel, itemSearchDelegate: del)
+            }
+            delegates.append(del)
+            rotors.append(rotor)
+        }
+        cachedRotorDelegates = delegates
+        cachedRotors = rotors
+        cachedRotorKinds = kinds
+        cachedRotorEpoch = controllerEpoch
+        return rotors
+    }
+
+    /// Executes a VoiceOver custom rotor search against the freshest live modal-gated accessibility tree.
+    public func searchRotor(
+        kind: ZeroKitAXRotorKind,
+        parameters: NSAccessibilityCustomRotor.SearchParameters
+    ) -> NSAccessibilityCustomRotor.ItemResult? {
+        hasBeenQueried = true
+        rebuildIfNeeded()
+
+        let candidates: [ZeroKitAXElement]
+        if let explicitIDs = hostView?.controller?.accessibilityRotorTargetIDs(for: kind) {
+            candidates = explicitIDs.compactMap { id -> ZeroKitAXElement? in
+                guard let el = elementCache[id], el.isValid else { return nil }
+                return el
+            }
+        } else {
+            candidates = allLeafElements.filter { el in
+                guard el.isValid, let r = el.region, r.isEnabled else { return false }
+                switch kind {
+                case .headings: return r.role == .heading
+                case .links: return r.role == .link
+                case .textFields: return r.role == .textField || r.role == .searchField || r.role == .textArea
+                case .landmarks: return r.role == .group || r.role == .list || r.role == .scrollArea
+                case .custom: return false
+                }
+            }
+        }
+
+        let filter = parameters.filterString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered: [ZeroKitAXElement]
+        if filter.isEmpty {
+            filtered = candidates
+        } else {
+            filtered = candidates.filter { el in
+                guard let r = el.region else { return false }
+                return r.label.lowercased().contains(filter) || (r.value ?? "").lowercased().contains(filter)
+            }
+        }
+        guard !filtered.isEmpty else { return nil }
+
+        let currentObj = parameters.currentItem?.targetElement as AnyObject?
+        let currentIndex = currentObj.flatMap { cur in
+            filtered.firstIndex(where: { ($0 as AnyObject) === cur })
+        }
+
+        let chosenIndex: Int
+        switch parameters.searchDirection {
+        case .next:
+            if let cur = currentIndex {
+                guard cur + 1 < filtered.count else { return nil }
+                chosenIndex = cur + 1
+            } else {
+                chosenIndex = 0
+            }
+        case .previous:
+            if let cur = currentIndex {
+                guard cur > 0 else { return nil }
+                chosenIndex = cur - 1
+            } else {
+                chosenIndex = filtered.count - 1
+            }
+        @unknown default:
+            chosenIndex = 0
+        }
+
+        let target = filtered[chosenIndex]
+        if let host = hostView, let rid = target.region?.id {
+            _ = host.controller?.scrollRegionToVisible(regionID: rid, viewportPt: host.bounds.size)
+        }
+        guard validateElement(target, requireEnabled: true) != nil else { return nil }
+        return NSAccessibilityCustomRotor.ItemResult(targetElement: target)
     }
 
     /// Returns the freshest `HitRegion` for `id` after ensuring the AX tree matches the current `sceneGeneration`.
@@ -318,6 +476,7 @@ public final class ZeroKitAccessibilityBridge {
     }
 
     func validateElement(_ element: ZeroKitAXElement, requireEnabled: Bool = false) -> HitRegion? {
+        rebuildIfNeeded()
         guard element.isValid,
               element.epoch == controllerEpoch,
               let region = element.region,
@@ -716,7 +875,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
 
     public override func accessibilityPerformPress() -> Bool {
         guard let host = hostView,
-              let r = bridge?.validateElement(self, requireEnabled: true) ?? (isValid ? (host.axBridge.currentRegion(for: regionID) ?? region) : nil),
+              let r = bridge?.validateElement(self, requireEnabled: true),
               r.isEnabled, r.isInteractive else { return false }
         host.performAccessibilityPress(regionID: r.id, actionID: r.actionID, centerPt: r.screenCenterPt)
         return true
@@ -998,5 +1157,11 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public static func exportedRoleName(for role: AXRole) -> String {
         mapRole(role).rawValue
     }
+
+    public override func accessibilityIdentifier() -> String {
+        regionID
+    }
 }
+
+extension ZeroKitAXElement: @preconcurrency NSAccessibilityElementProtocol {}
 #endif

@@ -235,6 +235,10 @@ public protocol ZeroKitPageController: AnyObject {
     var topScrollEdgeBarHeightPt: CGFloat { get }
     func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
+    /// Optional VoiceOver custom rotors (e.g. `.headings`, `.links`, `.textFields`, `.custom("Shapes")`).
+    var accessibilityCustomRotors: [ZeroKitAXRotorKind] { get }
+    /// Optional explicit ordered `HitRegion.id` list for a rotor kind. Return `nil` to auto-match by `AXRole`.
+    func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]?
     func handleCarouselStep(sectionID: String, delta: Int)
     func handleSliderStep(actionID: String, delta: Int)
     var modalMinZOrder: Int? { get }
@@ -345,6 +349,8 @@ public extension ZeroKitPageController {
     func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?) {}
     func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool { true }
     var prefersPureMetalContextMenu: Bool { true }
+    var accessibilityCustomRotors: [ZeroKitAXRotorKind] { [.headings, .links, .textFields] }
+    func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]? { nil }
     var acceptedDragTypes: [NSPasteboard.PasteboardType] { [] }
     func handleDragUpdated(urls: [URL], strings: [String], pointPt: CGPoint) -> NSDragOperation { [] }
     func handleDragExited() {}

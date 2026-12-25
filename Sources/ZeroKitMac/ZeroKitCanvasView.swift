@@ -3271,6 +3271,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public override func accessibilityChildren() -> [Any]? { axBridge.children() }
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? { axBridge.hitTest(point) ?? self }
     public override var accessibilityFocusedUIElement: Any? { axBridge.focusedElement() ?? self }
+    public override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { axBridge.customRotors() }
 
     public func setKeyboardFocus(to elementID: String?) {
         focusIsKeyboardDriven = (elementID != nil)

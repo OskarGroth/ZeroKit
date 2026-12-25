@@ -21,12 +21,14 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
     case livingTextXRay = 9
     case macOSControls = 10
     case timeMachine = 11
+    case infiniteCanvas = 12
 
     public static let primaryTabs: [ShowcaseTab] = [
         .collectionGrid,
         .virtualFeedPinch,
         .liquidGlassMedia,
         .beyondCoreAnimation,
+        .infiniteCanvas,
         .macOSControls,
         .textImeAccessibility,
         .timeMachine,
@@ -47,6 +49,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .zipperDiff: return "Zipper"
         case .livingTextXRay: return "X-Ray"
         case .timeMachine: return "Time Machine"
+        case .infiniteCanvas: return "Canvas"
         }
     }
 
@@ -64,6 +67,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .livingTextXRay: return "tab_living"
         case .macOSControls: return "tab_controls"
         case .timeMachine: return "tab_timemachine"
+        case .infiniteCanvas: return "tab_canvas"
         }
     }
 
@@ -81,6 +85,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .livingTextXRay: return "square.3.layers.3d"
         case .macOSControls: return "switch.2"
         case .timeMachine: return "clock.arrow.circlepath"
+        case .infiniteCanvas: return "scribble.variable"
         }
     }
 }
@@ -288,6 +293,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public let lab9Zipper = ZipperDiffLab()
     public let lab10Living = LivingTextAndXRayLab()
     public let lab11Controls = MacOSControlsLab()
+    public let lab14Canvas = InfiniteCanvasWhiteboardBlueprint()
     public let lab13Calendar = Calendar36kLab()
 
     // Smooth 120Hz Liquid Glass top tab bar selection pill springs (snaps on first layout / resize)
@@ -474,6 +480,8 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
                 eraProgress = lab12TimeMachine.eraProgress
             }
+        case .infiniteCanvas:
+            if lab14Canvas.step(dt: dt, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { active = true }
         }
 
         if windowShatter.isActive {
@@ -549,7 +557,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Configure calm, restrained macOS backdrop per lab (zero purple aurora behind reading/list views!)
         switch activeTab {
-        case .virtualFeedPinch, .macOSControls, .timeMachine:
+        case .virtualFeedPinch, .macOSControls, .timeMachine, .infiniteCanvas:
             ctx.backdrop.style = BackdropStyle.solid.rawValue
             ctx.backdrop.intensity = 0.0
         case .collectionGrid:
@@ -649,6 +657,8 @@ public final class ShowcaseController: ZeroKitPageController {
             lab11Controls.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, showCaret: canvasView?.isCaretBlinkVisible ?? true, isWindowActive: isKey, isSplitWithSwiftUI: hostWindow != nil)
         case .timeMachine:
             lab12TimeMachine.buildScene(ctx: ctx, rect: contentRect, hoveredID: hoveredID, pointerPt: pointerPt, device: canvasView?.compositor.device)
+        case .infiniteCanvas:
+            lab14Canvas.draw(into: ctx, boundsPt: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         }
 
         // Top Floating Apple Liquid Glass Navigation Bar + Footer + Overlays
@@ -2874,6 +2884,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case "tab_living": switchTab(.livingTextXRay)
         case "tab_controls": switchTab(.macOSControls)
         case "tab_timemachine": switchTab(.timeMachine)
+        case "tab_canvas": switchTab(.infiniteCanvas)
         case "btn_cmd_palette":
             if showCommandPalette {
                 dismissCommandPalette()
@@ -3154,6 +3165,7 @@ public final class ShowcaseController: ZeroKitPageController {
             if isCalendarActive && lab13Calendar.handleAction(id: id) { return }
             if lab9Zipper.handleAction(id: id) { return }
             if lab10Living.handleAction(id: id) { return }
+            if activeTab == .infiniteCanvas && lab14Canvas.handleAction(id: id) { return }
             if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
                 if id == "tm_toggle_vortex" || id == "tm_dd_sync_style" {
                     showEraScrubber = lab12TimeMachine.temporalVortexEnabled
@@ -3360,6 +3372,8 @@ public final class ShowcaseController: ZeroKitPageController {
                 eraProgress = lab12TimeMachine.eraProgress
             }
             return handled
+        case .infiniteCanvas:
+            return lab14Canvas.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
         default:
             return false
         }
@@ -3432,6 +3446,8 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab12TimeMachine.temporalVortexEnabled || showEraScrubber {
                 eraProgress = lab12TimeMachine.eraProgress
             }
+        case .infiniteCanvas:
+            lab14Canvas.handlePointerDrag(to: pointPt)
         default: break
         }
     }
@@ -3465,6 +3481,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case .livingTextXRay: lab10Living.handlePointerUp()
         case .macOSControls: lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         case .timeMachine: _ = lab12TimeMachine.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
+        case .infiniteCanvas: lab14Canvas.handlePointerUp()
         default: break
         }
     }
@@ -3504,6 +3521,8 @@ public final class ShowcaseController: ZeroKitPageController {
             lab6Grid.handleHover(id: id, pointerPt: pointerPt)
         case .beyondCoreAnimation:
             lab7Motion.handleHover(pointerPt: pointerPt)
+        case .infiniteCanvas:
+            lab14Canvas.handleHover(at: pointerPt)
         default:
             break
         }
@@ -3583,6 +3602,8 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab7Motion.mode == .springChoreography {
                 lab7Motion.handleSwipeVerticalScroll(deltaY: deltaY, phase: effPhase, momentumPhase: effMom, isPrecise: isPrecise)
             }
+        case .infiniteCanvas:
+            lab14Canvas.handleScroll(deltaX: 0, deltaY: -deltaY, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         default:
             break
         }
@@ -3617,6 +3638,8 @@ public final class ShowcaseController: ZeroKitPageController {
             let cancelled = (effPhase == .cancelled || effMom == .cancelled)
             let ended = (effPhase == .ended || effPhase == .cancelled || effMom == .ended || effMom == .cancelled)
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
+        } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
+            lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         }
     }
 
@@ -3658,6 +3681,8 @@ public final class ShowcaseController: ZeroKitPageController {
             if lab7Motion.mode == .springChoreography {
                 lab7Motion.handleSwipeVerticalScroll(deltaY: deltaY, isPrecise: isPrecise, began: began, ended: ended)
             }
+        case .infiniteCanvas:
+            lab14Canvas.handleScroll(deltaX: 0, deltaY: -deltaY, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         default:
             break
         }
@@ -3671,10 +3696,16 @@ public final class ShowcaseController: ZeroKitPageController {
             lab13Calendar.handleScrollX(deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended || cancelled)
         } else if zoneID == "lab7_swipe_hscroll" && activeTab == .beyondCoreAnimation && lab7Motion.mode == .springChoreography {
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
+        } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
+            lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         }
     }
 
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+        if activeTab == .infiniteCanvas {
+            lab14Canvas.handlePinch(magnificationDelta: magnificationDelta, pointerPt: canvasView?.pointerPt)
+            return
+        }
         if isMillionCellsActive {
             lab8Sheet.handlePinch(delta: magnificationDelta, phase: phase, timestamp: timestamp)
             return
@@ -3754,6 +3785,12 @@ public final class ShowcaseController: ZeroKitPageController {
         // Undo/Redo for draggable Cubic Bezier handles in Motion -> Vector & EDR lab
         if activeTab == .beyondCoreAnimation && !showCommandPalette {
             if lab7Motion.handleVectorKeyDown(event) {
+                return true
+            }
+        }
+        // Infinite Canvas Whiteboard tools & editing shortcuts (V H R O N A P, Cmd+Z/D/A/0, Delete, Escape)
+        if activeTab == .infiniteCanvas && !showCommandPalette {
+            if lab14Canvas.handleKeyDown(event) {
                 return true
             }
         }
@@ -3866,6 +3903,31 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return hasH ? .resizeLeftRight : .resizeUpDown
         }
+        if activeTab == .infiniteCanvas {
+            if hoveredID?.hasPrefix("wb_") == true { return .pointingHand }
+            if let handle = lab14Canvas.activeHoverHandle {
+                switch handle {
+                case .e, .w: return .resizeLeftRight
+                case .n, .s: return .resizeUpDown
+                default:
+                    if #available(macOS 15.0, *) {
+                        switch handle {
+                        case .nw: return NSCursor.frameResize(position: .topLeft, directions: .all)
+                        case .ne: return NSCursor.frameResize(position: .topRight, directions: .all)
+                        case .sw: return NSCursor.frameResize(position: .bottomLeft, directions: .all)
+                        case .se: return NSCursor.frameResize(position: .bottomRight, directions: .all)
+                        default: break
+                        }
+                    }
+                    return .resizeLeftRight
+                }
+            }
+            switch lab14Canvas.activeTool {
+            case .hand: return lab14Canvas.isPanningOrDragging ? .closedHand : .openHand
+            case .rectangle, .ellipse, .stickyNote, .arrow, .draw: return .crosshair
+            case .select: return nil
+            }
+        }
         return nil
     }
 
@@ -3912,6 +3974,19 @@ public final class ShowcaseController: ZeroKitPageController {
         if activeTab == .macOSControls, let cctx = lab11Controls.activeTextInputContext() { return cctx }
         if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)),
            let rctx = lab10Living.activeTextInputContext(atlas: canvasView?.compositor.atlas) { return rctx }
+        if activeTab == .infiniteCanvas, let eid = lab14Canvas.editingShapeID, let rect = lab14Canvas.editingTextRectPt, let atlas = canvasView?.compositor.atlas {
+            let fSize = max(8.5, 13.0 * CGFloat(lab14Canvas.camera.zoom))
+            let layout = TextEditorLayout.compute(
+                text: lab14Canvas.textEditor.text,
+                atlas: atlas,
+                role: .regular,
+                fontSizePt: fSize,
+                lineHeightPt: max(Float(12), Float(17.5) * lab14Canvas.camera.zoom),
+                maxWidthPt: max(40, Float(rect.width)),
+                multiline: true
+            )
+            return ActiveTextInputContext(id: eid, rectPt: rect, layout: layout, multiline: true)
+        }
         guard activeTab == .textImeAccessibility, let fid = focusedEditorID else { return nil }
         return editorContexts[fid]
     }
@@ -3923,6 +3998,9 @@ public final class ShowcaseController: ZeroKitPageController {
         if activeTab == .macOSControls, let ed = lab11Controls.activeEditor { return ed }
         if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)) && lab10Living.isTextFocused {
             return lab10Living.textEditor
+        }
+        if activeTab == .infiniteCanvas && lab14Canvas.editingShapeID != nil {
+            return lab14Canvas.textEditor
         }
         guard activeTab == .textImeAccessibility else { return nil }
         return focusedEditorID == "lab4_search_field" ? searchEditor : mainEditor
@@ -3956,6 +4034,11 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)) && lab10Living.isTextFocused {
             mutate(&lab10Living.textEditor)
+            return
+        }
+        if activeTab == .infiniteCanvas && lab14Canvas.editingShapeID != nil {
+            mutate(&lab14Canvas.textEditor)
+            lab14Canvas.syncInlineEditFromEditor()
             return
         }
         guard activeTab == .textImeAccessibility else { return }
@@ -4014,6 +4097,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if isMillionCellsActive && lab8Sheet.isEditingCell {
             lab8Sheet.commitFormulaEdit()
+            return
+        }
+        if activeTab == .infiniteCanvas && lab14Canvas.editingShapeID != nil {
+            lab14Canvas.commitInlineEditIfNeeded()
             return
         }
         if activeTab == .textImeAccessibility && focusedEditorID == "lab4_search_field" {

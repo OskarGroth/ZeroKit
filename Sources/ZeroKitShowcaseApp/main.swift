@@ -1148,7 +1148,7 @@ private enum AgentInspectError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .invalidTab(let t):
-            return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine, agent."
+            return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, canvas, controls, text, timemachine, agent."
         case .invalidSubmode(let s):
             return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, vector, edr, sheet, xray, headless, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
@@ -1232,6 +1232,7 @@ private func runAgentInspect(args: [String]) throws {
     case "lists": controller.activeTab = .virtualFeedPinch
     case "glass": controller.activeTab = .liquidGlassMedia
     case "motion": controller.activeTab = .beyondCoreAnimation
+    case "canvas", "whiteboard", "tldraw": controller.activeTab = .infiniteCanvas
     case "controls": controller.activeTab = .macOSControls
     case "text": controller.activeTab = .textImeAccessibility
     case "timemachine", "time-machine": controller.activeTab = .timeMachine
@@ -1253,6 +1254,8 @@ private func runAgentInspect(args: [String]) throws {
             controller.lab3Markdown.switchMode(.benchmark)
         case (.beyondCoreAnimation, "liquid"):
             controller.lab7Motion.mode = .metaballs
+        case (.infiniteCanvas, "stress"):
+            controller.lab14Canvas.spawnStressCity(count: 500)
         case (.beyondCoreAnimation, "reflow"):
             controller.lab7Motion.mode = .reflow
             controller.lab10Living.set3DMode(false, immediate: true)

@@ -1,0 +1,482 @@
+import Foundation
+
+/// High-performance, platform-pure UTF-16 Piece-Table text buffer for editing multi-megabyte
+/// documents (10 MB+ / 100,000+ lines) at 120 Hz with zero full-document string copies.
+///
+/// Architecture:
+/// - `original`: immutable UTF-16 code units loaded once on `init` (never copied on edit).
+/// - `added`: append-only UTF-16 storage for all insertions during the editing session.
+/// - `pieces`: ordered descriptor table pointing into `original` or `added`, each caching its
+///   own newline (`\n`) count for fast line navigation and viewport-only text extraction.
+/// - Undo / redo snapshots store only the compact `[Piece]` table (`O(pieces)` bytes) rather than
+///   duplicating multi-megabyte document text.
+public final class ZeroKitTextBuffer {
+    public enum BufferSource: Sendable, Equatable {
+        case original
+        case added
+    }
+
+    public struct Piece: Sendable, Equatable {
+        public var source: BufferSource
+        public var start: Int
+        public var length: Int
+        public var lineBreaks: Int
+
+        @inline(__always)
+        public init(source: BufferSource, start: Int, length: Int, lineBreaks: Int) {
+            self.source = source
+            self.start = start
+            self.length = length
+            self.lineBreaks = lineBreaks
+        }
+    }
+
+    private struct Snapshot {
+        let pieces: [Piece]
+        let utf16Length: Int
+        let lineBreakCount: Int
+    }
+
+    private static let newlineUTF16: UInt16 = 0x000A // '\n'
+
+    private let original: [UInt16]
+    private var added: [UInt16] = []
+    private var pieces: [Piece] = []
+
+    /// Total length in UTF-16 code units (matches `NSString.length` / `NSTextInputClient` / CoreText 1:1).
+    public private(set) var utf16Length: Int = 0
+
+    /// Total number of `\n` line breaks in the buffer.
+    public private(set) var lineBreakCount: Int = 0
+
+    /// Total number of logical lines (`lineBreakCount + 1`, always `>= 1`).
+    public var lineCount: Int { lineBreakCount + 1 }
+
+    /// Current number of piece-table entries (compact even after thousands of edits).
+    public var pieceCount: Int { pieces.count }
+
+    /// Monotonically incremented on every mutation, undo, or redo (ideal for layout cache invalidation).
+    public private(set) var editVersion: UInt64 = 0
+
+    public var maxUndoDepth: Int = 200
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
+
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    public init(_ initialText: String = "") {
+        let units = Array(initialText.utf16)
+        self.original = units
+        if !units.isEmpty {
+            let nl = Self.countNewlines(in: units, start: 0, length: units.count)
+            self.pieces = [Piece(source: .original, start: 0, length: units.count, lineBreaks: nl)]
+            self.utf16Length = units.count
+            self.lineBreakCount = nl
+        }
+    }
+
+    // MARK: - Internal Helpers
+
+    @inline(__always)
+    private static func countNewlines(in array: [UInt16], start: Int, length: Int) -> Int {
+        guard length > 0 else { return 0 }
+        let end = start + length
+        var count = 0
+        var i = start
+        while i < end {
+            if array[i] == newlineUTF16 { count += 1 }
+            i += 1
+        }
+        return count
+    }
+
+    @inline(__always)
+    private func countNewlines(source: BufferSource, start: Int, length: Int) -> Int {
+        switch source {
+        case .original: return Self.countNewlines(in: original, start: start, length: length)
+        case .added: return Self.countNewlines(in: added, start: start, length: length)
+        }
+    }
+
+    @inline(__always)
+    private func codeUnit(source: BufferSource, index: Int) -> UInt16 {
+        switch source {
+        case .original: return original[index]
+        case .added: return added[index]
+        }
+    }
+
+    private func pushUndoSnapshot() {
+        undoStack.append(Snapshot(pieces: pieces, utf16Length: utf16Length, lineBreakCount: lineBreakCount))
+        if maxUndoDepth > 0 && undoStack.count > maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - maxUndoDepth)
+        }
+        redoStack.removeAll(keepingCapacity: true)
+    }
+
+    /// Finds the piece index and offset within that piece for a document UTF-16 offset `0...utf16Length`.
+    private func locate(utf16Offset target: Int) -> (pieceIndex: Int, offsetInPiece: Int) {
+        if target <= 0 || pieces.isEmpty { return (0, 0) }
+        if target >= utf16Length {
+            let lastIdx = pieces.count - 1
+            return (lastIdx, pieces[lastIdx].length)
+        }
+        var acc = 0
+        for i in pieces.indices {
+            let len = pieces[i].length
+            if target < acc + len {
+                return (i, target - acc)
+            }
+            acc += len
+        }
+        let lastIdx = pieces.count - 1
+        return (lastIdx, pieces[lastIdx].length)
+    }
+
+    /// Returns the UTF-16 code unit at `utf16Offset`, or `nil` if out of bounds.
+    public func codeUnit(atUTF16 offset: Int) -> UInt16? {
+        guard offset >= 0, offset < utf16Length else { return nil }
+        let (pIdx, off) = locate(utf16Offset: offset)
+        let p = pieces[pIdx]
+        return codeUnit(source: p.source, index: p.start + off)
+    }
+
+    /// Snaps a UTF-16 offset away from the middle of a UTF-16 surrogate pair so edits never corrupt emoji/non-BMP scalars.
+    public func snapToUnicodeScalarBoundary(_ rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        guard clamped > 0, clamped < utf16Length else { return clamped }
+        if let cu = codeUnit(atUTF16: clamped), (0xDC00...0xDFFF).contains(cu),
+           let prev = codeUnit(atUTF16: clamped - 1), (0xD800...0xDBFF).contains(prev) {
+            return clamped - 1
+        }
+        return clamped
+    }
+
+    /// Snaps a UTF-16 offset forward across a trailing surrogate so range upper bounds never split a surrogate pair.
+    private func snapUpperBoundToUnicodeScalarBoundary(_ rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        guard clamped > 0, clamped < utf16Length else { return clamped }
+        if let cu = codeUnit(atUTF16: clamped), (0xDC00...0xDFFF).contains(cu),
+           let prev = codeUnit(atUTF16: clamped - 1), (0xD800...0xDBFF).contains(prev) {
+            return min(utf16Length, clamped + 1)
+        }
+        return clamped
+    }
+
+    // MARK: - Editing (Insert / Delete / Replace)
+
+    /// Inserts `text` at UTF-16 offset `offset` (clamped and snapped to a valid Unicode scalar boundary).
+    public func insert(_ text: String, atUTF16 offset: Int, recordUndo: Bool = true) {
+        let units = Array(text.utf16)
+        guard !units.isEmpty else { return }
+        if recordUndo {
+            pushUndoSnapshot()
+        } else {
+            redoStack.removeAll(keepingCapacity: true)
+        }
+        let safeOffset = snapToUnicodeScalarBoundary(offset)
+        insertUnits(units, atUTF16: safeOffset)
+        editVersion &+= 1
+    }
+
+    /// Deletes the UTF-16 half-open range `utf16Range` (normalized to complete Unicode scalar boundaries).
+    public func delete(utf16Range rawRange: Range<Int>, recordUndo: Bool = true) {
+        let lo = snapToUnicodeScalarBoundary(rawRange.lowerBound)
+        let hi = max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
+        guard hi > lo else { return }
+        if recordUndo {
+            pushUndoSnapshot()
+        } else {
+            redoStack.removeAll(keepingCapacity: true)
+        }
+        deleteUnits(lo..<hi)
+        editVersion &+= 1
+    }
+
+    /// Atomically replaces `utf16Range` with `text` as a single undoable edit (scalar-boundary safe).
+    public func replace(utf16Range rawRange: Range<Int>, with text: String, recordUndo: Bool = true) {
+        let lo = snapToUnicodeScalarBoundary(rawRange.lowerBound)
+        let hi = max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
+        let units = Array(text.utf16)
+        guard hi > lo || !units.isEmpty else { return }
+        if recordUndo {
+            pushUndoSnapshot()
+        } else {
+            redoStack.removeAll(keepingCapacity: true)
+        }
+        if hi > lo {
+            deleteUnits(lo..<hi)
+        }
+        if !units.isEmpty {
+            insertUnits(units, atUTF16: lo)
+        }
+        editVersion &+= 1
+    }
+
+    private func insertUnits(_ units: [UInt16], atUTF16 offset: Int) {
+        let addStart = added.count
+        added.append(contentsOf: units)
+        let addLen = units.count
+        let addNL = Self.countNewlines(in: units, start: 0, length: addLen)
+        let newPiece = Piece(source: .added, start: addStart, length: addLen, lineBreaks: addNL)
+
+        if pieces.isEmpty {
+            pieces.append(newPiece)
+            utf16Length += addLen
+            lineBreakCount += addNL
+            return
+        }
+
+        // Fast path: append at end of document — coalesce directly into last `.added` piece if contiguous.
+        if offset == utf16Length {
+            let lastIdx = pieces.count - 1
+            if pieces[lastIdx].source == .added && (pieces[lastIdx].start + pieces[lastIdx].length == addStart) {
+                pieces[lastIdx].length += addLen
+                pieces[lastIdx].lineBreaks += addNL
+            } else {
+                pieces.append(newPiece)
+            }
+            utf16Length += addLen
+            lineBreakCount += addNL
+            return
+        }
+
+        let (pIdx, off) = locate(utf16Offset: offset)
+        if off == 0 {
+            // Coalesce with preceding `.added` piece if its tail is immediately before `addStart`.
+            if pIdx > 0,
+               pieces[pIdx - 1].source == .added,
+               pieces[pIdx - 1].start + pieces[pIdx - 1].length == addStart {
+                pieces[pIdx - 1].length += addLen
+                pieces[pIdx - 1].lineBreaks += addNL
+            } else {
+                pieces.insert(newPiece, at: pIdx)
+            }
+        } else if off == pieces[pIdx].length {
+            if pieces[pIdx].source == .added && (pieces[pIdx].start + pieces[pIdx].length == addStart) {
+                pieces[pIdx].length += addLen
+                pieces[pIdx].lineBreaks += addNL
+            } else {
+                pieces.insert(newPiece, at: pIdx + 1)
+            }
+        } else {
+            let orig = pieces[pIdx]
+            let leftLen = off
+            let rightLen = orig.length - off
+            let leftNL = countNewlines(source: orig.source, start: orig.start, length: leftLen)
+            let rightNL = orig.lineBreaks - leftNL
+            let left = Piece(source: orig.source, start: orig.start, length: leftLen, lineBreaks: leftNL)
+            let right = Piece(source: orig.source, start: orig.start + leftLen, length: rightLen, lineBreaks: rightNL)
+            pieces.replaceSubrange(pIdx...pIdx, with: [left, newPiece, right])
+        }
+
+        utf16Length += addLen
+        lineBreakCount += addNL
+    }
+
+    private func deleteUnits(_ range: Range<Int>) {
+        let lo = range.lowerBound
+        let hi = range.upperBound
+        let deleteLen = hi - lo
+        guard deleteLen > 0, !pieces.isEmpty else { return }
+
+        var newPieces: [Piece] = []
+        newPieces.reserveCapacity(pieces.count + 1)
+        var acc = 0
+        var removedNL = 0
+
+        for piece in pieces {
+            let pStart = acc
+            let pEnd = acc + piece.length
+            acc = pEnd
+
+            if pEnd <= lo || pStart >= hi {
+                newPieces.append(piece)
+                continue
+            }
+            if pStart >= lo && pEnd <= hi {
+                removedNL += piece.lineBreaks
+                continue
+            }
+
+            // Partial overlap
+            let keepLeftLen = max(0, lo - pStart)
+            let keepRightLen = max(0, pEnd - hi)
+            var keptNL = 0
+
+            if keepLeftLen > 0 {
+                let leftNL = countNewlines(source: piece.source, start: piece.start, length: keepLeftLen)
+                keptNL += leftNL
+                newPieces.append(Piece(source: piece.source, start: piece.start, length: keepLeftLen, lineBreaks: leftNL))
+            }
+            if keepRightLen > 0 {
+                let rightStart = piece.start + (piece.length - keepRightLen)
+                let rightNL = countNewlines(source: piece.source, start: rightStart, length: keepRightLen)
+                keptNL += rightNL
+                newPieces.append(Piece(source: piece.source, start: rightStart, length: keepRightLen, lineBreaks: rightNL))
+            }
+            removedNL += max(0, piece.lineBreaks - keptNL)
+        }
+
+        pieces = newPieces
+        utf16Length -= deleteLen
+        lineBreakCount -= removedNL
+    }
+
+    // MARK: - Undo / Redo (O(pieces) Snapshots)
+
+    @discardableResult
+    public func undo() -> Bool {
+        guard let prev = undoStack.popLast() else { return false }
+        redoStack.append(Snapshot(pieces: pieces, utf16Length: utf16Length, lineBreakCount: lineBreakCount))
+        pieces = prev.pieces
+        utf16Length = prev.utf16Length
+        lineBreakCount = prev.lineBreakCount
+        editVersion &+= 1
+        return true
+    }
+
+    @discardableResult
+    public func redo() -> Bool {
+        guard let next = redoStack.popLast() else { return false }
+        undoStack.append(Snapshot(pieces: pieces, utf16Length: utf16Length, lineBreakCount: lineBreakCount))
+        pieces = next.pieces
+        utf16Length = next.utf16Length
+        lineBreakCount = next.lineBreakCount
+        editVersion &+= 1
+        return true
+    }
+
+    public func clearHistory() {
+        undoStack.removeAll(keepingCapacity: false)
+        redoStack.removeAll(keepingCapacity: false)
+    }
+
+    // MARK: - Viewport-Only Text Extraction & Line Queries
+
+    /// Extracts only the UTF-16 slice in `utf16Range` without materializing the rest of the document.
+    public func substring(utf16Range rawRange: Range<Int>) -> String {
+        let lo = max(0, min(utf16Length, rawRange.lowerBound))
+        let hi = max(lo, min(utf16Length, rawRange.upperBound))
+        guard hi > lo else { return "" }
+
+        var out: [UInt16] = []
+        out.reserveCapacity(hi - lo)
+        var acc = 0
+        for piece in pieces {
+            let pStart = acc
+            let pEnd = acc + piece.length
+            acc = pEnd
+            if pEnd <= lo { continue }
+            if pStart >= hi { break }
+            let sliceStart = max(0, lo - pStart)
+            let sliceEnd = min(piece.length, hi - pStart)
+            let srcStart = piece.start + sliceStart
+            let srcEnd = piece.start + sliceEnd
+            switch piece.source {
+            case .original: out.append(contentsOf: original[srcStart..<srcEnd])
+            case .added: out.append(contentsOf: added[srcStart..<srcEnd])
+            }
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// Materializes the entire buffer as a Swift `String` (intended for file save / export).
+    public func fullString() -> String {
+        substring(utf16Range: 0..<utf16Length)
+    }
+
+    /// Returns the UTF-16 start offset of 0-based `lineIndex` (`0..<lineCount`).
+    public func lineStartOffset(forLine lineIndex: Int) -> Int {
+        let targetLine = max(0, min(lineCount - 1, lineIndex))
+        if targetLine == 0 { return 0 }
+
+        var linesSeen = 0
+        var acc = 0
+        for piece in pieces {
+            if linesSeen + piece.lineBreaks < targetLine {
+                linesSeen += piece.lineBreaks
+                acc += piece.length
+                continue
+            }
+            // The target newline lives inside this piece
+            let end = piece.start + piece.length
+            var idx = piece.start
+            while idx < end {
+                if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
+                    linesSeen += 1
+                    if linesSeen == targetLine {
+                        return acc + (idx - piece.start) + 1
+                    }
+                }
+                idx += 1
+            }
+            acc += piece.length
+        }
+        return utf16Length
+    }
+
+    /// Returns the UTF-16 range of 0-based `lineIndex`, excluding any trailing `\n`.
+    public func lineRange(forLine lineIndex: Int) -> Range<Int> {
+        let clamped = max(0, min(lineCount - 1, lineIndex))
+        let start = lineStartOffset(forLine: clamped)
+        if clamped == lineCount - 1 {
+            return start..<utf16Length
+        }
+        let nextStart = lineStartOffset(forLine: clamped + 1)
+        let end = max(start, nextStart - 1)
+        return start..<end
+    }
+
+    /// Extracts the text of 0-based `lineIndex` (excluding trailing `\n`) without touching other lines.
+    public func lineText(forLine lineIndex: Int) -> String {
+        substring(utf16Range: lineRange(forLine: lineIndex))
+    }
+
+    /// Converts a UTF-16 document offset to 0-based `(line, column)` in UTF-16 code units.
+    public func lineAndColumn(forUTF16Offset rawOffset: Int) -> (line: Int, column: Int) {
+        let offset = max(0, min(utf16Length, rawOffset))
+        var line = 0
+        var lastLineStart = 0
+        var acc = 0
+        for piece in pieces {
+            let pEnd = acc + piece.length
+            if pEnd <= offset {
+                if piece.lineBreaks > 0 {
+                    line += piece.lineBreaks
+                    // Find last newline in this piece to update `lastLineStart`
+                    var idx = piece.start + piece.length - 1
+                    while idx >= piece.start {
+                        if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
+                            lastLineStart = acc + (idx - piece.start) + 1
+                            break
+                        }
+                        idx -= 1
+                    }
+                }
+                acc = pEnd
+                continue
+            }
+            // Target offset lies inside this piece
+            let limit = piece.start + (offset - acc)
+            var idx = piece.start
+            while idx < limit {
+                if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
+                    line += 1
+                    lastLineStart = acc + (idx - piece.start) + 1
+                }
+                idx += 1
+            }
+            break
+        }
+        return (line: line, column: offset - lastLineStart)
+    }
+
+    /// Converts 0-based `(line, column)` (clamped to that line's length) back to a UTF-16 document offset.
+    public func utf16Offset(line: Int, column: Int) -> Int {
+        let range = lineRange(forLine: line)
+        let col = max(0, min(range.count, column))
+        return range.lowerBound + col
+    }
+}

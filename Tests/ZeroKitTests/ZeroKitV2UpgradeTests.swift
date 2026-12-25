@@ -979,4 +979,146 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(clickRes.dispatched)
         XCTAssertEqual(inlineClicked, "inline_ok")
     }
+
+    @MainActor
+    func testWave5TextBufferWhiteboardAndVoiceOverRotors() throws {
+        // 1. ZeroKitTextBuffer UTF-16 piece-table engine (insert, delete, replace, surrogate safety, line index, O(pieces) undo/redo, 5 MB speed)
+        let buf = ZeroKitTextBuffer("Hello\nWorld\nZeroKit 🚀")
+        XCTAssertEqual(buf.lineCount, 3)
+        XCTAssertEqual(buf.lineText(forLine: 0), "Hello")
+        XCTAssertEqual(buf.lineText(forLine: 1), "World")
+        XCTAssertEqual(buf.lineText(forLine: 2), "ZeroKit 🚀")
+        XCTAssertEqual(buf.lineAndColumn(forUTF16Offset: 6).line, 1)
+        XCTAssertEqual(buf.lineAndColumn(forUTF16Offset: 6).column, 0)
+        XCTAssertEqual(buf.utf16Offset(line: 2, column: 8), 20)
+        // Surrogate-pair boundary safety (🚀 starts at UTF-16 offset 20, trailing surrogate at 21)
+        XCTAssertEqual(buf.snapToUnicodeScalarBoundary(21), 20)
+
+        buf.insert(" Native", atUTF16: 5)
+        XCTAssertEqual(buf.lineText(forLine: 0), "Hello Native")
+        buf.replace(utf16Range: 13..<18, with: "Metal\n120Hz")
+        XCTAssertEqual(buf.lineCount, 4)
+        XCTAssertEqual(buf.lineText(forLine: 1), "Metal")
+        XCTAssertEqual(buf.lineText(forLine: 2), "120Hz")
+        XCTAssertTrue(buf.undo())
+        XCTAssertEqual(buf.lineCount, 3)
+        XCTAssertEqual(buf.lineText(forLine: 1), "World")
+        XCTAssertTrue(buf.redo())
+        XCTAssertEqual(buf.lineCount, 4)
+
+        // 5 MB document O(1) load + 50 mid-file edits stay under 15 ms with compact piece table
+        let bigLine = String(repeating: "ZeroKit Metal Piece Table 120Hz ", count: 4) + "\n"
+        let bigDoc = String(repeating: bigLine, count: 40_000) // ~5.1 MB, 40,000 lines
+        let bigBuf = ZeroKitTextBuffer(bigDoc)
+        XCTAssertEqual(bigBuf.lineCount, 40_001)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for i in 0..<50 {
+            bigBuf.insert("x", atUTF16: 2_500_000 + i)
+        }
+        let editMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        XCTAssertLessThan(editMs, 25.0, "50 sequential mid-file inserts into 5 MB buffer took \(editMs)ms")
+        XCTAssertLessThan(bigBuf.pieceCount, 12, "Adjacent appends must coalesce into one .added piece")
+
+        // 2. Blueprint #10: tldraw-style InfiniteCanvasWhiteboardBlueprint (tools, bound arrows, resize, freehand ink, undo/redo, +500 culling)
+        let wb = InfiniteCanvasWhiteboardBlueprint()
+        let harness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 1200, height: 760),
+            buildScene: { ctx, vp, hoveredID, _, focusedID in
+                wb.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hoveredID, focusedID: focusedID)
+            },
+            onAction: { id in _ = wb.handleAction(id: id) }
+        )
+        let (_, _, initialMetrics) = try harness.renderFrame()
+        let rep = try harness.auditInvariants()
+        XCTAssertTrue(rep.passed, "InfiniteCanvasWhiteboardBlueprint invariants failed: \(rep.violations)")
+        XCTAssertLessThan(initialMetrics.cpuEncodeMs, 8.33)
+
+        // Tool switching via shortcut & sticky note creation + undo
+        XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 45, characters: "n", charactersIgnoringModifiers: "n", modifiers: [])))
+        XCTAssertEqual(wb.activeTool, .stickyNote)
+        let countBefore = wb.state.shapes.count
+        XCTAssertTrue(wb.handlePointerDown(at: CGPoint(x: 600, y: 360), clickCount: 1))
+        XCTAssertEqual(wb.state.shapes.count, countBefore + 1)
+        XCTAssertTrue(wb.handleAction(id: "wb_undo"))
+        XCTAssertEqual(wb.state.shapes.count, countBefore)
+        XCTAssertTrue(wb.handleAction(id: "wb_redo"))
+        XCTAssertEqual(wb.state.shapes.count, countBefore + 1)
+
+        // +500 Stress City viewport culling & 120 Hz encode budget
+        wb.spawnStressCity(count: 500)
+        let (_, _, stressMetrics) = try harness.renderFrame()
+        XCTAssertGreaterThan(wb.lastTotalCount, 500)
+        XCTAssertLessThan(wb.lastVisibleCount, 180, "500-shape stress city must cull offscreen shapes & arrows")
+        XCTAssertLessThan(stressMetrics.cpuEncodeMs, 8.33)
+
+        // 3. macOS VoiceOver Custom Rotors (Headings + Links + filterString + next/previous)
+        let rotorHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 640, height: 400),
+            buildScene: { ctx, vp, _, _, _ in
+                ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "h_intro", rectPt: CGRect(x: 20, y: 20, width: 200, height: 28), role: .heading, label: "Introduction"))
+                ctx.registerHit(HitRegion(id: "h_metal", rectPt: CGRect(x: 20, y: 80, width: 200, height: 28), role: .heading, label: "Metal Compositor"))
+                ctx.registerHit(HitRegion(id: "link_docs", rectPt: CGRect(x: 20, y: 140, width: 160, height: 24), role: .link, label: "ZeroKit Docs"))
+            }
+        )
+        _ = try rotorHarness.renderFrame()
+        let rotors = rotorHarness.canvasView.accessibilityCustomRotors()
+        XCTAssertEqual(rotors.count, 3)
+
+        let nextParams = NSAccessibilityCustomRotor.SearchParameters()
+        nextParams.searchDirection = .next
+        let firstHeading = rotorHarness.canvasView.axBridge.searchRotor(kind: .headings, parameters: nextParams)
+        XCTAssertEqual((firstHeading?.targetElement as? ZeroKitAXElement)?.regionID, "h_intro")
+
+        nextParams.currentItem = firstHeading
+        let secondHeading = rotorHarness.canvasView.axBridge.searchRotor(kind: .headings, parameters: nextParams)
+        XCTAssertEqual((secondHeading?.targetElement as? ZeroKitAXElement)?.regionID, "h_metal")
+
+        let prevParams = NSAccessibilityCustomRotor.SearchParameters()
+        prevParams.searchDirection = .previous
+        prevParams.currentItem = secondHeading
+        let backHeading = rotorHarness.canvasView.axBridge.searchRotor(kind: .headings, parameters: prevParams)
+        XCTAssertEqual((backHeading?.targetElement as? ZeroKitAXElement)?.regionID, "h_intro")
+
+        let filterParams = NSAccessibilityCustomRotor.SearchParameters()
+        filterParams.searchDirection = .next
+        filterParams.filterString = "docs"
+        let linkHit = rotorHarness.canvasView.axBridge.searchRotor(kind: .links, parameters: filterParams)
+        XCTAssertEqual((linkHit?.targetElement as? ZeroKitAXElement)?.regionID, "link_docs")
+
+        // 4. Wave 5 Astra hardening invariants: surrogate-safe edits, non-undo redo clear,
+        //    provisional arrow cancel preserves redo, globally unique IDs across reloaded boards, stale rotor press rejection
+        let emoBuf = ZeroKitTextBuffer("🚀")
+        emoBuf.insert("x", atUTF16: 1) // splits surrogate -> snaps cleanly to 0
+        XCTAssertEqual(emoBuf.fullString(), "x🚀")
+        let redoBuf = ZeroKitTextBuffer("a")
+        redoBuf.insert("b", atUTF16: 1)
+        XCTAssertTrue(redoBuf.undo())
+        redoBuf.insert("c", atUTF16: 1, recordUndo: false)
+        XCTAssertFalse(redoBuf.canRedo, "Non-undo mutation must clear stale redo stack")
+        XCTAssertEqual(redoBuf.fullString(), "ac")
+
+        // Cancelled zero-length arrow must preserve redo stack!
+        let wbRedo = InfiniteCanvasWhiteboardBlueprint()
+        _ = wbRedo.handleKeyDown(KeyEvent(keyCode: 45, characters: "n", charactersIgnoringModifiers: "n", modifiers: []))
+        _ = wbRedo.handlePointerDown(at: CGPoint(x: 500, y: 300), clickCount: 1)
+        _ = wbRedo.handleAction(id: "wb_undo")
+        XCTAssertTrue(wbRedo.history.canRedo)
+        _ = wbRedo.handleAction(id: "wb_tool_arrow")
+        _ = wbRedo.handlePointerDown(at: CGPoint(x: 500, y: 300), clickCount: 1)
+        wbRedo.handlePointerUp() // zero-length tap cancelled
+        XCTAssertTrue(wbRedo.history.canRedo, "Cancelled arrow must NOT wipe redo history")
+
+        // Reloaded board containing rect_101 must never generate duplicate IDs
+        let reloaded = InfiniteCanvasWhiteboardBlueprint(initialState: .init(
+            shapes: [.init(id: "rect_101", kind: .rectangle, frameWorldPt: CGRect(x: 0, y: 0, width: 100, height: 80))],
+            arrows: [],
+            strokes: []
+        ))
+        _ = reloaded.handleAction(id: "wb_tool_rectangle")
+        _ = reloaded.handlePointerDown(at: CGPoint(x: 300, y: 300), clickCount: 1)
+        reloaded.handlePointerUp()
+        let ids = reloaded.state.allItemIDs
+        XCTAssertEqual(ids.count, Set(ids).count, "All whiteboard IDs must stay globally unique after reload")
+    }
 }

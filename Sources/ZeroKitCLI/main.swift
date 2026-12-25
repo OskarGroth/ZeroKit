@@ -269,6 +269,7 @@ struct ZeroKitCLI {
                  struct ZeroKitEffectVertexOut { float4 position [[position]]; float2 uv; float2 pixelPos; };
                Uniforms bind at `[[buffer(0)]]`; `#include <metal_stdlib>` is auto-prepended; `blendMode` defaults to `.alpha`.
                Hooks (`background`, `preGlass`, `postGlass`, `overlay`) return `Int` (draw count):
+                 let compositor = try Compositor(device: dev)
                  let fx = try ZeroKitShaderEffect(device: compositor.device, mslSource: \"\"\"
                      struct Params { float4 tint; };
                      fragment float4 myFx(ZeroKitEffectVertexOut in [[stage_in]], constant Params& p [[buffer(0)]]) { return p.tint; }
@@ -276,7 +277,7 @@ struct ZeroKitCLI {
                  compositor.renderHooks.overlay = { pass in
                      fx.encode(into: pass, uniforms: Params(tint: SIMD4(1.5, 0.2, 0.4, 1.0)))
                  }
-               Offscreen scene render:
+               Offscreen scene render (`rgbaFloat: [Float]` is flat `w * h * 4` RGBA):
                  let ctx = RenderContext(atlas: compositor.atlas)
                  ctx.beginFrame(viewportPt: CGSize(width: 256, height: 256), scale: 2, isLightMode: false, time: 0)
                  let scene = ctx.finishScene()
@@ -301,8 +302,9 @@ struct ZeroKitCLI {
             - `ZeroKitSelectionModel<ID>`: click, `⌘`-toggle, `⇧`-range, 1D/2D arrows, 1D/2D marquee lasso + `cancelMarquee()`.
             - `ZeroKitUndoStack<State>`: bounded undo/redo with uptime coalescing and post-undo boundary sealing.
             - `ZeroKitSplitLayout`: horizontal/vertical draggable split pane with 120 Hz collapsible spring.
+            - `ZeroKitTextBuffer`: pure-ZeroKitCore UTF-16 piece-table large text buffer (O(1) zero-copy load, line index, O(pieces) undo/redo).
             - `ZeroKitTextFieldController` (macOS): reusable IME/CJK, secure Unicode masking, undo/redo, GlyphAtlas parity.
-            - Accessibility: `announceForAccessibility(_:)` & `accessibilityCustomActions(for:)` on both macOS and iOS.
+            - Accessibility: `announceForAccessibility(_:)`, `accessibilityCustomActions(for:)` (macOS & iOS), and macOS VoiceOver Custom Rotors (`ZeroKitAXRotorKind` / `accessibilityCustomRotors`).
             """)
         case "testing":
             print("""
@@ -329,9 +331,10 @@ struct ZeroKitCLI {
                      ctx.registerHit(HitRegion(id: "ok", rectPt: CGRect(x: 20, y: 20, width: 120, height: 40), role: .button, label: "OK"))
                  }, onAction: { id in /* handle click */ })
                  let (img, scene, metrics) = try harness.renderFrame()
-                 let report = try harness.auditInvariants() // 0 ghost clicks, valid AX, <= 8.33 ms encode
-                 let click = try harness.click(id: "ok")
-                 let px: SIMD4<Float>? = ZeroKitPixelOracle.samplePixel(in: img, x: 80, y: 40) // linear-ish Display P3 RGBA in 0..1
+                 let report = try harness.auditInvariants() // ZeroKitInvariantReport (.passed, .violations, .cpuEncodeMs)
+                 let click = try harness.click(id: "ok")    // ZeroKitSyntheticClickResult (.dispatched, .targetID, .pointPt)
+                 // samplePixel takes PIXEL coords (default harness scale = 2.0, so pt * Int(harness.scale)):
+                 let px: SIMD4<Float>? = ZeroKitPixelOracle.samplePixel(in: img, x: 160, y: 80) // RGBA in 0..1
                Also: `init(controller:viewportPt:scale:isLightMode:shaderOverride:)`, `pressTab()`, `scrollTrackpad(...)`, `drag(...)`.
 
             3) Universal MCP: `Scripts/zerokit-mcp.py` (`ZEROKIT_APP_BINARY=/path/to/MyApp.app`).
