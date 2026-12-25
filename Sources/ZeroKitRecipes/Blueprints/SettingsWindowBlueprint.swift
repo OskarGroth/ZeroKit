@@ -36,7 +36,7 @@ public final class SettingsWindowBlueprint {
         public var enableTelemetryHUD: Bool = true
         public var enableProMotion120Hz: Bool = true
         public var enableEDRSpecular: Bool = true
-        public var glassOpacity: Float = 0.85
+        public var glassOpacity: Float = 0.5
         public var densityIndex: Int = 1 // 0 Compact, 1 Standard, 2 Comfortable
         public var reduceMotionOverride: Bool = false
         public var showFocusRingsOnClick: Bool = false
@@ -45,7 +45,11 @@ public final class SettingsWindowBlueprint {
     }
 
     public var prefs = Preferences()
+    /// When `nil`, follows macOS/iOS System Settings' live `ctx.glassTintAmount` (`0.0` Clear … `1.0` Tinted).
+    /// Dragging the Liquid Glass Tint slider sets an explicit override; clicking "System" resets back to `nil`.
+    public var glassTintOverride: Float? = nil
     public var onThemeChanged: ((ZeroKitTheme) -> Void)? = nil
+    public var onGlassTintChanged: ((Float?) -> Void)? = nil
     public var scrollY = ScrollAxisState()
 
     private var sliderRects: [String: CGRect] = [:]
@@ -97,6 +101,10 @@ public final class SettingsWindowBlueprint {
             prefs.densityIndex = 1; return true
         case "settings_density_2":
             prefs.densityIndex = 2; return true
+        case "settings_btn_glass_system":
+            glassTintOverride = nil
+            onGlassTintChanged?(nil)
+            return true
         default:
             return false
         }
@@ -124,7 +132,9 @@ public final class SettingsWindowBlueprint {
     private func applySlider(_ sid: String, at pointPt: CGPoint, rect: CGRect) {
         let frac = Float(max(0, min(1, (pointPt.x - rect.minX) / max(1, rect.width))))
         if sid == "settings_slider_glass" {
+            glassTintOverride = frac
             prefs.glassOpacity = frac
+            onGlassTintChanged?(frac)
         }
     }
 
@@ -137,6 +147,13 @@ public final class SettingsWindowBlueprint {
     ) {
         if applySelectedThemeToContext {
             ctx.theme = prefs.selectedTheme
+        }
+        if let ov = glassTintOverride {
+            let clamped = max(0, min(1, ov))
+            ctx.glassTintAmount = clamped
+            prefs.glassOpacity = clamped
+        } else {
+            prefs.glassOpacity = ctx.glassTintAmount
         }
         let pal = ctx.palette
         let isCompact = boundsPt.width < 600
@@ -242,10 +259,27 @@ public final class SettingsWindowBlueprint {
             let totalRows = (presets.count + cols - 1) / cols
             y += CGFloat(totalRows) * (swatchH + gap) + 8
 
-            // Density segmented control + Glass Opacity slider card
+            // Density segmented control + Liquid Glass Tint slider card (synced with macOS System Settings by default)
             y = drawSectionHeader("Chrome & Material", at: y, in: contentClip, ctx: ctx)
             y = drawSegmentedRow(title: "Interface Density", options: ["Compact", "Standard", "Comfortable"], selectedIndex: prefs.densityIndex, idPrefix: "settings_density_", at: y, in: contentClip, ctx: ctx, focusedID: focusedID)
-            y = drawSliderRow(title: "Liquid Glass Strength", id: "settings_slider_glass", value: prefs.glassOpacity, at: y, in: contentClip, ctx: ctx, focusedID: focusedID)
+            let tintModeLabel: String = {
+                let v = prefs.glassOpacity
+                let name = v < 0.25 ? "Clear" : (v > 0.75 ? "Tinted" : "Balanced")
+                let pct = Int((v * 100).rounded())
+                return glassTintOverride == nil ? "\(name) · \(pct)% (System)" : "\(name) · \(pct)%"
+            }()
+            y = drawSliderRow(
+                title: "Liquid Glass Tint",
+                id: "settings_slider_glass",
+                value: prefs.glassOpacity,
+                readout: tintModeLabel,
+                resetActionID: glassTintOverride != nil ? "settings_btn_glass_system" : nil,
+                resetTitle: "System",
+                at: y,
+                in: contentClip,
+                ctx: ctx,
+                focusedID: focusedID
+            )
 
         case .general:
             y = drawSectionHeader("Startup & Diagnostics", at: y, in: contentClip, ctx: ctx)
@@ -351,6 +385,9 @@ public final class SettingsWindowBlueprint {
         title: String,
         id: String,
         value: Float,
+        readout: String? = nil,
+        resetActionID: String? = nil,
+        resetTitle: String = "Reset",
         at y: CGFloat,
         in clip: CGRect,
         ctx: RenderContext,
@@ -360,10 +397,26 @@ public final class SettingsWindowBlueprint {
         let rowR = CGRect(x: clip.minX, y: y, width: clip.width, height: 58)
         ctx.addRect(rowR, radiusPt: ctx.themeRadius(12), fill: pal.surface, border: pal.border, borderWidthPt: 0.75, clipPt: clip, layer: .baseChrome)
         let pct = Int((value * 100).rounded())
+        let displayReadout = readout ?? "\(pct)%"
         ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 11), role: .semibold, sizePt: 13, color: pal.textPrimary, clipPt: clip, layer: .baseChrome)
-        ctx.drawText("\(pct)%", xPt: Float(rowR.maxX - 46), yPt: Float(rowR.minY + 11), role: .mono, sizePt: 12, color: pal.textSecondary, clipPt: clip, layer: .baseChrome)
 
-        // Authentic macOS 27 slider (6pt continuous track + 20x16pt oblong capsule thumb)
+        var rightEdge = rowR.maxX - 14
+        if let resetID = resetActionID {
+            let rw = max(52, ctx.measureWidth(resetTitle, role: .medium, sizePt: 11) + 16)
+            let rr = CGRect(x: rightEdge - rw, y: rowR.minY + 8, width: rw, height: 21)
+            ctx.addRect(rr, radiusPt: ctx.themeRadius(6), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clip, layer: .baseChrome)
+            let tw = ctx.measureWidth(resetTitle, role: .medium, sizePt: 11)
+            ctx.drawText(resetTitle, xPt: Float(rr.midX - tw * 0.5), yPt: Float(rr.minY + 4), role: .medium, sizePt: 11, color: pal.accent, clipPt: rr.intersection(clip), layer: .baseChrome)
+            let visReset = rr.intersection(clip)
+            if visReset.height >= 10 {
+                ctx.registerHit(HitRegion(id: resetID, rectPt: visReset, clipRectPt: clip, zOrder: 40, role: .button, label: "Reset \(title) to System", isFocused: focusedID == resetID, cursor: .pointingHand))
+            }
+            rightEdge = rr.minX - 8
+        }
+        let readW = ctx.measureWidth(displayReadout, role: .mono, sizePt: 11.5)
+        ctx.drawText(displayReadout, xPt: Float(max(rowR.minX + 140, rightEdge - readW)), yPt: Float(rowR.minY + 11), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clip, layer: .baseChrome)
+
+        // Authentic macOS 27 slider (6pt continuous track + 20x16pt oblong capsule thumb + lifted glass lens while dragging)
         let thumbW: CGFloat = 20
         let thumbH: CGFloat = 16
         let track = CGRect(x: rowR.minX + 14, y: rowR.minY + 37, width: max(40, rowR.width - 28), height: 6)
@@ -374,9 +427,16 @@ public final class SettingsWindowBlueprint {
         let fillW = max(6, (thumbX + thumbW * 0.5) - track.minX)
         ctx.addRect(CGRect(x: track.minX, y: track.minY, width: min(track.width, fillW), height: track.height), radiusPt: 3, fill: pal.accent, continuous: true, clipPt: clip, layer: .baseChrome)
         let knob = CGRect(x: thumbX, y: track.midY - thumbH * 0.5, width: thumbW, height: thumbH)
-        ctx.addSoftShadow(knob, radiusPt: 8, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clip, layer: .baseChrome)
-        let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.89, 0.90, 0.92, 1)
-        ctx.addRect(knob, radiusPt: 8, fill: thumbFill, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
+        if draggingSliderID == id && !ctx.reduceTransparency {
+            let liftKnob = knob.insetBy(dx: -3.0, dy: -2.5)
+            let liftR = Float(liftKnob.height * 0.5)
+            ctx.addSoftShadow(liftKnob, radiusPt: liftR, sigmaPt: pal.isLight ? 4.5 : 4.2, offsetYPt: 1.8, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.42), clipPt: clip, layer: .glassChrome)
+            ctx.addClearGlassLens(liftKnob, radiusPt: liftR, strength: 1.0, opacity: 1.0, clipPt: clip, layer: .glassChrome)
+        } else {
+            ctx.addSoftShadow(knob, radiusPt: 8, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clip, layer: .baseChrome)
+            let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.89, 0.90, 0.92, 1)
+            ctx.addRect(knob, radiusPt: 8, fill: thumbFill, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
+        }
 
         let hitSlider = track.insetBy(dx: 0, dy: -8).intersection(clip)
         if hitSlider.height >= 8 {

@@ -1445,6 +1445,14 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperSetImg), ZeroKitPixelOracle.averageLuminance(in: oledSetImg) + 0.5)
 
         // Switch to Performance category & toggle EDR switch
+        XCTAssertNil(settings.glassTintOverride, "Settings Liquid Glass Tint must follow macOS System Settings by default")
+        XCTAssertEqual(settings.prefs.glassOpacity, setHarness.canvasView.glassTintAmount, accuracy: 0.001, "Settings slider must mirror macOS glassTintAmount by default")
+        settings.glassTintOverride = 0.92
+        _ = try setHarness.renderFrame()
+        XCTAssertEqual(settings.prefs.glassOpacity, 0.92, accuracy: 0.001)
+        XCTAssertTrue(try setHarness.click(id: "settings_btn_glass_system").dispatched)
+        XCTAssertNil(settings.glassTintOverride, "Clicking System reset button must return slider to macOS System Settings")
+
         XCTAssertTrue(try setHarness.click(id: "settings_cat_Performance").dispatched)
         _ = try setHarness.renderFrame()
         let prevEDR = settings.prefs.enableEDRSpecular

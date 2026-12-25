@@ -282,6 +282,8 @@ public final class ShowcaseController: ZeroKitPageController {
     private var lastVideoUpdate: CFTimeInterval = 0
     private var videoFrameCounter: Int = 0
     public var glassStrength: Float = 1.0
+    /// Optional live override from Settings → Appearance → Liquid Glass Tint (`nil` follows macOS System Settings).
+    public var glassTintOverride: Float? = nil
     public var isVideoPlaying: Bool = true
     public var desktopBackdropPreset: Int = 0 // 0 = Opaque, 1 = Public Desktop Glass, 2 = Private CABackdropLayer
     public var caBackdropBlurRadius: CGFloat = 26.0
@@ -354,6 +356,11 @@ public final class ShowcaseController: ZeroKitPageController {
         lab15Blueprints.settings.onThemeChanged = { [weak self] nextTheme in
             guard let self else { return }
             self.activeTheme = nextTheme
+            self.canvasView?.requestRender()
+        }
+        lab15Blueprints.settings.onGlassTintChanged = { [weak self] nextTint in
+            guard let self else { return }
+            self.glassTintOverride = nextTint
             self.canvasView?.requestRender()
         }
         lab15Blueprints.onToggleInspector = { [weak self] in
@@ -592,6 +599,9 @@ public final class ShowcaseController: ZeroKitPageController {
         lastPointerPt = pointerPt
         let activeEra = (activeTab == .timeMachine) ? lab12TimeMachine.eraProgress : eraProgress
         ctx.theme = activeTheme
+        if let tintOverride = glassTintOverride {
+            ctx.glassTintAmount = max(0, min(1, tintOverride))
+        }
         ctx.setEraProgress(activeEra)
         // On Time Machine tab, keep outer ZeroKit window backdrop pure 2026 Dark/Light unless Temporal Vortex
         // is leaking into the app window (or the user explicitly scrubbed global ⌘E!).
