@@ -20,6 +20,8 @@ struct ZeroKitCLI {
             exit(runInit(Array(args.dropFirst())))
         case "add":
             exit(runAdd(Array(args.dropFirst())))
+        case "diff":
+            exit(runDiff(Array(args.dropFirst())))
         case "doctor":
             let asJSON = args.contains("--json")
             exit(runDoctor(asJSON: asJSON))
@@ -43,6 +45,7 @@ struct ZeroKitCLI {
         Commands:
           swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <Preset>] [--force]
           swift run zerokit add <Name|Slug> <DestDir> [--force]
+          swift run zerokit diff <Name|Slug> <LocalFile.swift>
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
@@ -407,8 +410,8 @@ struct ZeroKitCLI {
         "NativeInspectorFormBlueprint": ("inspector", "Native macOS inspector panel with grouped sections, sliders, toggles, and segmented controls.", ["FlexLayout", "RenderContext", "ZeroKitPalette"]),
         "SplitInspectorBlueprint": ("split-inspector", "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring.", ["ZeroKitSplitLayout", "Spring1D", "RenderContext"]),
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
-        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header.", ["VirtualListLayout", "ZeroKitSelectionModel", "ScrollAxisState"]),
-        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, search filter, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "FlexLayout", "ZeroKitOverlayManager"])
+        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
+        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
@@ -597,6 +600,71 @@ struct ZeroKitCLI {
             print("  You now own 100% of \(match.meta.filename) — reshape layout, shaders, and tokens freely.")
         }
         return rc
+    }
+
+    static func runDiff(_ args: [String]) -> Int32 {
+        guard args.count == 2, !args[0].hasPrefix("--"), !args[1].hasPrefix("--") else {
+            fputs("Usage: swift run zerokit diff <Name|Slug> <LocalFile.swift>\n", stderr)
+            fputs("Example: swift run zerokit diff whiteboard ./Sources/MyApp/Blueprints/InfiniteCanvasWhiteboardBlueprint.swift\n", stderr)
+            return 2
+        }
+        let list = discoverBlueprints()
+        guard let match = resolveBlueprint(query: args[0], in: list) else {
+            fputs("Blueprint '\(args[0])' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+            return 2
+        }
+        let localPath = args[1]
+        guard !containsControlCharacters(localPath) else {
+            fputs("Local file path contains invalid control characters.\n", stderr)
+            return 2
+        }
+        var st = stat()
+        guard stat(localPath, &st) == 0 else {
+            fputs("Local blueprint file not found: \(localPath)\n", stderr)
+            return 2
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            fputs("Refusing to diff non-regular file (directory/FIFO/device): \(localPath)\n", stderr)
+            return 2
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
+        proc.arguments = [
+            "-u",
+            "--label", "upstream/\(match.meta.filename)",
+            "--label", "local/\(URL(fileURLWithPath: localPath).lastPathComponent)",
+            "--",
+            match.url.path,
+            localPath
+        ]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 {
+                print("Identical to upstream \(match.meta.filename) (0 lines changed).")
+                return 0
+            } else if proc.terminationStatus == 1 {
+                if let text = String(data: outData, encoding: .utf8) {
+                    print(text, terminator: "")
+                }
+                return 1
+            } else {
+                if let errText = String(data: errData, encoding: .utf8), !errText.isEmpty {
+                    fputs(errText, stderr)
+                }
+                return 2
+            }
+        } catch {
+            fputs("Failed to execute diff: \(error.localizedDescription)\n", stderr)
+            return 2
+        }
     }
 
     static func isValidSwiftIdentifier(_ name: String) -> Bool {
@@ -907,6 +975,70 @@ struct ZeroKitCLI {
                         editor.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
                     }
                     func handleKeyDown(_ event: KeyEvent) -> Bool { editor.handleKeyDown(event) }
+                }
+                """
+            } else if let bp = chosenBP, bp.name == "DataTableVirtualBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let table = DataTableVirtualBlueprint(rowCount: 100_000)
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        table.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        ctx.theme = \(themeExpr)
+                        table.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = table.handleAction(id: id, modifiers: modifiers)
+                    }
+
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+                        table.handlePointerDown(at: pointPt, clickCount: clickCount)
+                    }
+
+                    func handlePointerDrag(pointPt: CGPoint) { table.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { table.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        table.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool { table.handleKeyDown(event) }
+                }
+                """
+            } else if let bp = chosenBP, bp.name == "SettingsWindowBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let settings = SettingsWindowBlueprint(initialTheme: \(themeExpr))
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        settings.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        settings.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = settings.handleAction(id: id)
+                    }
+
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+                        settings.handlePointerDown(at: pointPt)
+                    }
+
+                    func handlePointerDrag(pointPt: CGPoint) { settings.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { settings.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        settings.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
+                    }
                 }
                 """
             } else {

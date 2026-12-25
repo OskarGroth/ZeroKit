@@ -1346,4 +1346,122 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (paperImg, _, _) = try harness.renderFrame()
         XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperImg), 0.85, "Warm Paper light canvas must render warm bright paper")
     }
+
+    @MainActor
+    func testWave9DataTableVirtualAndSettingsWindowBlueprints() throws {
+        // 1. Blueprint #12: DataTableVirtualBlueprint (100,000 rows, O(visible) draw, sort, filter, resize, keyboard nav)
+        let table = DataTableVirtualBlueprint(rowCount: 100_000)
+        XCTAssertEqual(table.rows.count, 100_000)
+        XCTAssertEqual(table.filteredIndices.count, 100_000)
+
+        let dtHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 960, height: 560),
+            buildScene: { ctx, vp, hov, _, foc in
+                ctx.theme = .graphite
+                table.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = table.handleAction(id: id) }
+        )
+        let (_, _, dtMetrics) = try dtHarness.renderFrame()
+        let dtRep = try dtHarness.auditInvariants()
+        XCTAssertTrue(dtRep.passed, "DataTableVirtualBlueprint invariants failed: \(dtRep.violations)")
+        XCTAssertLessThan(table.lastVisibleRowRange.count, 30, "100k table must draw strictly O(visible rows)")
+        XCTAssertLessThan(dtMetrics.cpuEncodeMs, 8.33)
+
+        // Scroll mid-table and verify zero ghost clicks between body rows and sticky header
+        table.scrollY.offset = 50_000
+        _ = try dtHarness.renderFrame()
+        let midRep = try dtHarness.auditInvariants()
+        XCTAssertTrue(midRep.passed, "Scrolled DataTableVirtualBlueprint invariants failed: \(midRep.violations)")
+
+        // Click sort by latency (asc then desc) + status filter + search
+        let sortClick = try dtHarness.click(id: "dt_sort_p95 (ms)")
+        XCTAssertTrue(sortClick.dispatched)
+        XCTAssertEqual(table.sortColumn, .latency)
+        XCTAssertTrue(table.sortAscending)
+        let firstLat = table.rows[table.filteredIndices[0]].latencyMs
+        let lastLat = table.rows[table.filteredIndices[table.filteredIndices.count - 1]].latencyMs
+        XCTAssertLessThanOrEqual(firstLat, lastLat)
+
+        let incClick = try dtHarness.click(id: "dt_filter_incident")
+        XCTAssertTrue(incClick.dispatched)
+        XCTAssertEqual(table.statusFilter, .incident)
+        XCTAssertGreaterThan(table.filteredIndices.count, 1000)
+        XCTAssertTrue(table.filteredIndices.prefix(20).allSatisfy { table.rows[$0].status == .incident })
+
+        // Keyboard navigation (Down, End, Home, Esc) + Astra regressions (Shift-click across scroll, stale row after filter, End with active wheel target)
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 125, characters: "", charactersIgnoringModifiers: "", modifiers: [])))
+        XCTAssertEqual(table.selection.count, 1)
+        table.scrollY.animateTo(500) // pending target must be cancelled by End jump!
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 119, characters: "", charactersIgnoringModifiers: "", modifiers: []))) // End
+        XCTAssertEqual(table.selection.focusID, table.rows[table.filteredIndices.last!].id)
+        for _ in 0..<60 { _ = table.step(dt: 1.0 / 120.0) }
+        XCTAssertGreaterThan(table.scrollY.offset, 10_000, "End jump must not snap back to stale scroll target")
+
+        // Shift-click across scrolled gap selects the entire contiguous filtered range (not just 2 rows!)
+        let row0ID = table.rows[table.filteredIndices[0]].id
+        let row50ID = table.rows[table.filteredIndices[50]].id
+        XCTAssertTrue(table.handleAction(id: "dt_row_\(row0ID)", modifiers: []))
+        XCTAssertTrue(table.handleAction(id: "dt_row_\(row50ID)", modifiers: [.shift]))
+        XCTAssertEqual(table.selection.count, 51, "Shift-click across scrolled gap must select all 51 rows")
+
+        // Filtering invalidates stale visible range and prunes hidden rows without trapping
+        table.statusFilter = .healthy
+        XCTAssertTrue(table.lastVisibleRowRange.isEmpty)
+        XCTAssertFalse(table.handleAction(id: "dt_row_\(row0ID)", modifiers: []), "Filtered-out row action must be ignored safely")
+        XCTAssertTrue(table.selection.isEmpty, "Selections filtered out must be pruned")
+
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 53, characters: "", charactersIgnoringModifiers: "", modifiers: []))) // Esc
+        XCTAssertTrue(table.selection.isEmpty)
+
+        // 2. Blueprint #13: SettingsWindowBlueprint (desktop + compact + live ZeroKitTheme switching + controls)
+        let settings = SettingsWindowBlueprint(initialTheme: .apple)
+        var switchedThemes: [String] = []
+        settings.onThemeChanged = { switchedThemes.append($0.id) }
+
+        let setHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 880, height: 560),
+            buildScene: { ctx, vp, hov, _, foc in
+                settings.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = settings.handleAction(id: id) }
+        )
+        _ = try setHarness.renderFrame()
+        let setRep = try setHarness.auditInvariants()
+        XCTAssertTrue(setRep.passed, "SettingsWindowBlueprint desktop invariants failed: \(setRep.violations)")
+
+        // Click Midnight OLED swatch -> live theme switch & dark canvas
+        let oledClick = try setHarness.click(id: "settings_theme_midnight_oled")
+        XCTAssertTrue(oledClick.dispatched)
+        XCTAssertEqual(settings.prefs.selectedTheme.id, "midnight_oled")
+        XCTAssertEqual(switchedThemes, ["midnight_oled"])
+        let (oledSetImg, _, _) = try setHarness.renderFrame()
+
+        // Switch to Warm Paper in Light Mode -> markedly brighter rendered canvas
+        let paperClick = try setHarness.click(id: "settings_theme_editorial")
+        XCTAssertTrue(paperClick.dispatched)
+        setHarness.canvasView.isLightMode = true
+        let (paperSetImg, _, _) = try setHarness.renderFrame()
+        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperSetImg), ZeroKitPixelOracle.averageLuminance(in: oledSetImg) + 0.5)
+
+        // Switch to Performance category & toggle EDR switch
+        XCTAssertTrue(try setHarness.click(id: "settings_cat_Performance").dispatched)
+        _ = try setHarness.renderFrame()
+        let prevEDR = settings.prefs.enableEDRSpecular
+        XCTAssertTrue(try setHarness.click(id: "settings_toggle_edr").dispatched)
+        XCTAssertEqual(settings.prefs.enableEDRSpecular, !prevEDR)
+
+        // Compact 390pt viewport invariants
+        let compactSettings = SettingsWindowBlueprint(initialTheme: .graphite)
+        let compactHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 390, height: 680),
+            buildScene: { ctx, vp, hov, _, foc in
+                compactSettings.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = compactSettings.handleAction(id: id) }
+        )
+        _ = try compactHarness.renderFrame()
+        let compactRep = try compactHarness.auditInvariants()
+        XCTAssertTrue(compactRep.passed, "SettingsWindowBlueprint compact invariants failed: \(compactRep.violations)")
+    }
 }

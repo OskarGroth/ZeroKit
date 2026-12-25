@@ -183,6 +183,7 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingWindowActionAfterReform: String?
 
     public var activeTab: ShowcaseTab = .collectionGrid
+    public var activeTheme: ZeroKitTheme = .apple
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
     public var showTelemetryPopover: Bool = false
@@ -559,12 +560,13 @@ public final class ShowcaseController: ZeroKitPageController {
         selectableProse.beginFrame()
         lastPointerPt = pointerPt
         let activeEra = (activeTab == .timeMachine) ? lab12TimeMachine.eraProgress : eraProgress
+        ctx.theme = activeTheme
         ctx.setEraProgress(activeEra)
         // On Time Machine tab, keep outer ZeroKit window backdrop pure 2026 Dark/Light unless Temporal Vortex
         // is leaking into the app window (or the user explicitly scrubbed global ⌘E!).
         let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
         if lockOuterTimeMachineChrome {
-            let modernBg = ZeroKitPalette.resolved(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
+            let modernBg = activeTheme.resolvePalette(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
             ctx.backdrop.pad0 = 0.0
             ctx.backdrop.baseColor = modernBg
             ctx.clearColor = modernBg
@@ -2373,12 +2375,18 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_tab_10", title: "Controls — 1:1 macOS 27 Metal vs. SwiftUI", symbol: "switch.2", shortcut: "⌘5"),
             PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘6"),
             PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘7"),
-            PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_12", title: "Canvas — Infinite Whiteboard & GPU Wave Backdrop", symbol: "scribble.variable", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: "⌘9"),
             PaletteCommand(id: "cmd_tab_4", title: "Agent — 0 Hz Idle & Headless Snapshot JSON", symbol: "bolt.batteryblock", shortcut: ""),
-            PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: "⌘9"),
+            PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: ""),
             PaletteCommand(id: "cmd_resize_test", title: "Run Live Window Resize Test", symbol: "arrow.up.left.and.arrow.down.right", shortcut: ""),
             PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
-            PaletteCommand(id: "cmd_theme", title: "Toggle Appearance", symbol: "sun.max.fill", shortcut: "⌘L"),
+            PaletteCommand(id: "cmd_theme", title: "Toggle Appearance (Dark / Light)", symbol: "sun.max.fill", shortcut: "⌘L"),
+            PaletteCommand(id: "cmd_zk_theme_apple", title: "Theme: Apple Glass (Default)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "apple" ? "Active" : ""),
+            PaletteCommand(id: "cmd_zk_theme_graphite", title: "Theme: Graphite Pro (Crisp Slate)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "graphite" ? "Active" : ""),
+            PaletteCommand(id: "cmd_zk_theme_editorial", title: "Theme: Warm Paper (Editorial)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "editorial" ? "Active" : ""),
+            PaletteCommand(id: "cmd_zk_theme_midnight_oled", title: "Theme: Midnight OLED (Pure Black)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "midnight_oled" ? "Active" : ""),
+            PaletteCommand(id: "cmd_zk_theme_high_contrast", title: "Theme: High Contrast (WCAG AAA)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "high_contrast" ? "Active" : ""),
             PaletteCommand(id: "cmd_hud", title: "Performance Details", symbol: "gauge.with.dots.needle.67percent", shortcut: "⌘I")
         ]
         let q = commandEditor.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -3120,6 +3128,12 @@ public final class ShowcaseController: ZeroKitPageController {
         case "cmd_tab_9": dismissCommandPalette(); agentSubMode = .clickXRay; switchTab(.idleAndAgent)
         case "cmd_tab_10": dismissCommandPalette(); switchTab(.macOSControls)
         case "cmd_tab_11": dismissCommandPalette(); switchTab(.timeMachine)
+        case "cmd_tab_12": dismissCommandPalette(); switchTab(.infiniteCanvas)
+        case "cmd_zk_theme_apple": dismissCommandPalette(); activeTheme = .apple
+        case "cmd_zk_theme_graphite": dismissCommandPalette(); activeTheme = .graphite
+        case "cmd_zk_theme_editorial": dismissCommandPalette(); activeTheme = .editorial
+        case "cmd_zk_theme_midnight_oled": dismissCommandPalette(); activeTheme = .midnightOLED
+        case "cmd_zk_theme_high_contrast": dismissCommandPalette(); activeTheme = .highContrast
         case "cmd_resize_test":
             dismissCommandPalette()
             if !isResizeTortureRunning { startResizeTorture() } else { stopResizeTorture(restoreFrame: true) }
