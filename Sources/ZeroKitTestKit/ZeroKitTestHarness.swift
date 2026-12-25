@@ -2,6 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import Metal
 @_exported import ZeroKitCore
 @_exported import ZeroKitMac
@@ -554,6 +555,380 @@ public enum ZeroKitPixelOracle {
             sum += UInt64(diff < 0 ? -diff : diff)
         }
         return Float(Double(sum) / (Double(n) * 255.0))
+    }
+
+    /// Policy controlling whether `verifyGoldenPNG(...)` records or overwrites golden baselines.
+    public enum GoldenRecordPolicy: Sendable, Equatable {
+        /// Never record; always compare against an existing golden PNG.
+        case never
+        /// Record only when the golden PNG does not yet exist (exclusive creation; never overwrites).
+        case ifMissing
+        /// Always write/overwrite the golden PNG.
+        case always
+        /// Honor `ZEROKIT_RECORD_GOLDENS=1` in the process environment; otherwise compare only.
+        case environment
+    }
+
+    /// Errors thrown by `verifyGoldenPNG(...)` on I/O, integrity, or PNG codec failure.
+    public enum GoldenError: Error, LocalizedError {
+        case missingGolden(URL)
+        case unreadableGolden(URL)
+        case pngEncodingFailed
+        case aliasingOutputPath(golden: URL, diff: URL)
+        case symlinkDestination(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .missingGolden(let url):
+                return "Missing golden PNG at \(url.path) (set ZEROKIT_RECORD_GOLDENS=1 or recordPolicy: .ifMissing to record)"
+            case .unreadableGolden(let url):
+                return "Failed to decode or validate golden PNG integrity at \(url.path)"
+            case .pngEncodingFailed:
+                return "Failed to encode CGImage as PNG"
+            case .aliasingOutputPath(let golden, let diff):
+                return "Refusing to write diff heatmap to the same path as golden baseline: \(golden.path) == \(diff.path)"
+            case .symlinkDestination(let url):
+                return "Refusing to write golden/diff PNG through symlink destination: \(url.path)"
+            }
+        }
+    }
+
+    /// Detailed result of a per-pixel visual regression comparison, including an optional diff heatmap `CGImage`.
+    public struct VisualDiffResult: @unchecked Sendable {
+        public let passed: Bool
+        public let dimensionsMatched: Bool
+        public let recordedGolden: Bool
+        public let mae: Float
+        public let maxChannelError: Float
+        public let mismatchedPixels: Int
+        public let totalPixels: Int
+        public let mismatchedPixelFraction: Float
+        public let diffHeatmap: CGImage?
+        public let summary: String
+    }
+
+    /// Encodes a `CGImage` as lossless PNG data using ImageIO.
+    public static func encodePNG(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
+    }
+
+    /// Strict PNG chunk & IEEE CRC-32 validator rejecting truncated IDAT streams, corrupt chunks, and missing IEND.
+    /// Prevents ImageIO's permissive partial-image rasterization from producing false-pass transparent pixels.
+    public static func validatePNGIntegrity(_ data: Data) -> Bool {
+        let sig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        guard data.count >= 8 + 12 + 12 else { return false }
+        return data.withUnsafeBytes { rawBuf -> Bool in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return false }
+            let total = data.count
+            for i in 0..<8 where ptr[i] != sig[i] { return false }
+
+            func crc32(_ start: Int, _ length: Int) -> UInt32 {
+                var crc: UInt32 = 0xFFFF_FFFF
+                for i in start..<(start + length) {
+                    crc ^= UInt32(ptr[i])
+                    for _ in 0..<8 {
+                        let mask = UInt32(bitPattern: -Int32(crc & 1))
+                        crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+                    }
+                }
+                return ~crc
+            }
+
+            var offset = 8
+            var sawIHDR = false
+            var sawIDAT = false
+            var sawIEND = false
+
+            while offset + 12 <= total {
+                let lenU32 = (UInt32(ptr[offset]) << 24)
+                    | (UInt32(ptr[offset + 1]) << 16)
+                    | (UInt32(ptr[offset + 2]) << 8)
+                    | UInt32(ptr[offset + 3])
+                // PNG chunk length is 31-bit unsigned (<= 0x7FFF_FFFF)
+                guard lenU32 <= 0x7FFF_FFFF else { return false }
+                let len = Int(lenU32)
+                let typeStart = offset + 4
+                let dataStart = offset + 8
+                let crcStart = dataStart + len
+                guard crcStart >= dataStart, crcStart + 4 <= total else { return false }
+
+                let expectedCRC = (UInt32(ptr[crcStart]) << 24)
+                    | (UInt32(ptr[crcStart + 1]) << 16)
+                    | (UInt32(ptr[crcStart + 2]) << 8)
+                    | UInt32(ptr[crcStart + 3])
+                if crc32(typeStart, 4 + len) != expectedCRC { return false }
+
+                let t0 = ptr[typeStart], t1 = ptr[typeStart + 1], t2 = ptr[typeStart + 2], t3 = ptr[typeStart + 3]
+                if !sawIHDR {
+                    // First chunk must be IHDR (13 bytes)
+                    guard t0 == 0x49, t1 == 0x48, t2 == 0x44, t3 == 0x52, len == 13 else { return false }
+                    sawIHDR = true
+                } else if t0 == 0x49 && t1 == 0x44 && t2 == 0x41 && t3 == 0x54 {
+                    sawIDAT = true
+                } else if t0 == 0x49 && t1 == 0x45 && t2 == 0x4E && t3 == 0x44 {
+                    guard len == 0 else { return false }
+                    sawIEND = true
+                    offset = crcStart + 4
+                    break
+                }
+                offset = crcStart + 4
+            }
+            return sawIHDR && sawIDAT && sawIEND && offset == total
+        }
+    }
+
+    /// Decodes a validated PNG from raw bytes into a `CGImage` (rejects truncated or CRC-corrupted PNG files).
+    public static func decodePNG(from data: Data) -> CGImage? {
+        guard validatePNGIntegrity(data),
+              let src = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetStatus(src) == .statusComplete else {
+            return nil
+        }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+
+    /// Performs a per-pixel visual regression diff between `reference` and `actual`, optionally generating
+    /// a high-contrast Display P3 diff heatmap (`unchanged` = 28% dimmed grayscale context, `changed` = bright magenta/red).
+    public static func diffImages(
+        reference: CGImage,
+        actual: CGImage,
+        channelTolerance: UInt8 = 2,
+        maxMAE: Float = 0.005,
+        maxMismatchFraction: Float = 0.002,
+        renderDiffHeatmap: Bool = true
+    ) -> VisualDiffResult {
+        let safeMaxMAE = maxMAE.isFinite ? max(0, maxMAE) : 0.005
+        let safeMaxFrac = maxMismatchFraction.isFinite ? max(0, min(1, maxMismatchFraction)) : 0.002
+        guard reference.width == actual.width, reference.height == actual.height,
+              let refData = rgbaBytes(of: reference),
+              let actData = rgbaBytes(of: actual) else {
+            let total = max(1, actual.width * actual.height)
+            return VisualDiffResult(
+                passed: false,
+                dimensionsMatched: false,
+                recordedGolden: false,
+                mae: 1.0,
+                maxChannelError: 1.0,
+                mismatchedPixels: total,
+                totalPixels: total,
+                mismatchedPixelFraction: 1.0,
+                diffHeatmap: nil,
+                summary: "Dimension mismatch: reference=\(reference.width)x\(reference.height) vs actual=\(actual.width)x\(actual.height)"
+            )
+        }
+
+        let w = refData.width
+        let h = refData.height
+        let totalPixels = w * h
+        guard totalPixels > 0 else {
+            return VisualDiffResult(
+                passed: true,
+                dimensionsMatched: true,
+                recordedGolden: false,
+                mae: 0,
+                maxChannelError: 0,
+                mismatchedPixels: 0,
+                totalPixels: 0,
+                mismatchedPixelFraction: 0,
+                diffHeatmap: nil,
+                summary: "Empty 0x0 image"
+            )
+        }
+
+        let tol = Int(channelTolerance)
+        var absSum: UInt64 = 0
+        var maxChanDiff: Int = 0
+        var mismatched = 0
+        var heat = renderDiffHeatmap ? [UInt8](repeating: 0, count: totalPixels * 4) : []
+
+        for p in 0..<totalPixels {
+            let i = p * 4
+            let dr = abs(Int(refData.bytes[i]) - Int(actData.bytes[i]))
+            let dg = abs(Int(refData.bytes[i + 1]) - Int(actData.bytes[i + 1]))
+            let db = abs(Int(refData.bytes[i + 2]) - Int(actData.bytes[i + 2]))
+            let da = abs(Int(refData.bytes[i + 3]) - Int(actData.bytes[i + 3]))
+            absSum += UInt64(dr + dg + db + da)
+            let pMax = max(max(dr, dg), max(db, da))
+            if pMax > maxChanDiff { maxChanDiff = pMax }
+            if pMax > tol {
+                mismatched += 1
+                if renderDiffHeatmap {
+                    // Boost visibility of subtle 3/255 diffs while ramping severe diffs from magenta -> crimson
+                    let severity = min(1.0, Float(pMax) / 64.0)
+                    heat[i] = 255
+                    heat[i + 1] = UInt8(max(0, min(255, Int((1.0 - severity) * 48.0))))
+                    heat[i + 2] = UInt8(max(0, min(255, Int((1.0 - severity) * 200.0 + 32.0))))
+                    heat[i + 3] = 255
+                }
+            } else if renderDiffHeatmap {
+                let luma = (77 * Int(actData.bytes[i]) + 150 * Int(actData.bytes[i + 1]) + 29 * Int(actData.bytes[i + 2])) >> 8
+                let dim = UInt8((luma * 72) >> 8)
+                heat[i] = dim
+                heat[i + 1] = dim
+                heat[i + 2] = dim
+                heat[i + 3] = 255
+            }
+        }
+
+        let mae = Float(Double(absSum) / (Double(totalPixels) * 4.0 * 255.0))
+        let maxErr = Float(maxChanDiff) / 255.0
+        let mismatchFrac = Float(mismatched) / Float(totalPixels)
+        let passed = (mae <= safeMaxMAE) && (mismatchFrac <= safeMaxFrac)
+
+        var heatmapImg: CGImage? = nil
+        if renderDiffHeatmap {
+            let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+            if let provider = CGDataProvider(data: Data(heat) as CFData) {
+                heatmapImg = CGImage(
+                    width: w,
+                    height: h,
+                    bitsPerComponent: 8,
+                    bitsPerPixel: 32,
+                    bytesPerRow: w * 4,
+                    space: cs,
+                    bitmapInfo: bitmapInfo,
+                    provider: provider,
+                    decode: nil,
+                    shouldInterpolate: false,
+                    intent: .defaultIntent
+                )
+            }
+        }
+
+        let summary = String(
+            format: "%@ (MAE=%.5f <= %.5f, mismatched=%d/%d [%.3f%% <= %.3f%%], maxErr=%.3f)",
+            passed ? "PASS" : "FAIL",
+            mae, safeMaxMAE,
+            mismatched, totalPixels,
+            mismatchFrac * 100, safeMaxFrac * 100,
+            maxErr
+        )
+        return VisualDiffResult(
+            passed: passed,
+            dimensionsMatched: true,
+            recordedGolden: false,
+            mae: mae,
+            maxChannelError: maxErr,
+            mismatchedPixels: mismatched,
+            totalPixels: totalPixels,
+            mismatchedPixelFraction: mismatchFrac,
+            diffHeatmap: heatmapImg,
+            summary: summary
+        )
+    }
+
+    private static func isSymlink(_ url: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    private static func canonicalPathForAliasingCheck(_ url: URL) -> String {
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        return parent.appendingPathComponent(url.lastPathComponent).standardizedFileURL.path
+    }
+
+    /// Compares `actual` against a golden PNG file on disk.
+    /// Rejects truncated/corrupt golden PNGs, symlink write destinations, and `diffOutputURL == goldenURL` aliasing.
+    public static func verifyGoldenPNG(
+        actual: CGImage,
+        goldenURL: URL,
+        recordPolicy: GoldenRecordPolicy = .environment,
+        channelTolerance: UInt8 = 2,
+        maxMAE: Float = 0.005,
+        maxMismatchFraction: Float = 0.002,
+        diffOutputURL: URL? = nil
+    ) throws -> VisualDiffResult {
+        if let outURL = diffOutputURL {
+            if canonicalPathForAliasingCheck(goldenURL) == canonicalPathForAliasingCheck(outURL) {
+                throw GoldenError.aliasingOutputPath(golden: goldenURL, diff: outURL)
+            }
+            if isSymlink(outURL) {
+                throw GoldenError.symlinkDestination(outURL)
+            }
+        }
+
+        let fm = FileManager.default
+        let envRecord = (ProcessInfo.processInfo.environment["ZEROKIT_RECORD_GOLDENS"] == "1")
+        let exists = fm.fileExists(atPath: goldenURL.path)
+
+        let shouldForceWrite = (recordPolicy == .always) || (recordPolicy == .environment && envRecord)
+        let shouldCreateIfMissing = (recordPolicy == .ifMissing) && !exists
+
+        if shouldForceWrite || shouldCreateIfMissing {
+            if isSymlink(goldenURL) {
+                throw GoldenError.symlinkDestination(goldenURL)
+            }
+            guard let png = encodePNG(actual) else { throw GoldenError.pngEncodingFailed }
+            try fm.createDirectory(at: goldenURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let writeOpts: Data.WritingOptions = shouldForceWrite ? [.atomic] : [.withoutOverwriting]
+            try png.write(to: goldenURL, options: writeOpts)
+            let total = actual.width * actual.height
+            return VisualDiffResult(
+                passed: true,
+                dimensionsMatched: true,
+                recordedGolden: true,
+                mae: 0,
+                maxChannelError: 0,
+                mismatchedPixels: 0,
+                totalPixels: total,
+                mismatchedPixelFraction: 0,
+                diffHeatmap: nil,
+                summary: "RECORDED golden PNG (\(actual.width)x\(actual.height)) -> \(goldenURL.lastPathComponent)"
+            )
+        }
+
+        guard exists else { throw GoldenError.missingGolden(goldenURL) }
+        let refBytes = try Data(contentsOf: goldenURL)
+        guard let refImage = decodePNG(from: refBytes) else {
+            throw GoldenError.unreadableGolden(goldenURL)
+        }
+
+        let result = diffImages(
+            reference: refImage,
+            actual: actual,
+            channelTolerance: channelTolerance,
+            maxMAE: maxMAE,
+            maxMismatchFraction: maxMismatchFraction,
+            renderDiffHeatmap: true
+        )
+        if !result.passed, let outURL = diffOutputURL, let heat = result.diffHeatmap, let png = encodePNG(heat) {
+            try fm.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try png.write(to: outURL, options: .atomic)
+        }
+        return result
+    }
+}
+
+public extension ZeroKitTestHarness {
+    /// Renders one headless 2× Retina frame and verifies it against a golden PNG baseline, optionally writing
+    /// a Display P3 diff heatmap PNG on failure.
+    func verifyGoldenPNG(
+        at goldenURL: URL,
+        recordPolicy: ZeroKitPixelOracle.GoldenRecordPolicy = .environment,
+        channelTolerance: UInt8 = 2,
+        maxMAE: Float = 0.005,
+        maxMismatchFraction: Float = 0.002,
+        diffOutputURL: URL? = nil,
+        stepDt: Float? = nil
+    ) throws -> ZeroKitPixelOracle.VisualDiffResult {
+        let (image, _, _) = try renderFrame(stepDt: stepDt)
+        return try ZeroKitPixelOracle.verifyGoldenPNG(
+            actual: image,
+            goldenURL: goldenURL,
+            recordPolicy: recordPolicy,
+            channelTolerance: channelTolerance,
+            maxMAE: maxMAE,
+            maxMismatchFraction: maxMismatchFraction,
+            diffOutputURL: diffOutputURL
+        )
     }
 }
 #endif

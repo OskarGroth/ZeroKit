@@ -42,16 +42,27 @@ public enum ZeroKitCABackdropFactory {
             && fCls.responds(to: NSSelectorFromString("filterWithType:"))
     }
 
+    /// True if QuartzCore `CABackdropLayer` supports WindowServer-driven `tracksLuma` luminance callbacks.
+    public static var supportsLumaTracking: Bool {
+        guard let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return false }
+        let test = cls.init()
+        return test.responds(to: NSSelectorFromString("setTracksLuma:"))
+    }
+
+    private static func setBoolSelector(_ selName: String, _ value: Bool, on layer: CALayer) -> Bool {
+        let sel = NSSelectorFromString(selName)
+        guard layer.responds(to: sel) else { return false }
+        typealias SetBoolFn = @convention(c) (AnyObject, Selector, Bool) -> Void
+        let imp = layer.method(for: sel)
+        let fn = unsafeBitCast(imp, to: SetBoolFn.self)
+        fn(layer, sel, value)
+        return true
+    }
+
     public static func makeBackdropLayer(blurRadius: CGFloat, saturation: CGFloat) -> CALayer? {
         guard let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return nil }
         let layer = cls.init()
-        let awareSel = NSSelectorFromString("setWindowServerAware:")
-        guard layer.responds(to: awareSel) else { return nil }
-
-        typealias SetBoolFn = @convention(c) (AnyObject, Selector, Bool) -> Void
-        let awareImp = layer.method(for: awareSel)
-        let setAware = unsafeBitCast(awareImp, to: SetBoolFn.self)
-        setAware(layer, awareSel, true)
+        guard setBoolSelector("setWindowServerAware:", true, on: layer) else { return nil }
 
         // Downscale backdrop capture slightly for crisp, low-cost 120Hz WindowServer blur
         if layer.responds(to: NSSelectorFromString("setScale:")) {
@@ -62,6 +73,40 @@ public enum ZeroKitCABackdropFactory {
 
         updateFilters(on: layer, blurRadius: blurRadius, saturation: saturation)
         return layer
+    }
+
+    /// Creates an invisible `captureOnly = true` `CABackdropLayer` that solely samples live WindowServer
+    /// behind-window luminance (`tracksLuma = true`) with zero extra blur cost and zero Screen Recording permissions.
+    public static func makeLumaProbeLayer(windowServerAware: Bool = true) -> CALayer? {
+        guard let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return nil }
+        let layer = cls.init()
+        guard layer.responds(to: NSSelectorFromString("setTracksLuma:")) else { return nil }
+        if windowServerAware {
+            _ = setBoolSelector("setWindowServerAware:", true, on: layer)
+        }
+        _ = setBoolSelector("setCaptureOnly:", true, on: layer)
+        if layer.responds(to: NSSelectorFromString("setScale:")) {
+            layer.setValue(0.25, forKey: "scale")
+        }
+        layer.masksToBounds = true
+        layer.actions = ZeroKitCanvasView.disabledLayerActions
+        return layer
+    }
+
+    /// Enables or disables live WindowServer `tracksLuma` reporting on `layer`, attaching or clearing `delegate`.
+    @discardableResult
+    public static func configureLumaTracking(
+        on layer: CALayer,
+        enabled: Bool,
+        delegate: CALayerDelegate?,
+        windowServerAware: Bool? = nil
+    ) -> Bool {
+        if let aware = windowServerAware {
+            _ = setBoolSelector("setWindowServerAware:", aware, on: layer)
+        }
+        guard setBoolSelector("setTracksLuma:", enabled, on: layer) else { return false }
+        layer.delegate = enabled ? delegate : nil
+        return true
     }
 
     public static func updateFilters(on layer: CALayer, blurRadius: CGFloat, saturation: CGFloat) {
@@ -84,6 +129,62 @@ public enum ZeroKitCABackdropFactory {
             filters.append(sat)
         }
         layer.filters = filters
+    }
+}
+
+/// Receives live WindowServer luminance callbacks (`CABackdropLayer.tracksLuma = true`) across the
+/// composition gap with finite clamping, hysteresis polarity switching (preventing flicker on mid-tone
+/// wallpapers), and change deadband filtering (preserving `0 Hz` idle when the backdrop is static).
+@MainActor
+public final class ZeroKitBackdropLumaObserver: NSObject, CALayerDelegate {
+    /// Minimum luminance change required to invoke `onChange` (preserves `0 Hz` idle).
+    public var deadband: Float = 0.015
+    /// Luminance threshold to switch polarity from dark (`false`) to light (`true`).
+    public var darkToLightThreshold: Float = 0.58
+    /// Luminance threshold to switch polarity from light (`true`) to dark (`false`).
+    public var lightToDarkThreshold: Float = 0.46
+
+    /// Optional active layer filter: when non-nil, ignores late callbacks from any previously detached `CALayer`.
+    public weak var activeLayer: CALayer?
+
+    public private(set) var currentLuma: Float?
+    public private(set) var isLightBackdrop: Bool = false
+
+    public var onChange: ((_ luma: Float, _ isLightBackdrop: Bool) -> Void)?
+
+    public init(initialIsLight: Bool = false, onChange: ((_ luma: Float, _ isLightBackdrop: Bool) -> Void)? = nil) {
+        self.isLightBackdrop = initialIsLight
+        self.onChange = onChange
+        super.init()
+    }
+
+    /// Processes a luminance sample `[0...1]` directly (called by `CABackdropLayer` or unit tests).
+    public func ingestLuma(_ rawLuma: CGFloat) {
+        guard rawLuma.isFinite else { return }
+        let clamped = Float(max(0, min(1, rawLuma)))
+        let nextLight: Bool
+        if isLightBackdrop {
+            nextLight = clamped > lightToDarkThreshold
+        } else {
+            nextLight = clamped >= darkToLightThreshold
+        }
+        let polarityChanged = (currentLuma == nil) || (nextLight != isLightBackdrop)
+        let lumaChanged = currentLuma.map { abs(clamped - $0) >= deadband } ?? true
+        guard polarityChanged || lumaChanged else { return }
+        currentLuma = clamped
+        isLightBackdrop = nextLight
+        onChange?(clamped, nextLight)
+    }
+
+    public func reset(isLight: Bool = false) {
+        currentLuma = nil
+        isLightBackdrop = isLight
+    }
+
+    @objc(backdropLayer:didChangeLuma:)
+    public func backdropLayer(_ layer: CALayer, didChangeLuma luma: CGFloat) {
+        if let active = activeLayer, active !== layer { return }
+        ingestLuma(luma)
     }
 }
 

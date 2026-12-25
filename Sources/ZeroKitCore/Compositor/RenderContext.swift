@@ -1393,6 +1393,12 @@ public final class RenderContext {
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
     public private(set) var reduceMotion: Bool = false
+    /// Live behind-window / cross-composition luminance `[0.0...1.0]` supplied by WindowServer `CABackdropLayer.tracksLuma`
+    /// (zero Screen Recording permissions) or host backdrop sampling, `nil` when opaque or unavailable.
+    public private(set) var behindWindowLuma: Float? = nil
+    /// Effective glass polarity resolving live `behindWindowLuma` (with host hysteresis) over the composition gap,
+    /// falling back to `isLightMode` when opaque or unavailable.
+    public private(set) var adaptiveGlassIsLight: Bool = false
     /// Optional active modal minimum Z-order (set by host canvas or controller) used to gate automatic focus rings.
     public var activeModalMinZOrder: Int? = nil
     /// Global macOS Liquid Glass opacity / tint amount (`NSGlassTintAmount`, `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
@@ -1431,6 +1437,43 @@ public final class RenderContext {
     @inline(__always)
     public var defaultFocusRingColor: SIMD4<Float> {
         focusRingColor ?? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.85 : 0.92)
+    }
+
+    /// Smooth `[0...1]` mid-tone danger-zone boost derived from `behindWindowLuma` (`0` near pure black/white,
+    /// peaking at `1.0` near `luma = 0.50`) so translucent Metal chrome & text can tighten contrast/scrim
+    /// right where behind-window wallpapers are hardest to read.
+    @inline(__always)
+    public var adaptiveMidtoneContrastBoost: Float {
+        guard let luma = behindWindowLuma else { return 0 }
+        let d = (luma - 0.5) * 2.0
+        return max(0, 1.0 - d * d)
+    }
+
+    /// Resolves foreground label/symbol vibrancy across the WindowServer composition gap using live
+    /// `behindWindowLuma` (`.plusLighter` over dark backdrops, `.plusDarker` over bright backdrops),
+    /// falling back cleanly to `isLightMode` when opaque.
+    @inline(__always)
+    public func adaptiveGlassVibrancy(primary: Bool = true) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
+        if primary {
+            return GlyphVibrancy.glassPrimary(isLightMode: adaptiveGlassIsLight)
+        } else {
+            return GlyphVibrancy.glassSecondary(isLightMode: adaptiveGlassIsLight)
+        }
+    }
+
+    /// Computes a perceptually interpolated OKLab glass surface tint driven by live `behindWindowLuma`
+    /// (with subtle mid-tone contrast reinforcement around `luma ≈ 0.50`), keeping translucent Metal chrome
+    /// legible over both dark and bright behind-window desktop content.
+    public func adaptiveGlassTint(
+        darkTint: SIMD4<Float> = SIMD4<Float>(0.08, 0.09, 0.12, 0.24),
+        lightTint: SIMD4<Float> = SIMD4<Float>(0.96, 0.97, 0.99, 0.28),
+        midtoneAlphaBoost: Float = 0.12
+    ) -> SIMD4<Float> {
+        let t = behindWindowLuma ?? (isLightMode ? 0.85 : 0.15)
+        var out = ZeroKitOKLab.lerpRGBA(darkTint, lightTint, t: t)
+        let boost = (midtoneAlphaBoost.isFinite ? max(0, min(0.5, midtoneAlphaBoost)) : 0) * adaptiveMidtoneContrastBoost
+        out.w = min(0.95, out.w + boost)
+        return out
     }
     /// Active composable design token theme (defaults to `.apple` — macOS 26 / iOS 26 calibrated Liquid Glass).
     /// Setting `ctx.theme` inside `buildScene(...)` refreshes `palette`, `backdrop.baseColor`, and `clearColor`
@@ -1678,6 +1721,8 @@ public final class RenderContext {
         increaseContrast: Bool = false,
         reduceMotion: Bool = false,
         glassTintAmount: Float = 0.5,
+        behindWindowLuma: Float? = nil,
+        adaptiveGlassIsLight: Bool? = nil,
         systemAccentColor: SIMD4<Float>? = nil,
         pressedElementID: String? = nil,
         styleTransform: (any RenderStyleTransform)? = nil
@@ -1694,6 +1739,15 @@ public final class RenderContext {
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
         self.reduceMotion = reduceMotion
+        let clampedLuma: Float? = behindWindowLuma.flatMap { $0.isFinite ? max(0, min(1, $0)) : nil }
+        self.behindWindowLuma = clampedLuma
+        if let explicitPolarity = adaptiveGlassIsLight {
+            self.adaptiveGlassIsLight = explicitPolarity
+        } else if let luma = clampedLuma {
+            self.adaptiveGlassIsLight = (luma >= 0.55)
+        } else {
+            self.adaptiveGlassIsLight = isLightMode
+        }
         self.activeModalMinZOrder = nil
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.systemAccentColor = systemAccentColor

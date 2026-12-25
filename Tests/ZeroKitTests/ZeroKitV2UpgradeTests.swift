@@ -1962,6 +1962,229 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(ringRightArc.r, 0.60, "Progress ring 50% sweep must light 3-o'clock arc")
         XCTAssertGreaterThan(ringEdge.r + ringEdge.g + ringEdge.b, 0.45, "Automatic focus ring must render on .overlay outside focused HitRegion")
     }
+
+    @MainActor
+    func testWave13TracksLumaCrossCompositionVibrancy() throws {
+        // 1. ZeroKitBackdropLumaObserver: deadband (0 Hz idle), hysteresis (anti-flicker), NaN safety & ObjC selector
+        var events: [(Float, Bool)] = []
+        let obs = ZeroKitBackdropLumaObserver(initialIsLight: false) { luma, isLight in
+            events.append((luma, isLight))
+        }
+        obs.ingestLuma(.nan)
+        obs.ingestLuma(.infinity)
+        XCTAssertNil(obs.currentLuma, "Non-finite luma samples must be ignored")
+
+        // Initial dark backdrop
+        let activeLayer = CALayer()
+        obs.activeLayer = activeLayer
+        obs.backdropLayer(activeLayer, didChangeLuma: 0.20)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.last?.0 ?? -1, 0.20, accuracy: 0.001)
+        XCTAssertEqual(events.last?.1, false)
+
+        // Late callback from a detached layer must be ignored (Astra teardown hardening)
+        obs.backdropLayer(CALayer(), didChangeLuma: 0.95)
+        XCTAssertEqual(events.count, 1, "Late callback from inactive/detached CALayer must be ignored")
+
+        // Sub-deadband jitter must NOT trigger a redraw
+        obs.ingestLuma(0.205)
+        XCTAssertEqual(events.count, 1, "Sub-deadband luma jitter must preserve 0 Hz idle")
+
+        // Mid-tone 0.52 stays dark (below 0.58 dark->light hysteresis threshold)
+        obs.ingestLuma(0.52)
+        XCTAssertEqual(events.count, 2)
+        XCTAssertFalse(obs.isLightBackdrop)
+
+        // Bright backdrop 0.65 flips to light
+        obs.ingestLuma(0.65)
+        XCTAssertTrue(obs.isLightBackdrop)
+
+        // Mid-tone 0.50 stays light (above 0.46 light->dark hysteresis threshold — zero flicker!)
+        obs.ingestLuma(0.50)
+        XCTAssertTrue(obs.isLightBackdrop)
+
+        // Dark backdrop 0.35 flips back to dark
+        obs.ingestLuma(0.35)
+        XCTAssertFalse(obs.isLightBackdrop)
+
+        // 2. ZeroKitBackdropBlurView tracksLuma & windowServerAware wiring
+        let blurView = ZeroKitBackdropBlurView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+        blurView.windowServerAware = true
+        blurView.tracksLuma = true
+        XCTAssertTrue(blurView.tracksLuma)
+        blurView.tracksLuma = false
+        XCTAssertNil(blurView.currentLuma)
+
+        // 3. RenderContext adaptiveGlassVibrancy, midtone contrast boost & external luma hysteresis + NaN safety (Astra #1)
+        if let device = MTLCreateSystemDefaultDevice() {
+            let atlas = GlyphAtlas(device: device)
+            let ctx = RenderContext(atlas: atlas)
+
+            // Dark OS appearance, bright behind-window desktop (luma = 0.88) -> flips vibrancy to .plusDarker!
+            ctx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 2.0, isLightMode: false, behindWindowLuma: 0.88)
+            XCTAssertEqual(ctx.behindWindowLuma ?? -1, 0.88, accuracy: 0.001)
+            XCTAssertTrue(ctx.adaptiveGlassIsLight)
+            XCTAssertEqual(ctx.adaptiveGlassVibrancy(primary: true).vibrancy, .plusDarker)
+            let brightTint = ctx.adaptiveGlassTint()
+            _ = ctx.finishScene()
+
+            // Mid-tone danger zone (luma = 0.50) boosts contrast/scrim alpha smoothly
+            ctx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 2.0, isLightMode: false, behindWindowLuma: 0.50)
+            XCTAssertEqual(ctx.adaptiveMidtoneContrastBoost, 1.0, accuracy: 0.001)
+            let midTint = ctx.adaptiveGlassTint()
+            _ = ctx.finishScene()
+
+            // Light OS appearance, dark behind-window video (luma = 0.12) -> flips vibrancy to .plusLighter!
+            ctx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 2.0, isLightMode: true, behindWindowLuma: 0.12)
+            XCTAssertFalse(ctx.adaptiveGlassIsLight)
+            XCTAssertEqual(ctx.adaptiveGlassVibrancy(primary: true).vibrancy, .plusLighter)
+            let darkTint = ctx.adaptiveGlassTint()
+            _ = ctx.finishScene()
+            XCTAssertGreaterThan(brightTint.x, darkTint.x + 0.4, "adaptiveGlassTint must adapt smoothly across behindWindowLuma")
+            XCTAssertGreaterThan(midTint.w, darkTint.w + 0.05, "Mid-tone luma must boost glass scrim alpha for legibility")
+
+            // ZeroKitCanvasView wiring: externalBehindWindowLuma uses hysteresis (no 0.54<->0.56 flicker) and ignores NaN (Astra #1)
+            let ctrl = MinimalWave12PopoverController()
+            let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 240, height: 140))
+            canvas.controller = ctrl
+            canvas.behindWindowMode = .transparentOverlay
+            canvas.tracksBehindWindowLuma = true
+            canvas.externalBehindWindowLuma = 0.20
+            _ = try canvas.captureHeadlessSnapshot()
+            XCTAssertFalse(canvas.renderContext.adaptiveGlassIsLight)
+            canvas.externalBehindWindowLuma = 0.56
+            _ = try canvas.captureHeadlessSnapshot()
+            XCTAssertFalse(canvas.renderContext.adaptiveGlassIsLight, "External luma 0.56 must stay dark under hysteresis (< 0.58)")
+            canvas.externalBehindWindowLuma = 0.90
+            _ = try canvas.captureHeadlessSnapshot()
+            XCTAssertEqual(canvas.renderContext.behindWindowLuma ?? -1, 0.90, accuracy: 0.001)
+            XCTAssertTrue(canvas.renderContext.adaptiveGlassIsLight)
+            canvas.externalBehindWindowLuma = 0.50
+            _ = try canvas.captureHeadlessSnapshot()
+            XCTAssertTrue(canvas.renderContext.adaptiveGlassIsLight, "External luma 0.50 must stay light under hysteresis (> 0.46)")
+            // NaN external luma must NOT override fallback polarity
+            canvas.isLightMode = true
+            canvas.externalBehindWindowLuma = .nan
+            _ = try canvas.captureHeadlessSnapshot()
+            XCTAssertNil(canvas.renderContext.behindWindowLuma)
+            XCTAssertTrue(canvas.renderContext.adaptiveGlassIsLight, "NaN external luma must cleanly fall back to isLightMode")
+            canvas.tracksBehindWindowLuma = false
+            canvas.behindWindowMode = .opaque
+        }
+    }
+
+    /// Pure CPU synthetic golden PNG verification test (runs on GPU-less CI runners too; Astra #2, #3, #4, #5, #7).
+    func testWave13GoldenVisualDiffSyntheticCPU() throws {
+        func makeSolidP3Image(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8, a: UInt8 = 255) throws -> CGImage {
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            for p in 0..<(width * height) {
+                bytes[p * 4] = r
+                bytes[p * 4 + 1] = g
+                bytes[p * 4 + 2] = b
+                bytes[p * 4 + 3] = a
+            }
+            let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+            return try XCTUnwrap(CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                space: cs, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            ))
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("zerokit-golden-cpu-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let goldenURL = tmpDir.appendingPathComponent("red.png")
+        let diffURL = tmpDir.appendingPathComponent("diff.png")
+
+        let red = try makeSolidP3Image(width: 64, height: 64, r: 240, g: 30, b: 30)
+        let transparent = try makeSolidP3Image(width: 64, height: 64, r: 0, g: 0, b: 0, a: 0)
+
+        // Record deterministically with .ifMissing (immune to ZEROKIT_RECORD_GOLDENS=1; Astra #5)
+        let rec = try ZeroKitPixelOracle.verifyGoldenPNG(actual: red, goldenURL: goldenURL, recordPolicy: .ifMissing)
+        XCTAssertTrue(rec.recordedGolden && rec.passed)
+
+        // Astra #4: aliasing diffOutputURL == goldenURL must throw instead of clobbering baseline
+        XCTAssertThrowsError(try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: goldenURL))
+
+        // Astra #2: truncated PNG must fail integrity check instead of silently rasterizing transparent & false-passing!
+        let validPNG = try Data(contentsOf: goldenURL)
+        let truncatedURL = tmpDir.appendingPathComponent("truncated.png")
+        try validPNG.prefix(max(16, validPNG.count - 24)).write(to: truncatedURL)
+        XCTAssertFalse(ZeroKitPixelOracle.validatePNGIntegrity(Data(validPNG.prefix(max(16, validPNG.count - 24)))))
+        XCTAssertThrowsError(try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: truncatedURL, recordPolicy: .never))
+
+        // Astra #3: Display P3 heatmap red channel must round-trip cleanly > 0.98
+        let diffRes = try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: diffURL)
+        XCTAssertFalse(diffRes.passed)
+        let heatImg = try XCTUnwrap(ZeroKitPixelOracle.decodePNG(from: Data(contentsOf: diffURL)))
+        let px = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 32, y: 32))
+        XCTAssertGreaterThan(px.x, 0.98, "Display P3 diff heatmap changed pixel must round-trip with R > 0.98 (got \(px))")
+    }
+
+    @MainActor
+    func testWave13GoldenVisualDiffAndHeatmapExport() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available for golden PNG rendering")
+        }
+        var accentOverride = SIMD4<Float>(0.15, 0.55, 1.0, 1.0)
+        let harness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 200, height: 120),
+            buildScene: { ctx, vp, _, _, _ in
+                ctx.skipDefaultBackdrop = true
+                ctx.clearColor = SIMD4<Float>(0.08, 0.09, 0.11, 1.0)
+                ctx.addRect(CGRect(x: 30, y: 30, width: 140, height: 60), radiusPt: 12, fill: accentOverride, layer: .baseChrome)
+            }
+        )
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("zerokit-golden-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let goldenURL = tmpDir.appendingPathComponent("card_baseline.png")
+        let diffURL = tmpDir.appendingPathComponent("card_diff.png")
+
+        // 1. Missing golden with .never throws GoldenError.missingGolden (immune to ZEROKIT_RECORD_GOLDENS)
+        XCTAssertThrowsError(try harness.verifyGoldenPNG(at: goldenURL, recordPolicy: .never))
+
+        // 2. Record golden baseline
+        let rec = try harness.verifyGoldenPNG(at: goldenURL, recordPolicy: .ifMissing)
+        XCTAssertTrue(rec.passed)
+        XCTAssertTrue(rec.recordedGolden)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: goldenURL.path))
+
+        // 3. Re-render identical frame -> exact 0.0 MAE pass
+        let pass = try harness.verifyGoldenPNG(at: goldenURL, recordPolicy: .never, diffOutputURL: diffURL)
+        XCTAssertTrue(pass.passed, pass.summary)
+        XCTAssertEqual(pass.mae, 0, accuracy: 0.0001)
+        XCTAssertEqual(pass.mismatchedPixels, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: diffURL.path), "Diff heatmap must not be written when test passes")
+
+        // 4. Mutate fill color -> fails and exports a valid Display P3 magenta/red diff heatmap PNG!
+        accentOverride = SIMD4<Float>(0.98, 0.22, 0.28, 1.0)
+        let fail = try harness.verifyGoldenPNG(at: goldenURL, recordPolicy: .never, maxMAE: 0.005, maxMismatchFraction: 0.002, diffOutputURL: diffURL)
+        XCTAssertFalse(fail.passed)
+        XCTAssertTrue(fail.dimensionsMatched)
+        XCTAssertGreaterThan(fail.mae, 0.05)
+        XCTAssertGreaterThan(fail.mismatchedPixels, 10_000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: diffURL.path), "Diff heatmap PNG must be exported on failure")
+        let heatData = try Data(contentsOf: diffURL)
+        let heatImg = try XCTUnwrap(ZeroKitPixelOracle.decodePNG(from: heatData))
+        let changedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 200, y: 120))
+        let unchangedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 8, y: 8))
+        XCTAssertGreaterThan(changedPx.x, 0.98, "Changed region in Display P3 diff heatmap must highlight bright red/magenta")
+        XCTAssertLessThan(unchangedPx.x, 0.25, "Unchanged background in diff heatmap must stay dimmed grayscale")
+
+        // 5. Dimension mismatch detected cleanly
+        let smallHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 100, height: 80),
+            buildScene: { ctx, _, _, _, _ in
+                ctx.skipDefaultBackdrop = true
+                ctx.clearColor = SIMD4(0, 0, 0, 1)
+            }
+        )
+        let dimFail = try smallHarness.verifyGoldenPNG(at: goldenURL, recordPolicy: .never)
+        XCTAssertFalse(dimFail.passed)
+        XCTAssertFalse(dimFail.dimensionsMatched)
+    }
 }
 
 @MainActor

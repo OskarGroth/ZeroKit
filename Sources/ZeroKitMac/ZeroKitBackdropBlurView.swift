@@ -91,6 +91,34 @@ public final class ZeroKitBackdropBlurView: NSView {
         backdropLayer != nil && !effectiveReduceTransparency
     }
 
+    /// When `true`, enables WindowServer `CABackdropLayer.tracksLuma` luminance reporting across the composition gap
+    /// so overlaid Metal canvases can drive adaptive vibrancy (`onLumaChanged`) with zero Screen Recording permissions.
+    public var tracksLuma: Bool = false {
+        didSet {
+            if tracksLuma != oldValue {
+                syncLumaTracking()
+            }
+        }
+    }
+
+    /// When `true`, sets `windowServerAware = true` on `CABackdropLayer` to sample content behind the window (desktop/apps).
+    public var windowServerAware: Bool = false {
+        didSet {
+            if windowServerAware != oldValue {
+                syncLumaTracking()
+            }
+        }
+    }
+
+    /// Most recent live luminance `[0.0...1.0]` reported by `CABackdropLayer` when `tracksLuma == true`.
+    public var currentLuma: Float? { lumaObserver.currentLuma }
+
+    /// Hysteresis-stabilized backdrop polarity (`true` = bright backdrop, `false` = dark backdrop).
+    public var isLightBackdrop: Bool? { currentLuma == nil ? nil : lumaObserver.isLightBackdrop }
+
+    /// Invoked whenever `tracksLuma` reports a significant luminance or polarity change.
+    public var onLumaChanged: ((_ luma: Float, _ isLightBackdrop: Bool) -> Void)?
+
     private var effectiveReduceTransparency: Bool {
         reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     }
@@ -101,6 +129,7 @@ public final class ZeroKitBackdropBlurView: NSView {
     private let darkeningGradient = CAGradientLayer()
     private let solidFallbackLayer = CALayer()
     private let maskGradient = CAGradientLayer()
+    private let lumaObserver = ZeroKitBackdropLumaObserver()
     private var ownedObserverToken: ObserverToken?
 
     public init(
@@ -176,8 +205,25 @@ public final class ZeroKitBackdropBlurView: NSView {
             }
         }
         self.ownedObserverToken = ObserverToken(center: center, token: rawToken)
+        self.lumaObserver.onChange = { [weak self] luma, isLight in
+            self?.onLumaChanged?(luma, isLight)
+        }
 
         updateLayerTree()
+    }
+
+    private func syncLumaTracking() {
+        guard let backdropLayer else { return }
+        lumaObserver.activeLayer = tracksLuma ? backdropLayer : nil
+        _ = ZeroKitCABackdropFactory.configureLumaTracking(
+            on: backdropLayer,
+            enabled: tracksLuma,
+            delegate: tracksLuma ? lumaObserver : nil,
+            windowServerAware: windowServerAware
+        )
+        if !tracksLuma {
+            lumaObserver.reset()
+        }
     }
 
     @available(*, unavailable)

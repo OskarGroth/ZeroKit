@@ -32,6 +32,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     private let rootLayer: CALayer
     private var caBackdropLayer: CALayer?
+    private var lumaProbeLayer: CALayer?
+    private lazy var behindWindowLumaObserver = ZeroKitBackdropLumaObserver(initialIsLight: isLightMode) { [weak self] luma, isLight in
+        guard let self else { return }
+        self.liveBehindWindowLuma = luma
+        self.liveAdaptiveGlassIsLight = isLight
+        self.onBehindWindowLumaChanged?(luma, isLight)
+        self.requestRender()
+    }
+    private lazy var externalLumaObserver = ZeroKitBackdropLumaObserver(initialIsLight: isLightMode)
     private var systemBackdropView: PassThroughDesktopGlassView?
     private var behindWindowBackdropView: NSVisualEffectView?
     private var lastBehindWindowRectPt: CGRect = .zero
@@ -63,6 +72,67 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     /// True if private `CABackdropLayer` is currently active as the behind-window backdrop.
     public var isUsingPrivateCABackdropLayer: Bool { caBackdropLayer != nil }
+
+    /// When `true` and `behindWindowMode.isTranslucent`, enables QuartzCore `CABackdropLayer.tracksLuma`
+    /// to stream live WindowServer behind-window luminance `[0.0...1.0]` directly into `RenderContext.behindWindowLuma`
+    /// and `RenderContext.adaptiveGlassIsLight` across the composition gap (0 TCC permissions, 0 Hz idle).
+    public var tracksBehindWindowLuma: Bool = false {
+        didSet {
+            if tracksBehindWindowLuma != oldValue {
+                syncBehindWindowLumaTracking()
+                requestRender()
+            }
+        }
+    }
+
+    /// Optional externally supplied behind-window luminance `[0.0...1.0]` (e.g. forwarded from a sibling
+    /// `ZeroKitBackdropBlurView.onLumaChanged`) overriding `liveBehindWindowLuma`. Non-finite values are ignored.
+    public var externalBehindWindowLuma: Float? = nil {
+        didSet {
+            if let v = externalBehindWindowLuma, v.isFinite {
+                externalLumaObserver.ingestLuma(CGFloat(v))
+            } else if externalBehindWindowLuma == nil {
+                externalLumaObserver.reset(isLight: isLightMode)
+            }
+            if externalBehindWindowLuma != oldValue {
+                requestRender()
+            }
+        }
+    }
+
+    /// Optional explicit stabilized polarity accompanying `externalBehindWindowLuma` (e.g. `blurView.isLightBackdrop`).
+    /// When `nil`, `externalBehindWindowLuma` is automatically hysteresis-stabilized via `externalLumaObserver`.
+    public var externalAdaptiveGlassIsLight: Bool? = nil {
+        didSet {
+            if externalAdaptiveGlassIsLight != oldValue {
+                requestRender()
+            }
+        }
+    }
+
+    /// Convenience setter for forwarding `(luma, isLightBackdrop)` directly from `ZeroKitBackdropBlurView.onLumaChanged`.
+    public func setExternalBehindWindowLuma(_ luma: Float?, isLightBackdrop: Bool? = nil) {
+        self.externalAdaptiveGlassIsLight = isLightBackdrop
+        self.externalBehindWindowLuma = luma
+    }
+
+    private func resolvedBehindWindowLumaState() -> (luma: Float?, isLight: Bool?) {
+        if let ext = externalBehindWindowLuma, ext.isFinite {
+            let clamped = max(0, min(1, ext))
+            let polarity = externalAdaptiveGlassIsLight ?? externalLumaObserver.isLightBackdrop
+            return (clamped, polarity)
+        }
+        return (liveBehindWindowLuma, liveAdaptiveGlassIsLight)
+    }
+
+    /// Latest live luminance `[0.0...1.0]` received from WindowServer `CABackdropLayer.tracksLuma`.
+    public private(set) var liveBehindWindowLuma: Float? = nil
+
+    /// Latest hysteresis-stabilized glass polarity from `tracksBehindWindowLuma`.
+    public private(set) var liveAdaptiveGlassIsLight: Bool? = nil
+
+    /// Optional callback fired whenever `tracksBehindWindowLuma` updates luminance or polarity.
+    public var onBehindWindowLumaChanged: ((_ luma: Float, _ isLightBackdrop: Bool) -> Void)?
 
     public weak var controller: ZeroKitPageController? {
         didSet {
@@ -683,8 +753,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         switch effectiveMode {
         case .opaque:
-            caBackdropLayer?.removeFromSuperlayer()
-            caBackdropLayer = nil
+            if let bd = caBackdropLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: false, delegate: nil)
+                bd.removeFromSuperlayer()
+                caBackdropLayer = nil
+            }
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = true
@@ -692,8 +765,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
 
         case .transparentOverlay:
-            caBackdropLayer?.removeFromSuperlayer()
-            caBackdropLayer = nil
+            if let bd = caBackdropLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: false, delegate: nil)
+                bd.removeFromSuperlayer()
+                caBackdropLayer = nil
+            }
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = false
@@ -701,8 +777,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             window?.backgroundColor = .clear
 
         case .systemDesktopGlass:
-            caBackdropLayer?.removeFromSuperlayer()
-            caBackdropLayer = nil
+            if let bd = caBackdropLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: false, delegate: nil)
+                bd.removeFromSuperlayer()
+                caBackdropLayer = nil
+            }
             mountSystemDesktopGlassIfNeeded()
             metalLayer.isOpaque = false
             window?.isOpaque = false
@@ -729,7 +808,57 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
 
         CATransaction.commit()
+        syncBehindWindowLumaTracking()
         window?.invalidateShadow()
+    }
+
+    private func syncBehindWindowLumaTracking() {
+        let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
+            ? .transparentOverlay
+            : (reduceTransparency ? .opaque : behindWindowMode)
+        let shouldTrack = tracksBehindWindowLuma && effectiveMode.isTranslucent
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        if !shouldTrack {
+            behindWindowLumaObserver.activeLayer = nil
+            if let bd = caBackdropLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: false, delegate: nil)
+            }
+            if let probe = lumaProbeLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: probe, enabled: false, delegate: nil)
+                probe.removeFromSuperlayer()
+                lumaProbeLayer = nil
+            }
+            behindWindowLumaObserver.reset(isLight: isLightMode)
+            liveBehindWindowLuma = nil
+            liveAdaptiveGlassIsLight = nil
+        } else if let bd = caBackdropLayer {
+            // Piggyback directly on the active CABackdropLayer with zero extra layer cost
+            if let probe = lumaProbeLayer {
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: probe, enabled: false, delegate: nil)
+                probe.removeFromSuperlayer()
+                lumaProbeLayer = nil
+            }
+            behindWindowLumaObserver.activeLayer = bd
+            _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: true, delegate: behindWindowLumaObserver)
+        } else {
+            // Lightweight invisible `captureOnly` probe for `.transparentOverlay` / `.systemDesktopGlass`
+            if lumaProbeLayer == nil, let created = ZeroKitCABackdropFactory.makeLumaProbeLayer(windowServerAware: true) {
+                created.frame = bounds
+                created.zPosition = -1
+                rootLayer.insertSublayer(created, below: metalLayer)
+                lumaProbeLayer = created
+            }
+            if let probe = lumaProbeLayer {
+                probe.frame = bounds
+                behindWindowLumaObserver.activeLayer = probe
+                _ = ZeroKitCABackdropFactory.configureLumaTracking(on: probe, enabled: true, delegate: behindWindowLumaObserver)
+            }
+        }
+
+        CATransaction.commit()
     }
 
     private func mountSystemDesktopGlassIfNeeded() {
@@ -982,6 +1111,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         if let bd = caBackdropLayer, bd.frame != targetBounds {
             bd.frame = targetBounds
+        }
+        if let probe = lumaProbeLayer, probe.frame != targetBounds {
+            probe.frame = targetBounds
         }
         if abs(metalLayer.contentsScale - CGFloat(scale)) > 0.001 {
             metalLayer.contentsScale = CGFloat(scale)
@@ -1383,6 +1515,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             increaseContrast: increaseContrast,
             reduceMotion: reduceMotion,
             glassTintAmount: glassTintAmount,
+            behindWindowLuma: resolvedBehindWindowLumaState().luma,
+            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )
@@ -1540,6 +1674,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             increaseContrast: increaseContrast,
             reduceMotion: reduceMotion,
             glassTintAmount: glassTintAmount,
+            behindWindowLuma: resolvedBehindWindowLumaState().luma,
+            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )

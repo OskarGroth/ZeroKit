@@ -1,0 +1,79 @@
+name: ZeroKit CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-verify:
+    name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout ZeroKit
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26+ SDK (required for macOS 26 NSGlassEffectView)
+        run: |
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_26" ]; then
+            echo "DEVELOPER_DIR=$XCODE_26/Contents/Developer" >> "$GITHUB_ENV"
+          elif [ -d /Applications/Xcode.app ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+
+      - name: Show Xcode & Swift toolchain and ensure Metal toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent metalToolchain
+          fi
+          xcrun -sdk macosx metal --version
+
+      - name: Build all macOS arm64 targets
+        run: swift build
+
+      - name: Verify ZeroKit CLI doctor & blueprint catalog (tolerant of GPU-less VM runners)
+        run: |
+          swift run zerokit blueprints list --json > /dev/null
+          swift run zerokit doctor --json > /tmp/zerokit-doctor.json || true
+          cat /tmp/zerokit-doctor.json
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open("/tmp/zerokit-doctor.json"))
+          bad = [c for c in data.get("checks", []) if not c.get("passed") and c.get("id") != "metal_gpu"]
+          if bad:
+              print("FAIL non-GPU doctor checks:", bad, file=sys.stderr)
+              sys.exit(1)
+          print("OK: all non-GPU doctor checks passed")
+          PY
+
+      - name: Verify macOS x86_64 universal archive slice (ZeroKitCore + ZeroKitMac)
+        run: |
+          swift build --arch x86_64 --target ZeroKitCore
+          swift build --arch x86_64 --target ZeroKitMac
+
+      - name: Run SwiftPM tests (full GPU suite when Metal GPU present; CPU/AppKit suite on GPU-less VMs)
+        run: |
+          HAS_GPU=$(python3 -c 'import json; d=json.load(open("/tmp/zerokit-doctor.json")); print("1" if any(c.get("id")=="metal_gpu" and c.get("passed") for c in d.get("checks",[])) else "0")')
+          if [ "$HAS_GPU" = "1" ]; then
+            swift test
+          else
+            swift test --filter "testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU"
+          fi
+
+      - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitRecipes + Showcase)
+        run: ./Scripts/build-ios-sim.sh --no-launch
+
+      - name: Smoke-test zerokit init (macOS + iOS local scaffold)
+        run: |
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          swift run zerokit init SmokeApp "$SMOKE_DIR/SmokeApp" --blueprint settings --theme graphite --platform macos
+          (cd "$SMOKE_DIR/SmokeApp" && swift build)
+          swift run zerokit init SmokeBoth "$SMOKE_DIR/SmokeBoth" --blueprint whiteboard --platform both
+          test -f "$SMOKE_DIR/SmokeBoth/Sources/SmokeBothIOS/SmokeBothIOSViewController.swift"
