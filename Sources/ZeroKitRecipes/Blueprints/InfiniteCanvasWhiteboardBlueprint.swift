@@ -529,6 +529,24 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         shortcuts.register(id: "canvas.zoomOut", title: "Zoom Out", category: "View", chord: .cmd("-")) { [weak self] in
             self?.zoomByStep(1.0 / 1.25)
         }
+        shortcuts.register(id: "canvas.bringForward", title: "Bring Forward", category: "Arrange", chord: .cmd("]")) { [weak self] in
+            self?.reorderSelection(forward: true)
+        }
+        shortcuts.register(id: "canvas.sendBackward", title: "Send Backward", category: "Arrange", chord: .cmd("[")) { [weak self] in
+            self?.reorderSelection(forward: false)
+        }
+        // Arrow-key nudging (1 pt, or 10 pt with Shift)
+        let nudgeSpecs: [(id: String, keyCode: UInt16, dx: CGFloat, dy: CGFloat)] = [
+            ("left", 123, -1, 0), ("right", 124, 1, 0), ("down", 125, 0, 1), ("up", 126, 0, -1)
+        ]
+        for n in nudgeSpecs {
+            shortcuts.register(id: "canvas.nudge.\(n.id)", title: "Nudge \(n.id)", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(n.keyCode), modifiers: [])) { [weak self] in
+                self?.nudgeSelection(dx: n.dx, dy: n.dy)
+            }
+            shortcuts.register(id: "canvas.nudgeBig.\(n.id)", title: "Nudge \(n.id) 10pt", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(n.keyCode), modifiers: .shift)) { [weak self] in
+                self?.nudgeSelection(dx: n.dx * 10, dy: n.dy * 10)
+            }
+        }
         shortcuts.register(id: "canvas.escape", title: "Cancel / Select", category: "Edit", chord: .escape) { [weak self] in
             guard let self else { return }
             if self.editingShapeID != nil {
@@ -744,6 +762,64 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             history.record(next, label: "Change Style")
             history.sealCoalescingBoundary()
         }
+    }
+
+    /// Nudges all selected items by `(dx, dy)` in world points (coalesced in undo history).
+    public func nudgeSelection(dx: CGFloat, dy: CGFloat, timestamp: Double? = nil) {
+        finishActiveGestureIfNeeded()
+        guard !selection.selectedIDs.isEmpty, dx.isFinite, dy.isFinite else { return }
+        let sel = selection.selectedIDs
+        var next = state
+        var changed = false
+        for i in next.shapes.indices where sel.contains(next.shapes[i].id) {
+            next.shapes[i].frameWorldPt = next.shapes[i].frameWorldPt.offsetBy(dx: dx, dy: dy)
+            changed = true
+        }
+        for i in next.arrows.indices where sel.contains(next.arrows[i].id) {
+            if next.arrows[i].fromShapeID == nil {
+                next.arrows[i].fromWorldPt = CGPoint(x: next.arrows[i].fromWorldPt.x + dx, y: next.arrows[i].fromWorldPt.y + dy)
+                changed = true
+            }
+            if next.arrows[i].toShapeID == nil {
+                next.arrows[i].toWorldPt = CGPoint(x: next.arrows[i].toWorldPt.x + dx, y: next.arrows[i].toWorldPt.y + dy)
+                changed = true
+            }
+        }
+        for i in next.strokes.indices where sel.contains(next.strokes[i].id) {
+            next.strokes[i].pointsWorldPt = next.strokes[i].pointsWorldPt.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            changed = true
+        }
+        if changed {
+            let selKey = sel.sorted().joined(separator: ",")
+            history.record(next, label: "Nudge", coalesceKey: "canvas.nudge.\(selKey)", timestamp: timestamp)
+        }
+    }
+
+    /// Moves selected shapes to the front (`forward: true`) or back (`forward: false`) within their
+    /// respective rendering stratum (frames vs. regular shapes), recording history only on effective change.
+    public func reorderSelection(forward: Bool) {
+        finishActiveGestureIfNeeded()
+        guard !selection.selectedIDs.isEmpty else { return }
+        let sel = selection.selectedIDs
+
+        let frames = state.shapes.filter { $0.kind == .frame }
+        let regular = state.shapes.filter { $0.kind != .frame }
+
+        func partition(_ group: [Shape]) -> [Shape] {
+            let picked = group.filter { sel.contains($0.id) }
+            guard !picked.isEmpty, picked.count < group.count else { return group }
+            let others = group.filter { !sel.contains($0.id) }
+            return forward ? (others + picked) : (picked + others)
+        }
+
+        let newFrames = partition(frames)
+        let newRegular = partition(regular)
+        guard newFrames != frames || newRegular != regular else { return }
+
+        var next = state
+        next.shapes = newFrames + newRegular
+        history.record(next, label: forward ? "Bring Forward" : "Send Backward")
+        history.sealCoalescingBoundary()
     }
 
     private func pruneSelection() {

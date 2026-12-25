@@ -40,7 +40,9 @@ public final class ZeroKitTextBuffer {
     private static let newlineUTF16: UInt16 = 0x000A // '\n'
 
     private let original: [UInt16]
+    private let originalNewlines: [Int]
     private var added: [UInt16] = []
+    private var addedNewlines: [Int] = []
     private var pieces: [Piece] = []
 
     /// Total length in UTF-16 code units (matches `NSString.length` / `NSTextInputClient` / CoreText 1:1).
@@ -68,35 +70,69 @@ public final class ZeroKitTextBuffer {
     public init(_ initialText: String = "") {
         let units = Array(initialText.utf16)
         self.original = units
+        var nlIdx: [Int] = []
         if !units.isEmpty {
-            let nl = Self.countNewlines(in: units, start: 0, length: units.count)
-            self.pieces = [Piece(source: .original, start: 0, length: units.count, lineBreaks: nl)]
+            nlIdx.reserveCapacity(max(16, units.count / 48))
+            for i in units.indices where units[i] == Self.newlineUTF16 {
+                nlIdx.append(i)
+            }
+            self.originalNewlines = nlIdx
+            self.pieces = [Piece(source: .original, start: 0, length: units.count, lineBreaks: nlIdx.count)]
             self.utf16Length = units.count
-            self.lineBreakCount = nl
+            self.lineBreakCount = nlIdx.count
+        } else {
+            self.originalNewlines = []
         }
     }
 
-    // MARK: - Internal Helpers
+    // MARK: - Internal Helpers (O(log L) Indexed Newline Queries)
+
+    /// Index of first element in sorted `arr` that is `>= target`.
+    @inline(__always)
+    private static func lowerBound(_ arr: [Int], _ target: Int) -> Int {
+        var lo = 0, hi = arr.count
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1)
+            if arr[mid] < target { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
 
     @inline(__always)
-    private static func countNewlines(in array: [UInt16], start: Int, length: Int) -> Int {
-        guard length > 0 else { return 0 }
-        let end = start + length
-        var count = 0
-        var i = start
-        while i < end {
-            if array[i] == newlineUTF16 { count += 1 }
-            i += 1
+    private func newlineArray(for source: BufferSource) -> [Int] {
+        switch source {
+        case .original: return originalNewlines
+        case .added: return addedNewlines
         }
-        return count
     }
 
     @inline(__always)
     private func countNewlines(source: BufferSource, start: Int, length: Int) -> Int {
-        switch source {
-        case .original: return Self.countNewlines(in: original, start: start, length: length)
-        case .added: return Self.countNewlines(in: added, start: start, length: length)
-        }
+        guard length > 0 else { return 0 }
+        let arr = newlineArray(for: source)
+        let lo = Self.lowerBound(arr, start)
+        let hi = Self.lowerBound(arr, start + length)
+        return max(0, hi - lo)
+    }
+
+    /// Returns the index in the source buffer of the `k`-th newline (`0`-based) inside `start..<(start + length)`.
+    @inline(__always)
+    private func kthNewlineSourceIndex(source: BufferSource, start: Int, k: Int) -> Int? {
+        let arr = newlineArray(for: source)
+        let lo = Self.lowerBound(arr, start)
+        let pos = lo + k
+        guard pos >= 0 && pos < arr.count else { return nil }
+        return arr[pos]
+    }
+
+    /// Returns the index in the source buffer of the last newline strictly before `limit` within `start..<limit`.
+    @inline(__always)
+    private func lastNewlineSourceIndex(source: BufferSource, start: Int, before limit: Int) -> Int? {
+        let arr = newlineArray(for: source)
+        let hi = Self.lowerBound(arr, limit)
+        guard hi > 0 else { return nil }
+        let candidate = arr[hi - 1]
+        return candidate >= start ? candidate : nil
     }
 
     @inline(__always)
@@ -154,7 +190,7 @@ public final class ZeroKitTextBuffer {
     }
 
     /// Snaps a UTF-16 offset forward across a trailing surrogate so range upper bounds never split a surrogate pair.
-    private func snapUpperBoundToUnicodeScalarBoundary(_ rawOffset: Int) -> Int {
+    public func snapUpperBoundToUnicodeScalarBoundary(_ rawOffset: Int) -> Int {
         let clamped = max(0, min(utf16Length, rawOffset))
         guard clamped > 0, clamped < utf16Length else { return clamped }
         if let cu = codeUnit(atUTF16: clamped), (0xDC00...0xDFFF).contains(cu),
@@ -218,7 +254,11 @@ public final class ZeroKitTextBuffer {
         let addStart = added.count
         added.append(contentsOf: units)
         let addLen = units.count
-        let addNL = Self.countNewlines(in: units, start: 0, length: addLen)
+        var addNL = 0
+        for i in 0..<addLen where units[i] == Self.newlineUTF16 {
+            addedNewlines.append(addStart + i)
+            addNL += 1
+        }
         let newPiece = Piece(source: .added, start: addStart, length: addLen, lineBreaks: addNL)
 
         if pieces.isEmpty {
@@ -387,7 +427,7 @@ public final class ZeroKitTextBuffer {
         substring(utf16Range: 0..<utf16Length)
     }
 
-    /// Returns the UTF-16 start offset of 0-based `lineIndex` (`0..<lineCount`).
+    /// Returns the UTF-16 start offset of 0-based `lineIndex` (`0..<lineCount`) in `O(pieces + log L)`.
     public func lineStartOffset(forLine lineIndex: Int) -> Int {
         let targetLine = max(0, min(lineCount - 1, lineIndex))
         if targetLine == 0 { return 0 }
@@ -400,17 +440,11 @@ public final class ZeroKitTextBuffer {
                 acc += piece.length
                 continue
             }
-            // The target newline lives inside this piece
-            let end = piece.start + piece.length
-            var idx = piece.start
-            while idx < end {
-                if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
-                    linesSeen += 1
-                    if linesSeen == targetLine {
-                        return acc + (idx - piece.start) + 1
-                    }
-                }
-                idx += 1
+            // The (targetLine - linesSeen - 1)-th newline inside this piece starts `targetLine`
+            let k = targetLine - linesSeen - 1
+            if let nlSrc = kthNewlineSourceIndex(source: piece.source, start: piece.start, k: k),
+               nlSrc < piece.start + piece.length {
+                return acc + (nlSrc - piece.start) + 1
             }
             acc += piece.length
         }
@@ -434,7 +468,7 @@ public final class ZeroKitTextBuffer {
         substring(utf16Range: lineRange(forLine: lineIndex))
     }
 
-    /// Converts a UTF-16 document offset to 0-based `(line, column)` in UTF-16 code units.
+    /// Converts a UTF-16 document offset to 0-based `(line, column)` in `O(pieces + log L)`.
     public func lineAndColumn(forUTF16Offset rawOffset: Int) -> (line: Int, column: Int) {
         let offset = max(0, min(utf16Length, rawOffset))
         var line = 0
@@ -445,28 +479,23 @@ public final class ZeroKitTextBuffer {
             if pEnd <= offset {
                 if piece.lineBreaks > 0 {
                     line += piece.lineBreaks
-                    // Find last newline in this piece to update `lastLineStart`
-                    var idx = piece.start + piece.length - 1
-                    while idx >= piece.start {
-                        if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
-                            lastLineStart = acc + (idx - piece.start) + 1
-                            break
-                        }
-                        idx -= 1
+                    if let lastNL = lastNewlineSourceIndex(source: piece.source, start: piece.start, before: piece.start + piece.length) {
+                        lastLineStart = acc + (lastNL - piece.start) + 1
                     }
                 }
                 acc = pEnd
                 continue
             }
             // Target offset lies inside this piece
-            let limit = piece.start + (offset - acc)
-            var idx = piece.start
-            while idx < limit {
-                if codeUnit(source: piece.source, index: idx) == Self.newlineUTF16 {
-                    line += 1
-                    lastLineStart = acc + (idx - piece.start) + 1
+            let localLen = offset - acc
+            if localLen > 0 {
+                let nlBefore = countNewlines(source: piece.source, start: piece.start, length: localLen)
+                if nlBefore > 0 {
+                    line += nlBefore
+                    if let lastNL = lastNewlineSourceIndex(source: piece.source, start: piece.start, before: piece.start + localLen) {
+                        lastLineStart = acc + (lastNL - piece.start) + 1
+                    }
                 }
-                idx += 1
             }
             break
         }

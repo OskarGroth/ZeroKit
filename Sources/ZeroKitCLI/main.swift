@@ -212,7 +212,7 @@ struct ZeroKitCLI {
             print("""
             ZeroKit Quickstart (Kit, Not Framework)
             ---------------------------------------
-            Package.swift (macOS 14+ / iOS 17+):
+            Package.swift (`// swift-tools-version: 5.10`, macOS 14+ / iOS 17+):
               platforms: [.macOS(.v14), .iOS(.v17)]
               dependencies: [.package(path: "/path/to/ZeroKit")] // or Git URL
               targets: [
@@ -225,6 +225,8 @@ struct ZeroKitCLI {
                   .product(name: "ZeroKitTestKit", package: "ZeroKit"), // re-exports ZeroKitCore + ZeroKitMac
                 ]),
               ]
+            Common `ctx.palette` tokens (`SIMD4<Float>`): `.canvasBg`, `.surface`, `.accent`, `.border`, `.textPrimary`, `.textSecondary`, `.textMuted`.
+            `Compositor` is non-isolated (safe to construct/render offscreen on any thread); `ZeroKitCanvasView` & `ZeroKitTestHarness` are `@MainActor`.
 
             Minimal macOS controller (`ZeroKitPageController`):
               @MainActor final class MyController: ZeroKitPageController {
@@ -292,11 +294,13 @@ struct ZeroKitCLI {
             print("""
             ZeroKit Headless Input, Camera & Layout Primitives (100% Pure ZeroKitCore)
             --------------------------------------------------------------------------
-            - `ZeroKitCanvasCamera(originWorldPt:zoom:minZoom:maxZoom:)`:
-                worldToScreen(_:) / screenToWorld(_:) (CGPoint & CGRect)
-                pan(byScreenDelta:) / endPan(velocityScreenPtPerSec:) / zoom(by:aroundScreenPt:) / setZoom(_:aroundScreenPt:animated:)
-                fitToWorldRect(_:viewportPt:paddingPt:animated:) / visibleWorldRect(viewportPt:overscanPt:)
-                adaptiveGridStep(baseWorldStep:minScreenStepPt:) / step(dt:reduceMotion:) -> Bool
+            - `var camera = ZeroKitCanvasCamera(originWorldPt: CGPoint, zoom: Float, minZoom: Float, maxZoom: Float)` (`struct`, value type):
+                worldToScreen(_: CGPoint/CGRect) / screenToWorld(_: CGPoint/CGRect)
+                pan(byScreenDelta: CGPoint) / endPan(velocityScreenPtPerSec: SIMD2<Float>) / zoom(by: Float, aroundScreenPt: CGPoint)
+                setZoom(_: Float, aroundScreenPt: CGPoint, animated: Bool) / fitToWorldRect(_: CGRect, viewportPt: CGSize, paddingPt: CGFloat, animated: Bool)
+                visibleWorldRect(viewportPt: CGSize, overscanPt: CGFloat) -> CGRect / adaptiveGridStep(baseWorldStep: CGFloat, minScreenStepPt: CGFloat) -> CGFloat
+                step(dt: Float, reduceMotion: Bool) -> Bool
+            - `ZeroKitSnapEngine`: Figma/tldraw magnetic alignment & smart-guide solver (`snapMove(candidateRect:targets:thresholdWorldPt:)`, `snapEdge(...)`).
             - `ZeroKitOverlayManager`: modal/sheet/popover/dialog stack, `activeModalMinZOrder`, Escape boundary, focus save/restore.
             - `ZeroKitShortcutRouter` + `ZeroKitKeyChord` (`.cmd("z")`, `.cmdShift("z")`, `.escape`): layered scopes, conflict detection, badges (`⇧⌘Z`).
             - `ZeroKitSelectionModel<ID>`: click, `⌘`-toggle, `⇧`-range, 1D/2D arrows, 1D/2D marquee lasso + `cancelMarquee()`.

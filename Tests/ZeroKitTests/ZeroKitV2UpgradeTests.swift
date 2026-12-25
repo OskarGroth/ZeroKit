@@ -1214,4 +1214,69 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let phoneRep = try phoneHarness.auditInvariants()
         XCTAssertTrue(phoneRep.passed, "Compact 390pt iPhone Canvas HUD invariants failed: \(phoneRep.violations)")
     }
+
+    @MainActor
+    func testWave7LargeTextEditorBlueprintCanvasNudgeAndZOrder() throws {
+        // 1. Blueprint #11: LargeTextEditorBlueprint (25,000 lines, O(visible) draw, live insert/delete/undo/find)
+        let doc = LargeTextEditorBlueprint.sampleDocument(lineCount: 25_000)
+        let editor = LargeTextEditorBlueprint(initialText: doc)
+        XCTAssertEqual(editor.buffer.lineCount, 25_000)
+
+        let edHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 840, height: 520),
+            buildScene: { ctx, vp, _, _, _ in
+                editor.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp))
+            }
+        )
+        let (_, _, edMetrics) = try edHarness.renderFrame()
+        let edRep = try edHarness.auditInvariants()
+        XCTAssertTrue(edRep.passed, "LargeTextEditorBlueprint invariants failed: \(edRep.violations)")
+        XCTAssertLessThan(editor.lastVisibleLineRange.count, 40, "Must only draw visible lines out of 25,000")
+        XCTAssertLessThan(edMetrics.cpuEncodeMs, 8.33)
+
+        // Live editing + undo + findNext
+        editor.insertText("/* Metal */ ")
+        XCTAssertTrue(editor.buffer.lineText(forLine: 0).hasPrefix("/* Metal */ "))
+        XCTAssertTrue(editor.undo())
+        XCTAssertFalse(editor.buffer.lineText(forLine: 0).hasPrefix("/* Metal */ "))
+        editor.searchQuery = "RenderNode_12000"
+        let tFind = CFAbsoluteTimeGetCurrent()
+        XCTAssertTrue(editor.findNext())
+        let findMs = (CFAbsoluteTimeGetCurrent() - tFind) * 1000.0
+        XCTAssertLessThan(findMs, 150.0, "Indexed piece-table findNext across 12,000 lines took \(findMs)ms")
+        XCTAssertEqual(editor.buffer.lineAndColumn(forUTF16Offset: editor.selectionUTF16.lowerBound).line, 12_000)
+
+        // Single-line sample doc + overscroll safety + partial surrogate selection safety
+        XCTAssertFalse(LargeTextEditorBlueprint.sampleDocument(lineCount: 1).isEmpty)
+        let surEd = LargeTextEditorBlueprint(initialText: "A🚀")
+        surEd.setSelection(utf16Range: 1..<2) // partial surrogate -> expands cleanly to full emoji 1..<3
+        XCTAssertEqual(surEd.selectionUTF16, 1..<3)
+        surEd.deleteBackward()
+        XCTAssertEqual(surEd.buffer.fullString(), "A", "Deleting partial-surrogate selection must delete emoji, not preceding A")
+
+        // 2. InfiniteCanvasWhiteboardBlueprint keyboard Arrow nudge (1pt & Shift+10pt) + stratum-preserving Z-order Cmd+] / Cmd+[
+        let wb = InfiniteCanvasWhiteboardBlueprint()
+        wb.selection.handleClick(id: "card_core", orderedIDs: wb.state.allItemIDs, modifiers: [])
+        let origX = try XCTUnwrap(wb.state.shapes.first(where: { $0.id == "card_core" })?.frameWorldPt.minX)
+        XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 124, characters: "", charactersIgnoringModifiers: "", modifiers: []))) // Right +1
+        XCTAssertEqual(wb.state.shapes.first(where: { $0.id == "card_core" })?.frameWorldPt.minX ?? -1, origX + 1, accuracy: 1e-4)
+        XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 124, characters: "", charactersIgnoringModifiers: "", modifiers: .shift))) // Shift+Right +10
+        XCTAssertEqual(wb.state.shapes.first(where: { $0.id == "card_core" })?.frameWorldPt.minX ?? -1, origX + 11, accuracy: 1e-4)
+
+        // Bring Forward (Cmd+]) moves card_core to top of regular shape stratum; Send Backward (Cmd+[) returns it behind siblings while keeping frame_arch in frame stratum
+        XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 30, characters: "]", charactersIgnoringModifiers: "]", modifiers: .command)))
+        let regAfterFwd = wb.state.shapes.filter { $0.kind != .frame }
+        XCTAssertEqual(regAfterFwd.last?.id, "card_core")
+        XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 33, characters: "[", charactersIgnoringModifiers: "[", modifiers: .command)))
+        let regAfterBack = wb.state.shapes.filter { $0.kind != .frame }
+        XCTAssertEqual(regAfterBack.first?.id, "card_core")
+        XCTAssertEqual(wb.state.shapes.first?.id, "frame_arch", "Frames stay in frame stratum")
+        XCTAssertTrue(wb.handleAction(id: "wb_undo"))
+        XCTAssertEqual(wb.state.shapes.filter { $0.kind != .frame }.last?.id, "card_core")
+        // Sending an already-backmost card backward must be a no-op that preserves redo!
+        wb.selection.handleClick(id: "card_camera", orderedIDs: wb.state.allItemIDs, modifiers: [])
+        XCTAssertTrue(wb.history.canRedo)
+        wb.reorderSelection(forward: false)
+        XCTAssertTrue(wb.history.canRedo, "No-op reorder must not destroy redo stack")
+    }
 }
