@@ -2360,6 +2360,527 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(popVC.canvasView?.externalBehindWindowLuma ?? -1, 0.78, accuracy: 0.001)
         XCTAssertEqual(popVC.canvasView?.externalAdaptiveGlassIsLight, true)
     }
+
+    @MainActor
+    func testWave15MultiWindowZeroKitSharedPoolSharingAndIdleRefcount() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let pool = try ZeroKitSharedPool.makeIsolated(for: dev)
+        XCTAssertEqual(pool.poolStats().registeredCanvases, 0)
+
+        let canvasA = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), sharedPool: pool)
+        let canvasB = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 240), sharedPool: pool)
+        let popVC = ZeroKitPopoverViewController(
+            controller: MinimalWave12PopoverController(),
+            initialSize: NSSize(width: 300, height: 200),
+            sharedPool: pool
+        )
+        _ = popVC.view
+        let canvasC = try XCTUnwrap(popVC.canvasView)
+
+        // All 3 canvases share the EXACT same GlyphAtlas, MTLCommandQueue, and TexturePool!
+        XCTAssertTrue(canvasA.compositor.atlas === canvasB.compositor.atlas)
+        XCTAssertTrue(canvasA.compositor.atlas === canvasC.compositor.atlas)
+        XCTAssertTrue(canvasA.compositor.commandQueue === canvasC.compositor.commandQueue)
+        XCTAssertTrue(canvasA.sharedTexturePool === canvasB.sharedTexturePool)
+        XCTAssertTrue(canvasA.sharedTexturePool === canvasC.sharedTexturePool)
+
+        var stats = pool.poolStats()
+        XCTAssertEqual(stats.registeredCanvases, 3)
+        XCTAssertEqual(stats.activeCanvases, 3)
+        XCTAssertFalse(stats.isAtlasVolatile)
+
+        // Putting 2 of 3 canvases idle must NOT mark the shared atlas volatile while canvasC is active
+        canvasA.compositor.enterIdleMemoryReclaim()
+        canvasB.compositor.enterIdleMemoryReclaim()
+        stats = pool.poolStats()
+        XCTAssertEqual(stats.activeCanvases, 1)
+        XCTAssertFalse(stats.isAtlasVolatile, "Shared GlyphAtlas must remain non-volatile while any window/popover is active")
+
+        // Once all 3 canvases go idle, shared atlas enters volatile reclaim cleanly
+        canvasC.compositor.enterIdleMemoryReclaim()
+        stats = pool.poolStats()
+        XCTAssertEqual(stats.activeCanvases, 0)
+        XCTAssertTrue(stats.isAtlasVolatile)
+
+        // Waking 1 canvas immediately restores non-volatile state
+        canvasA.compositor.wakeFromIdleMemoryReclaim()
+        stats = pool.poolStats()
+        XCTAssertEqual(stats.activeCanvases, 1)
+        XCTAssertFalse(stats.isAtlasVolatile)
+    }
+
+    @MainActor
+    func testWave15FlexLayoutV2WrapIntrinsicTextAndRTL() throws {
+        // 1. Horizontal flex-wrap with intrinsic root height (bounds.height = 0)
+        let wrapRoot = LayoutBox(
+            id: "wrap_root",
+            axis: .horizontal,
+            wrap: .wrap,
+            gap: 8,
+            crossGap: 10,
+            padding: .all(12),
+            align: .start,
+            children: [
+                LayoutBox(id: "c0", width: 80, height: 28),
+                LayoutBox(id: "c1", width: 90, height: 28),
+                LayoutBox(id: "c2", width: 70, height: 28),
+                LayoutBox(id: "c3", width: 85, height: 28)
+            ]
+        )
+        // Inner width = 220 - 24 = 196. Line 1: c0(80) + 8 + c1(90) = 178 <= 196. Line 2: c2(70) + 8 + c3(85) = 163 <= 196.
+        let wrapped = FlexLayout.compute(wrapRoot, in: CGRect(x: 0, y: 0, width: 220, height: 0))
+        XCTAssertEqual(wrapped.frame.height, 12 + 28 + 10 + 28 + 12, accuracy: 0.5)
+        let c0 = try XCTUnwrap(wrapped.rect("c0"))
+        let c1 = try XCTUnwrap(wrapped.rect("c1"))
+        let c2 = try XCTUnwrap(wrapped.rect("c2"))
+        let c3 = try XCTUnwrap(wrapped.rect("c3"))
+        XCTAssertEqual(c0.minX, 12, accuracy: 0.5)
+        XCTAssertEqual(c1.minX, 100, accuracy: 0.5)
+        XCTAssertEqual(c0.minY, 12, accuracy: 0.5)
+        XCTAssertEqual(c2.minX, 12, accuracy: 0.5)
+        XCTAssertEqual(c2.minY, 50, accuracy: 0.5)
+        XCTAssertEqual(c3.minX, 90, accuracy: 0.5)
+
+        // 2. RTL horizontal mirroring (asymmetric padding + wrapped lines + vertical column cross-align)
+        let rtlRow = LayoutBox(
+            id: "rtl_row",
+            axis: .horizontal,
+            gap: 8,
+            padding: ZKEdgeInsets(top: 6, right: 20, bottom: 6, left: 10),
+            align: .center,
+            justify: .start,
+            children: [
+                LayoutBox(id: "first", width: 40, height: 24),
+                LayoutBox(id: "second", width: 50, height: 24)
+            ]
+        )
+        let rtlRes = FlexLayout.compute(rtlRow, in: CGRect(x: 0, y: 0, width: 200, height: 40), isRTL: true)
+        let firstRTL = try XCTUnwrap(rtlRes.rect("first"))
+        let secondRTL = try XCTUnwrap(rtlRes.rect("second"))
+        XCTAssertEqual(firstRTL.maxX, 180, accuracy: 0.5, "RTL first child must hug right padding (200 - 20 = 180)")
+        XCTAssertEqual(firstRTL.minX, 140, accuracy: 0.5)
+        XCTAssertEqual(secondRTL.maxX, 132, accuracy: 0.5, "RTL second child must sit 8pt to the left of first child")
+        XCTAssertEqual(secondRTL.minX, 82, accuracy: 0.5)
+
+        let rtlCol = LayoutBox(
+            id: "rtl_col",
+            axis: .vertical,
+            padding: ZKEdgeInsets(top: 0, right: 20, bottom: 0, left: 10),
+            align: .start,
+            children: [
+                LayoutBox(id: "lead", width: 60, height: 20),
+                LayoutBox(id: "trail", width: 60, height: 20, alignSelf: .end)
+            ]
+        )
+        let rtlColRes = FlexLayout.compute(rtlCol, in: CGRect(x: 0, y: 0, width: 200, height: 80), isRTL: true)
+        XCTAssertEqual(try XCTUnwrap(rtlColRes.rect("lead")).maxX, 180, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(rtlColRes.rect("trail")).minX, 10, accuracy: 0.5)
+
+        // RTL grid mirrors column 0 to right edge
+        let rtlGrid = FlexLayout.computeGrid(itemCount: 3, columns: 3, gapX: 10, gapY: 10, itemHeight: 40, in: CGRect(x: 0, y: 0, width: 200, height: 100), isRTL: true)
+        XCTAssertEqual(rtlGrid[0].maxX, 200, accuracy: 0.5)
+        XCTAssertGreaterThan(rtlGrid[0].minX, rtlGrid[1].minX)
+        XCTAssertEqual(rtlGrid[2].minX, 0, accuracy: 0.5)
+
+        // 3. NaN/Inf resilience (never produces NaN geometry)
+        let nanBox = LayoutBox(
+            id: "nan_root",
+            axis: .horizontal,
+            wrap: .wrap,
+            gap: .nan,
+            padding: ZKEdgeInsets(top: .infinity, right: -5, bottom: .nan, left: 4),
+            children: [
+                LayoutBox(id: "a", width: .nan, height: .infinity, minWidth: 20, minHeight: 16, flexGrow: .nan)
+            ]
+        )
+        let nanRes = FlexLayout.compute(nanBox, in: CGRect(x: 0, y: 0, width: 120, height: 60))
+        let aRect = try XCTUnwrap(nanRes.rect("a"))
+        XCTAssertTrue(aRect.minX.isFinite && aRect.minY.isFinite && aRect.width.isFinite && aRect.height.isFinite)
+
+        // 3b. Pure-CPU Astra P1 regressions:
+        // (a) Aspect-ratio wrapping items (2 x width:80, aspectRatio:1 in 100pt container) never overlap or yield height 0!
+        let arWrap = LayoutBox(
+            id: "ar_wrap",
+            axis: .horizontal,
+            wrap: .wrap,
+            gap: 8,
+            crossGap: 10,
+            children: [
+                LayoutBox(id: "sq0", width: 80, aspectRatio: 1.0),
+                LayoutBox(id: "sq1", width: 80, aspectRatio: 1.0)
+            ]
+        )
+        let arSolved = FlexLayout.compute(arWrap, in: CGRect(x: 0, y: 0, width: 100, height: 0))
+        XCTAssertEqual(arSolved.frame.height, 80 + 10 + 80, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(arSolved.rect("sq0")).height, 80, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(arSolved.rect("sq1")).minY, 90, accuracy: 0.5)
+
+        // (b) Vertical RTL wrapping produces non-overlapping right-to-left columns!
+        let vWrapRTL = LayoutBox(
+            id: "v_wrap_rtl",
+            axis: .vertical,
+            wrap: .wrap,
+            gap: 6,
+            crossGap: 10,
+            children: [
+                LayoutBox(id: "v0", width: 60, height: 40),
+                LayoutBox(id: "v1", width: 60, height: 40),
+                LayoutBox(id: "v2", width: 50, height: 40)
+            ]
+        )
+        let vRTLSolved = FlexLayout.compute(vWrapRTL, in: CGRect(x: 0, y: 0, width: 200, height: 90), isRTL: true)
+        let v0 = try XCTUnwrap(vRTLSolved.rect("v0"))
+        let v2 = try XCTUnwrap(vRTLSolved.rect("v2"))
+        XCTAssertEqual(v0.maxX, 200, accuracy: 0.5)
+        XCTAssertEqual(v2.maxX, 200 - 60 - 10, accuracy: 0.5, "Second RTL wrapped column must sit cleanly to the left of column 0 without overlap")
+
+        // (c) Iterative CSS Flexbox constraint redistribution (100pt row: minWidth 80 + flexGrow:1 child with width:80 inner = 80 + 20!)
+        let redistRow = LayoutBox(
+            id: "redist",
+            axis: .horizontal,
+            children: [
+                LayoutBox(id: "fixed_min", height: 24, minWidth: 80),
+                LayoutBox(id: "grow_wrap", height: 24, flexGrow: 1, children: [LayoutBox(width: 80, height: 24)])
+            ]
+        )
+        let redistSolved = FlexLayout.compute(redistRow, in: CGRect(x: 0, y: 0, width: 100, height: 24))
+        XCTAssertEqual(try XCTUnwrap(redistSolved.rect("fixed_min")).width, 80, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(redistSolved.rect("grow_wrap")).width, 20, accuracy: 0.5)
+
+        // 4. Intrinsic GlyphAtlas + Dynamic Type text measurement via RenderContext.computeLayout
+        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 300), scale: 2.0, isLightMode: false, time: 0, textScale: 1.0)
+        let cardBox = LayoutBox(
+            id: "card",
+            axis: .vertical,
+            gap: 8,
+            padding: .all(12),
+            children: [
+                LayoutBox(
+                    id: "chips",
+                    axis: .horizontal,
+                    wrap: .wrap,
+                    gap: 6,
+                    crossGap: 6,
+                    align: .start,
+                    children: [
+                        LayoutBox.text(id: "chip_metal", "Direct-to-Metal", role: .semibold, sizePt: 12, maxLines: 1, horizontalPaddingPt: 10, verticalPaddingPt: 4),
+                        LayoutBox.text(id: "chip_glass", "Liquid Glass", role: .semibold, sizePt: 12, maxLines: 1, horizontalPaddingPt: 10, verticalPaddingPt: 4),
+                        LayoutBox.text(id: "chip_rtl", "Automatic RTL", role: .semibold, sizePt: 12, maxLines: 1, horizontalPaddingPt: 10, verticalPaddingPt: 4)
+                    ]
+                ),
+                LayoutBox.text(id: "body", "ZeroKit measures and wraps real CoreText lines inside FlexLayout so localized cards never overflow or clip.", role: .regular, sizePt: 12, maxLines: 0)
+            ]
+        )
+        let solved1x = ctx.computeLayout(cardBox, in: CGRect(x: 0, y: 0, width: 220, height: 0))
+        let bodyNode1x = try XCTUnwrap(solved1x.node("body"))
+        XCTAssertGreaterThan((bodyNode1x.textMeasurement?.lines.count ?? 0), 2, "Narrow 196pt inner width must wrap body copy into multiple lines")
+        let chipMetal1x = try XCTUnwrap(solved1x.rect("chip_metal"))
+        let chipRtl1x = try XCTUnwrap(solved1x.rect("chip_rtl"))
+        XCTAssertGreaterThan(chipRtl1x.minY, chipMetal1x.minY, "Third chip must wrap cleanly onto line 2 inside 196pt inner width")
+        XCTAssertGreaterThan(bodyNode1x.frame.minY, chipRtl1x.maxY, "Wrapped chip container must push body text down automatically")
+
+        // Larger Dynamic Type textScale grows intrinsic layout height automatically!
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 300), scale: 2.0, isLightMode: false, time: 0, textScale: 1.5)
+        let solved15x = ctx.computeLayout(cardBox, in: CGRect(x: 0, y: 0, width: 220, height: 0))
+        XCTAssertGreaterThan(solved15x.frame.height, solved1x.frame.height + 24, "Dynamic Type textScale=1.5 must grow intrinsic card height")
+
+        // 5. GPU/GlyphAtlas Astra P1 regressions:
+        // (d) Shrinking multiline text in a row remeasures height at allocated width BEFORE line/parent height & stretch!
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 300), scale: 2.0, isLightMode: false, time: 0, textScale: 1.0)
+        let shrinkRow = LayoutBox(
+            id: "shrink_row",
+            axis: .horizontal,
+            children: [
+                LayoutBox.text(id: "shrink_txt", "Long wrapped caption that needs extra lines when squeezed beside a fixed sibling.", role: .regular, sizePt: 13, maxLines: 0, flexShrink: 1),
+                LayoutBox(id: "fixed_sib", width: 100, height: 24, flexShrink: 0)
+            ]
+        )
+        let shrinkSolved = ctx.computeLayout(shrinkRow, in: CGRect(x: 0, y: 0, width: 190, height: 0))
+        let shrinkNode = try XCTUnwrap(shrinkSolved.node("shrink_txt"))
+        let measuredH = try XCTUnwrap(shrinkNode.textMeasurement?.sizePt.height)
+        XCTAssertGreaterThanOrEqual(shrinkNode.frame.height + 0.5, measuredH, "Shrunk text frame height must accommodate its remeasured wrapped height")
+        XCTAssertGreaterThanOrEqual(shrinkSolved.frame.height + 0.5, measuredH)
+
+        // (e) Exact drawWrappedText height parity + empty string zero height + non-finite tracking/size safety
+        let sixLines = "L1\nL2\nL3\nL4\nL5\nL6"
+        let parityBox = LayoutBox.text(id: "six", sixLines, role: .regular, sizePt: 13, maxLines: 0, applyTextScale: true)
+        let paritySolved = ctx.computeLayout(parityBox, in: CGRect(x: 0, y: 0, width: 200, height: 0))
+        let drawnH = ctx.drawWrappedText(sixLines, xPt: 0, yPt: 0, maxWidthPt: 200, role: .regular, sizePt: 13, lineSpacingPt: 3, maxLines: 0, color: SIMD4(1, 1, 1, 1), applyTextScale: true)
+        XCTAssertEqual(Float(paritySolved.frame.height), ceilf(drawnH), accuracy: 1.5, "computeLayout text height must match drawWrappedText")
+
+        let emptySolved = ctx.computeLayout(LayoutBox.text(id: "empty", "", role: .regular, sizePt: 13, maxLines: 0), in: CGRect(x: 0, y: 0, width: 200, height: 0))
+        XCTAssertEqual(emptySolved.frame.height, 0, accuracy: 0.01)
+
+        // Non-finite tracking & extreme size never trap in GlyphAtlas
+        let safeExtreme = ctx.computeLayout(
+            LayoutBox.text(id: "bad_num", "Hello", role: .regular, sizePt: 1e20, maxLines: 1, trackingPt: .nan),
+            in: CGRect(x: 0, y: 0, width: 200, height: 0)
+        )
+        XCTAssertTrue(safeExtreme.frame.height.isFinite && safeExtreme.frame.height > 0)
+    }
+
+    @MainActor
+    func testWave15SeededBehavioralFuzzOverlayFocusIMEShortcuts() throws {
+        struct SplitMix64 {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return z ^ (z >> 31)
+            }
+            mutating func int(in range: Range<Int>) -> Int {
+                range.lowerBound + Int(next() % UInt64(range.count))
+            }
+        }
+
+        let seeds: [UInt64] = [0x2026_0001, 0x2026_0002, 0x2026_0003, 0x2026_0004, 0x2026_0005]
+        for seed in seeds {
+            var rng = SplitMix64(state: seed)
+            let ctrl = BehavioralFuzzController()
+            let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 640, height: 420))
+            _ = try harness.renderFrame()
+            var trace: [String] = []
+            func ctxMsg(_ detail: String) -> String {
+                "seed=0x\(String(seed, radix: 16)) step=\(trace.count) \(detail)\ntrace=\(trace.suffix(12).joined(separator: " -> "))"
+            }
+
+            for _ in 0..<120 {
+                let op = rng.int(in: 0..<11)
+                switch op {
+                case 0: // Present dismissible popover
+                    trace.append("present(popover)")
+                    ctrl.overlays.present(id: "popover", kind: .popover, savedFocusID: harness.canvasView.focusedElementID, animated: false)
+                    ctrl.overlays.updateContentRect(id: "popover", rectPt: ctrl.popoverRect)
+
+                case 1: // Present protected modal (trapsFocus && !dismissOnEscape && !dismissOnClickOutside)
+                    trace.append("present(protected)")
+                    ctrl.overlays.present(
+                        id: "protected",
+                        kind: .dialog,
+                        savedFocusID: harness.canvasView.focusedElementID,
+                        dismissOnClickOutside: false,
+                        dismissOnEscape: false,
+                        trapsFocus: true,
+                        animated: false
+                    )
+                    ctrl.overlays.updateContentRect(id: "protected", rectPt: ctrl.protectedRect)
+
+                case 2: // Present non-modal toast
+                    trace.append("present(toast)")
+                    ctrl.overlays.present(id: "toast", kind: .toast, animated: false)
+
+                case 3: // Focus editor & insert plain text
+                    trace.append("focusEditor+insert")
+                    ctrl.isEditorFocused = true
+                    harness.canvasView.focusedElementID = "fuzz.editor"
+                    let beforeText = ctrl.editor.text
+                    ctrl.editor.insertText("a")
+                    XCTAssertNotEqual(ctrl.editor.text, beforeText, ctxMsg("insertText must mutate editor"))
+
+                case 4: // Start or update IME marked composition on focused editor
+                    trace.append("ime.setMarked")
+                    if !ctrl.isEditorFocused {
+                        ctrl.isEditorFocused = true
+                        harness.canvasView.focusedElementID = "fuzz.editor"
+                    }
+                    let committedBefore = ctrl.editor.hasMarkedText ? ctrl.lastPreCompositionText : ctrl.editor.text
+                    if !ctrl.editor.hasMarkedText {
+                        ctrl.lastPreCompositionText = committedBefore
+                    }
+                    harness.canvasView.setMarkedText(
+                        "nihao",
+                        selectedRange: NSRange(location: 5, length: 0),
+                        replacementRange: NSRange(location: NSNotFound, length: 0)
+                    )
+                    XCTAssertTrue(harness.canvasView.hasMarkedText(), ctxMsg("IME marked text must be active"))
+
+                case 5: // Escape via ZeroKitTestHarness.pressKey (must verify IME-first + protected modal boundary!)
+                    let hadIME = ctrl.isEditorFocused && harness.canvasView.hasMarkedText()
+                    let stackBefore = ctrl.overlays.stack.map(\.id)
+                    let protectedTop = ctrl.overlays.topModal?.id == "protected"
+                    let shortcutsBefore = ctrl.shortcutHits.count
+                    trace.append("pressKey(Esc,ime=\(hadIME),top=\(ctrl.overlays.topModal?.id ?? "none"))")
+                    let handled = harness.pressKey(keyCode: 53, characters: "\u{1B}")
+                    if hadIME {
+                        XCTAssertTrue(handled, ctxMsg("IME-first Escape must be handled"))
+                        XCTAssertFalse(harness.canvasView.hasMarkedText(), ctxMsg("IME-first Escape must clear marked text"))
+                        XCTAssertEqual(ctrl.editor.text, ctrl.lastPreCompositionText, ctxMsg("IME-first Escape must restore pre-composition text"))
+                        XCTAssertEqual(ctrl.overlays.stack.map(\.id), stackBefore, ctxMsg("IME-first Escape must NOT dismiss overlays"))
+                        XCTAssertEqual(ctrl.shortcutHits.count, shortcutsBefore, ctxMsg("IME-first Escape must NOT fire shortcuts"))
+                    } else if protectedTop {
+                        XCTAssertTrue(handled, ctxMsg("Protected modal must consume Escape"))
+                        XCTAssertEqual(ctrl.overlays.stack.map(\.id), stackBefore, ctxMsg("Protected modal must shield lower overlays from Escape"))
+                        XCTAssertEqual(ctrl.shortcutHits.count, shortcutsBefore, ctxMsg("Protected modal must prevent global shortcuts on Escape"))
+                    }
+
+                case 6: // Click background control (must NEVER fire while any modal traps focus!)
+                    let hadModal = ctrl.overlays.hasActiveModal
+                    let bgBefore = ctrl.bgActionCount
+                    trace.append("click(bg,modal=\(hadModal))")
+                    _ = try harness.renderFrame()
+                    _ = try harness.click(at: CGPoint(x: ctrl.bgButtonRect.midX, y: ctrl.bgButtonRect.midY))
+                    if hadModal {
+                        XCTAssertEqual(ctrl.bgActionCount, bgBefore, ctxMsg("Background button must NEVER fire behind an active modal"))
+                    }
+
+                case 7: // Tab / Shift+Tab focus loop (must stay trapped at zOrder >= activeModalMinZOrder!)
+                    let backward = (rng.next() & 1) == 1
+                    trace.append(backward ? "shiftTab" : "tab")
+                    let focused = try harness.pressTab(backward: backward)
+                    if let minZ = harness.canvasView.activeModalMinZOrder,
+                       let fid = focused,
+                       let scene = harness.lastScene,
+                       let reg = scene.hitRegions.first(where: { $0.id == fid }) {
+                        XCTAssertGreaterThanOrEqual(reg.zOrder, minZ, ctxMsg("Tab focus leaked below modalMinZOrder (\(reg.id) z=\(reg.zOrder) < \(minZ))"))
+                    }
+
+                case 8: // Dispatch non-editing-safe shortcut (Cmd+Z / 'g') — must NEVER fire while editing text!
+                    let editing = ctrl.isEditorFocused
+                    let hitsBefore = ctrl.shortcutHits.count
+                    trace.append("pressKey(g,editing=\(editing))")
+                    _ = harness.pressKey(keyCode: 5, characters: "g")
+                    if editing {
+                        XCTAssertEqual(ctrl.shortcutHits.count, hitsBefore, ctxMsg("Non-text-safe shortcut 'g' hijacked active text editor"))
+                    }
+
+                case 9: // Explicitly dismiss protected modal or blur editor
+                    if ctrl.overlays.contains(id: "protected") {
+                        trace.append("dismiss(protected)")
+                        if let restored = ctrl.overlays.dismiss(id: "protected", animated: false) {
+                            harness.canvasView.focusedElementID = restored
+                        }
+                    } else {
+                        trace.append("blurEditor")
+                        if ctrl.editor.hasMarkedText {
+                            ctrl.editor.unmarkText()
+                        }
+                        ctrl.isEditorFocused = false
+                    }
+
+                default: // Render frame & check monotonic overlay stack Z-order invariant
+                    trace.append("renderFrame")
+                    _ = try harness.renderFrame()
+                }
+
+                // Universal overlay stack Z-order monotonicity invariant after every step
+                let zOrders = ctrl.overlays.stack.map(\.baseZOrder)
+                for i in 1..<zOrders.count {
+                    XCTAssertGreaterThan(zOrders[i], zOrders[i - 1], ctxMsg("Overlay stack Z-order must remain strictly ascending"))
+                }
+            }
+
+            // Final teardown invariant
+            ctrl.overlays.dismissAll(animated: false)
+            XCTAssertFalse(ctrl.overlays.hasActiveModal, ctxMsg("dismissAll must clear active modals"))
+            XCTAssertNil(ctrl.overlays.activeModalMinZOrder, ctxMsg("dismissAll must clear activeModalMinZOrder"))
+        }
+    }
+}
+
+@MainActor
+private final class BehavioralFuzzController: ZeroKitPageController {
+    var overlays = ZeroKitOverlayManager()
+    let shortcuts = ZeroKitShortcutRouter()
+    var editor = TextEditorState(text: "hello")
+    var isEditorFocused: Bool = false
+    var lastPreCompositionText: String = "hello"
+    var bgActionCount: Int = 0
+    var shortcutHits: [String] = []
+
+    let bgButtonRect = CGRect(x: 24, y: 24, width: 120, height: 32)
+    let editorRect = CGRect(x: 24, y: 76, width: 220, height: 32)
+    let popoverRect = CGRect(x: 280, y: 60, width: 200, height: 140)
+    let protectedRect = CGRect(x: 200, y: 120, width: 240, height: 150)
+
+    private var cachedAtlas: GlyphAtlas?
+
+    init() {
+        shortcuts.register(id: "global_g", title: "Go", chord: .key("g"), scope: "global", allowDuringTextEditing: false) { [weak self] in
+            self?.shortcutHits.append("global_g")
+        }
+        shortcuts.register(id: "global_esc", title: "Cancel", chord: .escape, scope: "global", allowDuringTextEditing: false) { [weak self] in
+            self?.shortcutHits.append("global_esc")
+        }
+    }
+
+    var modalMinZOrder: Int? { overlays.activeModalMinZOrder }
+
+    var activeTextInputContext: ActiveTextInputContext? {
+        guard isEditorFocused, let atlas = cachedAtlas else { return nil }
+        let layout = TextEditorLayout.compute(
+            text: editor.text,
+            atlas: atlas,
+            role: .regular,
+            fontSizePt: 13,
+            lineHeightPt: 18,
+            maxWidthPt: Float(editorRect.width - 16),
+            multiline: false
+        )
+        return ActiveTextInputContext(id: "fuzz.editor", rectPt: editorRect, layout: layout, multiline: false)
+    }
+
+    func readActiveTextEditor() -> TextEditorState? {
+        isEditorFocused ? editor : nil
+    }
+
+    func mutateActiveTextEditor(_ body: (inout TextEditorState) -> Void) {
+        guard isEditorFocused else { return }
+        body(&editor)
+    }
+
+    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+
+    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        cachedAtlas = ctx.atlas
+        ctx.addRect(bgButtonRect, radiusPt: 8, fill: ctx.palette.surface, layer: .baseChrome)
+        ctx.registerHit(HitRegion(id: "fuzz.bg", rectPt: bgButtonRect, zOrder: 10, role: .button, label: "Background"))
+        ctx.addRect(editorRect, radiusPt: 8, fill: ctx.palette.surface, layer: .baseChrome)
+        ctx.registerHit(HitRegion(id: "fuzz.editor", rectPt: editorRect, zOrder: 10, role: .textField, label: "Editor", value: editor.text))
+
+        for entry in overlays.stack where !entry.isDismissing {
+            if entry.id == "popover" {
+                ctx.addRect(popoverRect, radiusPt: 12, fill: ctx.palette.surface, layer: .foreground)
+                let btn = CGRect(x: popoverRect.minX + 16, y: popoverRect.minY + 16, width: 120, height: 30)
+                ctx.registerHit(HitRegion(id: "fuzz.popover.btn", rectPt: btn, zOrder: entry.baseZOrder + 10, role: .button, label: "Popover Action"))
+            } else if entry.id == "protected" {
+                ctx.addRect(protectedRect, radiusPt: 12, fill: ctx.palette.surface, layer: .foreground)
+                let btn = CGRect(x: protectedRect.minX + 16, y: protectedRect.minY + 16, width: 120, height: 30)
+                ctx.registerHit(HitRegion(id: "fuzz.protected.btn", rectPt: btn, zOrder: entry.baseZOrder + 10, role: .button, label: "Protected Action"))
+            }
+        }
+    }
+
+    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        if id == "fuzz.bg" { bgActionCount += 1 }
+        if id == "fuzz.editor" { isEditorFocused = true }
+    }
+
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        let res = overlays.handlePointerDown(at: pointPt, animated: false)
+        return res.consumed
+    }
+
+    func handlePointerDrag(pointPt: CGPoint) {}
+    func handlePointerUp(pointPt: CGPoint) {}
+    func handleHover(id: String?, pointerPt: CGPoint?) {}
+    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+
+    func handleKeyDown(_ event: KeyEvent) -> Bool {
+        if event.keyCode == 53 {
+            let esc = overlays.handleEscape(animated: false)
+            if esc.handled { return true }
+        }
+        let scopes = overlays.hasActiveModal ? ["modal"] : ["global"]
+        return shortcuts.dispatch(event, activeScopes: scopes, isEditingText: isEditorFocused) != nil
+    }
 }
 
 @MainActor

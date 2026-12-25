@@ -154,7 +154,32 @@ public final class GlyphAtlas {
     public private(set) var generation: UInt64 = 1
     public private(set) var resetCount: Int = 0
     public var systemTextScale: CGFloat = 1.0
-    public var symbolRasterizer: SymbolRasterizer?
+    private let stateLock = NSLock()
+    private var _symbolRasterizer: SymbolRasterizer?
+    private var _cachedGlyphCountAtomic: Int = 0
+
+    /// Platform SF Symbol rasterizer (thread-safe across concurrent multi-window compositor initialization).
+    public var symbolRasterizer: SymbolRasterizer? {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _symbolRasterizer
+        }
+        set {
+            stateLock.lock()
+            _symbolRasterizer = newValue
+            stateLock.unlock()
+        }
+    }
+
+    /// Atomically installs `rasterizer` only if none is currently set.
+    public func installSymbolRasterizerIfAbsent(_ rasterizer: @escaping SymbolRasterizer) {
+        stateLock.lock()
+        if _symbolRasterizer == nil {
+            _symbolRasterizer = rasterizer
+        }
+        stateLock.unlock()
+    }
 
     private let padding: Int = 2
     private let softMaxPages: Int = 4
@@ -263,7 +288,11 @@ public final class GlyphAtlas {
 
     private let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
 
-    public var cachedGlyphCount: Int { glyphCache.count }
+    public var cachedGlyphCount: Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _cachedGlyphCountAtomic
+    }
     public var cachedSymbolCount: Int { symbolCache.count }
     public var pageCount: Int { pages.count }
     public func texture(forPage index: Int) -> MTLTexture? {
@@ -391,6 +420,9 @@ public final class GlyphAtlas {
         monoShelf = ShelfCursor()
         rgbaShelf = ShelfCursor()
         glyphCache.removeAll(keepingCapacity: true)
+        stateLock.lock()
+        _cachedGlyphCountAtomic = 0
+        stateLock.unlock()
         symbolCache.removeAll(keepingCapacity: true)
         shapedLineCache.removeAll(keepingCapacity: true)
         shapedLineCachePrev.removeAll(keepingCapacity: true)
@@ -400,8 +432,21 @@ public final class GlyphAtlas {
         appendNewPage(isR8: true)
     }
 
+    @inline(__always)
+    private static func clampedScaledFontSize(_ sizePt: CGFloat, textScale: CGFloat) -> CGFloat {
+        let raw = (sizePt.isFinite ? sizePt : 13.0) * (textScale.isFinite ? max(0.5, min(4.0, textScale)) : 1.0)
+        return max(6.0, min(512.0, raw.isFinite ? raw : 13.0))
+    }
+
+    @inline(__always)
+    private static func clampedTrackingTenths(_ trackingPt: Float) -> Int {
+        guard trackingPt.isFinite else { return 0 }
+        let clamped = max(-100.0, min(100.0, trackingPt))
+        return Int((clamped * 10.0).rounded())
+    }
+
     public func font(role: FontRole, sizePt: CGFloat) -> CTFont {
-        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
         let key = FontKey(role: role, sizeTenths: Int((scaledSize * 10).rounded()))
         if let cached = fontCache[key] { return cached }
 
@@ -455,16 +500,18 @@ public final class GlyphAtlas {
     }
 
     public func lineHeight(role: FontRole, sizePt: CGFloat, multiplier: CGFloat = 1.32) -> Float {
+        let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
+        let mult = multiplier.isFinite ? max(0.5, min(4.0, multiplier)) : 1.32
         let ctFont = font(role: role, sizePt: sizePt)
         let natural = CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont)
-        return Float(max(natural, sizePt * systemTextScale * multiplier).rounded(.up))
+        return Float(max(natural, scaledSize * mult).rounded(.up))
     }
 
     public func measureWidth(text: String, role: FontRole, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
         let sizeTenths = Int((scaledSize * 10).rounded())
-        let trackingTenths = Int((trackingPt * 10).rounded())
+        let trackingTenths = Self.clampedTrackingTenths(trackingPt)
 
         // O(1) fixed-pitch ASCII fast path for `.mono` / `.monoMedium` (~2 ns vs ~3,000 ns CTLine!)
         if trackingTenths == 0 && (role == .mono || role == .monoMedium) {
@@ -599,14 +646,14 @@ public final class GlyphAtlas {
         trackingPt: Float = 0
     ) -> [WrappedLine] {
         guard !text.isEmpty else { return [WrappedLine(text: "", trailingJoin: .newline)] }
-        let safeMaxW = max(16.0, maxWidthPt)
+        let safeMaxW = max(16.0, min(1_000_000.0, maxWidthPt.isFinite ? maxWidthPt : 1_000_000.0))
         if !text.contains("\n"), measureWidth(text: text, role: role, sizePt: sizePt, trackingPt: trackingPt) <= safeMaxW {
             return [WrappedLine(text: text, trailingJoin: .newline)]
         }
 
-        let scaledSize = max(6.0, sizePt * systemTextScale)
+        let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
         let bucket = max(1, Int((safeMaxW / 4.0).rounded(.down)))
-        let trackingTenths = Int((trackingPt * 10).rounded())
+        let trackingTenths = Self.clampedTrackingTenths(trackingPt)
         let key = WrapKey(
             text: UTF16ExactStringKey(text),
             role: role,
@@ -877,6 +924,9 @@ public final class GlyphAtlas {
         CTFontGetBoundingRectsForGlyphs(ctFont, .horizontal, &g, &rect, 1)
         guard rect.width > 0.01 && rect.height > 0.01 else {
             glyphCache[key] = Self.emptyGlyphEntry
+            stateLock.lock()
+            _cachedGlyphCountAtomic = glyphCache.count
+            stateLock.unlock()
             return nil
         }
 
@@ -999,6 +1049,9 @@ public final class GlyphAtlas {
             isR8: useR8
         )
         glyphCache[key] = entry
+        stateLock.lock()
+        _cachedGlyphCountAtomic = glyphCache.count
+        stateLock.unlock()
         return entry
     }
 

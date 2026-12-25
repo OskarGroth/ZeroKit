@@ -43,6 +43,9 @@ open class ZeroKitPopoverViewController: NSViewController {
     /// Optional callback invoked when `requestDismiss()` is called (e.g. close the owning `NSPopover`).
     public var onRequestDismiss: (() -> Void)?
 
+    /// Optional shared GPU pool (`ZeroKitSharedPool`) so popovers reuse the main window's `GlyphAtlas`, PSOs, and `TexturePool`.
+    public let sharedPool: ZeroKitSharedPool?
+
     /// Optional factory to supply a custom-configured `ZeroKitCanvasView` (e.g. with domain shaders / `CompositorRenderHooks`).
     private let canvasFactory: ((NSRect) throws -> ZeroKitCanvasView)?
 
@@ -56,6 +59,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         behindWindowMode: ZeroKitBehindWindowMode = .transparentOverlay,
         hostingPopover: NSPopover? = nil,
         backdropBlurView: ZeroKitBackdropBlurView? = nil,
+        sharedPool: ZeroKitSharedPool? = nil,
         canvasFactory: ((NSRect) throws -> ZeroKitCanvasView)? = nil,
         onPreferredContentSizeChanged: ((NSSize) -> Void)? = nil,
         onRequestDismiss: (() -> Void)? = nil
@@ -65,6 +69,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         self.behindWindowMode = behindWindowMode
         self.hostingPopover = hostingPopover
         self.backdropBlurView = backdropBlurView
+        self.sharedPool = sharedPool
         self.canvasFactory = canvasFactory
         self.onPreferredContentSizeChanged = onPreferredContentSizeChanged
         self.onRequestDismiss = onRequestDismiss
@@ -88,7 +93,7 @@ open class ZeroKitPopoverViewController: NSViewController {
             if let factory = canvasFactory {
                 cv = try factory(frame)
             } else {
-                cv = try ZeroKitCanvasView(frame: frame)
+                cv = try ZeroKitCanvasView(frame: frame, sharedPool: sharedPool)
             }
         } catch {
             // Graceful fallback view if Metal device is unavailable in a headless CI environment.

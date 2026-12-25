@@ -790,10 +790,11 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     public func invalidate(key: String) {
+        var taskToCancel: Task<Void, Never>?
         lock.lock()
         if let req = inFlight.removeValue(forKey: key) {
             req.cancelFlag.cancel()
-            req.task?.cancel()
+            taskToCancel = req.task
         }
         if let removed = entries.removeValue(forKey: key) {
             unlinkLocked(removed)
@@ -801,19 +802,22 @@ public final class TexturePool: @unchecked Sendable {
         }
         failedAt.removeValue(forKey: key)
         lock.unlock()
+        taskToCancel?.cancel()
     }
 
     /// Cancels offscreen in-flight decodes so rapid scrolling prioritizes currently visible items.
     public func cancelPending(except activeKeys: Set<String>, protectedPrefixes: [String]? = nil) {
+        var tasksToCancel: [Task<Void, Never>] = []
         lock.lock()
         let prefixes = protectedPrefixes ?? protectedPendingPrefixes
         for (key, req) in inFlight where !activeKeys.contains(key) {
             if prefixes.contains(where: { key.hasPrefix($0) }) { continue }
             req.cancelFlag.cancel()
-            req.task?.cancel()
+            if let t = req.task { tasksToCancel.append(t) }
             inFlight.removeValue(forKey: key)
         }
         lock.unlock()
+        for t in tasksToCancel { t.cancel() }
     }
 
     public func trim(toFraction fraction: Double) {
@@ -828,10 +832,11 @@ public final class TexturePool: @unchecked Sendable {
     }
 
     public func evictAll() {
+        var tasksToCancel: [Task<Void, Never>] = []
         lock.lock()
         for req in inFlight.values {
             req.cancelFlag.cancel()
-            req.task?.cancel()
+            if let t = req.task { tasksToCancel.append(t) }
         }
         inFlight.removeAll()
         var cursor = lruHead
@@ -848,6 +853,7 @@ public final class TexturePool: @unchecked Sendable {
         failedAt.removeAll()
         currentBytes = 0
         lock.unlock()
+        for t in tasksToCancel { t.cancel() }
     }
 
     // MARK: - Internal Bounded Decode + Non-Blocking GPU Blit

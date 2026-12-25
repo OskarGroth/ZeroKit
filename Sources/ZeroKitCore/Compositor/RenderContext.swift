@@ -1990,6 +1990,59 @@ public final class RenderContext {
         atlas.lineHeight(role: role, sizePt: effectiveFontSizePt(sizePt, applyTextScale: applyTextScale), multiplier: multiplier)
     }
 
+    /// Solves a `FlexLayout` tree with automatic `GlyphAtlas` + `textScale` intrinsic text measurement
+    /// matching `drawWrappedText` height & line-fitting metrics exactly, plus optional RTL mirroring.
+    public func computeLayout(
+        _ root: LayoutBox,
+        in bounds: CGRect,
+        isRTL: Bool = false
+    ) -> ResolvedRect {
+        FlexLayout.compute(root, in: bounds, isRTL: isRTL) { spec, maxWidthPt in
+            let rawSize = spec.sizePt.isFinite ? max(6.0, min(512.0, spec.sizePt)) : 13.0
+            let size = CGFloat(rawSize)
+            let effSizePt = self.effectiveFontSizePt(size, applyTextScale: spec.applyTextScale)
+            let mult = CGFloat(spec.lineHeightMultiplier.isFinite ? max(0.8, min(3.0, spec.lineHeightMultiplier)) : 1.24)
+            let safeTrack: Float = spec.trackingPt.isFinite ? max(-100, min(100, spec.trackingPt)) : 0
+            let defaultSpacing: Float = (spec.maxLines == 1) ? 0 : 3
+            let spacing: Float = {
+                guard let explicit = spec.lineSpacingPt, explicit.isFinite else { return defaultSpacing }
+                return max(0, explicit)
+            }()
+            let baseLineH: Float = spec.applyTextScale
+                ? self.atlas.lineHeight(role: spec.role, sizePt: effSizePt, multiplier: mult)
+                : Float(effSizePt * mult)
+
+            // Empty text reserves zero height and zero lines (matching drawWrappedText)
+            guard !spec.text.isEmpty else {
+                return LayoutTextMeasurement(sizePt: .zero, lines: [], lineHeightPt: baseLineH)
+            }
+
+            let clampedMaxW = CGFloat(max(1.0, min(1_000_000.0, maxWidthPt.isFinite ? maxWidthPt : 1_000_000.0)))
+            let lines = self.atlas.wrapLines(
+                text: spec.text,
+                role: spec.role,
+                sizePt: effSizePt,
+                maxWidthPt: clampedMaxW,
+                maxLines: max(0, spec.maxLines),
+                trackingPt: safeTrack
+            )
+            var maxLineW: CGFloat = 0
+            for line in lines {
+                let lw = self.atlas.measureWidth(text: line.text, role: spec.role, sizePt: effSizePt, trackingPt: safeTrack)
+                if lw > maxLineW { maxLineW = lw }
+            }
+            let n = lines.count
+            let totalH = n > 0
+                ? (CGFloat(n) * CGFloat(baseLineH) + CGFloat(max(0, n - 1)) * CGFloat(spacing))
+                : 0
+            return LayoutTextMeasurement(
+                sizePt: CGSize(width: min(clampedMaxW, maxLineW), height: totalH),
+                lines: lines,
+                lineHeightPt: baseLineH
+            )
+        }
+    }
+
     /// Builds a focus-ring `UIInstanceGPU` for `rectPt` without mutating `RenderContext` (used by both `drawFocusRing` and idempotent `finishScene()`).
     private func makeFocusRingInstance(
         around rectPt: CGRect,

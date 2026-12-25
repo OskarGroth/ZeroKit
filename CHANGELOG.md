@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.2.2] — 2026-12-25
+
+- **Multi-Window GPU Resource Sharing (`ZeroKitSharedPool`):**
+  - Hardened `CompositorSharedResources` (aliased as `ZeroKitSharedPool`) with lock-protected idle-volatile transitions, synchronized `GlyphAtlas` `symbolRasterizer` / `cachedGlyphCount` access, shared `TexturePool` (`sharedTexturePool(maxBudgetMB:)`), `poolStats()` telemetry, `makeIsolated(for:)`, and explicit `sharedPool:` injection across `Compositor`, `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, and `ZeroKitPopoverViewController`.
+  - Fixed `TexturePool` cancellation deadlock (`Task.cancel()` moved outside lock) and iOS `ZeroKitIOSCanvasView` `wakeFromIdleMemoryReclaim()` reactivation.
+- **`FlexLayout` v2 (`flex-wrap`, Intrinsic CoreText Sizing, & Automatic RTL Mirroring):**
+  - Added `FlexWrap.wrap` (horizontal & vertical multi-line wrapping with `crossGap`), iterative CSS Flexbox §9.7 min/max constraint redistribution, `LayoutBox.text(...)` / `LayoutTextSpec` intrinsic text measurement via `RenderContext.computeLayout(_:in:isRTL:)` (matching `drawWrappedText` line-height/spacing & Dynamic Type `textScale`), and automatic `isRTL` mirroring across rows, wrapped lines, vertical columns, and grids.
+
 ## [0.2.1] — 2026-12-25
 
 - **Blueprint #15 (`FormControlsBlueprint`):** Added copy-and-own pure-`ZeroKitCore` native form controls & spring-animated `DisclosureCard` (grouped `FormCard`, `Spring1D` + `ZeroKitOKLab` toggles, continuous/stepped slider with VoiceOver `handleSliderStep`, spring-gliding segmented picker, PopUp trigger exposing `lastPopUpAnchorRectPt`, primary/secondary/destructive buttons, bounded vertical `ScrollAxisState` with focus auto-scroll, and automatic `ctx.drawsDefaultFocusRing`). Also live in `ZeroKitShowcase`'s **Blueprints** gallery.

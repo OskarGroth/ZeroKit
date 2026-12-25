@@ -231,11 +231,30 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var cachedAXGeneration: UInt64 = 0
     private var sceneGeneration: UInt64 = 0
 
-    public init(frame: CGRect = .zero, device: MTLDevice? = nil) throws {
-        guard let dev = device ?? MTLCreateSystemDefaultDevice() else {
-            throw CompositorError.failedToCreateCommandQueue
+    /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
+    public var sharedPool: ZeroKitSharedPool { compositor.resources }
+
+    /// Convenience accessor for the cross-canvas shared `TexturePool` attached to `sharedPool`.
+    public var sharedTexturePool: TexturePool { compositor.resources.sharedTexturePool() }
+
+    public init(
+        frame: CGRect = .zero,
+        device: MTLDevice? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil,
+        sharedPool: ZeroKitSharedPool? = nil
+    ) throws {
+        let comp: Compositor
+        let dev: MTLDevice
+        if let pool = sharedPool {
+            comp = Compositor(resources: pool, symbolRasterizer: IOSSymbolRasterizer.rasterizer)
+            dev = pool.device
+        } else {
+            guard let resolvedDev = device ?? MTLCreateSystemDefaultDevice() else {
+                throw CompositorError.failedToCreateCommandQueue
+            }
+            comp = try Compositor(device: resolvedDev, symbolRasterizer: IOSSymbolRasterizer.rasterizer, shaderOverride: shaderOverride)
+            dev = resolvedDev
         }
-        let comp = try Compositor(device: dev, symbolRasterizer: IOSSymbolRasterizer.rasterizer)
         self.compositor = comp
         self.renderContext = RenderContext(atlas: comp.atlas)
         super.init(frame: frame)
@@ -412,6 +431,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
         let now = CACurrentMediaTime()
         let time = Float(now - startTime)
+        _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame()
         let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
         let textScale = Float(max(0.85, min(2.0, UIFontMetrics.default.scaledValue(for: 17.0) / 17.0)))

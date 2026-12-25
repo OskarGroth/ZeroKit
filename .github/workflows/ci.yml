@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build-and-verify:
     name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout ZeroKit
@@ -68,7 +68,7 @@ jobs:
           if [ "$HAS_GPU" = "1" ]; then
             swift test
           else
-            swift test --filter "testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU"
+            swift test --filter "testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL"
           fi
 
       - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitRecipes + Showcase)

@@ -314,8 +314,21 @@ public struct CompositorRenderHooks {
     }
 }
 
+/// Ergonomic alias for sharing one `GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, binary archive,
+/// and `TexturePool` across multiple windows, sheets, and popovers.
+public typealias ZeroKitSharedPool = CompositorSharedResources
+
+/// Live snapshot of multi-window GPU resource sharing health across a `ZeroKitSharedPool`.
+public struct ZeroKitPoolStats: Sendable, Equatable {
+    public let registeredCanvases: Int
+    public let activeCanvases: Int
+    public let cachedGlyphs: Int
+    public let texturePoolBytes: Int
+    public let isAtlasVolatile: Bool
+}
+
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
-/// fallback dummy textures, and the multi-page `GlyphAtlas` across any number of windows/canvases.
+/// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.
 public final class CompositorSharedResources {
     private struct CacheKey: Hashable {
         let registryID: UInt64
@@ -358,12 +371,48 @@ public final class CompositorSharedResources {
     private var compiledDescriptors: [String: MTLRenderPipelineDescriptor] = [:]
     private var activeCompositorIDs: Set<ObjectIdentifier> = []
     private var registeredCompositorIDs: Set<ObjectIdentifier> = []
+    private var _sharedTexturePool: TexturePool?
+    private var _isAtlasVolatile: Bool = false
+
+    /// Returns a process/pool-shared `TexturePool` backed by this pool's `device` and `commandQueue`,
+    /// avoiding duplicate decoded image textures across multiple windows and popovers.
+    public func sharedTexturePool(maxBudgetMB: Int = 128) -> TexturePool {
+        psoLock.lock()
+        defer { psoLock.unlock() }
+        if let existing = _sharedTexturePool {
+            return existing
+        }
+        let pool = TexturePool(device: device, commandQueue: commandQueue, maxBudgetMB: max(16, maxBudgetMB))
+        _sharedTexturePool = pool
+        return pool
+    }
+
+    /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
+    public func poolStats() -> ZeroKitPoolStats {
+        psoLock.lock()
+        let reg = registeredCompositorIDs.count
+        let act = activeCompositorIDs.count
+        let vol = _isAtlasVolatile
+        let texPool = _sharedTexturePool
+        psoLock.unlock()
+        return ZeroKitPoolStats(
+            registeredCanvases: reg,
+            activeCanvases: act,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            texturePoolBytes: texPool?.allocatedBytes ?? 0,
+            isAtlasVolatile: vol
+        )
+    }
 
     public func registerCompositor(_ compositor: Compositor) {
         psoLock.lock()
         let id = ObjectIdentifier(compositor)
         registeredCompositorIDs.insert(id)
         activeCompositorIDs.insert(id)
+        if _isAtlasVolatile {
+            _isAtlasVolatile = false
+            atlas.setIdlePurgeable(false)
+        }
         psoLock.unlock()
     }
 
@@ -373,27 +422,36 @@ public final class CompositorSharedResources {
         registeredCompositorIDs.remove(id)
         activeCompositorIDs.remove(id)
         let allIdle = activeCompositorIDs.isEmpty
-        psoLock.unlock()
-        if allIdle {
+        if allIdle && !_isAtlasVolatile {
+            _isAtlasVolatile = true
             atlas.setIdlePurgeable(true)
         }
+        let texPool = allIdle ? _sharedTexturePool : nil
+        psoLock.unlock()
+        texPool?.trim(toFraction: 0.5)
     }
 
     public func markCompositorActive(_ compositor: Compositor) {
         psoLock.lock()
         activeCompositorIDs.insert(ObjectIdentifier(compositor))
+        if _isAtlasVolatile {
+            _isAtlasVolatile = false
+            atlas.setIdlePurgeable(false)
+        }
         psoLock.unlock()
-        atlas.setIdlePurgeable(false)
     }
 
     public func markCompositorIdle(_ compositor: Compositor) {
         psoLock.lock()
         activeCompositorIDs.remove(ObjectIdentifier(compositor))
         let allIdle = activeCompositorIDs.isEmpty
-        psoLock.unlock()
-        if allIdle {
+        if allIdle && !_isAtlasVolatile {
+            _isAtlasVolatile = true
             atlas.setIdlePurgeable(true)
         }
+        let texPool = allIdle ? _sharedTexturePool : nil
+        psoLock.unlock()
+        texPool?.trim(toFraction: 0.5)
     }
 
     private var _backdropPipeline: MTLRenderPipelineState?
@@ -564,8 +622,8 @@ public final class CompositorSharedResources {
         let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
         let key = CacheKey(registryID: device.registryID, shaderHash: srcHash)
         if let existing = cache[key] {
-            if let r = symbolRasterizer, existing.atlas.symbolRasterizer == nil {
-                existing.atlas.symbolRasterizer = r
+            if let r = symbolRasterizer {
+                existing.atlas.installSymbolRasterizerIfAbsent(r)
             }
             return existing
         }
@@ -577,6 +635,29 @@ public final class CompositorSharedResources {
         )
         cache[key] = created
         return created
+    }
+
+    /// Creates an isolated, non-singleton GPU resource pool (useful for dedicated multi-window groups or deterministic tests).
+    public static func makeIsolated(
+        for device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil
+    ) throws -> CompositorSharedResources {
+        let activeOverride: ShaderLibraryOverride?
+        if let explicit = shaderOverride {
+            activeOverride = explicit
+        } else {
+            lock.lock()
+            activeOverride = defaultShaderOverride
+            lock.unlock()
+        }
+        let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
+        return try CompositorSharedResources(
+            device: device,
+            symbolRasterizer: symbolRasterizer,
+            shaderOverride: activeOverride,
+            sourceHash: srcHash
+        )
     }
 
     private init(
@@ -877,15 +958,31 @@ public final class Compositor {
         symbolRasterizer: SymbolRasterizer? = nil,
         shaderOverride: ShaderLibraryOverride? = nil
     ) throws {
-        self.resources = try CompositorSharedResources.shared(
+        let sharedRes = try CompositorSharedResources.shared(
             for: device,
             symbolRasterizer: symbolRasterizer,
             shaderOverride: shaderOverride
         )
+        self.resources = sharedRes
         for i in 0..<3 {
-            uiBuffers.append(device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!)
-            cardBuffers.append(device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!)
-            glyphBuffers.append(device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!)
+            uiBuffers.append(sharedRes.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!)
+            cardBuffers.append(sharedRes.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!)
+            glyphBuffers.append(sharedRes.device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!)
+        }
+        self.resources.registerCompositor(self)
+    }
+
+    /// Initializes a `Compositor` bound to an explicit `ZeroKitSharedPool` (`CompositorSharedResources`),
+    /// sharing one `GlyphAtlas`, `MTLCommandQueue`, PSO cache, and `TexturePool` across windows/popovers.
+    public init(resources: CompositorSharedResources, symbolRasterizer: SymbolRasterizer? = nil) {
+        if let r = symbolRasterizer {
+            resources.atlas.installSymbolRasterizerIfAbsent(r)
+        }
+        self.resources = resources
+        for i in 0..<3 {
+            uiBuffers.append(resources.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)!)
+            cardBuffers.append(resources.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)!)
+            glyphBuffers.append(resources.device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)!)
         }
         self.resources.registerCompositor(self)
     }

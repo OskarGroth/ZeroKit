@@ -59,10 +59,71 @@ public enum FlexJustify: Hashable, Sendable {
     case spaceBetween
 }
 
+public enum FlexWrap: Hashable, Sendable {
+    case nowrap
+    case wrap
+}
+
+/// Pure-`ZeroKitCore` text sizing specification for intrinsic-measuring `LayoutBox` leaves.
+/// Defaults match `RenderContext.drawWrappedText` (`lineHeightMultiplier: 1.24`, `lineSpacingPt: 3` for multi-line / `0` for single-line).
+public struct LayoutTextSpec: Equatable, Sendable {
+    public var text: String
+    public var role: FontRole
+    public var sizePt: Float
+    public var maxLines: Int
+    public var lineHeightMultiplier: Float
+    public var lineSpacingPt: Float?
+    public var trackingPt: Float
+    public var horizontalPaddingPt: Float
+    public var verticalPaddingPt: Float
+    public var applyTextScale: Bool
+
+    public init(
+        _ text: String,
+        role: FontRole = .regular,
+        sizePt: Float = 13,
+        maxLines: Int = 0,
+        lineHeightMultiplier: Float = 1.24,
+        lineSpacingPt: Float? = nil,
+        trackingPt: Float = 0,
+        horizontalPaddingPt: Float = 0,
+        verticalPaddingPt: Float = 0,
+        applyTextScale: Bool = true
+    ) {
+        self.text = text
+        self.role = role
+        self.sizePt = sizePt
+        self.maxLines = maxLines
+        self.lineHeightMultiplier = lineHeightMultiplier
+        self.lineSpacingPt = lineSpacingPt
+        self.trackingPt = trackingPt
+        self.horizontalPaddingPt = horizontalPaddingPt
+        self.verticalPaddingPt = verticalPaddingPt
+        self.applyTextScale = applyTextScale
+    }
+}
+
+/// Measured text metrics cached onto `ResolvedRect` so scenes can render wrapped lines without re-measuring.
+public struct LayoutTextMeasurement: Equatable, Sendable {
+    public let sizePt: CGSize
+    public let lines: [WrappedLine]
+    public let lineHeightPt: Float
+
+    public init(sizePt: CGSize, lines: [WrappedLine], lineHeightPt: Float) {
+        self.sizePt = sizePt
+        self.lines = lines
+        self.lineHeightPt = lineHeightPt
+    }
+}
+
+public typealias LayoutTextMeasurer = (_ spec: LayoutTextSpec, _ maxWidthPt: Float) -> LayoutTextMeasurement
+
 public struct LayoutBox: Sendable {
     public var id: String?
     public var axis: FlexAxis
+    public var wrap: FlexWrap
     public var gap: Float
+    public var crossGap: Float?
     public var padding: ZKEdgeInsets
     public var align: FlexAlign
     public var justify: FlexJustify
@@ -71,16 +132,20 @@ public struct LayoutBox: Sendable {
     public var minWidth: Float
     public var maxWidth: Float
     public var minHeight: Float
+    public var maxHeight: Float
     public var flexGrow: Float
     public var flexShrink: Float
     public var aspectRatio: Float?
     public var alignSelf: FlexAlign?
+    public var intrinsicText: LayoutTextSpec?
     public var children: [LayoutBox]
 
     public init(
         id: String? = nil,
         axis: FlexAxis = .vertical,
+        wrap: FlexWrap = .nowrap,
         gap: Float = 0,
+        crossGap: Float? = nil,
         padding: ZKEdgeInsets = .zero,
         align: FlexAlign = .stretch,
         justify: FlexJustify = .start,
@@ -89,15 +154,19 @@ public struct LayoutBox: Sendable {
         minWidth: Float = 0,
         maxWidth: Float = .greatestFiniteMagnitude,
         minHeight: Float = 0,
+        maxHeight: Float = .greatestFiniteMagnitude,
         flexGrow: Float = 0,
         flexShrink: Float = 1,
         aspectRatio: Float? = nil,
         alignSelf: FlexAlign? = nil,
+        intrinsicText: LayoutTextSpec? = nil,
         children: [LayoutBox] = []
     ) {
         self.id = id
         self.axis = axis
+        self.wrap = wrap
         self.gap = gap
+        self.crossGap = crossGap
         self.padding = padding
         self.align = align
         self.justify = justify
@@ -106,11 +175,58 @@ public struct LayoutBox: Sendable {
         self.minWidth = minWidth
         self.maxWidth = maxWidth
         self.minHeight = minHeight
+        self.maxHeight = maxHeight
         self.flexGrow = flexGrow
         self.flexShrink = flexShrink
         self.aspectRatio = aspectRatio
         self.alignSelf = alignSelf
+        self.intrinsicText = intrinsicText
         self.children = children
+    }
+
+    /// Convenience factory for an intrinsic text-measuring leaf (label, pill, button, or multi-line wrapped caption).
+    public static func text(
+        id: String? = nil,
+        _ text: String,
+        role: FontRole = .regular,
+        sizePt: Float = 13,
+        maxLines: Int = 1,
+        lineHeightMultiplier: Float = 1.24,
+        lineSpacingPt: Float? = nil,
+        trackingPt: Float = 0,
+        horizontalPaddingPt: Float = 0,
+        verticalPaddingPt: Float = 0,
+        applyTextScale: Bool = true,
+        minWidth: Float = 0,
+        maxWidth: Float = .greatestFiniteMagnitude,
+        minHeight: Float = 0,
+        maxHeight: Float = .greatestFiniteMagnitude,
+        flexGrow: Float = 0,
+        flexShrink: Float = 1,
+        alignSelf: FlexAlign? = nil
+    ) -> LayoutBox {
+        LayoutBox(
+            id: id,
+            minWidth: minWidth,
+            maxWidth: maxWidth,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            flexGrow: flexGrow,
+            flexShrink: flexShrink,
+            alignSelf: alignSelf,
+            intrinsicText: LayoutTextSpec(
+                text,
+                role: role,
+                sizePt: sizePt,
+                maxLines: maxLines,
+                lineHeightMultiplier: lineHeightMultiplier,
+                lineSpacingPt: lineSpacingPt,
+                trackingPt: trackingPt,
+                horizontalPaddingPt: horizontalPaddingPt,
+                verticalPaddingPt: verticalPaddingPt,
+                applyTextScale: applyTextScale
+            )
+        )
     }
 }
 
@@ -118,11 +234,23 @@ public struct ResolvedRect: Sendable {
     public let id: String?
     public let frame: CGRect
     public let children: [ResolvedRect]
+    public let textMeasurement: LayoutTextMeasurement?
+
+    public init(id: String?, frame: CGRect, children: [ResolvedRect], textMeasurement: LayoutTextMeasurement? = nil) {
+        self.id = id
+        self.frame = frame
+        self.children = children
+        self.textMeasurement = textMeasurement
+    }
 
     public func rect(_ id: String) -> CGRect? {
-        if self.id == id { return frame }
+        node(id)?.frame
+    }
+
+    public func node(_ id: String) -> ResolvedRect? {
+        if self.id == id { return self }
         for c in children {
-            if let found = c.rect(id) { return found }
+            if let found = c.node(id) { return found }
         }
         return nil
     }
@@ -138,18 +266,66 @@ public struct ResolvedRect: Sendable {
     }
 }
 
-/// Zero-dependency pure-Swift two-pass Flexbox + Grid layout engine.
+/// Zero-dependency pure-Swift two-pass Flexbox + Grid layout engine with `flex-wrap`,
+/// intrinsic text measurement, iterative CSS Flex constraint redistribution, and automatic RTL mirroring.
 /// Designed for agent-authored UI: plain Swift arrays, zero `@resultBuilder` type-checker bloat,
 /// sub-microsecond solve time, and deterministic ID lookup.
 public enum FlexLayout {
-    public static func compute(_ root: LayoutBox, in bounds: CGRect) -> ResolvedRect {
-        let clampedMaxW = max(root.minWidth, root.maxWidth)
-        let rootW = root.width.map { min(clampedMaxW, max(root.minWidth, $0)) }
-            ?? min(clampedMaxW, max(root.minWidth, Float(bounds.width)))
-        let rootH = root.height.map { max(root.minHeight, $0) }
-            ?? max(root.minHeight, Float(bounds.height))
-        let frame = CGRect(x: bounds.origin.x, y: bounds.origin.y, width: CGFloat(max(0, rootW)), height: CGFloat(max(0, rootH)))
-        return resolve(root, in: frame)
+    @inline(__always)
+    private static func cleanNonNeg(_ v: Float, fallback: Float = 0) -> Float {
+        v.isFinite ? max(0, v) : fallback
+    }
+
+    @inline(__always)
+    private static func cleanMax(_ v: Float, minVal: Float) -> Float {
+        let clampedMin = cleanNonNeg(minVal)
+        guard v.isFinite else { return .greatestFiniteMagnitude }
+        return max(clampedMin, v)
+    }
+
+    @inline(__always)
+    private static func cleanPadding(_ p: ZKEdgeInsets) -> (top: Float, right: Float, bottom: Float, left: Float) {
+        (cleanNonNeg(p.top), cleanNonNeg(p.right), cleanNonNeg(p.bottom), cleanNonNeg(p.left))
+    }
+
+    public static func compute(
+        _ root: LayoutBox,
+        in bounds: CGRect,
+        isRTL: Bool = false,
+        measureText: LayoutTextMeasurer? = nil
+    ) -> ResolvedRect {
+        let safeOriginX = bounds.origin.x.isFinite ? bounds.origin.x : 0
+        let safeOriginY = bounds.origin.y.isFinite ? bounds.origin.y : 0
+        let availW = bounds.width.isFinite ? max(0, Float(bounds.width)) : 0
+        let availH = bounds.height.isFinite ? max(0, Float(bounds.height)) : 0
+
+        let minW = cleanNonNeg(root.minWidth)
+        let maxW = cleanMax(root.maxWidth, minVal: minW)
+        let minH = cleanNonNeg(root.minHeight)
+        let maxH = cleanMax(root.maxHeight, minVal: minH)
+
+        let rootW: Float
+        if let expW = root.width, expW.isFinite {
+            rootW = min(maxW, max(minW, expW))
+        } else if availW > 0.001 {
+            rootW = min(maxW, max(minW, availW))
+        } else {
+            let intrinsic = measureIntrinsic(root, maxWidthPt: maxW, maxHeightPt: availH > 0.001 ? availH : maxH, measureText: measureText)
+            rootW = min(maxW, max(minW, intrinsic.width))
+        }
+
+        let rootH: Float
+        if let expH = root.height, expH.isFinite {
+            rootH = min(maxH, max(minH, expH))
+        } else if availH > 0.001 {
+            rootH = min(maxH, max(minH, availH))
+        } else {
+            let intrinsic = measureIntrinsic(root, maxWidthPt: rootW, maxHeightPt: maxH, measureText: measureText)
+            rootH = min(maxH, max(minH, intrinsic.height))
+        }
+
+        let frame = CGRect(x: safeOriginX, y: safeOriginY, width: CGFloat(max(0, rootW)), height: CGFloat(max(0, rootH)))
+        return resolve(root, in: frame, isRTL: isRTL, measureText: measureText)
     }
 
     public static func computeGrid(
@@ -158,22 +334,28 @@ public enum FlexLayout {
         gapX: Float,
         gapY: Float,
         itemHeight: Float,
-        in bounds: CGRect
+        in bounds: CGRect,
+        isRTL: Bool = false
     ) -> [CGRect] {
         guard itemCount > 0, columns > 0 else { return [] }
-        let totalGapX = gapX * Float(columns - 1)
+        let safeGapX = cleanNonNeg(gapX)
+        let safeGapY = cleanNonNeg(gapY)
+        let totalGapX = safeGapX * Float(columns - 1)
         let cellW = max(0, (Float(bounds.width) - totalGapX) / Float(columns))
-        let cellH = max(0, itemHeight)
-        let stepX = cellW + gapX
-        let stepY = cellH + gapY
+        let cellH = cleanNonNeg(itemHeight)
+        let stepX = cellW + safeGapX
+        let stepY = cellH + safeGapY
 
         var rects: [CGRect] = []
         rects.reserveCapacity(itemCount)
         for i in 0..<itemCount {
             let col = i % columns
             let row = i / columns
+            let x: CGFloat = isRTL
+                ? (bounds.maxX - CGFloat(Float(col) * stepX + cellW))
+                : (bounds.origin.x + CGFloat(Float(col) * stepX))
             rects.append(CGRect(
-                x: bounds.origin.x + CGFloat(Float(col) * stepX),
+                x: x,
                 y: bounds.origin.y + CGFloat(Float(row) * stepY),
                 width: CGFloat(cellW),
                 height: CGFloat(cellH)
@@ -190,131 +372,505 @@ public enum FlexLayout {
         gapX: Float = 12,
         gapY: Float = 12,
         aspectRatio: Float = 1.0,
-        in bounds: CGRect
+        in bounds: CGRect,
+        isRTL: Bool = false
     ) -> (columns: Int, rects: [CGRect], totalHeight: Float) {
         guard itemCount > 0, bounds.width > 1 else { return (1, [], 0) }
-        let safeMinW = max(16, minColumnWidth)
-        let safeGapX = max(0, gapX)
-        let safeGapY = max(0, gapY)
+        let safeMinW = max(16, cleanNonNeg(minColumnWidth, fallback: 16))
+        let safeGapX = cleanNonNeg(gapX)
+        let safeGapY = cleanNonNeg(gapY)
         let fitCols = Int(floorf((Float(bounds.width) + safeGapX) / (safeMinW + safeGapX)))
         let cols = max(1, min(max(1, maxColumns), fitCols))
         let cellW = max(1, (Float(bounds.width) - safeGapX * Float(cols - 1)) / Float(cols))
-        let cellH = cellW / max(0.1, aspectRatio)
-        let rects = computeGrid(itemCount: itemCount, columns: cols, gapX: safeGapX, gapY: safeGapY, itemHeight: cellH, in: bounds)
+        let safeAR = aspectRatio.isFinite ? max(0.1, aspectRatio) : 1.0
+        let cellH = cellW / safeAR
+        let rects = computeGrid(itemCount: itemCount, columns: cols, gapX: safeGapX, gapY: safeGapY, itemHeight: cellH, in: bounds, isRTL: isRTL)
         let rows = (itemCount + cols - 1) / cols
         let totalH = Float(rows) * cellH + Float(max(0, rows - 1)) * safeGapY
         return (cols, rects, totalH)
     }
 
-    private static func resolve(_ box: LayoutBox, in frame: CGRect) -> ResolvedRect {
-        guard !box.children.isEmpty else {
-            return ResolvedRect(id: box.id, frame: frame, children: [])
-        }
-        let innerX = Float(frame.origin.x) + box.padding.left
-        let innerY = Float(frame.origin.y) + box.padding.top
-        let innerW = max(0, Float(frame.width) - box.padding.horizontal)
-        let innerH = max(0, Float(frame.height) - box.padding.vertical)
+    // MARK: - Unified Constrained Sizing, Line Partitioning & Iterative Flex Redistribution
 
+    private struct SolvedFlexLine {
+        let indices: [Int]
+        let mainSizes: [Float]
+        let crossSizes: [Float]
+        let lineCrossExtent: Float
+    }
+
+    private static func measureLeafText(
+        _ spec: LayoutTextSpec,
+        availableBoxWidth: Float,
+        measureText: LayoutTextMeasurer?
+    ) -> LayoutTextMeasurement? {
+        guard let measureText else { return nil }
+        let hPad = cleanNonNeg(spec.horizontalPaddingPt)
+        let innerMaxW = availableBoxWidth.isFinite ? max(1, availableBoxWidth - hPad * 2) : 100_000
+        return measureText(spec, innerMaxW)
+    }
+
+    /// Computes a child's intrinsic/explicit `(width, height)` clamped to its `[min, max]` bounds and honoring `aspectRatio`.
+    private static func measureIntrinsic(
+        _ box: LayoutBox,
+        maxWidthPt: Float,
+        maxHeightPt: Float,
+        measureText: LayoutTextMeasurer?
+    ) -> (width: Float, height: Float) {
+        let minW = cleanNonNeg(box.minWidth)
+        let maxW = min(cleanMax(box.maxWidth, minVal: minW), maxWidthPt.isFinite ? max(minW, maxWidthPt) : .greatestFiniteMagnitude)
+        let minH = cleanNonNeg(box.minHeight)
+        let maxH = min(cleanMax(box.maxHeight, minVal: minH), maxHeightPt.isFinite ? max(minH, maxHeightPt) : .greatestFiniteMagnitude)
+
+        let explicitW: Float? = box.width.flatMap { $0.isFinite ? min(maxW, max(minW, $0)) : nil }
+        let explicitH: Float? = box.height.flatMap { $0.isFinite ? min(maxH, max(minH, $0)) : nil }
+
+        // 1. Intrinsic text leaf
+        if box.children.isEmpty, let spec = box.intrinsicText {
+            let hPad = cleanNonNeg(spec.horizontalPaddingPt)
+            let vPad = cleanNonNeg(spec.verticalPaddingPt)
+            let availW = explicitW ?? maxW
+            if let m = measureLeafText(spec, availableBoxWidth: availW, measureText: measureText) {
+                let natW = m.sizePt.width > 0 ? ceilf(Float(m.sizePt.width) + hPad * 2) : (spec.text.isEmpty ? hPad * 2 : hPad * 2)
+                let natH = m.sizePt.height > 0 ? ceilf(Float(m.sizePt.height) + vPad * 2) : vPad * 2
+                let w = explicitW ?? min(maxW, max(minW, natW))
+                let finalH: Float
+                if let expH = explicitH {
+                    finalH = expH
+                } else if w + 0.5 < natW && spec.maxLines != 1,
+                          let wrappedM = measureLeafText(spec, availableBoxWidth: w, measureText: measureText) {
+                    finalH = min(maxH, max(minH, ceilf(Float(wrappedM.sizePt.height) + vPad * 2)))
+                } else {
+                    finalH = min(maxH, max(minH, natH))
+                }
+                return (w, finalH)
+            }
+            let fallbackW = explicitW ?? min(maxW, max(minW, hPad * 2))
+            let fallbackH = explicitH ?? min(maxH, max(minH, spec.text.isEmpty ? vPad * 2 : (ceilf(cleanNonNeg(spec.sizePt, fallback: 13) * 1.24) + vPad * 2)))
+            return (fallbackW, fallbackH)
+        }
+
+        // 2. Empty non-text leaf (honors aspectRatio!)
+        if box.children.isEmpty {
+            var w = explicitW ?? minW
+            var h = explicitH ?? minH
+            if let ar = box.aspectRatio, ar.isFinite && ar > 0.01 {
+                if explicitW != nil && explicitH == nil {
+                    h = min(maxH, max(minH, w / ar))
+                } else if explicitH != nil && explicitW == nil {
+                    w = min(maxW, max(minW, h * ar))
+                } else if explicitW == nil && explicitH == nil && w > 0 {
+                    h = min(maxH, max(minH, w / ar))
+                }
+            }
+            return (w, h)
+        }
+
+        // 3. Container with children — uses the EXACT same line solver & iterative main-axis redistribution as `resolve`!
+        let pad = cleanPadding(box.padding)
+        let padH = pad.left + pad.right
+        let padV = pad.top + pad.bottom
+        let gap = cleanNonNeg(box.gap)
+        let lineGap = cleanNonNeg(box.crossGap ?? gap)
         let isRow = (box.axis == .horizontal)
+
+        let targetInnerW = max(0, (explicitW ?? maxW) - padH)
+        let targetInnerH = max(0, (explicitH ?? maxH) - padV)
+
+        let solvedLines = solveContainerLines(
+            box: box,
+            innerW: targetInnerW,
+            innerH: targetInnerH,
+            gap: gap,
+            isRow: isRow,
+            measureText: measureText
+        )
+
+        var maxLineMain: Float = 0
+        var totalCross: Float = 0
+        for (idx, line) in solvedLines.enumerated() {
+            let lineMain = line.mainSizes.reduce(0, +) + gap * Float(max(0, line.indices.count - 1))
+            maxLineMain = max(maxLineMain, lineMain)
+            totalCross += (idx > 0 ? lineGap : 0) + line.lineCrossExtent
+        }
+
+        let natW = isRow ? (maxLineMain + padH) : (totalCross + padH)
+        let natH = isRow ? (totalCross + padV) : (maxLineMain + padV)
+        return (
+            explicitW ?? min(maxW, max(minW, natW)),
+            explicitH ?? min(maxH, max(minH, natH))
+        )
+    }
+
+    /// Computes a child's clamped flex basis along `isRow` (applying both `min` and `max` before partitioning/distribution).
+    private static func clampedFlexBasis(
+        child: LayoutBox,
+        isRow: Bool,
+        availMain: Float,
+        availCross: Float,
+        measureText: LayoutTextMeasurer?
+    ) -> (base: Float, minM: Float, maxM: Float) {
+        let minM = isRow ? cleanNonNeg(child.minWidth) : cleanNonNeg(child.minHeight)
+        let maxM = isRow ? cleanMax(child.maxWidth, minVal: minM) : cleanMax(child.maxHeight, minVal: minM)
+        let explicitM = isRow ? child.width : child.height
+        if let exp = explicitM, exp.isFinite {
+            return (min(maxM, max(minM, exp)), minM, maxM)
+        }
+        // Only compute intrinsic basis for text leaves or containers with children (leaves without explicit/intrinsic stay at minM, preserving 100% HEAD flexGrow behavior)
+        if child.intrinsicText != nil || !child.children.isEmpty || child.aspectRatio != nil {
+            let maxW = isRow ? min(maxM, availMain) : availCross
+            let maxH = isRow ? availCross : min(maxM, availMain)
+            let nat = measureIntrinsic(child, maxWidthPt: maxW, maxHeightPt: maxH, measureText: measureText)
+            let raw = isRow ? nat.width : nat.height
+            return (min(maxM, max(minM, raw)), minM, maxM)
+        }
+        return (minM, minM, maxM)
+    }
+
+    /// CSS Flexbox §9.7 iterative freeze-and-redistribute main-axis solver.
+    /// Guarantees min/max constraints are respected and remaining surplus/deficit is redistributed to unfrozen flexible items.
+    private static func distributeLineMainAxis(
+        indices: [Int],
+        box: LayoutBox,
+        bases: [Float],
+        mins: [Float],
+        maxs: [Float],
+        mainAvail: Float,
+        gap: Float
+    ) -> [Float] {
+        let n = indices.count
+        guard n > 0 else { return [] }
+        let totalGap = gap * Float(max(0, n - 1))
+        let targetMain = max(0, mainAvail - totalGap)
+
+        var sizes = bases
+        let initialSum = sizes.reduce(0, +)
+        let isGrowing = (targetMain - initialSum) > 0.01
+        let isShrinking = (targetMain - initialSum) < -0.01
+        guard isGrowing || isShrinking else { return sizes }
+
+        var frozen = [Bool](repeating: false, count: n)
+        for i in 0..<n {
+            let child = box.children[indices[i]]
+            if isGrowing {
+                if cleanNonNeg(child.flexGrow) <= 0 || bases[i] >= maxs[i] - 0.001 {
+                    frozen[i] = true
+                }
+            } else {
+                if cleanNonNeg(child.flexShrink) <= 0 || bases[i] <= mins[i] + 0.001 {
+                    frozen[i] = true
+                }
+            }
+        }
+
+        for _ in 0..<n {
+            var usedFrozen: Float = 0
+            var unfrozenBaseSum: Float = 0
+            var totalFactor: Float = 0
+            for i in 0..<n {
+                if frozen[i] {
+                    usedFrozen += sizes[i]
+                } else {
+                    unfrozenBaseSum += bases[i]
+                    let child = box.children[indices[i]]
+                    if isGrowing {
+                        totalFactor += cleanNonNeg(child.flexGrow)
+                    } else {
+                        totalFactor += cleanNonNeg(child.flexShrink) * max(0.001, bases[i])
+                    }
+                }
+            }
+            guard totalFactor > 0 else { break }
+
+            let remaining = targetMain - usedFrozen - unfrozenBaseSum
+            if (isGrowing && remaining <= 0.01) || (isShrinking && remaining >= -0.01) {
+                for i in 0..<n where !frozen[i] {
+                    sizes[i] = bases[i]
+                }
+                break
+            }
+
+            var anyClamped = false
+            for i in 0..<n where !frozen[i] {
+                let child = box.children[indices[i]]
+                let factor: Float = isGrowing
+                    ? cleanNonNeg(child.flexGrow)
+                    : (cleanNonNeg(child.flexShrink) * max(0.001, bases[i]))
+                let raw = bases[i] + remaining * (factor / totalFactor)
+                if raw < mins[i] {
+                    sizes[i] = mins[i]
+                    frozen[i] = true
+                    anyClamped = true
+                } else if raw > maxs[i] {
+                    sizes[i] = maxs[i]
+                    frozen[i] = true
+                    anyClamped = true
+                } else {
+                    sizes[i] = raw
+                }
+            }
+            if !anyClamped { break }
+        }
+
+        return sizes
+    }
+
+    /// Computes a child's final intrinsic/explicit cross size AFTER its final allocated `allocatedMain` is known!
+    private static func resolveItemCrossSize(
+        child: LayoutBox,
+        allocatedMain: Float,
+        isRow: Bool,
+        availCross: Float,
+        measureText: LayoutTextMeasurer?
+    ) -> Float {
+        let minCross = isRow ? cleanNonNeg(child.minHeight) : cleanNonNeg(child.minWidth)
+        let maxCross = isRow ? cleanMax(child.maxHeight, minVal: minCross) : cleanMax(child.maxWidth, minVal: minCross)
+        let explicitCross = isRow ? child.height : child.width
+
+        if let exp = explicitCross, exp.isFinite {
+            return min(maxCross, max(minCross, exp))
+        }
+        if let ar = child.aspectRatio, ar.isFinite && ar > 0.01 {
+            let derived = isRow ? (allocatedMain / ar) : (allocatedMain * ar)
+            return min(maxCross, max(minCross, derived))
+        }
+        if child.intrinsicText != nil || !child.children.isEmpty {
+            let nat = measureIntrinsic(
+                child,
+                maxWidthPt: isRow ? allocatedMain : min(maxCross, availCross),
+                maxHeightPt: isRow ? min(maxCross, availCross) : allocatedMain,
+                measureText: measureText
+            )
+            let raw = isRow ? nat.height : nat.width
+            return min(maxCross, max(minCross, raw))
+        }
+        return minCross
+    }
+
+    /// Unified line solver shared by `measureIntrinsic` AND `resolve`:
+    /// 1. Partitions items using clamped flex bases,
+    /// 2. Distributes main-axis sizes iteratively,
+    /// 3. Remeasures cross sizes at final allocated main sizes (fixing shrinking text height & aspect-ratio wrapping!).
+    private static func solveContainerLines(
+        box: LayoutBox,
+        innerW: Float,
+        innerH: Float,
+        gap: Float,
+        isRow: Bool,
+        measureText: LayoutTextMeasurer?
+    ) -> [SolvedFlexLine] {
+        guard !box.children.isEmpty else { return [] }
         let mainAvail = isRow ? innerW : innerH
         let crossAvail = isRow ? innerH : innerW
-        let totalGap = box.gap * Float(max(0, box.children.count - 1))
 
-        var mainSizes = [Float](repeating: 0, count: box.children.count)
-        var fixedSum: Float = 0
-        var totalGrow: Float = 0
-        var totalShrink: Float = 0
-
+        var allBases = [Float](repeating: 0, count: box.children.count)
+        var allMins = [Float](repeating: 0, count: box.children.count)
+        var allMaxs = [Float](repeating: 0, count: box.children.count)
         for (i, child) in box.children.enumerated() {
-            let base = isRow
-                ? (child.width ?? child.minWidth)
-                : (child.height ?? child.minHeight)
-            mainSizes[i] = max(0, base)
-            fixedSum += mainSizes[i]
-            totalGrow += max(0, child.flexGrow)
-            totalShrink += max(0, child.flexShrink) * mainSizes[i]
+            let b = clampedFlexBasis(child: child, isRow: isRow, availMain: mainAvail, availCross: crossAvail, measureText: measureText)
+            allBases[i] = b.base
+            allMins[i] = b.minM
+            allMaxs[i] = b.maxM
         }
 
-        let freeSpace = mainAvail - fixedSum - totalGap
-        if freeSpace > 0.01 && totalGrow > 0 {
-            for (i, child) in box.children.enumerated() where child.flexGrow > 0 {
-                let added = freeSpace * (child.flexGrow / totalGrow)
-                let maxM = isRow ? child.maxWidth : .greatestFiniteMagnitude
-                let minM = isRow ? child.minWidth : child.minHeight
-                mainSizes[i] = min(maxM, max(minM, mainSizes[i] + added))
+        // Partition into lines
+        var lineGroups: [[Int]] = []
+        if box.wrap == .wrap {
+            var cur: [Int] = []
+            var curMain: Float = 0
+            for i in 0..<box.children.count {
+                let itemMain = allBases[i]
+                let cand = cur.isEmpty ? itemMain : (curMain + gap + itemMain)
+                if !cur.isEmpty && mainAvail.isFinite && mainAvail > 0.01 && cand > mainAvail + 0.01 {
+                    lineGroups.append(cur)
+                    cur = [i]
+                    curMain = itemMain
+                } else {
+                    cur.append(i)
+                    curMain = cand
+                }
             }
-        } else if freeSpace < -0.01 && totalShrink > 0 {
-            let deficit = -freeSpace
-            for (i, child) in box.children.enumerated() where child.flexShrink > 0 {
-                let share = (child.flexShrink * mainSizes[i]) / totalShrink
-                let minM = isRow ? child.minWidth : child.minHeight
-                mainSizes[i] = max(minM, mainSizes[i] - deficit * share)
-            }
+            if !cur.isEmpty { lineGroups.append(cur) }
+        } else {
+            lineGroups = [Array(0..<box.children.count)]
         }
 
-        let usedMain = mainSizes.reduce(0, +) + totalGap
-        let leftover = max(0, mainAvail - usedMain)
-        var cursor: Float
-        var gapStep: Float = box.gap
+        var solved: [SolvedFlexLine] = []
+        solved.reserveCapacity(lineGroups.count)
 
-        switch box.justify {
-        case .start:
-            cursor = 0
-        case .center:
-            cursor = leftover * 0.5
-        case .end:
-            cursor = leftover
-        case .spaceBetween:
-            cursor = 0
-            if box.children.count > 1 {
-                gapStep = box.gap + leftover / Float(box.children.count - 1)
+        for indices in lineGroups {
+            let bases = indices.map { allBases[$0] }
+            let mins = indices.map { allMins[$0] }
+            let maxs = indices.map { allMaxs[$0] }
+            let finalMain: [Float]
+            if mainAvail.isFinite && mainAvail < 1e9 {
+                finalMain = distributeLineMainAxis(
+                    indices: indices,
+                    box: box,
+                    bases: bases,
+                    mins: mins,
+                    maxs: maxs,
+                    mainAvail: mainAvail,
+                    gap: gap
+                )
+            } else {
+                finalMain = bases
             }
+
+            var finalCross = [Float](repeating: 0, count: indices.count)
+            var maxLineCross: Float = 0
+            for (localIdx, childIdx) in indices.enumerated() {
+                let child = box.children[childIdx]
+                let c = resolveItemCrossSize(
+                    child: child,
+                    allocatedMain: finalMain[localIdx],
+                    isRow: isRow,
+                    availCross: crossAvail,
+                    measureText: measureText
+                )
+                finalCross[localIdx] = c
+                if c > maxLineCross { maxLineCross = c }
+            }
+            // Fallback cross height only for empty non-intrinsic leaves in wrapping mode
+            if box.wrap == .wrap && maxLineCross <= 0.001 {
+                maxLineCross = 32
+            }
+
+            solved.append(SolvedFlexLine(
+                indices: indices,
+                mainSizes: finalMain,
+                crossSizes: finalCross,
+                lineCrossExtent: maxLineCross
+            ))
         }
+
+        return solved
+    }
+
+    // MARK: - Top-Down Resolution Pass (Nowrap + Wrap + Intrinsic Text + RTL)
+
+    private static func resolve(
+        _ box: LayoutBox,
+        in frame: CGRect,
+        isRTL: Bool,
+        measureText: LayoutTextMeasurer?
+    ) -> ResolvedRect {
+        if box.children.isEmpty {
+            let textM = box.intrinsicText.flatMap {
+                measureLeafText($0, availableBoxWidth: Float(frame.width), measureText: measureText)
+            }
+            return ResolvedRect(id: box.id, frame: frame, children: [], textMeasurement: textM)
+        }
+
+        let pad = cleanPadding(box.padding)
+        let innerY = Float(frame.origin.y) + pad.top
+        let innerW = max(0, Float(frame.width) - pad.left - pad.right)
+        let innerH = max(0, Float(frame.height) - pad.top - pad.bottom)
+        let gap = cleanNonNeg(box.gap)
+        let lineGap = cleanNonNeg(box.crossGap ?? gap)
+        let isRow = (box.axis == .horizontal)
+        let mainAvail = isRow ? innerW : innerH
+
+        let solvedLines = solveContainerLines(
+            box: box,
+            innerW: innerW,
+            innerH: innerH,
+            gap: gap,
+            isRow: isRow,
+            measureText: measureText
+        )
 
         var resolvedChildren: [ResolvedRect] = []
         resolvedChildren.reserveCapacity(box.children.count)
+        var crossCursor: Float = 0
 
-        for (i, child) in box.children.enumerated() {
-            let mSize = mainSizes[i]
-            let effectiveAlign = child.alignSelf ?? box.align
-            let explicitCross = isRow ? child.height : child.width
-            let minCross = isRow ? child.minHeight : child.minWidth
-            let cSize: Float
-            if let exp = explicitCross {
-                cSize = max(minCross, exp)
-            } else if let ar = child.aspectRatio, ar > 0.01 {
-                cSize = max(minCross, isRow ? (mSize / ar) : (mSize * ar))
-            } else if effectiveAlign == .stretch {
-                cSize = max(minCross, crossAvail)
-            } else {
-                cSize = max(minCross, min(crossAvail, isRow ? 32 : innerW))
+        for line in solvedLines {
+            let lineCross: Float = (box.wrap == .wrap)
+                ? line.lineCrossExtent
+                : (isRow ? innerH : innerW)
+
+            let totalGap = gap * Float(max(0, line.indices.count - 1))
+            let usedMain = line.mainSizes.reduce(0, +) + totalGap
+            let leftover = max(0, mainAvail - usedMain)
+            var cursor: Float = 0
+            var gapStep: Float = gap
+
+            switch box.justify {
+            case .start:
+                cursor = 0
+            case .center:
+                cursor = leftover * 0.5
+            case .end:
+                cursor = leftover
+            case .spaceBetween:
+                cursor = 0
+                if line.indices.count > 1 {
+                    gapStep = gap + leftover / Float(line.indices.count - 1)
+                }
             }
 
-            let crossOffset: Float
-            switch effectiveAlign {
-            case .start, .stretch: crossOffset = 0
-            case .center: crossOffset = (crossAvail - cSize) * 0.5
-            case .end: crossOffset = crossAvail - cSize
+            for (localIdx, childIdx) in line.indices.enumerated() {
+                let child = box.children[childIdx]
+                let mSize = line.mainSizes[localIdx]
+                let intrinsicCross = line.crossSizes[localIdx]
+                let effectiveAlign = child.alignSelf ?? box.align
+                let explicitCross = isRow ? child.height : child.width
+                let minCross = isRow ? cleanNonNeg(child.minHeight) : cleanNonNeg(child.minWidth)
+                let maxCross = isRow ? cleanMax(child.maxHeight, minVal: minCross) : cleanMax(child.maxWidth, minVal: minCross)
+
+                let cSize: Float
+                if let exp = explicitCross, exp.isFinite {
+                    cSize = min(maxCross, max(minCross, exp))
+                } else if child.aspectRatio != nil && (child.aspectRatio?.isFinite == true) && (child.aspectRatio ?? 0) > 0.01 {
+                    cSize = intrinsicCross
+                } else if effectiveAlign == .stretch {
+                    // Stretch to lineCross, but NEVER shrink below intrinsic remeasured cross height (e.g. wrapped multiline text!)
+                    cSize = min(maxCross, max(minCross, max(lineCross, intrinsicCross)))
+                } else if intrinsicCross > 0 {
+                    cSize = min(maxCross, max(minCross, intrinsicCross))
+                } else {
+                    cSize = min(maxCross, max(minCross, min(lineCross, isRow ? 32 : lineCross)))
+                }
+
+                let crossOffset: Float
+                switch effectiveAlign {
+                case .start, .stretch: crossOffset = 0
+                case .center: crossOffset = (lineCross - cSize) * 0.5
+                case .end: crossOffset = lineCross - cSize
+                }
+
+                let childFrame: CGRect
+                if isRow {
+                    let xPt: Float = isRTL
+                        ? (Float(frame.maxX) - pad.right - cursor - mSize)
+                        : (Float(frame.minX) + pad.left + cursor)
+                    childFrame = CGRect(
+                        x: CGFloat(xPt),
+                        y: CGFloat(innerY + crossCursor + crossOffset),
+                        width: CGFloat(mSize),
+                        height: CGFloat(cSize)
+                    )
+                } else {
+                    // Vertical column (and vertical wrapped columns):
+                    // In RTL, column k sits in [frame.maxX - pad.right - crossCursor - lineCross, frame.maxX - pad.right - crossCursor]
+                    let colRightX = Float(frame.maxX) - pad.right - crossCursor
+                    let colLeftX = Float(frame.minX) + pad.left + crossCursor
+                    let xPt: Float = isRTL
+                        ? (colRightX - crossOffset - cSize)
+                        : (colLeftX + crossOffset)
+                    childFrame = CGRect(
+                        x: CGFloat(xPt),
+                        y: CGFloat(innerY + cursor),
+                        width: CGFloat(cSize),
+                        height: CGFloat(mSize)
+                    )
+                }
+
+                resolvedChildren.append(resolve(child, in: childFrame, isRTL: isRTL, measureText: measureText))
+                cursor += mSize + gapStep
             }
 
-            let childFrame: CGRect
-            if isRow {
-                childFrame = CGRect(
-                    x: CGFloat(innerX + cursor),
-                    y: CGFloat(innerY + crossOffset),
-                    width: CGFloat(mSize),
-                    height: CGFloat(cSize)
-                )
-            } else {
-                childFrame = CGRect(
-                    x: CGFloat(innerX + crossOffset),
-                    y: CGFloat(innerY + cursor),
-                    width: CGFloat(cSize),
-                    height: CGFloat(mSize)
-                )
-            }
-            resolvedChildren.append(resolve(child, in: childFrame))
-            cursor += mSize + gapStep
+            crossCursor += lineCross + lineGap
         }
 
         return ResolvedRect(id: box.id, frame: frame, children: resolvedChildren)

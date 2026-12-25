@@ -464,11 +464,30 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
     }
 
-    public init(frame: NSRect = .zero, device: MTLDevice? = nil, shaderOverride: ShaderLibraryOverride? = nil) throws {
-        guard let dev = device ?? MTLCreateSystemDefaultDevice() else {
-            throw CompositorError.failedToCreateCommandQueue
+    /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
+    public var sharedPool: ZeroKitSharedPool { compositor.resources }
+
+    /// Convenience accessor for the cross-window shared `TexturePool` attached to `sharedPool`.
+    public var sharedTexturePool: TexturePool { compositor.resources.sharedTexturePool() }
+
+    public init(
+        frame: NSRect = .zero,
+        device: MTLDevice? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil,
+        sharedPool: ZeroKitSharedPool? = nil
+    ) throws {
+        let comp: Compositor
+        let dev: MTLDevice
+        if let pool = sharedPool {
+            comp = Compositor(resources: pool, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+            dev = pool.device
+        } else {
+            guard let resolvedDev = device ?? MTLCreateSystemDefaultDevice() else {
+                throw CompositorError.failedToCreateCommandQueue
+            }
+            comp = try Compositor(device: resolvedDev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: shaderOverride)
+            dev = resolvedDev
         }
-        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: shaderOverride)
         self.compositor = comp
         self.renderContext = RenderContext(atlas: comp.atlas)
 
