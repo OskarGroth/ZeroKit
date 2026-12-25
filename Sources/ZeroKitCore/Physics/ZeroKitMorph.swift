@@ -163,6 +163,11 @@ public final class ZeroKitMorphGroup {
         tracks = tracks.filter { $0.value.lastTouchedFrame >= cutoff }
     }
 
+    /// Removes a single tracked identity so the next `resolve(id:seedFrom:)` cleanly re-seeds from its new origin.
+    public func remove(id: String) {
+        tracks.removeValue(forKey: id)
+    }
+
     public func reset() {
         tracks.removeAll(keepingCapacity: true)
     }
@@ -209,7 +214,17 @@ public final class LiquidGlassMorphField {
         let center = SIMD2<Float>(Float(rect.midX), Float(rect.midY))
         let half = SIMD2<Float>(Float(rect.width * 0.5), Float(rect.height * 0.5))
         shapes.append((centerPt: center, halfSizePt: half, radiusPt: r, angleRad: angleRad))
-        unionBounds = unionBounds.isNull ? rect : unionBounds.union(rect)
+        let boundsRect: CGRect
+        if abs(angleRad) > 1e-4 {
+            let ca = CGFloat(abs(cosf(angleRad)))
+            let sa = CGFloat(abs(sinf(angleRad)))
+            let extW = rect.width * 0.5 * ca + rect.height * 0.5 * sa
+            let extH = rect.width * 0.5 * sa + rect.height * 0.5 * ca
+            boundsRect = CGRect(x: rect.midX - extW, y: rect.midY - extH, width: extW * 2, height: extH * 2)
+        } else {
+            boundsRect = rect
+        }
+        unionBounds = unionBounds.isNull ? boundsRect : unionBounds.union(boundsRect)
     }
 
     /// Triggers a traveling capillary refraction ripple across the fused Liquid Glass surface.

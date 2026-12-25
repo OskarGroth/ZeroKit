@@ -112,6 +112,11 @@ public struct ZeroKitOverlayManager: Sendable {
         stack.last(where: { !$0.isDismissing })
     }
 
+    /// Top-most active focus-trapping modal overlay (modal, sheet, dialog, popover), if any.
+    public var topModal: ZeroKitOverlayEntry? {
+        stack.last(where: { !$0.isDismissing && $0.trapsFocus })
+    }
+
     /// Minimum `zOrder` to return from `ZeroKitPageController.modalMinZOrder` so hit-testing and
     /// VoiceOver trap strictly inside the topmost modal overlay.
     public var activeModalMinZOrder: Int? {
@@ -183,11 +188,17 @@ public struct ZeroKitOverlayManager: Sendable {
     }
 
     /// Dismisses an overlay by `id`, returning the saved focus ID ONLY if this was the topmost active focus-trapping overlay.
+    /// If an underlying modal is dismissed beneath an upper modal, the upper modal inherits its saved focus ID so the
+    /// restoration chain never dangles onto destroyed UI.
     @discardableResult
     public mutating func dismiss(id: String, animated: Bool = true) -> String? {
         guard let idx = stack.lastIndex(where: { $0.id == id }) else { return nil }
         let topModalIdx = stack.lastIndex(where: { !$0.isDismissing && $0.trapsFocus })
         let restoredFocus = (idx == topModalIdx) ? stack[idx].savedFocusID : nil
+        if stack[idx].trapsFocus, idx != topModalIdx,
+           let nextAboveIdx = ((idx + 1)..<stack.count).first(where: { !stack[$0].isDismissing && stack[$0].trapsFocus }) {
+            stack[nextAboveIdx].savedFocusID = stack[idx].savedFocusID
+        }
         if animated {
             stack[idx].isDismissing = true
             stack[idx].presentationSpring.animate(to: 0)
@@ -236,13 +247,19 @@ public struct ZeroKitOverlayManager: Sendable {
         return (true, nil, nil)
     }
 
-    /// Handles Escape key press, dismissing the topmost Escape-dismissible overlay if present.
+    /// Handles Escape key press without ever crossing a protected modal boundary (`trapsFocus && !dismissOnEscape`).
     public mutating func handleEscape(animated: Bool = true) -> (handled: Bool, dismissedID: String?, restoredFocusID: String?) {
-        guard let top = stack.last(where: { !$0.isDismissing && $0.dismissOnEscape }) else {
-            return (false, nil, nil)
+        for entry in stack.reversed() where !entry.isDismissing {
+            if entry.dismissOnEscape {
+                let focus = dismiss(id: entry.id, animated: animated)
+                return (true, entry.id, focus)
+            }
+            if entry.trapsFocus {
+                // Protected modal consumes Escape and shields lower overlays from dismissal.
+                return (true, nil, nil)
+            }
         }
-        let focus = dismiss(id: top.id, animated: animated)
-        return (true, top.id, focus)
+        return (false, nil, nil)
     }
 
     /// Steps all overlay presentation springs at 120 Hz, removing fully dismissed entries.

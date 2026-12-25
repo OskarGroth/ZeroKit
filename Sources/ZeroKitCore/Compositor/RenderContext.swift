@@ -1137,6 +1137,7 @@ public struct RenderScene {
     public let scrollEdgePocket: ScrollEdgePocketConfig?
     public let stage3D: StagePerspective3D
     public let liquidField: LiquidFieldUniformsGPU
+    public let liquidFields: [LiquidFieldUniformsGPU]
     public let hitRegions: [HitRegion]
     public let axContainers: [AXContainer]
     public let scrollZones: [ScrollZone]
@@ -1420,6 +1421,7 @@ public final class RenderContext {
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
     public var stage3D: StagePerspective3D = .flat
     public var liquidField: LiquidFieldUniformsGPU = .empty
+    public var liquidFields: [LiquidFieldUniformsGPU] = []
     public var isAnimating: Bool = false
     /// When `true`, `.promotedCard` renders into `sceneTex` before Pass 1 blur so floating shell glass refracts hovered cards in a single blur pyramid.
     public var compositePromotedCardIntoBlurPyramid: Bool = false
@@ -1677,6 +1679,8 @@ public final class RenderContext {
             ? SIMD4<Float>(0.90, 0.90, 0.92, 1.0)
             : SIMD4<Float>(0.16, 0.17, 0.20, 1.0)
         clearColor = palette.canvasBg
+        liquidField = .empty
+        liquidFields.removeAll(keepingCapacity: true)
         isAnimating = false
     }
 
@@ -1917,6 +1921,7 @@ public final class RenderContext {
             scrollEdgePocket: scrollEdgePocket,
             stage3D: stage3D,
             liquidField: liquidField,
+            liquidFields: liquidFields,
             hitRegions: hitRegions,
             axContainers: axContainers,
             scrollZones: scrollZones,
@@ -2503,7 +2508,11 @@ public final class RenderContext {
         if rN > 0 { lf.ripple0 = SIMD4<Float>(ripples[0].centerPt.x + subOff.x, ripples[0].centerPt.y + subOff.y, ripples[0].age, ripples[0].amplitude) }
         if rN > 1 { lf.ripple1 = SIMD4<Float>(ripples[1].centerPt.x + subOff.x, ripples[1].centerPt.y + subOff.y, ripples[1].age, ripples[1].amplitude) }
         if rN > 2 { lf.ripple2 = SIMD4<Float>(ripples[2].centerPt.x + subOff.x, ripples[2].centerPt.y + subOff.y, ripples[2].age, ripples[2].amplitude) }
-        self.liquidField = lf
+        let fieldIndex = liquidFields.count
+        liquidFields.append(lf)
+        if fieldIndex == 0 {
+            self.liquidField = lf
+        }
 
         let inst = UIInstanceGPU(
             rect: bboxPx,
@@ -2512,7 +2521,7 @@ public final class RenderContext {
             borderColor: palette.glassBorder,
             params0: SIMD4<Float>(0, 0, 10.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
-            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, 0, 0, 0),
+            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), 0, 0),
             params3: .zero,
             params4: .zero
         )

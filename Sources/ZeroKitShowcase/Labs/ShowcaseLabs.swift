@@ -300,6 +300,9 @@ public final class ShowcaseController: ZeroKitPageController {
         ShowcaseShaderSource.register()
         self.swiftUIModel = swiftUIModel
         lab7Motion.windowShatter = windowShatter
+        lab7Motion.onEDRChanged = { [weak self] enabled in
+            self?.canvasView?.enableEDR = enabled
+        }
         swiftUIModel.markdownLab = lab3Markdown
         lab3Markdown.onRequestRender = { [weak self] in
             self?.canvasView?.requestRender()

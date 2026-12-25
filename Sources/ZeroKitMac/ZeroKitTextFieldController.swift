@@ -32,6 +32,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     public private(set) var lastFieldRectPt: CGRect = .zero
 
     public weak var canvasView: ZeroKitCanvasView?
+    private weak var cachedAtlas: GlyphAtlas?
     public var onTextChanged: ((String) -> Void)?
     public var onEditingChanged: ((Bool) -> Void)?
     public var onSubmit: ((String) -> Void)?
@@ -39,6 +40,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     private var isDraggingSelection: Bool = false
     private var dragAnchorUTF16: Int = 0
+    private var dragWordAnchorRange: Range<Int> = 0..<0
     private var dragSelectionGranularity: Int = 1 // 1 = char, 2 = word, 3 = all
 
     public var text: String { editorState.text }
@@ -93,7 +95,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     public func endEditing() {
         guard isEditing else { return }
         if editorState.hasMarkedText {
-            editorState.unmarkText()
+            commitMarkedTextEnforcingMaxLength()
         }
         isEditing = false
         isDraggingSelection = false
@@ -173,18 +175,29 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     public func xOffsetPt(forUTF16Index utf16Index: Int) -> CGFloat {
         let dispIdx = displayUTF16Index(forPlainUTF16: utf16Index)
-        let nsLen = (displayString as NSString).length
+        let disp = displayString
+        let nsLen = (disp as NSString).length
         let clamped = max(0, min(nsLen, dispIdx))
+        if let atlas = cachedAtlas ?? canvasView?.compositor.atlas {
+            return atlas.xOffset(in: disp, utf16Index: clamped, role: fontRole, sizePt: fontSizePt)
+        }
         let line = makeCTLine()
         return CTLineGetOffsetForStringIndex(line, clamped, nil)
     }
 
     private func utf16Index(atViewPoint pt: CGPoint) -> Int {
         let localX = max(0, pt.x - lastTextAreaRectPt.minX + horizontalScrollPt)
-        let line = makeCTLine()
-        let rawDisp = CTLineGetStringIndexForPosition(line, CGPoint(x: localX, y: 0))
+        let disp = displayString
         let nsLen = (editorState.text as NSString).length
-        guard rawDisp != kCFNotFound else { return nsLen }
+        let rawDisp: Int
+        if let atlas = cachedAtlas ?? canvasView?.compositor.atlas {
+            rawDisp = atlas.characterIndex(in: disp, atXPt: localX, role: fontRole, sizePt: fontSizePt)
+        } else {
+            let line = makeCTLine()
+            let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: localX, y: 0))
+            guard idx != kCFNotFound else { return nsLen }
+            rawDisp = idx
+        }
         let plain = plainUTF16Index(forDisplayUTF16: rawDisp)
         return max(0, min(nsLen, plain))
     }
@@ -194,7 +207,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             beginEditing(selectAll: false)
         }
         if editorState.hasMarkedText {
-            editorState.unmarkText()
+            commitMarkedTextEnforcingMaxLength()
         }
         let idx = utf16Index(atViewPoint: pt)
         if clickCount >= 3 {
@@ -204,6 +217,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         } else if clickCount == 2 {
             editorState.selectWord(atUTF16: idx)
             dragSelectionGranularity = 2
+            dragWordAnchorRange = editorState.selectionUTF16
             dragAnchorUTF16 = editorState.selectionUTF16.lowerBound
         } else if extendSelection {
             let anchor = editorState.selectionAnchorUTF16
@@ -229,9 +243,19 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             return
         }
         let idx = utf16Index(atViewPoint: pt)
-        let lo = min(dragAnchorUTF16, idx)
-        let hi = max(dragAnchorUTF16, idx)
-        editorState.setSelection(utf16Range: lo..<hi, anchor: dragAnchorUTF16)
+        if dragSelectionGranularity == 2 {
+            var probe = editorState
+            probe.selectWord(atUTF16: idx)
+            let curWord = probe.selectionUTF16
+            let lo = min(dragWordAnchorRange.lowerBound, curWord.lowerBound)
+            let hi = max(dragWordAnchorRange.upperBound, curWord.upperBound)
+            let anchor = (idx < dragWordAnchorRange.lowerBound) ? dragWordAnchorRange.upperBound : dragWordAnchorRange.lowerBound
+            editorState.setSelection(utf16Range: lo..<hi, anchor: anchor)
+        } else {
+            let lo = min(dragAnchorUTF16, idx)
+            let hi = max(dragAnchorUTF16, idx)
+            editorState.setSelection(utf16Range: lo..<hi, anchor: dragAnchorUTF16)
+        }
         ensureCaretVisible()
         canvasView?.requestRender(immediateWake: true)
     }
@@ -256,15 +280,61 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         horizontalScrollPt = max(0, min(maxScroll, horizontalScrollPt))
     }
 
+    private func plainRange(forExternalNSRange range: NSRange) -> Range<Int> {
+        let nsLen = (editorState.text as NSString).length
+        if isSecure {
+            let dispLen = (displayString as NSString).length
+            let dLo = max(0, min(dispLen, range.location))
+            let dHi = max(dLo, min(dispLen, dLo + max(0, range.length)))
+            let pLo = plainUTF16Index(forDisplayUTF16: dLo)
+            let pHi = plainUTF16Index(forDisplayUTF16: dHi)
+            return max(0, min(nsLen, pLo))..<max(0, min(nsLen, pHi))
+        }
+        let lo = max(0, min(nsLen, range.location))
+        let hi = max(lo, min(nsLen, lo + max(0, range.length)))
+        return lo..<hi
+    }
+
+    private func externalNSRange(forPlainRange range: Range<Int>) -> NSRange {
+        if isSecure {
+            let lo = displayUTF16Index(forPlainUTF16: range.lowerBound)
+            let hi = displayUTF16Index(forPlainUTF16: range.upperBound)
+            return NSRange(location: lo, length: max(0, hi - lo))
+        }
+        return NSRange(location: range.lowerBound, length: range.count)
+    }
+
+    private func commitMarkedTextEnforcingMaxLength() {
+        guard let markedR = editorState.markedRangeUTF16 else {
+            editorState.unmarkText()
+            return
+        }
+        let prev = editorState.text
+        if let maxLen = maxLength, prev.count > maxLen {
+            let ns = prev as NSString
+            let safeLo = max(0, min(ns.length, markedR.lowerBound))
+            let safeHi = max(safeLo, min(ns.length, markedR.upperBound))
+            let markedStr = ns.substring(with: NSRange(location: safeLo, length: safeHi - safeLo))
+            let excess = prev.count - maxLen
+            let keepCount = max(0, markedStr.count - excess)
+            let truncated = String(markedStr.prefix(keepCount))
+            editorState.insertText(truncated, replacementRangeUTF16: safeLo..<safeHi)
+            ensureCaretVisible()
+            if editorState.text != prev {
+                onTextChanged?(editorState.text)
+            }
+        } else {
+            editorState.unmarkText()
+        }
+    }
+
     private func applySanitizedInsert(_ raw: String, replacementRange: NSRange) {
         var str = allowsNewlines ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let prev = editorState.text
         let ns = prev as NSString
         let effectiveRange: Range<Int>
         if replacementRange.location != NSNotFound {
-            let lo = max(0, min(ns.length, replacementRange.location))
-            let hi = max(lo, min(ns.length, lo + max(0, replacementRange.length)))
-            effectiveRange = lo..<hi
+            effectiveRange = plainRange(forExternalNSRange: replacementRange)
         } else if let mr = editorState.markedRangeUTF16 {
             effectiveRange = mr
         } else {
@@ -300,26 +370,12 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan]) {
-        if isSecure {
-            // Match macOS NSSecureTextField: disallow provisional IME composition in password fields
-            if !string.isEmpty {
-                applySanitizedInsert(string, replacementRange: replacementRange)
-            }
-            return
-        }
+        let sanitized = allowsNewlines ? string : string.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let prev = editorState.text
-        let repl: Range<Int>?
-        if replacementRange.location != NSNotFound {
-            let len = (editorState.text as NSString).length
-            let lo = max(0, min(len, replacementRange.location))
-            let hi = max(lo, min(len, lo + max(0, replacementRange.length)))
-            repl = lo..<hi
-        } else {
-            repl = nil
-        }
-        let selStart = selectedRange.location == NSNotFound ? (string as NSString).length : max(0, selectedRange.location)
+        let repl: Range<Int>? = (replacementRange.location != NSNotFound) ? plainRange(forExternalNSRange: replacementRange) : nil
+        let selStart = selectedRange.location == NSNotFound ? (sanitized as NSString).length : max(0, selectedRange.location)
         let selEnd = selStart + max(0, selectedRange.length)
-        editorState.setMarkedText(string, selectedRangeRelative: selStart..<selEnd, replacementRangeUTF16: repl, clauses: clauses)
+        editorState.setMarkedText(sanitized, selectedRangeRelative: selStart..<selEnd, replacementRangeUTF16: repl, clauses: isSecure ? [] : clauses)
         ensureCaretVisible()
         if editorState.text != prev {
             onTextChanged?(editorState.text)
@@ -328,16 +384,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func unmarkText() {
-        let prev = editorState.text
-        editorState.unmarkText()
-        if let maxLen = maxLength, editorState.text.count > maxLen {
-            let clamped = String(editorState.text.prefix(maxLen))
-            editorState.perform(.selectAll)
-            editorState.insertText(clamped)
-            if editorState.text != prev {
-                onTextChanged?(editorState.text)
-            }
-        }
+        commitMarkedTextEnforcingMaxLength()
         canvasView?.requestRender(immediateWake: true)
     }
 
@@ -352,15 +399,14 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func selectedRange() -> NSRange {
-        let r = editorState.selectionUTF16
-        return NSRange(location: r.lowerBound, length: r.count)
+        externalNSRange(forPlainRange: editorState.selectionUTF16)
     }
 
     public func markedRange() -> NSRange {
         guard let r = editorState.markedRangeUTF16 else {
             return NSRange(location: NSNotFound, length: 0)
         }
-        return NSRange(location: r.lowerBound, length: r.count)
+        return externalNSRange(forPlainRange: r)
     }
 
     public func hasMarkedText() -> Bool {
@@ -385,12 +431,16 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func firstRectInViewPt(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> CGRect {
-        let loc = range.location == NSNotFound ? editorState.caretUTF16 : max(0, range.location)
-        let len = range.location == NSNotFound ? 0 : max(0, range.length)
-        actualRange?.pointee = NSRange(location: loc, length: len)
+        let plainR: Range<Int>
+        if range.location == NSNotFound {
+            plainR = editorState.caretUTF16..<editorState.caretUTF16
+        } else {
+            plainR = plainRange(forExternalNSRange: range)
+        }
+        actualRange?.pointee = externalNSRange(forPlainRange: plainR)
         guard !lastTextAreaRectPt.isEmpty else { return .zero }
-        let rawX0 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: loc) - horizontalScrollPt
-        let rawX1 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: loc + len) - horizontalScrollPt
+        let rawX0 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: plainR.lowerBound) - horizontalScrollPt
+        let rawX1 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: plainR.upperBound) - horizontalScrollPt
         let minBoundX = lastTextAreaRectPt.minX
         let maxBoundX = max(minBoundX, lastTextAreaRectPt.maxX)
         let x0 = max(minBoundX, min(maxBoundX, rawX0))
@@ -399,14 +449,13 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func characterIndexInViewPt(for pointPt: CGPoint) -> Int {
-        utf16Index(atViewPoint: pointPt)
+        let plainIdx = utf16Index(atViewPoint: pointPt)
+        return displayUTF16Index(forPlainUTF16: plainIdx)
     }
 
     public func setSelectedRange(_ range: NSRange) {
-        let nsLen = (editorState.text as NSString).length
-        let lo = max(0, min(nsLen, range.location))
-        let hi = max(lo, min(nsLen, lo + max(0, range.length)))
-        editorState.setSelection(utf16Range: lo..<hi, anchor: lo)
+        let plainR = plainRange(forExternalNSRange: range)
+        editorState.setSelection(utf16Range: plainR, anchor: plainR.lowerBound)
         ensureCaretVisible()
         canvasView?.requestRender(immediateWake: true)
     }
@@ -573,8 +622,13 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         caretVisible: Bool = true,
         layer: RenderLayer = .glassChrome
     ) {
+        cachedAtlas = ctx.atlas
+        let widthChanged = abs(textRect.width - lastTextAreaRectPt.width) > 0.5
         lastFieldRectPt = fieldRect
         lastTextAreaRectPt = textRect
+        if widthChanged {
+            ensureCaretVisible()
+        }
         let clip = textRect
         let textY = Float(textRect.midY - fontSizePt * 0.58)
         let originX = textRect.minX - horizontalScrollPt

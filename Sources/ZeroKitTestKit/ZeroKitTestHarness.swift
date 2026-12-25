@@ -57,6 +57,10 @@ public final class ZeroKitTestHarness {
         set {
             retainedController = newValue
             canvasView.controller = newValue
+            lastImage = nil
+            lastScene = nil
+            lastMetrics = nil
+            sceneStale = true
         }
     }
     public var scale: Float
@@ -64,6 +68,7 @@ public final class ZeroKitTestHarness {
     public private(set) var lastScene: RenderScene?
     public private(set) var lastMetrics: PerfMetrics?
     private var simTime: CFTimeInterval = 1.0
+    private var sceneStale: Bool = true
 
     public init(
         controller: ZeroKitPageController,
@@ -89,10 +94,11 @@ public final class ZeroKitTestHarness {
             _ = controller?.step(dt: dt, viewportPt: canvasView.bounds.size, now: simTime)
             canvasView.stepAnimationsForTesting(dt: dt)
         }
-        let snap = try canvasView.captureHeadlessSnapshot(scaleOverride: scale)
+        let snap = try canvasView.captureHeadlessSnapshot(scaleOverride: scale, timeOverride: Float(simTime))
         self.lastImage = snap.image
         self.lastScene = snap.scene
         self.lastMetrics = snap.metrics
+        self.sceneStale = false
         return snap
     }
 
@@ -106,6 +112,7 @@ public final class ZeroKitTestHarness {
             canvasView.stepAnimationsForTesting(dt: dt)
             stillAnimating = cAnim
         }
+        if frames > 0 { sceneStale = true }
         return stillAnimating
     }
 
@@ -113,6 +120,7 @@ public final class ZeroKitTestHarness {
     @discardableResult
     public func resize(to newSize: CGSize, render: Bool = true) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics)? {
         canvasView.frame = CGRect(origin: .zero, size: newSize)
+        sceneStale = true
         guard render else { return nil }
         return try renderFrame(stepDt: 1.0 / 120.0)
     }
@@ -127,7 +135,7 @@ public final class ZeroKitTestHarness {
         modifiers: KeyModifiers = []
     ) throws -> ZeroKitSyntheticClickResult {
         let scene: RenderScene
-        if let existing = lastScene {
+        if !sceneStale, let existing = lastScene {
             scene = existing
         } else {
             scene = try renderFrame().scene
@@ -147,6 +155,7 @@ public final class ZeroKitTestHarness {
         let eligibleRegions = minZ.map { mz in scene.hitRegions.filter { $0.zOrder >= mz } } ?? scene.hitRegions
         let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetID: target.id)
         let dispatched = dispatchSyntheticClick(at: pt, scene: scene, clickCount: clickCount, modifiers: modifiers)
+        sceneStale = true
         return ZeroKitSyntheticClickResult(
             targetID: target.id,
             pointPt: pt,
@@ -160,12 +169,14 @@ public final class ZeroKitTestHarness {
     @discardableResult
     public func click(at pointPt: CGPoint, clickCount: Int = 1, modifiers: KeyModifiers = []) throws -> Bool {
         let scene: RenderScene
-        if let existing = lastScene {
+        if !sceneStale, let existing = lastScene {
             scene = existing
         } else {
             scene = try renderFrame().scene
         }
-        return dispatchSyntheticClick(at: pointPt, scene: scene, clickCount: clickCount, modifiers: modifiers)
+        let dispatched = dispatchSyntheticClick(at: pointPt, scene: scene, clickCount: clickCount, modifiers: modifiers)
+        sceneStale = true
+        return dispatched
     }
 
     private func dispatchSyntheticClick(
@@ -204,6 +215,7 @@ public final class ZeroKitTestHarness {
             _ = step(frames: 1)
         }
         ctrl.handlePointerUp(pointPt: end)
+        sceneStale = true
     }
 
     /// Synthesizes a phase-accurate macOS trackpad vertical scroll gesture + momentum decay,
@@ -252,7 +264,7 @@ public final class ZeroKitTestHarness {
     @discardableResult
     public func pressTab(backward: Bool = false) throws -> String? {
         let scene: RenderScene
-        if let existing = lastScene {
+        if !sceneStale, let existing = lastScene {
             scene = existing
         } else {
             scene = try renderFrame().scene
@@ -261,7 +273,12 @@ public final class ZeroKitTestHarness {
         let focusable = scene.hitRegions.filter { r in
             guard r.isEnabled && r.isInteractive else { return false }
             if let minZ, r.zOrder < minZ { return false }
-            return r.role != .group && r.role != .staticText && r.role != .image
+            switch r.role {
+            case .button, .toggle, .toggleChip, .tab, .radioButton, .slider, .textField, .textArea, .searchField, .link, .pageDot, .disclosure:
+                return true
+            default:
+                return false
+            }
         }
         guard !focusable.isEmpty else {
             canvasView.setKeyboardFocus(to: nil)
@@ -275,7 +292,9 @@ public final class ZeroKitTestHarness {
             nextIdx = backward ? (focusable.count - 1) : 0
         }
         let nextID = focusable[nextIdx].id
+        _ = canvasView.scrollElementToVisible(id: nextID)
         canvasView.setKeyboardFocus(to: nextID)
+        sceneStale = true
         return nextID
     }
 
@@ -283,11 +302,13 @@ public final class ZeroKitTestHarness {
     public func typeText(_ text: String) {
         if let ti = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
             ti.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            sceneStale = true
             return
         }
         controller?.mutateActiveTextEditor { editor in
             editor.insertText(text)
         }
+        sceneStale = true
     }
 
     /// Dispatches a synthetic `KeyEvent` to `controller.handleKeyDown`.
@@ -303,7 +324,9 @@ public final class ZeroKitTestHarness {
             charactersIgnoringModifiers: characters,
             modifiers: modifiers
         )
-        return controller?.handleKeyDown(ev) ?? false
+        let handled = controller?.handleKeyDown(ev) ?? false
+        sceneStale = true
+        return handled
     }
 
     // MARK: - Built-in ZeroKit Invariant Auditors

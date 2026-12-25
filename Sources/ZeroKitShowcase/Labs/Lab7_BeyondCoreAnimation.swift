@@ -20,6 +20,7 @@ public final class BeyondCoreAnimationLab {
         case reflow = "Reflow"
         case springChoreography = "Swipe"
         case shardDissolve = "Shatter"
+        case vectorEDR = "Vector & EDR"
     }
 
     public enum Formation: Int, CaseIterable, Sendable {
@@ -189,6 +190,28 @@ public final class BeyondCoreAnimationLab {
     private var latestPointerPt: CGPoint?
     private var lastRepulsionPointerPt: CGPoint?
     private var lastPointerMoveTime: CFTimeInterval = -10.0
+
+    // Sub-mode 4: Analytical Mode 11 GPU Vector Paths/Arcs, Dual-Field Liquid Glass SDF Morph & XDR/EDR Headroom
+    public var edrEnabled: Bool = false {
+        didSet {
+            if edrEnabled != oldValue {
+                onEDRChanged?(edrEnabled)
+            }
+        }
+    }
+    public var onEDRChanged: ((Bool) -> Void)?
+    public var vectorAnimate: Bool = true
+    public var vectorMorphExpanded: Bool = false
+    private var vectorTime: Float = 0
+    private var vectorSplit = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 560, minLeadingPt: 340, maxLeadingPt: 860, minTrailingPt: 280)
+    private var bezierP1Norm = SIMD2<Float>(0.34, 0.22)
+    private var bezierP2Norm = SIMD2<Float>(0.68, 0.78)
+    private var draggingBezierHandle: Int? = nil // 1 or 2
+    private var lastBezierRectPt: CGRect = .zero
+    private let morphClusterA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.62)
+    private let morphClusterB = LiquidGlassMorphField(smoothKPt: 26.0, frost: 0.48)
+    private let vectorCardMorph = ZeroKitMorphGroup(response: 0.28, dampingFraction: 0.86)
+    private var lastMorphClusterBRect: CGRect = .zero
 
     public init() {
         resetLiquidToolbar(emitRipple: false)
@@ -595,6 +618,15 @@ public final class BeyondCoreAnimationLab {
                     }
                 }
             }
+        case .vectorEDR:
+            if vectorAnimate && !reduceMotion {
+                vectorTime += dt
+                active = true
+            }
+            if vectorSplit.step(dt: dt, reduceMotion: reduceMotion) { active = true }
+            if morphClusterA.step(dt: dt, reduceMotion: reduceMotion) { active = true }
+            if morphClusterB.step(dt: dt, reduceMotion: reduceMotion) { active = true }
+            if vectorCardMorph.step(dt: dt, reduceMotion: reduceMotion) { active = true }
         }
         return active
     }
@@ -612,8 +644,8 @@ public final class BeyondCoreAnimationLab {
         ctx.recordNamedRect("lab7_stage", rectPt: stageRectPt)
 
         // Sub-mode switcher pills: each pill detaches as its own live clickable rigid body during Window Shatter!
-        let modeGap: CGFloat = bar.width < 880 ? 5.0 : 6.0
-        let modePillW: CGFloat = bar.width < 880 ? 74.0 : min(96.0, max(76.0, (bar.width - 420.0) / 4.0))
+        let modeGap: CGFloat = bar.width < 940 ? 4.0 : 6.0
+        let modePillW: CGFloat = bar.width < 940 ? 74.0 : min(98.0, max(78.0, (bar.width - 420.0) / CGFloat(Mode.allCases.count)))
         var cx = bar.minX
         lastModePillRectsPt.removeAll(keepingCapacity: true)
         for m in Mode.allCases {
@@ -641,7 +673,167 @@ public final class BeyondCoreAnimationLab {
             buildSpringChoreography(ctx: ctx, bar: bar, stage: stageRectPt, rightControlsMinX: rightControlsMinX, hoveredID: hoveredID, device: device)
         case .shardDissolve:
             buildShardDissolve(ctx: ctx, bar: bar, stage: stageRectPt, hoveredID: hoveredID, device: device)
+        case .vectorEDR:
+            buildVectorEDRLab(ctx: ctx, bar: bar, stage: stageRectPt, rightControlsMinX: rightControlsMinX, hoveredID: hoveredID, device: device)
         }
+    }
+
+    private func buildVectorEDRLab(ctx: RenderContext, bar: CGRect, stage: CGRect, rightControlsMinX: CGFloat, hoveredID: String?, device: MTLDevice?) {
+        let edrW: CGFloat = 116
+        let morphW: CGFloat = 104
+        let animW: CGFloat = 86
+        let edrBtn = CGRect(x: bar.maxX - edrW, y: bar.minY + 4, width: edrW, height: 30)
+        let morphBtn = CGRect(x: edrBtn.minX - morphW - 6, y: bar.minY + 4, width: morphW, height: 30)
+        let animBtn = CGRect(x: morphBtn.minX - animW - 6, y: bar.minY + 4, width: animW, height: 30)
+
+        ctx.eraButton(id: "lab7_vector_edr_toggle", rect: edrBtn, label: edrEnabled ? "EDR: ON" : "EDR: OFF", symbol: "sun.max.fill", style: edrEnabled ? .primary : .glass, isSelected: edrEnabled, isHovered: hoveredID == "lab7_vector_edr_toggle", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 62)
+        if morphBtn.minX >= rightControlsMinX {
+            ctx.eraButton(id: "lab7_vector_morph_toggle", rect: morphBtn, label: vectorMorphExpanded ? "Compact" : "Morph", symbol: "rectangle.expand.vertical", style: vectorMorphExpanded ? .primary : .glass, isSelected: vectorMorphExpanded, isHovered: hoveredID == "lab7_vector_morph_toggle", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 62)
+        }
+        if animBtn.minX >= rightControlsMinX {
+            ctx.eraButton(id: "lab7_vector_anim_toggle", rect: animBtn, label: vectorAnimate ? "120 Hz" : "Paused", symbol: vectorAnimate ? "pause.fill" : "play.fill", style: .glass, isHovered: hoveredID == "lab7_vector_anim_toggle", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 62)
+        }
+
+        let split = vectorSplit.resolve(in: stage)
+        let leftPane = split.leadingRect.insetBy(dx: 4, dy: 4)
+        let rightPane = split.trailingRect.insetBy(dx: 4, dy: 4)
+
+        let divColor = (vectorSplit.isDraggingDivider || hoveredID == "lab7_vector_split")
+            ? ctx.palette.accent
+            : ctx.palette.borderStrong
+        ctx.addRect(CGRect(x: split.dividerLineRect.midX - 1, y: stage.minY + 24, width: 2, height: max(20, stage.height - 48)), radiusPt: 1, fill: divColor, layer: .baseChrome)
+        ctx.registerHit(HitRegion(id: "lab7_vector_split", rectPt: split.dividerHitRect, zOrder: 55, role: .group, label: "Split Pane Divider", cursor: .resizeLeftRight))
+
+        let hdrBoost: Float = edrEnabled ? 1.85 : 1.0
+        let glowR: Float = edrEnabled ? 8.0 : 3.5
+
+        // Left Pane: Analytical Mode 11 GPU Vector Graphics (Rings, Draggable Cubic Bezier, Sparkline)
+        ctx.addRect(leftPane, radiusPt: 18, fill: ctx.palette.surface, border: ctx.palette.border, borderWidthPt: 0.75, layer: .baseChrome)
+        ctx.drawText("GPU Analytical Vector Primitives (Mode 11)", xPt: Float(leftPane.minX + 18), yPt: Float(leftPane.minY + 14), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary, layer: .baseChrome)
+        ctx.drawText(edrEnabled ? "Extended Dynamic Range active (rgba16Float · RGB > 1.0)" : "Zero polygon faceting · Drag Bezier handles P1 / P2 live", xPt: Float(leftPane.minX + 18), yPt: Float(leftPane.minY + 34), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, layer: .baseChrome)
+
+        let topSectionH = min(176.0, max(124.0, leftPane.height * 0.34))
+        let ringCenter = CGPoint(x: leftPane.minX + 94, y: leftPane.minY + 56 + topSectionH * 0.48)
+        let rOuter: Float = Float(min(62.0, topSectionH * 0.38))
+        let sweep1: Float = (.pi * 1.45) + sinf(vectorTime * 1.4) * 0.45
+        let sweep2: Float = (.pi * 1.15) + cosf(vectorTime * 1.9) * 0.55
+        let start3: Float = vectorTime * 1.1
+
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 7, color: ctx.palette.surfaceSubtle, layer: .baseChrome)
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter, startAngleRad: -.pi * 0.5, sweepAngleRad: sweep1, widthPt: 7, color: SIMD4(0.12 * hdrBoost, 0.62 * hdrBoost, 1.0 * hdrBoost, 1.0), endColor: SIMD4(0.32 * hdrBoost, 0.96 * hdrBoost, 0.72 * hdrBoost, 1.0), cap: .round, glowRadiusPt: glowR, layer: .baseChrome)
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter - 14, startAngleRad: -.pi * 0.5 + vectorTime * 0.45, sweepAngleRad: sweep2, widthPt: 5.5, color: SIMD4(0.95 * hdrBoost, 0.38 * hdrBoost, 0.68 * hdrBoost, 1.0), endColor: SIMD4(1.0 * hdrBoost, 0.76 * hdrBoost, 0.24 * hdrBoost, 1.0), cap: .butt, glowRadiusPt: glowR * 0.8, layer: .baseChrome)
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter - 26, startAngleRad: start3, sweepAngleRad: .pi * 1.25, widthPt: 4.0, color: SIMD4(0.58 * hdrBoost, 0.46 * hdrBoost, 1.0 * hdrBoost, 1.0), cap: .round, glowRadiusPt: glowR * 0.6, layer: .baseChrome)
+
+        let pctLbl = "\(Int((min(1.0, sweep1 / (.pi * 2)) * 100).rounded()))%"
+        let pctW = ctx.atlas.measureWidth(text: pctLbl, role: .bold, sizePt: 15)
+        ctx.drawText(pctLbl, xPt: Float(ringCenter.x - pctW * 0.5), yPt: Float(ringCenter.y - 8), role: .bold, sizePt: 15, color: ctx.palette.textPrimary, layer: .baseChrome)
+
+        let sparkBox = CGRect(x: ringCenter.x + CGFloat(rOuter) + 28, y: leftPane.minY + 62, width: max(80, leftPane.maxX - (ringCenter.x + CGFloat(rOuter) + 46)), height: topSectionH - 16)
+        ctx.addRect(sparkBox, radiusPt: 12, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, layer: .baseChrome)
+        ctx.drawText("Live 120 Hz Sparkline", xPt: Float(sparkBox.minX + 12), yPt: Float(sparkBox.minY + 10), role: .semibold, sizePt: 11.5, color: ctx.palette.textSecondary, layer: .baseChrome)
+        var samples: [Float] = []
+        samples.reserveCapacity(36)
+        for i in 0..<36 {
+            let fi = Float(i)
+            let v = 0.52 + 0.24 * sinf(fi * 0.38 + vectorTime * 3.2) + 0.14 * cosf(fi * 0.85 - vectorTime * 1.8)
+            samples.append(v)
+        }
+        let sparkInner = CGRect(x: sparkBox.minX + 12, y: sparkBox.minY + 34, width: max(20, sparkBox.width - 24), height: max(20, sparkBox.height - 46))
+        ctx.addSparkline(
+            values: samples,
+            in: sparkInner,
+            minValue: 0.0,
+            maxValue: 1.0,
+            widthPt: 2.25,
+            color: SIMD4(0.18 * hdrBoost, 0.72 * hdrBoost, 1.0 * hdrBoost, 1.0),
+            endColor: SIMD4(0.26 * hdrBoost, 0.94 * hdrBoost, 0.62 * hdrBoost, 1.0),
+            glowRadiusPt: glowR * 0.8,
+            clipPt: sparkBox,
+            layer: .baseChrome
+        )
+
+        let bezierBox = CGRect(x: leftPane.minX + 16, y: sparkBox.maxY + 14, width: max(80, leftPane.width - 32), height: max(90, leftPane.maxY - sparkBox.maxY - 30))
+        lastBezierRectPt = bezierBox
+        ctx.addRect(bezierBox, radiusPt: 14, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, layer: .baseChrome)
+        ctx.drawText("Draggable Cubic Bezier (dashed tangents + HDR glow)", xPt: Float(bezierBox.minX + 12), yPt: Float(bezierBox.minY + 10), role: .semibold, sizePt: 11.5, color: ctx.palette.textSecondary, layer: .baseChrome)
+
+        let p0 = CGPoint(x: bezierBox.minX + 26, y: bezierBox.maxY - 28)
+        let p3 = CGPoint(x: bezierBox.maxX - 26, y: bezierBox.minY + 46)
+        let p1 = CGPoint(x: bezierBox.minX + CGFloat(bezierP1Norm.x) * bezierBox.width, y: bezierBox.minY + CGFloat(bezierP1Norm.y) * bezierBox.height)
+        let p2 = CGPoint(x: bezierBox.minX + CGFloat(bezierP2Norm.x) * bezierBox.width, y: bezierBox.minY + CGFloat(bezierP2Norm.y) * bezierBox.height)
+
+        let dashCol = ctx.palette.textMuted
+        ctx.addLine(from: p0, to: p1, widthPt: 1.25, color: dashCol, dashPt: (5, 4, vectorTime * 18), clipPt: bezierBox, layer: .baseChrome)
+        ctx.addLine(from: p3, to: p2, widthPt: 1.25, color: dashCol, dashPt: (5, 4, -vectorTime * 18), clipPt: bezierBox, layer: .baseChrome)
+        ctx.addCubicBezier(
+            from: p0,
+            control1: p1,
+            control2: p2,
+            to: p3,
+            segments: 32,
+            widthPt: 3.25,
+            color: SIMD4(0.98 * hdrBoost, 0.34 * hdrBoost, 0.72 * hdrBoost, 1.0),
+            endColor: SIMD4(0.18 * hdrBoost, 0.80 * hdrBoost, 1.0 * hdrBoost, 1.0),
+            glowRadiusPt: glowR,
+            clipPt: bezierBox,
+            layer: .baseChrome
+        )
+
+        for (handleIdx, pt, label) in [(1, p1, "P1"), (2, p2, "P2")] {
+            let hr = CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20)
+            let active = (draggingBezierHandle == handleIdx) || (hoveredID == "lab7_bezier_\(label)")
+            ctx.addRect(hr, radiusPt: 10, fill: active ? ctx.palette.accent : ctx.palette.surface, border: ctx.palette.accent, borderWidthPt: 2.0, clipPt: bezierBox, layer: .baseChrome)
+            ctx.drawText(label, xPt: Float(pt.x + 13), yPt: Float(pt.y - 6), role: .monoMedium, sizePt: 10.5, color: ctx.palette.textPrimary, clipPt: bezierBox, layer: .baseChrome)
+            ctx.registerHit(HitRegion(id: "lab7_bezier_\(label)", rectPt: hr.insetBy(dx: -6, dy: -6), clipRectPt: bezierBox, zOrder: 52, role: .slider, label: "Bezier Handle \(label)", cursor: .openHand))
+        }
+
+        // Right Pane: Dual Independent LiquidGlassMorphField Clusters + 120 Hz ZeroKitMorphGroup
+        let photoTex = ShowcasePhotoLibrary.shared.texture(named: "07_color_prism.jpg", device: device)
+        ctx.addCard(rightPane, radiusPt: 18, border: ctx.palette.borderStrong, borderWidthPt: 0.75, shadowStrength: 0.45, rgbaTexture: photoTex, proceduralSeed: photoTex == nil ? 0.42 : nil, clipPt: rightPane, layer: .cards)
+
+        let wobbleA = CGFloat(sinf(vectorTime * 1.7) * 26.0)
+        let clusterAY = rightPane.minY + 72
+        let pillA1 = CGRect(x: rightPane.midX - 118 + wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
+        let pillA2 = CGRect(x: rightPane.midX - 44, y: clusterAY, width: 88, height: 38)
+        let pillA3 = CGRect(x: rightPane.midX + 26 - wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
+        morphClusterA.beginFrame(smoothKPt: 22.0, frost: 0.62)
+        morphClusterA.addCapsule(pillA1)
+        morphClusterA.addCapsule(pillA2)
+        morphClusterA.addCapsule(pillA3)
+        morphClusterA.draw(into: ctx, clipPt: rightPane, layer: .glassChrome)
+
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        ctx.drawText("Multi-Field SDF #1", xPt: Float(rightPane.midX - 58), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+
+        let wobbleB = CGFloat(cosf(vectorTime * 2.1) * 20.0)
+        let clusterBY = rightPane.minY + 158
+        let pillB1 = CGRect(x: rightPane.midX - 88 - wobbleB * 0.5, y: clusterBY, width: 98, height: 42)
+        let pillB2 = CGRect(x: rightPane.midX - 10 + wobbleB * 0.5, y: clusterBY, width: 98, height: 42)
+        lastMorphClusterBRect = pillB1.union(pillB2).insetBy(dx: -16, dy: -16)
+        morphClusterB.beginFrame(smoothKPt: 26.0, frost: 0.44)
+        morphClusterB.addCapsule(pillB1)
+        morphClusterB.addCapsule(pillB2)
+        morphClusterB.draw(into: ctx, clipPt: rightPane, layer: .glassChrome)
+        ctx.drawText("Field #2 · Click for Ripple", xPt: Float(rightPane.midX - 74), yPt: Float(clusterBY + 13), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.registerHit(HitRegion(id: "lab7_vector_ripple", rectPt: lastMorphClusterBRect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple", cursor: .pointingHand))
+
+        vectorCardMorph.beginFrame()
+        let compactR = CGRect(x: rightPane.minX + 20, y: rightPane.maxY - 82, width: min(252, rightPane.width - 40), height: 60)
+        let expandedR = CGRect(x: rightPane.minX + 18, y: rightPane.maxY - 196, width: max(120, rightPane.width - 36), height: 174)
+        let morphed = vectorCardMorph.resolve(
+            id: "vector_morph_card",
+            targetRect: vectorMorphExpanded ? expandedR : compactR,
+            targetRadiusPt: vectorMorphExpanded ? 20 : 14,
+            reduceMotion: reduceMotion
+        )
+        ctx.addSoftShadow(morphed.rect, radiusPt: morphed.radiusPt, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), clipPt: rightPane, layer: .glassChrome)
+        ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, strength: 1.0, clipPt: rightPane, layer: .glassChrome)
+        ctx.drawText("ZeroKitMorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 16), yPt: Float(morphed.rect.minY + 14), role: .semibold, sizePt: 13, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        let subDesc = vectorMorphExpanded
+            ? "Continuous critically-damped Spring1D morph across position, size, and corner radius — click card or Morph button to toggle."
+            : "Click to expand shared-element morph"
+        ctx.drawText(subDesc, xPt: Float(morphed.rect.minX + 16), yPt: Float(morphed.rect.minY + 36), role: .regular, sizePt: 11.5, color: gPrim.color, maxWidthPt: max(40, morphed.rect.width - 32), clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.registerHit(HitRegion(id: "lab7_vector_morph_card", rectPt: morphed.rect, clipRectPt: rightPane, zOrder: 54, role: .button, label: "Morph Card", cursor: .pointingHand))
     }
 
     private func buildMetaballs(ctx: RenderContext, bar: CGRect, stage: CGRect, rightControlsMinX: CGFloat, hoveredID: String?, device: MTLDevice?) {
@@ -1515,6 +1707,20 @@ public final class BeyondCoreAnimationLab {
                 }
             }
             return true
+        case "lab7_vector_edr_toggle":
+            edrEnabled.toggle()
+            return true
+        case "lab7_vector_morph_toggle", "lab7_vector_morph_card":
+            vectorMorphExpanded.toggle()
+            return true
+        case "lab7_vector_anim_toggle":
+            vectorAnimate.toggle()
+            return true
+        case "lab7_vector_ripple":
+            if !lastMorphClusterBRect.isEmpty {
+                morphClusterB.triggerRipple(at: CGPoint(x: lastMorphClusterBRect.midX, y: lastMorphClusterBRect.midY), amplitude: 1.1)
+            }
+            return true
         default:
             return false
         }
@@ -1531,6 +1737,28 @@ public final class BeyondCoreAnimationLab {
     }
 
     public func handlePointerDown(pointPt: CGPoint) -> Bool {
+        if mode == .vectorEDR {
+            if vectorSplit.handlePointerDown(at: pointPt, clickCount: 1) {
+                return true
+            }
+            if !lastBezierRectPt.isEmpty && lastBezierRectPt.contains(pointPt) {
+                let p1 = CGPoint(x: lastBezierRectPt.minX + CGFloat(bezierP1Norm.x) * lastBezierRectPt.width, y: lastBezierRectPt.minY + CGFloat(bezierP1Norm.y) * lastBezierRectPt.height)
+                let p2 = CGPoint(x: lastBezierRectPt.minX + CGFloat(bezierP2Norm.x) * lastBezierRectPt.width, y: lastBezierRectPt.minY + CGFloat(bezierP2Norm.y) * lastBezierRectPt.height)
+                if hypot(pointPt.x - p1.x, pointPt.y - p1.y) <= 22 {
+                    draggingBezierHandle = 1
+                    return true
+                }
+                if hypot(pointPt.x - p2.x, pointPt.y - p2.y) <= 22 {
+                    draggingBezierHandle = 2
+                    return true
+                }
+            }
+            if !lastMorphClusterBRect.isEmpty && lastMorphClusterBRect.contains(pointPt) {
+                morphClusterB.triggerRipple(at: pointPt, amplitude: 1.15)
+                return true
+            }
+            return false
+        }
         if mode == .metaballs && frostSliderRect.width > 10 && frostSliderRect.contains(pointPt) {
             isDraggingFrostSlider = true
             let frac = Float(max(0, min(1, (pointPt.x - frostSliderRect.minX - 8) / max(1, frostSliderRect.width - 16))))
@@ -1619,6 +1847,19 @@ public final class BeyondCoreAnimationLab {
 
     public func handlePointerDrag(pointPt: CGPoint) {
         latestPointerPt = pointPt
+        if mode == .vectorEDR {
+            if vectorSplit.isDraggingDivider {
+                vectorSplit.handlePointerDrag(to: pointPt)
+                return
+            }
+            if let handle = draggingBezierHandle, lastBezierRectPt.width > 20, lastBezierRectPt.height > 20 {
+                let nx = Float(max(0.06, min(0.94, (pointPt.x - lastBezierRectPt.minX) / lastBezierRectPt.width)))
+                let ny = Float(max(0.16, min(0.92, (pointPt.y - lastBezierRectPt.minY) / lastBezierRectPt.height)))
+                if handle == 1 { bezierP1Norm = SIMD2<Float>(nx, ny) }
+                else if handle == 2 { bezierP2Norm = SIMD2<Float>(nx, ny) }
+                return
+            }
+        }
         if isDraggingFrostSlider && frostSliderRect.width > 10 {
             liquidFrost = Float(max(0, min(1, (pointPt.x - frostSliderRect.minX - 8) / max(1, frostSliderRect.width - 16))))
             return
@@ -1687,6 +1928,8 @@ public final class BeyondCoreAnimationLab {
     }
 
     public func handlePointerUp() {
+        draggingBezierHandle = nil
+        vectorSplit.handlePointerUp()
         if let idx = draggingLiquidOrbIndex, idx < liquidOrbs.count {
             let orb = liquidOrbs[idx]
             if !liquidDragMoved {

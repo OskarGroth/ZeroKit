@@ -148,8 +148,10 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         var pressedID: String?
         var claimed: Bool
         var tapDisqualified: Bool = false
+        var modalMinZOrderAtBegan: Int?
     }
     private var trackedTouches: [ObjectIdentifier: TrackedTouch] = [:]
+    private var lastObservedModalMinZOrder: Int?
     private var primaryTouchID: ObjectIdentifier?
     private var activeTouchPt: CGPoint?
     private var pressedHitID: String?
@@ -420,6 +422,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         lastScene = scene
         sceneGeneration &+= 1
         cachedAXElements = nil
+        reconcileModalTouchGating(timestamp: CACurrentMediaTime())
 
         let tWait0 = CACurrentMediaTime()
         guard let drawable = metalLayer.nextDrawable() else { return false }
@@ -452,9 +455,46 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     // MARK: - Direct Single-UIView Simultaneous Multi-Touch & Pinch Routing
 
+    private func reconcileModalTouchGating(timestamp: CFTimeInterval) {
+        let minZ = controller?.modalMinZOrder
+        defer { lastObservedModalMinZOrder = minZ }
+        guard let mz = minZ else { return }
+        let modalRaised = (lastObservedModalMinZOrder == nil) || (mz > lastObservedModalMinZOrder!)
+        guard modalRaised else { return }
+        var cancelledIDs: [ObjectIdentifier] = []
+        for (tid, tr) in trackedTouches {
+            let originZ = tr.modalMinZOrderAtBegan ?? Int.min
+            if originZ < mz {
+                if tr.claimed {
+                    controller?.handleTouchEnded(id: tid, pointPt: tr.currentPt, time: timestamp, cancelled: true)
+                }
+                cancelledIDs.append(tid)
+            }
+        }
+        for tid in cancelledIDs {
+            trackedTouches.removeValue(forKey: tid)
+        }
+        if !cancelledIDs.isEmpty {
+            if let pid = primaryTouchID, trackedTouches[pid] == nil {
+                primaryTouchID = trackedTouches.keys.first
+                activeTouchPt = primaryTouchID.flatMap { trackedTouches[$0]?.currentPt }
+                pressedHitID = primaryTouchID.flatMap { trackedTouches[$0]?.pressedID }
+            }
+        }
+        if isPinchActive {
+            isPinchActive = false
+            lastPinchScale = 1.0
+            controller?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
+        }
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === pinchRecognizer {
-            return controller?.shouldAllowPinch(at: touch.location(in: self)) ?? false
+            let pt = touch.location(in: self)
+            if let minZ = controller?.modalMinZOrder, lastScene?.hitTest(pointPt: pt, minZOrder: minZ) == nil {
+                return false
+            }
+            return controller?.shouldAllowPinch(at: pt) ?? false
         }
         return true
     }
@@ -464,6 +504,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             guard gestureRecognizer.numberOfTouches >= 2 else { return false }
             let p0 = gestureRecognizer.location(ofTouch: 0, in: self)
             let p1 = gestureRecognizer.location(ofTouch: 1, in: self)
+            if let minZ = controller?.modalMinZOrder {
+                guard lastScene?.hitTest(pointPt: p0, minZOrder: minZ) != nil,
+                      lastScene?.hitTest(pointPt: p1, minZOrder: minZ) != nil else {
+                    return false
+                }
+            }
             return (controller?.shouldAllowPinch(at: p0) ?? false) && (controller?.shouldAllowPinch(at: p1) ?? false)
         }
         return true
@@ -515,13 +561,21 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         let minZ = controller?.modalMinZOrder
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             let pt = touch.location(in: self)
             let hit = lastScene?.hitTest(pointPt: pt, minZOrder: minZ)
-            let claimed = controller?.handleTouchBegan(id: tid, pointPt: pt, time: touch.timestamp) ?? false
-            trackedTouches[tid] = TrackedTouch(downPt: pt, currentPt: pt, pressedID: hit?.id, claimed: claimed)
+            let allowsRawTouch = (minZ == nil) || (hit != nil)
+            let claimed = allowsRawTouch ? (controller?.handleTouchBegan(id: tid, pointPt: pt, time: touch.timestamp) ?? false) : false
+            trackedTouches[tid] = TrackedTouch(
+                downPt: pt,
+                currentPt: pt,
+                pressedID: hit?.id,
+                claimed: claimed,
+                modalMinZOrderAtBegan: minZ
+            )
             if primaryTouchID == nil {
                 primaryTouchID = tid
                 activeTouchPt = pt
@@ -532,6 +586,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             guard var tr = trackedTouches[tid] else { continue }
@@ -554,6 +609,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             guard let tr = trackedTouches.removeValue(forKey: tid) else { continue }

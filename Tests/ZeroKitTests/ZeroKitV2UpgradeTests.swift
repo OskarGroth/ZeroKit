@@ -329,4 +329,136 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(fast, brute, "MasonryLayout O(log N + K) prefix-max culling must match brute-force visibility 100%")
         XCTAssertLessThan(fast.count, 120)
     }
+
+    func testEDRHalfFloatHeadroomMultiFieldLiquidSDFSplitLayoutAndSecureUnicode() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let comp = try Compositor(device: dev)
+        comp.enableEDR = true
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // 1. Real GPU half-float (.rgba16Float) readback proving HDR > 1.0 headroom on Mode 0 + Mode 11
+        ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0, 0, 0, 1)
+        ctx.addRect(CGRect(x: 20, y: 20, width: 60, height: 60), radiusPt: 10, fill: SIMD4(1.8, 0.4, 0.2, 1.0))
+        ctx.addArc(centerPt: CGPoint(x: 140, y: 120), radiusPt: 34, startAngleRad: 0, sweepAngleRad: .pi * 1.5, widthPt: 8, color: SIMD4(0.3, 1.9, 1.4, 1.0))
+        let hdrScene = ctx.finishScene()
+        let (rgbaF, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: hdrScene)
+        var maxR: Float = 0, maxG: Float = 0
+        for i in stride(from: 0, to: rgbaF.count, by: 4) {
+            if rgbaF[i] > maxR { maxR = rgbaF[i] }
+            if rgbaF[i + 1] > maxG { maxG = rgbaF[i + 1] }
+        }
+        XCTAssertGreaterThan(maxR, 1.5, "EDR half-float Mode 0 rect must preserve HDR R > 1.5 (got \(maxR))")
+        XCTAssertGreaterThan(maxG, 1.5, "EDR half-float Mode 11 arc must preserve HDR G > 1.5 (got \(maxG))")
+
+        // 2. Dual independent LiquidGlassMorphField clusters in the SAME frame (zero overwrites)
+        comp.enableEDR = false
+        let fA = LiquidGlassMorphField(smoothKPt: 20, frost: 0.7)
+        let fB = LiquidGlassMorphField(smoothKPt: 20, frost: 0.7)
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 200), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.1, 0.15, 0.25, 1)
+        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 200), fill: SIMD4(0.85, 0.25, 0.35, 1), fillBottom: SIMD4(0.2, 0.75, 0.9, 1))
+        fA.beginFrame()
+        fA.addCapsule(CGRect(x: 20, y: 70, width: 100, height: 50))
+        fA.draw(into: ctx, layer: .glassChrome)
+        fB.beginFrame()
+        fB.addCapsule(CGRect(x: 280, y: 70, width: 100, height: 50))
+        fB.draw(into: ctx, layer: .glassChrome)
+        let dualScene = ctx.finishScene()
+        XCTAssertEqual(dualScene.liquidFields.count, 2)
+        let (dualImg, _) = try comp.encodeOffscreen(scene: dualScene)
+        XCTAssertEqual(dualImg.width, 800)
+
+        // 3. ZeroKitSplitLayout clamping, dragging, collapse spring, and double-click reset
+        var split = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 160, maxLeadingPt: 480, minTrailingPt: 200)
+        let b = CGRect(x: 0, y: 0, width: 900, height: 600)
+        let f0 = split.resolve(in: b)
+        XCTAssertEqual(f0.leadingRect.width, 260, accuracy: 0.1)
+        XCTAssertTrue(split.handlePointerDown(at: CGPoint(x: f0.dividerHitRect.midX, y: 200), clickCount: 1))
+        split.handlePointerDrag(to: CGPoint(x: 420, y: 200))
+        split.handlePointerUp()
+        XCTAssertEqual(split.resolve(in: b).leadingRect.width, 420, accuracy: 1.0)
+        XCTAssertTrue(split.handlePointerDown(at: CGPoint(x: split.resolve(in: b).dividerHitRect.midX, y: 200), clickCount: 2))
+        XCTAssertEqual(split.resolve(in: b).leadingRect.width, 260, accuracy: 0.1)
+
+        // 4. Secure Unicode password field: masks AX/IME plaintext + preserves grapheme/UTF-16 alignment + IME maxLength
+        let sec = ZeroKitTextFieldController(regionID: "pw", maxLength: 5, isSecure: true)
+        sec.beginEditing()
+        sec.insertText("a🚀b", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(sec.text, "a🚀b")
+        XCTAssertEqual(sec.currentText, "•••")
+        XCTAssertEqual(sec.selectedRange(), NSRange(location: 3, length: 0))
+        XCTAssertEqual(sec.attributedSubstring(forProposedRange: NSRange(location: 0, length: 3), actualRange: nil)?.string, "•••")
+        // Selecting 3rd displayed bullet {2, 1} must select "b" (NOT "🚀")
+        sec.setSelectedRange(NSRange(location: 2, length: 1))
+        XCTAssertEqual(sec.editorState.selectedText, "b")
+        // Successive secure IME updates must replace provisional span (not duplicate into "nni你")
+        sec.clearText()
+        sec.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        sec.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        sec.insertText("你", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(sec.text, "你")
+
+        // Non-secure IME commit near maxLength via insertText, unmarkText, AND endEditing must preserve trailing text
+        let ime = ZeroKitTextFieldController(regionID: "cjk", maxLength: 5)
+        ime.beginEditing()
+        ime.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        ime.insertText("你好", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(ime.text, "你好")
+
+        // abcd + compose "你好" between b and c (maxLength=5) -> unmarkText() must yield "ab你cd"
+        let imeUnmark = ZeroKitTextFieldController(regionID: "cjk_u", maxLength: 5)
+        imeUnmark.beginEditing()
+        imeUnmark.insertText("abcd", replacementRange: NSRange(location: NSNotFound, length: 0))
+        imeUnmark.setSelectedRange(NSRange(location: 2, length: 0))
+        imeUnmark.setMarkedText("你好", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        imeUnmark.unmarkText()
+        XCTAssertEqual(imeUnmark.text, "ab你cd")
+
+        // Same via endEditing() must also yield "ab你cd"
+        let imeEnd = ZeroKitTextFieldController(regionID: "cjk_e", maxLength: 5)
+        imeEnd.beginEditing()
+        imeEnd.insertText("abcd", replacementRange: NSRange(location: NSNotFound, length: 0))
+        imeEnd.setSelectedRange(NSRange(location: 2, length: 0))
+        imeEnd.setMarkedText("你好", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        imeEnd.endEditing()
+        XCTAssertEqual(imeEnd.text, "ab你cd")
+
+        // 5. Overlay Escape must NOT cross a protected modal boundary (`dismissOnEscape: false`)
+        //    and dismissing an underlying modal must repair the upper modal's savedFocusID chain.
+        var ov = ZeroKitOverlayManager()
+        ov.present(id: "modalA", kind: .modal, savedFocusID: "root_btn", dismissOnEscape: true, animated: false)
+        ov.present(id: "dialogB", kind: .dialog, savedFocusID: "inside_A", dismissOnEscape: false, animated: false)
+        let escBlocked = ov.handleEscape(animated: false)
+        XCTAssertTrue(escBlocked.handled)
+        XCTAssertNil(escBlocked.dismissedID)
+        XCTAssertTrue(ov.contains(id: "modalA"), "Protected dialogB must block Escape from dismissing modalA underneath")
+        let dismissedA = ov.dismiss(id: "modalA", animated: false)
+        XCTAssertNil(dismissedA)
+        let dismissedB = ov.dismiss(id: "dialogB", animated: false)
+        XCTAssertEqual(dismissedB, "root_btn", "Closing dialogB after modalA disappeared must restore root_btn, not stale inside_A")
+
+        // 6. CommandPalettePopoverBlueprint must ignore Return when popover is on top of palette
+        let paletteBP = CommandPalettePopoverBlueprint()
+        var executedCmd: String?
+        paletteBP.onExecute = { executedCmd = $0.title }
+        paletteBP.togglePalette()
+        paletteBP.togglePopover(anchorRectPt: CGRect(x: 40, y: 40, width: 100, height: 30))
+        let handledBehindPopover = paletteBP.handleKeyDown(KeyEvent(keyCode: 36, characters: "\r", charactersIgnoringModifiers: "\r", modifiers: []))
+        XCTAssertFalse(handledBehindPopover)
+        XCTAssertNil(executedCmd, "Return must not execute palette command while popover sits above palette")
+
+        // 7. ScrollAxisState iOS inertia must obey allowBounce: false (zero overscroll when content <= viewport)
+        var iosNoBounce = ScrollAxisState(offset: 0, contentExtent: 500, viewportExtent: 800)
+        iosNoBounce.profile = .iOSTouch
+        iosNoBounce.applyScrollInput(delta: 40, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: false, now: 1.0)
+        iosNoBounce.applyScrollInput(delta: 40, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: false, now: 1.016)
+        iosNoBounce.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: false, now: 1.020)
+        for _ in 0..<30 {
+            _ = iosNoBounce.step(dt: 1.0 / 120.0)
+            XCTAssertEqual(iosNoBounce.offset, 0, accuracy: 0.001, "iOS inertia with allowBounce: false must never overscroll")
+        }
+    }
 }

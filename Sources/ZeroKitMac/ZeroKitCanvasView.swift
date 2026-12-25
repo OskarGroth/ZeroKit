@@ -92,6 +92,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if sharedBackdropPublisher !== oldValue {
                 oldValue?.clear()
                 configureBackdropSharePublisherHook()
+                reconcileSharedBackdropSubscription()
                 requestRender()
             }
         }
@@ -102,21 +103,28 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public var sharedBackdropSource: ZeroKitBackdropShare? {
         didSet {
             if sharedBackdropSource !== oldValue {
-                if let tok = sharedBackdropObserverToken {
-                    oldValue?.removeObserver(tok)
-                    sharedBackdropObserverToken = nil
-                }
-                if let src = sharedBackdropSource, src !== sharedBackdropPublisher {
-                    sharedBackdropObserverToken = src.addObserver { [weak self] in
-                        guard let self, self.window != nil, !self.isHiddenOrHasHiddenAncestor else { return }
-                        self.requestRender()
-                    }
-                }
+                reconcileSharedBackdropSubscription()
                 requestRender()
             }
         }
     }
+    private weak var observedBackdropSource: ZeroKitBackdropShare?
     private var sharedBackdropObserverToken: UUID?
+
+    private func reconcileSharedBackdropSubscription() {
+        if let tok = sharedBackdropObserverToken {
+            observedBackdropSource?.removeObserver(tok)
+            sharedBackdropObserverToken = nil
+            observedBackdropSource = nil
+        }
+        if let src = sharedBackdropSource, src !== sharedBackdropPublisher {
+            observedBackdropSource = src
+            sharedBackdropObserverToken = src.addObserver { [weak self] in
+                guard let self, self.window != nil, !self.isHiddenOrHasHiddenAncestor else { return }
+                self.requestRender()
+            }
+        }
+    }
 
     public var followSystemAppearance: Bool = true
     /// When `true` (default), `ctx.palette.accent` tracks macOS's live System Accent Color
@@ -436,7 +444,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         scrollerFadeWorkItem?.cancel()
         scrollHoverRecheckWorkItem?.cancel()
         hoverExitGraceWorkItem?.cancel()
-        if let tok = sharedBackdropObserverToken, let src = sharedBackdropSource {
+        if let tok = sharedBackdropObserverToken, let src = observedBackdropSource {
             Task { @MainActor in src.removeObserver(tok) }
         }
         if let token = appNapActivityToken {
@@ -1100,17 +1108,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private func syncCaretBlinkTimer() {
         let shouldBlink: Bool = {
             guard window?.isKeyWindow == true,
-                  window?.occlusionState.contains(.visible) == true,
-                  controller?.activeTextInputContext != nil,
-                  let ed = controller?.readActiveTextEditor(),
-                  ed.selectionUTF16.isEmpty,
-                  !ed.hasMarkedText else { return false }
-            let sinceEdit = Date().timeIntervalSinceReferenceDate - ed.lastEditWallTime
+                  window?.occlusionState.contains(.visible) == true else { return false }
             let sinceFocus = CACurrentMediaTime() - caretBlinkStartTime
-            if min(sinceEdit, sinceFocus) >= caretBlinkSettleSeconds {
-                return false
+            if controller?.activeTextInputContext != nil,
+               let ed = controller?.readActiveTextEditor() {
+                guard ed.selectionUTF16.isEmpty, !ed.hasMarkedText else { return false }
+                let sinceEdit = Date().timeIntervalSinceReferenceDate - ed.lastEditWallTime
+                return min(sinceEdit, sinceFocus) < caretBlinkSettleSeconds
             }
-            return true
+            if let ti = controller?.textInputDelegate, ti.activeTextRegionID != nil {
+                guard ti.selectedRange().length == 0, !ti.hasMarkedText() else { return false }
+                return sinceFocus < caretBlinkSettleSeconds
+            }
+            return false
         }()
         if !shouldBlink {
             if caretBlinkTimer != nil {
@@ -1126,30 +1136,49 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let timer = Timer(timeInterval: 0.56, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard let ed = self.controller?.readActiveTextEditor(),
-                      self.window?.isKeyWindow == true,
-                      ed.selectionUTF16.isEmpty,
-                      !ed.hasMarkedText else {
+                guard self.window?.isKeyWindow == true else {
                     self.syncCaretBlinkTimer()
                     return
                 }
-                let elapsed = Date().timeIntervalSinceReferenceDate - ed.lastEditWallTime
                 let sinceFocus = CACurrentMediaTime() - self.caretBlinkStartTime
-                if min(elapsed, sinceFocus) >= self.caretBlinkSettleSeconds {
-                    // Settle solid-visible and stop waking Metal so GPU driver releases ~193 MB idle heap
-                    self.caretBlinkTimer?.invalidate()
-                    self.caretBlinkTimer = nil
-                    if !self.isCaretBlinkVisible {
-                        self.isCaretBlinkVisible = true
-                        self.requestRender()
+                if let ed = self.controller?.readActiveTextEditor(), self.controller?.activeTextInputContext != nil {
+                    guard ed.selectionUTF16.isEmpty, !ed.hasMarkedText else {
+                        self.syncCaretBlinkTimer()
+                        return
                     }
-                    return
-                }
-                if elapsed < 0.50 {
-                    if !self.isCaretBlinkVisible {
-                        self.isCaretBlinkVisible = true
-                        self.requestRender()
+                    let elapsed = Date().timeIntervalSinceReferenceDate - ed.lastEditWallTime
+                    if min(elapsed, sinceFocus) >= self.caretBlinkSettleSeconds {
+                        self.caretBlinkTimer?.invalidate()
+                        self.caretBlinkTimer = nil
+                        if !self.isCaretBlinkVisible {
+                            self.isCaretBlinkVisible = true
+                            self.requestRender()
+                        }
+                        return
                     }
+                    if elapsed < 0.50 {
+                        if !self.isCaretBlinkVisible {
+                            self.isCaretBlinkVisible = true
+                            self.requestRender()
+                        }
+                        return
+                    }
+                } else if let ti = self.controller?.textInputDelegate, ti.activeTextRegionID != nil {
+                    guard ti.selectedRange().length == 0, !ti.hasMarkedText() else {
+                        self.syncCaretBlinkTimer()
+                        return
+                    }
+                    if sinceFocus >= self.caretBlinkSettleSeconds {
+                        self.caretBlinkTimer?.invalidate()
+                        self.caretBlinkTimer = nil
+                        if !self.isCaretBlinkVisible {
+                            self.isCaretBlinkVisible = true
+                            self.requestRender()
+                        }
+                        return
+                    }
+                } else {
+                    self.syncCaretBlinkTimer()
                     return
                 }
                 self.isCaretBlinkVisible.toggle()
@@ -1478,7 +1507,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Headless deterministic snapshot of the current controller at the current viewport & scale.
-    public func captureHeadlessSnapshot(scaleOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
+    public func captureHeadlessSnapshot(scaleOverride: Float? = nil, timeOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
         let scale = scaleOverride ?? currentBackingScale()
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
         let now = CACurrentMediaTime()
@@ -1493,7 +1522,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             viewportPt: size,
             scale: scale,
             isLightMode: isLightMode,
-            time: Float(now - startTime),
+            time: timeOverride ?? Float(now - startTime),
             isRTL: isRTL,
             leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
             trailingSafeAreaPt: effectiveTrailingSafeAreaPt,

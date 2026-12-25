@@ -85,7 +85,7 @@ public final class CommandPalettePopoverBlueprint {
         if event.keyCode == 53 { // Escape
             return overlays.handleEscape().handled
         }
-        guard isPaletteOpen else { return false }
+        guard isPaletteOpen, overlays.topModal?.id == "palette" else { return false }
         let visibleList = Array(filteredCommands.prefix(7))
         if event.keyCode == 125 && !visibleList.isEmpty { // Down
             highlightedIndex = (highlightedIndex + 1) % visibleList.count

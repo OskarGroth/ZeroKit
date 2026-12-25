@@ -199,6 +199,7 @@ public struct ScrollAxisState: Equatable, Sendable {
     private var bounceInitialOver: Double = 0
     private var bounceInitialRate: Double = 0
     private var bounceElapsed: Double = 0
+    private var inertiaAllowsBounce: Bool = true
     /// Hardware HID event timestamp supplied by the host canvas for accurate velocity estimation
     /// immune to RunLoop event coalescing jitter.
     @MainActor
@@ -411,6 +412,7 @@ public struct ScrollAxisState: Equatable, Sendable {
         allowBounce: Bool = true,
         now: CFAbsoluteTime = ProcessInfo.processInfo.systemUptime
     ) {
+        inertiaAllowsBounce = allowBounce
         if isTouchMayBegin {
             // Two fingers resting on the trackpad immediately catch and freeze any active
             // rubber-band bounce or momentum glide, exactly like native NSScrollView.
@@ -494,7 +496,12 @@ public struct ScrollAxisState: Equatable, Sendable {
                 ignoringMomentum = true
             } else if profile == .iOSTouch && abs(freshVel) >= 40 {
                 // Transfer finger release velocity into UIScrollView exponential deceleration inertia
-                velocity = max(-12_000, min(12_000, freshVel))
+                let canScrollInDir = (freshVel < 0 && offset > 0) || (freshVel > 0 && offset < maxOffset)
+                if allowBounce || (maxOffset > 0 && canScrollInDir) {
+                    velocity = max(-12_000, min(12_000, freshVel))
+                } else {
+                    velocity = 0
+                }
             }
             return
         }
@@ -688,7 +695,7 @@ public struct ScrollAxisState: Equatable, Sendable {
             let decayRate: Float = (profile == .iOSTouch) ? 2.002 : 7.5
             velocity *= expf(-decayRate * dt)
             if offset < 0 || offset > maxOffset {
-                if profile == .iOSTouch {
+                if profile == .iOSTouch && inertiaAllowsBounce {
                     let isUpper = offset > maxOffset
                     let bound = isUpper ? maxOffset : 0
                     let overSigned = offset - bound

@@ -1150,7 +1150,7 @@ private enum AgentInspectError: Error, CustomStringConvertible {
         case .invalidTab(let t):
             return "Invalid --tab '\(t)'. Valid tabs: grid, lists, glass, motion, controls, text, timemachine, agent."
         case .invalidSubmode(let s):
-            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, sheet, xray, headless, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
+            return "Invalid --submode '\(s)'. Valid submodes: feed, 100k, 10mb, 100mb, stream, benchmark, liquid, reflow, reflow3d, reflow_ar, swipe, shatter, shatter_window, vector, edr, sheet, xray, headless, 1984, 1997, 2001, 2009, 2007, 2014, 2026."
         case .invalidActionsJSON(let msg):
             return "Invalid --actions JSON: \(msg)"
         }
@@ -1267,6 +1267,8 @@ private func runAgentInspect(args: [String]) throws {
             controller.lab7Motion.mode = .springChoreography
         case (.beyondCoreAnimation, "shatter"):
             controller.lab7Motion.mode = .shardDissolve
+        case (.beyondCoreAnimation, "vector"), (.beyondCoreAnimation, "edr"):
+            controller.lab7Motion.mode = .vectorEDR
         case (.beyondCoreAnimation, "shatter_window"):
             controller.lab7Motion.mode = .shardDissolve
             // Prime 1 frame so exact home rects are captured, then shatter all live components!

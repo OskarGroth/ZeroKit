@@ -1206,6 +1206,74 @@ public final class Compositor {
         return (cgImage, metrics)
     }
 
+    /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
+    /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
+    public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
+        let pxW = max(4, Int((scene.viewportPt.width * CGFloat(scene.scale)).rounded()))
+        let pxH = max(4, Int((scene.viewportPt.height * CGFloat(scene.scale)).rounded()))
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: pxW,
+            height: pxH,
+            mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        guard let dstTex = device.makeTexture(descriptor: desc) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+
+        let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
+        guard waitResult == .success else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        defer { inflightSemaphore.signal() }
+
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
+        let t0 = CACurrentMediaTime()
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else {
+            throw CompositorError.failedToCreateCommandQueue
+        }
+
+        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        cmdBuf.commit()
+        let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
+        cmdBuf.waitUntilCompleted()
+
+        let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
+        let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0
+
+        let count = pxW * pxH * 4
+        var rawF16 = [Float16](repeating: 0, count: count)
+        let bytesPerRow = pxW * 4 * MemoryLayout<Float16>.stride
+        rawF16.withUnsafeMutableBytes { ptr in
+            dstTex.getBytes(ptr.baseAddress!, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, pxW, pxH), mipmapLevel: 0)
+        }
+        var out = [Float]()
+        out.reserveCapacity(count)
+        for v in rawF16 {
+            out.append(Float(v))
+        }
+
+        let metrics = PerfMetrics(
+            cpuEncodeMs: cpuSubmitMs,
+            gpuExecMs: gpuMs,
+            gpuTimingValid: validGPU,
+            drawCalls: drawCalls,
+            uiInstances: scene.totalUIInstances,
+            cardCount: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads,
+            offscreenTargetAllocations: targetAllocationCount,
+            ringBufferBytes: totalRingBufferBytes,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            atlasResets: atlas.resetCount,
+            wasSubmitted: true
+        )
+        return (out, pxW, pxH, metrics)
+    }
+
     /// Encodes all staged glyph batches for `layer` with custom per-slice `stage3D2` uniforms
     /// into `targetTexture`, optionally using a lazily-allocated `.depth32Float` depth buffer for 3D extrusion passes.
     /// Call from inside `CompositorRenderHooks` (`preGlass`, `postGlass`, or `overlay`).
@@ -1887,22 +1955,55 @@ public final class Compositor {
             stage3D1: s3d1
         )
 
-        // 1. UI Surfaces (batched into contiguous vibrancy runs — 1 draw call when all `.none`)
+        // 1. UI Surfaces (batched into contiguous vibrancy & liquidField runs — 1 draw call in the common case)
         let uiRange = staging.uiRanges[layerIdx]
         if uiRange.count > 0 {
             let vibs = layerIdx < scene.layerUIVibrancy.count ? scene.layerUIVibrancy[layerIdx] : []
-            var lf = scene.liquidField
+            let uiItems = layerIdx < scene.layerUI.count ? scene.layerUI[layerIdx] : []
+            let hasMultiLiquidFields = scene.liquidFields.count > 1 && uiItems.count == uiRange.count
+            let hasVibrancyRuns = vibs.count == uiRange.count && vibs.contains(where: { $0 != .none })
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-            enc.setFragmentBytes(&lf, length: MemoryLayout<LiquidFieldUniformsGPU>.stride, index: 0)
             enc.setFragmentTexture(glassMipTex, index: 0)
             enc.setFragmentTexture(sceneTex, index: 1)
-            if vibs.count == uiRange.count && vibs.contains(where: { $0 != .none }) {
+
+            if hasVibrancyRuns || hasMultiLiquidFields {
+                var activeFieldIdx = -1
+                var activeVib: GlyphVibrancy? = nil
                 var i = 0
                 while i < uiRange.count {
-                    let v = vibs[i]
+                    let v: GlyphVibrancy = hasVibrancyRuns ? vibs[i] : .none
+                    let fIdx: Int = {
+                        guard hasMultiLiquidFields else { return 0 }
+                        let inst = uiItems[i]
+                        if inst.params0.z > 9.5 && inst.params0.z < 10.5 {
+                            let idx = Int(inst.params2.y + 0.5)
+                            return (idx >= 0 && idx < scene.liquidFields.count) ? idx : 0
+                        }
+                        return activeFieldIdx >= 0 ? activeFieldIdx : 0
+                    }()
                     var j = i + 1
-                    while j < uiRange.count && vibs[j] == v { j += 1 }
-                    enc.setRenderPipelineState(resources.uiPipeline(for: pixelFormat, vibrancy: v))
+                    while j < uiRange.count {
+                        let nextV: GlyphVibrancy = hasVibrancyRuns ? vibs[j] : .none
+                        if nextV != v { break }
+                        if hasMultiLiquidFields {
+                            let nextInst = uiItems[j]
+                            if nextInst.params0.z > 9.5 && nextInst.params0.z < 10.5 {
+                                let nextF = Int(nextInst.params2.y + 0.5)
+                                let clampedNext = (nextF >= 0 && nextF < scene.liquidFields.count) ? nextF : 0
+                                if clampedNext != fIdx { break }
+                            }
+                        }
+                        j += 1
+                    }
+                    if activeVib != v {
+                        enc.setRenderPipelineState(resources.uiPipeline(for: pixelFormat, vibrancy: v))
+                        activeVib = v
+                    }
+                    if activeFieldIdx != fIdx {
+                        var lf = (fIdx >= 0 && fIdx < scene.liquidFields.count) ? scene.liquidFields[fIdx] : scene.liquidField
+                        enc.setFragmentBytes(&lf, length: MemoryLayout<LiquidFieldUniformsGPU>.stride, index: 0)
+                        activeFieldIdx = fIdx
+                    }
                     let byteOffset = (uiRange.start + i) * MemoryLayout<UIInstanceGPU>.stride
                     enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)
                     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: j - i)
@@ -1910,6 +2011,8 @@ public final class Compositor {
                     i = j
                 }
             } else {
+                var lf = scene.liquidFields.first ?? scene.liquidField
+                enc.setFragmentBytes(&lf, length: MemoryLayout<LiquidFieldUniformsGPU>.stride, index: 0)
                 enc.setRenderPipelineState(resources.uiPipeline(for: pixelFormat, vibrancy: .none))
                 let byteOffset = uiRange.start * MemoryLayout<UIInstanceGPU>.stride
                 enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)

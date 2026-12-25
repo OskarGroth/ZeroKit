@@ -67,7 +67,7 @@ public final class MasonryHeroLightboxBlueprint {
     public func openLightbox(index: Int) {
         guard cards.indices.contains(index) else { return }
         openCardIndex = index
-        morph.reset()
+        morph.remove(id: "hero_lightbox")
         overlays.present(id: "lightbox", kind: .dialog, dismissOnClickOutside: true, dismissOnEscape: true)
     }
 
