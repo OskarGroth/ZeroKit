@@ -3,57 +3,60 @@ import BenchShared
 import Foundation
 import QuartzCore
 
+private final class FlippedBoxView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Apple-engineer-grade `NSTableCellView`:
+/// - ZERO Auto Layout constraints (`layout()` positions all subviews directly in O(1) with zero Cassowary solver thrash)
+/// - Flipped container so code headers sit at top (`y: 0`), single shared text-width geometry function
+/// - Receives pre-cached `NSAttributedString` from `AppKitBenchRunner`'s bounded LRU cache (never re-parses Markdown or re-highlights code on cell reuse!)
+/// - Paired with `tableView(_:heightOfRow:)` backed by pixel-aligned cached CoreText/NSAttributedString heights (`usesAutomaticRowHeights = false`)
 @MainActor
 final class AppKitMarkdownCell: NSTableCellView {
-    private let label = NSTextField(wrappingLabelWithString: "")
-    private let box = NSView()
+    private let box = FlippedBoxView()
     private let quoteBar = NSView()
-    private let codeHeader = NSView()
+    private let codeHeader = FlippedBoxView()
     private let codeLangLabel = NSTextField(labelWithString: "")
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
-    private var labelTopConstraint: NSLayoutConstraint!
-    private var labelLeadingConstraint: NSLayoutConstraint!
-    private var codeHeaderHeightConstraint: NSLayoutConstraint!
+    private let label = NSTextField(wrappingLabelWithString: "")
 
-    private static let syntaxKeywords: Set<String> = [
-        "if", "else", "elif", "for", "while", "in", "of", "let", "var", "const", "mut", "fn", "func", "function", "def",
-        "return", "struct", "class", "enum", "interface", "type", "protocol", "extension", "trait", "impl", "mod", "pub", "use",
-        "public", "private", "protected", "internal", "fileprivate", "static", "readonly", "override", "final", "abstract",
-        "import", "export", "from", "as", "new", "delete", "typeof", "instanceof", "extends", "implements", "this", "self", "Self", "super",
-        "async", "await", "yield", "try", "catch", "finally", "throw", "throws", "rethrows", "break", "continue", "default", "switch", "case", "match", "guard", "where", "with", "lambda", "pass", "and", "or", "not", "is",
-        "string", "number", "boolean", "undefined", "unknown", "any", "never", "void", "null", "nil", "None", "true", "false", "True", "False",
-        "float", "float2", "float3", "float4", "half", "half4", "int", "uint", "bool", "kernel", "vertex", "fragment", "device", "constant", "thread"
-    ]
+    private var currentKind: BenchBlockKind = .paragraph
+
+    override var isFlipped: Bool { true }
+
+    /// Single source of truth for wrapping text width used by BOTH `AppKitMarkdownStyleCache` measurement and `layout()`.
+    static func textWidth(forColumnWidth colWidth: CGFloat, kind: BenchBlockKind) -> CGFloat {
+        let boxW = max(40.0, colWidth - 40.0)
+        let leadX: CGFloat = (kind == .quote) ? 20.0 : 12.0
+        return max(20.0, boxW - leadX - 12.0)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+
         box.wantsLayer = true
         box.layer?.cornerRadius = 10
-        box.translatesAutoresizingMaskIntoConstraints = false
 
         quoteBar.wantsLayer = true
         quoteBar.layer?.cornerRadius = 1.5
         quoteBar.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.75).cgColor
-        quoteBar.translatesAutoresizingMaskIntoConstraints = false
         quoteBar.isHidden = true
 
         codeHeader.wantsLayer = true
         codeHeader.layer?.backgroundColor = NSColor(srgbRed: 0.10, green: 0.108, blue: 0.135, alpha: 0.95).cgColor
-        codeHeader.translatesAutoresizingMaskIntoConstraints = false
         codeHeader.isHidden = true
 
         codeLangLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
         codeLangLabel.textColor = NSColor(white: 0.56, alpha: 1)
-        codeLangLabel.translatesAutoresizingMaskIntoConstraints = false
 
         copyButton.bezelStyle = .inline
         copyButton.font = .systemFont(ofSize: 10, weight: .medium)
-        copyButton.translatesAutoresizingMaskIntoConstraints = false
 
         codeHeader.addSubview(codeLangLabel)
         codeHeader.addSubview(copyButton)
 
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.maximumNumberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.drawsBackground = false
@@ -65,60 +68,242 @@ final class AppKitMarkdownCell: NSTableCellView {
         box.addSubview(quoteBar)
         box.addSubview(codeHeader)
         box.addSubview(label)
-
-        codeHeaderHeightConstraint = codeHeader.heightAnchor.constraint(equalToConstant: 0)
-        labelTopConstraint = label.topAnchor.constraint(equalTo: codeHeader.bottomAnchor, constant: 6)
-        labelLeadingConstraint = label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12)
-
-        NSLayoutConstraint.activate([
-            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            box.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            box.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-
-            quoteBar.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
-            quoteBar.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
-            quoteBar.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
-            quoteBar.widthAnchor.constraint(equalToConstant: 3),
-
-            codeHeader.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            codeHeader.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            codeHeader.topAnchor.constraint(equalTo: box.topAnchor),
-            codeHeaderHeightConstraint,
-
-            codeLangLabel.leadingAnchor.constraint(equalTo: codeHeader.leadingAnchor, constant: 12),
-            codeLangLabel.centerYAnchor.constraint(equalTo: codeHeader.centerYAnchor),
-            copyButton.trailingAnchor.constraint(equalTo: codeHeader.trailingAnchor, constant: -10),
-            copyButton.centerYAnchor.constraint(equalTo: codeHeader.centerYAnchor),
-
-            labelLeadingConstraint,
-            label.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-            labelTopConstraint,
-            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private static func styleInlineMarkdown(_ text: String, baseFont: NSFont, baseColor: NSColor) -> NSAttributedString {
+    func configure(block: BenchBlock, attributed: NSAttributedString, colWidth: CGFloat) {
+        currentKind = block.kind
+        label.preferredMaxLayoutWidth = Self.textWidth(forColumnWidth: colWidth, kind: block.kind)
+        quoteBar.isHidden = true
+        codeHeader.isHidden = true
+        box.layer?.borderWidth = 0
+        box.layer?.borderColor = nil
+
+        switch block.kind {
+        case .h1, .h2, .h3:
+            box.layer?.backgroundColor = NSColor.clear.cgColor
+        case .codeBlock:
+            box.layer?.backgroundColor = NSColor(srgbRed: 0.07, green: 0.075, blue: 0.095, alpha: 0.96).cgColor
+            box.layer?.borderWidth = 0.75
+            box.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
+            codeHeader.isHidden = false
+            codeLangLabel.stringValue = block.lang.isEmpty ? "Code" : block.lang
+        case .quote:
+            box.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.045).cgColor
+            quoteBar.isHidden = false
+        case .divider:
+            box.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.12).cgColor
+        default:
+            box.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+        label.attributedStringValue = attributed
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let b = bounds
+        let boxRect = NSRect(x: 20, y: 4, width: max(40, b.width - 40), height: max(4, b.height - 8))
+        box.frame = boxRect
+
+        let isCode = (currentKind == .codeBlock)
+        let isQuote = (currentKind == .quote)
+        let headerH: CGFloat = isCode ? 28 : 0
+        if isCode {
+            codeHeader.frame = NSRect(x: 0, y: 0, width: boxRect.width, height: headerH)
+            codeLangLabel.frame = NSRect(x: 12, y: 6, width: max(40, boxRect.width - 78), height: 16)
+            copyButton.frame = NSRect(x: max(12, boxRect.width - 58), y: 5, width: 48, height: 18)
+        }
+        if isQuote {
+            quoteBar.frame = NSRect(x: 8, y: 6, width: 3, height: max(4, boxRect.height - 12))
+        }
+        let leadX: CGFloat = isQuote ? 20 : 12
+        let topY: CGFloat = isCode ? (headerH + 8) : 6
+        let textW = Self.textWidth(forColumnWidth: b.width, kind: currentKind)
+        if abs(label.preferredMaxLayoutWidth - textW) > 0.25 {
+            label.preferredMaxLayoutWidth = textW
+        }
+        label.frame = NSRect(
+            x: leadX,
+            y: topY,
+            width: textW,
+            height: max(4, boxRect.height - topY - 8)
+        )
+    }
+}
+
+/// Shared Markdown styling & height engine backed by bounded caches so AppKit never re-parses
+/// or re-measures blocks needlessly during scrubbing or live resize.
+@MainActor
+final class AppKitMarkdownStyleCache {
+    private static let syntaxKeywords: Set<String> = [
+        "if", "else", "elif", "for", "while", "in", "of", "let", "var", "const", "mut", "fn", "func", "function", "def",
+        "return", "struct", "class", "enum", "interface", "type", "protocol", "extension", "trait", "impl", "mod", "pub", "use",
+        "public", "private", "protected", "internal", "fileprivate", "static", "readonly", "override", "final", "abstract",
+        "import", "export", "from", "as", "new", "delete", "typeof", "instanceof", "extends", "implements", "this", "self", "Self", "super",
+        "async", "await", "yield", "try", "catch", "finally", "throw", "throws", "rethrows", "break", "continue", "default", "switch", "case", "match", "guard", "where", "with", "lambda", "pass", "and", "or", "not", "is",
+        "string", "number", "boolean", "undefined", "unknown", "any", "never", "void", "null", "nil", "None", "true", "false", "True", "False",
+        "float", "float2", "float3", "float4", "half", "half4", "int", "uint", "bool", "kernel", "vertex", "fragment", "device", "constant", "thread"
+    ]
+
+    private let attrCache = NSCache<NSNumber, NSAttributedString>()
+    private var exactHeightCache: [Int: CGFloat] = [:]
+    private var suppliedHeightCache: [Int: CGFloat] = [:]
+    private var cachedWidthKey: Int = -1
+
+    private let h1Font = NSFont.systemFont(ofSize: 20, weight: .bold)
+    private let h2Font = NSFont.systemFont(ofSize: 16, weight: .bold)
+    private let h3Font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+    private let bodyFont = NSFont.systemFont(ofSize: 13)
+    private let quoteFont = NSFontManager.shared.convert(NSFont.systemFont(ofSize: 12.5), toHaveTrait: .italicFontMask)
+    private let codeFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    private let boldFontCache: [CGFloat: NSFont] = [
+        20: .systemFont(ofSize: 20, weight: .bold),
+        16: .systemFont(ofSize: 16, weight: .bold),
+        13.5: .systemFont(ofSize: 13.5, weight: .bold),
+        13: .systemFont(ofSize: 13, weight: .bold),
+        12.5: .systemFont(ofSize: 12.5, weight: .bold)
+    ]
+    private let monoInlineFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+    private let h3Color = NSColor(srgbRed: 0.36, green: 0.65, blue: 1.0, alpha: 1)
+    private let bodyColor = NSColor(white: 0.78, alpha: 1)
+    private let quoteColor = NSColor(white: 0.72, alpha: 1)
+    private let codeFg = NSColor(srgbRed: 0.54, green: 0.84, blue: 1.0, alpha: 1)
+    private let codeBg = NSColor(white: 1.0, alpha: 0.095)
+    private let linkFg = NSColor(srgbRed: 0.36, green: 0.65, blue: 1.0, alpha: 1)
+
+    init() {
+        attrCache.countLimit = 2048
+        exactHeightCache.reserveCapacity(4096)
+        suppliedHeightCache.reserveCapacity(4096)
+    }
+
+    func attributedString(for row: Int, block: BenchBlock, doc: BenchMarkdownDoc) -> NSAttributedString {
+        let key = NSNumber(value: row)
+        if let hit = attrCache.object(forKey: key) {
+            return hit
+        }
+        let text = doc.decodeBlock(row)
+        let built: NSAttributedString
+        switch block.kind {
+        case .h1:
+            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
+            built = styleInlineMarkdown(clean, baseFont: h1Font, baseColor: .white)
+        case .h2:
+            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
+            built = styleInlineMarkdown(clean, baseFont: h2Font, baseColor: .white)
+        case .h3:
+            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
+            built = styleInlineMarkdown(clean, baseFont: h3Font, baseColor: h3Color)
+        case .codeBlock:
+            built = syntaxHighlightCode(text)
+        case .quote:
+            let clean = String(text.drop(while: { $0 == ">" || $0 == " " }))
+            built = styleInlineMarkdown(clean, baseFont: quoteFont, baseColor: quoteColor)
+        case .divider:
+            built = NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 2)])
+        default:
+            built = styleInlineMarkdown(text, baseFont: bodyFont, baseColor: bodyColor)
+        }
+        attrCache.setObject(built, forKey: key)
+        return built
+    }
+
+    private func syncWidthKey(for colWidth: CGFloat) {
+        // Backing-pixel-aligned key (0.5 pt resolution) so wrapping boundaries are never smeared across widths
+        let widthKey = Int((colWidth * 2.0).rounded())
+        if widthKey != cachedWidthKey {
+            exactHeightCache.removeAll(keepingCapacity: true)
+            cachedWidthKey = widthKey
+        }
+    }
+
+    private func estimatedHeight(block: BenchBlock, textW: CGFloat) -> CGFloat {
+        if block.kind == .divider { return 18 }
+        let charsPerLine = max(24.0, Double(textW) / (block.kind == .codeBlock ? 7.0 : 7.4))
+        let estLines = max(Double(block.lineCount), ceil(Double(block.byteLength) / charsPerLine))
+        let h: CGFloat
+        switch block.kind {
+        case .h1: h = CGFloat(estLines * 26.0 + 24.0)
+        case .h2: h = CGFloat(estLines * 22.0 + 22.0)
+        case .h3: h = CGFloat(estLines * 19.0 + 20.0)
+        case .codeBlock: h = CGFloat(Double(max(1, block.lineCount)) * 15.5 + 52.0)
+        default: h = CGFloat(estLines * 18.0 + 22.0)
+        }
+        return max(24, ceil(h))
+    }
+
+    /// O(1) cached height lookup for `NSTableViewDelegate.tableView(_:heightOfRow:)`.
+    /// Never accesses `NSTableView` geometry; returns exact cached height when reconciled, or fast O(1) estimate otherwise.
+    func rowHeightForDelegate(row: Int, block: BenchBlock, colWidth: CGFloat) -> CGFloat {
+        syncWidthKey(for: colWidth)
+        if let exact = exactHeightCache[row] {
+            suppliedHeightCache[row] = exact
+            return exact
+        }
+        let textW = AppKitMarkdownCell.textWidth(forColumnWidth: colWidth, kind: block.kind)
+        let est = estimatedHeight(block: block, textW: textW)
+        if suppliedHeightCache.count < 8192 {
+            suppliedHeightCache[row] = est
+        }
+        return est
+    }
+
+    /// Measures exact `NSAttributedString.boundingRect` for visible rows outside `heightOfRow:` and returns
+    /// only the subset of row indices whose measured height actually changed from what `NSTableView` last received.
+    func reconcileExactHeights(rows: Range<Int>, doc: BenchMarkdownDoc, colWidth: CGFloat) -> IndexSet {
+        syncWidthKey(for: colWidth)
+        var changed = IndexSet()
+        for row in rows where row >= 0 && row < doc.blocks.count {
+            let block = doc.blocks[row]
+            let exact: CGFloat
+            if let hit = exactHeightCache[row] {
+                exact = hit
+            } else if block.kind == .divider {
+                exact = 18
+                exactHeightCache[row] = exact
+            } else {
+                let textW = AppKitMarkdownCell.textWidth(forColumnWidth: colWidth, kind: block.kind)
+                let attr = attributedString(for: row, block: block, doc: doc)
+                let rect = attr.boundingRect(
+                    with: NSSize(width: textW, height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading]
+                )
+                let chromePad: CGFloat = (block.kind == .codeBlock) ? 52 : 24
+                exact = max(24, ceil(rect.height) + chromePad)
+                if exactHeightCache.count >= 4096 {
+                    exactHeightCache.removeAll(keepingCapacity: true)
+                }
+                exactHeightCache[row] = exact
+            }
+            let prev = suppliedHeightCache[row]
+            if prev == nil || abs((prev ?? 0) - exact) > 0.5 {
+                suppliedHeightCache[row] = exact
+                changed.insert(row)
+            }
+        }
+        return changed
+    }
+
+    private func styleInlineMarkdown(_ text: String, baseFont: NSFont, baseColor: NSColor) -> NSAttributedString {
+        // Fast path when no inline markdown syntax characters appear
+        if !text.contains("*") && !text.contains("`") && !text.contains("[") && !text.contains("_") {
+            return NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: baseColor])
+        }
         guard let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
             return NSAttributedString(string: text, attributes: [.font: baseFont, .foregroundColor: baseColor])
         }
         let out = NSMutableAttributedString(string: "")
-        let boldFont = NSFont.systemFont(ofSize: baseFont.pointSize, weight: .bold)
+        let boldFont = boldFontCache[baseFont.pointSize] ?? NSFont.systemFont(ofSize: baseFont.pointSize, weight: .bold)
         let italicFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
-        let monoFont = NSFont.monospacedSystemFont(ofSize: max(10, baseFont.pointSize - 1), weight: .medium)
-        let codeFg = NSColor(srgbRed: 0.54, green: 0.84, blue: 1.0, alpha: 1)
-        let codeBg = NSColor(white: 1.0, alpha: 0.095)
-        let linkFg = NSColor(srgbRed: 0.36, green: 0.65, blue: 1.0, alpha: 1)
-
         for run in parsed.runs {
             let str = String(parsed[run.range].characters)
             var attrs: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: baseColor]
             if let intent = run.inlinePresentationIntent {
                 if intent.contains(.code) {
-                    attrs[.font] = monoFont
+                    attrs[.font] = monoInlineFont
                     attrs[.foregroundColor] = codeFg
                     attrs[.backgroundColor] = codeBg
                 } else if intent.contains(.stronglyEmphasized) {
@@ -137,8 +322,7 @@ final class AppKitMarkdownCell: NSTableCellView {
         return out
     }
 
-    private static func syntaxHighlightCode(_ code: String, fontSize: CGFloat) -> NSAttributedString {
-        let mono = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    private func syntaxHighlightCode(_ code: String) -> NSAttributedString {
         let kwCol = NSColor(srgbRed: 0.98, green: 0.42, blue: 0.56, alpha: 1)
         let typeCol = NSColor(srgbRed: 0.42, green: 0.78, blue: 1.0, alpha: 1)
         let callCol = NSColor(srgbRed: 0.44, green: 0.88, blue: 0.62, alpha: 1)
@@ -151,14 +335,14 @@ final class AppKitMarkdownCell: NSTableCellView {
         let out = NSMutableAttributedString()
         let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
         for (li, rawLine) in lines.enumerated() {
-            if li > 0 { out.append(NSAttributedString(string: "\n", attributes: [.font: mono])) }
+            if li > 0 { out.append(NSAttributedString(string: "\n", attributes: [.font: codeFont])) }
             let chars = Array(rawLine)
             let n = chars.count
             var i = 0
             while i < n {
                 let ch = chars[i]
                 if (ch == "/" && i + 1 < n && chars[i + 1] == "/") || ch == "#" {
-                    out.append(NSAttributedString(string: String(chars[i..<n]), attributes: [.font: mono, .foregroundColor: commentCol]))
+                    out.append(NSAttributedString(string: String(chars[i..<n]), attributes: [.font: codeFont, .foregroundColor: commentCol]))
                     break
                 }
                 if ch == "\"" || ch == "'" || ch == "`" {
@@ -169,14 +353,14 @@ final class AppKitMarkdownCell: NSTableCellView {
                         if chars[j] == q { j += 1; break }
                         j += 1
                     }
-                    out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: mono, .foregroundColor: strCol]))
+                    out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: codeFont, .foregroundColor: strCol]))
                     i = j
                     continue
                 }
                 if ch.isNumber {
                     var j = i + 1
                     while j < n && (chars[j].isNumber || chars[j] == "." || chars[j] == "_" || chars[j] == "x") { j += 1 }
-                    out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: mono, .foregroundColor: numCol]))
+                    out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: codeFont, .foregroundColor: numCol]))
                     i = j
                     continue
                 }
@@ -185,11 +369,11 @@ final class AppKitMarkdownCell: NSTableCellView {
                     while j < n && (chars[j].isLetter || chars[j].isNumber || chars[j] == "_") { j += 1 }
                     let word = String(chars[i..<j])
                     let col: NSColor
-                    if syntaxKeywords.contains(word) { col = kwCol }
+                    if Self.syntaxKeywords.contains(word) { col = kwCol }
                     else if j < n && chars[j] == "(" { col = callCol }
                     else if word.first?.isUppercase == true { col = typeCol }
                     else { col = identCol }
-                    out.append(NSAttributedString(string: word, attributes: [.font: mono, .foregroundColor: col]))
+                    out.append(NSAttributedString(string: word, attributes: [.font: codeFont, .foregroundColor: col]))
                     i = j
                     continue
                 }
@@ -197,64 +381,11 @@ final class AppKitMarkdownCell: NSTableCellView {
                 while j < n && !chars[j].isLetter && !chars[j].isNumber && chars[j] != "_" && chars[j] != "\"" && chars[j] != "'" && chars[j] != "`" && chars[j] != "#" && !(chars[j] == "/" && j + 1 < n && chars[j + 1] == "/") {
                     j += 1
                 }
-                out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: mono, .foregroundColor: punctCol]))
+                out.append(NSAttributedString(string: String(chars[i..<j]), attributes: [.font: codeFont, .foregroundColor: punctCol]))
                 i = j
             }
         }
         return out
-    }
-
-    func updateColumnWidth(_ colWidth: CGFloat) {
-        label.preferredMaxLayoutWidth = max(180, colWidth - 68)
-    }
-
-    func configure(block: BenchBlock, text: String, colWidth: CGFloat) {
-        let effectiveW = max(180, colWidth - 68)
-        label.preferredMaxLayoutWidth = effectiveW
-        quoteBar.isHidden = true
-        codeHeader.isHidden = true
-        codeHeaderHeightConstraint.constant = 0
-        labelTopConstraint.constant = 6
-        labelLeadingConstraint.constant = 12
-        box.layer?.borderWidth = 0
-        box.layer?.borderColor = nil
-
-        switch block.kind {
-        case .h1:
-            box.layer?.backgroundColor = NSColor.clear.cgColor
-            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
-            label.attributedStringValue = Self.styleInlineMarkdown(clean, baseFont: .systemFont(ofSize: 20, weight: .bold), baseColor: .white)
-        case .h2:
-            box.layer?.backgroundColor = NSColor.clear.cgColor
-            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
-            label.attributedStringValue = Self.styleInlineMarkdown(clean, baseFont: .systemFont(ofSize: 16, weight: .bold), baseColor: .white)
-        case .h3:
-            box.layer?.backgroundColor = NSColor.clear.cgColor
-            let clean = String(text.drop(while: { $0 == "#" || $0 == " " }))
-            label.attributedStringValue = Self.styleInlineMarkdown(clean, baseFont: .systemFont(ofSize: 13.5, weight: .semibold), baseColor: NSColor(srgbRed: 0.36, green: 0.65, blue: 1.0, alpha: 1))
-        case .codeBlock:
-            box.layer?.backgroundColor = NSColor(srgbRed: 0.07, green: 0.075, blue: 0.095, alpha: 0.96).cgColor
-            box.layer?.borderWidth = 0.75
-            box.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-            codeHeader.isHidden = false
-            codeHeaderHeightConstraint.constant = 28
-            codeLangLabel.stringValue = block.lang.isEmpty ? "Code" : block.lang
-            labelTopConstraint.constant = 8
-            label.attributedStringValue = Self.syntaxHighlightCode(text, fontSize: 11.5)
-        case .quote:
-            box.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.045).cgColor
-            quoteBar.isHidden = false
-            labelLeadingConstraint.constant = 20
-            let clean = String(text.drop(while: { $0 == ">" || $0 == " " }))
-            let italicBase = NSFontManager.shared.convert(NSFont.systemFont(ofSize: 12.5), toHaveTrait: .italicFontMask)
-            label.attributedStringValue = Self.styleInlineMarkdown(clean, baseFont: italicBase, baseColor: NSColor(white: 0.72, alpha: 1))
-        case .divider:
-            box.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.12).cgColor
-            label.attributedStringValue = NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 2)])
-        default:
-            box.layer?.backgroundColor = NSColor.clear.cgColor
-            label.attributedStringValue = Self.styleInlineMarkdown(text, baseFont: .systemFont(ofSize: 13), baseColor: NSColor(white: 0.78, alpha: 1))
-        }
     }
 }
 
@@ -265,10 +396,12 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
     private let outputJSON: URL?
     private let stageConfig = BenchTelemetry.windowStageConfig()
     private var doc: BenchMarkdownDoc?
+    private let styleCache = AppKitMarkdownStyleCache()
     private var window: NSWindow?
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
     private var displayLink: CADisplayLink?
+    private var currentContentWidth: CGFloat = 1120
 
     private enum Phase { case scrub, resize, settle }
     private var phase: Phase = .scrub
@@ -276,8 +409,10 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
     private var lastTick: CFTimeInterval = 0
     private var scrubIntervals: [Double] = []
     private var scrubWork: [Double] = []
+    private var scrubCPUWork: [Double] = []
     private var resizeIntervals: [Double] = []
     private var resizeWork: [Double] = []
+    private var resizeCPUWork: [Double] = []
     private var vsyncMs: Double = 16.667
     private var scrubDur: Double = 0
     private var resizeDur: Double = 0
@@ -311,7 +446,7 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
                 backing: .buffered,
                 defer: false
             )
-            win.title = "MarkdownBench — AppKit"
+            win.title = "MarkdownBench — AppKit (Tuned Manual Layout)"
             win.appearance = NSAppearance(named: .darkAqua)
             win.backgroundColor = NSColor(srgbRed: 0.055, green: 0.060, blue: 0.075, alpha: 1)
 
@@ -324,7 +459,8 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
             tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             tableView.headerView = nil
             tableView.backgroundColor = NSColor(srgbRed: 0.055, green: 0.060, blue: 0.075, alpha: 1)
-            tableView.usesAutomaticRowHeights = true
+            // Apple-engineer-grade AppKit: disable Auto Layout automatic row heights & supply cached O(1) heights!
+            tableView.usesAutomaticRowHeights = false
             tableView.rowHeight = 64
             tableView.intercellSpacing = .zero
             tableView.selectionHighlightStyle = .none
@@ -348,7 +484,10 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
                 win.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+            currentContentWidth = max(200, scrollView.contentSize.width > 0 ? scrollView.contentSize.width : initW)
+            tableView.tableColumns.first?.width = currentContentWidth
             tableView.reloadData()
+            if let loadedDoc = doc { reconcileVisibleRowHeights(doc: loadedDoc) }
             tableView.layoutSubtreeIfNeeded()
             win.displayIfNeeded()
             firstFrameMs = (CACurrentMediaTime() - processStart) * 1000.0
@@ -370,15 +509,36 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
 
     func numberOfRows(in tableView: NSTableView) -> Int { doc?.blocks.count ?? 0 }
 
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard let doc, row >= 0 && row < doc.blocks.count else { return 48 }
+        // Never touch tableView.bounds inside heightOfRow: (per Apple NSTableViewDelegate docs)
+        return styleCache.rowHeightForDelegate(row: row, block: doc.blocks[row], colWidth: currentContentWidth)
+    }
+
+    private func reconcileVisibleRowHeights(doc: BenchMarkdownDoc) {
+        let vis = tableView.rows(in: tableView.visibleRect)
+        guard vis.location != NSNotFound, vis.length > 0 else { return }
+        let changed = styleCache.reconcileExactHeights(rows: vis.location..<NSMaxRange(vis), doc: doc, colWidth: currentContentWidth)
+        if !changed.isEmpty {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                ctx.allowsImplicitAnimation = false
+                tableView.noteHeightOfRows(withIndexesChanged: changed)
+            }
+        }
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let doc else { return nil }
+        guard let doc, row >= 0 && row < doc.blocks.count else { return nil }
         let id = NSUserInterfaceItemIdentifier("md_cell")
         let cell = (tableView.makeView(withIdentifier: id, owner: self) as? AppKitMarkdownCell) ?? {
             let c = AppKitMarkdownCell(frame: .zero)
             c.identifier = id
             return c
         }()
-        cell.configure(block: doc.blocks[row], text: doc.decodeBlock(row), colWidth: tableView.bounds.width)
+        let block = doc.blocks[row]
+        let attr = styleCache.attributedString(for: row, block: block, doc: doc)
+        cell.configure(block: block, attributed: attr, colWidth: currentContentWidth)
         return cell
     }
 
@@ -393,6 +553,7 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
         switch phase {
         case .scrub:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 scrubDur = elapsed
                 phase = .resize
@@ -401,18 +562,21 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
                 tickIndex = 0
                 return
             }
-            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             let frac: Float = (elapsed < 1.5) ? Float(0.5 - 0.5 * cos(elapsed * 4.2)) : teleports[max(0, Int((elapsed - 1.5) / 0.033333)) % teleports.count]
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             let targetRow = min(max(0, doc.blocks.count - 1), Int(frac * Float(max(1, doc.blocks.count - 1))))
             tableView.scrollRowToVisible(targetRow)
+            reconcileVisibleRowHeights(doc: doc)
             tableView.layoutSubtreeIfNeeded()
             win.displayIfNeeded()
             scrubWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            scrubCPUWork.append(max(0.0, BenchTelemetry.threadCPUTimeMs() - c0))
             if tableView.rows(in: tableView.visibleRect).length == 0 { blankFrames += 1 }
 
         case .resize:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 resizeDur = elapsed
                 let f = win.frame
@@ -432,28 +596,19 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
                 return
             }
             let wave = 0.5 - 0.5 * cos(elapsed * 3.4)
-            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             let targetW = round(stageConfig.resizeMinW + wave * (stageConfig.resizeMaxW - stageConfig.resizeMinW))
             let f = win.frame
             let baseH = stageConfig.frame?.height ?? 760
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             win.setFrame(NSRect(x: stageConfig.frame?.minX ?? f.minX, y: stageConfig.frame?.minY ?? f.minY, width: targetW, height: baseH), display: true, animate: false)
-            let colW = max(200, scrollView.contentSize.width)
-            tableView.tableColumns.first?.width = colW
-            // Update visible row wrap widths and invalidate only visible row heights (standard NSTableView resize pattern)
-            let vis = tableView.rows(in: tableView.visibleRect)
-            if vis.location != NSNotFound && vis.length > 0 {
-                let visRange = vis.location..<NSMaxRange(vis)
-                for r in visRange {
-                    if let c = tableView.view(atColumn: 0, row: r, makeIfNecessary: false) as? AppKitMarkdownCell {
-                        c.updateColumnWidth(colW)
-                    }
-                }
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: visRange))
-            }
+            currentContentWidth = max(200, scrollView.contentSize.width)
+            tableView.tableColumns.first?.width = currentContentWidth
+            reconcileVisibleRowHeights(doc: doc)
             tableView.layoutSubtreeIfNeeded()
             win.displayIfNeeded()
             resizeWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            resizeCPUWork.append(max(0.0, BenchTelemetry.threadCPUTimeMs() - c0))
 
         case .settle:
             break
@@ -464,15 +619,15 @@ final class AppKitBenchRunner: NSObject, NSApplicationDelegate, NSTableViewDataS
         guard let doc else { exit(1) }
         let settled = BenchTelemetry.physicalFootprintMiB()
         let report = BenchRunReport(
-            framework: "AppKit",
+            framework: "AppKit (Tuned)",
             fixturePath: fixtureURL.path,
             fixtureBytes: doc.rawUTF8.count,
             blockCount: doc.blocks.count,
             coldOpenToFirstFrameMs: firstFrameMs,
             indexMs: doc.indexMs,
-            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, durationSec: scrubDur, vsyncMs: vsyncMs),
+            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, cpuWorkMs: scrubCPUWork, durationSec: scrubDur, vsyncMs: vsyncMs),
             blankFrames: blankFrames,
-            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, durationSec: resizeDur, vsyncMs: vsyncMs),
+            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, cpuWorkMs: resizeCPUWork, durationSec: resizeDur, vsyncMs: vsyncMs),
             searchMatches: searchMatches,
             searchMs: searchMs,
             nsViewCount: BenchTelemetry.countNSViews(in: window),

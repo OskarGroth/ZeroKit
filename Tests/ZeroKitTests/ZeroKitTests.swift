@@ -1992,13 +1992,13 @@ final class ZeroKitTests: XCTestCase {
         var t: CFTimeInterval = 100.0
         for i in 0..<40 {
             ring.recordSubmission(cpuMs: 0.4, gpuMs: 1.8, drawableWaitMs: 0.3)
-            let dt = (i == 39) ? 0.022 : 0.00833 // 1 dropped frame at 22ms
+            let dt = (i == 39) ? 0.022 : 0.00833 // 22ms at 120Hz (8.333ms) = 2 missed VSync deadlines
             t += dt
             ring.recordPresented(time: t, expectedVsyncMs: 8.333)
         }
         let summary = ring.summary()
         XCTAssertEqual(summary.sampleCount, 40)
-        XCTAssertEqual(summary.droppedFrames, 1)
+        XCTAssertEqual(summary.droppedFrames, 2)
         XCTAssertGreaterThan(summary.p99PresentedMs, 20.0)
         XCTAssertLessThan(summary.p50PresentedMs, 9.0)
 

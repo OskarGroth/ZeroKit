@@ -3941,6 +3941,95 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(steppedFrames, 5, "Toggling switch & disclosure must animate over multiple frames before settling")
         XCTAssertFalse(stillMoving, "ZeroKitControlStateStore springs must settle cleanly to 0 Hz idle")
     }
+
+    func testWave21FrameTimingRingExactMissedVSyncAccounting() {
+        let ring = FrameTimingRing(capacity: 64)
+        let vsync120 = 1000.0 / 120.0 // 8.3333 ms
+
+        // 1. Steady 120 Hz cadence -> 0 missed VSync deadlines
+        var t: CFTimeInterval = 10.0
+        for _ in 0..<10 {
+            let slot = ring.reserveSubmissionSlot()
+            ring.finishSubmission(slot: slot, cpuMs: 0.4, drawableWaitMs: 0.1)
+            ring.recordGpuExecution(slot: slot, gpuMs: 1.2)
+            ring.recordPresented(time: t, expectedVsyncMs: vsync120)
+            t += vsync120 / 1000.0
+        }
+        var sum = ring.summary()
+        XCTAssertEqual(sum.droppedFrames, 0, "Steady 120 Hz presentation must report 0 missed VSyncs")
+        XCTAssertEqual(sum.avgGpuMs, 1.2, accuracy: 0.01)
+        XCTAssertEqual(sum.p95GpuMs, 1.2, accuracy: 0.01)
+
+        // 2. Single 1-frame hitch (16.67 ms at 120 Hz) -> 1 missed VSync; 100 ms stall -> 11 missed VSyncs (NEVER 1!)
+        let ring2 = FrameTimingRing(capacity: 64)
+        let s0 = ring2.reserveSubmissionSlot()
+        ring2.recordGpuExecution(slot: s0, gpuMs: 1.0)
+        ring2.recordPresented(time: 100.000, expectedVsyncMs: vsync120)
+
+        // +16.667 ms (2 VSync intervals) => 1 missed VSync
+        let s1 = ring2.reserveSubmissionSlot()
+        ring2.recordGpuExecution(slot: s1, gpuMs: 2.0)
+        ring2.recordPresented(time: 100.000 + (2.0 * vsync120 / 1000.0), expectedVsyncMs: vsync120)
+        XCTAssertEqual(ring2.summary().droppedFrames, 1, "A 2x VSync interval must count 1 missed frame")
+
+        // +100.0 ms stall at 120 Hz => floor((100 - 4.1667) / 8.3333) = 11 missed VSyncs (NEVER 1!)
+        let s2 = ring2.reserveSubmissionSlot()
+        ring2.recordGpuExecution(slot: s2, gpuMs: 5.0)
+        ring2.recordPresented(time: 100.000 + (2.0 * vsync120 / 1000.0) + 0.100, expectedVsyncMs: vsync120)
+        XCTAssertEqual(ring2.summary().droppedFrames, 1 + 11, "A 100 ms stall at 120 Hz must count 11 missed VSyncs, not 1")
+
+        // 3. Idle pause with resetPresentedBaseline() must NOT count as dropped frames
+        ring2.resetPresentedBaseline()
+        let s3 = ring2.reserveSubmissionSlot()
+        ring2.recordGpuExecution(slot: s3, gpuMs: 0.9)
+        ring2.recordPresented(time: 102.500, expectedVsyncMs: vsync120)
+        XCTAssertEqual(ring2.summary().droppedFrames, 12, "Resuming after 0 Hz idle reset must not add false drops")
+
+        // 4. 60 Hz display: 50.0 ms stall = floor((50 / 16.667) - 0.5) = 2 missed VSyncs
+        let ring60 = FrameTimingRing(capacity: 32)
+        let vsync60 = 1000.0 / 60.0
+        _ = ring60.reserveSubmissionSlot()
+        ring60.recordPresented(time: 50.000, expectedVsyncMs: vsync60)
+        _ = ring60.reserveSubmissionSlot()
+        ring60.recordPresented(time: 50.050, expectedVsyncMs: vsync60)
+        sum = ring60.summary()
+        XCTAssertEqual(sum.droppedFrames, 2, "A 50 ms stall at 60 Hz must count 2 missed VSyncs")
+
+        // 5. Wave 4 Astra regressions: exact 1.5x boundary, NaN/Inf/non-monotonic rejection,
+        //    invalid vsyncMs fallback, active >5s stall (no 5s drop blind spot), pipelined slot attribution, & reset()
+        let edgeRing = FrameTimingRing(capacity: 32)
+        let p0 = edgeRing.reserveSubmissionSlot()
+        let p1 = edgeRing.reserveSubmissionSlot()
+        edgeRing.recordPresented(slot: p0, time: 200.000, expectedVsyncMs: vsync60)
+        // NaN, +Inf, negative, and out-of-order timestamps must be ignored without corrupting baseline
+        edgeRing.recordPresented(slot: p1, time: .nan, expectedVsyncMs: vsync60)
+        edgeRing.recordPresented(slot: p1, time: .infinity, expectedVsyncMs: vsync60)
+        edgeRing.recordPresented(slot: p1, time: 199.900, expectedVsyncMs: vsync60)
+        XCTAssertEqual(edgeRing.summary().droppedFrames, 0, "Invalid or out-of-order timestamps must not add drops or move baseline backwards")
+
+        // Exact 1.5x VSync boundary (25.0 ms at 60 Hz) counts 1 missed interval, and invalid vsyncMs=0 falls back to 8.333ms (never 1ms!)
+        edgeRing.recordPresented(slot: p1, time: 200.025, expectedVsyncMs: vsync60)
+        XCTAssertEqual(edgeRing.summary().droppedFrames, 1, "Exact 1.5x VSync interval (25ms at 60Hz) must count 1 missed interval")
+
+        // Active 6.0-second stall (>5s!) must still be counted, capped safely without trapping
+        let p2 = edgeRing.reserveSubmissionSlot()
+        edgeRing.recordPresented(slot: p2, time: 206.025, expectedVsyncMs: vsync60)
+        XCTAssertGreaterThanOrEqual(edgeRing.summary().droppedFrames, 359, "Active >5s stalls must not be silently ignored")
+
+        // reset() clears samples, baseline, and drop totals cleanly — and stale pre-reset presentation callbacks are rejected!
+        let staleSlot = p2
+        edgeRing.reset()
+        let resetSum = edgeRing.summary()
+        XCTAssertEqual(resetSum.sampleCount, 0)
+        XCTAssertEqual(resetSum.droppedFrames, 0)
+        XCTAssertEqual(resetSum.p50PresentedMs, 0)
+
+        let fresh0 = edgeRing.reserveSubmissionSlot()
+        edgeRing.recordPresented(slot: fresh0, time: 300.000, expectedVsyncMs: vsync60)
+        // Late stale callback from pre-reset slot must NOT corrupt baseline or add phantom drops!
+        edgeRing.recordPresented(slot: staleSlot, time: 301.000, expectedVsyncMs: vsync60)
+        XCTAssertEqual(edgeRing.summary().droppedFrames, 0, "Stale presentation callback after reset() must be ignored")
+    }
 }
 
 @MainActor

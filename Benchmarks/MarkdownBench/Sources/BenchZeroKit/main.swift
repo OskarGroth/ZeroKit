@@ -72,8 +72,13 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private var lastTick: CFTimeInterval = 0
     private var scrubIntervals: [Double] = []
     private var scrubWork: [Double] = []
+    private var scrubCPUWork: [Double] = []
     private var resizeIntervals: [Double] = []
     private var resizeWork: [Double] = []
+    private var resizeCPUWork: [Double] = []
+    private var scrubBlankFrames: Int = 0
+    private var scrubRingSummary: FrameTimingSummary?
+    private var resizeRingSummary: FrameTimingSummary?
     private var vsyncMs: Double = 16.667
     private var scrubDur: Double = 0
     private var resizeDur: Double = 0
@@ -144,17 +149,18 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
                 NSApp.activate(ignoringOtherApps: true)
             }
             pmark("makeKeyAndOrderFront")
-            if firstFrameMs == 0 {
-                cv.renderNowSynchronously(settleIdle: true)
-                firstFrameMs = (CACurrentMediaTime() - processStart) * 1000.0
-            } else {
-                cv.settleIdleIfInactive(renderFinalIdleFrame: false)
-            }
+            // Pause internal displayLink so BenchRunner's CADisplayLink owns single-submit pacing,
+            // and record coldOpenToFirstFrameMs strictly AFTER synchronous render submission completes
+            // (matching AppKit's post-displayIfNeeded() milestone).
+            _ = cv.renderNowSynchronously(settleIdle: true)
+            firstFrameMs = (CACurrentMediaTime() - processStart) * 1000.0
+            cv.settleIdleIfInactive(renderFinalIdleFrame: false)
             pmark("firstFrameRendered")
             peakMiB = max(peakMiB, BenchTelemetry.physicalFootprintMiB())
 
-            // Start scrub phase on CADisplayLink
+            // Start scrub phase on CADisplayLink with clean per-phase presentation & GPU timing ring
             ctrl.lab.blankFrameCount = 0
+            cv.compositor.timingRing.reset()
             phase = .scrub
             phaseStart = CACurrentMediaTime()
             lastTick = phaseStart
@@ -182,8 +188,12 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
         switch phase {
         case .scrub:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 scrubDur = elapsed
+                scrubBlankFrames = ctrl.lab.blankFrameCount
+                scrubRingSummary = cv.compositor.timingRing.summary()
+                cv.compositor.timingRing.reset()
                 phase = .resize
                 phaseStart = now
                 lastTick = now
@@ -191,7 +201,6 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
                 cv.isProgrammaticLiveResize = true
                 return
             }
-            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             let frac: Float
             if elapsed < 1.5 {
                 frac = Float(0.5 - 0.5 * cos(elapsed * 4.2))
@@ -199,18 +208,25 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
                 let slot = max(0, Int((elapsed - 1.5) / 0.033333))
                 frac = teleports[slot % teleports.count]
             }
-            // Single synchronous GPU frame submit per vsync (never double-submit inside 1 vsync!)
+            // Single synchronous GPU frame submit per vsync (never resets presentation baseline mid-phase!).
+            // Measure BOTH unadjusted wall time AND Darwin CLOCK_THREAD_CPUTIME_ID identically across all frameworks.
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             ctrl.lab.scroll.snapTo(ctrl.lab.scroll.maxOffset * frac)
-            cv.settleIdleIfInactive(renderFinalIdleFrame: false)
-            cv.requestRender(immediateWake: true)
-            cv.settleIdleIfInactive(renderFinalIdleFrame: false)
-            scrubWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            let submitted = cv.renderNowSynchronously(settleIdle: false)
+            let wallMs = (CACurrentMediaTime() - w0) * 1000.0
+            let cpuMs = max(0.0, BenchTelemetry.threadCPUTimeMs() - c0)
+            if submitted {
+                scrubWork.append(wallMs)
+                scrubCPUWork.append(cpuMs)
+            }
 
         case .resize:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 resizeDur = elapsed
+                resizeRingSummary = cv.compositor.timingRing.summary()
                 cv.isProgrammaticLiveResize = false
                 let f = win.frame
                 let baseW = stageConfig.frame?.width ?? 1120
@@ -237,9 +253,10 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             let f = win.frame
             let baseH = stageConfig.frame?.height ?? 760
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             win.setFrame(NSRect(x: stageConfig.frame?.minX ?? f.minX, y: stageConfig.frame?.minY ?? f.minY, width: targetW, height: baseH), display: true, animate: false)
-            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             resizeWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            resizeCPUWork.append(max(0.0, BenchTelemetry.threadCPUTimeMs() - c0))
 
         default:
             break
@@ -249,7 +266,9 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
     private func finishAndExit() {
         guard let ctrl = controller else { exit(1) }
         let settled = BenchTelemetry.physicalFootprintMiB()
-        let ringSummary = canvas?.compositor.timingRing.summary()
+        let scrubRing = scrubRingSummary
+        let resizeRing = resizeRingSummary ?? canvas?.compositor.timingRing.summary()
+        let hasPresented = (scrubRing?.p50PresentedMs ?? 0) > 0
         let report = BenchRunReport(
             framework: "ZeroKit",
             fixturePath: fixtureURL.path,
@@ -257,18 +276,22 @@ final class BenchRunner: NSObject, NSApplicationDelegate {
             blockCount: ctrl.lab.blocks.count,
             coldOpenToFirstFrameMs: firstFrameMs,
             indexMs: ctrl.lab.coldIndexMs,
-            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, durationSec: scrubDur, vsyncMs: vsyncMs),
-            blankFrames: ctrl.lab.blankFrameCount,
-            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, durationSec: resizeDur, vsyncMs: vsyncMs),
+            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, cpuWorkMs: scrubCPUWork, durationSec: scrubDur, vsyncMs: vsyncMs),
+            blankFrames: scrubBlankFrames,
+            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, cpuWorkMs: resizeCPUWork, durationSec: resizeDur, vsyncMs: vsyncMs),
             searchMatches: searchMatches,
             searchMs: searchMs,
             nsViewCount: BenchTelemetry.countNSViews(in: window),
             peakFootprintMiB: max(peakMiB, settled),
             settledFootprintMiB: settled,
-            presentedP50Ms: ringSummary?.p50PresentedMs,
-            presentedP95Ms: ringSummary?.p95PresentedMs,
-            presentedP99Ms: ringSummary?.p99PresentedMs,
-            presentedDroppedFrames: ringSummary?.droppedFrames
+            presentedP50Ms: hasPresented ? scrubRing?.p50PresentedMs : nil,
+            presentedP95Ms: hasPresented ? scrubRing?.p95PresentedMs : nil,
+            presentedP99Ms: hasPresented ? scrubRing?.p99PresentedMs : nil,
+            presentedDroppedFrames: hasPresented ? scrubRing?.droppedFrames : nil,
+            scrubAvgGpuMs: (scrubRing?.avgGpuMs ?? 0) > 0 ? scrubRing?.avgGpuMs : nil,
+            scrubP95GpuMs: (scrubRing?.p95GpuMs ?? 0) > 0 ? scrubRing?.p95GpuMs : nil,
+            avgGpuMs: (resizeRing?.avgGpuMs ?? 0) > 0 ? resizeRing?.avgGpuMs : nil,
+            p95GpuMs: (resizeRing?.p95GpuMs ?? 0) > 0 ? resizeRing?.p95GpuMs : nil
         )
         BenchTelemetry.writeReport(report, to: outputJSON)
         NSApp.terminate(nil)

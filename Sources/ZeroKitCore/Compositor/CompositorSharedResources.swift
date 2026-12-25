@@ -97,17 +97,53 @@ public final class FrameTimingRing {
     }
 
     public func recordPresented(time: CFTimeInterval, expectedVsyncMs: Double = 8.333) {
-        guard time > 0 else { return }
+        recordPresented(slot: nil, time: time, expectedVsyncMs: expectedVsyncMs)
+    }
+
+    /// Records a monotonic presentation timestamp onto the exact generation-checked submission slot
+    /// (when supplied), estimating missed refresh intervals (`floor(dt / vsync - 0.5)`) with
+    /// finite-value validation, out-of-order rejection, and saturating integer accumulation.
+    public func recordPresented(slot: (index: Int, generation: UInt64)?, time: CFTimeInterval, expectedVsyncMs: Double = 8.333) {
+        guard time.isFinite && time > 0 else { return }
+        let safeVsync = (expectedVsyncMs.isFinite && expectedVsyncMs >= 1.0) ? expectedVsyncMs : 8.333
         lock.lock()
         defer { lock.unlock() }
+        // If a submission slot was provided, reject stale/post-reset callbacks BEFORE updating
+        // `lastPresentedTime` or `totalDropped` so late async handlers cannot corrupt a new session.
+        let targetIdx: Int?
+        if let s = slot {
+            guard s.index >= 0 && s.index < samples.count && slotGenerations[s.index] == s.generation else {
+                return
+            }
+            targetIdx = s.index
+        } else if count > 0 {
+            targetIdx = (writeIndex + samples.count - 1) % samples.count
+        } else {
+            targetIdx = nil
+        }
         if lastPresentedTime > 0 {
+            // Reject out-of-order / non-monotonic presentation callbacks so the baseline never moves backwards
+            guard time > lastPresentedTime else { return }
             let deltaMs = (time - lastPresentedTime) * 1000.0
-            if deltaMs > 0.5 && deltaMs < 250.0 {
-                let prevIdx = (writeIndex + samples.count - 1) % samples.count
-                samples[prevIdx].presentedIntervalMs = deltaMs
-                let isDrop = deltaMs > max(18.0, expectedVsyncMs * 1.65)
-                samples[prevIdx].dropped = isDrop
-                if isDrop { totalDropped += 1 }
+            if deltaMs.isFinite && deltaMs > 0.5 {
+                let missed: Int
+                if deltaMs >= (safeVsync * 1.5 - 1e-6) {
+                    let rawMissed = floor((deltaMs / safeVsync) - 0.5 + 1e-9)
+                    if rawMissed.isFinite && rawMissed >= 1.0 {
+                        missed = Int(min(100_000.0, rawMissed))
+                    } else {
+                        missed = 1
+                    }
+                } else {
+                    missed = 0
+                }
+                if let idx = targetIdx {
+                    samples[idx].presentedIntervalMs = deltaMs
+                    samples[idx].dropped = (missed > 0)
+                }
+                if missed > 0 {
+                    totalDropped = min(Int.max - missed, totalDropped) + missed
+                }
             }
         }
         lastPresentedTime = time
@@ -116,6 +152,20 @@ public final class FrameTimingRing {
     public func resetPresentedBaseline() {
         lock.lock()
         lastPresentedTime = 0
+        lock.unlock()
+    }
+
+    /// Clears rolling samples, presentation baseline, and drop counters (useful at benchmark phase boundaries).
+    public func reset() {
+        lock.lock()
+        for i in 0..<samples.count {
+            samples[i] = FrameTimingSample()
+            slotGenerations[i] = 0
+        }
+        writeIndex = 0
+        count = 0
+        lastPresentedTime = 0
+        totalDropped = 0
         lock.unlock()
     }
 

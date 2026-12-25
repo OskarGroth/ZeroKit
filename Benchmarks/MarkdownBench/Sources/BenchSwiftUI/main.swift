@@ -175,8 +175,10 @@ final class SwiftUIBenchRunner: NSObject, NSApplicationDelegate {
     private var lastTick: CFTimeInterval = 0
     private var scrubIntervals: [Double] = []
     private var scrubWork: [Double] = []
+    private var scrubCPUWork: [Double] = []
     private var resizeIntervals: [Double] = []
     private var resizeWork: [Double] = []
+    private var resizeCPUWork: [Double] = []
     private var vsyncMs: Double = 16.667
     private var scrubDur: Double = 0
     private var resizeDur: Double = 0
@@ -257,6 +259,7 @@ final class SwiftUIBenchRunner: NSObject, NSApplicationDelegate {
         switch phase {
         case .scrub:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 scrubDur = elapsed
                 phase = .resize
@@ -265,17 +268,19 @@ final class SwiftUIBenchRunner: NSObject, NSApplicationDelegate {
                 tickIndex = 0
                 return
             }
-            if tickIndex > 1 { scrubIntervals.append(dtMs) }
             let frac: Float = (elapsed < 1.5) ? Float(0.5 - 0.5 * cos(elapsed * 4.2)) : teleports[max(0, Int((elapsed - 1.5) / 0.033333)) % teleports.count]
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             let targetRow = min(max(0, m.doc.blocks.count - 1), Int(frac * Float(max(1, m.doc.blocks.count - 1))))
             m.scrollTarget = targetRow
             host.layoutSubtreeIfNeeded()
             win.displayIfNeeded()
             scrubWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            scrubCPUWork.append(max(0.0, BenchTelemetry.threadCPUTimeMs() - c0))
 
         case .resize:
             let elapsed = now - phaseStart
+            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             if elapsed >= 3.0 {
                 resizeDur = elapsed
                 let f = win.frame
@@ -295,15 +300,16 @@ final class SwiftUIBenchRunner: NSObject, NSApplicationDelegate {
                 return
             }
             let wave = 0.5 - 0.5 * cos(elapsed * 3.4)
-            if tickIndex > 1 { resizeIntervals.append(dtMs) }
             let targetW = round(stageConfig.resizeMinW + wave * (stageConfig.resizeMaxW - stageConfig.resizeMinW))
             let f = win.frame
             let baseH = stageConfig.frame?.height ?? 760
             let w0 = CACurrentMediaTime()
+            let c0 = BenchTelemetry.threadCPUTimeMs()
             win.setFrame(NSRect(x: stageConfig.frame?.minX ?? f.minX, y: stageConfig.frame?.minY ?? f.minY, width: targetW, height: baseH), display: true, animate: false)
             host.layoutSubtreeIfNeeded()
             win.displayIfNeeded()
             resizeWork.append((CACurrentMediaTime() - w0) * 1000.0)
+            resizeCPUWork.append(max(0.0, BenchTelemetry.threadCPUTimeMs() - c0))
 
         case .settle:
             break
@@ -320,9 +326,9 @@ final class SwiftUIBenchRunner: NSObject, NSApplicationDelegate {
             blockCount: m.doc.blocks.count,
             coldOpenToFirstFrameMs: firstFrameMs,
             indexMs: m.doc.indexMs,
-            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, durationSec: scrubDur, vsyncMs: vsyncMs),
+            scrubPhase: FrameStats.compute(intervalsMs: scrubIntervals, workMs: scrubWork, cpuWorkMs: scrubCPUWork, durationSec: scrubDur, vsyncMs: vsyncMs),
             blankFrames: -1,
-            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, durationSec: resizeDur, vsyncMs: vsyncMs),
+            resizePhase: FrameStats.compute(intervalsMs: resizeIntervals, workMs: resizeWork, cpuWorkMs: resizeCPUWork, durationSec: resizeDur, vsyncMs: vsyncMs),
             searchMatches: searchMatches,
             searchMs: searchMs,
             nsViewCount: BenchTelemetry.countNSViews(in: window),

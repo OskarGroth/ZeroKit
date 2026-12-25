@@ -382,29 +382,55 @@ public struct FrameStats: Codable, Sendable {
     public let p95Ms: Double
     public let p99Ms: Double
     public let maxMs: Double
+    /// Unadjusted main-thread wall-clock callback duration across all frameworks (ms).
     public let workP50Ms: Double
     public let workP95Ms: Double
     public let workMaxMs: Double
+    /// Main-thread OS-kernel CPU execution time (`CLOCK_THREAD_CPUTIME_ID`) across all frameworks (ms).
+    public let cpuWorkP50Ms: Double
+    public let cpuWorkP95Ms: Double
+    public let cpuWorkMaxMs: Double
+    /// Estimated missed refresh intervals (`sum(floor(dt/vsync - 0.5))` for intervals `>= 1.5 * vsyncMs`).
     public let droppedFrames: Int
+    /// Count of individual frame intervals `>= 1.5 * vsyncMs`.
+    public let hitchEvents: Int
 
-    public static func compute(intervalsMs: [Double], workMs: [Double], durationSec: Double, vsyncMs: Double = 16.667) -> FrameStats {
-        let n = intervalsMs.count
-        guard n > 0 else {
-            return FrameStats(frames: 0, durationSec: durationSec, fps: 0, p50Ms: 0, p95Ms: 0, p99Ms: 0, maxMs: 0, workP50Ms: 0, workP95Ms: 0, workMaxMs: 0, droppedFrames: 0)
-        }
-        let sorted = intervalsMs.sorted()
-        let wSorted = workMs.sorted()
+    public static func compute(
+        intervalsMs: [Double],
+        workMs: [Double],
+        cpuWorkMs: [Double] = [],
+        durationSec: Double,
+        vsyncMs: Double = 16.667
+    ) -> FrameStats {
+        let validIntervals = intervalsMs.filter { $0.isFinite && $0 >= 0 }
+        let validWork = workMs.filter { $0.isFinite && $0 >= 0 }
+        let validCPU = cpuWorkMs.filter { $0.isFinite && $0 >= 0 }
+        let safeDur = (durationSec.isFinite && durationSec > 0) ? durationSec : 0.001
+
+        let sorted = validIntervals.sorted()
+        let wSorted = validWork.sorted()
+        let cSorted = validCPU.sorted()
         func pct(_ arr: [Double], _ p: Double) -> Double {
             guard !arr.isEmpty else { return 0 }
             return arr[min(arr.count - 1, max(0, Int((Double(arr.count - 1) * p).rounded())))]
         }
-        let completedFrames = max(workMs.count, n)
-        let dropThreshold = max(12.5, vsyncMs * 1.35)
-        let dropped = intervalsMs.filter { $0 > dropThreshold }.count
+
+        // Count explicitly completed frame submissions (if 0 work samples succeeded, FPS must be 0, never callback count)
+        let completedFrames = validWork.count
+        let safeVsync = (vsyncMs.isFinite && vsyncMs >= 1.0) ? vsyncMs : 16.667
+        let dropThreshold = safeVsync * 1.5 - 1e-6
+        var dropped = 0
+        var hitches = 0
+        for dt in validIntervals where dt >= dropThreshold {
+            hitches += 1
+            let rawMissed = floor((dt / safeVsync) - 0.5 + 1e-9)
+            let missed = (rawMissed.isFinite && rawMissed >= 1.0) ? Int(min(100_000.0, rawMissed)) : 1
+            dropped = min(Int.max - missed, dropped) + missed
+        }
         return FrameStats(
             frames: completedFrames,
-            durationSec: durationSec,
-            fps: Double(completedFrames) / max(0.001, durationSec),
+            durationSec: safeDur,
+            fps: completedFrames > 0 ? (Double(completedFrames) / safeDur) : 0,
             p50Ms: pct(sorted, 0.50),
             p95Ms: pct(sorted, 0.95),
             p99Ms: pct(sorted, 0.99),
@@ -412,7 +438,11 @@ public struct FrameStats: Codable, Sendable {
             workP50Ms: pct(wSorted, 0.50),
             workP95Ms: pct(wSorted, 0.95),
             workMaxMs: wSorted.last ?? 0,
-            droppedFrames: dropped
+            cpuWorkP50Ms: pct(cSorted, 0.50),
+            cpuWorkP95Ms: pct(cSorted, 0.95),
+            cpuWorkMaxMs: cSorted.last ?? 0,
+            droppedFrames: dropped,
+            hitchEvents: hitches
         )
     }
 }
@@ -436,6 +466,10 @@ public struct BenchRunReport: Codable, Sendable {
     public let presentedP95Ms: Double?
     public let presentedP99Ms: Double?
     public let presentedDroppedFrames: Int?
+    public let scrubAvgGpuMs: Double?
+    public let scrubP95GpuMs: Double?
+    public let avgGpuMs: Double?
+    public let p95GpuMs: Double?
 
     public init(
         framework: String,
@@ -455,7 +489,11 @@ public struct BenchRunReport: Codable, Sendable {
         presentedP50Ms: Double? = nil,
         presentedP95Ms: Double? = nil,
         presentedP99Ms: Double? = nil,
-        presentedDroppedFrames: Int? = nil
+        presentedDroppedFrames: Int? = nil,
+        scrubAvgGpuMs: Double? = nil,
+        scrubP95GpuMs: Double? = nil,
+        avgGpuMs: Double? = nil,
+        p95GpuMs: Double? = nil
     ) {
         self.framework = framework
         self.fixturePath = fixturePath
@@ -475,6 +513,10 @@ public struct BenchRunReport: Codable, Sendable {
         self.presentedP95Ms = presentedP95Ms
         self.presentedP99Ms = presentedP99Ms
         self.presentedDroppedFrames = presentedDroppedFrames
+        self.scrubAvgGpuMs = scrubAvgGpuMs
+        self.scrubP95GpuMs = scrubP95GpuMs
+        self.avgGpuMs = avgGpuMs
+        self.p95GpuMs = p95GpuMs
     }
 }
 
@@ -550,16 +592,27 @@ public enum BenchTelemetry {
         return WindowStageConfig(frame: frame, resizeMinW: minW, resizeMaxW: maxW, skipActivate: skipActivate)
     }
 
+    /// Returns the current thread's OS-kernel CPU execution time in milliseconds (`CLOCK_THREAD_CPUTIME_ID`).
+    /// Sleeping on kernel waits (such as `CAMetalLayer.nextDrawable()` or AppKit display locks) accrues 0 ms,
+    /// allowing identical, unadjusted CPU-work measurement across ZeroKit, AppKit, and SwiftUI.
+    public static func threadCPUTimeMs() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000.0
+    }
+
     public static func writeReport(_ report: BenchRunReport, to url: URL?) {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(report) {
+        do {
+            let data = try enc.encode(report)
             if let url {
-                try? data.write(to: url)
+                try data.write(to: url)
             }
             if let s = String(data: data, encoding: .utf8) {
                 print(s)
             }
+        } catch {
+            fputs("BenchTelemetry.writeReport error: \(error)\n", stderr)
+            exit(2)
         }
     }
 }

@@ -1715,7 +1715,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             drawable: drawable,
             presentsWithTransaction: effectiveSyncPresent,
             drawableWaitMs: drawableWaitMs,
-            expectedVsyncMs: vsyncMs
+            expectedVsyncMs: vsyncMs,
+            isIdleFinalFrame: isFinalIdleFrame
         )
         // Release transient GPU arrays on `scene` immediately after encode copies them to Metal ring
         // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).

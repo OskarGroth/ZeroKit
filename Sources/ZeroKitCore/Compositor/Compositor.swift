@@ -419,7 +419,8 @@ public final class Compositor {
         drawable: CAMetalDrawable,
         presentsWithTransaction: Bool = false,
         drawableWaitMs: Double = 0,
-        expectedVsyncMs: Double = 8.333
+        expectedVsyncMs: Double = 8.333,
+        isIdleFinalFrame: Bool = false
     ) -> PerfMetrics {
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             var skipped = lastMetrics
@@ -453,22 +454,29 @@ public final class Compositor {
         ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
 
-        #if !targetEnvironment(simulator)
-        if !presentsWithTransaction {
-            let ring = self.timingRing
-            drawable.addPresentedHandler { presentedDrawable in
-                ring.recordPresented(time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
-            }
-        }
-        #else
-        if !presentsWithTransaction {
-            timingRing.recordPresented(time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
-        }
-        #endif
-
         let retainedRefs = collectRetainedRefs(scene)
         let sem = self.inflightSemaphore
         let timingSlot = timingRing.reserveSubmissionSlot()
+
+        #if !targetEnvironment(simulator)
+        if !presentsWithTransaction && !isIdleFinalFrame {
+            let ring = self.timingRing
+            drawable.addPresentedHandler { presentedDrawable in
+                ring.recordPresented(slot: timingSlot, time: presentedDrawable.presentedTime, expectedVsyncMs: expectedVsyncMs)
+            }
+        } else {
+            // Both synchronous transaction resize and final idle frames break async presentation cadence;
+            // reset baseline so the next async presentation never produces phantom drops.
+            timingRing.resetPresentedBaseline()
+        }
+        #else
+        if !presentsWithTransaction && !isIdleFinalFrame {
+            timingRing.recordPresented(slot: timingSlot, time: CACurrentMediaTime(), expectedVsyncMs: expectedVsyncMs)
+        } else {
+            timingRing.resetPresentedBaseline()
+        }
+        #endif
+
         cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
             sem.signal()

@@ -2,6 +2,18 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [1.0.0] — 2026-12-25
+
+ZeroKit `v1.0.0` completes the 4-wave production architecture milestone (`v0.3.0` → `v0.4.0` → `v0.5.0` → `v1.0.0`): **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)** — verified across 99 automated tests, universal `arm64` + `x86_64` macOS builds, iOS Simulator, and an Apple-engineer-grade randomized multi-trial benchmark harness.
+
+- **Apple-Engineer-Proof Benchmark Lab (`Benchmarks/MarkdownBench` + `Benchmarks/run.sh`):**
+  - Rewrote `BenchAppKit` to remove all Auto Layout constraints in favor of manual `layout()` with flipped code-block containers, single-source-of-truth text-width geometry, `usesAutomaticRowHeights = false`, non-animated pixel-aligned visible row height reconciliation (`NSAnimationContext` `duration = 0`, never touching `tableView.bounds` inside `heightOfRow:`), and a bounded `NSCache` of styled `NSAttributedString`s (`AppKitMarkdownStyleCache`).
+  - Upgraded `Benchmarks/run.sh` to a **balanced Latin-square 3-trial median runner** persisting full hardware, macOS, Swift toolchain, display Hz, git commit + dirty state, fixture SHA-256 hashes, Latin-square schedule, per-phase GPU avg/p95 ms, structured failure statuses, and raw per-trial JSON into `Benchmarks/RESULTS.md` and `Benchmarks/results.json`.
+  - Added identical Darwin `clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)` main-thread CPU timing alongside unadjusted wall time across all three runners (`BenchZeroKit`, `BenchAppKit`, `BenchSwiftUI`), recorded terminal phase-crossing stalls before phase transitions, and snapshotted ZeroKit GPU timing and blank-frame counts cleanly at phase boundaries.
+- **Hardened Missed-Refresh-Interval Accounting (`FrameTimingRing` + `Compositor` + `BenchShared.FrameStats`):**
+  - Upgraded `FrameTimingRing.recordPresented(slot:time:expectedVsyncMs:)` and `FrameStats.compute` with finite/monotonic/overflow-safe estimated missed refresh interval accounting (`sum(floor(dt/vsync - 0.5))` for intervals `>= 1.5 * vsync`), generation-checked pipelined presentation slot attribution, `FrameTimingRing.reset()`, and `isIdleFinalFrame` gating in `Compositor.encode` so intentional 1.2s idle-suspend final frames never record false drops.
+  - Added `testWave21FrameTimingRingExactMissedVSyncAccounting` covering 60/120 Hz stalls, exact `1.5x` boundaries, NaN/Inf/out-of-order rejection, active >5s stalls, idle baseline reset, and `reset()` (99/99 tests passing).
+
 ## [0.5.0] — 2026-12-25
 
 - **Unified Composable `shadcn` Control Kit (`ZeroKitRecipes/Controls/ZeroKitComponents.swift`):**
