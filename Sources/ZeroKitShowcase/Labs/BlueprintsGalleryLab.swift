@@ -56,6 +56,7 @@ public final class BlueprintsGalleryLab {
     public let settings = SettingsWindowBlueprint(initialTheme: .apple)
     public let kanban = KanbanBoardBlueprint()
     public let editor = LargeTextEditorBlueprint(initialText: LargeTextEditorBlueprint.sampleDocument(lineCount: 25_000))
+    public lazy var editorTextInputBridge = LargeEditorTextInputBridge(editor: editor)
     public let nodeGraph = InfiniteCanvasNodeGraphBlueprint()
     public let splitInspector = SplitInspectorBlueprint()
     public let formControls = FormControlsBlueprint()
@@ -215,6 +216,9 @@ public final class BlueprintsGalleryLab {
         if id.hasPrefix("bp_gal_tab_") {
             let raw = String(id.dropFirst("bp_gal_tab_".count))
             if let bp = ActiveBlueprint(rawValue: raw) {
+                if active == .editor && bp != .editor {
+                    editor.unmarkText()
+                }
                 cancelActiveGestures()
                 active = bp
                 return true
@@ -244,7 +248,7 @@ public final class BlueprintsGalleryLab {
         case .kanban:
             return kanban.handlePointerDown(at: pointPt)
         case .editor:
-            return editor.handlePointerDown(at: pointPt, modifiers: modifiers)
+            return editor.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
         case .nodeGraph:
             return nodeGraph.handlePointerDown(at: pointPt, modifiers: modifiers)
         case .splitInspector:
@@ -368,11 +372,245 @@ public final class BlueprintsGalleryLab {
         switch active {
         case .dataTable: return dataTable.handleKeyDown(event)
         case .kanban: return kanban.handleKeyDown(event)
-        case .editor: return editor.handleKeyDown(event)
+        case .editor:
+            // Route Command edit/undo/clipboard chords directly; let ZeroKitCanvasView's NSTextInputClient
+            // (`interpretKeyEvents` -> `editorTextInputBridge`) drive CJK/IME, dead keys, Emoji, and editing selectors!
+            if event.modifiers.contains(.command) {
+                let lower = event.charactersIgnoringModifiers.lowercased()
+                let hasShift = event.modifiers.contains(.shift)
+                switch lower {
+                case "z":
+                    return hasShift ? editor.redo() : editor.undo()
+                case "a":
+                    editor.selectAll()
+                    return true
+                case "c":
+                    let sel = editor.selectedText()
+                    guard !sel.isEmpty else { return true }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(sel, forType: .string)
+                    return true
+                case "x":
+                    if let cut = editor.cutSelectedText() {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(cut, forType: .string)
+                    }
+                    return true
+                case "v":
+                    if let str = NSPasteboard.general.string(forType: .string), !str.isEmpty {
+                        editor.insertCommittedText(str)
+                    }
+                    return true
+                default:
+                    return false
+                }
+            }
+            return false
         case .nodeGraph: return nodeGraph.handleKeyDown(event)
         case .splitInspector: return splitInspector.handleKeyDown(event)
         case .formControls: return formControls.handleKeyDown(event, focusedID: focusedID)
         case .settings: return false
+        }
+    }
+}
+
+/// Bridges pure-`ZeroKitCore` `LargeTextEditorBlueprint` into macOS `NSTextInputClient`
+/// (`ZeroKitTextInputDelegate`) for full CJK/Japanese/Korean IME, dead keys, Emoji picker,
+/// candidate-window positioning, and native Edit menu actions.
+@MainActor
+public final class LargeEditorTextInputBridge: ZeroKitTextInputDelegate {
+    public let editor: LargeTextEditorBlueprint
+
+    public init(editor: LargeTextEditorBlueprint) {
+        self.editor = editor
+    }
+
+    public var activeTextRegionID: String? { "zk_large_editor" }
+    public var textFieldRectPt: CGRect? { editor.bodyRectPt }
+    public var currentText: String {
+        // Keep VoiceOver/NSTextInputClient responsive on huge files by capping full-string export
+        let len = min(editor.buffer.utf16Length, 65_536)
+        return editor.buffer.substring(utf16Range: 0..<len)
+    }
+
+    public func insertText(_ string: String, replacementRange: NSRange) {
+        let rep: Range<Int>? = (replacementRange.location != NSNotFound)
+            ? replacementRange.location..<(replacementRange.location + replacementRange.length)
+            : nil
+        editor.insertCommittedText(string, replacementRangeUTF16: rep)
+    }
+
+    public func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange) {
+        setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange, clauses: [])
+    }
+
+    public func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan]) {
+        let rep: Range<Int>? = (replacementRange.location != NSNotFound)
+            ? replacementRange.location..<(replacementRange.location + replacementRange.length)
+            : nil
+        let relStart = selectedRange.location == NSNotFound ? string.utf16.count : max(0, selectedRange.location)
+        let relEnd = relStart + max(0, selectedRange.length)
+        editor.setMarkedText(string, selectedRangeRelative: relStart..<relEnd, replacementRangeUTF16: rep, clauses: clauses)
+    }
+
+    public func unmarkText() {
+        editor.unmarkText()
+    }
+
+    public func discardMarkedText() {
+        editor.discardMarkedText()
+    }
+
+    public func selectedRange() -> NSRange {
+        let sel = editor.selectionUTF16
+        return NSRange(location: sel.lowerBound, length: sel.count)
+    }
+
+    public func markedRange() -> NSRange {
+        guard let m = editor.markedRangeUTF16 else { return NSRange(location: NSNotFound, length: 0) }
+        return NSRange(location: m.lowerBound, length: m.count)
+    }
+
+    public func hasMarkedText() -> Bool {
+        editor.hasMarkedText
+    }
+
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        guard range.location != NSNotFound else { return nil }
+        let total = editor.buffer.utf16Length
+        let lo = max(0, min(total, range.location))
+        let hi = max(lo, min(total, range.location + min(range.length, 4096)))
+        actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+        guard hi > lo else { return NSAttributedString(string: "") }
+        return NSAttributedString(string: editor.buffer.substring(utf16Range: lo..<hi))
+    }
+
+    public func firstRectInViewPt(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> CGRect {
+        let total = editor.buffer.utf16Length
+        let lo = (range.location == NSNotFound) ? editor.caretUTF16 : max(0, min(total, range.location))
+        let hi = max(lo, min(total, lo + max(0, range.length)))
+        actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+        return editor.firstRectPt(forUTF16Range: lo..<hi)
+    }
+
+    public func characterIndexInViewPt(for pointPt: CGPoint) -> Int {
+        editor.utf16Offset(atViewPt: pointPt)
+    }
+
+    public func setSelectedRange(_ range: NSRange) {
+        guard range.location != NSNotFound else { return }
+        editor.setSelection(utf16Range: range.location..<(range.location + max(0, range.length)))
+    }
+
+    public func replaceAllText(_ text: String) {
+        editor.unmarkText()
+        editor.buffer.replace(utf16Range: 0..<editor.buffer.utf16Length, with: text, recordUndo: true)
+        editor.setSelection(utf16Range: text.utf16.count..<text.utf16.count)
+    }
+
+    public func handleSubmit() -> Bool {
+        editor.insertCommittedText("\n")
+        return true
+    }
+
+    public func handleEditorCommand(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.deleteBackward(_:)):
+            editor.deleteBackward(); return true
+        case #selector(NSResponder.deleteForward(_:)):
+            editor.deleteForward(); return true
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            editor.insertCommittedText("\n"); return true
+        case #selector(NSResponder.insertTab(_:)):
+            editor.insertCommittedText("    "); return true
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveBackward(_:)):
+            editor.moveCaretHorizontal(delta: -1, extendingSelection: false); return true
+        case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveForward(_:)):
+            editor.moveCaretHorizontal(delta: 1, extendingSelection: false); return true
+        case #selector(NSResponder.moveLeftAndModifySelection(_:)), #selector(NSResponder.moveBackwardAndModifySelection(_:)):
+            editor.moveCaretHorizontal(delta: -1, extendingSelection: true); return true
+        case #selector(NSResponder.moveRightAndModifySelection(_:)), #selector(NSResponder.moveForwardAndModifySelection(_:)):
+            editor.moveCaretHorizontal(delta: 1, extendingSelection: true); return true
+        case #selector(NSResponder.moveUp(_:)):
+            editor.moveCaretVertical(deltaLines: -1, extendingSelection: false); return true
+        case #selector(NSResponder.moveDown(_:)):
+            editor.moveCaretVertical(deltaLines: 1, extendingSelection: false); return true
+        case #selector(NSResponder.moveUpAndModifySelection(_:)):
+            editor.moveCaretVertical(deltaLines: -1, extendingSelection: true); return true
+        case #selector(NSResponder.moveDownAndModifySelection(_:)):
+            editor.moveCaretVertical(deltaLines: 1, extendingSelection: true); return true
+        case #selector(NSResponder.moveToBeginningOfLine(_:)), #selector(NSResponder.moveToLeftEndOfLine(_:)):
+            editor.moveCaretToLineBoundary(end: false, extendingSelection: false); return true
+        case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)):
+            editor.moveCaretToLineBoundary(end: true, extendingSelection: false); return true
+        case #selector(NSResponder.moveToBeginningOfLineAndModifySelection(_:)), #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)):
+            editor.moveCaretToLineBoundary(end: false, extendingSelection: true); return true
+        case #selector(NSResponder.moveToEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)):
+            editor.moveCaretToLineBoundary(end: true, extendingSelection: true); return true
+        case #selector(NSResponder.moveToBeginningOfDocument(_:)):
+            editor.moveCaretToDocumentBoundary(end: false, extendingSelection: false); return true
+        case #selector(NSResponder.moveToEndOfDocument(_:)):
+            editor.moveCaretToDocumentBoundary(end: true, extendingSelection: false); return true
+        case #selector(NSResponder.moveToBeginningOfDocumentAndModifySelection(_:)):
+            editor.moveCaretToDocumentBoundary(end: false, extendingSelection: true); return true
+        case #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)):
+            editor.moveCaretToDocumentBoundary(end: true, extendingSelection: true); return true
+        case #selector(NSResponder.selectAll(_:)):
+            editor.selectAll(); return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            if editor.hasMarkedText {
+                editor.discardMarkedText()
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    public func canPerformEditMenuAction(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSText.cut(_:)), #selector(NSText.copy(_:)):
+            return !editor.selectionUTF16.isEmpty
+        case #selector(NSText.paste(_:)):
+            return NSPasteboard.general.string(forType: .string)?.isEmpty == false
+        case #selector(NSText.selectAll(_:)):
+            return editor.buffer.utf16Length > 0
+        case #selector(ZeroKitCanvasView.undo(_:)):
+            return editor.buffer.canUndo
+        case #selector(ZeroKitCanvasView.redo(_:)):
+            return editor.buffer.canRedo
+        default:
+            return false
+        }
+    }
+
+    public func handleEditMenuAction(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSText.cut(_:)):
+            guard let cut = editor.cutSelectedText() else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(cut, forType: .string)
+            return true
+        case #selector(NSText.copy(_:)):
+            let sel = editor.selectedText()
+            guard !sel.isEmpty else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(sel, forType: .string)
+            return true
+        case #selector(NSText.paste(_:)):
+            guard let str = NSPasteboard.general.string(forType: .string), !str.isEmpty else { return false }
+            editor.insertCommittedText(str)
+            return true
+        case #selector(NSText.selectAll(_:)):
+            editor.selectAll()
+            return true
+        case #selector(ZeroKitCanvasView.undo(_:)):
+            return editor.undo()
+        case #selector(ZeroKitCanvasView.redo(_:)):
+            return editor.redo()
+        default:
+            return false
         }
     }
 }

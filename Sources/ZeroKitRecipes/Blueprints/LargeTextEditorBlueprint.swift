@@ -18,8 +18,20 @@ public final class LargeTextEditorBlueprint {
     /// Current caret/selection in UTF-16 code units.
     public private(set) var selectionUTF16: Range<Int> = 0..<0
     public private(set) var anchorUTF16: Int = 0
+    /// Active IME marked-text composition span in UTF-16 code units (`nil` when no composition is active).
+    public private(set) var markedRangeUTF16: Range<Int>? = nil
+    /// Optional clause underlines provided by CJK/Japanese/Korean IMEs.
+    public private(set) var markedClauses: [MarkedClauseSpan] = []
+    public var hasMarkedText: Bool { markedRangeUTF16 != nil }
+    private var preMarkedSavedSelection: Range<Int>? = nil
+    private var preMarkedReplacedRange: Range<Int>? = nil
+    private var preMarkedReplacedText: String? = nil
+
     public var caretUTF16: Int {
         anchorUTF16 == selectionUTF16.lowerBound ? selectionUTF16.upperBound : selectionUTF16.lowerBound
+    }
+    public var bodyRectPt: CGRect {
+        CGRect(x: lastBoundsPt.minX, y: lastBoundsPt.minY, width: lastBoundsPt.width, height: max(0, lastBoundsPt.height - 28))
     }
 
     public var fontSizePt: CGFloat = 13.0
@@ -93,18 +105,220 @@ public final class LargeTextEditorBlueprint {
     }
 
     public func selectAll() {
+        unmarkText()
         selectionUTF16 = 0..<buffer.utf16Length
         anchorUTF16 = 0
     }
 
-    public func insertText(_ text: String) {
-        guard !text.isEmpty else { return }
+    public func selectedText() -> String {
+        guard !selectionUTF16.isEmpty else { return "" }
+        return buffer.substring(utf16Range: selectionUTF16)
+    }
+
+    @discardableResult
+    public func cutSelectedText() -> String? {
+        unmarkText()
+        guard !selectionUTF16.isEmpty else { return nil }
+        let cut = buffer.substring(utf16Range: selectionUTF16)
         let start = selectionUTF16.lowerBound
-        buffer.replace(utf16Range: selectionUTF16, with: text)
+        buffer.delete(utf16Range: selectionUTF16)
+        selectionUTF16 = start..<start
+        anchorUTF16 = start
+        ensureCaretVisible()
+        return cut
+    }
+
+    /// Full UTF-16 IME marked-text update (CJK Pinyin/Hiragana/Hangul, dead keys, Emoji).
+    /// Passing an empty `text` cancels the active composition and restores pre-composition text without polluting undo history.
+    public func setMarkedText(
+        _ text: String,
+        selectedRangeRelative: Range<Int>,
+        replacementRangeUTF16: Range<Int>? = nil,
+        clauses: [MarkedClauseSpan] = []
+    ) {
+        if text.isEmpty {
+            discardMarkedText()
+            return
+        }
+        let targetRange: Range<Int>
+        if let activeMarked = markedRangeUTF16 {
+            targetRange = activeMarked
+        } else {
+            let raw = replacementRangeUTF16 ?? selectionUTF16
+            let lo = buffer.snapToUnicodeScalarBoundary(max(0, min(buffer.utf16Length, raw.lowerBound)))
+            let hi = max(lo, buffer.snapUpperBoundToUnicodeScalarBoundary(max(lo, min(buffer.utf16Length, raw.upperBound))))
+            preMarkedSavedSelection = selectionUTF16
+            preMarkedReplacedRange = lo..<hi
+            preMarkedReplacedText = buffer.substring(utf16Range: lo..<hi)
+            targetRange = lo..<hi
+        }
+        let start = targetRange.lowerBound
+        buffer.replace(utf16Range: targetRange, with: text, recordUndo: false)
+        let len = text.utf16.count
+        markedRangeUTF16 = start..<(start + len)
+        markedClauses = clauses
+        let relLo = max(0, min(len, selectedRangeRelative.lowerBound))
+        let relHi = max(relLo, min(len, selectedRangeRelative.upperBound))
+        setSelection(utf16Range: (start + relLo)..<(start + relHi), anchor: start + relLo)
+        ensureCaretVisible()
+    }
+
+    /// Commits text from macOS/iOS IME (`insertText(_:replacementRange:)`) as a single undoable piece-table edit.
+    public func insertCommittedText(_ text: String, replacementRangeUTF16: Range<Int>? = nil) {
+        let targetRange: Range<Int>
+        if let activeMarked = markedRangeUTF16 {
+            // Restore original pre-composition buffer silently, then apply one clean undoable replace
+            let origText = preMarkedReplacedText ?? ""
+            let origStart = preMarkedReplacedRange?.lowerBound ?? activeMarked.lowerBound
+            buffer.replace(utf16Range: activeMarked, with: origText, recordUndo: false)
+            targetRange = origStart..<(origStart + origText.utf16.count)
+            markedRangeUTF16 = nil
+            markedClauses.removeAll(keepingCapacity: true)
+            preMarkedSavedSelection = nil
+            preMarkedReplacedRange = nil
+            preMarkedReplacedText = nil
+        } else {
+            let raw = replacementRangeUTF16 ?? selectionUTF16
+            let lo = buffer.snapToUnicodeScalarBoundary(max(0, min(buffer.utf16Length, raw.lowerBound)))
+            let hi = max(lo, buffer.snapUpperBoundToUnicodeScalarBoundary(max(lo, min(buffer.utf16Length, raw.upperBound))))
+            targetRange = lo..<hi
+        }
+        let start = targetRange.lowerBound
+        buffer.replace(utf16Range: targetRange, with: text, recordUndo: true)
         let nextPos = min(buffer.utf16Length, start + text.utf16.count)
         selectionUTF16 = nextPos..<nextPos
         anchorUTF16 = nextPos
         ensureCaretVisible()
+    }
+
+    /// Commits any in-progress IME composition in place as a single undoable edit.
+    public func unmarkText() {
+        guard let activeMarked = markedRangeUTF16 else { return }
+        let committed = buffer.substring(utf16Range: activeMarked)
+        let origText = preMarkedReplacedText ?? ""
+        let origStart = preMarkedReplacedRange?.lowerBound ?? activeMarked.lowerBound
+        buffer.replace(utf16Range: activeMarked, with: origText, recordUndo: false)
+        let origRange = origStart..<(origStart + origText.utf16.count)
+        buffer.replace(utf16Range: origRange, with: committed, recordUndo: true)
+        let nextPos = min(buffer.utf16Length, origStart + committed.utf16.count)
+        markedRangeUTF16 = nil
+        markedClauses.removeAll(keepingCapacity: true)
+        preMarkedSavedSelection = nil
+        preMarkedReplacedRange = nil
+        preMarkedReplacedText = nil
+        selectionUTF16 = nextPos..<nextPos
+        anchorUTF16 = nextPos
+    }
+
+    /// Cancels an active IME composition (e.g. Escape) and restores pre-composition text & selection.
+    public func discardMarkedText() {
+        guard let activeMarked = markedRangeUTF16 else { return }
+        let origText = preMarkedReplacedText ?? ""
+        let savedSel = preMarkedSavedSelection
+        let origStart = preMarkedReplacedRange?.lowerBound ?? activeMarked.lowerBound
+        buffer.replace(utf16Range: activeMarked, with: origText, recordUndo: false)
+        markedRangeUTF16 = nil
+        markedClauses.removeAll(keepingCapacity: true)
+        preMarkedSavedSelection = nil
+        preMarkedReplacedRange = nil
+        preMarkedReplacedText = nil
+        if let sel = savedSel {
+            setSelection(utf16Range: sel, anchor: sel.lowerBound)
+        } else {
+            let pos = min(buffer.utf16Length, origStart + origText.utf16.count)
+            selectionUTF16 = pos..<pos
+            anchorUTF16 = pos
+        }
+    }
+
+    public func moveCaretToLineBoundary(end: Bool, extendingSelection: Bool = false) {
+        let lc = buffer.lineAndColumn(forUTF16Offset: caretUTF16)
+        let lr = buffer.lineRange(forLine: lc.line)
+        let target = end ? lr.upperBound : lr.lowerBound
+        if extendingSelection {
+            selectionUTF16 = min(anchorUTF16, target)..<max(anchorUTF16, target)
+        } else {
+            selectionUTF16 = target..<target
+            anchorUTF16 = target
+        }
+        ensureCaretVisible()
+    }
+
+    public func moveCaretToDocumentBoundary(end: Bool, extendingSelection: Bool = false) {
+        let target = end ? buffer.utf16Length : 0
+        if extendingSelection {
+            selectionUTF16 = min(anchorUTF16, target)..<max(anchorUTF16, target)
+        } else {
+            selectionUTF16 = target..<target
+            anchorUTF16 = target
+        }
+        ensureCaretVisible()
+    }
+
+    /// Computes the exact view-point bounding rect for a UTF-16 range (used for macOS IME candidate windows & Look Up popovers).
+    public func firstRectPt(forUTF16Range rawRange: Range<Int>) -> CGRect {
+        let clampedLo = max(0, min(buffer.utf16Length, rawRange.lowerBound))
+        let clampedHi = max(clampedLo, min(buffer.utf16Length, rawRange.upperBound))
+        let lc = buffer.lineAndColumn(forUTF16Offset: clampedLo)
+        let lineRange = buffer.lineRange(forLine: lc.line)
+        let lineText = buffer.substring(utf16Range: lineRange)
+        let col0 = max(0, clampedLo - lineRange.lowerBound)
+        let col1 = max(col0, min(lineRange.count, clampedHi - lineRange.lowerBound))
+        let textStartX = lastBoundsPt.minX + lastGutterWidthPt + 12
+        let y = lastBoundsPt.minY + 8 + CGFloat(lc.line) * lineHeightPt - CGFloat(scrollY.offset)
+        let x0: CGFloat
+        let x1: CGFloat
+        if let atlas = lastAtlas {
+            x0 = atlas.xOffset(in: lineText, utf16Index: col0, role: .mono, sizePt: fontSizePt)
+            x1 = atlas.xOffset(in: lineText, utf16Index: col1, role: .mono, sizePt: fontSizePt)
+        } else {
+            let cellW = fontSizePt * 0.6
+            x0 = CGFloat(col0) * cellW
+            x1 = CGFloat(col1) * cellW
+        }
+        return CGRect(x: textStartX + x0, y: y, width: max(2, x1 - x0), height: lineHeightPt)
+    }
+
+    public func utf16Offset(atViewPt pt: CGPoint) -> Int {
+        utf16Offset(atScreenPt: pt)
+    }
+
+    @discardableResult
+    public func selectWord(atScreenPt pt: CGPoint) -> (word: String, rectPt: CGRect)? {
+        let off = utf16Offset(atScreenPt: pt)
+        let lc = buffer.lineAndColumn(forUTF16Offset: off)
+        let lineRange = buffer.lineRange(forLine: lc.line)
+        let lineText = buffer.substring(utf16Range: lineRange) as NSString
+        guard lineText.length > 0 else { return nil }
+        let localCol = max(0, min(lineText.length - 1, off - lineRange.lowerBound))
+        let wordChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))
+        func isWordChar(at idx: Int) -> Bool {
+            let u = lineText.character(at: idx)
+            if let s = UnicodeScalar(u) { return wordChars.contains(s) }
+            return u >= 0xD800 // surrogate pair (emoji/CJK ext)
+        }
+        guard isWordChar(at: localCol) else { return nil }
+        var lo = localCol
+        while lo > 0 && isWordChar(at: lo - 1) { lo -= 1 }
+        var hi = localCol + 1
+        while hi < lineText.length && isWordChar(at: hi) { hi += 1 }
+        let docLo = lineRange.lowerBound + lo
+        let docHi = lineRange.lowerBound + hi
+        setSelection(utf16Range: docLo..<docHi, anchor: docLo)
+        let word = lineText.substring(with: NSRange(location: lo, length: hi - lo))
+        return (word, firstRectPt(forUTF16Range: docLo..<docHi))
+    }
+
+    public func selectLine(atScreenPt pt: CGPoint) {
+        let off = utf16Offset(atScreenPt: pt)
+        let lc = buffer.lineAndColumn(forUTF16Offset: off)
+        let lineRange = buffer.lineRange(forLine: lc.line)
+        setSelection(utf16Range: lineRange, anchor: lineRange.lowerBound)
+    }
+
+    public func insertText(_ text: String) {
+        guard !text.isEmpty else { return }
+        insertCommittedText(text)
     }
 
     public func deleteBackward() {
@@ -285,9 +499,21 @@ public final class LargeTextEditorBlueprint {
     }
 
     @discardableResult
-    public func handlePointerDown(at screenPt: CGPoint, modifiers: KeyModifiers = []) -> Bool {
+    public func handlePointerDown(at screenPt: CGPoint, clickCount: Int = 1, modifiers: KeyModifiers = []) -> Bool {
         let bodyRect = CGRect(x: lastBoundsPt.minX, y: lastBoundsPt.minY, width: lastBoundsPt.width, height: max(0, lastBoundsPt.height - 28))
         guard bodyRect.contains(screenPt) else { return false }
+        unmarkText()
+        if clickCount >= 3 {
+            selectLine(atScreenPt: screenPt)
+            isDraggingSelection = false
+            return true
+        }
+        if clickCount == 2 {
+            if selectWord(atScreenPt: screenPt) != nil {
+                isDraggingSelection = false
+                return true
+            }
+        }
         let off = utf16Offset(atScreenPt: screenPt)
         if modifiers.contains(.shift) {
             setSelection(utf16Range: min(anchorUTF16, off)..<max(anchorUTF16, off), anchor: anchorUTF16)
@@ -416,6 +642,27 @@ public final class LargeTextEditorBlueprint {
                 )
             }
 
+            // Native IME marked-text composition underline (thin base underline + thick accent active clause)
+            if let marked = markedRangeUTF16 {
+                let mLo = max(marked.lowerBound, lineRange.lowerBound)
+                let mHi = min(marked.upperBound, lineRange.upperBound)
+                if mHi > mLo {
+                    let mx0 = ctx.atlas.xOffset(in: lineText, utf16Index: max(0, mLo - lineRange.lowerBound), role: .mono, sizePt: fontSizePt)
+                    let mx1 = ctx.atlas.xOffset(in: lineText, utf16Index: max(0, mHi - lineRange.lowerBound), role: .mono, sizePt: fontSizePt)
+                    let uw = max(4, mx1 - mx0)
+                    ctx.addRect(CGRect(x: textStartX + mx0, y: y + lineHeightPt - 2.5, width: uw, height: 1.25), radiusPt: 0.5, fill: ctx.palette.textSecondary, clipPt: bodyRect, layer: .overlay)
+                    for clause in markedClauses where clause.isActive {
+                        let cLo = max(marked.lowerBound + clause.relativeUTF16Range.lowerBound, lineRange.lowerBound)
+                        let cHi = min(marked.lowerBound + clause.relativeUTF16Range.upperBound, lineRange.upperBound)
+                        if cHi > cLo {
+                            let cx0 = ctx.atlas.xOffset(in: lineText, utf16Index: max(0, cLo - lineRange.lowerBound), role: .mono, sizePt: fontSizePt)
+                            let cx1 = ctx.atlas.xOffset(in: lineText, utf16Index: max(0, cHi - lineRange.lowerBound), role: .mono, sizePt: fontSizePt)
+                            ctx.addRect(CGRect(x: textStartX + cx0, y: y + lineHeightPt - 3.0, width: max(4, cx1 - cx0), height: 2.25), radiusPt: 1.0, fill: ctx.palette.accent, clipPt: bodyRect, layer: .overlay)
+                        }
+                    }
+                }
+            }
+
             if showCaret && lineIdx == caretLC.line {
                 let cx = ctx.atlas.xOffset(in: lineText, utf16Index: caretLC.column, role: .mono, sizePt: fontSizePt)
                 ctx.addRect(CGRect(x: textStartX + cx, y: y + 2, width: 1.8, height: lineHeightPt - 4), radiusPt: 1, fill: ctx.palette.accent, clipPt: bodyRect, layer: .overlay)
@@ -427,7 +674,8 @@ public final class LargeTextEditorBlueprint {
         let footerRect = CGRect(x: boundsPt.minX, y: bodyRect.maxY, width: boundsPt.width, height: footerH)
         ctx.addRect(footerRect, radiusPt: 0, fill: ctx.palette.canvasBg, clipPt: boundsPt, layer: .baseChrome)
         ctx.addRect(CGRect(x: footerRect.minX, y: footerRect.minY, width: footerRect.width, height: 1), radiusPt: 0, fill: ctx.palette.border, clipPt: boundsPt, layer: .baseChrome)
-        let status = "Ln \(caretLC.line + 1), Col \(caretLC.column + 1)  ·  \(buffer.lineCount) lines  ·  \(buffer.pieceCount) pieces  ·  UTF-16 (\(buffer.utf16Length))"
+        let imeTag = hasMarkedText ? "  ·  IME Active" : ""
+        let status = "Ln \(caretLC.line + 1), Col \(caretLC.column + 1)  ·  \(buffer.lineCount) lines  ·  \(buffer.pieceCount) pieces  ·  UTF-16 (\(buffer.utf16Length))\(imeTag)"
         ctx.drawText(status, xPt: Float(footerRect.minX + 12), yPt: Float(footerRect.minY + 7), role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: footerRect.width - 24, clipPt: footerRect, layer: .baseChrome)
 
         ctx.registerHit(HitRegion(
@@ -437,7 +685,9 @@ public final class LargeTextEditorBlueprint {
             zOrder: 20,
             role: .textArea,
             label: "Code Editor",
-            value: "Line \(caretLC.line + 1) of \(buffer.lineCount)"
+            value: "Line \(caretLC.line + 1) of \(buffer.lineCount)",
+            supportsContextMenu: true,
+            cursor: .iBeam
         ))
     }
 }

@@ -275,8 +275,10 @@ public final class InfiniteCanvasNodeGraphBlueprint {
         // Mode 11 Analytical Cubic Bezier Edges (culled via padded control-point convex-hull AABB)
         let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let z = CGFloat(camera.zoom)
-        let strokeW = max(1.25, 2.25 * camera.zoom)
-        let glowR = 2.0 * camera.zoom
+        let zoomSqrt = sqrtf(max(0.1, camera.zoom))
+        // Sub-linear zoom scaling keeps wires crisp and glow tight in screen space (no bloated bloom at 400%+ zoom!)
+        let strokeW = min(4.5, max(1.25, 2.15 * zoomSqrt))
+        let glowR = min(2.2, max(0.75, 1.45 * zoomSqrt))
         let edgePad = CGFloat(strokeW + glowR * 2.6 + 6.0)
         for edge in edges {
             guard let a = byID[edge.fromNodeID], let b = byID[edge.toNodeID] else { continue }
@@ -325,8 +327,8 @@ public final class InfiniteCanvasNodeGraphBlueprint {
                 ctx.drawText(node.title, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad), role: .semibold, sizePt: max(9, 13 * z), color: gPrim.color, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome, vibrancy: gPrim.vibrancy)
                 ctx.drawText(node.subtitle, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad + 20 * z), role: .regular, sizePt: max(8, 10.5 * z), color: ctx.palette.textSecondary, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome)
             }
-            // Input / output port dots
-            let portR = max(3.5, 5.0 * z)
+            // Input / output port dots (sub-linear zoom cap so ports stay refined when deeply zoomed in)
+            let portR = min(8.5, max(3.5, 5.0 * CGFloat(zoomSqrt)))
             let inPt = CGPoint(x: rect.minX, y: rect.midY)
             let outPt = CGPoint(x: rect.maxX, y: rect.midY)
             ctx.addRect(CGRect(x: inPt.x - portR, y: inPt.y - portR, width: portR * 2, height: portR * 2), radiusPt: Float(portR), fill: ctx.palette.surface, border: node.accent, borderWidthPt: 1.5, clipPt: boundsPt, layer: .glassChrome)

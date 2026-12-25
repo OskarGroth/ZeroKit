@@ -198,6 +198,7 @@ public final class ShowcaseController: ZeroKitPageController {
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
     public var showTelemetryPopover: Bool = false
+    private var lastTelemetryPopoverRect: CGRect? = nil
     private var cachedMemUsage: (rssMB: Double, footprintMB: Double) = (0, 0)
     private var lastMemSampleTime: CFTimeInterval = 0
     public var showCommandPalette: Bool = false
@@ -755,12 +756,19 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.setBackdropAlpha(0.0)
         }
         // Global Metal DevTools Inspector Overlay (⌥⌘I) — suppressed while modal Command Palette is open,
-        // and anchored inside the Metal left half whenever a right-half SwiftUI comparison twin is mounted.
+        // anchored inside the Metal left half whenever a right-half SwiftUI comparison twin is mounted,
+        // and automatically offset away from Performance & Power when both HUDs are open.
         if inspectorOverlay.isEnabled && !showCommandPalette {
             let inspVP: CGSize = (hostWindow != nil && swiftUIModel.mode != .hidden)
                 ? CGSize(width: max(260, viewportPt.width * 0.5), height: viewportPt.height)
                 : viewportPt
-            inspectorOverlay.draw(into: ctx, viewportPt: inspVP, hoveredID: hoveredID, pointerPt: pointerPt)
+            inspectorOverlay.draw(
+                into: ctx,
+                viewportPt: inspVP,
+                hoveredID: hoveredID,
+                pointerPt: pointerPt,
+                avoidBottomRightRectPt: showTelemetryPopover ? lastTelemetryPopoverRect : nil
+            )
         }
     }
 
@@ -2236,8 +2244,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         let detailsW: CGFloat = 84
+        let inspectorW: CGFloat = 94
         let detailsH: CGFloat = isSnowFooter ? 22 : 24
         let detailsRect = CGRect(x: barRect.maxX - detailsW - 14, y: barRect.midY - detailsH * 0.5, width: detailsW, height: detailsH)
+        let inspectorBtnRect = CGRect(x: detailsRect.minX - inspectorW - 8, y: barRect.midY - detailsH * 0.5, width: inspectorW, height: detailsH)
         let zkText = totalNSViews == 1 ? "ZeroKit: 1 NSView" : "Window: \(totalNSViews) NSViews"
         let metricsStr = "·   \(timingLabel)   ·   \(m.drawCalls) Draws   ·   \(String(format: "%.0f MB RSS", mem.rssMB))"
         let pillMinX = barRect.minX + 6
@@ -2252,13 +2262,28 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return ceil(w + 14) // symmetric right padding inside floating pill
         }()
-        let maxPillW = max(240, detailsRect.minX - pillMinX - 14)
-        let telemetryPillRect = CGRect(x: pillMinX, y: barRect.minY + 4, width: min(maxPillW, max(240, measuredTelemetryW)), height: 32)
+        let maxPillW = max(220, inspectorBtnRect.minX - pillMinX - 14)
+        let telemetryPillRect = CGRect(x: pillMinX, y: barRect.minY + 4, width: min(maxPillW, max(220, measuredTelemetryW)), height: 32)
         if !windowShatter.isActive {
             lastFooterBodyRects = [
                 "telemetry_pill": telemetryPillRect,
+                "inspector_pill": inspectorBtnRect,
                 "details_pill": detailsRect
             ]
+        }
+        windowShatter.wrap(ctx: ctx, id: "inspector_pill", homeRectPt: inspectorBtnRect) {
+            ctx.eraButton(
+                id: "btn_inspector_pill",
+                rect: inspectorBtnRect,
+                label: "Inspector",
+                symbol: "viewfinder",
+                style: self.inspectorOverlay.isEnabled ? .accent : .subtle,
+                isSelected: self.inspectorOverlay.isEnabled,
+                fontSizePt: 11.5,
+                radiusPt: 6,
+                layer: .glassChrome,
+                zOrder: 110
+            )
         }
         windowShatter.wrap(ctx: ctx, id: "details_pill", homeRectPt: detailsRect) {
             ctx.eraButton(
@@ -2278,7 +2303,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if isSplitSideBySide {
             let splitX = floor(winBounds.minX + winBounds.width * 0.5)
             let leftClip = CGRect(x: winBounds.minX, y: barRect.minY, width: splitX - winBounds.minX - 8, height: barH)
-            let rightClip = CGRect(x: splitX + 1, y: barRect.minY, width: max(60, detailsRect.minX - splitX - 10), height: barH)
+            let rightClip = CGRect(x: splitX + 1, y: barRect.minY, width: max(60, inspectorBtnRect.minX - splitX - 10), height: barH)
 
             ctx.addRect(CGRect(x: splitX, y: barRect.minY + 6, width: 1.0, height: barH - 12), fill: ctx.palette.borderStrong, layer: .glassChrome)
 
@@ -2322,7 +2347,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             ctx.drawText(rightNote, xPt: rx, yPt: textY, role: .regular, sizePt: 12.5, color: ctx.palette.textSecondary, maxWidthPt: max(40, rightClip.maxX - CGFloat(rx)), clipPt: rightClip, layer: .glassChrome)
         } else {
-            let fullClip: CGRect? = windowShatter.isActive ? nil : CGRect(x: barRect.minX, y: barRect.minY, width: max(80, detailsRect.minX - barRect.minX - 10), height: barH)
+            let fullClip: CGRect? = windowShatter.isActive ? nil : CGRect(x: barRect.minX, y: barRect.minY, width: max(80, inspectorBtnRect.minX - barRect.minX - 10), height: barH)
             windowShatter.wrap(ctx: ctx, id: "telemetry_pill", homeRectPt: telemetryPillRect) {
                 if self.windowShatter.isActive {
                     ctx.addSoftShadow(telemetryPillRect, radiusPt: 16, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), layer: .glassChrome)
@@ -2366,6 +2391,7 @@ public final class ShowcaseController: ZeroKitPageController {
             let popH: CGFloat = 216
             let popX = max(14, min(winBounds.maxX - popW - 16, detailsRect.maxX - popW))
             let popR = CGRect(x: popX, y: barRect.minY - popH - 10, width: popW, height: popH)
+            lastTelemetryPopoverRect = popR
             let popTint = ctx.isLightMode
                 ? SIMD4<Float>(0.98, 0.98, 0.985, 0.88)
                 : SIMD4<Float>(0.145, 0.145, 0.153, 0.88)
@@ -2395,6 +2421,8 @@ public final class ShowcaseController: ZeroKitPageController {
             let sparkR = CGRect(x: popR.minX + 14, y: popR.maxY - 82, width: popR.width - 28, height: 68)
             ctx.sparkline(rect: sparkR, samplesMs: canvasView?.frameIntervalHistoryMs ?? [], budgetMs: 8.33, maxScaleMs: 24.0, accent: ctx.palette.accent, layer: .overlay)
             ctx.drawText("Frame Interval (8.33 ms = 120 Hz)", xPt: Float(sparkR.minX + 8), yPt: Float(sparkR.minY + 5), role: .medium, sizePt: 9.5, color: ctx.palette.textMuted, layer: .overlay)
+        } else {
+            lastTelemetryPopoverRect = nil
         }
     }
 
@@ -3018,6 +3046,9 @@ public final class ShowcaseController: ZeroKitPageController {
         case "btn_toggle_hud", "btn_telemetry_pill":
             showTelemetryPopover.toggle()
             syncSwiftUITwin()
+        case "btn_inspector_pill":
+            inspectorOverlay.isEnabled.toggle()
+            lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
         case "btn_resize_torture":
             if !isResizeTortureRunning {
                 startResizeTorture()
@@ -4195,6 +4226,14 @@ public final class ShowcaseController: ZeroKitPageController {
         mainEditor.unmarkText()
         searchEditor.unmarkText()
         commandEditor.unmarkText()
+        lab15Blueprints.editor.unmarkText()
+    }
+
+    public var textInputDelegate: ZeroKitTextInputDelegate? {
+        if !showCommandPalette && activeTab == .blueprints && lab15Blueprints.active == .editor {
+            return lab15Blueprints.editorTextInputBridge
+        }
+        return nil
     }
 
     public func openCommandPalette() {
@@ -4302,6 +4341,23 @@ public final class ShowcaseController: ZeroKitPageController {
 
     public func handleQuickLook(at pointPt: CGPoint) -> Bool {
         guard let view = canvasView else { return false }
+        if activeTab == .blueprints && lab15Blueprints.active == .editor {
+            let target: String
+            let anchorRect: CGRect
+            let curSel = lab15Blueprints.editor.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !curSel.isEmpty {
+                target = curSel
+                anchorRect = lab15Blueprints.editor.firstRectPt(forUTF16Range: lab15Blueprints.editor.selectionUTF16)
+            } else if let found = lab15Blueprints.editor.selectWord(atScreenPt: pointPt) {
+                target = found.word
+                anchorRect = found.rectPt
+            } else {
+                return false
+            }
+            let attr = NSAttributedString(string: target, attributes: [.font: NSFont.systemFont(ofSize: 13.5)])
+            view.showDefinition(for: attr, at: CGPoint(x: anchorRect.minX, y: anchorRect.maxY - 2))
+            return true
+        }
         if (activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText) {
             let target: String
             let anchorRect: CGRect
@@ -4343,6 +4399,83 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu? {
+        // Native macOS text actions (Look Up / Search / Cut / Copy / Paste / Select All / Undo / Redo / Share / Speech) in 100k Editor!
+        if activeTab == .blueprints && lab15Blueprints.active == .editor && lab15Blueprints.editor.bodyRectPt.contains(pointPt) {
+            let ed = lab15Blueprints.editor
+            var targetText = ed.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)
+            var lookupPt = pointPt
+            if !targetText.isEmpty {
+                let r = ed.firstRectPt(forUTF16Range: ed.selectionUTF16)
+                lookupPt = CGPoint(x: r.minX, y: r.maxY - 2)
+            } else if let found = ed.selectWord(atScreenPt: pointPt) {
+                targetText = found.word
+                lookupPt = CGPoint(x: found.rectPt.minX, y: found.rectPt.maxY - 2)
+            }
+            contextMenuTextTarget = targetText
+            contextMenuLookupPointPt = lookupPt
+
+            let menu = NSMenu(title: "100k Code Editor")
+            if !targetText.isEmpty {
+                let short = truncatedMenuLabel(targetText)
+                let lookupItem = NSMenuItem(title: "Look Up “\(short)”", action: #selector(contextMenuLookUp(_:)), keyEquivalent: "")
+                lookupItem.target = self
+                menu.addItem(lookupItem)
+
+                let webItem = NSMenuItem(title: "Search with Google", action: #selector(contextMenuSearchWeb(_:)), keyEquivalent: "")
+                webItem.target = self
+                menu.addItem(webItem)
+                menu.addItem(.separator())
+            }
+            let cutItem = NSMenuItem(title: "Cut", action: #selector(ZeroKitCanvasView.cut(_:)), keyEquivalent: "")
+            cutItem.target = canvasView
+            cutItem.isEnabled = !ed.selectionUTF16.isEmpty
+            menu.addItem(cutItem)
+
+            let copyItem = NSMenuItem(title: "Copy", action: #selector(ZeroKitCanvasView.copy(_:)), keyEquivalent: "")
+            copyItem.target = canvasView
+            copyItem.isEnabled = !ed.selectionUTF16.isEmpty
+            menu.addItem(copyItem)
+
+            let pasteItem = NSMenuItem(title: "Paste", action: #selector(ZeroKitCanvasView.paste(_:)), keyEquivalent: "")
+            pasteItem.target = canvasView
+            pasteItem.isEnabled = NSPasteboard.general.string(forType: .string)?.isEmpty == false
+            menu.addItem(pasteItem)
+
+            let selAllItem = NSMenuItem(title: "Select All", action: #selector(ZeroKitCanvasView.selectAll(_:)), keyEquivalent: "")
+            selAllItem.target = canvasView
+            menu.addItem(selAllItem)
+
+            menu.addItem(.separator())
+            let undoItem = NSMenuItem(title: "Undo", action: #selector(ZeroKitCanvasView.undo(_:)), keyEquivalent: "")
+            undoItem.target = canvasView
+            undoItem.isEnabled = ed.buffer.canUndo
+            menu.addItem(undoItem)
+
+            let redoItem = NSMenuItem(title: "Redo", action: #selector(ZeroKitCanvasView.redo(_:)), keyEquivalent: "")
+            redoItem.target = canvasView
+            redoItem.isEnabled = ed.buffer.canRedo
+            menu.addItem(redoItem)
+
+            if !targetText.isEmpty {
+                menu.addItem(.separator())
+                let picker = NSSharingServicePicker(items: [targetText])
+                activeSharePicker = picker
+                menu.addItem(picker.standardShareMenuItem)
+
+                let speechSub = NSMenu(title: "Speech")
+                let speakItem = NSMenuItem(title: "Start Speaking", action: #selector(contextMenuStartSpeaking(_:)), keyEquivalent: "")
+                speakItem.target = self
+                speechSub.addItem(speakItem)
+                let stopSpeakItem = NSMenuItem(title: "Stop Speaking", action: #selector(contextMenuStopSpeaking(_:)), keyEquivalent: "")
+                stopSpeakItem.target = self
+                stopSpeakItem.isEnabled = speechSynthesizer.isSpeaking
+                speechSub.addItem(stopSpeakItem)
+                let speechItem = NSMenuItem(title: "Speech", action: nil, keyEquivalent: "")
+                speechItem.submenu = speechSub
+                menu.addItem(speechItem)
+            }
+            return menu
+        }
         // Native macOS text actions (Look Up / Search / Cut / Copy / Paste / Share / Speech) in live Reflow editor!
         if (activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText) {
             var targetText = lab10Living.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)

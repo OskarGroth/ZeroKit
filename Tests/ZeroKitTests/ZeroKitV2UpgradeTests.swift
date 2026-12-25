@@ -3050,6 +3050,33 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let midPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: bezImg, x: 325, y: 300))
         XCTAssertGreaterThan(midPx.x, 0.45, "Midpoint of green->amber Bezier must smoothly blend red channel")
         XCTAssertGreaterThan(midPx.y, 0.65, "Midpoint of green->amber Bezier must stay bright green/yellow")
+
+        // 8. Inspector overlap avoidance + AX audit + LargeTextEditorBlueprint CJK/IME lifecycle
+        let insp = ZeroKitInspectorOverlay(isEnabled: true)
+        ctx.beginFrame(viewportPt: CGSize(width: 1100, height: 700), scale: 1.0, isLightMode: false)
+        ctx.registerHit(HitRegion(id: "labeled_btn", rectPt: CGRect(x: 20, y: 20, width: 80, height: 28), role: .button, label: "Save"))
+        ctx.registerHit(HitRegion(id: "unlabeled_btn", rectPt: CGRect(x: 120, y: 20, width: 80, height: 28), role: .button, label: ""))
+        let perfRect = CGRect(x: 768, y: 444, width: 316, height: 216)
+        insp.draw(into: ctx, viewportPt: CGSize(width: 1100, height: 700), hoveredID: "labeled_btn", pointerPt: CGPoint(x: 40, y: 30), avoidBottomRightRectPt: perfRect)
+        _ = ctx.finishScene()
+        XCTAssertFalse(insp.lastHudRectPt.intersects(perfRect), "ZeroKit Inspector HUD must never overlap Performance & Power HUD")
+        XCTAssertEqual(insp.lastUnlabeledAXIDs, ["unlabeled_btn"], "Inspector AX audit must detect unlabeled interactive controls")
+        XCTAssertEqual(ZeroKitInspectorOverlay.axRoleName(for: .slider), "AXSlider")
+
+        let cjkEd = LargeTextEditorBlueprint(initialText: "hello world")
+        cjkEd.setSelection(utf16Range: 6..<11) // "world"
+        cjkEd.setMarkedText("nihao", selectedRangeRelative: 5..<5)
+        XCTAssertTrue(cjkEd.hasMarkedText)
+        XCTAssertEqual(cjkEd.buffer.fullString(), "hello nihao")
+        cjkEd.discardMarkedText() // Escape cancels IME -> restores "world"!
+        XCTAssertFalse(cjkEd.hasMarkedText)
+        XCTAssertEqual(cjkEd.buffer.fullString(), "hello world")
+        cjkEd.setMarkedText("nihao", selectedRangeRelative: 5..<5)
+        cjkEd.insertCommittedText("你好")
+        XCTAssertFalse(cjkEd.hasMarkedText)
+        XCTAssertEqual(cjkEd.buffer.fullString(), "hello 你好")
+        XCTAssertTrue(cjkEd.undo(), "Committed CJK phrase must undo atomically in one step")
+        XCTAssertEqual(cjkEd.buffer.fullString(), "hello world")
     }
 }
 
