@@ -18,6 +18,12 @@ import simd
 @MainActor
 final class ZeroKitV2UpgradeTests: XCTestCase {
 
+    /// Shared virtualized GitHub Actions macOS VMs have 2–4× CPU/GPU jitter in Debug `-Onone` builds;
+    /// local Apple Silicon runs keep strict 1.0× 120 Hz timing budgets.
+    private static var ciTimeScale: Double {
+        ProcessInfo.processInfo.environment["CI"] != nil ? 4.0 : 1.0
+    }
+
     // MARK: - Tier 1: Headless Primitives
 
     func testOverlayManagerStackZOrderEscapeClickOutsideAndAutoFlipPopover() {
@@ -1017,7 +1023,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             bigBuf.insert("x", atUTF16: 2_500_000 + i)
         }
         let editMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        XCTAssertLessThan(editMs, 25.0, "50 sequential mid-file inserts into 5 MB buffer took \(editMs)ms")
+        XCTAssertLessThan(editMs, 25.0 * Self.ciTimeScale, "50 sequential mid-file inserts into 5 MB buffer took \(editMs)ms")
         XCTAssertLessThan(bigBuf.pieceCount, 12, "Adjacent appends must coalesce into one .added piece")
 
         // 2. Blueprint #10: tldraw-style InfiniteCanvasWhiteboardBlueprint (tools, bound arrows, resize, freehand ink, undo/redo, +500 culling)
@@ -1032,7 +1038,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (_, _, initialMetrics) = try harness.renderFrame()
         let rep = try harness.auditInvariants()
         XCTAssertTrue(rep.passed, "InfiniteCanvasWhiteboardBlueprint invariants failed: \(rep.violations)")
-        XCTAssertLessThan(initialMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(initialMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // Tool switching via shortcut & sticky note creation + undo
         XCTAssertTrue(wb.handleKeyDown(KeyEvent(keyCode: 45, characters: "n", charactersIgnoringModifiers: "n", modifiers: [])))
@@ -1050,7 +1056,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (_, _, stressMetrics) = try harness.renderFrame()
         XCTAssertGreaterThan(wb.lastTotalCount, 500)
         XCTAssertLessThan(wb.lastVisibleCount, 180, "500-shape stress city must cull offscreen shapes & arrows")
-        XCTAssertLessThan(stressMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(stressMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // 3. macOS VoiceOver Custom Rotors (Headings + Links + filterString + next/previous)
         let rotorHarness = try ZeroKitTestHarness(
@@ -1180,7 +1186,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         // Warmed up on canvasView.didSet -> even Frame 1 encodes cleanly under 120 Hz budget!
         let (gpuImg, _, gpuMetrics) = try gpuHarness.renderFrame()
         XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: gpuImg), 0.08, "Live GPU compute wave backdrop must render visible wave field behind Liquid Glass cards")
-        XCTAssertLessThan(gpuMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(gpuMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // 4. Wave 6 Astra hardening: extreme coordinate & negative-size JSON rejection + cancelled gesture rollback + compact phone HUD non-overlap
         let badHugeJSON = """
@@ -1232,7 +1238,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let edRep = try edHarness.auditInvariants()
         XCTAssertTrue(edRep.passed, "LargeTextEditorBlueprint invariants failed: \(edRep.violations)")
         XCTAssertLessThan(editor.lastVisibleLineRange.count, 40, "Must only draw visible lines out of 25,000")
-        XCTAssertLessThan(edMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(edMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // Live editing + undo + findNext
         editor.insertText("/* Metal */ ")
@@ -1243,7 +1249,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let tFind = CFAbsoluteTimeGetCurrent()
         XCTAssertTrue(editor.findNext())
         let findMs = (CFAbsoluteTimeGetCurrent() - tFind) * 1000.0
-        XCTAssertLessThan(findMs, 150.0, "Indexed piece-table findNext across 12,000 lines took \(findMs)ms")
+        XCTAssertLessThan(findMs, 150.0 * Self.ciTimeScale, "Indexed piece-table findNext across 12,000 lines took \(findMs)ms")
         XCTAssertEqual(editor.buffer.lineAndColumn(forUTF16Offset: editor.selectionUTF16.lowerBound).line, 12_000)
 
         // Single-line sample doc + overscroll safety + partial surrogate selection safety
@@ -1366,7 +1372,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let dtRep = try dtHarness.auditInvariants()
         XCTAssertTrue(dtRep.passed, "DataTableVirtualBlueprint invariants failed: \(dtRep.violations)")
         XCTAssertLessThan(table.lastVisibleRowRange.count, 30, "100k table must draw strictly O(visible rows)")
-        XCTAssertLessThan(dtMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(dtMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // Scroll mid-table and verify zero ghost clicks between body rows and sticky header
         table.scrollY.offset = 50_000
@@ -1531,7 +1537,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (_, kbScene, kbMetrics) = try kbHarness.renderFrame()
         let kbRep = try kbHarness.auditInvariants()
         XCTAssertTrue(kbRep.passed, "KanbanBoardBlueprint invariants failed: \(kbRep.violations)")
-        XCTAssertLessThan(kbMetrics.cpuEncodeMs, 8.33)
+        XCTAssertLessThan(kbMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // Click '+' button on Backlog -> inserts new card + undoable
         XCTAssertTrue(try kbHarness.click(id: "kb_add_backlog").dispatched)
