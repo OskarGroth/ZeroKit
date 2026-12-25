@@ -931,7 +931,10 @@ fragment float4 cardSurfaceFragment(
         baseRGB = mix(baseRGB, in.borderColor.rgb, rim * in.borderColor.a);
     }
 
-    float finalAlpha = opacity * (1.0 - dimAmount * 0.6);
+    float surfaceAlpha = (mediaMode > 0.5 && mediaMode < 2.5)
+        ? mix(saturate(in.tintColor.a), 1.0, saturate(mediaFade))
+        : saturate(in.tintColor.a);
+    float finalAlpha = opacity * surfaceAlpha * (1.0 - dimAmount * 0.6);
     float4 cardCol = float4(baseRGB, cardMask * finalAlpha);
     float outA = cardCol.a + outColor.a * (1.0 - cardCol.a);
     float3 outRGB = (cardCol.rgb * cardCol.a + outColor.rgb * outColor.a * (1.0 - cardCol.a)) / max(outA, 1e-5);

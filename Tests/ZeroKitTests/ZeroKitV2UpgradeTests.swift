@@ -3393,6 +3393,72 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         var released = ogScene1
         released.releaseGeometryStorage()
         XCTAssertThrowsError(try compositor.encodeOffscreen(scene: released))
+
+        // Wave 17b: withCardTransform focalPx parity (5.2 / 900.0 + maxTiltRad 0.085),
+        // ZeroKitHeroTransition reverseInPlace / recatchForward, addCard skipMediaFade + clock-epoch guard + tint.w,
+        // and ZeroKitBackdropBlurView live-resize lifecycle.
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false)
+        var capturedFocal: Float = 0
+        var capturedTiltX: Float = 0
+        ctx.withCardTransform(inCardRect: CGRect(x: 50, y: 50, width: 100, height: 80), hoverAmount: 1.0, tiltNorm: SIMD2<Float>(0, -1)) {
+            capturedFocal = ctx.activeCardTransform?.focalPx ?? 0
+            capturedTiltX = ctx.activeCardTransform?.tiltX ?? 0
+        }
+        XCTAssertEqual(capturedFocal, 1800.0, accuracy: 0.01, "withCardTransform focalPx must match cardSurfaceVertex max(5.2 * halfMax, 900 * scale)")
+        XCTAssertEqual(capturedTiltX, 0.085, accuracy: 0.0001, "withCardTransform default maxTiltRad must match addCard (0.085)")
+
+        // reverseInPlace & recatchForward on ZeroKitHeroTransition
+        hero.reset()
+        hero.present(id: "revCard", fromRect: srcA, toRect: dest)
+        for _ in 0..<6 { _ = hero.step(dt: 1.0 / 120.0) }
+        hero.reverseInPlace()
+        XCTAssertEqual(hero.flight(for: "revCard")?.phase, .dismissing)
+        XCTAssertTrue(hero.recatchForward(id: "revCard"))
+        XCTAssertEqual(hero.flight(for: "revCard")?.phase, .presenting)
+        XCTAssertFalse(hero.recatchForward(id: "missing_id"))
+
+        // Clock-epoch guard: TexturePool CFAbsoluteTime loadedAt vs CACurrentMediaTime now must never get stuck at 0!
+        let absLoadedAt = CFAbsoluteTimeGetCurrent() - 0.50 // loaded 0.5s ago -> already 100% faded in!
+        let uptimeNow: CFTimeInterval = 12345.0             // CACurrentMediaTime-scale uptime (wrong epoch)
+        let epochSafe = RenderContext.resolveMediaFade(loadedAt: absLoadedAt, now: uptimeNow, duration: 0.22)
+        XCTAssertEqual(epochSafe.fade, 1.0, accuracy: 0.001, "Mixed CFAbsoluteTime/CACurrentMediaTime epochs must auto-align instead of clamping to 0")
+        XCTAssertFalse(epochSafe.isAnimating)
+        let midFade = RenderContext.resolveMediaFade(loadedAt: CFAbsoluteTimeGetCurrent() - 0.08, now: uptimeNow, duration: 0.22)
+        XCTAssertGreaterThan(midFade.fade, 0.2)
+        XCTAssertLessThan(midFade.fade, 0.99)
+        XCTAssertTrue(midFade.isAnimating)
+        let skipped = RenderContext.resolveMediaFade(loadedAt: CFAbsoluteTimeGetCurrent(), now: CFAbsoluteTimeGetCurrent(), duration: 0.22, skipMediaFade: true)
+        XCTAssertEqual(skipped.fade, 1.0)
+        XCTAssertFalse(skipped.isAnimating)
+
+        // GPU pixel test: addCard honors tint.w on solid placeholder cards (translucent placeholder lets white backdrop show through)
+        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 120), scale: 1.0, isLightMode: true)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(x: 0, y: 0, width: 120, height: 120), fill: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+        ctx.addCard(
+            CGRect(x: 20, y: 20, width: 80, height: 80),
+            radiusPt: 0,
+            border: .zero,
+            borderWidthPt: 0,
+            tint: SIMD4<Float>(0, 0, 0, 0.25),
+            shadowStrength: 0,
+            layer: .cards
+        )
+        let (phImg, _) = try compositor.encodeOffscreen(scene: ctx.finishScene())
+        let phPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: phImg, x: 60, y: 60))
+        XCTAssertGreaterThan(phPx.x, 0.65, "addCard must honor tint.w=0.25 over white background (~0.75 gray), got \(phPx)")
+        XCTAssertLessThan(phPx.x, 0.85, "addCard tint.w=0.25 must still darken white background, got \(phPx)")
+
+        // ZeroKitBackdropBlurView live-resize hooks stay clean & reset stretch state on end
+        let blurView = ZeroKitBackdropBlurView(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 200),
+            featherStartPt: 100,
+            featherFullPt: 160
+        )
+        blurView.viewWillStartLiveResize()
+        blurView.setFrameSize(NSSize(width: 480, height: 280))
+        blurView.viewDidEndLiveResize()
+        XCTAssertFalse(blurView.isUsingLiveResizeMaskStretch)
     }
 }
 

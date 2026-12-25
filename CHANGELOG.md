@@ -2,6 +2,19 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.2.5] — 2026-12-25
+
+- **`withCardTransform` Perspective Parity (`RenderContext`):**
+  - Matched `RenderContext.withCardTransform`'s `focalPx` (`max(5.2 * max(halfW, halfH), 900.0 * scale)`) and default `maxTiltRad` (`0.085`) 1:1 with `cardSurfaceVertex` so 3D-tilted card overlays lock onto the exact card plane without perspective skew.
+- **`addCard` Media Fade, Clock-Epoch Guard, & Placeholder Alpha (`RenderContext` + Shaders):**
+  - Added `mediaFade`, `mediaLoadedAt`, `mediaFadeNow`, `mediaFadeDuration`, and `skipMediaFade` to `RenderContext.addCard(...)`, backed by `RenderContext.resolveMediaFade(...)` with automatic mixed-epoch protection (`CACurrentMediaTime` uptime vs `CFAbsoluteTimeGetCurrent` from `TexturePool`).
+  - Honored `tint.w` (`placeholderColor.w`) in `cardSurfaceFragment` across both `ZeroKitShaders.swift` and `ShowcaseShaders.swift` (fading cleanly to `1.0` as loaded artwork fades in).
+- **`ZeroKitHeroTransition` Convenience Methods & `ZeroKitBackdropBlurView` 120 Hz Live Resize:**
+  - Added `reverseInPlace(id:toRect:toRadiusPt:reduceMotion:)` and `recatchForward(id:toRect:toRadiusPt:reduceMotion:)` on `ZeroKitHeroTransition`.
+  - Added an `inLiveResize` GPU `CATransform3D` mask-stretch fast path inside `ZeroKitBackdropBlurView` (`viewWillStartLiveResize` / `viewDidEndLiveResize`), avoiding per-frame WindowServer `CAGradientLayer` mask re-rasterization during live window resize.
+- **Settings Liquid Glass Tint Sync:**
+  - Synced `SettingsWindowBlueprint`'s Liquid Glass Tint slider with macOS System Settings' live `ctx.glassTintAmount`, wired live overrides across `ZeroKitShowcase`, and added a one-click `System` reset pill.
+
 ## [0.2.4] — 2026-12-25
 
 - **Atomic Ordered Draw Groups & Dedicated `.pageTransition` Layer:**

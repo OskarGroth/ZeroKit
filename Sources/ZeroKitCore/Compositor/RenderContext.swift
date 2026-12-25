@@ -2170,13 +2170,15 @@ public final class RenderContext {
         body()
     }
 
-    /// Executes `body` with all emitted glyphs/symbols projected in exact 3D perspective card space.
+    /// Executes `body` with all emitted glyphs/symbols projected in exact 3D perspective card space,
+    /// matching `cardSurfaceVertex`'s exact focal length (`max(5.2 * max(halfW, halfH), 900 * scale)`)
+    /// and default `maxTiltRad` (`0.085`).
     public func withCardTransform(
         inCardRect cardRectPt: CGRect,
         hoverAmount: Float,
         tiltNorm: SIMD2<Float>,
         liftScale: Float = 1.0,
-        maxTiltRad: Float = 0.1745,
+        maxTiltRad: Float = 0.085,
         _ body: () -> Void
     ) {
         guard hoverAmount > 0.001 || abs(liftScale - 1.0) > 0.0005 else {
@@ -2190,7 +2192,7 @@ public final class RenderContext {
         )
         let halfW = Float(cardRectPt.width) * 0.5 * s * liftScale
         let halfH = Float(cardRectPt.height) * 0.5 * s * liftScale
-        let focalPx = max(4.0 * max(halfW, halfH), 320.0 * s)
+        let focalPx = max(5.2 * max(halfW, halfH), 900.0 * s)
         let tiltX = -tiltNorm.y * maxTiltRad * hoverAmount
         let tiltY =  tiltNorm.x * maxTiltRad * hoverAmount
         let prev = activeCardTransform
@@ -3622,6 +3624,40 @@ public final class RenderContext {
 
     // MARK: - 3D Perspective Media Card
 
+    /// Resolves a smooth `[0, 1]` media fade-in progress from `loadedAt` while guarding against
+    /// mixed clock epochs (`CACurrentMediaTime()` uptime vs `CFAbsoluteTimeGetCurrent()` since 2001).
+    public static func resolveMediaFade(
+        loadedAt: CFTimeInterval?,
+        now: CFTimeInterval? = nil,
+        duration: CFTimeInterval = 0.22,
+        skipMediaFade: Bool = false,
+        reduceMotion: Bool = false
+    ) -> (fade: Float, isAnimating: Bool) {
+        if skipMediaFade || reduceMotion { return (1.0, false) }
+        guard let loadedAt, loadedAt.isFinite, loadedAt > 0 else { return (1.0, false) }
+        let dur = (duration.isFinite && duration > 0.001) ? duration : 0.001
+        let loadedIsAbsoluteEpoch = loadedAt > 100_000_000.0
+        let refNow: CFTimeInterval
+        if let explicitNow = now, explicitNow.isFinite {
+            let nowIsAbsoluteEpoch = explicitNow > 100_000_000.0
+            if loadedIsAbsoluteEpoch == nowIsAbsoluteEpoch {
+                refNow = explicitNow
+            } else {
+                // Mixed clock epochs (e.g. `TexturePool.Entry.loadedAt` in CFAbsoluteTime vs
+                // `step(now:)` in CACurrentMediaTime): compare in `loadedAt`'s actual epoch!
+                refNow = loadedIsAbsoluteEpoch ? CFAbsoluteTimeGetCurrent() : ProcessInfo.processInfo.systemUptime
+            }
+        } else {
+            refNow = loadedIsAbsoluteEpoch ? CFAbsoluteTimeGetCurrent() : ProcessInfo.processInfo.systemUptime
+        }
+        let elapsed = refNow - loadedAt
+        if elapsed <= 0 { return (0.0, true) }
+        if elapsed >= dur { return (1.0, false) }
+        let t = Float(elapsed / dur)
+        let eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        return (max(0, min(1, eased)), true)
+    }
+
     public func addCard(
         _ rectPt: CGRect,
         radiusPt: Float = 14,
@@ -3637,6 +3673,11 @@ public final class RenderContext {
         uvRectOverride: SIMD4<Float>? = nil,
         videoFrame: VideoTextureProvider.VideoFrameTextures? = nil,
         proceduralSeed: Float? = nil,
+        mediaFade: Float? = nil,
+        mediaLoadedAt: CFTimeInterval? = nil,
+        mediaFadeNow: CFTimeInterval? = nil,
+        mediaFadeDuration: CFTimeInterval = 0.22,
+        skipMediaFade: Bool = false,
         captionBlurHeightPt: Float = 0,
         scrimStrength: Float = 0,
         selectionRingWidthPt: Float = 0,
@@ -3672,6 +3713,25 @@ public final class RenderContext {
             uvRect = SIMD4<Float>(0, 0, 1, 1)
         }
 
+        let resolvedMediaFade: Float
+        if skipMediaFade {
+            resolvedMediaFade = 1.0
+        } else if let explicitFade = mediaFade {
+            resolvedMediaFade = explicitFade.isFinite ? max(0, min(1, explicitFade)) : 1.0
+        } else if let loadedAt = mediaLoadedAt {
+            let res = Self.resolveMediaFade(
+                loadedAt: loadedAt,
+                now: mediaFadeNow,
+                duration: mediaFadeDuration,
+                skipMediaFade: false,
+                reduceMotion: reduceMotion
+            )
+            resolvedMediaFade = res.fade
+            if res.isAnimating { self.isAnimating = true }
+        } else {
+            resolvedMediaFade = 1.0
+        }
+
         let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
         let cardBorder = activeStyleTransform?.transformCardBorder(border, borderWidthPt: borderWidthPt)
             ?? (border: border, borderWidthPt: borderWidthPt)
@@ -3683,7 +3743,7 @@ public final class RenderContext {
             tintColor: tint,
             params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, effOpacity),
             params1: SIMD4<Float>(tiltNorm.x, tiltNorm.y, liftScale, shadowStrength),
-            params2: SIMD4<Float>(mediaMode, 1.0, proceduralSeed ?? 0, backdrop.time),
+            params2: SIMD4<Float>(mediaMode, resolvedMediaFade, proceduralSeed ?? 0, backdrop.time),
             params3: SIMD4<Float>(captionBlurHeightPt * scale, scrimStrength, 0.0, scale),
             params4: SIMD4<Float>(videoFrame != nil ? 1.0 : 0.0, selectionRingWidthPt * scale, 0.0, maxTiltRad)
         )

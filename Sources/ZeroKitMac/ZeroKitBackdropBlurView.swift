@@ -41,12 +41,18 @@ public final class ZeroKitBackdropBlurView: NSView {
 
     /// Optional top Y coordinate (in flipped view points) where the feathered blur band begins (`nil` = full bounds).
     public var featherStartPt: CGFloat? {
-        didSet { needsLayout = true }
+        didSet {
+            liveResizeMaskRefSize = nil
+            needsLayout = true
+        }
     }
 
     /// Optional Y coordinate (in flipped view points) where the feathered blur reaches 100% opacity (`nil` = full bounds).
     public var featherFullPt: CGFloat? {
-        didSet { needsLayout = true }
+        didSet {
+            liveResizeMaskRefSize = nil
+            needsLayout = true
+        }
     }
 
     /// Optional uniform translucent tint composited inside the blur band (e.g. `NSColor.black.withAlphaComponent(0.12)`).
@@ -131,6 +137,10 @@ public final class ZeroKitBackdropBlurView: NSView {
     private let maskGradient = CAGradientLayer()
     private let lumaObserver = ZeroKitBackdropLumaObserver()
     private var ownedObserverToken: ObserverToken?
+    private var liveResizeMaskRefSize: CGSize?
+    /// `true` while `ZeroKitBackdropBlurView` is stretching its pre-rasterized feathered `CAGradientLayer`
+    /// mask on the GPU via `CATransform3D` during `inLiveResize` to sustain 120 Hz window resize.
+    public private(set) var isUsingLiveResizeMaskStretch: Bool = false
 
     public init(
         frame: NSRect = .zero,
@@ -185,6 +195,8 @@ public final class ZeroKitBackdropBlurView: NSView {
         maskGradient.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
         maskGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
         maskGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
+        maskGradient.anchorPoint = .zero
+        maskGradient.position = .zero
 
         solidFallbackLayer.backgroundColor = reduceTransparencyFallbackColor.cgColor
 
@@ -243,6 +255,28 @@ public final class ZeroKitBackdropBlurView: NSView {
 
     public override func layout() {
         super.layout()
+        updateLayerTree()
+    }
+
+    public override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        if blurContainer.mask === maskGradient,
+           maskGradient.bounds.width > 0.5,
+           maskGradient.bounds.height > 0.5 {
+            liveResizeMaskRefSize = maskGradient.bounds.size
+        } else {
+            liveResizeMaskRefSize = nil
+        }
+    }
+
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        liveResizeMaskRefSize = nil
+        isUsingLiveResizeMaskStretch = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        maskGradient.transform = CATransform3DIdentity
+        CATransaction.commit()
         updateLayerTree()
     }
 
@@ -310,13 +344,34 @@ public final class ZeroKitBackdropBlurView: NSView {
         if !useFallback, hasFeather, let fStart = validStart, let fFull = validFull, h > 0.5 {
             let stopFrac = min(1.0, max(0.01, (fFull - fStart) / h))
             let locations: [NSNumber] = [0.0, NSNumber(value: Double(stopFrac)), 1.0]
-            darkeningGradient.locations = locations
-            maskGradient.frame = blurContainer.bounds
-            maskGradient.locations = locations
-            if blurContainer.mask !== maskGradient {
-                blurContainer.mask = maskGradient
+            if showDarkening {
+                darkeningGradient.locations = locations
+            }
+            if inLiveResize,
+               let ref = liveResizeMaskRefSize,
+               ref.width > 0.5, ref.height > 0.5,
+               w > 0.5,
+               blurContainer.mask === maskGradient {
+                // 120 Hz live-resize fast path: GPU-stretch the existing mask texture instead of
+                // mutating CAGradientLayer bounds/locations (which forces WindowServer mask re-rasterization).
+                maskGradient.transform = CATransform3DMakeScale(w / ref.width, h / ref.height, 1.0)
+                isUsingLiveResizeMaskStretch = true
+            } else {
+                maskGradient.transform = CATransform3DIdentity
+                maskGradient.bounds = CGRect(origin: .zero, size: blurContainer.bounds.size)
+                maskGradient.position = .zero
+                maskGradient.locations = locations
+                if blurContainer.mask !== maskGradient {
+                    blurContainer.mask = maskGradient
+                }
+                if inLiveResize, w > 0.5, h > 0.5 {
+                    liveResizeMaskRefSize = CGSize(width: w, height: h)
+                }
+                isUsingLiveResizeMaskStretch = false
             }
         } else {
+            isUsingLiveResizeMaskStretch = false
+            maskGradient.transform = CATransform3DIdentity
             if blurContainer.mask != nil {
                 blurContainer.mask = nil
             }

@@ -446,6 +446,41 @@ public final class ZeroKitHeroTransition {
         dismiss(id: active, toRect: toRect, toRadiusPt: toRadiusPt, reduceMotion: reduceMotion)
     }
 
+    /// Reverses an active flight (`id`, defaulting to `presentedID`) in place into `.dismissing`,
+    /// preserving its live position and spring velocity for seamless mid-flight interruption.
+    public func reverseInPlace(
+        id: String? = nil,
+        toRect: CGRect? = nil,
+        toRadiusPt: Float? = nil,
+        reduceMotion: Bool = false
+    ) {
+        guard let targetID = id ?? presentedID else { return }
+        dismiss(id: targetID, toRect: toRect, toRadiusPt: toRadiusPt, reduceMotion: reduceMotion)
+    }
+
+    /// Re-catches an already in-flight (e.g. `.dismissing`) hero element mid-air and accelerates it
+    /// forward back to `.presenting`, rising to the top of `activeFlights` while preserving position
+    /// and momentum. Returns `true` if `id` was in flight, `false` if untracked.
+    @discardableResult
+    public func recatchForward(
+        id: String,
+        toRect: CGRect? = nil,
+        toRadiusPt: Float? = nil,
+        reduceMotion: Bool = false
+    ) -> Bool {
+        guard let existing = entries[id] else { return false }
+        present(
+            id: id,
+            fromRect: existing.sourceRect,
+            fromRadiusPt: existing.sourceRadiusPt,
+            toRect: toRect ?? existing.destinationRect,
+            toRadiusPt: toRadiusPt ?? existing.destinationRadiusPt,
+            outgoingSnapshot: existing.outgoingSnapshot,
+            reduceMotion: reduceMotion
+        )
+        return true
+    }
+
     /// Keeps source or destination rects updated during live grid scrolling or window resizes.
     public func updateRects(
         id: String,
