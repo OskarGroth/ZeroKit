@@ -215,9 +215,9 @@ public final class SettingsWindowBlueprint {
             y = drawSectionHeader("Design Token Theme (ZeroKitTheme)", at: y, in: contentClip, ctx: ctx)
             let presets = ZeroKitTheme.allPresets
             let gap: CGFloat = 10
-            let cols = contentClip.width >= 520 ? 5 : (contentClip.width >= 320 ? 3 : 2)
+            let cols = contentClip.width >= 520 ? 4 : (contentClip.width >= 320 ? 3 : 2)
             let swatchW = max(72, (contentClip.width - CGFloat(cols - 1) * gap) / CGFloat(cols))
-            let swatchH: CGFloat = 78
+            let swatchH: CGFloat = 76
             for (idx, preset) in presets.enumerated() {
                 let col = idx % cols
                 let row = idx / cols
@@ -289,11 +289,20 @@ public final class SettingsWindowBlueprint {
         ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 12), role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(40, rowR.width - 86), clipPt: clip, layer: .baseChrome)
         ctx.drawText(subtitle, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 32), role: .regular, sizePt: 11.5, color: pal.textSecondary, maxWidthPt: max(40, rowR.width - 86), clipPt: clip, layer: .baseChrome)
 
-        let swRect = CGRect(x: rowR.maxX - 54, y: rowR.midY - 12, width: 40, height: 24)
-        let trackFill = isOn ? pal.accent : pal.surfaceSubtle
-        ctx.addRect(swRect, radiusPt: 12, fill: trackFill, border: isOn ? .zero : pal.borderStrong, borderWidthPt: 0.75, clipPt: clip, layer: .baseChrome)
-        let knobX = isOn ? (swRect.maxX - 21) : (swRect.minX + 3)
-        ctx.addRect(CGRect(x: knobX, y: swRect.minY + 3, width: 18, height: 18), radiusPt: 9, fill: SIMD4(1, 1, 1, 1), clipPt: clip, layer: .baseChrome)
+        // Authentic macOS 27 oblong capsule switch (50x24pt track + 30x20pt capsule thumb)
+        let swW: CGFloat = 50
+        let swH: CGFloat = 24
+        let swRect = CGRect(x: rowR.maxX - swW - 14, y: rowR.midY - swH * 0.5, width: swW, height: swH)
+        let offTrack = pal.isLight ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0) : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
+        let trackFill = isOn ? pal.accent : offTrack
+        ctx.addRect(swRect, radiusPt: Float(swH * 0.5), fill: trackFill, border: isOn ? .zero : pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
+        let knobW: CGFloat = 30
+        let knobH: CGFloat = 20
+        let knobX = isOn ? (swRect.maxX - knobW - 2) : (swRect.minX + 2)
+        let knobR = CGRect(x: knobX, y: swRect.minY + 2, width: knobW, height: knobH)
+        ctx.addSoftShadow(knobR, radiusPt: 10, sigmaPt: pal.isLight ? 2.6 : 2.2, offsetYPt: 1.0, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.28), clipPt: clip, layer: .baseChrome)
+        let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.90, 0.91, 0.94, 1)
+        ctx.addRect(knobR, radiusPt: 10, fill: thumbFill, continuous: true, clipPt: clip, layer: .baseChrome)
 
         let visHit = rowR.intersection(clip)
         if visHit.height >= 12 {
@@ -354,12 +363,20 @@ public final class SettingsWindowBlueprint {
         ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 11), role: .semibold, sizePt: 13, color: pal.textPrimary, clipPt: clip, layer: .baseChrome)
         ctx.drawText("\(pct)%", xPt: Float(rowR.maxX - 46), yPt: Float(rowR.minY + 11), role: .mono, sizePt: 12, color: pal.textSecondary, clipPt: clip, layer: .baseChrome)
 
+        // Authentic macOS 27 slider (6pt continuous track + 20x16pt oblong capsule thumb)
+        let thumbW: CGFloat = 20
+        let thumbH: CGFloat = 16
         let track = CGRect(x: rowR.minX + 14, y: rowR.minY + 37, width: max(40, rowR.width - 28), height: 6)
-        ctx.addRect(track, radiusPt: 3, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clip, layer: .baseChrome)
-        let fillW = track.width * CGFloat(max(0, min(1, value)))
-        ctx.addRect(CGRect(x: track.minX, y: track.minY, width: fillW, height: track.height), radiusPt: 3, fill: pal.accent, clipPt: clip, layer: .baseChrome)
-        let knob = CGRect(x: track.minX + fillW - 8, y: track.midY - 8, width: 16, height: 16)
-        ctx.addRect(knob, radiusPt: 8, fill: SIMD4(1, 1, 1, 1), border: pal.borderStrong, borderWidthPt: 0.75, clipPt: clip, layer: .baseChrome)
+        let offTrack = pal.isLight ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0) : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
+        ctx.addRect(track, radiusPt: 3, fill: offTrack, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
+        let travel = max(1, track.width - thumbW)
+        let thumbX = track.minX + travel * CGFloat(max(0, min(1, value)))
+        let fillW = max(6, (thumbX + thumbW * 0.5) - track.minX)
+        ctx.addRect(CGRect(x: track.minX, y: track.minY, width: min(track.width, fillW), height: track.height), radiusPt: 3, fill: pal.accent, continuous: true, clipPt: clip, layer: .baseChrome)
+        let knob = CGRect(x: thumbX, y: track.midY - thumbH * 0.5, width: thumbW, height: thumbH)
+        ctx.addSoftShadow(knob, radiusPt: 8, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clip, layer: .baseChrome)
+        let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.89, 0.90, 0.92, 1)
+        ctx.addRect(knob, radiusPt: 8, fill: thumbFill, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
 
         let hitSlider = track.insetBy(dx: 0, dy: -8).intersection(clip)
         if hitSlider.height >= 8 {

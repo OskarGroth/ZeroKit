@@ -271,7 +271,7 @@ struct ZeroKitCLI {
             Helpers:
               ctx.palette               // Resolved `ZeroKitPalette` (canvasBg, surface, accent, textPrimary, border, ...)
               ctx.themeRadius(14)       // Scales corner radius by `ctx.theme.radiusScale`
-              ZeroKitTheme.allPresets   // Iterate all 5 built-in presets for a live theme switcher
+              ZeroKitTheme.allPresets   // Iterate all 12 built-in presets (incl. macOS accent themes) for a live switcher
             """)
         case "shaders":
             print("""
@@ -972,10 +972,32 @@ struct ZeroKitCLI {
             "midnightoled": ".midnightOLED",
             "midnight_oled": ".midnightOLED",
             "highcontrast": ".highContrast",
-            "high_contrast": ".highContrast"
+            "high_contrast": ".highContrast",
+            "irispurple": ".irisPurple",
+            "iris_purple": ".irisPurple",
+            "purple": ".irisPurple",
+            "sakurapink": ".sakuraPink",
+            "sakura_pink": ".sakuraPink",
+            "pink": ".sakuraPink",
+            "crimsonred": ".crimsonRed",
+            "crimson_red": ".crimsonRed",
+            "red": ".crimsonRed",
+            "amberorange": ".amberOrange",
+            "amber_orange": ".amberOrange",
+            "orange": ".amberOrange",
+            "solargold": ".solarGold",
+            "solar_gold": ".solarGold",
+            "yellow": ".solarGold",
+            "gold": ".solarGold",
+            "emeraldgreen": ".emeraldGreen",
+            "emerald_green": ".emeraldGreen",
+            "green": ".emeraldGreen",
+            "pacificteal": ".pacificTeal",
+            "pacific_teal": ".pacificTeal",
+            "teal": ".pacificTeal"
         ]
         guard let themeExpr = validThemes[themeArg.lowercased()] else {
-            fputs("Invalid --theme '\(themeArg)'. Choose: apple, graphite, editorial, midnightOLED, highContrast.\n", stderr)
+            fputs("Invalid --theme '\(themeArg)'. Choose: apple, graphite, editorial, midnightOLED, highContrast, irisPurple, sakuraPink, crimsonRed, amberOrange, solarGold, emeraldGreen, pacificTeal.\n", stderr)
             return 2
         }
 

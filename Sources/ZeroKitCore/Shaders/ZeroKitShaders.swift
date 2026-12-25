@@ -126,7 +126,7 @@ struct ScrollEdgePocketUniforms {
     float backingScale;
     float intensity;            // 0..1 scroll engagement
     float isLightMode;
-    float pad0;
+    float edgeFeatherPx;        // horizontal smoothstep feather width in px for inset edges (0 = crisp)
     float4 tintColor;           // LuminanceAdjustment tint RGB + base scrim alpha
 };
 
@@ -631,9 +631,22 @@ fragment float4 scrollEdgePocketFragment(
     if (px.x < u.boundsX.x || px.x > u.boundsX.y) {
         discard_fragment();
     }
+    float hMask = 1.0;
+    if (u.edgeFeatherPx > 0.5) {
+        float feather = max(0.5, min(u.edgeFeatherPx, max(1.0, (u.boundsX.y - u.boundsX.x) * 0.5)));
+        if (u.boundsX.x > 0.5) {
+            hMask *= smoothstep(u.boundsX.x, u.boundsX.x + feather, px.x);
+        }
+        if (u.boundsX.y < u.resolution.x - 0.5) {
+            hMask *= 1.0 - smoothstep(u.boundsX.y - feather, u.boundsX.y, px.x);
+        }
+        if (hMask <= 0.002) {
+            discard_fragment();
+        }
+    }
     float yPt = px.y / max(u.backingScale, 1.0);
     float z = (yPt - u.cutoffPt) / (1.41421356 * max(u.maskSigmaPt, 1.0));
-    float pocketMask = 0.5 * approxErfc(z);
+    float pocketMask = 0.5 * approxErfc(z) * hMask;
     if (pocketMask <= 0.002) {
         discard_fragment();
     }
@@ -656,7 +669,7 @@ fragment float4 scrollEdgePocketFragment(
     float3 lumaSample = mix(u.tintColor.rgb, blur20, saturate(b20.a));
     float luma = dot(lumaSample, float3(0.2126, 0.7152, 0.0722));
     float adaptiveBoost = u.isLightMode > 0.5
-        ? smoothstep(0.68, 0.15, luma) * 0.22
+        ? (1.0 - smoothstep(0.15, 0.68, luma)) * 0.22
         : smoothstep(0.32, 0.85, luma) * 0.24;
     float scrimAlpha = clamp(u.tintColor.a + adaptiveBoost, 0.0, 0.88) * pocketMask * u.intensity;
 

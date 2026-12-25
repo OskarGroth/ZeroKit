@@ -368,6 +368,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         self.hoveredElementID = hoveredID
     }
     public private(set) var renderedFrameCount: Int = 0
+    /// Per-view slow-motion / time-scale debugging multiplier (`1.0` = real-time, `1.0 / 3.0` = 3× slow-mo).
+    /// Multiplies with process-wide `ZeroKitDebug.animationTimeScale` inside the display-link step loop.
+    public var debugTimeScale: Float = 1.0
+    /// Combined clamped time-scale (`debugTimeScale * ZeroKitDebug.animationTimeScale`) applied at each display-link tick.
+    public var effectiveAnimationTimeScale: Float {
+        let clampedView: Float = debugTimeScale.isFinite ? max(0.01, min(10.0, debugTimeScale)) : 1.0
+        return max(0.005, min(10.0, clampedView * ZeroKitDebug.animationTimeScale))
+    }
     public private(set) var lastStepMs: Double = 0
     public private(set) var lastSceneBuildMs: Double = 0
     /// Total main-thread app work for the most recent frame (`step + layout + buildScene + finishScene + Metal encode`).
@@ -1235,12 +1243,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // Keep 120 Hz animations (e.g. Reflow Auto-Drift, Orbit, Springs) running smoothly during live window resize!
         let stepDt: Float
         if reason == .liveResize {
-            let rawDt = lastPhysicsStepTime > 0 ? (now - lastPhysicsStepTime) : (1.0 / 120.0)
-            stepDt = Float(max(1.0 / 240.0, min(1.0 / 20.0, rawDt)))
+            let rawDt = Float(max(1.0 / 240.0, min(1.0 / 20.0, lastPhysicsStepTime > 0 ? (now - lastPhysicsStepTime) : (1.0 / 120.0))))
+            stepDt = ZeroKitDebug.scaledPhysicsDelta(rawDt, viewScale: debugTimeScale)
             lastPhysicsStepTime = now
             _ = controller?.step(dt: stepDt, viewportPt: bounds.size, now: now)
         } else {
-            stepDt = 1.0 / 120.0
+            stepDt = ZeroKitDebug.scaledPhysicsDelta(1.0 / 120.0, viewScale: debugTimeScale)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1526,8 +1534,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
 
-        let physDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
+        let rawPhysDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
         lastPhysicsStepTime = now
+        let physDt = ZeroKitDebug.scaledPhysicsDelta(rawPhysDt, viewScale: debugTimeScale)
         let safeAreaAnimating: Bool
         if reduceMotion {
             if abs(leadingSafeAreaSpring.value - leadingSafeAreaSpring.target) > 0.05 {
@@ -1567,7 +1576,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         isDirty = false
-        renderSingleFrame(dt: dt, scale: geom.scale, presentsWithTransaction: false)
+        renderSingleFrame(dt: physDt, scale: geom.scale, presentsWithTransaction: false)
     }
 
     @discardableResult

@@ -2,6 +2,37 @@ import CoreGraphics
 import Foundation
 import simd
 
+/// Process-wide ZeroKit runtime debugging knobs (pure `ZeroKitCore`, thread-safe).
+public enum ZeroKitDebug {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var _animationTimeScale: Float = 1.0
+
+    /// Global time-scale multiplier applied to `ZeroKitCanvasView` / `ZeroKitIOSCanvasView` display-link `dt`
+    /// (`1.0` = real-time, `1.0 / 3.0` = 3× slow-motion for inspecting 120 Hz transitions and springs).
+    /// Clamped to `0.01...10.0`; non-finite values reset to `1.0`.
+    public static var animationTimeScale: Float {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _animationTimeScale
+        }
+        set {
+            let clamped: Float = newValue.isFinite ? max(0.01, min(10.0, newValue)) : 1.0
+            lock.lock()
+            _animationTimeScale = clamped
+            lock.unlock()
+        }
+    }
+
+    /// Combines a per-view `debugTimeScale` with the global `ZeroKitDebug.animationTimeScale`
+    /// and scales a clamped display-link frame delta `rawDt` without clamping slow-motion back up to 240 Hz.
+    public static func scaledPhysicsDelta(_ rawDt: Float, viewScale: Float = 1.0) -> Float {
+        let clampedView: Float = viewScale.isFinite ? max(0.01, min(10.0, viewScale)) : 1.0
+        let effective = max(0.005, min(10.0, clampedView * animationTimeScale))
+        return max(1e-5, min(0.25, rawDt * effective))
+    }
+}
+
 /// Interruptible 120Hz velocity-preserving damped harmonic spring (`F = -k(x - target) - c*v`)
 /// using <= 2ms substepped semi-implicit Euler integration in Float64 (`Double`) for unconditional
 /// stability across 60–120Hz and zero Float32 ULP quantization stalls at large pixel coordinates.
@@ -140,7 +171,8 @@ public struct Spring1D: Equatable, Sendable {
             velocityD = 0
             return false
         }
-        let dt = max(1.0 / 240.0, min(1.0 / 20.0, Double(rawDT)))
+        guard rawDT.isFinite && rawDT > 0 else { return true }
+        let dt = min(0.25, Double(rawDT))
         let maxSubstep: Double = 0.002
         let substeps = max(1, Int(ceil(dt / maxSubstep)))
         let h = dt / Double(substeps)
@@ -775,7 +807,8 @@ public struct ScrollAxisState: Equatable, Sendable {
     /// Returns `true` if still animating.
     @discardableResult
     public mutating func step(dt rawDT: Float, reduceMotion: Bool = false) -> Bool {
-        let dt = max(1.0 / 240.0, min(1.0 / 20.0, rawDT))
+        guard rawDT.isFinite && rawDT > 0 else { return isAnimating }
+        let dt = min(0.25, rawDT)
 
         if let target = targetOffset {
             let clampedTarget = min(maxOffset, max(0, target))

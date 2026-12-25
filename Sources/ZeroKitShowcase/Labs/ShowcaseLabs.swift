@@ -940,9 +940,10 @@ public final class ShowcaseController: ZeroKitPageController {
         let brandIconIsPixel = eraProgress < 1.5
         let brandIconTex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: brandEraYear, appKey: "zerokit", device: canvasView?.compositor.device)
 
+        let glassIsLight = ctx.palette.isLight
         windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
             if glassF > 0.01 {
-                ctx.addSoftShadow(brandRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addSoftShadow(brandRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
                 ctx.addLiquidGlass(brandRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
             }
             ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
@@ -989,7 +990,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
             // Glass backdrop (fades continuously with glassF)
             if glassF > 0.01 {
-                ctx.addSoftShadow(utilRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addSoftShadow(utilRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
                 ctx.addLiquidGlass(utilRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
             }
 
@@ -1046,17 +1047,17 @@ public final class ShowcaseController: ZeroKitPageController {
                 if glassF > 0.01 && (item.sel || isHov || isPrs) {
                     let fillCol: SIMD4<Float>
                     if item.sel {
-                        fillCol = ctx.isLightMode
+                        fillCol = glassIsLight
                             ? SIMD4<Float>(0, 0, 0, isPrs ? 0.14 : 0.10)
                             : SIMD4<Float>(1, 1, 1, isPrs ? 0.24 : 0.18)
                     } else {
-                        fillCol = ctx.isLightMode
+                        fillCol = glassIsLight
                             ? SIMD4<Float>(0, 0, 0, isPrs ? 0.10 : 0.06)
                             : SIMD4<Float>(1, 1, 1, isPrs ? 0.15 : 0.09)
                     }
                     let rimCol: SIMD4<Float> = isFoc
                         ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92)
-                        : (item.sel ? (ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.36) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
+                        : (item.sel ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
                     ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: fillCol, border: rimCol, borderWidthPt: isFoc ? 2.0 : (item.sel ? 0.75 : 0), opacity: glassF, layer: .glassChrome)
                 } else if isFoc {
                     ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
@@ -1067,9 +1068,9 @@ public final class ShowcaseController: ZeroKitPageController {
                     ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY) + shadowDY, pointSize: 11.5, role: .medium, color: shadowCol, layer: .glassChrome)
                 }
                 let glassIconCol: SIMD4<Float> = item.sel
-                    ? (ctx.isLightMode ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98))
-                    : (ctx.isLightMode
-                        ? SIMD4<Float>(0.10, 0.11, 0.13, isHov ? 0.92 : 0.74)
+                    ? (glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98))
+                    : (glassIsLight
+                        ? SIMD4<Float>(0.10, 0.11, 0.13, isHov ? 0.92 : 0.78)
                         : SIMD4<Float>(1, 1, 1, isHov ? 0.95 : 0.78))
                 let yosIconCol: SIMD4<Float> = item.sel
                     ? SIMD4<Float>(1, 1, 1, 0.98)
@@ -1126,7 +1127,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
             // A) Modern 2026 Liquid Glass outer capsule + sliding translucent glass selection pill (fades smoothly with glassF)
             if glassF > 0.01 {
-                ctx.addSoftShadow(navRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (ctx.isLightMode ? 0.12 : 0.34) * glassF), layer: .glassChrome)
+                ctx.addSoftShadow(navRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
                 ctx.addLiquidGlass(navRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
 
                 let selTarget = tabRects[selectedIdx]
@@ -1147,7 +1148,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 for (i, tab) in tabs.enumerated() where i != selectedIdx {
                     if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
                         let isPrs = ctx.pressedElementID == tab.shortID
-                        let hovFill: SIMD4<Float> = ctx.isLightMode
+                        let hovFill: SIMD4<Float> = glassIsLight
                             ? SIMD4<Float>(0, 0, 0, isPrs ? 0.095 : 0.055)
                             : SIMD4<Float>(1, 1, 1, isPrs ? 0.13 : 0.075)
                         ctx.addRect(tabRects[i], radiusPt: Float(innerTabH * 0.5), fill: hovFill, opacity: glassF, layer: .glassChrome)
@@ -1161,14 +1162,14 @@ public final class ShowcaseController: ZeroKitPageController {
                     height: innerTabH
                 )
                 let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID
-                let pillTop: SIMD4<Float> = ctx.isLightMode
+                let pillTop: SIMD4<Float> = glassIsLight
                     ? SIMD4<Float>(0, 0, 0, selPressed ? 0.135 : 0.095)
                     : SIMD4<Float>(1, 1, 1, selPressed ? 0.23 : 0.175)
-                let pillBot: SIMD4<Float> = ctx.isLightMode
+                let pillBot: SIMD4<Float> = glassIsLight
                     ? SIMD4<Float>(0, 0, 0, selPressed ? 0.110 : 0.072)
                     : SIMD4<Float>(1, 1, 1, selPressed ? 0.18 : 0.125)
-                let pillRim: SIMD4<Float> = ctx.isLightMode
-                    ? SIMD4<Float>(1, 1, 1, 0.42)
+                let pillRim: SIMD4<Float> = glassIsLight
+                    ? SIMD4<Float>(0, 0, 0, 0.14)
                     : SIMD4<Float>(1, 1, 1, 0.18)
                 ctx.addRect(
                     pillRect,
@@ -1243,10 +1244,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 let glassTxt: SIMD4<Float>
                 if isSelected {
-                    glassTxt = ctx.isLightMode ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+                    glassTxt = glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
                 } else {
-                    glassTxt = ctx.isLightMode
-                        ? SIMD4<Float>(0.08, 0.09, 0.11, isHov ? 0.90 : 0.68)
+                    glassTxt = glassIsLight
+                        ? SIMD4<Float>(0.08, 0.09, 0.11, isHov ? 0.92 : 0.74)
                         : SIMD4<Float>(1, 1, 1, isHov ? 0.94 : 0.76)
                 }
                 let yosTxt: SIMD4<Float> = isSelected
@@ -2453,13 +2454,15 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_resize_test", title: "Run Live Window Resize Test", symbol: "arrow.up.left.and.arrow.down.right", shortcut: ""),
             PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
             PaletteCommand(id: "cmd_theme", title: "Toggle Appearance (Dark / Light)", symbol: "sun.max.fill", shortcut: "⌘L"),
-            PaletteCommand(id: "cmd_zk_theme_apple", title: "Theme: Apple Glass (Default)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "apple" ? "Active" : ""),
-            PaletteCommand(id: "cmd_zk_theme_graphite", title: "Theme: Graphite Pro (Crisp Slate)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "graphite" ? "Active" : ""),
-            PaletteCommand(id: "cmd_zk_theme_editorial", title: "Theme: Warm Paper (Editorial)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "editorial" ? "Active" : ""),
-            PaletteCommand(id: "cmd_zk_theme_midnight_oled", title: "Theme: Midnight OLED (Pure Black)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "midnight_oled" ? "Active" : ""),
-            PaletteCommand(id: "cmd_zk_theme_high_contrast", title: "Theme: High Contrast (WCAG AAA)", symbol: "paintbrush.fill", shortcut: activeTheme.id == "high_contrast" ? "Active" : ""),
             PaletteCommand(id: "cmd_hud", title: "Performance Details", symbol: "gauge.with.dots.needle.67percent", shortcut: "⌘I")
-        ]
+        ] + ZeroKitTheme.allPresets.map { preset in
+            PaletteCommand(
+                id: "cmd_zk_theme_\(preset.id)",
+                title: "Theme: \(preset.displayName)",
+                symbol: "paintbrush.fill",
+                shortcut: activeTheme.id == preset.id ? "Active" : ""
+            )
+        }
         let q = commandEditor.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return items }
         let tokens = q.split(separator: " ").map(String.init)
@@ -3213,11 +3216,12 @@ public final class ShowcaseController: ZeroKitPageController {
             dismissCommandPalette()
             inspectorOverlay.isEnabled.toggle()
             lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
-        case "cmd_zk_theme_apple": dismissCommandPalette(); activeTheme = .apple
-        case "cmd_zk_theme_graphite": dismissCommandPalette(); activeTheme = .graphite
-        case "cmd_zk_theme_editorial": dismissCommandPalette(); activeTheme = .editorial
-        case "cmd_zk_theme_midnight_oled": dismissCommandPalette(); activeTheme = .midnightOLED
-        case "cmd_zk_theme_high_contrast": dismissCommandPalette(); activeTheme = .highContrast
+        case let cmdID where cmdID.hasPrefix("cmd_zk_theme_"):
+            let tid = String(cmdID.dropFirst("cmd_zk_theme_".count))
+            dismissCommandPalette()
+            if let preset = ZeroKitTheme.allPresets.first(where: { $0.id == tid }) {
+                activeTheme = preset
+            }
         case "cmd_resize_test":
             dismissCommandPalette()
             if !isResizeTortureRunning { startResizeTorture() } else { stopResizeTorture(restoreFrame: true) }

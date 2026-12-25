@@ -758,22 +758,42 @@ public final class FormControlsBlueprint {
     ) {
         let pal = ctx.palette
         let t = springProgress.isFinite ? max(0, min(1, springProgress)) : 0
-        let swW: CGFloat = 38
-        let swH: CGFloat = 22
+        // Calibrated macOS 27 switch geometry: 54x24pt continuous squircle track + 32x20pt oblong capsule thumb
+        let swW: CGFloat = 54
+        let swH: CGFloat = 24
         let swR = CGRect(x: rectPt.maxX - swW, y: rectPt.midY - swH * 0.5, width: swW, height: swH)
 
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - swW - 12), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
-        let offTrack = pal.isLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.16) : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
+        let offTrack = pal.isLight
+            ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
+            : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
         let trackFill = ZeroKitOKLab.lerpRGBA(offTrack, pal.accent, t: t)
-        let borderCol = hoveredID == id ? pal.borderStrong : pal.border
-        ctx.addRect(swR, radiusPt: Float(swH * 0.5), fill: trackFill, border: borderCol, borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
+        let borderCol = ctx.increaseContrast ? pal.borderStrong : (hoveredID == id ? pal.borderStrong : .zero)
+        let borderW: Float = ctx.increaseContrast ? 1.0 : (hoveredID == id ? 0.5 : 0.0)
+        ctx.addRect(swR, radiusPt: Float(swH * 0.5), fill: trackFill, border: borderCol, borderWidthPt: borderW, continuous: true, clipPt: clipPt, layer: layer)
 
-        let knobSize: CGFloat = swH - 4
-        let knobTravel = swW - knobSize - 4
-        let knobX = swR.minX + 2 + knobTravel * CGFloat(t)
-        let knobR = CGRect(x: knobX, y: swR.minY + 2, width: knobSize, height: knobSize)
-        ctx.addRect(knobR, radiusPt: Float(knobSize * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.98), clipPt: clipPt, layer: layer)
+        // Authentic macOS 27 oblong 32x20pt capsule thumb (2pt inset) with calibrated drop shadow
+        let inset: CGFloat = 2
+        let knobW: CGFloat = 32
+        let knobH: CGFloat = 20
+        let knobTravel = swW - inset * 2 - knobW
+        let knobX = swR.minX + inset + knobTravel * CGFloat(t)
+        let knobR = CGRect(x: knobX, y: swR.minY + inset, width: knobW, height: knobH)
+        let knobRadius = Float(knobH * 0.5)
+        ctx.addSoftShadow(
+            knobR,
+            radiusPt: knobRadius,
+            sigmaPt: pal.isLight ? 2.6 : 2.2,
+            offsetYPt: 1.0,
+            color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.16 : 0.28),
+            clipPt: clipPt,
+            layer: layer
+        )
+        let thumbFill: SIMD4<Float> = pal.isLight
+            ? SIMD4<Float>(1, 1, 1, 1)
+            : ZeroKitOKLab.lerpRGBA(SIMD4<Float>(0.882, 0.882, 0.882, 1), SIMD4<Float>(0.915, 0.935, 0.985, 1), t: t)
+        ctx.addRect(knobR, radiusPt: knobRadius, fill: thumbFill, continuous: true, clipPt: clipPt, layer: layer)
 
         if registerHit {
             registerVisibleHit(
@@ -823,21 +843,35 @@ public final class FormControlsBlueprint {
         let trackLeft = rectPt.minX + titleW + 8
         let trackRight = rectPt.maxX - max(36, valW + 10)
         let trackW = max(56, trackRight - trackLeft)
-        let trackH: CGFloat = 4.5
+        // Calibrated macOS 27 slider geometry: 6pt continuous track + 20x16pt oblong capsule thumb
+        // morphing into a 26x21pt clear refractive Liquid Glass LiftLayer lens while dragging!
+        let trackH: CGFloat = 6.0
+        let thumbW: CGFloat = 20.0
+        let thumbH: CGFloat = 16.0
         let trackRect = CGRect(x: trackLeft, y: rectPt.midY - trackH * 0.5, width: trackW, height: trackH)
 
-        let inactiveTrack = pal.isLight ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.16)
-        ctx.addRect(trackRect, radiusPt: Float(trackH * 0.5), fill: inactiveTrack, clipPt: clipPt, layer: layer)
+        let inactiveTrack = pal.isLight
+            ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
+            : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
+        ctx.addRect(trackRect, radiusPt: 3.0, fill: inactiveTrack, continuous: true, clipPt: clipPt, layer: layer)
 
-        let activeW = max(trackH, trackW * CGFloat(t))
-        ctx.addRect(CGRect(x: trackRect.minX, y: trackRect.minY, width: activeW, height: trackH), radiusPt: Float(trackH * 0.5), fill: pal.accent, clipPt: clipPt, layer: layer)
+        let travel = max(1.0, trackW - thumbW)
+        let thumbX = trackRect.minX + travel * CGFloat(t)
+        let activeW = max(trackH, (thumbX + thumbW * 0.5) - trackRect.minX)
+        ctx.addRect(CGRect(x: trackRect.minX, y: trackRect.minY, width: min(trackW, activeW), height: trackH), radiusPt: 3.0, fill: pal.accent, continuous: true, clipPt: clipPt, layer: layer)
 
-        let isHot = isDragging || hoveredID == id
-        let thumbD: CGFloat = isHot ? 17 : 15
-        let thumbCX = trackRect.minX + trackW * CGFloat(t)
-        let thumbR = CGRect(x: thumbCX - thumbD * 0.5, y: rectPt.midY - thumbD * 0.5, width: thumbD, height: thumbD)
-        ctx.addSoftShadow(thumbR, radiusPt: Float(thumbD * 0.5), sigmaPt: 4, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.28), clipPt: clipPt, layer: layer)
-        ctx.addRect(thumbR, radiusPt: Float(thumbD * 0.5), fill: SIMD4(1, 1, 1, 1), border: isDragging ? pal.accent : pal.border, borderWidthPt: isDragging ? 1.5 : 0.5, clipPt: clipPt, layer: layer)
+        let restThumb = CGRect(x: thumbX, y: rectPt.midY - thumbH * 0.5, width: thumbW, height: thumbH)
+        if isDragging && !ctx.reduceTransparency && layer.rawValue < RenderLayer.glassChrome.rawValue {
+            let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5)
+            let liftR = Float(liftThumb.height * 0.5)
+            ctx.addSoftShadow(liftThumb, radiusPt: liftR, sigmaPt: pal.isLight ? 4.5 : 4.2, offsetYPt: 1.8, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.42), clipPt: clipPt, layer: .glassChrome)
+            ctx.addClearGlassLens(liftThumb, radiusPt: liftR, strength: 1.0, opacity: 1.0, clipPt: clipPt, layer: .glassChrome)
+        } else {
+            let thumbR = Float(thumbH * 0.5)
+            ctx.addSoftShadow(restThumb, radiusPt: thumbR, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clipPt, layer: layer)
+            let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+            ctx.addRect(restThumb, radiusPt: thumbR, fill: thumbFill, border: (isDragging || hoveredID == id) ? pal.accent : .zero, borderWidthPt: isDragging ? 1.0 : 0.5, continuous: true, clipPt: clipPt, layer: layer)
+        }
 
         let hitRect = CGRect(x: trackRect.minX - 6, y: rectPt.midY - 12, width: trackRect.width + 12, height: 24)
         registerVisibleHit(

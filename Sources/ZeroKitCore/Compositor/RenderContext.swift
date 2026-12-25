@@ -178,7 +178,7 @@ public struct StagePerspective3D: Equatable, Sendable {
     public var effectStrength: Float      // Optional generic 0..1 custom 3D effect strength (consumed by host render hooks / shaders)
     public var reflectionPlaneYPt: Float  // Optional generic Y plane (pt) for host-driven planar reflections (> 0 enables)
     public var suppressDefaultGlyphPass: Bool // When true, host renderHooks own glyph rendering for layers in layerMask
-    public var layerMask: UInt8           // Bitmask of affected RenderLayers
+    public var layerMask: UInt16          // Bitmask of affected RenderLayers (up to 16 layers)
 
     public static let flat = StagePerspective3D(
         amount: 0,
@@ -207,7 +207,7 @@ public struct StagePerspective3D: Equatable, Sendable {
         effectStrength: Float = 0.0,
         reflectionPlaneYPt: Float = 0.0,
         suppressDefaultGlyphPass: Bool = false,
-        layerMask: UInt8 = 1 << RenderLayer.baseChrome.rawValue
+        layerMask: UInt16 = 1 << UInt16(RenderLayer.baseChrome.rawValue)
     ) {
         self.amount = amount
         self.centerPt = centerPt
@@ -224,7 +224,7 @@ public struct StagePerspective3D: Equatable, Sendable {
     }
 
     public func isActive(forLayer layerIndex: Int) -> Bool {
-        layerIndex >= 0 && layerIndex < 8 && amount > 0.0001 && ((layerMask & (1 << UInt8(layerIndex))) != 0)
+        layerIndex >= 0 && layerIndex < 16 && amount > 0.0001 && ((layerMask & (1 << UInt16(layerIndex))) != 0)
     }
 
     /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection with page-normal Z-lift.
@@ -341,7 +341,7 @@ public struct ScrollEdgePocketUniformsGPU {
     public var backingScale: Float
     public var intensity: Float
     public var isLightMode: Float
-    public var pad0: Float = 0
+    public var edgeFeatherPx: Float = 0
     public var tintColor: SIMD4<Float>
 
     public init(
@@ -353,6 +353,7 @@ public struct ScrollEdgePocketUniformsGPU {
         backingScale: Float,
         intensity: Float,
         isLightMode: Float,
+        edgeFeatherPx: Float = 0,
         tintColor: SIMD4<Float>
     ) {
         self.resolution = resolution
@@ -363,6 +364,7 @@ public struct ScrollEdgePocketUniformsGPU {
         self.backingScale = backingScale
         self.intensity = intensity
         self.isLightMode = isLightMode
+        self.edgeFeatherPx = edgeFeatherPx
         self.tintColor = tintColor
     }
 }
@@ -375,6 +377,7 @@ public struct ScrollEdgePocketConfig: Sendable {
     public let trailingInsetPt: Float
     public let intensity: Float
     public let maskSigmaPt: Float
+    public let horizontalFeatherPt: Float
     public let tintColor: SIMD4<Float>
     public let isLightModeOverride: Bool?
 
@@ -385,6 +388,7 @@ public struct ScrollEdgePocketConfig: Sendable {
         trailingInsetPt: Float = 0,
         intensity: Float = 1.0,
         maskSigmaPt: Float = 20.0,
+        horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>,
         isLightModeOverride: Bool? = nil
     ) {
@@ -394,6 +398,7 @@ public struct ScrollEdgePocketConfig: Sendable {
         self.trailingInsetPt = trailingInsetPt
         self.intensity = max(0, min(1, intensity))
         self.maskSigmaPt = maskSigmaPt
+        self.horizontalFeatherPt = max(0, horizontalFeatherPt)
         self.tintColor = tintColor
         self.isLightModeOverride = isLightModeOverride
     }
@@ -710,7 +715,7 @@ public struct ZeroKitPalette: Sendable, Equatable {
 // MARK: - Render Layers, Hit Regions, Scroll Zones & Semantic AX
 
 /// Strict painter-order Z-layers. Layers 0..2 render into `sceneTex` before Pass 1 blur;
-/// layers 3..9 render after Pass 1 blur so Liquid Glass refracts everything beneath it.
+/// layers 3..10 render after Pass 1 blur so Liquid Glass refracts everything beneath it.
 public enum RenderLayer: Int, CaseIterable, Sendable {
     case baseChrome = 0
     case cards = 1
@@ -718,10 +723,36 @@ public enum RenderLayer: Int, CaseIterable, Sendable {
     case glassChrome = 3
     case promotedCard = 4
     case overlay = 5
-    case menuOverlay = 6
-    case shellGlassChrome = 7
-    case shellOverlay = 8
-    case shellMenuOverlay = 9
+    case pageTransition = 6
+    case menuOverlay = 7
+    case shellGlassChrome = 8
+    case shellOverlay = 9
+    case shellMenuOverlay = 10
+}
+
+/// Atomic draw slice within a single `RenderLayer`, emitted by `RenderContext.withOrderedGroup`.
+/// Within each slice, `Compositor` draws `UI → Cards → Glyphs` strictly in order before advancing
+/// to the next slice, preventing overlapping transitioning cards from bleeding glyphs across surfaces.
+public struct OrderedDrawGroupSlice: Sendable {
+    public let uiRange: Range<Int>
+    public let cardRange: Range<Int>
+    public let glyphRanges: [Range<Int>]
+    public let vibrantLighterRanges: [Range<Int>]
+    public let vibrantDarkerRanges: [Range<Int>]
+
+    public init(
+        uiRange: Range<Int>,
+        cardRange: Range<Int>,
+        glyphRanges: [Range<Int>],
+        vibrantLighterRanges: [Range<Int>],
+        vibrantDarkerRanges: [Range<Int>]
+    ) {
+        self.uiRange = uiRange
+        self.cardRange = cardRange
+        self.glyphRanges = glyphRanges
+        self.vibrantLighterRanges = vibrantLighterRanges
+        self.vibrantDarkerRanges = vibrantDarkerRanges
+    }
 }
 
 public enum AXContainerRole: String, Codable, Sendable {
@@ -1168,6 +1199,7 @@ public struct RenderScene {
     public private(set) var layerGlyphs: [[[GlyphInstanceGPU]]]
     public private(set) var layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]]
     public private(set) var layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]]
+    public private(set) var layerOrderedGroups: [[OrderedDrawGroupSlice]]
     public let cachedTotalUIInstances: Int
     public let cachedTotalCards: Int
     public let cachedTotalGlyphQuads: Int
@@ -1206,7 +1238,8 @@ public struct RenderScene {
             layerCards.count == n &&
             layerGlyphs.count == n &&
             layerVibrantLighterGlyphs.count == n &&
-            layerVibrantDarkerGlyphs.count == n
+            layerVibrantDarkerGlyphs.count == n &&
+            layerOrderedGroups.count == n
     }
 
     public var totalUIInstances: Int { cachedTotalUIInstances }
@@ -1223,6 +1256,7 @@ public struct RenderScene {
         layerGlyphs = []
         layerVibrantLighterGlyphs = []
         layerVibrantDarkerGlyphs = []
+        layerOrderedGroups = []
     }
 
     public func hitTest(pointPt: CGPoint, includeNonInteractive: Bool = false, minZOrder: Int? = nil) -> HitRegion? {
@@ -1618,6 +1652,22 @@ public final class RenderContext {
     private var layerGlyphs: [[[GlyphInstanceGPU]]] = Array(repeating: [], count: RenderLayer.allCases.count)
     private var layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]] = Array(repeating: [], count: RenderLayer.allCases.count)
     private var layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    private struct OrderedGroupMark {
+        let ui: Int
+        let cards: Int
+        let glyphs: [Int]
+        let vl: [Int]
+        let vd: [Int]
+    }
+
+    private var layerOrderedGroups: [[OrderedDrawGroupSlice]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    private var layerHasOrderedGroups: [Bool] = Array(repeating: false, count: RenderLayer.allCases.count)
+    private var orderedGroupUICursors: [Int] = Array(repeating: 0, count: RenderLayer.allCases.count)
+    private var orderedGroupCardCursors: [Int] = Array(repeating: 0, count: RenderLayer.allCases.count)
+    private var orderedGroupGlyphCursors: [[Int]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    private var orderedGroupVLCursors: [[Int]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    private var orderedGroupVDCursors: [[Int]] = Array(repeating: [], count: RenderLayer.allCases.count)
+    private var orderedGroupBoundaryStacks: [[OrderedGroupMark]] = Array(repeating: [], count: RenderLayer.allCases.count)
     private var rawGlassRectsPx: [SIMD4<Float>] = []
     private var cutouts: [BehindWindowCutout] = []
     private var scrollEdgePocket: ScrollEdgePocketConfig?
@@ -1641,7 +1691,7 @@ public final class RenderContext {
         switch base {
         case .baseChrome, .cards, .cardOverlays, .glassChrome, .promotedCard:
             return .shellGlassChrome
-        case .overlay:
+        case .overlay, .pageTransition:
             return .shellOverlay
         case .menuOverlay:
             return .shellMenuOverlay
@@ -1709,6 +1759,7 @@ public final class RenderContext {
         trailingInsetPt: Float = 0,
         intensity: Float,
         maskSigmaPt: Float = 20.0,
+        horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>? = nil,
         isLightModeOverride: Bool? = nil
     ) {
@@ -1737,6 +1788,7 @@ public final class RenderContext {
             trailingInsetPt: trailingInsetPt,
             intensity: clamped,
             maskSigmaPt: maskSigmaPt,
+            horizontalFeatherPt: horizontalFeatherPt,
             tintColor: tintColor ?? defaultTint,
             isLightModeOverride: isLightModeOverride
         )
@@ -1871,6 +1923,14 @@ public final class RenderContext {
             for p in 0..<layerVibrantDarkerGlyphs[i].count {
                 layerVibrantDarkerGlyphs[i][p].removeAll(keepingCapacity: true)
             }
+            layerOrderedGroups[i].removeAll(keepingCapacity: true)
+            layerHasOrderedGroups[i] = false
+            orderedGroupUICursors[i] = 0
+            orderedGroupCardCursors[i] = 0
+            orderedGroupGlyphCursors[i].removeAll(keepingCapacity: true)
+            orderedGroupVLCursors[i].removeAll(keepingCapacity: true)
+            orderedGroupVDCursors[i].removeAll(keepingCapacity: true)
+            orderedGroupBoundaryStacks[i].removeAll(keepingCapacity: true)
         }
         rawGlassRectsPx.removeAll(keepingCapacity: true)
         cutouts.removeAll(keepingCapacity: true)
@@ -1915,6 +1975,122 @@ public final class RenderContext {
         let prev = activeLayer
         activeLayer = layer
         defer { activeLayer = prev }
+        body()
+    }
+
+    private func makeOrderedSlice(
+        layerIdx: Int,
+        uiStart: Int, uiEnd: Int,
+        cardStart: Int, cardEnd: Int,
+        glyphStarts: [Int], glyphEnds: [Int],
+        vlStarts: [Int], vlEnds: [Int],
+        vdStarts: [Int], vdEnds: [Int]
+    ) -> OrderedDrawGroupSlice? {
+        let uiRange = uiStart..<max(uiStart, uiEnd)
+        let cardRange = cardStart..<max(cardStart, cardEnd)
+        var anyNonEmpty = !uiRange.isEmpty || !cardRange.isEmpty
+
+        func buildPageRanges(starts: [Int], ends: [Int]) -> [Range<Int>] {
+            guard !ends.isEmpty else { return [] }
+            var out: [Range<Int>] = []
+            out.reserveCapacity(ends.count)
+            for p in 0..<ends.count {
+                let s = p < starts.count ? starts[p] : 0
+                let e = max(s, ends[p])
+                let r = s..<e
+                if !r.isEmpty { anyNonEmpty = true }
+                out.append(r)
+            }
+            return out
+        }
+
+        let gRanges = buildPageRanges(starts: glyphStarts, ends: glyphEnds)
+        let vlRanges = buildPageRanges(starts: vlStarts, ends: vlEnds)
+        let vdRanges = buildPageRanges(starts: vdStarts, ends: vdEnds)
+        guard anyNonEmpty else { return nil }
+        return OrderedDrawGroupSlice(
+            uiRange: uiRange,
+            cardRange: cardRange,
+            glyphRanges: gRanges,
+            vibrantLighterRanges: vlRanges,
+            vibrantDarkerRanges: vdRanges
+        )
+    }
+
+    private func snapshotOrderedMark(forLayer l: Int) -> OrderedGroupMark {
+        OrderedGroupMark(
+            ui: layerUI[l].count,
+            cards: layerCards[l].count,
+            glyphs: layerGlyphs[l].map(\.count),
+            vl: layerVibrantLighterGlyphs[l].map(\.count),
+            vd: layerVibrantDarkerGlyphs[l].map(\.count)
+        )
+    }
+
+    private func hasEmittedSince(_ mark: OrderedGroupMark, forLayer l: Int) -> Bool {
+        if layerUI[l].count > mark.ui || layerCards[l].count > mark.cards { return true }
+        for p in 0..<layerGlyphs[l].count where layerGlyphs[l][p].count > (p < mark.glyphs.count ? mark.glyphs[p] : 0) { return true }
+        for p in 0..<layerVibrantLighterGlyphs[l].count where layerVibrantLighterGlyphs[l][p].count > (p < mark.vl.count ? mark.vl[p] : 0) { return true }
+        for p in 0..<layerVibrantDarkerGlyphs[l].count where layerVibrantDarkerGlyphs[l][p].count > (p < mark.vd.count ? mark.vd[p] : 0) { return true }
+        return false
+    }
+
+    private func flushOrderedGroupSlice(forLayer l: Int, upTo mark: OrderedGroupMark) {
+        if let slice = makeOrderedSlice(
+            layerIdx: l,
+            uiStart: orderedGroupUICursors[l], uiEnd: mark.ui,
+            cardStart: orderedGroupCardCursors[l], cardEnd: mark.cards,
+            glyphStarts: orderedGroupGlyphCursors[l], glyphEnds: mark.glyphs,
+            vlStarts: orderedGroupVLCursors[l], vlEnds: mark.vl,
+            vdStarts: orderedGroupVDCursors[l], vdEnds: mark.vd
+        ) {
+            layerOrderedGroups[l].append(slice)
+        }
+        orderedGroupUICursors[l] = max(orderedGroupUICursors[l], mark.ui)
+        orderedGroupCardCursors[l] = max(orderedGroupCardCursors[l], mark.cards)
+        func advancePages(_ cursors: inout [Int], to ends: [Int]) {
+            if cursors.count < ends.count {
+                cursors.append(contentsOf: repeatElement(0, count: ends.count - cursors.count))
+            }
+            for p in 0..<ends.count {
+                cursors[p] = max(cursors[p], ends[p])
+            }
+        }
+        advancePages(&orderedGroupGlyphCursors[l], to: mark.glyphs)
+        advancePages(&orderedGroupVLCursors[l], to: mark.vl)
+        advancePages(&orderedGroupVDCursors[l], to: mark.vd)
+    }
+
+    /// Groups enclosed draw calls into an atomic painter-order unit (`UI → Cards → Glyphs`) within each
+    /// touched `RenderLayer`. Ideal for multi-card interruptible hero transitions on `.pageTransition`
+    /// where Card B's opaque surface must composite strictly above Card A's glyphs. Layers that never
+    /// emit inside `withOrderedGroup` remain on the zero-overhead batched fast path; nested and
+    /// cross-layer groups preserve strict outer/inner boundaries without splitting unrelated layers.
+    public func withOrderedGroup(layer: RenderLayer? = nil, _ body: () -> Void) {
+        let prevLayer = activeLayer
+        if let layer { activeLayer = layer }
+
+        let layerCount = layerUI.count
+        for l in 0..<layerCount {
+            orderedGroupBoundaryStacks[l].append(snapshotOrderedMark(forLayer: l))
+        }
+
+        defer {
+            activeLayer = prevLayer
+            for l in 0..<layerCount {
+                guard let entryMark = orderedGroupBoundaryStacks[l].popLast() else { continue }
+                guard hasEmittedSince(entryMark, forLayer: l) else { continue }
+                // Materialize any pending ancestor boundaries in chronological order before this slice
+                // so ungrouped prefixes & outer groups never merge across an inner group boundary.
+                for ancestorMark in orderedGroupBoundaryStacks[l] {
+                    flushOrderedGroupSlice(forLayer: l, upTo: ancestorMark)
+                }
+                flushOrderedGroupSlice(forLayer: l, upTo: entryMark)
+                layerHasOrderedGroups[l] = true
+                flushOrderedGroupSlice(forLayer: l, upTo: snapshotOrderedMark(forLayer: l))
+            }
+        }
+
         body()
     }
 
@@ -2197,12 +2373,16 @@ public final class RenderContext {
     }
 
     /// Convenience wrapper over `setScrollEdgePocket` with Apple's smoothstep engagement ramp over `rampDistancePt`.
+    /// Set `floatingSidebar: true` on macOS 26 Tahoe floating-sidebar windows so the pocket spans edge-to-edge
+    /// cleanly behind the inset floating sidebar without a vertical seam unless `leadingInsetPt` is passed explicitly.
     public func configureTopScrollEdgeEffect(
         scrollOffsetY: CGFloat,
         barHeightPt: CGFloat = 52,
         rampDistancePt: CGFloat = 28,
         leadingInsetPt: CGFloat? = nil,
         trailingInsetPt: CGFloat? = nil,
+        horizontalFeatherPt: Float = 16.0,
+        floatingSidebar: Bool = false,
         tintColor: SIMD4<Float>? = nil,
         isLightModeOverride: Bool? = nil
     ) {
@@ -2214,12 +2394,14 @@ public final class RenderContext {
             scrollEdgePocket = nil
             return
         }
+        let resolvedLeading = leadingInsetPt ?? (floatingSidebar ? 0 : leadingSafeAreaPt)
         setScrollEdgePocket(
             barHeightPt: Float(barHeightPt),
             pocketExtentPt: Float(barHeightPt) + 54,
-            leadingInsetPt: Float(leadingInsetPt ?? leadingSafeAreaPt),
+            leadingInsetPt: Float(resolvedLeading),
             trailingInsetPt: Float(trailingInsetPt ?? trailingSafeAreaPt),
             intensity: intensity,
+            horizontalFeatherPt: horizontalFeatherPt,
             tintColor: tintColor,
             isLightModeOverride: isLightModeOverride
         )
@@ -2255,6 +2437,37 @@ public final class RenderContext {
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: base) : base
         if updateBackdropAndClear {
             backdrop.baseColor = palette.canvasBg
+            if activeStyleTransform == nil, theme.accentOverride != nil {
+                let acc = palette.accent
+                let bg = palette.canvasBg
+                if isLightMode {
+                    backdrop.accentA = SIMD4<Float>(
+                        bg.x * 0.74 + acc.x * 0.26,
+                        bg.y * 0.74 + acc.y * 0.26,
+                        bg.z * 0.74 + acc.z * 0.26,
+                        1.0
+                    )
+                    backdrop.accentB = SIMD4<Float>(
+                        bg.x * 0.86 + acc.x * 0.14,
+                        bg.y * 0.86 + acc.y * 0.14,
+                        bg.z * 0.86 + acc.z * 0.14,
+                        1.0
+                    )
+                } else {
+                    backdrop.accentA = SIMD4<Float>(
+                        bg.x * 0.62 + acc.x * 0.38,
+                        bg.y * 0.62 + acc.y * 0.38,
+                        bg.z * 0.62 + acc.z * 0.38,
+                        1.0
+                    )
+                    backdrop.accentB = SIMD4<Float>(
+                        bg.x * 0.80 + acc.x * 0.20,
+                        bg.y * 0.80 + acc.y * 0.20,
+                        bg.z * 0.80 + acc.z * 0.20,
+                        1.0
+                    )
+                }
+            }
             clearColor = palette.canvasBg
         }
     }
@@ -2321,6 +2534,19 @@ public final class RenderContext {
                 }
             }
         }
+        var outLayerOrderedGroups = layerOrderedGroups
+        for l in 0..<outLayerUI.count where layerHasOrderedGroups[l] {
+            if let trailing = makeOrderedSlice(
+                layerIdx: l,
+                uiStart: orderedGroupUICursors[l], uiEnd: outLayerUI[l].count,
+                cardStart: orderedGroupCardCursors[l], cardEnd: layerCards[l].count,
+                glyphStarts: orderedGroupGlyphCursors[l], glyphEnds: layerGlyphs[l].map(\.count),
+                vlStarts: orderedGroupVLCursors[l], vlEnds: layerVibrantLighterGlyphs[l].map(\.count),
+                vdStarts: orderedGroupVDCursors[l], vdEnds: layerVibrantDarkerGlyphs[l].map(\.count)
+            ) {
+                outLayerOrderedGroups[l].append(trailing)
+            }
+        }
         let pxW = max(1.0, Float(viewportPt.width) * scale)
         let pxH = max(1.0, Float(viewportPt.height) * scale)
         let bands = Self.mergedGlassBands(rawGlassRectsPx, viewportPx: SIMD2<Float>(pxW, pxH), maxBands: 24)
@@ -2344,6 +2570,7 @@ public final class RenderContext {
             layerGlyphs: layerGlyphs,
             layerVibrantLighterGlyphs: layerVibrantLighterGlyphs,
             layerVibrantDarkerGlyphs: layerVibrantDarkerGlyphs,
+            layerOrderedGroups: outLayerOrderedGroups,
             cachedTotalUIInstances: totalUI,
             cachedTotalCards: totalCardCount,
             cachedTotalGlyphQuads: totalGlyphs,
@@ -2560,6 +2787,14 @@ public final class RenderContext {
         let glyphStarts = layerGlyphs.map { $0.map(\.count) }
         let vlStarts = layerVibrantLighterGlyphs.map { $0.map(\.count) }
         let vdStarts = layerVibrantDarkerGlyphs.map { $0.map(\.count) }
+        let savedOrderedGroupCounts = layerOrderedGroups.map(\.count)
+        let savedHasOrderedGroups = layerHasOrderedGroups
+        let savedOrderedUICursors = orderedGroupUICursors
+        let savedOrderedCardCursors = orderedGroupCardCursors
+        let savedOrderedGlyphCursors = orderedGroupGlyphCursors
+        let savedOrderedVLCursors = orderedGroupVLCursors
+        let savedOrderedVDCursors = orderedGroupVDCursors
+        let savedBoundaryStacks = orderedGroupBoundaryStacks
         let glassStart = rawGlassRectsPx.count
         let cutoutStart = cutouts.count
         let hitStart = hitRegions.count
@@ -2599,7 +2834,17 @@ public final class RenderContext {
                 pruneGlyphPages(&layerGlyphs[l], starts: glyphStarts[l])
                 pruneGlyphPages(&layerVibrantLighterGlyphs[l], starts: vlStarts[l])
                 pruneGlyphPages(&layerVibrantDarkerGlyphs[l], starts: vdStarts[l])
+                if layerOrderedGroups[l].count > savedOrderedGroupCounts[l] {
+                    layerOrderedGroups[l].removeLast(layerOrderedGroups[l].count - savedOrderedGroupCounts[l])
+                }
             }
+            layerHasOrderedGroups = savedHasOrderedGroups
+            orderedGroupUICursors = savedOrderedUICursors
+            orderedGroupCardCursors = savedOrderedCardCursors
+            orderedGroupGlyphCursors = savedOrderedGlyphCursors
+            orderedGroupVLCursors = savedOrderedVLCursors
+            orderedGroupVDCursors = savedOrderedVDCursors
+            orderedGroupBoundaryStacks = savedBoundaryStacks
             if rawGlassRectsPx.count > glassStart {
                 rawGlassRectsPx.removeLast(rawGlassRectsPx.count - glassStart)
             }

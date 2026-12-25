@@ -1282,8 +1282,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     @MainActor
     func testWave8ZeroKitThemeTokensAndLivePaletteSwitching() throws {
-        // 1. All 5 built-in presets resolve cleanly across Dark/Light & ReduceTransparency/IncreaseContrast
-        XCTAssertEqual(ZeroKitTheme.allPresets.count, 5)
+        // 1. All 12 built-in presets (5 core + 7 macOS accent themes) resolve cleanly across Dark/Light & Accessibility
+        XCTAssertEqual(ZeroKitTheme.allPresets.count, 12)
         for preset in ZeroKitTheme.allPresets {
             let dark = preset.resolvePalette(isLight: false)
             let light = preset.resolvePalette(isLight: true)
@@ -3077,6 +3077,314 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(cjkEd.buffer.fullString(), "hello 你好")
         XCTAssertTrue(cjkEd.undo(), "Committed CJK phrase must undo atomically in one step")
         XCTAssertEqual(cjkEd.buffer.fullString(), "hello world")
+    }
+
+    @MainActor
+    func testWave17OrderedGroupsPageTransitionMorphVelocityHeroTransitionPocketFeatherAndTimeScale() throws {
+        // 1. ZeroKitDebug.animationTimeScale & ZeroKitCanvasView.debugTimeScale (CPU-safe, runs even without GPU)
+        defer { ZeroKitDebug.animationTimeScale = 1.0 }
+        ZeroKitDebug.animationTimeScale = 0.0001
+        XCTAssertEqual(ZeroKitDebug.animationTimeScale, 0.01, accuracy: 1e-5)
+        ZeroKitDebug.animationTimeScale = 50.0
+        XCTAssertEqual(ZeroKitDebug.animationTimeScale, 10.0, accuracy: 1e-5)
+        ZeroKitDebug.animationTimeScale = .nan
+        XCTAssertEqual(ZeroKitDebug.animationTimeScale, 1.0, accuracy: 1e-5)
+
+        let raw120: Float = 1.0 / 120.0
+        let slow3x = ZeroKitDebug.scaledPhysicsDelta(raw120, viewScale: 1.0 / 3.0)
+        XCTAssertEqual(slow3x, raw120 / 3.0, accuracy: 1e-5, "3x slow-mo at 120Hz must not clamp back up to 1/240s")
+
+        // Astra P1.1 regression: real Spring1D.step & ScrollAxisState.step must preserve slow-mo & fast-forward proportionality
+        var displacements: [Float] = []
+        for scaleVal: Float in [0.01, 1.0 / 3.0, 0.5, 1.0, 6.0, 10.0] {
+            var sp = Spring1D.apple(response: 0.30, dampingFraction: 0.86, initial: 0)
+            sp.target = 100
+            _ = sp.step(dt: ZeroKitDebug.scaledPhysicsDelta(raw120, viewScale: scaleVal))
+            displacements.append(sp.position)
+        }
+        for i in 1..<displacements.count {
+            XCTAssertGreaterThan(displacements[i], displacements[i - 1], "Spring displacement must strictly increase with timeScale (\(displacements))")
+        }
+
+        ZeroKitDebug.animationTimeScale = 0.5
+        XCTAssertEqual(ZeroKitDebug.scaledPhysicsDelta(raw120, viewScale: 1.0 / 3.0), raw120 / 6.0, accuracy: 1e-5)
+        ZeroKitDebug.animationTimeScale = 1.0
+
+        // 2. ZeroKitMorphGroup.resolve(..., seedFrom:) preserves velocity across cross-ID handoffs
+        let morph = ZeroKitMorphGroup(response: 0.30, dampingFraction: 0.86)
+        morph.beginFrame()
+        _ = morph.resolve(id: "src", targetRect: CGRect(x: 0, y: 20, width: 100, height: 100), targetRadiusPt: 12)
+        _ = morph.resolve(id: "src", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
+        for _ in 0..<5 {
+            _ = morph.step(dt: 1.0 / 120.0)
+        }
+        let srcVel = try XCTUnwrap(morph.velocity(for: "src"))
+        XCTAssertGreaterThan(srcVel.dx, 200, "Source morph track must have substantial positive X velocity mid-flight")
+        let srcFrame = morph.resolve(id: "src", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
+
+        let seeded = morph.resolve(id: "dst_seeded", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24, seedFrom: "src")
+        let dstVel = try XCTUnwrap(morph.velocity(for: "dst_seeded"))
+        XCTAssertEqual(dstVel.dx, srcVel.dx, accuracy: 0.05, "seedFrom must preserve X velocity")
+        XCTAssertEqual(dstVel.dy, srcVel.dy, accuracy: 0.05, "seedFrom must preserve Y velocity")
+        XCTAssertEqual(dstVel.dw, srcVel.dw, accuracy: 0.05, "seedFrom must preserve width velocity")
+        XCTAssertEqual(dstVel.dh, srcVel.dh, accuracy: 0.05, "seedFrom must preserve height velocity")
+        XCTAssertEqual(dstVel.dr, srcVel.dr, accuracy: 0.05, "seedFrom must preserve radius velocity")
+        XCTAssertEqual(seeded.rect.origin.x, srcFrame.rect.origin.x, accuracy: 0.05)
+
+        // Compare 1 step of velocity-seeded handoff vs a zero-velocity control starting at the exact same rect
+        let ctrlMorph = ZeroKitMorphGroup(response: 0.30, dampingFraction: 0.86)
+        ctrlMorph.snap(id: "zero_vel", to: srcFrame.rect, radiusPt: srcFrame.radiusPt)
+        _ = ctrlMorph.resolve(id: "zero_vel", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
+        _ = morph.step(dt: 1.0 / 60.0)
+        _ = ctrlMorph.step(dt: 1.0 / 60.0)
+        let afterSeeded = morph.resolve(id: "dst_seeded", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
+        let afterZero = ctrlMorph.resolve(id: "zero_vel", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
+        XCTAssertGreaterThan(afterSeeded.rect.origin.x, afterZero.rect.origin.x + 2.0, "Velocity-preserved handoff must carry momentum on the next step")
+
+        // Reduce Motion still snaps immediately with 0 velocity
+        let rmFrame = morph.resolve(id: "rm_dst", targetRect: CGRect(x: 500, y: 100, width: 200, height: 150), targetRadiusPt: 8, seedFrom: "src", reduceMotion: true)
+        XCTAssertEqual(rmFrame.rect.origin.x, 500, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(morph.velocity(for: "rm_dst")).dx, 0, accuracy: 0.001)
+
+        // 3. Bidirectional multi-flight interruptible ZeroKitHeroTransition
+        let hero = ZeroKitHeroTransition(response: 0.24, dampingFraction: 0.88)
+        let srcA = CGRect(x: 20, y: 40, width: 140, height: 100)
+        let srcB = CGRect(x: 200, y: 40, width: 140, height: 100)
+        let dest = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+        hero.present(id: "cardA", fromRect: srcA, fromRadiusPt: 14, toRect: dest, toRadiusPt: 0)
+        XCTAssertEqual(hero.presentedID, "cardA")
+        for _ in 0..<8 { _ = hero.step(dt: 1.0 / 120.0) }
+        let midA = try XCTUnwrap(hero.flight(for: "cardA"))
+        XCTAssertEqual(midA.phase, .presenting)
+        XCTAssertGreaterThan(midA.progress, 0.05)
+        XCTAssertLessThan(midA.progress, 0.95)
+
+        // Click Card B while Card A is mid-flight -> Card A reverses to .dismissing, both active back-to-front
+        hero.present(id: "cardB", fromRect: srcB, fromRadiusPt: 14, toRect: dest, toRadiusPt: 0)
+        XCTAssertEqual(hero.presentedID, "cardB")
+        XCTAssertEqual(hero.activeFlights.map(\.id), ["cardA", "cardB"])
+        XCTAssertEqual(hero.flight(for: "cardA")?.phase, .dismissing)
+        XCTAssertEqual(hero.flight(for: "cardB")?.phase, .presenting)
+
+        for _ in 0..<5 { _ = hero.step(dt: 1.0 / 120.0) }
+        let aBeforeReclick = try XCTUnwrap(hero.flight(for: "cardA")).rect.width
+        // Re-click Card A mid-dismiss -> rises back to front without jumping back to srcA
+        hero.present(id: "cardA", fromRect: srcA, fromRadiusPt: 14, toRect: dest, toRadiusPt: 0)
+        XCTAssertEqual(hero.activeFlights.map(\.id), ["cardB", "cardA"])
+        XCTAssertEqual(hero.flight(for: "cardA")?.phase, .presenting)
+        XCTAssertEqual(try XCTUnwrap(hero.flight(for: "cardA")).rect.width, aBeforeReclick, accuracy: 0.01)
+
+        // Step until settled -> dismissing cardB auto-cleans, cardA reaches .presented
+        for _ in 0..<240 {
+            if !hero.step(dt: 1.0 / 120.0) { break }
+        }
+        XCTAssertFalse(hero.isAnimating)
+        XCTAssertEqual(hero.activeFlights.map(\.id), ["cardA"])
+        XCTAssertEqual(hero.flight(for: "cardA")?.phase, .presented)
+
+        // Interactive dismiss scrub -> cancel -> snap back, then commit dismiss -> auto-remove
+        hero.beginInteractiveDismiss(id: "cardA")
+        hero.updateInteractiveDismiss(id: "cardA", progress: 0.45)
+        XCTAssertEqual(try XCTUnwrap(hero.flight(for: "cardA")).progress, 0.45, accuracy: 0.001)
+        hero.finishInteractiveDismiss(id: "cardA", shouldDismiss: false, velocityProgress: 3.0)
+        for _ in 0..<240 {
+            if !hero.step(dt: 1.0 / 120.0) { break }
+        }
+        XCTAssertEqual(hero.flight(for: "cardA")?.phase, .presented)
+
+        hero.beginInteractiveDismiss(id: "cardA")
+        hero.updateInteractiveDismiss(id: "cardA", progress: 0.35)
+        hero.finishInteractiveDismiss(id: "cardA", shouldDismiss: true, velocityProgress: -4.0)
+        for _ in 0..<240 {
+            if !hero.step(dt: 1.0 / 120.0) { break }
+        }
+        XCTAssertTrue(hero.activeFlights.isEmpty, "Settled dismissing hero flight must auto-remove")
+
+        // Reduce Motion present & dismiss snap cleanly (Astra P1.4: clears already-dismissing flights too!)
+        hero.present(id: "rmOld", fromRect: srcA, toRect: dest)
+        hero.dismiss(id: "rmOld")
+        hero.present(id: "rmCard", fromRect: srcB, toRect: dest, reduceMotion: true)
+        XCTAssertEqual(hero.activeFlights.map(\.id), ["rmCard"], "present(..., reduceMotion: true) must clear already-dismissing flights immediately")
+        XCTAssertEqual(hero.flight(for: "rmCard")?.phase, .presented)
+        XCTAssertFalse(hero.isAnimating)
+        hero.dismissActive(reduceMotion: true)
+        XCTAssertTrue(hero.activeFlights.isEmpty)
+
+        // Astra P1.3 regression: stale interactive callbacks on an interrupted flight must be safely ignored
+        hero.present(id: "staleA", fromRect: srcA, toRect: dest, reduceMotion: true)
+        hero.beginInteractiveDismiss(id: "staleA")
+        hero.present(id: "staleB", fromRect: srcB, toRect: dest)
+        hero.updateInteractiveDismiss(id: "staleA", progress: 0.5)
+        hero.finishInteractiveDismiss(id: "staleA", shouldDismiss: false, velocityProgress: 2.0)
+        XCTAssertEqual(hero.flight(for: "staleA")?.phase, .dismissing, "Stale finishInteractiveDismiss must never resurrect interrupted flight")
+        XCTAssertEqual(hero.flight(for: "staleA")?.isInteractive, false)
+        // Astra P1.5 regression: CGRect.null / NaN geometry must not poison springs
+        hero.dismiss(id: "staleA", toRect: .null, toRadiusPt: .nan)
+        for _ in 0..<240 { if !hero.step(dt: 1.0 / 120.0) { break } }
+        XCTAssertEqual(hero.activeFlights.map(\.id), ["staleB"], "Interrupted staleA must settle & auto-remove even after CGRect.null dismiss")
+
+        // Astra P0.3 regression: StagePerspective3D.layerMask supports all layers including .shellGlassChrome (8)
+        let shell3D = StagePerspective3D(
+            amount: 1.0,
+            centerPt: SIMD2<Float>(400, 300),
+            pitchRad: 0.1,
+            yawRad: 0.1,
+            foldRad: 0,
+            layerMask: 1 << UInt16(RenderLayer.shellGlassChrome.rawValue)
+        )
+        XCTAssertTrue(shell3D.isActive(forLayer: RenderLayer.shellGlassChrome.rawValue))
+
+        // --- GPU-backed verification ---
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal GPU unavailable")
+        }
+        let compositor = try Compositor(device: device)
+        let ctx = RenderContext(atlas: compositor.atlas)
+
+        // Verify ZeroKitCanvasView debugTimeScale property
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        canvas.debugTimeScale = 1.0 / 3.0
+        XCTAssertEqual(canvas.effectiveAnimationTimeScale, 1.0 / 3.0, accuracy: 1e-5)
+        ZeroKitDebug.animationTimeScale = 0.5
+        XCTAssertEqual(canvas.effectiveAnimationTimeScale, 1.0 / 6.0, accuracy: 1e-5)
+        ZeroKitDebug.animationTimeScale = 1.0
+
+        // 4. configureTopScrollEdgeEffect floatingSidebar default vs standard sidebar inset
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 200), scale: 1.0, isLightMode: false, leadingSafeAreaPt: 210)
+        ctx.configureTopScrollEdgeEffect(scrollOffsetY: 40, barHeightPt: 60, floatingSidebar: true)
+        let floatScene = ctx.finishScene()
+        XCTAssertEqual(floatScene.scrollEdgePocket?.leadingInsetPt ?? -1, 0, accuracy: 0.01, "floatingSidebar: true must default leadingInsetPt to 0")
+        XCTAssertEqual(floatScene.scrollEdgePocket?.horizontalFeatherPt ?? -1, 16.0, accuracy: 0.01)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 200), scale: 1.0, isLightMode: false, leadingSafeAreaPt: 210)
+        ctx.configureTopScrollEdgeEffect(scrollOffsetY: 40, barHeightPt: 60, floatingSidebar: false)
+        let standardScene = ctx.finishScene()
+        XCTAssertEqual(standardScene.scrollEdgePocket?.leadingInsetPt ?? -1, 210, accuracy: 0.01)
+
+        // 5. GPU pixel readback: horizontal feather on scrollEdgePocketFragment eliminates hard vertical seam
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 140), scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(x: 0, y: 0, width: 300, height: 140), fill: SIMD4<Float>(0.96, 0.96, 0.96, 1.0), layer: .baseChrome)
+        ctx.setScrollEdgePocket(
+            barHeightPt: 90,
+            pocketExtentPt: 130,
+            leadingInsetPt: 100,
+            trailingInsetPt: 0,
+            intensity: 1.0,
+            maskSigmaPt: 16.0,
+            horizontalFeatherPt: 32.0,
+            tintColor: SIMD4<Float>(0.02, 0.02, 0.04, 0.85),
+            isLightModeOverride: false
+        )
+        let pocketScene = ctx.finishScene()
+        let (pocketImg, _) = try compositor.encodeOffscreen(scene: pocketScene)
+        let pxOutside = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 92, y: 20))
+        let pxFeatherStart = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 106, y: 20))
+        let pxFeatherMid = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 116, y: 20))
+        let pxInside = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 160, y: 20))
+        let luma: (SIMD4<Float>) -> Float = { 0.2126 * $0.x + 0.7152 * $0.y + 0.0722 * $0.z }
+        XCTAssertGreaterThan(luma(pxOutside), 0.90, "Pixels left of leadingInsetPt must stay un-darkened")
+        XCTAssertGreaterThan(luma(pxFeatherStart), luma(pxFeatherMid) + 0.08, "Feather ramp must darken smoothly from inset edge toward midpoint")
+        XCTAssertGreaterThan(luma(pxFeatherMid), luma(pxInside) + 0.08, "Feather midpoint must be brighter than full pocket interior")
+        XCTAssertLessThan(luma(pxInside), 0.45, "Pocket interior must be darkened by scroll-edge pocket")
+
+        // 6. GPU pixel readback: .pageTransition sits between .overlay and .shellGlassChrome, AND
+        //    ctx.withOrderedGroup composites overlapping Card B surface strictly ON TOP OF Card A glyphs!
+        func makeSolidTexture(rgba: (UInt8, UInt8, UInt8, UInt8)) throws -> MTLTexture {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
+            desc.usage = [.shaderRead]
+            let tex = try XCTUnwrap(device.makeTexture(descriptor: desc))
+            var pixels: [UInt8] = [
+                rgba.2, rgba.1, rgba.0, rgba.3, rgba.2, rgba.1, rgba.0, rgba.3,
+                rgba.2, rgba.1, rgba.0, rgba.3, rgba.2, rgba.1, rgba.0, rgba.3
+            ]
+            tex.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0, withBytes: &pixels, bytesPerRow: 8)
+            return tex
+        }
+        let blueCardTex = try makeSolidTexture(rgba: (20, 40, 210, 255))
+        let orangeCardTex = try makeSolidTexture(rgba: (245, 115, 15, 255))
+
+        ctx.beginFrame(viewportPt: CGSize(width: 280, height: 200), scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(x: 0, y: 0, width: 280, height: 200), fill: SIMD4<Float>(0.05, 0.05, 0.06, 1.0), layer: .baseChrome)
+        // Layer 5 (.overlay): bright red background that .pageTransition must draw ABOVE
+        ctx.addRect(CGRect(x: 20, y: 20, width: 240, height: 160), fill: SIMD4<Float>(0.95, 0.08, 0.08, 1.0), layer: .overlay)
+
+        // Layer 6 (.pageTransition) with two overlapping ordered groups:
+        // Group 1 (Card A, dismissing): blue card + dense bright green glyphs right across the center
+        ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: blueCardTex)
+            ctx.drawText("MMMMMM", xPt: 42, yPt: 55, role: .heavy, sizePt: 44, color: SIMD4<Float>(0.0, 1.0, 0.0, 1.0))
+        }
+        // Group 2 (Card B, presenting on top): solid orange card overlapping Card A's green glyphs
+        ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: orangeCardTex)
+        }
+        // Collapsed rigid body inside .pageTransition must prune cleanly without corrupting ordered groups
+        ctx.withRigidBody(pivotPt: CGPoint(x: 100, y: 100), scale: 0.0) {
+            ctx.withOrderedGroup(layer: .pageTransition) {
+                ctx.addRect(CGRect(x: 30, y: 30, width: 200, height: 130), fill: SIMD4<Float>(1, 0, 1, 1))
+            }
+        }
+        // Layer 8 (.shellGlassChrome): solid cyan badge that must draw ABOVE .pageTransition
+        ctx.addRect(CGRect(x: 185, y: 115, width: 40, height: 40), fill: SIMD4<Float>(0.0, 0.92, 0.98, 1.0), layer: .shellGlassChrome)
+
+        let ogScene1 = ctx.finishScene()
+        let ogScene2 = ctx.finishScene() // idempotency check
+        XCTAssertEqual(ogScene1.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2)
+        XCTAssertEqual(ogScene2.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2, "finishScene() must remain idempotent for ordered groups")
+        XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.baseChrome.rawValue].isEmpty, "Layers without withOrderedGroup must stay on zero-overhead fast path")
+        XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.overlay.rawValue].isEmpty)
+
+        let (ogImg, _) = try compositor.encodeOffscreen(scene: ogScene1)
+        // Sample across Card A's glyph area (x=55..155, y=65..95) — EVERY pixel must be Card B orange (zero green glyph bleed!)
+        for sy in stride(from: 65, through: 95, by: 6) {
+            for sx in stride(from: 55, through: 155, by: 10) {
+                let p = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: ogImg, x: sx, y: sy))
+                XCTAssertGreaterThan(p.x, 0.85, "Card B orange must fully occlude Card A green glyphs at (\(sx),\(sy)), got \(p)")
+                XCTAssertLessThan(p.y, 0.60, "Card A bright green glyph must NOT bleed over Card B card at (\(sx),\(sy)), got \(p)")
+                XCTAssertLessThan(p.z, 0.15, "Card A blue must NOT bleed over Card B card at (\(sx),\(sy)), got \(p)")
+            }
+        }
+        // Sample .shellGlassChrome cyan badge at (205, 135) -> must sit ABOVE .pageTransition
+        let shellPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: ogImg, x: 205, y: 135))
+        XCTAssertLessThan(shellPx.x, 0.15, ".shellGlassChrome cyan must render above .pageTransition, got \(shellPx)")
+        XCTAssertGreaterThan(shellPx.y, 0.80)
+        XCTAssertGreaterThan(shellPx.z, 0.85)
+
+        // Astra P0.1 + P0.2 regressions: first nested ordered group preserves outer boundary, and
+        // unrelated cross-layer groups do NOT split another layer's open ordered group!
+        ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
+        ctx.drawText("A", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 0, 0, 1), layer: .pageTransition) // ungrouped prefix
+        ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 60), fill: SIMD4(0, 1, 0, 1)) // outer slice
+            ctx.withOrderedGroup(layer: .pageTransition) {
+                ctx.addRect(CGRect(x: 20, y: 20, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1)) // inner slice
+            }
+        }
+        let nestedScene = ctx.finishScene()
+        let nestedSlices = nestedScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue]
+        XCTAssertEqual(nestedSlices.count, 3, "Ungrouped prefix + outer + inner must produce 3 separate slices (never merge prefix with outer)")
+        XCTAssertEqual(nestedSlices[0].uiRange.count, 0)
+        XCTAssertEqual(nestedSlices[1].uiRange, 0..<1)
+        XCTAssertEqual(nestedSlices[2].uiRange, 1..<2)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
+        ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.drawText("T", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 1, 1, 1))
+            ctx.withOrderedGroup(layer: .overlay) {
+                ctx.addRect(CGRect(x: 0, y: 0, width: 10, height: 10), fill: SIMD4(1, 0, 0, 1))
+            }
+            ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1))
+        }
+        let crossLayerScene = ctx.finishScene()
+        XCTAssertEqual(crossLayerScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 1, "Unrelated .overlay group must NOT split open .pageTransition group")
+
+        // Pre-existing P0 regression: passing a geometry-released RenderScene to encodeOffscreen throws cleanly instead of trapping OOB
+        var released = ogScene1
+        released.releaseGeometryStorage()
+        XCTAssertThrowsError(try compositor.encodeOffscreen(scene: released))
     }
 }
 

@@ -1369,6 +1369,7 @@ public final class Compositor {
         widthPx: Int,
         heightPx: Int
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
+        guard scene.hasRetainedGeometry else { return nil }
         let pxW = max(4, widthPx)
         let pxH = max(4, heightPx)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -1400,6 +1401,9 @@ public final class Compositor {
 
     /// Headless deterministic offscreen render returning a 2x Retina Display P3 `CGImage` + exact GPU timing.
     public func encodeOffscreen(scene: RenderScene) throws -> (image: CGImage, metrics: PerfMetrics) {
+        guard scene.hasRetainedGeometry else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
         let pxW = max(4, Int((Float(scene.viewportPt.width) * scene.scale).rounded()))
         let pxH = max(4, Int((Float(scene.viewportPt.height) * scene.scale).rounded()))
 
@@ -1495,6 +1499,9 @@ public final class Compositor {
     /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
     /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
     public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
+        guard scene.hasRetainedGeometry else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
         let pxW = max(4, Int((scene.viewportPt.width * CGFloat(scene.scale)).rounded()))
         let pxH = max(4, Int((scene.viewportPt.height * CGFloat(scene.scale)).rounded()))
 
@@ -1985,6 +1992,7 @@ public final class Compositor {
                         backingScale: s,
                         intensity: pocket.intensity,
                         isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
+                        edgeFeatherPx: pocket.horizontalFeatherPt * s,
                         tintColor: pocket.tintColor
                     )
                     pEnc.setRenderPipelineState(resources.scrollEdgePocketPipeline(for: sceneFmt))
@@ -2046,6 +2054,7 @@ public final class Compositor {
                         backingScale: s,
                         intensity: pocket.intensity,
                         isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
+                        edgeFeatherPx: pocket.horizontalFeatherPt * s,
                         tintColor: pocket.tintColor
                     )
                     enc.setRenderPipelineState(resources.scrollEdgePocketPipeline(for: dstFmt))
@@ -2269,6 +2278,11 @@ public final class Compositor {
         sceneTex: MTLTexture,
         pixelFormat: MTLPixelFormat = .bgra8Unorm
     ) -> Int {
+        guard layerIdx >= 0,
+              layerIdx < staging.uiRanges.count,
+              layerIdx < staging.cardStarts.count,
+              layerIdx < staging.glyphRanges.count,
+              layerIdx < scene.layerCards.count else { return 0 }
         var draws = 0
 
         let s3d = scene.stage3D
@@ -2287,13 +2301,15 @@ public final class Compositor {
             stage3D1: s3d1
         )
 
-        // 1. UI Surfaces (batched into contiguous vibrancy & liquidField runs — 1 draw call in the common case)
+        // 1. UI Surfaces helper (batched into contiguous vibrancy & liquidField runs — 1 draw call in the common case)
         let uiRange = staging.uiRanges[layerIdx]
-        if uiRange.count > 0 {
-            let vibs = layerIdx < scene.layerUIVibrancy.count ? scene.layerUIVibrancy[layerIdx] : []
-            let uiItems = layerIdx < scene.layerUI.count ? scene.layerUI[layerIdx] : []
-            let hasMultiLiquidFields = scene.liquidFields.count > 1 && uiItems.count == uiRange.count
-            let hasVibrancyRuns = vibs.count == uiRange.count && vibs.contains(where: { $0 != .none })
+        let vibs = layerIdx < scene.layerUIVibrancy.count ? scene.layerUIVibrancy[layerIdx] : []
+        let uiItems = layerIdx < scene.layerUI.count ? scene.layerUI[layerIdx] : []
+        let hasMultiLiquidFields = scene.liquidFields.count > 1 && uiItems.count == uiRange.count
+        let hasVibrancyRuns = vibs.count == uiRange.count && vibs.contains(where: { $0 != .none })
+
+        func encodeUIRange(_ subRange: Range<Int>) {
+            guard !subRange.isEmpty else { return }
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
             enc.setFragmentTexture(glassMipTex, index: 0)
             enc.setFragmentTexture(sceneTex, index: 1)
@@ -2301,8 +2317,8 @@ public final class Compositor {
             if hasVibrancyRuns || hasMultiLiquidFields {
                 var activeFieldIdx = -1
                 var activeVib: GlyphVibrancy? = nil
-                var i = 0
-                while i < uiRange.count {
+                var i = subRange.lowerBound
+                while i < subRange.upperBound {
                     let v: GlyphVibrancy = hasVibrancyRuns ? vibs[i] : .none
                     let fIdx: Int = {
                         guard hasMultiLiquidFields else { return 0 }
@@ -2314,7 +2330,7 @@ public final class Compositor {
                         return activeFieldIdx >= 0 ? activeFieldIdx : 0
                     }()
                     var j = i + 1
-                    while j < uiRange.count {
+                    while j < subRange.upperBound {
                         let nextV: GlyphVibrancy = hasVibrancyRuns ? vibs[j] : .none
                         if nextV != v { break }
                         if hasMultiLiquidFields {
@@ -2346,30 +2362,31 @@ public final class Compositor {
                 var lf = scene.liquidFields.first ?? scene.liquidField
                 enc.setFragmentBytes(&lf, length: MemoryLayout<LiquidFieldUniformsGPU>.stride, index: 0)
                 enc.setRenderPipelineState(resources.uiPipeline(for: pixelFormat, vibrancy: .none))
-                let byteOffset = uiRange.start * MemoryLayout<UIInstanceGPU>.stride
+                let byteOffset = (uiRange.start + subRange.lowerBound) * MemoryLayout<UIInstanceGPU>.stride
                 enc.setVertexBuffer(staging.uiBuffer, offset: byteOffset, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: uiRange.count)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: subRange.count)
                 draws += 1
             }
         }
 
-        // 2. 3D Media Cards (batched when consecutive cards share textures)
+        // 2. 3D Media Cards helper (batched when consecutive cards share textures)
         let cards = scene.layerCards[layerIdx]
-        if !cards.isEmpty {
+        let cardBaseIdx = staging.cardStarts[layerIdx]
+        func encodeCardRange(_ subRange: Range<Int>) {
+            guard !subRange.isEmpty else { return }
             enc.setRenderPipelineState(resources.cardPipeline(for: pixelFormat))
             enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-            let baseIdx = staging.cardStarts[layerIdx]
-            var i = 0
-            while i < cards.count {
+            var i = subRange.lowerBound
+            while i < subRange.upperBound {
                 let first = cards[i]
                 var j = i + 1
-                while j < cards.count &&
+                while j < subRange.upperBound &&
                         cards[j].rgbaTexture === first.rgbaTexture &&
                         cards[j].videoYTexture === first.videoYTexture &&
                         cards[j].videoCbCrTexture === first.videoCbCrTexture {
                     j += 1
                 }
-                let byteOffset = (baseIdx + i) * MemoryLayout<CardInstanceGPU>.stride
+                let byteOffset = (cardBaseIdx + i) * MemoryLayout<CardInstanceGPU>.stride
                 enc.setVertexBuffer(staging.cardBuffer, offset: byteOffset, index: 0)
                 enc.setFragmentTexture(first.rgbaTexture ?? resources.fallbackTexture, index: 0)
                 enc.setFragmentTexture(first.videoYTexture ?? resources.fallbackTexture, index: 1)
@@ -2380,18 +2397,20 @@ public final class Compositor {
             }
         }
 
-        // 3. Retina Glyphs & SF Symbols (1 instanced draw call per active atlas page + vibrancy blend mode)
+        // 3. Retina Glyphs & SF Symbols helper (1 instanced draw call per active atlas page + vibrancy blend mode)
         //    When `suppressDefaultGlyphPass` is true on a 3D layer, the host owns glyph rendering via `renderHooks`.
         let pageBatches = staging.glyphRanges[layerIdx]
-        if !pageBatches.isEmpty && !(layerUses3D && s3d.suppressDefaultGlyphPass) {
-            let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
+        let allowDefaultGlyphs = !(layerUses3D && s3d.suppressDefaultGlyphPass)
+        let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
+        func encodeGlyphBatches(_ batches: [GlyphBatchRange]) {
+            guard allowDefaultGlyphs && !batches.isEmpty else { return }
 
             func drawGlyphPass(stage3D2: SIMD4<Float>, overrideVibrancy: GlyphVibrancy? = nil) {
                 var passU = layerFrameU
                 passU.stage3D2 = stage3D2
                 var activeVibrancy: GlyphVibrancy? = nil
                 enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-                for batch in pageBatches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
                     let targetVib: GlyphVibrancy = overrideVibrancy ?? batch.vibrancy
                     if activeVibrancy != targetVib {
                         enc.setRenderPipelineState(resources.glyphPipeline(for: pixelFormat, vibrancy: targetVib))
@@ -2417,6 +2436,54 @@ public final class Compositor {
                 drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
             } else {
                 drawGlyphPass(stage3D2: .zero, overrideVibrancy: nil)
+            }
+        }
+
+        let orderedGroups = layerIdx < scene.layerOrderedGroups.count ? scene.layerOrderedGroups[layerIdx] : []
+        if orderedGroups.isEmpty {
+            // Fast batched path: 0 overhead on standard layers.
+            if uiRange.count > 0 { encodeUIRange(0..<uiRange.count) }
+            if !cards.isEmpty { encodeCardRange(0..<cards.count) }
+            encodeGlyphBatches(pageBatches)
+        } else {
+            // Atomic ordered-group path: each slice draws UI → Cards → Glyphs strictly in order.
+            var sliceBatches: [GlyphBatchRange] = []
+            sliceBatches.reserveCapacity(pageBatches.count)
+            for slice in orderedGroups {
+                let uLo = max(0, min(uiRange.count, slice.uiRange.lowerBound))
+                let uHi = max(uLo, min(uiRange.count, slice.uiRange.upperBound))
+                if uHi > uLo { encodeUIRange(uLo..<uHi) }
+
+                let cLo = max(0, min(cards.count, slice.cardRange.lowerBound))
+                let cHi = max(cLo, min(cards.count, slice.cardRange.upperBound))
+                if cHi > cLo { encodeCardRange(cLo..<cHi) }
+
+                if allowDefaultGlyphs && !pageBatches.isEmpty {
+                    sliceBatches.removeAll(keepingCapacity: true)
+                    for batch in pageBatches {
+                        let ranges: [Range<Int>]
+                        switch batch.vibrancy {
+                        case .none: ranges = slice.glyphRanges
+                        case .plusLighter: ranges = slice.vibrantLighterRanges
+                        case .plusDarker: ranges = slice.vibrantDarkerRanges
+                        }
+                        guard batch.pageIndex < ranges.count else { continue }
+                        let rawR = ranges[batch.pageIndex]
+                        let gLo = max(0, min(batch.count, rawR.lowerBound))
+                        let gHi = max(gLo, min(batch.count, rawR.upperBound))
+                        if gHi > gLo {
+                            sliceBatches.append(GlyphBatchRange(
+                                pageIndex: batch.pageIndex,
+                                start: batch.start + gLo,
+                                count: gHi - gLo,
+                                vibrancy: batch.vibrancy
+                            ))
+                        }
+                    }
+                    if !sliceBatches.isEmpty {
+                        encodeGlyphBatches(sliceBatches)
+                    }
+                }
             }
         }
 

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Metal
 import simd
 
 /// Live 120 Hz morphed geometry snapshot produced by `ZeroKitMorphGroup`.
@@ -102,6 +103,20 @@ public final class ZeroKitMorphGroup {
             a: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: ia, epsilon: 0.004),
             lastTouchedFrame: frameCounter
         )
+        if let seed, !reduceMotion {
+            t.x.positionD = seed.x.positionD
+            t.y.positionD = seed.y.positionD
+            t.w.positionD = seed.w.positionD
+            t.h.positionD = seed.h.positionD
+            t.r.positionD = seed.r.positionD
+            t.a.positionD = seed.a.positionD
+            t.x.velocityD = seed.x.velocityD
+            t.y.velocityD = seed.y.velocityD
+            t.w.velocityD = seed.w.velocityD
+            t.h.velocityD = seed.h.velocityD
+            t.r.velocityD = seed.r.velocityD
+            t.a.velocityD = seed.a.velocityD
+        }
         t.x.target = tx
         t.y.target = ty
         t.w.target = tw
@@ -168,8 +183,446 @@ public final class ZeroKitMorphGroup {
         tracks.removeValue(forKey: id)
     }
 
+    /// Returns the live velocity vector `(dx, dy, dw, dh, dr, da)` of `id`
+    /// (`dx/dy/dw/dh/dr` in points/sec, `da` in opacity/sec), or `nil` if untracked.
+    public func velocity(for id: String) -> (dx: Float, dy: Float, dw: Float, dh: Float, dr: Float, da: Float)? {
+        guard let t = tracks[id] else { return nil }
+        return (t.x.velocity, t.y.velocity, t.w.velocity, t.h.velocity, t.r.velocity, t.a.velocity)
+    }
+
     public func reset() {
         tracks.removeAll(keepingCapacity: true)
+    }
+}
+
+/// Bidirectional (`0 ↔ 1`), multi-flight, fully interruptible hero-transition state machine.
+///
+/// Supports simultaneous minimizing + expanding flights (e.g. clicking Card B while Card A is still
+/// dismissing back to its grid slot), velocity-preserving mid-flight retargets, interactive dismiss
+/// scrubbing, optional Pass 0 outgoing scene snapshots (`Compositor.snapshotSceneTexture()`), and
+/// automatic cleanup once dismissing flights settle.
+///
+/// Typical usage with `RenderContext.withOrderedGroup(layer: .pageTransition)`:
+/// ```swift
+/// for flight in hero.activeFlights {
+///     ctx.withOrderedGroup(layer: .pageTransition) {
+///         // Draw dimming veil -> hero card at `flight.rect` / `flight.radiusPt` -> title/chrome
+///     }
+/// }
+/// ```
+public final class ZeroKitHeroTransition {
+    public enum Phase: Equatable, Sendable {
+        case presenting
+        case presented
+        case dismissing
+    }
+
+    /// Immutable per-frame snapshot of a single in-flight or presented hero element, sorted back-to-front.
+    public struct Flight {
+        public let id: String
+        public let phase: Phase
+        public let launchOrder: UInt64
+        /// Normalized transition progress (`0.0` = source card, `1.0` = presented destination).
+        public let progress: Float
+        /// Live spring-driven (or scrub-driven) frame in points.
+        public let rect: CGRect
+        /// Live corner radius in points.
+        public let radiusPt: Float
+        public let sourceRect: CGRect
+        public let sourceRadiusPt: Float
+        public let destinationRect: CGRect
+        public let destinationRadiusPt: Float
+        /// Optional frozen Pass 0 scene snapshot captured when this flight began presenting.
+        public let outgoingSnapshot: (any MTLTexture)?
+        public let isInteractive: Bool
+        public let isAnimating: Bool
+    }
+
+    private struct Entry {
+        let id: String
+        var phase: Phase
+        var launchOrder: UInt64
+        var sourceRect: CGRect
+        var sourceRadiusPt: Float
+        var destinationRect: CGRect
+        var destinationRadiusPt: Float
+        var outgoingSnapshot: (any MTLTexture)?
+        var progress: Spring1D
+        var x: Spring1D
+        var y: Spring1D
+        var w: Spring1D
+        var h: Spring1D
+        var r: Spring1D
+        var isInteractive: Bool
+        var isAnimating: Bool
+
+        func makeFlight() -> Flight {
+            Flight(
+                id: id,
+                phase: phase,
+                launchOrder: launchOrder,
+                progress: max(0, min(1, progress.value)),
+                rect: CGRect(
+                    x: CGFloat(x.value),
+                    y: CGFloat(y.value),
+                    width: CGFloat(max(0, w.value)),
+                    height: CGFloat(max(0, h.value))
+                ),
+                radiusPt: max(0, r.value),
+                sourceRect: sourceRect,
+                sourceRadiusPt: sourceRadiusPt,
+                destinationRect: destinationRect,
+                destinationRadiusPt: destinationRadiusPt,
+                outgoingSnapshot: outgoingSnapshot,
+                isInteractive: isInteractive,
+                isAnimating: isAnimating
+            )
+        }
+    }
+
+    public var response: Float
+    public var dampingFraction: Float
+    private var entries: [String: Entry] = [:]
+    private var nextLaunchOrder: UInt64 = 0
+
+    public init(response: Float = 0.34, dampingFraction: Float = 0.88) {
+        self.response = max(0.05, response)
+        self.dampingFraction = max(0.2, dampingFraction)
+    }
+
+    /// `true` while any flight is still animating.
+    public var isAnimating: Bool {
+        entries.values.contains { $0.isAnimating }
+    }
+
+    /// ID of the currently `.presenting` or `.presented` hero element (if any).
+    public var presentedID: String? {
+        entries.values
+            .filter { $0.phase == .presenting || $0.phase == .presented }
+            .max(by: { $0.launchOrder < $1.launchOrder })?
+            .id
+    }
+
+    /// All active flights sorted strictly back-to-front (`launchOrder` ascending) for atomic `withOrderedGroup` rendering.
+    public var activeFlights: [Flight] {
+        entries.values
+            .sorted { $0.launchOrder < $1.launchOrder }
+            .map { $0.makeFlight() }
+    }
+
+    /// Returns the live `Flight` snapshot for `id` if it is currently active.
+    public func flight(for id: String) -> Flight? {
+        entries[id]?.makeFlight()
+    }
+
+    /// Returns `true` when `id` has an active flight (so source grids can hide the duplicate tile while it flies).
+    public func isInFlight(_ id: String) -> Bool {
+        entries[id] != nil
+    }
+
+    private static func sanitizeRect(_ rect: CGRect, fallback: CGRect? = nil) -> CGRect? {
+        guard !rect.isNull, !rect.isInfinite,
+              rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.size.width.isFinite, rect.size.height.isFinite else {
+            return fallback
+        }
+        return CGRect(
+            x: rect.origin.x,
+            y: rect.origin.y,
+            width: max(0, rect.size.width),
+            height: max(0, rect.size.height)
+        )
+    }
+
+    private static func sanitizeRadius(_ r: Float, fallback: Float = 0) -> Float {
+        r.isFinite ? max(0, r) : max(0, fallback)
+    }
+
+    /// Begins presenting `id` from `fromRect` to `toRect`.
+    /// - Any other currently `.presenting` or `.presented` flight automatically reverses into `.dismissing`
+    ///   while preserving its live spring velocity (or is immediately cleared when `reduceMotion == true`).
+    /// - If `id` is already in flight (e.g. mid-dismiss), it seamlessly reverses back to `.presenting`
+    ///   preserving position and velocity and rises to the top of `activeFlights`.
+    public func present(
+        id: String,
+        fromRect: CGRect,
+        fromRadiusPt: Float = 14,
+        toRect: CGRect,
+        toRadiusPt: Float = 0,
+        outgoingSnapshot: (any MTLTexture)? = nil,
+        reduceMotion: Bool = false
+    ) {
+        guard let safeFrom = Self.sanitizeRect(fromRect),
+              let safeTo = Self.sanitizeRect(toRect) else { return }
+        let safeFromR = Self.sanitizeRadius(fromRadiusPt)
+        let safeToR = Self.sanitizeRadius(toRadiusPt)
+
+        for key in Array(entries.keys) where key != id {
+            guard var other = entries[key] else { continue }
+            if reduceMotion {
+                entries.removeValue(forKey: key)
+                continue
+            }
+            if other.phase != .dismissing || other.isInteractive {
+                other.phase = .dismissing
+                other.isInteractive = false
+                setTargets(&other, toDestination: false, snap: false)
+                other.isAnimating = true
+                entries[key] = other
+            }
+        }
+
+        nextLaunchOrder &+= 1
+        if var existing = entries[id] {
+            existing.phase = reduceMotion ? .presented : .presenting
+            existing.launchOrder = nextLaunchOrder
+            existing.sourceRect = safeFrom
+            existing.sourceRadiusPt = safeFromR
+            existing.destinationRect = safeTo
+            existing.destinationRadiusPt = safeToR
+            if let snap = outgoingSnapshot {
+                existing.outgoingSnapshot = snap
+            }
+            existing.isInteractive = false
+            setTargets(&existing, toDestination: true, snap: reduceMotion)
+            existing.isAnimating = !reduceMotion
+            entries[id] = existing
+            return
+        }
+
+        let startRect = reduceMotion ? safeTo : safeFrom
+        let startRadius = reduceMotion ? safeToR : safeFromR
+        let startProg: Float = reduceMotion ? 1.0 : 0.0
+        var entry = Entry(
+            id: id,
+            phase: reduceMotion ? .presented : .presenting,
+            launchOrder: nextLaunchOrder,
+            sourceRect: safeFrom,
+            sourceRadiusPt: safeFromR,
+            destinationRect: safeTo,
+            destinationRadiusPt: safeToR,
+            outgoingSnapshot: outgoingSnapshot,
+            progress: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: startProg, epsilon: 0.001),
+            x: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: Float(startRect.origin.x), epsilon: 0.08),
+            y: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: Float(startRect.origin.y), epsilon: 0.08),
+            w: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: Float(startRect.width), epsilon: 0.08),
+            h: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: Float(startRect.height), epsilon: 0.08),
+            r: Spring1D.apple(response: response, dampingFraction: dampingFraction, initial: startRadius, epsilon: 0.05),
+            isInteractive: false,
+            isAnimating: !reduceMotion
+        )
+        setTargets(&entry, toDestination: true, snap: reduceMotion)
+        entries[id] = entry
+    }
+
+    /// Dismisses `id` back toward its source rect (optionally refreshing `toRect`/`toRadiusPt`).
+    public func dismiss(
+        id: String,
+        toRect: CGRect? = nil,
+        toRadiusPt: Float? = nil,
+        reduceMotion: Bool = false
+    ) {
+        guard var entry = entries[id] else { return }
+        if let toRect, let safeTo = Self.sanitizeRect(toRect) { entry.sourceRect = safeTo }
+        if let toRadiusPt { entry.sourceRadiusPt = Self.sanitizeRadius(toRadiusPt, fallback: entry.sourceRadiusPt) }
+        entry.phase = .dismissing
+        entry.isInteractive = false
+        if reduceMotion {
+            entries.removeValue(forKey: id)
+            return
+        }
+        setTargets(&entry, toDestination: false, snap: false)
+        entry.isAnimating = true
+        entries[id] = entry
+    }
+
+    /// Dismisses the currently presented hero flight, if any.
+    public func dismissActive(
+        toRect: CGRect? = nil,
+        toRadiusPt: Float? = nil,
+        reduceMotion: Bool = false
+    ) {
+        guard let active = presentedID else { return }
+        dismiss(id: active, toRect: toRect, toRadiusPt: toRadiusPt, reduceMotion: reduceMotion)
+    }
+
+    /// Keeps source or destination rects updated during live grid scrolling or window resizes.
+    public func updateRects(
+        id: String,
+        sourceRect: CGRect? = nil,
+        sourceRadiusPt: Float? = nil,
+        destinationRect: CGRect? = nil,
+        destinationRadiusPt: Float? = nil,
+        snapIfSettled: Bool = true
+    ) {
+        guard var entry = entries[id] else { return }
+        if let sourceRect, let safeSrc = Self.sanitizeRect(sourceRect) { entry.sourceRect = safeSrc }
+        if let sourceRadiusPt { entry.sourceRadiusPt = Self.sanitizeRadius(sourceRadiusPt, fallback: entry.sourceRadiusPt) }
+        if let destinationRect, let safeDst = Self.sanitizeRect(destinationRect) { entry.destinationRect = safeDst }
+        if let destinationRadiusPt { entry.destinationRadiusPt = Self.sanitizeRadius(destinationRadiusPt, fallback: entry.destinationRadiusPt) }
+        if !entry.isInteractive {
+            let goingToDest = (entry.phase != .dismissing)
+            let snapNow = snapIfSettled && entry.phase == .presented && !entry.isAnimating && goingToDest
+            setTargets(&entry, toDestination: goingToDest, snap: snapNow)
+            if !snapNow { entry.isAnimating = true }
+        }
+        entries[id] = entry
+    }
+
+    /// Starts an interactive dismiss gesture (e.g. swipe-back or drag-to-dismiss) on an active non-dismissing flight.
+    public func beginInteractiveDismiss(id: String) {
+        guard var entry = entries[id], entry.phase != .dismissing else { return }
+        entry.isInteractive = true
+        entry.isAnimating = true
+        entries[id] = entry
+    }
+
+    /// Updates an active interactive dismiss scrub (`progress`: `1.0` = presented, `0.0` = source).
+    /// Ignored safely if the flight was interrupted or is not currently in an interactive gesture.
+    public func updateInteractiveDismiss(
+        id: String,
+        progress rawProgress: Float,
+        rectOverride: CGRect? = nil,
+        radiusOverridePt: Float? = nil
+    ) {
+        guard var entry = entries[id], entry.isInteractive else { return }
+        let p = max(0, min(1, rawProgress.isFinite ? rawProgress : entry.progress.value))
+        entry.isAnimating = true
+        entry.progress.snap(to: p)
+        let rect: CGRect
+        if let rectOverride, let safeOverride = Self.sanitizeRect(rectOverride) {
+            rect = safeOverride
+        } else {
+            let t = CGFloat(p)
+            rect = CGRect(
+                x: entry.sourceRect.origin.x + (entry.destinationRect.origin.x - entry.sourceRect.origin.x) * t,
+                y: entry.sourceRect.origin.y + (entry.destinationRect.origin.y - entry.sourceRect.origin.y) * t,
+                width: entry.sourceRect.width + (entry.destinationRect.width - entry.sourceRect.width) * t,
+                height: entry.sourceRect.height + (entry.destinationRect.height - entry.sourceRect.height) * t
+            )
+        }
+        let rad = Self.sanitizeRadius(radiusOverridePt ?? (entry.sourceRadiusPt + (entry.destinationRadiusPt - entry.sourceRadiusPt) * p))
+        entry.x.snap(to: Float(rect.origin.x))
+        entry.y.snap(to: Float(rect.origin.y))
+        entry.w.snap(to: Float(max(0, rect.width)))
+        entry.h.snap(to: Float(max(0, rect.height)))
+        entry.r.snap(to: rad)
+        entries[id] = entry
+    }
+
+    /// Finishes an active interactive dismiss gesture, launching springs toward source (`shouldDismiss == true`)
+    /// or snapping back to destination (`shouldDismiss == false`) with optional release velocity.
+    /// Ignored safely if the flight was already interrupted by another `present` or `dismiss`.
+    public func finishInteractiveDismiss(
+        id: String,
+        shouldDismiss: Bool,
+        velocityProgress: Float = 0,
+        velocityRectPtPerSec: SIMD4<Float> = .zero,
+        reduceMotion: Bool = false
+    ) {
+        guard var entry = entries[id], entry.isInteractive else { return }
+        entry.isInteractive = false
+        if shouldDismiss {
+            if reduceMotion {
+                entries.removeValue(forKey: id)
+                return
+            }
+            entry.phase = .dismissing
+            setTargets(&entry, toDestination: false, snap: false)
+        } else {
+            entry.phase = reduceMotion ? .presented : .presenting
+            setTargets(&entry, toDestination: true, snap: reduceMotion)
+        }
+        if !reduceMotion {
+            if velocityProgress.isFinite {
+                entry.progress.velocity = velocityProgress
+            }
+            if velocityRectPtPerSec.x.isFinite { entry.x.velocity = velocityRectPtPerSec.x }
+            if velocityRectPtPerSec.y.isFinite { entry.y.velocity = velocityRectPtPerSec.y }
+            if velocityRectPtPerSec.z.isFinite { entry.w.velocity = velocityRectPtPerSec.z }
+            if velocityRectPtPerSec.w.isFinite { entry.h.velocity = velocityRectPtPerSec.w }
+            entry.isAnimating = true
+        } else {
+            entry.isAnimating = false
+        }
+        entries[id] = entry
+    }
+
+    /// Advances all active flights by `dt`. Automatically removes settled `.dismissing` flights.
+    /// Returns `true` if any flight is still animating.
+    @discardableResult
+    public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        var anyMoving = false
+        for key in Array(entries.keys) {
+            guard var entry = entries[key] else { continue }
+            if entry.isInteractive {
+                entry.isAnimating = true
+                entries[key] = entry
+                anyMoving = true
+                continue
+            }
+            if reduceMotion {
+                if entry.phase == .dismissing {
+                    entries.removeValue(forKey: key)
+                    continue
+                }
+                setTargets(&entry, toDestination: true, snap: true)
+                entry.phase = .presented
+                entry.isAnimating = false
+                entries[key] = entry
+                continue
+            }
+            let mp = entry.progress.step(dt: dt)
+            let mx = entry.x.step(dt: dt)
+            let my = entry.y.step(dt: dt)
+            let mw = entry.w.step(dt: dt)
+            let mh = entry.h.step(dt: dt)
+            let mr = entry.r.step(dt: dt)
+            let moving = mp || mx || my || mw || mh || mr
+            entry.isAnimating = moving
+            if !moving {
+                if entry.phase == .dismissing {
+                    entries.removeValue(forKey: key)
+                    continue
+                } else if entry.phase == .presenting {
+                    entry.phase = .presented
+                }
+            } else {
+                anyMoving = true
+            }
+            entries[key] = entry
+        }
+        return anyMoving
+    }
+
+    /// Immediately clears all flights and releases any retained snapshots.
+    public func reset() {
+        entries.removeAll(keepingCapacity: true)
+    }
+
+    private func setTargets(_ entry: inout Entry, toDestination: Bool, snap: Bool) {
+        let targetRect = toDestination ? entry.destinationRect : entry.sourceRect
+        let targetRadius = toDestination ? entry.destinationRadiusPt : entry.sourceRadiusPt
+        let targetProgress: Float = toDestination ? 1.0 : 0.0
+        let tx = Float(targetRect.origin.x)
+        let ty = Float(targetRect.origin.y)
+        let tw = Float(max(0, targetRect.width))
+        let th = Float(max(0, targetRect.height))
+        if snap {
+            entry.progress.snap(to: targetProgress)
+            entry.x.snap(to: tx)
+            entry.y.snap(to: ty)
+            entry.w.snap(to: tw)
+            entry.h.snap(to: th)
+            entry.r.snap(to: targetRadius)
+        } else {
+            entry.progress.target = targetProgress
+            entry.x.target = tx
+            entry.y.target = ty
+            entry.w.target = tw
+            entry.h.target = th
+            entry.r.target = targetRadius
+        }
     }
 }
 

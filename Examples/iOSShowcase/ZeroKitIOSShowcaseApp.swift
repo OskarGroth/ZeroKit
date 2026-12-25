@@ -3414,7 +3414,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         extrudeDepthPt: Float,
         arCrystalStrength: Float,
         deskHorizonYPt: Float,
-        layerMask: UInt8
+        layerMask: UInt16
     ) -> StagePerspective3D {
         let hingeCenter = SIMD2<Float>(Float(bookRect.midX), Float(bookRect.midY))
         var probePoints: [(CGPoint, Float)] = []

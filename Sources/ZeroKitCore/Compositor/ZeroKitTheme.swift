@@ -227,7 +227,14 @@ public struct ZeroKitTheme: Sendable, Equatable {
         .graphite,
         .editorial,
         .midnightOLED,
-        .highContrast
+        .highContrast,
+        .irisPurple,
+        .sakuraPink,
+        .crimsonRed,
+        .amberOrange,
+        .solarGold,
+        .emeraldGreen,
+        .pacificTeal
     ]
 
     /// Default macOS 26 / iOS 26 calibrated Apple Liquid Glass theme.
@@ -403,6 +410,337 @@ public struct ZeroKitTheme: Sendable, Equatable {
             danger:          SIMD4(0.72, 0.06, 0.12, 1.0),
             glassTint:       SIMD4(0.97, 0.98, 0.99, 0.96),
             glassBorder:     SIMD4(0.0, 0.0, 0.0, 0.72)
+        )
+    )
+
+    // MARK: - macOS System Accent Inspired Themes
+
+    /// macOS Purple accent theme — deep indigo-plum obsidian surfaces & airy lavender-mist light canvas.
+    public static let irisPurple = ZeroKitTheme(
+        id: "iris_purple",
+        displayName: "Iris Purple",
+        radiusScale: 1.0,
+        glassStrength: 1.04,
+        accentOverride: SIMD4(0.58, 0.26, 0.88, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.064, 0.056, 0.088, 1.0),
+            surface:         SIMD4(0.104, 0.092, 0.140, 1.0),
+            surfaceElevated: SIMD4(0.148, 0.130, 0.198, 1.0),
+            surfaceSubtle:   SIMD4(0.084, 0.074, 0.114, 1.0),
+            border:          SIMD4(0.86, 0.78, 1.0, 0.12),
+            borderStrong:    SIMD4(0.86, 0.78, 1.0, 0.26),
+            textPrimary:     SIMD4(0.968, 0.955, 0.992, 1.0),
+            textSecondary:   SIMD4(0.735, 0.695, 0.815, 1.0),
+            textMuted:       SIMD4(0.530, 0.490, 0.610, 1.0),
+            accent:          SIMD4(0.58, 0.26, 0.88, 1.0),
+            accentSoft:      SIMD4(0.58, 0.26, 0.88, 0.24),
+            good:            SIMD4(0.24, 0.84, 0.58, 1.0),
+            warn:            SIMD4(1.00, 0.75, 0.24, 1.0),
+            danger:          SIMD4(0.98, 0.36, 0.46, 1.0),
+            glassTint:       SIMD4(0.15, 0.12, 0.22, 0.54),
+            glassBorder:     SIMD4(0.86, 0.78, 1.0, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.966, 0.958, 0.988, 1.0),
+            surface:         SIMD4(0.996, 0.992, 1.000, 1.0),
+            surfaceElevated: SIMD4(1.000, 0.998, 1.000, 1.0),
+            surfaceSubtle:   SIMD4(0.938, 0.924, 0.972, 1.0),
+            border:          SIMD4(0.24, 0.14, 0.38, 0.11),
+            borderStrong:    SIMD4(0.24, 0.14, 0.38, 0.24),
+            textPrimary:     SIMD4(0.125, 0.095, 0.175, 1.0),
+            textSecondary:   SIMD4(0.365, 0.320, 0.445, 1.0),
+            textMuted:       SIMD4(0.530, 0.485, 0.605, 1.0),
+            accent:          SIMD4(0.54, 0.22, 0.76, 1.0),
+            accentSoft:      SIMD4(0.54, 0.22, 0.76, 0.15),
+            good:            SIMD4(0.12, 0.62, 0.38, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.06, 1.0),
+            danger:          SIMD4(0.84, 0.20, 0.30, 1.0),
+            glassTint:       SIMD4(0.98, 0.96, 1.00, 0.72),
+            glassBorder:     SIMD4(0.24, 0.14, 0.38, 0.15)
+        )
+    )
+
+    /// macOS Pink accent theme — velvety rose-obsidian dark canvas & blush-porcelain light canvas.
+    public static let sakuraPink = ZeroKitTheme(
+        id: "sakura_pink",
+        displayName: "Sakura Pink",
+        radiusScale: 1.04,
+        glassStrength: 1.04,
+        accentOverride: SIMD4(0.84, 0.16, 0.42, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.082, 0.056, 0.072, 1.0),
+            surface:         SIMD4(0.128, 0.092, 0.114, 1.0),
+            surfaceElevated: SIMD4(0.176, 0.128, 0.156, 1.0),
+            surfaceSubtle:   SIMD4(0.104, 0.074, 0.092, 1.0),
+            border:          SIMD4(1.0, 0.80, 0.88, 0.12),
+            borderStrong:    SIMD4(1.0, 0.80, 0.88, 0.26),
+            textPrimary:     SIMD4(0.990, 0.956, 0.972, 1.0),
+            textSecondary:   SIMD4(0.800, 0.700, 0.745, 1.0),
+            textMuted:       SIMD4(0.595, 0.495, 0.540, 1.0),
+            accent:          SIMD4(0.84, 0.16, 0.42, 1.0),
+            accentSoft:      SIMD4(0.84, 0.16, 0.42, 0.24),
+            good:            SIMD4(0.24, 0.84, 0.58, 1.0),
+            warn:            SIMD4(1.00, 0.74, 0.24, 1.0),
+            danger:          SIMD4(0.98, 0.32, 0.38, 1.0),
+            glassTint:       SIMD4(0.20, 0.12, 0.16, 0.54),
+            glassBorder:     SIMD4(1.0, 0.80, 0.88, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.988, 0.958, 0.970, 1.0),
+            surface:         SIMD4(1.000, 0.992, 0.996, 1.0),
+            surfaceElevated: SIMD4(1.000, 0.998, 1.000, 1.0),
+            surfaceSubtle:   SIMD4(0.966, 0.928, 0.944, 1.0),
+            border:          SIMD4(0.38, 0.12, 0.22, 0.11),
+            borderStrong:    SIMD4(0.38, 0.12, 0.22, 0.24),
+            textPrimary:     SIMD4(0.165, 0.090, 0.120, 1.0),
+            textSecondary:   SIMD4(0.435, 0.315, 0.365, 1.0),
+            textMuted:       SIMD4(0.595, 0.480, 0.525, 1.0),
+            accent:          SIMD4(0.80, 0.14, 0.38, 1.0),
+            accentSoft:      SIMD4(0.80, 0.14, 0.38, 0.15),
+            good:            SIMD4(0.12, 0.62, 0.38, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.06, 1.0),
+            danger:          SIMD4(0.82, 0.16, 0.22, 1.0),
+            glassTint:       SIMD4(1.00, 0.96, 0.98, 0.72),
+            glassBorder:     SIMD4(0.38, 0.12, 0.22, 0.15)
+        )
+    )
+
+    /// macOS Red accent theme — warm ruby-charcoal dark canvas & alabaster-rose light canvas.
+    public static let crimsonRed = ZeroKitTheme(
+        id: "crimson_red",
+        displayName: "Crimson Red",
+        radiusScale: 0.92,
+        glassStrength: 0.96,
+        accentOverride: SIMD4(0.85, 0.18, 0.18, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.082, 0.058, 0.060, 1.0),
+            surface:         SIMD4(0.126, 0.094, 0.096, 1.0),
+            surfaceElevated: SIMD4(0.172, 0.130, 0.132, 1.0),
+            surfaceSubtle:   SIMD4(0.102, 0.075, 0.077, 1.0),
+            border:          SIMD4(1.0, 0.84, 0.82, 0.12),
+            borderStrong:    SIMD4(1.0, 0.84, 0.82, 0.25),
+            textPrimary:     SIMD4(0.988, 0.958, 0.955, 1.0),
+            textSecondary:   SIMD4(0.790, 0.705, 0.700, 1.0),
+            textMuted:       SIMD4(0.580, 0.500, 0.495, 1.0),
+            accent:          SIMD4(0.85, 0.18, 0.18, 1.0),
+            accentSoft:      SIMD4(0.85, 0.18, 0.18, 0.24),
+            good:            SIMD4(0.24, 0.84, 0.55, 1.0),
+            warn:            SIMD4(1.00, 0.74, 0.24, 1.0),
+            danger:          SIMD4(1.00, 0.34, 0.34, 1.0),
+            glassTint:       SIMD4(0.19, 0.12, 0.12, 0.54),
+            glassBorder:     SIMD4(1.0, 0.84, 0.82, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.986, 0.960, 0.958, 1.0),
+            surface:         SIMD4(1.000, 0.993, 0.992, 1.0),
+            surfaceElevated: SIMD4(1.000, 0.998, 0.998, 1.0),
+            surfaceSubtle:   SIMD4(0.964, 0.930, 0.928, 1.0),
+            border:          SIMD4(0.36, 0.12, 0.12, 0.11),
+            borderStrong:    SIMD4(0.36, 0.12, 0.12, 0.24),
+            textPrimary:     SIMD4(0.165, 0.092, 0.092, 1.0),
+            textSecondary:   SIMD4(0.430, 0.320, 0.318, 1.0),
+            textMuted:       SIMD4(0.590, 0.485, 0.480, 1.0),
+            accent:          SIMD4(0.78, 0.12, 0.14, 1.0),
+            accentSoft:      SIMD4(0.78, 0.12, 0.14, 0.15),
+            good:            SIMD4(0.12, 0.60, 0.36, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.06, 1.0),
+            danger:          SIMD4(0.78, 0.12, 0.14, 1.0),
+            glassTint:       SIMD4(1.00, 0.96, 0.96, 0.72),
+            glassBorder:     SIMD4(0.36, 0.12, 0.12, 0.15)
+        )
+    )
+
+    /// macOS Orange accent theme — smoked bronze-espresso dark canvas & sunlit ivory-apricot light canvas.
+    public static let amberOrange = ZeroKitTheme(
+        id: "amber_orange",
+        displayName: "Amber Orange",
+        radiusScale: 0.96,
+        glassStrength: 0.96,
+        accentOverride: SIMD4(0.98, 0.58, 0.12, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.082, 0.066, 0.052, 1.0),
+            surface:         SIMD4(0.126, 0.104, 0.084, 1.0),
+            surfaceElevated: SIMD4(0.172, 0.142, 0.114, 1.0),
+            surfaceSubtle:   SIMD4(0.102, 0.084, 0.068, 1.0),
+            border:          SIMD4(1.0, 0.88, 0.74, 0.12),
+            borderStrong:    SIMD4(1.0, 0.88, 0.74, 0.25),
+            textPrimary:     SIMD4(0.988, 0.962, 0.930, 1.0),
+            textSecondary:   SIMD4(0.790, 0.730, 0.660, 1.0),
+            textMuted:       SIMD4(0.585, 0.525, 0.460, 1.0),
+            accent:          SIMD4(0.98, 0.58, 0.12, 1.0),
+            accentSoft:      SIMD4(0.98, 0.58, 0.12, 0.24),
+            good:            SIMD4(0.28, 0.84, 0.54, 1.0),
+            warn:            SIMD4(1.00, 0.76, 0.22, 1.0),
+            danger:          SIMD4(0.96, 0.36, 0.34, 1.0),
+            glassTint:       SIMD4(0.19, 0.15, 0.11, 0.54),
+            glassBorder:     SIMD4(1.0, 0.88, 0.74, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.988, 0.968, 0.942, 1.0),
+            surface:         SIMD4(1.000, 0.994, 0.986, 1.0),
+            surfaceElevated: SIMD4(1.000, 0.998, 0.994, 1.0),
+            surfaceSubtle:   SIMD4(0.964, 0.936, 0.902, 1.0),
+            border:          SIMD4(0.36, 0.20, 0.06, 0.11),
+            borderStrong:    SIMD4(0.36, 0.20, 0.06, 0.24),
+            textPrimary:     SIMD4(0.165, 0.112, 0.070, 1.0),
+            textSecondary:   SIMD4(0.430, 0.345, 0.275, 1.0),
+            textMuted:       SIMD4(0.590, 0.510, 0.440, 1.0),
+            accent:          SIMD4(0.76, 0.30, 0.02, 1.0),
+            accentSoft:      SIMD4(0.76, 0.30, 0.02, 0.15),
+            good:            SIMD4(0.12, 0.60, 0.36, 1.0),
+            warn:            SIMD4(0.78, 0.48, 0.02, 1.0),
+            danger:          SIMD4(0.82, 0.20, 0.18, 1.0),
+            glassTint:       SIMD4(1.00, 0.97, 0.94, 0.72),
+            glassBorder:     SIMD4(0.36, 0.20, 0.06, 0.15)
+        )
+    )
+
+    /// macOS Yellow accent theme — deep obsidian-ochre dark canvas & warm champagne-cream light canvas.
+    public static let solarGold = ZeroKitTheme(
+        id: "solar_gold",
+        displayName: "Solar Gold",
+        radiusScale: 0.98,
+        glassStrength: 0.94,
+        accentOverride: SIMD4(0.98, 0.82, 0.14, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.076, 0.070, 0.050, 1.0),
+            surface:         SIMD4(0.118, 0.110, 0.082, 1.0),
+            surfaceElevated: SIMD4(0.162, 0.150, 0.112, 1.0),
+            surfaceSubtle:   SIMD4(0.096, 0.088, 0.064, 1.0),
+            border:          SIMD4(1.0, 0.94, 0.70, 0.12),
+            borderStrong:    SIMD4(1.0, 0.94, 0.70, 0.26),
+            textPrimary:     SIMD4(0.988, 0.978, 0.930, 1.0),
+            textSecondary:   SIMD4(0.785, 0.755, 0.655, 1.0),
+            textMuted:       SIMD4(0.580, 0.550, 0.455, 1.0),
+            accent:          SIMD4(0.98, 0.82, 0.14, 1.0),
+            accentSoft:      SIMD4(0.98, 0.82, 0.14, 0.24),
+            good:            SIMD4(0.28, 0.84, 0.54, 1.0),
+            warn:            SIMD4(1.00, 0.82, 0.18, 1.0),
+            danger:          SIMD4(0.96, 0.38, 0.36, 1.0),
+            glassTint:       SIMD4(0.17, 0.15, 0.10, 0.54),
+            glassBorder:     SIMD4(1.0, 0.94, 0.70, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.988, 0.978, 0.938, 1.0),
+            surface:         SIMD4(1.000, 0.996, 0.984, 1.0),
+            surfaceElevated: SIMD4(1.000, 0.999, 0.992, 1.0),
+            surfaceSubtle:   SIMD4(0.962, 0.946, 0.896, 1.0),
+            border:          SIMD4(0.32, 0.26, 0.04, 0.12),
+            borderStrong:    SIMD4(0.32, 0.26, 0.04, 0.26),
+            textPrimary:     SIMD4(0.150, 0.128, 0.062, 1.0),
+            textSecondary:   SIMD4(0.410, 0.365, 0.250, 1.0),
+            textMuted:       SIMD4(0.575, 0.525, 0.415, 1.0),
+            accent:          SIMD4(0.92, 0.72, 0.08, 1.0),
+            accentSoft:      SIMD4(0.92, 0.72, 0.08, 0.18),
+            good:            SIMD4(0.12, 0.60, 0.36, 1.0),
+            warn:            SIMD4(0.76, 0.52, 0.02, 1.0),
+            danger:          SIMD4(0.82, 0.20, 0.18, 1.0),
+            glassTint:       SIMD4(1.00, 0.98, 0.92, 0.72),
+            glassBorder:     SIMD4(0.32, 0.26, 0.04, 0.15)
+        )
+    )
+
+    /// macOS Green accent theme — deep pine-slate dark canvas & crisp sage-alabaster light canvas.
+    public static let emeraldGreen = ZeroKitTheme(
+        id: "emerald_green",
+        displayName: "Emerald Green",
+        radiusScale: 0.96,
+        glassStrength: 1.0,
+        accentOverride: SIMD4(0.22, 0.84, 0.44, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.052, 0.078, 0.066, 1.0),
+            surface:         SIMD4(0.086, 0.124, 0.106, 1.0),
+            surfaceElevated: SIMD4(0.120, 0.170, 0.146, 1.0),
+            surfaceSubtle:   SIMD4(0.068, 0.100, 0.085, 1.0),
+            border:          SIMD4(0.76, 1.0, 0.86, 0.12),
+            borderStrong:    SIMD4(0.76, 1.0, 0.86, 0.25),
+            textPrimary:     SIMD4(0.945, 0.990, 0.965, 1.0),
+            textSecondary:   SIMD4(0.680, 0.785, 0.730, 1.0),
+            textMuted:       SIMD4(0.475, 0.580, 0.525, 1.0),
+            accent:          SIMD4(0.22, 0.84, 0.44, 1.0),
+            accentSoft:      SIMD4(0.22, 0.84, 0.44, 0.22),
+            good:            SIMD4(0.22, 0.86, 0.48, 1.0),
+            warn:            SIMD4(1.00, 0.76, 0.22, 1.0),
+            danger:          SIMD4(0.98, 0.36, 0.40, 1.0),
+            glassTint:       SIMD4(0.10, 0.18, 0.14, 0.54),
+            glassBorder:     SIMD4(0.76, 1.0, 0.86, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.946, 0.980, 0.960, 1.0),
+            surface:         SIMD4(0.990, 1.000, 0.994, 1.0),
+            surfaceElevated: SIMD4(0.996, 1.000, 0.998, 1.0),
+            surfaceSubtle:   SIMD4(0.914, 0.958, 0.932, 1.0),
+            border:          SIMD4(0.08, 0.28, 0.16, 0.11),
+            borderStrong:    SIMD4(0.08, 0.28, 0.16, 0.24),
+            textPrimary:     SIMD4(0.082, 0.155, 0.112, 1.0),
+            textSecondary:   SIMD4(0.290, 0.415, 0.345, 1.0),
+            textMuted:       SIMD4(0.455, 0.575, 0.505, 1.0),
+            accent:          SIMD4(0.09, 0.49, 0.22, 1.0),
+            accentSoft:      SIMD4(0.09, 0.49, 0.22, 0.15),
+            good:            SIMD4(0.09, 0.52, 0.24, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.06, 1.0),
+            danger:          SIMD4(0.82, 0.20, 0.24, 1.0),
+            glassTint:       SIMD4(0.94, 0.99, 0.96, 0.72),
+            glassBorder:     SIMD4(0.08, 0.28, 0.16, 0.15)
+        )
+    )
+
+    /// macOS Teal accent theme — abyssal ocean-slate dark canvas & cool glacier-mist light canvas.
+    public static let pacificTeal = ZeroKitTheme(
+        id: "pacific_teal",
+        displayName: "Pacific Teal",
+        radiusScale: 1.0,
+        glassStrength: 1.08,
+        accentOverride: SIMD4(0.22, 0.80, 0.88, 1.0),
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.048, 0.072, 0.084, 1.0),
+            surface:         SIMD4(0.082, 0.116, 0.136, 1.0),
+            surfaceElevated: SIMD4(0.116, 0.162, 0.188, 1.0),
+            surfaceSubtle:   SIMD4(0.064, 0.094, 0.110, 1.0),
+            border:          SIMD4(0.74, 0.96, 1.0, 0.12),
+            borderStrong:    SIMD4(0.74, 0.96, 1.0, 0.26),
+            textPrimary:     SIMD4(0.945, 0.988, 0.995, 1.0),
+            textSecondary:   SIMD4(0.675, 0.780, 0.820, 1.0),
+            textMuted:       SIMD4(0.470, 0.575, 0.615, 1.0),
+            accent:          SIMD4(0.22, 0.80, 0.88, 1.0),
+            accentSoft:      SIMD4(0.22, 0.80, 0.88, 0.24),
+            good:            SIMD4(0.22, 0.86, 0.58, 1.0),
+            warn:            SIMD4(1.00, 0.76, 0.22, 1.0),
+            danger:          SIMD4(0.98, 0.36, 0.42, 1.0),
+            glassTint:       SIMD4(0.10, 0.17, 0.20, 0.54),
+            glassBorder:     SIMD4(0.74, 0.96, 1.0, 0.18)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.944, 0.978, 0.986, 1.0),
+            surface:         SIMD4(0.990, 0.998, 1.000, 1.0),
+            surfaceElevated: SIMD4(0.996, 1.000, 1.000, 1.0),
+            surfaceSubtle:   SIMD4(0.910, 0.954, 0.968, 1.0),
+            border:          SIMD4(0.06, 0.24, 0.32, 0.11),
+            borderStrong:    SIMD4(0.06, 0.24, 0.32, 0.24),
+            textPrimary:     SIMD4(0.075, 0.145, 0.178, 1.0),
+            textSecondary:   SIMD4(0.280, 0.400, 0.455, 1.0),
+            textMuted:       SIMD4(0.445, 0.560, 0.615, 1.0),
+            accent:          SIMD4(0.02, 0.46, 0.58, 1.0),
+            accentSoft:      SIMD4(0.02, 0.46, 0.58, 0.15),
+            good:            SIMD4(0.10, 0.60, 0.38, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.06, 1.0),
+            danger:          SIMD4(0.84, 0.20, 0.26, 1.0),
+            glassTint:       SIMD4(0.94, 0.99, 1.00, 0.72),
+            glassBorder:     SIMD4(0.06, 0.24, 0.32, 0.15)
         )
     )
 }

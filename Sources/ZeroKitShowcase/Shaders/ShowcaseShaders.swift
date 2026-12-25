@@ -132,7 +132,7 @@ struct ScrollEdgePocketUniforms {
     float backingScale;
     float intensity;            // 0..1 scroll engagement
     float isLightMode;
-    float pad0;
+    float edgeFeatherPx;        // horizontal smoothstep feather width in px for inset edges (0 = crisp)
     float4 tintColor;           // LuminanceAdjustment tint RGB + base scrim alpha
 };
 
@@ -1044,9 +1044,22 @@ fragment float4 scrollEdgePocketFragment(
     if (px.x < u.boundsX.x || px.x > u.boundsX.y) {
         discard_fragment();
     }
+    float hMask = 1.0;
+    if (u.edgeFeatherPx > 0.5) {
+        float feather = max(0.5, min(u.edgeFeatherPx, max(1.0, (u.boundsX.y - u.boundsX.x) * 0.5)));
+        if (u.boundsX.x > 0.5) {
+            hMask *= smoothstep(u.boundsX.x, u.boundsX.x + feather, px.x);
+        }
+        if (u.boundsX.y < u.resolution.x - 0.5) {
+            hMask *= 1.0 - smoothstep(u.boundsX.y - feather, u.boundsX.y, px.x);
+        }
+        if (hMask <= 0.002) {
+            discard_fragment();
+        }
+    }
     float yPt = px.y / max(u.backingScale, 1.0);
     float z = (yPt - u.cutoffPt) / (1.41421356 * max(u.maskSigmaPt, 1.0));
-    float pocketMask = 0.5 * approxErfc(z);
+    float pocketMask = 0.5 * approxErfc(z) * hMask;
     if (pocketMask <= 0.002) {
         discard_fragment();
     }
@@ -1057,14 +1070,19 @@ fragment float4 scrollEdgePocketFragment(
     constexpr sampler sMip(address::clamp_to_edge, filter::linear, mip_filter::linear);
     float2 ht = 0.5 / float2(max(1u, glassMipTex.get_width()), max(1u, glassMipTex.get_height()));
     float2 uv = clamp(in.uv * u.uvScale, ht, max(u.uvScale - ht, ht));
-    float3 blur8 = glassMipTex.sample(sMip, uv, level(1.8)).rgb;
-    float3 blur20 = glassMipTex.sample(sMip, uv, level(2.8)).rgb;
+    float4 b8 = glassMipTex.sample(sMip, uv, level(1.8));
+    float4 b20 = glassMipTex.sample(sMip, uv, level(2.8));
+    float contentAlpha = saturate(max(b8.a, b20.a));
+    float3 blur8 = b8.a > 0.01 ? (b8.rgb / max(b8.a, 1e-4)) : u.tintColor.rgb;
+    float3 blur20 = b20.a > 0.01 ? (b20.rgb / max(b20.a, 1e-4)) : u.tintColor.rgb;
     float3 blurredRGB = mix(blur8, blur20, 0.35 * blurAlpha);
+    blurAlpha *= contentAlpha;
 
-    // Smooth ambient luminance adaptation (LuminanceAdjustment)
-    float luma = dot(blur20, float3(0.2126, 0.7152, 0.0722));
+    // Smooth ambient luminance adaptation (LuminanceAdjustment) — blend over tintColor on transparent areas
+    float3 lumaSample = mix(u.tintColor.rgb, blur20, saturate(b20.a));
+    float luma = dot(lumaSample, float3(0.2126, 0.7152, 0.0722));
     float adaptiveBoost = u.isLightMode > 0.5
-        ? smoothstep(0.68, 0.15, luma) * 0.22
+        ? (1.0 - smoothstep(0.15, 0.68, luma)) * 0.22
         : smoothstep(0.32, 0.85, luma) * 0.24;
     float scrimAlpha = clamp(u.tintColor.a + adaptiveBoost, 0.0, 0.88) * pocketMask * u.intensity;
 

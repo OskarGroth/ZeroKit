@@ -2,6 +2,25 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.2.4] — 2026-12-25
+
+- **Atomic Ordered Draw Groups & Dedicated `.pageTransition` Layer:**
+  - Added `RenderLayer.pageTransition` (Layer 6, between `.overlay` and `.menuOverlay`/`.shellGlassChrome`) and widened `StagePerspective3D.layerMask` from `UInt8` to `UInt16` so shell layers retain full 3D perspective support.
+  - Added `RenderContext.withOrderedGroup(layer:_:)` (`OrderedDrawGroupSlice`) with a lazy per-layer boundary stack so overlapping multi-card hero transitions composite `(UI → Cards → Glyphs)` strictly as atomic units without bleeding Card A's glyphs over Card B's surface, while preserving zero-overhead batching on standard layers and strict boundary isolation across nested/cross-layer groups.
+  - Hardened `Compositor.encodeOffscreen*` and `encodeLayer` against geometry-released `RenderScene`s.
+- **Velocity-Preserving Morphs & Bidirectional Multi-Flight `ZeroKitHeroTransition`:**
+  - Preserved exact Double-precision `positionD` + `velocityD` across all 6 channels in `ZeroKitMorphGroup.resolve(..., seedFrom:)` for physically continuous cross-ID handoffs.
+  - Added pure-`ZeroKitCore` bidirectional (`0 ↔ 1`), multi-flight interruptible `ZeroKitHeroTransition` state machine supporting simultaneous dismissing + presenting flights sorted back-to-front, mid-flight retargets preserving position & momentum, interactive dismiss scrubbing with stale-callback guards, optional Pass 0 `outgoingSnapshot`, non-finite geometry sanitization, and automatic settled-flight cleanup.
+- **Smooth Scroll-Edge Pocket Horizontal Feather & Tahoe Floating Sidebar Support:**
+  - Replaced the hard vertical `discard_fragment()` seam on inset scroll-edge pockets with a smoothstep horizontal feather (`edgeFeatherPx`, reusing `ScrollEdgePocketUniformsGPU.pad0` at 0 extra GPU bytes) and fixed the light-mode `smoothstep` edge order in both `ZeroKitShaders.swift` and `ShowcaseShaders.swift`.
+  - Added `horizontalFeatherPt: Float = 16.0` to `ScrollEdgePocketConfig` / `setScrollEdgePocket` / `configureTopScrollEdgeEffect` and `floatingSidebar: Bool = false` to `configureTopScrollEdgeEffect(...)` (defaulting `leadingInsetPt = 0` for floating sidebars).
+- **Built-In Slow-Motion Debugging (`ZeroKitDebug.animationTimeScale` & `debugTimeScale`):**
+  - Added thread-safe `ZeroKitDebug.animationTimeScale`, `ZeroKitDebug.scaledPhysicsDelta(_:viewScale:)`, and per-view `debugTimeScale` on `ZeroKitCanvasView` (macOS, including live resize) and `ZeroKitIOSCanvasView` (iOS), removing the `1/240s` clamp floor inside `Spring1D.step` and `ScrollAxisState.step` so slow-motion (`3×`–`100×`) and fast-forward scale with exact proportionality.
+- **7 New macOS Accent Appearance Themes & Unified macOS 27 Form Controls:**
+  - Added 7 macOS System Accent-inspired full Dark/Light themes to `ZeroKitTheme.allPresets` (`irisPurple`, `sakuraPink`, `crimsonRed`, `amberOrange`, `solarGold`, `emeraldGreen`, `pacificTeal` — 12 presets total), harmonious theme-tinted living backdrops, live Command Palette & `zerokit init --theme` support, and theme accent propagation into `MacOSControlMetrics`.
+  - Upgraded `FormControlsBlueprint` and `SettingsWindowBlueprint` toggles & sliders to calibrated macOS 27 oblong capsule geometry with refractive Liquid Glass `LiftLayer` drag lenses, and fixed Showcase synced-era top tab bar text/pill polarity on light eras (1984 Classic / 1997 Platinum / 2001 Aqua) in Dark Mode.
+  - Upgraded `ctx.addCubicBezier` to Mode 11 SubMode 4 single-quad analytical GPU SDF with capped sub-linear zoom scaling in `InfiniteCanvasNodeGraphBlueprint`, added CJK/IME + right-click context menu to `LargeTextEditorBlueprint`, and added footer Inspector trigger + Accessibility diagnostics to `ZeroKitInspectorOverlay`.
+
 ## [0.2.3] — 2026-12-25
 
 - **`RenderContext` Layering, Scoped Clip/Opacity, & GPU Rigid-Body Scaling:**

@@ -111,6 +111,14 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     public let compositor: Compositor
     public let renderContext: RenderContext
+    /// Per-view slow-motion / time-scale debugging multiplier (`1.0` = real-time, `1.0 / 3.0` = 3× slow-mo).
+    /// Multiplies with process-wide `ZeroKitDebug.animationTimeScale` inside the display-link step loop.
+    public var debugTimeScale: Float = 1.0
+    /// Combined clamped time-scale (`debugTimeScale * ZeroKitDebug.animationTimeScale`) applied at each display-link tick.
+    public var effectiveAnimationTimeScale: Float {
+        let clampedView: Float = debugTimeScale.isFinite ? max(0.01, min(10.0, debugTimeScale)) : 1.0
+        return max(0.005, min(10.0, clampedView * ZeroKitDebug.animationTimeScale))
+    }
     public weak var controller: ZeroKitIOSPageController? {
         didSet {
             let oldID = oldValue.map { ObjectIdentifier($0) }
@@ -393,8 +401,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let dt = lastTickTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastTickTime))) : (1.0 / 120.0)
         lastTickTime = now
 
-        let physDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
+        let rawPhysDt = lastPhysicsStepTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastPhysicsStepTime))) : dt
         lastPhysicsStepTime = now
+        let physDt = ZeroKitDebug.scaledPhysicsDelta(rawPhysDt, viewScale: debugTimeScale)
 
         let ctrlAnimating = controller?.step(dt: physDt, viewportPt: bounds.size, safeArea: safeAreaInsets, now: now) ?? false
         let needsFrame = isDirty || ctrlAnimating || (lastScene?.isAnimating ?? false)

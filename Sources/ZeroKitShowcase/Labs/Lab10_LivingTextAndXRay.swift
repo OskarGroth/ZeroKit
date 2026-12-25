@@ -384,9 +384,9 @@ Release the sphere and let momentum carry it to a calm rest. Good craft rarely a
             // Smoothly zoom IN +18% as 2D text lifts and extrudes into deep 3D AR space (framed cleanly inside room stage!)
             let scaleF = 1.0 - 0.105 * t3D + 0.18 * tAREase
             let perspDist = max(780.0, Float(stage.width) * (1.12 * (1.0 - tAREase) + 0.74 * tAREase))
-            let arLayerMask: UInt8 = (tAR > 0.001)
-                ? (1 << RenderLayer.cardOverlays.rawValue)
-                : (1 << RenderLayer.baseChrome.rawValue)
+            let arLayerMask: UInt16 = (tAR > 0.001)
+                ? (1 << UInt16(RenderLayer.cardOverlays.rawValue))
+                : (1 << UInt16(RenderLayer.baseChrome.rawValue))
             activeStage3D = StagePerspective3D(
                 amount: effective3D,
                 centerPt: stageCenterPt,

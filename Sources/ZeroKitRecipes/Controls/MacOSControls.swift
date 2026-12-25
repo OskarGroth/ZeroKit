@@ -12,20 +12,30 @@ public struct MacOSControlMetrics: Sendable {
     public let isLight: Bool
     public let isWindowActive: Bool
     public let increaseContrast: Bool
+    public let accentOverride: SIMD4<Float>?
 
-    public init(isLight: Bool, isWindowActive: Bool = true, increaseContrast: Bool = false) {
+    public init(
+        isLight: Bool,
+        isWindowActive: Bool = true,
+        increaseContrast: Bool = false,
+        accentOverride: SIMD4<Float>? = nil
+    ) {
         self.isLight = isLight
         self.isWindowActive = isWindowActive
         self.increaseContrast = increaseContrast
+        self.accentOverride = accentOverride
     }
 
-    // Exact macOS 27 accent & control colors (active key-window blue vs inactive-window graphite)
+    // Exact macOS 27 accent & control colors (active key-window accent vs inactive-window graphite)
     // Note: macOS 27 Dark Aqua brightens (mixes toward white) on mouseDown; Light Aqua darkens (mixes toward black).
     public var accentBlue: SIMD4<Float> {
         if !isWindowActive {
             return isLight
                 ? SIMD4<Float>(189.0 / 255.0, 189.0 / 255.0, 191.0 / 255.0, 1.0)
                 : SIMD4<Float>(81.0 / 255.0, 81.0 / 255.0, 82.0 / 255.0, 1.0)
+        }
+        if let custom = accentOverride {
+            return custom
         }
         if increaseContrast {
             return isLight
@@ -38,6 +48,9 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var accentBluePressed: SIMD4<Float> {
+        if let custom = accentOverride {
+            return ZeroKitOKLab.shiftLightness(custom, deltaL: isLight ? -0.06 : 0.06)
+        }
         if increaseContrast {
             return isLight
                 ? SIMD4<Float>(0.0 / 255.0, 68.0 / 255.0, 176.0 / 255.0, 1.0)
@@ -54,6 +67,10 @@ public struct MacOSControlMetrics: Sendable {
                 ? SIMD4<Float>(218.0 / 255.0, 218.0 / 255.0, 221.0 / 255.0, 1.0)
                 : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 60.0 / 255.0, 1.0)
         }
+        if let custom = accentOverride {
+            let base = isLight ? SIMD4<Float>(0.92, 0.92, 0.94, 1.0) : SIMD4<Float>(0.18, 0.18, 0.20, 1.0)
+            return ZeroKitOKLab.lerpRGBA(custom, base, t: 0.45)
+        }
         return isLight
             ? SIMD4<Float>(108.0 / 255.0, 153.0 / 255.0, 239.0 / 255.0, 1.0)
             : SIMD4<Float>(52.0 / 255.0, 98.0 / 255.0, 182.0 / 255.0, 1.0)
@@ -65,6 +82,7 @@ public struct MacOSControlMetrics: Sendable {
                 ? SIMD4<Float>(211.0 / 255.0, 211.0 / 255.0, 213.0 / 255.0, 1.0)
                 : SIMD4<Float>(62.0 / 255.0, 62.0 / 255.0, 63.0 / 255.0, 1.0)
         }
+        if let custom = accentOverride { return custom }
         if increaseContrast { return accentBlue }
         return isLight
             ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 1.0)
@@ -72,6 +90,7 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var checkboxOnPressed: SIMD4<Float> {
+        if accentOverride != nil { return accentBluePressed }
         if increaseContrast { return accentBluePressed }
         return isLight
             ? SIMD4<Float>(46.0 / 255.0, 106.0 / 255.0, 217.0 / 255.0, 1.0)
@@ -137,6 +156,7 @@ public struct MacOSControlMetrics: Sendable {
                 ? SIMD4<Float>(186.0 / 255.0, 186.0 / 255.0, 190.0 / 255.0, 1.0)
                 : SIMD4<Float>(94.0 / 255.0, 94.0 / 255.0, 98.0 / 255.0, 1.0)
         }
+        if let custom = accentOverride { return custom }
         if increaseContrast { return accentBlue }
         return isLight
             ? SIMD4<Float>(51.0 / 255.0, 116.0 / 255.0, 238.0 / 255.0, 1.0)
@@ -145,6 +165,7 @@ public struct MacOSControlMetrics: Sendable {
 
     public var switchTrackOnPressed: SIMD4<Float> {
         if !isWindowActive { return switchTrackOn }
+        if accentOverride != nil { return accentBluePressed }
         if increaseContrast { return accentBluePressed }
         return isLight
             ? SIMD4<Float>(46.0 / 255.0, 105.0 / 255.0, 215.0 / 255.0, 1.0)
@@ -307,7 +328,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let r: Float = 6.0
 
         if isFocused && isEnabled && isWindowActive {
@@ -400,7 +421,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         var x = origin.x
         let switchH: CGFloat = 24.0
         let switchW: CGFloat = 54.0
@@ -540,7 +561,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let boxRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
         if isFocused && isEnabled && isWindowActive {
@@ -604,7 +625,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let circleRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
         if isFocused && isEnabled && isWindowActive {
@@ -668,7 +689,7 @@ public extension RenderContext {
         guard !segments.isEmpty else { return rect }
         _ = animatedIndex
         _ = hoveredIndex
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let n = segments.count
 
         // Compute proportional macOS NSSegmentedControl widths (each segment = textWidth + symmetric padding)
@@ -756,7 +777,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let v = max(0, min(1, value))
         let thumbW: CGFloat = 20.0
         let thumbH: CGFloat = 16.0
@@ -870,7 +891,7 @@ public extension RenderContext {
         zOrder: Int = 20
     ) -> CGRect {
         _ = isHovered
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let fill: SIMD4<Float>
         if isLightMode {
             fill = isOpen ? m.controlFillPressed : m.controlFill
@@ -910,7 +931,7 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
         drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: m.labelPrimary, clipPt: clipPt, layer: layer)
 
@@ -945,7 +966,7 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
+        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
         let p = max(0, min(1, progress))
         let h: CGFloat = 8.0
         let barRect = CGRect(x: rect.minX, y: rect.midY - h * 0.5, width: rect.width, height: h)
