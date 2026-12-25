@@ -43,7 +43,13 @@ public final class ZeroKitTextBuffer {
     private let originalNewlines: [Int]
     private var added: [UInt16] = []
     private var addedNewlines: [Int] = []
-    private var pieces: [Piece] = []
+    private var pieces: [Piece] = [] {
+        didSet { prefixIndexDirty = true }
+    }
+    // Cached O(log P) cumulative prefix sums rebuilt lazily whenever `pieces` mutates
+    private var pieceUTF16Ends: [Int] = []
+    private var pieceLineEnds: [Int] = []
+    private var prefixIndexDirty: Bool = true
 
     /// Total length in UTF-16 code units (matches `NSString.length` / `NSTextInputClient` / CoreText 1:1).
     public private(set) var utf16Length: Int = 0
@@ -151,23 +157,43 @@ public final class ZeroKitTextBuffer {
         redoStack.removeAll(keepingCapacity: true)
     }
 
-    /// Finds the piece index and offset within that piece for a document UTF-16 offset `0...utf16Length`.
+    private func ensurePrefixIndex() {
+        guard prefixIndexDirty else { return }
+        pieceUTF16Ends.removeAll(keepingCapacity: true)
+        pieceLineEnds.removeAll(keepingCapacity: true)
+        pieceUTF16Ends.reserveCapacity(pieces.count)
+        pieceLineEnds.reserveCapacity(pieces.count)
+        var accU = 0
+        var accL = 0
+        for p in pieces {
+            accU += p.length
+            accL += p.lineBreaks
+            pieceUTF16Ends.append(accU)
+            pieceLineEnds.append(accL)
+        }
+        prefixIndexDirty = false
+    }
+
+    /// Finds the piece index and offset within that piece for a document UTF-16 offset `0...utf16Length` in O(log P).
     private func locate(utf16Offset target: Int) -> (pieceIndex: Int, offsetInPiece: Int) {
         if target <= 0 || pieces.isEmpty { return (0, 0) }
         if target >= utf16Length {
             let lastIdx = pieces.count - 1
             return (lastIdx, pieces[lastIdx].length)
         }
-        var acc = 0
-        for i in pieces.indices {
-            let len = pieces[i].length
-            if target < acc + len {
-                return (i, target - acc)
+        ensurePrefixIndex()
+        var lo = 0
+        var hi = pieceUTF16Ends.count - 1
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1)
+            if pieceUTF16Ends[mid] <= target {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
-            acc += len
         }
-        let lastIdx = pieces.count - 1
-        return (lastIdx, pieces[lastIdx].length)
+        let startOffset = lo > 0 ? pieceUTF16Ends[lo - 1] : 0
+        return (lo, target - startOffset)
     }
 
     /// Returns the UTF-16 code unit at `utf16Offset`, or `nil` if out of bounds.
@@ -218,6 +244,7 @@ public final class ZeroKitTextBuffer {
 
     /// Deletes the UTF-16 half-open range `utf16Range` (normalized to complete Unicode scalar boundaries).
     public func delete(utf16Range rawRange: Range<Int>, recordUndo: Bool = true) {
+        guard !rawRange.isEmpty else { return }
         let lo = snapToUnicodeScalarBoundary(rawRange.lowerBound)
         let hi = max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
         guard hi > lo else { return }
@@ -233,7 +260,7 @@ public final class ZeroKitTextBuffer {
     /// Atomically replaces `utf16Range` with `text` as a single undoable edit (scalar-boundary safe).
     public func replace(utf16Range rawRange: Range<Int>, with text: String, recordUndo: Bool = true) {
         let lo = snapToUnicodeScalarBoundary(rawRange.lowerBound)
-        let hi = max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
+        let hi: Int = rawRange.isEmpty ? lo : max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
         let units = Array(text.utf16)
         guard hi > lo || !units.isEmpty else { return }
         if recordUndo {
@@ -395,20 +422,20 @@ public final class ZeroKitTextBuffer {
 
     // MARK: - Viewport-Only Text Extraction & Line Queries
 
-    /// Extracts only the UTF-16 slice in `utf16Range` without materializing the rest of the document.
+    /// Extracts only the UTF-16 slice in `utf16Range` without materializing the rest of the document (O(log P + K)).
     public func substring(utf16Range rawRange: Range<Int>) -> String {
         let lo = max(0, min(utf16Length, rawRange.lowerBound))
         let hi = max(lo, min(utf16Length, rawRange.upperBound))
-        guard hi > lo else { return "" }
+        guard hi > lo, !pieces.isEmpty else { return "" }
 
+        ensurePrefixIndex()
         var out: [UInt16] = []
         out.reserveCapacity(hi - lo)
-        var acc = 0
-        for piece in pieces {
-            let pStart = acc
-            let pEnd = acc + piece.length
-            acc = pEnd
-            if pEnd <= lo { continue }
+        let (startPiece, _) = locate(utf16Offset: lo)
+        for i in startPiece..<pieces.count {
+            let piece = pieces[i]
+            let pEnd = pieceUTF16Ends[i]
+            let pStart = pEnd - piece.length
             if pStart >= hi { break }
             let sliceStart = max(0, lo - pStart)
             let sliceEnd = min(piece.length, hi - pStart)
@@ -427,31 +454,35 @@ public final class ZeroKitTextBuffer {
         substring(utf16Range: 0..<utf16Length)
     }
 
-    /// Returns the UTF-16 start offset of 0-based `lineIndex` (`0..<lineCount`) in `O(pieces + log L)`.
+    /// Returns the UTF-16 start offset of 0-based `lineIndex` (`0..<lineCount`) in `O(log P + log L)`.
     public func lineStartOffset(forLine lineIndex: Int) -> Int {
         let targetLine = max(0, min(lineCount - 1, lineIndex))
-        if targetLine == 0 { return 0 }
+        if targetLine == 0 || pieces.isEmpty { return 0 }
 
-        var linesSeen = 0
-        var acc = 0
-        for piece in pieces {
-            if linesSeen + piece.lineBreaks < targetLine {
-                linesSeen += piece.lineBreaks
-                acc += piece.length
-                continue
+        ensurePrefixIndex()
+        var lo = 0
+        var hi = pieceLineEnds.count - 1
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1)
+            if pieceLineEnds[mid] < targetLine {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
-            // The (targetLine - linesSeen - 1)-th newline inside this piece starts `targetLine`
-            let k = targetLine - linesSeen - 1
-            if let nlSrc = kthNewlineSourceIndex(source: piece.source, start: piece.start, k: k),
-               nlSrc < piece.start + piece.length {
-                return acc + (nlSrc - piece.start) + 1
-            }
-            acc += piece.length
+        }
+        let linesBefore = lo > 0 ? pieceLineEnds[lo - 1] : 0
+        let pieceStartUTF16 = lo > 0 ? pieceUTF16Ends[lo - 1] : 0
+        let piece = pieces[lo]
+        let k = targetLine - linesBefore - 1
+        if k >= 0,
+           let nlSrc = kthNewlineSourceIndex(source: piece.source, start: piece.start, k: k),
+           nlSrc < piece.start + piece.length {
+            return pieceStartUTF16 + (nlSrc - piece.start) + 1
         }
         return utf16Length
     }
 
-    /// Returns the UTF-16 range of 0-based `lineIndex`, excluding any trailing `\n`.
+    /// Returns the UTF-16 range of 0-based `lineIndex`, excluding any trailing `\n` or `\r\n`.
     public func lineRange(forLine lineIndex: Int) -> Range<Int> {
         let clamped = max(0, min(lineCount - 1, lineIndex))
         let start = lineStartOffset(forLine: clamped)
@@ -459,7 +490,10 @@ public final class ZeroKitTextBuffer {
             return start..<utf16Length
         }
         let nextStart = lineStartOffset(forLine: clamped + 1)
-        let end = max(start, nextStart - 1)
+        var end = max(start, nextStart - 1)
+        if end > start, let prevCR = codeUnit(atUTF16: end - 1), prevCR == 0x000D {
+            end -= 1
+        }
         return start..<end
     }
 
@@ -468,38 +502,18 @@ public final class ZeroKitTextBuffer {
         substring(utf16Range: lineRange(forLine: lineIndex))
     }
 
-    /// Converts a UTF-16 document offset to 0-based `(line, column)` in `O(pieces + log L)`.
+    /// Converts a UTF-16 document offset to 0-based `(line, column)` in `O(log P + log L)`.
     public func lineAndColumn(forUTF16Offset rawOffset: Int) -> (line: Int, column: Int) {
         let offset = max(0, min(utf16Length, rawOffset))
-        var line = 0
-        var lastLineStart = 0
-        var acc = 0
-        for piece in pieces {
-            let pEnd = acc + piece.length
-            if pEnd <= offset {
-                if piece.lineBreaks > 0 {
-                    line += piece.lineBreaks
-                    if let lastNL = lastNewlineSourceIndex(source: piece.source, start: piece.start, before: piece.start + piece.length) {
-                        lastLineStart = acc + (lastNL - piece.start) + 1
-                    }
-                }
-                acc = pEnd
-                continue
-            }
-            // Target offset lies inside this piece
-            let localLen = offset - acc
-            if localLen > 0 {
-                let nlBefore = countNewlines(source: piece.source, start: piece.start, length: localLen)
-                if nlBefore > 0 {
-                    line += nlBefore
-                    if let lastNL = lastNewlineSourceIndex(source: piece.source, start: piece.start, before: piece.start + localLen) {
-                        lastLineStart = acc + (lastNL - piece.start) + 1
-                    }
-                }
-            }
-            break
-        }
-        return (line: line, column: offset - lastLineStart)
+        guard !pieces.isEmpty, offset > 0 else { return (line: 0, column: 0) }
+        ensurePrefixIndex()
+        let (pIdx, localLen) = locate(utf16Offset: offset)
+        let linesBefore = pIdx > 0 ? pieceLineEnds[pIdx - 1] : 0
+        let piece = pieces[pIdx]
+        let nlInside = localLen > 0 ? countNewlines(source: piece.source, start: piece.start, length: localLen) : 0
+        let line = linesBefore + nlInside
+        let lineStart = lineStartOffset(forLine: line)
+        return (line: line, column: max(0, offset - lineStart))
     }
 
     /// Converts 0-based `(line, column)` (clamped to that line's length) back to a UTF-16 document offset.
@@ -569,8 +583,11 @@ public final class ZeroKitTextBuffer {
     public func previousGraphemeBoundary(beforeUTF16 rawOffset: Int) -> Int {
         let clamped = max(0, min(utf16Length, rawOffset))
         if clamped == 0 { return 0 }
-        // Stepping back from offset 0 of a line crosses the preceding '\n' cleanly
+        // Stepping back from offset 0 of a line crosses the preceding '\n' (or '\r\n' as one CRLF grapheme) cleanly
         if let prevUnit = codeUnit(atUTF16: clamped - 1), prevUnit == Self.newlineUTF16 {
+            if clamped >= 2, let cr = codeUnit(atUTF16: clamped - 2), cr == 0x000D {
+                return clamped - 2
+            }
             return clamped - 1
         }
         let (winStart, slice) = graphemeWindow(around: clamped)

@@ -7,21 +7,38 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 compile_shader_bundle() {
     local LABEL="$1"
-    local SRC_SWIFT="$2"
-    local OUT_SWIFT="$3"
-    local ENUM_NAME="$4"
+    local CORE_SWIFT="$2"
+    local EXT_SWIFT="$3"
+    local OUT_SWIFT="$4"
+    local ENUM_NAME="$5"
     local SUB_DIR="$TMP_DIR/$LABEL"
     mkdir -p "$SUB_DIR"
 
-    python3 - "$SRC_SWIFT" "$SUB_DIR/$LABEL.metal" "$SUB_DIR/hash.txt" <<'PY'
+    python3 - "$CORE_SWIFT" "$EXT_SWIFT" "$SUB_DIR/$LABEL.metal" "$SUB_DIR/hash.txt" <<'PY'
 import sys, re
 
-src_path, metal_out, hash_out = sys.argv[1], sys.argv[2], sys.argv[3]
-text = open(src_path, "r", encoding="utf-8").read()
-m = re.search(r'public static let source: String = #"""\n(.*?)\n"""#', text, re.S)
-if not m:
-    raise SystemExit(f"Could not locate shader source raw string block in {src_path}")
-msl = m.group(1)
+core_path, ext_path, metal_out, hash_out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+core_text = open(core_path, "r", encoding="utf-8").read()
+
+def extract_named(text, name, path):
+    m = re.search(rf'public static let {name}: String = #"""\n(.*?)\n"""#', text, re.S)
+    if not m:
+        raise SystemExit(f"Could not locate '{name}' raw string block in {path}")
+    return m.group(1)
+
+shared_header = extract_named(core_text, "sharedHeaderAndMath", core_path)
+shared_passes = extract_named(core_text, "sharedCorePasses", core_path)
+ui_solid = extract_named(core_text, "uiSolidFragmentSource", core_path)
+
+if ext_path == "":
+    body = extract_named(core_text, "coreBody", core_path)
+    src_label = core_path.split("/")[-1]
+else:
+    ext_text = open(ext_path, "r", encoding="utf-8").read()
+    body = extract_named(ext_text, "extensionSource", ext_path)
+    src_label = ext_path.split("/")[-1]
+
+msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + body
 
 h = 14695981039346656037
 prime = 1099511628211
@@ -31,17 +48,17 @@ for b in msl.encode("utf-8"):
 
 open(metal_out, "w", encoding="utf-8").write(msl)
 open(hash_out, "w", encoding="utf-8").write(f"{h:#018x}\n")
-print(f"[{src_path.split('/')[-1]}] Extracted {len(msl)} bytes of MSL (FNV-1a={h:#018x})")
+print(f"[{src_label}] Composed {len(msl)} bytes of MSL (FNV-1a={h:#018x})")
 PY
 
-    # 1. macOS (arm64 / macOS 14+) — IEEE-safe math (no -ffast-math so NaN/Inf guards remain valid)
-    xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_mac.air"
+    # 1. macOS (arm64 / macOS 14+) — IEEE-safe math (-fno-fast-math so NaN/Inf guards match runtime .safe math)
+    xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -O2 -fno-fast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_mac.air"
     xcrun -sdk macosx metallib "$SUB_DIR/${LABEL}_mac.air" -o "$SUB_DIR/${LABEL}_mac.metallib"
 
     # 2. iOS Device (arm64 / iOS 17+)
     local IOS_DEV_LIB=""
     if xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
-        xcrun -sdk iphoneos metal -std=metal3.1 -mios-version-min=17.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_ios.air"
+        xcrun -sdk iphoneos metal -std=metal3.1 -mios-version-min=17.0 -O2 -fno-fast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_ios.air"
         xcrun -sdk iphoneos metallib "$SUB_DIR/${LABEL}_ios.air" -o "$SUB_DIR/${LABEL}_ios.metallib"
         IOS_DEV_LIB="$SUB_DIR/${LABEL}_ios.metallib"
     fi
@@ -49,7 +66,7 @@ PY
     # 3. iOS Simulator (arm64 / iOS 17+ Simulator)
     local IOS_SIM_LIB=""
     if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
-        xcrun -sdk iphonesimulator metal -std=metal3.1 -mios-simulator-version-min=17.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_sim.air"
+        xcrun -sdk iphonesimulator metal -std=metal3.1 -mios-simulator-version-min=17.0 -O2 -fno-fast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_sim.air"
         xcrun -sdk iphonesimulator metallib "$SUB_DIR/${LABEL}_sim.air" -o "$SUB_DIR/${LABEL}_sim.metallib"
         IOS_SIM_LIB="$SUB_DIR/${LABEL}_sim.metallib"
     fi
@@ -118,11 +135,13 @@ PY
 compile_shader_bundle \
     "ZeroKitCore" \
     "$ROOT/Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift" \
+    "" \
     "$ROOT/Sources/ZeroKitCore/Shaders/ZeroKitCompiledShaders.swift" \
     "ZeroKitCompiledShaders"
 
 compile_shader_bundle \
     "ZeroKitShowcase" \
+    "$ROOT/Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseShaders.swift" \
     "$ROOT/Sources/ZeroKitShowcase/Shaders/ShowcaseCompiledShaders.swift" \
     "ShowcaseCompiledShaders"

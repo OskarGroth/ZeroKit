@@ -51,6 +51,8 @@ public final class ZeroKitShaderEffect {
 
     private let vertexFunction: MTLFunction
     private let fragmentFunction: MTLFunction
+    private let binaryArchive: MTLBinaryArchive?
+    private let strictBinaryArchive: Bool
     private let lock = NSLock()
     private var pipelineCache: [MTLPixelFormat: MTLRenderPipelineState] = [:]
 
@@ -96,11 +98,15 @@ public final class ZeroKitShaderEffect {
         mslSource: String,
         fragmentFunction: String,
         blendMode: BlendMode = .alpha,
-        includeZeroKitCoreHelpers: Bool = false
+        includeZeroKitCoreHelpers: Bool = false,
+        binaryArchive: MTLBinaryArchive? = nil,
+        strictBinaryArchive: Bool = false
     ) throws {
         self.device = device
         self.fragmentFunctionName = fragmentFunction
         self.blendMode = blendMode
+        self.binaryArchive = binaryArchive
+        self.strictBinaryArchive = strictBinaryArchive
 
         var fullSource = ""
         if includeZeroKitCoreHelpers {
@@ -108,9 +114,9 @@ public final class ZeroKitShaderEffect {
             fullSource += "\n\n"
         } else {
             fullSource += "#include <metal_stdlib>\nusing namespace metal;\n\n"
+            fullSource += Self.effectVertexMSL
+            fullSource += "\n\n"
         }
-        fullSource += Self.effectVertexMSL
-        fullSource += "\n\n"
         fullSource += mslSource
 
         let library: MTLLibrary
@@ -124,6 +130,50 @@ public final class ZeroKitShaderEffect {
         }
         guard let fFn = library.makeFunction(name: fragmentFunction) else {
             throw ZeroKitShaderEffectError.missingFragmentFunction(fragmentFunction)
+        }
+        self.vertexFunction = vFn
+        self.fragmentFunction = fFn
+    }
+
+    /// Zero-runtime-compile initializer binding precompiled `MTLLibrary` functions (e.g. from a bundled `.metallib`)
+    /// with optional `MTLBinaryArchive` PSO acceleration. When `strictBinaryArchive` is `true`, archive misses throw
+    /// instead of falling back to runtime ISA compilation.
+    public init(
+        device: MTLDevice,
+        library: MTLLibrary,
+        vertexFunction vertexFunctionName: String = "_zkEffectQuadVertex",
+        fragmentFunction fragmentFunctionName: String,
+        blendMode: BlendMode = .alpha,
+        binaryArchive: MTLBinaryArchive? = nil,
+        strictBinaryArchive: Bool = false
+    ) throws {
+        self.device = device
+        self.fragmentFunctionName = fragmentFunctionName
+        self.blendMode = blendMode
+        self.binaryArchive = binaryArchive
+        self.strictBinaryArchive = strictBinaryArchive
+
+        let vFn: MTLFunction
+        if let provided = library.makeFunction(name: vertexFunctionName) {
+            vFn = provided
+        } else if vertexFunctionName == "_zkEffectQuadVertex" {
+            // Pull `_zkEffectQuadVertex` directly from ZeroKit's precompiled Core metallib (zero runtime MSL compile!).
+            if let coreLib = CompositorSharedResources.precompiledCoreLibrary(for: device),
+               let prebuilt = coreLib.makeFunction(name: "_zkEffectQuadVertex") {
+                vFn = prebuilt
+            } else {
+                let vSrc = "#include <metal_stdlib>\nusing namespace metal;\n\n" + Self.effectVertexMSL
+                let vLib = try device.makeLibrary(source: vSrc, options: nil)
+                guard let fallback = vLib.makeFunction(name: "_zkEffectQuadVertex") else {
+                    throw ZeroKitShaderEffectError.missingFragmentFunction(vertexFunctionName)
+                }
+                vFn = fallback
+            }
+        } else {
+            throw ZeroKitShaderEffectError.missingFragmentFunction(vertexFunctionName)
+        }
+        guard let fFn = library.makeFunction(name: fragmentFunctionName) else {
+            throw ZeroKitShaderEffectError.missingFragmentFunction(fragmentFunctionName)
         }
         self.vertexFunction = vFn
         self.fragmentFunction = fFn
@@ -172,10 +222,27 @@ public final class ZeroKitShaderEffect {
         }
 
         let built: MTLRenderPipelineState
-        do {
-            built = try device.makeRenderPipelineState(descriptor: desc)
-        } catch {
-            throw ZeroKitShaderEffectError.pipelineCreationFailed(error.localizedDescription)
+        if let archive = binaryArchive {
+            desc.binaryArchives = [archive]
+            do {
+                built = try device.makeRenderPipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil)
+            } catch let archiveErr {
+                if strictBinaryArchive {
+                    throw ZeroKitShaderEffectError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
+                }
+                desc.binaryArchives = nil
+                do {
+                    built = try device.makeRenderPipelineState(descriptor: desc)
+                } catch {
+                    throw ZeroKitShaderEffectError.pipelineCreationFailed(error.localizedDescription)
+                }
+            }
+        } else {
+            do {
+                built = try device.makeRenderPipelineState(descriptor: desc)
+            } catch {
+                throw ZeroKitShaderEffectError.pipelineCreationFailed(error.localizedDescription)
+            }
         }
         lock.lock()
         pipelineCache[pixelFormat] = built

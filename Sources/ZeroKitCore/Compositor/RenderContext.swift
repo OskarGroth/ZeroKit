@@ -3,1452 +3,6 @@ import Foundation
 import Metal
 import simd
 
-// MARK: - GPU Structs (16-byte aligned, matched 1:1 with ZeroKitShaders.swift)
-
-public struct BlurUniformsGPU {
-    public var texelSize: SIMD2<Float>
-    public var maxUV: SIMD2<Float>
-    public var offset: Float
-    public var pad0: Float = 0
-    public var pad1: Float = 0
-    public var pad2: Float = 0
-    public var uvOrigin: SIMD2<Float> = .zero
-    public var uvScale: SIMD2<Float> = SIMD2<Float>(1, 1)
-    public var opaqueBgRGB: SIMD4<Float> = .zero
-
-    public init(
-        texelSize: SIMD2<Float>,
-        maxUV: SIMD2<Float>,
-        offset: Float,
-        uvOrigin: SIMD2<Float> = .zero,
-        uvScale: SIMD2<Float> = SIMD2<Float>(1, 1),
-        opaqueBgRGB: SIMD4<Float> = .zero
-    ) {
-        self.texelSize = texelSize
-        self.maxUV = maxUV
-        self.offset = offset
-        self.uvOrigin = uvOrigin
-        self.uvScale = uvScale
-        self.opaqueBgRGB = opaqueBgRGB
-    }
-}
-
-/// 80-byte GPU uniform block for dual-tone stretched C2-quintic GPU Aurora backgrounds.
-public struct AuroraUniformsGPU {
-    public var resolution: SIMD2<Float>
-    public var baseColor: SIMD4<Float>
-    public var tintColor: SIMD4<Float>
-    public var secondaryTintColor: SIMD4<Float>
-    public var leadingInsetPx: Float
-    public var backingScale: Float
-    public var isLightMode: Float
-    public var intensity: Float
-
-    public init(
-        resolution: SIMD2<Float>,
-        baseColor: SIMD4<Float>,
-        tintColor: SIMD4<Float>,
-        secondaryTintColor: SIMD4<Float>,
-        leadingInsetPx: Float,
-        backingScale: Float,
-        isLightMode: Float,
-        intensity: Float
-    ) {
-        self.resolution = resolution
-        self.baseColor = baseColor
-        self.tintColor = tintColor
-        self.secondaryTintColor = secondaryTintColor
-        self.leadingInsetPx = leadingInsetPx
-        self.backingScale = backingScale
-        self.isLightMode = isLightMode
-        self.intensity = intensity
-    }
-}
-
-public struct AuroraBackgroundState: Sendable {
-    public var enabled: Bool
-    public var leadingInsetPt: CGFloat
-    public var tintColor: SIMD4<Float>
-    public var secondaryTintColor: SIMD4<Float>
-    public var baseColorOverride: SIMD4<Float>?
-    public var intensity: Float
-
-    public init(
-        enabled: Bool = false,
-        leadingInsetPt: CGFloat = 0,
-        tintColor: SIMD4<Float> = SIMD4<Float>(0.22, 0.38, 0.72, 0.28),
-        secondaryTintColor: SIMD4<Float> = SIMD4<Float>(0.36, 0.28, 0.66, 0.16),
-        baseColorOverride: SIMD4<Float>? = nil,
-        intensity: Float = 1.0
-    ) {
-        self.enabled = enabled
-        self.leadingInsetPt = leadingInsetPt
-        self.tintColor = tintColor
-        self.secondaryTintColor = secondaryTintColor
-        self.baseColorOverride = baseColorOverride
-        self.intensity = intensity
-    }
-}
-
-public struct BlitUniformsGPU {
-    public var uvScale: SIMD2<Float>
-    public var pad: SIMD2<Float> = .zero
-
-    public init(uvScale: SIMD2<Float>) {
-        self.uvScale = uvScale
-    }
-}
-
-public struct UIFrameUniformsGPU {
-    public var resolution: SIMD2<Float>
-    public var uvScale: SIMD2<Float>
-    public var aux: SIMD4<Float> = .zero
-    public var stage3D0: SIMD4<Float> = .zero // (centerPx.x, centerPx.y, perspDistPx, scaleFactor)
-    public var stage3D1: SIMD4<Float> = .zero // (pitchRad, yawRad, foldRad, amount)
-    public var stage3D2: SIMD4<Float> = .zero // (extrudeLiftPx, sliceMode, auxX, auxY)
-
-    public init(
-        resolution: SIMD2<Float>,
-        uvScale: SIMD2<Float>,
-        aux: SIMD4<Float> = .zero,
-        stage3D0: SIMD4<Float> = .zero,
-        stage3D1: SIMD4<Float> = .zero,
-        stage3D2: SIMD4<Float> = .zero
-    ) {
-        self.resolution = resolution
-        self.uvScale = uvScale
-        self.aux = aux
-        self.stage3D0 = stage3D0
-        self.stage3D1 = stage3D1
-        self.stage3D2 = stage3D2
-    }
-}
-
-/// N-Body Liquid-Crystal SDF field uniforms (up to 10 capsules/orbs + 3 capillary ripple impulses, 400 bytes).
-public struct LiquidFieldUniformsGPU: Sendable {
-    public var meta: SIMD4<Float>      // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
-    public var shapes0: SIMD4<Float>   // cx, cy, halfW, halfH (in pt)
-    public var shapes1: SIMD4<Float>
-    public var shapes2: SIMD4<Float>
-    public var shapes3: SIMD4<Float>
-    public var shapes4: SIMD4<Float>
-    public var shapes5: SIMD4<Float>
-    public var shapes6: SIMD4<Float>
-    public var shapes7: SIMD4<Float>
-    public var shapes8: SIMD4<Float>
-    public var shapes9: SIMD4<Float>
-    public var radii0: SIMD4<Float>    // x: radiusPt, y: sinA, z: cosA, w: jiggleScale
-    public var radii1: SIMD4<Float>
-    public var radii2: SIMD4<Float>
-    public var radii3: SIMD4<Float>
-    public var radii4: SIMD4<Float>
-    public var radii5: SIMD4<Float>
-    public var radii6: SIMD4<Float>
-    public var radii7: SIMD4<Float>
-    public var radii8: SIMD4<Float>
-    public var radii9: SIMD4<Float>
-    public var ripple0: SIMD4<Float>   // xy: centerPt, z: ageSeconds, w: amplitude
-    public var ripple1: SIMD4<Float>
-    public var ripple2: SIMD4<Float>
-    public var style: SIMD4<Float>     // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
-
-    public static let empty = LiquidFieldUniformsGPU(
-        meta: .zero,
-        shapes0: .zero, shapes1: .zero, shapes2: .zero, shapes3: .zero, shapes4: .zero,
-        shapes5: .zero, shapes6: .zero, shapes7: .zero, shapes8: .zero, shapes9: .zero,
-        radii0: .zero, radii1: .zero, radii2: .zero, radii3: .zero, radii4: .zero,
-        radii5: .zero, radii6: .zero, radii7: .zero, radii8: .zero, radii9: .zero,
-        ripple0: .zero, ripple1: .zero, ripple2: .zero,
-        style: .zero
-    )
-}
-
-/// Optional homogeneous `1/w` 3D perspective & open-book V-fold camera transform applied on the GPU
-/// to selected render layers (e.g. `.baseChrome`), paired with exact closed-form CPU ray–plane
-/// `project` / `unproject` so live text editing, selection, and orb dragging remain 1:1 in 3D.
-public struct StagePerspective3D: Equatable, Sendable {
-    public var amount: Float          // 0 = flat 2D, 1 = full 3D
-    public var centerPt: SIMD2<Float> // Spread center in pt (spine lies at x = centerPt.x)
-    public var pitchRad: Float        // X tilt (+ tilts top away from viewer, bottom toward viewer)
-    public var yawRad: Float          // Y orbit/parallax rotation
-    public var foldRad: Float         // Open-book V-fold angle per side around spine x = centerPt.x
-    public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
-    public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
-    public var glyphExtrudeDepthPt: Float // 3D extruded glyph thickness along page normal (0 = flat 2D ink)
-    public var effectStrength: Float      // Optional generic 0..1 custom 3D effect strength (consumed by host render hooks / shaders)
-    public var reflectionPlaneYPt: Float  // Optional generic Y plane (pt) for host-driven planar reflections (> 0 enables)
-    public var suppressDefaultGlyphPass: Bool // When true, host renderHooks own glyph rendering for layers in layerMask
-    public var layerMask: UInt16          // Bitmask of affected RenderLayers (up to 16 layers)
-
-    public static let flat = StagePerspective3D(
-        amount: 0,
-        centerPt: .zero,
-        pitchRad: 0,
-        yawRad: 0,
-        foldRad: 0,
-        scaleFactor: 1.0,
-        perspDistPt: 1350.0,
-        glyphExtrudeDepthPt: 0.0,
-        effectStrength: 0.0,
-        reflectionPlaneYPt: 0.0,
-        suppressDefaultGlyphPass: false,
-        layerMask: 0
-    )
-
-    public init(
-        amount: Float,
-        centerPt: SIMD2<Float>,
-        pitchRad: Float,
-        yawRad: Float,
-        foldRad: Float,
-        scaleFactor: Float = 1.0,
-        perspDistPt: Float = 1350.0,
-        glyphExtrudeDepthPt: Float = 0.0,
-        effectStrength: Float = 0.0,
-        reflectionPlaneYPt: Float = 0.0,
-        suppressDefaultGlyphPass: Bool = false,
-        layerMask: UInt16 = 1 << UInt16(RenderLayer.baseChrome.rawValue)
-    ) {
-        self.amount = amount
-        self.centerPt = centerPt
-        self.pitchRad = pitchRad
-        self.yawRad = yawRad
-        self.foldRad = foldRad
-        self.scaleFactor = scaleFactor
-        self.perspDistPt = max(200.0, perspDistPt)
-        self.glyphExtrudeDepthPt = max(0.0, glyphExtrudeDepthPt)
-        self.effectStrength = max(0.0, min(1.0, effectStrength))
-        self.reflectionPlaneYPt = max(0.0, reflectionPlaneYPt)
-        self.suppressDefaultGlyphPass = suppressDefaultGlyphPass
-        self.layerMask = layerMask
-    }
-
-    public func isActive(forLayer layerIndex: Int) -> Bool {
-        layerIndex >= 0 && layerIndex < 16 && amount > 0.0001 && ((layerMask & (1 << UInt16(layerIndex))) != 0)
-    }
-
-    /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection with page-normal Z-lift.
-    /// Returns projected screen point in pt AND homogeneous `w` (for perspective radius scaling).
-    public func project(pagePt: CGPoint, liftZPt: Float = 0) -> (screenPt: CGPoint, w: Float) {
-        guard amount > 0.0001 else { return (pagePt, 1.0) }
-        let dx = Float(pagePt.x) - centerPt.x
-        let dy = Float(pagePt.y) - centerPt.y
-
-        let cf = cosf(foldRad), sf = sinf(foldRad)
-        let side: Float = dx >= 0 ? 1.0 : -1.0
-        let bx = dx * cf - side * sf * liftZPt
-        let by = dy
-        let bz = -abs(dx) * sf - cf * liftZPt
-
-        let cp = cosf(pitchRad), sp = sinf(pitchRad)
-        let y1 = by * cp + bz * sp
-        let z1 = -by * sp + bz * cp
-
-        let cy = cosf(yawRad), sy = sinf(yawRad)
-        let x2 = bx * cy + z1 * sy
-        let y2 = y1
-        let z2 = -bx * sy + z1 * cy
-
-        let w = max(0.28, 1.0 + z2 / perspDistPt)
-        let screenX = centerPt.x + (x2 * scaleFactor) / w
-        let screenY = centerPt.y + (y2 * scaleFactor) / w
-        return (CGPoint(x: CGFloat(screenX), y: CGFloat(screenY)), w)
-    }
-
-    /// Exact closed-form ray–plane inverse of `project(pagePt:liftZPt:)` across both hinged book pages.
-    public func unproject(screenPt: CGPoint, liftZPt: Float = 0) -> CGPoint {
-        guard amount > 0.0001 else { return screenPt }
-        let sfInv = 1.0 / max(0.05, scaleFactor)
-        let u = (Float(screenPt.x) - centerPt.x) * sfInv
-        let v = (Float(screenPt.y) - centerPt.y) * sfInv
-
-        let cp = cosf(pitchRad), sp = sinf(pitchRad)
-        let cy = cosf(yawRad), sy = sinf(yawRad)
-
-        func inverseRotate(_ p: SIMD3<Float>) -> SIMD3<Float> {
-            // Undo yaw (-yaw), then undo pitch (-pitch)
-            let rx = p.x * cy - p.z * sy
-            let ry = p.y
-            let rz = p.x * sy + p.z * cy
-            return SIMD3<Float>(rx, ry * cp - rz * sp, ry * sp + rz * cp)
-        }
-
-        let ob = inverseRotate(SIMD3<Float>(0, 0, -perspDistPt))
-        let db = inverseRotate(SIMD3<Float>(u, v, perspDistPt))
-
-        let cf = max(0.1, cosf(foldRad)), sf = sinf(foldRad)
-
-        // Right page plane (dx >= 0): bx*sin(fold) + bz*cos(fold) = -liftZ
-        let numR = -liftZPt - (ob.x * sf + ob.z * cf)
-        let denR = db.x * sf + db.z * cf
-        if abs(denR) > 1e-5 {
-            let wR = numR / denR
-            let bxR = ob.x + wR * db.x
-            let dxR = (bxR + sf * liftZPt) / cf
-            if dxR >= -0.01 {
-                let dyR = ob.y + wR * db.y
-                return CGPoint(x: CGFloat(centerPt.x + dxR), y: CGFloat(centerPt.y + dyR))
-            }
-        }
-
-        // Left page plane (dx <= 0): -bx*sin(fold) + bz*cos(fold) = -liftZ
-        let numL = -liftZPt - (-ob.x * sf + ob.z * cf)
-        let denL = -db.x * sf + db.z * cf
-        if abs(denL) > 1e-5 {
-            let wL = numL / denL
-            let bxL = ob.x + wL * db.x
-            let dxL = (bxL - sf * liftZPt) / cf
-            let dyL = ob.y + wL * db.y
-            return CGPoint(x: CGFloat(centerPt.x + dxL), y: CGFloat(centerPt.y + dyL))
-        }
-        return screenPt
-    }
-}
-
-public struct CutoutUniformsGPU {
-    public var rect: SIMD4<Float>
-    public var resolution: SIMD2<Float>
-    public var radiusPx: Float
-    public var opacity: Float
-    public var bottomFadePx: Float = 0
-    public var bottomCutoffPx: Float = 0
-    public var pad0: Float = 0
-    public var pad1: Float = 0
-
-    public init(
-        rect: SIMD4<Float>,
-        resolution: SIMD2<Float>,
-        radiusPx: Float,
-        opacity: Float,
-        bottomFadePx: Float = 0,
-        bottomCutoffPx: Float = 0
-    ) {
-        self.rect = rect
-        self.resolution = resolution
-        self.radiusPx = radiusPx
-        self.opacity = opacity
-        self.bottomFadePx = bottomFadePx
-        self.bottomCutoffPx = bottomCutoffPx
-    }
-}
-
-public struct ScrollEdgePocketUniformsGPU {
-    public var resolution: SIMD2<Float>
-    public var uvScale: SIMD2<Float>
-    public var boundsX: SIMD2<Float>
-    public var cutoffPt: Float
-    public var maskSigmaPt: Float
-    public var backingScale: Float
-    public var intensity: Float
-    public var isLightMode: Float
-    public var edgeFeatherPx: Float = 0
-    public var tintColor: SIMD4<Float>
-
-    public init(
-        resolution: SIMD2<Float>,
-        uvScale: SIMD2<Float>,
-        boundsX: SIMD2<Float>,
-        cutoffPt: Float,
-        maskSigmaPt: Float,
-        backingScale: Float,
-        intensity: Float,
-        isLightMode: Float,
-        edgeFeatherPx: Float = 0,
-        tintColor: SIMD4<Float>
-    ) {
-        self.resolution = resolution
-        self.uvScale = uvScale
-        self.boundsX = boundsX
-        self.cutoffPt = cutoffPt
-        self.maskSigmaPt = maskSigmaPt
-        self.backingScale = backingScale
-        self.intensity = intensity
-        self.isLightMode = isLightMode
-        self.edgeFeatherPx = edgeFeatherPx
-        self.tintColor = tintColor
-    }
-}
-
-/// Configuration for macOS 26/27 `NSScrollPocket`-style soft top scroll-edge blur rendered in Metal.
-public struct ScrollEdgePocketConfig: Sendable {
-    public let barHeightPt: Float
-    public let pocketExtentPt: Float
-    public let leadingInsetPt: Float
-    public let trailingInsetPt: Float
-    public let intensity: Float
-    public let maskSigmaPt: Float
-    public let horizontalFeatherPt: Float
-    public let tintColor: SIMD4<Float>
-    public let isLightModeOverride: Bool?
-
-    public init(
-        barHeightPt: Float = 62,
-        pocketExtentPt: Float = 116,
-        leadingInsetPt: Float = 0,
-        trailingInsetPt: Float = 0,
-        intensity: Float = 1.0,
-        maskSigmaPt: Float = 20.0,
-        horizontalFeatherPt: Float = 16.0,
-        tintColor: SIMD4<Float>,
-        isLightModeOverride: Bool? = nil
-    ) {
-        self.barHeightPt = barHeightPt
-        self.pocketExtentPt = pocketExtentPt
-        self.leadingInsetPt = leadingInsetPt
-        self.trailingInsetPt = trailingInsetPt
-        self.intensity = max(0, min(1, intensity))
-        self.maskSigmaPt = maskSigmaPt
-        self.horizontalFeatherPt = max(0, horizontalFeatherPt)
-        self.tintColor = tintColor
-        self.isLightModeOverride = isLightModeOverride
-    }
-}
-
-public enum BackdropStyle: Float, CaseIterable, Sendable {
-    case solid = 0
-    case contours = 1
-    case aurora = 2
-    case vividPrism = 3
-}
-
-public struct BackdropUniformsGPU {
-    public var resolution: SIMD2<Float> = .zero
-    public var time: Float = 0
-    public var lightMode: Float = 0
-    public var style: Float = 1
-    public var intensity: Float = 1.0
-    public var pad0: Float = 0.0
-    public var pad1: Float = 0.0
-    public var baseColor: SIMD4<Float> = SIMD4<Float>(0.045, 0.048, 0.058, 1.0)
-    public var accentA: SIMD4<Float> = SIMD4<Float>(0.16, 0.34, 0.62, 1.0)
-    public var accentB: SIMD4<Float> = SIMD4<Float>(0.42, 0.22, 0.58, 1.0)
-
-    public init() {}
-}
-
-public struct CardInstanceGPU {
-    public var rect: SIMD4<Float>
-    public var clipRect: SIMD4<Float>
-    public var uvRect: SIMD4<Float>
-    public var borderColor: SIMD4<Float>
-    public var tintColor: SIMD4<Float>
-    public var params0: SIMD4<Float>
-    public var params1: SIMD4<Float>
-    public var params2: SIMD4<Float>
-    public var params3: SIMD4<Float>
-    public var params4: SIMD4<Float>
-    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
-
-    public init(
-        rect: SIMD4<Float>,
-        clipRect: SIMD4<Float>,
-        uvRect: SIMD4<Float>,
-        borderColor: SIMD4<Float>,
-        tintColor: SIMD4<Float>,
-        params0: SIMD4<Float>,
-        params1: SIMD4<Float>,
-        params2: SIMD4<Float>,
-        params3: SIMD4<Float>,
-        params4: SIMD4<Float>,
-        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
-    ) {
-        self.rect = rect
-        self.clipRect = clipRect
-        self.uvRect = uvRect
-        self.borderColor = borderColor
-        self.tintColor = tintColor
-        self.params0 = params0
-        self.params1 = params1
-        self.params2 = params2
-        self.params3 = params3
-        self.params4 = params4
-        self.xform = xform
-    }
-}
-
-public struct UIInstanceGPU {
-    public var rect: SIMD4<Float>
-    public var clipRect: SIMD4<Float>
-    public var fillColor: SIMD4<Float>
-    public var fillColorBottom: SIMD4<Float>
-    public var borderColor: SIMD4<Float>
-    public var params0: SIMD4<Float>
-    public var params1: SIMD4<Float>
-    public var params2: SIMD4<Float>
-    public var params3: SIMD4<Float>
-    public var params4: SIMD4<Float>
-    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
-
-    public init(
-        rect: SIMD4<Float>,
-        clipRect: SIMD4<Float>,
-        fillColor: SIMD4<Float>,
-        fillColorBottom: SIMD4<Float> = SIMD4<Float>(0, 0, 0, -1),
-        borderColor: SIMD4<Float> = .zero,
-        params0: SIMD4<Float>,
-        params1: SIMD4<Float>,
-        params2: SIMD4<Float> = .zero,
-        params3: SIMD4<Float> = .zero,
-        params4: SIMD4<Float> = .zero,
-        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
-    ) {
-        self.rect = rect
-        self.clipRect = clipRect
-        self.fillColor = fillColor
-        self.fillColorBottom = fillColorBottom
-        self.borderColor = borderColor
-        self.params0 = params0
-        self.params1 = params1
-        self.params2 = params2
-        self.params3 = params3
-        self.params4 = params4
-        self.xform = xform
-    }
-}
-
-/// Apple Liquid Glass foreground vibrancy (`CAFilter(type: "vibrantColorMatrix", inputBackdropAware: 1, inputClamp: 1)`):
-/// - `.none`: standard `sourceOver` alpha compositing.
-/// - `.plusLighter`: Dark Aqua Liquid Glass vibrancy (`clamp(dst + rgb * cov, 0, 1)`).
-///   Apple's live runtime uses `rgb = +0.95` for primary labels/symbols and `+0.30` for `.secondary` labels.
-/// - `.plusDarker`: Light Aqua Liquid Glass vibrancy (`clamp(dst - rgb * cov, 0, 1)`).
-///   Apple's live runtime uses `rgb = 1.00` (`-1.00`) for primary labels/symbols and `0.40` (`-0.40`) for `.secondary` labels.
-public enum GlyphVibrancy: UInt8, Sendable {
-    case none = 0
-    case plusLighter = 1
-    case plusDarker = 2
-
-    public static func glassPrimary(isLightMode: Bool) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        if isLightMode {
-            return (SIMD4<Float>(1.0, 1.0, 1.0, 1.0), .plusDarker)
-        } else {
-            return (SIMD4<Float>(0.95, 0.95, 0.95, 1.0), .plusLighter)
-        }
-    }
-
-    public static func glassSecondary(isLightMode: Bool) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        if isLightMode {
-            return (SIMD4<Float>(0.40, 0.40, 0.40, 1.0), .plusDarker)
-        } else {
-            return (SIMD4<Float>(0.30, 0.30, 0.30, 1.0), .plusLighter)
-        }
-    }
-}
-
-public struct GlyphInstanceGPU {
-    public var rect: SIMD4<Float>       // x, y, w, h in px
-    public var uvRect: SIMD4<Float>     // u0, v0, u1, v1
-    public var color: SIMD4<Float>      // straight RGBA
-    public var clipRect: SIMD4<Float>   // x, y, w, h in px
-    public var flags: SIMD4<Float>      // x: isColorGlyph, y: isR8Mono, z: vibrancyMode
-    public var xform: SIMD4<Float>      // pivotPx.xy, sinA, cosA (default 0,0,0,1)
-    public var cardTransform0: SIMD4<Float> // cardCenterPx.xy, tiltXRad, tiltYRad
-    public var cardTransform1: SIMD4<Float> // hoverScale, focalPx, 0, 0
-
-    public init(
-        rect: SIMD4<Float>,
-        uvRect: SIMD4<Float>,
-        color: SIMD4<Float>,
-        clipRect: SIMD4<Float>,
-        isColorGlyph: Float,
-        isR8Mono: Float,
-        vibrancyMode: Float = 0,
-        glyphHint: Float = 0,
-        xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1),
-        cardTransform0: SIMD4<Float> = .zero,
-        cardTransform1: SIMD4<Float> = .zero
-    ) {
-        self.rect = rect
-        self.uvRect = uvRect
-        self.color = color
-        self.clipRect = clipRect
-        self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, glyphHint)
-        self.xform = xform
-        self.cardTransform0 = cardTransform0
-        self.cardTransform1 = cardTransform1
-    }
-}
-
-// MARK: - OKLab Perceptual Palette
-
-public struct ZeroKitPalette: Sendable, Equatable {
-    public let isLight: Bool
-    public let light: Float
-    public let canvasBg: SIMD4<Float>
-    public let surface: SIMD4<Float>
-    public let surfaceElevated: SIMD4<Float>
-    public let surfaceSubtle: SIMD4<Float>
-    public let border: SIMD4<Float>
-    public let borderStrong: SIMD4<Float>
-    public let textPrimary: SIMD4<Float>
-    public let textSecondary: SIMD4<Float>
-    public let textMuted: SIMD4<Float>
-    public var accent: SIMD4<Float>
-    public var accentSoft: SIMD4<Float>
-    public let good: SIMD4<Float>
-    public let warn: SIMD4<Float>
-    public let danger: SIMD4<Float>
-    public let glassTint: SIMD4<Float>
-    public let glassBorder: SIMD4<Float>
-
-    public init(
-        isLight: Bool,
-        light: Float,
-        canvasBg: SIMD4<Float>,
-        surface: SIMD4<Float>,
-        surfaceElevated: SIMD4<Float>,
-        surfaceSubtle: SIMD4<Float>,
-        border: SIMD4<Float>,
-        borderStrong: SIMD4<Float>,
-        textPrimary: SIMD4<Float>,
-        textSecondary: SIMD4<Float>,
-        textMuted: SIMD4<Float>,
-        accent: SIMD4<Float>,
-        accentSoft: SIMD4<Float>,
-        good: SIMD4<Float>,
-        warn: SIMD4<Float>,
-        danger: SIMD4<Float>,
-        glassTint: SIMD4<Float>,
-        glassBorder: SIMD4<Float>
-    ) {
-        self.isLight = isLight
-        self.light = light
-        self.canvasBg = canvasBg
-        self.surface = surface
-        self.surfaceElevated = surfaceElevated
-        self.surfaceSubtle = surfaceSubtle
-        self.border = border
-        self.borderStrong = borderStrong
-        self.textPrimary = textPrimary
-        self.textSecondary = textSecondary
-        self.textMuted = textMuted
-        self.accent = accent
-        self.accentSoft = accentSoft
-        self.good = good
-        self.warn = warn
-        self.danger = danger
-        self.glassTint = glassTint
-        self.glassBorder = glassBorder
-    }
-
-    public static func resolved(
-        isLight: Bool,
-        reduceTransparency: Bool = false,
-        increaseContrast: Bool = false
-    ) -> ZeroKitPalette {
-        let borderBoost: Float = increaseContrast ? 2.1 : 1.0
-        let mutedBoost: Float = increaseContrast ? 1.15 : 1.0
-        if isLight {
-            return ZeroKitPalette(
-                isLight: true,
-                light: 1.0,
-                canvasBg: SIMD4<Float>(0.961, 0.961, 0.969, 1.0),
-                surface: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
-                surfaceElevated: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
-                surfaceSubtle: SIMD4<Float>(0.0, 0.0, 0.0, increaseContrast ? 0.09 : 0.05),
-                border: SIMD4<Float>(0.0, 0.0, 0.0, min(0.55, 0.10 * borderBoost)),
-                borderStrong: SIMD4<Float>(0.0, 0.0, 0.0, min(0.75, 0.16 * borderBoost)),
-                textPrimary: SIMD4<Float>(0.0, 0.0, 0.0, increaseContrast ? 1.0 : 0.88),
-                textSecondary: SIMD4<Float>(0.0, 0.0, 0.0, min(1.0, 0.56 * mutedBoost)),
-                textMuted: SIMD4<Float>(0.0, 0.0, 0.0, min(1.0, 0.38 * mutedBoost)),
-                accent: SIMD4<Float>(0.0, 0.478, 1.0, 1.0),
-                accentSoft: SIMD4<Float>(0.0, 0.478, 1.0, increaseContrast ? 0.20 : 0.12),
-                good: SIMD4<Float>(0.141, 0.541, 0.239, 1.0),
-                warn: SIMD4<Float>(0.788, 0.416, 0.0, 1.0),
-                danger: SIMD4<Float>(0.843, 0.0, 0.082, 1.0),
-                glassTint: reduceTransparency ? SIMD4<Float>(0.98, 0.98, 0.985, 0.97) : SIMD4<Float>(1.0, 1.0, 1.0, 0.06),
-                glassBorder: SIMD4<Float>(increaseContrast ? 0.15 : 1.0, increaseContrast ? 0.15 : 1.0, increaseContrast ? 0.16 : 1.0, 0.50)
-            )
-        } else {
-            return ZeroKitPalette(
-                isLight: false,
-                light: 0.0,
-                canvasBg: SIMD4<Float>(0.118, 0.118, 0.122, 1.0),
-                surface: SIMD4<Float>(0.149, 0.149, 0.157, 1.0),
-                surfaceElevated: SIMD4<Float>(0.184, 0.184, 0.192, 1.0),
-                surfaceSubtle: SIMD4<Float>(1.0, 1.0, 1.0, increaseContrast ? 0.11 : 0.06),
-                border: SIMD4<Float>(1.0, 1.0, 1.0, min(0.50, 0.10 * borderBoost)),
-                borderStrong: SIMD4<Float>(1.0, 1.0, 1.0, min(0.70, 0.16 * borderBoost)),
-                textPrimary: SIMD4<Float>(1.0, 1.0, 1.0, increaseContrast ? 1.0 : 0.90),
-                textSecondary: SIMD4<Float>(1.0, 1.0, 1.0, min(1.0, 0.62 * mutedBoost)),
-                textMuted: SIMD4<Float>(1.0, 1.0, 1.0, min(1.0, 0.42 * mutedBoost)),
-                accent: SIMD4<Float>(0.039, 0.518, 1.0, 1.0),
-                accentSoft: SIMD4<Float>(0.039, 0.518, 1.0, increaseContrast ? 0.24 : 0.15),
-                good: SIMD4<Float>(0.188, 0.820, 0.345, 1.0),
-                warn: SIMD4<Float>(1.0, 0.624, 0.039, 1.0),
-                danger: SIMD4<Float>(1.0, 0.271, 0.227, 1.0),
-                glassTint: reduceTransparency ? SIMD4<Float>(0.15, 0.15, 0.16, 0.97) : SIMD4<Float>(0.14, 0.14, 0.15, 0.10),
-                glassBorder: SIMD4<Float>(1.0, 1.0, 1.0, min(0.65, 0.18 * borderBoost))
-            )
-        }
-    }
-
-    /// Perceptual OKLab lightness shift (Björn Ottosson OKLab) for crisp hover/pressed states.
-    public static func shiftOKLabLightness(_ rgba: SIMD4<Float>, deltaL: Float) -> SIMD4<Float> {
-        func toLinear(_ c: Float) -> Float {
-            c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
-        }
-        func toSRGB(_ c: Float) -> Float {
-            let cl = max(0, min(1, c))
-            return cl <= 0.0031308 ? cl * 12.92 : 1.055 * powf(cl, 1.0 / 2.4) - 0.055
-        }
-        let r = toLinear(rgba.x), g = toLinear(rgba.y), b = toLinear(rgba.z)
-        let l = cbrtf(max(0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
-        let m = cbrtf(max(0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
-        let s = cbrtf(max(0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
-
-        var L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
-        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
-        let bk = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-        L = max(0.0, min(1.0, L + deltaL))
-
-        let l2 = L + 0.3963377774 * a + 0.2158037573 * bk
-        let m2 = L - 0.1055613458 * a - 0.0638541728 * bk
-        let s2 = L - 0.0894841775 * a - 1.2914855480 * bk
-        let l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2
-        let outR = toSRGB(+4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3)
-        let outG = toSRGB(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3)
-        let outB = toSRGB(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3)
-        return SIMD4<Float>(outR, outG, outB, rgba.w)
-    }
-}
-
-// MARK: - Render Layers, Hit Regions, Scroll Zones & Semantic AX
-
-/// Strict painter-order Z-layers. Layers 0..2 render into `sceneTex` before Pass 1 blur;
-/// layers 3..10 render after Pass 1 blur so Liquid Glass refracts everything beneath it.
-public enum RenderLayer: Int, CaseIterable, Sendable {
-    case baseChrome = 0
-    case cards = 1
-    case cardOverlays = 2
-    case glassChrome = 3
-    case promotedCard = 4
-    case overlay = 5
-    case pageTransition = 6
-    case menuOverlay = 7
-    case shellGlassChrome = 8
-    case shellOverlay = 9
-    case shellMenuOverlay = 10
-}
-
-/// Atomic draw slice within a single `RenderLayer`, emitted by `RenderContext.withOrderedGroup`.
-/// Within each slice, `Compositor` draws `UI → Cards → Glyphs` strictly in order before advancing
-/// to the next slice, preventing overlapping transitioning cards from bleeding glyphs across surfaces.
-public struct OrderedDrawGroupSlice: Sendable {
-    public let uiRange: Range<Int>
-    public let cardRange: Range<Int>
-    public let glyphRanges: [Range<Int>]
-    public let vibrantLighterRanges: [Range<Int>]
-    public let vibrantDarkerRanges: [Range<Int>]
-
-    public init(
-        uiRange: Range<Int>,
-        cardRange: Range<Int>,
-        glyphRanges: [Range<Int>],
-        vibrantLighterRanges: [Range<Int>],
-        vibrantDarkerRanges: [Range<Int>]
-    ) {
-        self.uiRange = uiRange
-        self.cardRange = cardRange
-        self.glyphRanges = glyphRanges
-        self.vibrantLighterRanges = vibrantLighterRanges
-        self.vibrantDarkerRanges = vibrantDarkerRanges
-    }
-}
-
-public enum AXContainerRole: String, Codable, Sendable {
-    case group
-    case list
-    case scrollArea
-    case toolbar
-    case menu
-}
-
-public struct AXContainer: Sendable {
-    public let id: String
-    public let rectPt: CGRect
-    public let clipRectPt: CGRect?
-    public let role: AXContainerRole
-    public let label: String
-
-    public init(id: String, rectPt: CGRect, clipRectPt: CGRect? = nil, role: AXContainerRole = .group, label: String = "") {
-        self.id = id
-        self.rectPt = rectPt
-        self.clipRectPt = clipRectPt
-        self.role = role
-        self.label = label
-    }
-}
-
-public enum CursorStyle: Int, Codable, Sendable {
-    case arrow = 0
-    case pointingHand = 1
-    case iBeam = 2
-    case openHand = 3
-    case closedHand = 4
-    case resizeLeftRight = 5
-    case resizeUpDown = 6
-}
-
-public enum AXRole: String, Codable, Sendable {
-    case button
-    case toggle
-    case toggleChip
-    case tab
-    case radioButton
-    case pageDot
-    case disclosure
-    case carousel
-    case slider
-    case popUpButton
-    case menu
-    case menuItem
-    case progressIndicator
-    case link
-    case image
-    case table
-    case cell
-    case textField
-    case textArea
-    case searchField
-    case card
-    case scrollArea
-    case list
-    case row
-    case group
-    case heading
-    case staticText
-}
-
-public struct HitRegion: Sendable {
-    public let id: String
-    public let actionID: String
-    public let rectPt: CGRect
-    public let clipRectPt: CGRect?
-    public let zOrder: Int
-    public let role: AXRole
-    public let label: String
-    public let value: String?
-    public let help: String?
-    public let groupID: String?
-    public let isSelected: Bool
-    public let isFocused: Bool
-    public let isEnabled: Bool
-    public let isInteractive: Bool
-    public let supportsContextMenu: Bool
-    public let supportsHoverPromotion: Bool
-    public let cursor: CursorStyle
-    public let carouselSectionID: String?
-    public let roleDescription: String?
-    public let bodyPivotPt: CGPoint
-    public let bodyAngleRad: Float
-    public let bodyScale: Float
-    /// Optional local-space (pre-rigid-body-transform) clip rect preserved through rotation.
-    public let localClipRectPt: CGRect?
-    /// Optional corner radius override for `RenderContext.drawsDefaultFocusRing` (`nil` = auto).
-    public let focusRingCornerRadiusPt: Float?
-    /// When `true`, skips `RenderContext.drawsDefaultFocusRing` even if `isFocused == true` (for controls drawing a custom ring).
-    public let suppressDefaultFocusRing: Bool
-    /// Optional explicit layer for `RenderContext.drawsDefaultFocusRing` (automatically captured for sub-canvases at registration).
-    public let focusRingLayer: RenderLayer?
-
-    public var clipPt: CGRect? { clipRectPt }
-    public var parentGroupID: String? { groupID }
-
-    public init(
-        id: String,
-        actionID: String? = nil,
-        rectPt: CGRect,
-        clipRectPt: CGRect? = nil,
-        zOrder: Int = 0,
-        role: AXRole = .button,
-        label: String = "",
-        value: String? = nil,
-        help: String? = nil,
-        groupID: String? = nil,
-        isSelected: Bool = false,
-        isFocused: Bool = false,
-        isEnabled: Bool = true,
-        isInteractive: Bool = true,
-        supportsContextMenu: Bool = false,
-        supportsHoverPromotion: Bool = false,
-        cursor: CursorStyle = .arrow,
-        carouselSectionID: String? = nil,
-        roleDescription: String? = nil,
-        bodyPivotPt: CGPoint = .zero,
-        bodyAngleRad: Float = 0,
-        bodyScale: Float = 1.0,
-        localClipRectPt: CGRect? = nil,
-        focusRingCornerRadiusPt: Float? = nil,
-        suppressDefaultFocusRing: Bool = false,
-        focusRingLayer: RenderLayer? = nil
-    ) {
-        self.id = id
-        self.actionID = actionID ?? id
-        self.rectPt = rectPt
-        self.clipRectPt = clipRectPt
-        self.zOrder = zOrder
-        self.role = role
-        self.label = label
-        self.value = value
-        self.help = help
-        self.groupID = groupID
-        self.isSelected = isSelected
-        self.isFocused = isFocused
-        self.isEnabled = isEnabled
-        self.isInteractive = isInteractive
-        self.supportsContextMenu = supportsContextMenu
-        self.supportsHoverPromotion = supportsHoverPromotion
-        self.cursor = cursor
-        self.carouselSectionID = carouselSectionID
-        self.roleDescription = roleDescription
-        self.bodyPivotPt = bodyPivotPt
-        self.bodyAngleRad = bodyAngleRad
-        self.bodyScale = bodyScale.isFinite ? max(0, bodyScale) : 1.0
-        self.localClipRectPt = localClipRectPt
-        self.focusRingCornerRadiusPt = focusRingCornerRadiusPt
-        self.suppressDefaultFocusRing = suppressDefaultFocusRing
-        self.focusRingLayer = focusRingLayer
-    }
-
-    /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.
-    public func containsScreenPoint(_ pointPt: CGPoint) -> Bool {
-        guard bodyScale > 0.001 else { return false }
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale {
-            if let lc = localClipRectPt, !lc.contains(pointPt) { return false }
-            return rectPt.contains(pointPt)
-        }
-        let invScale: Float = 1.0 / bodyScale
-        let dx = Float(pointPt.x - bodyPivotPt.x) * invScale
-        let dy = Float(pointPt.y - bodyPivotPt.y) * invScale
-        let c = hasAngle ? cosf(-bodyAngleRad) : 1.0
-        let s = hasAngle ? sinf(-bodyAngleRad) : 0.0
-        let localPt = CGPoint(
-            x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
-            y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
-        )
-        if let lc = localClipRectPt, !lc.contains(localPt) { return false }
-        return rectPt.contains(localPt)
-    }
-
-    /// Screen-space center of this hit region after any 2D rigid-body rotation and uniform scale.
-    public var screenCenterPt: CGPoint {
-        let mid = CGPoint(x: rectPt.midX, y: rectPt.midY)
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale { return mid }
-        let dx = Float(mid.x - bodyPivotPt.x) * bodyScale
-        let dy = Float(mid.y - bodyPivotPt.y) * bodyScale
-        let c = hasAngle ? cosf(bodyAngleRad) : 1.0
-        let s = hasAngle ? sinf(bodyAngleRad) : 0.0
-        return CGPoint(
-            x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
-            y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
-        )
-    }
-
-    /// Screen-space axis-aligned bounding box of this hit region after any 2D rigid-body rotation & uniform scale (used by VoiceOver/AX frames).
-    public var screenBoundingRectPt: CGRect {
-        guard bodyScale > 0.001 else { return .zero }
-        let effectiveLocalRect: CGRect
-        if let lc = localClipRectPt {
-            let inter = rectPt.intersection(lc)
-            if inter.isNull || inter.isEmpty { return .zero }
-            effectiveLocalRect = inter
-        } else {
-            effectiveLocalRect = rectPt
-        }
-        let hasAngle = abs(bodyAngleRad) > 1e-5
-        let hasScale = abs(bodyScale - 1.0) > 1e-4
-        if !hasAngle && !hasScale { return effectiveLocalRect }
-        let sc = CGFloat(bodyScale)
-        let c = (hasAngle ? CGFloat(cosf(bodyAngleRad)) : 1.0) * sc
-        let s = (hasAngle ? CGFloat(sinf(bodyAngleRad)) : 0.0) * sc
-        let corners = [
-            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.minY),
-            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.minY),
-            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.maxY),
-            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.maxY)
-        ]
-        var minX = CGFloat.greatestFiniteMagnitude
-        var minY = CGFloat.greatestFiniteMagnitude
-        var maxX = -CGFloat.greatestFiniteMagnitude
-        var maxY = -CGFloat.greatestFiniteMagnitude
-        for pt in corners {
-            let dx = pt.x - bodyPivotPt.x
-            let dy = pt.y - bodyPivotPt.y
-            let rx = bodyPivotPt.x + dx * c - dy * s
-            let ry = bodyPivotPt.y + dx * s + dy * c
-            minX = min(minX, rx)
-            minY = min(minY, ry)
-            maxX = max(maxX, rx)
-            maxY = max(maxY, ry)
-        }
-        return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
-    }
-}
-
-public struct ScrollZone: Sendable {
-    public let id: String
-    public let rectPt: CGRect
-    public let isHorizontal: Bool
-    public let isHeroCarousel: Bool
-
-    public init(id: String, rectPt: CGRect, isHorizontal: Bool, isHeroCarousel: Bool = false) {
-        self.id = id
-        self.rectPt = rectPt
-        self.isHorizontal = isHorizontal
-        self.isHeroCarousel = isHeroCarousel
-    }
-}
-
-public struct CardDrawCommand {
-    public let instance: CardInstanceGPU
-    public let rgbaTexture: MTLTexture?
-    public let videoYTexture: MTLTexture?
-    public let videoCbCrTexture: MTLTexture?
-    public let retainedRefs: [AnyObject]
-
-    public init(
-        instance: CardInstanceGPU,
-        rgbaTexture: MTLTexture? = nil,
-        videoYTexture: MTLTexture? = nil,
-        videoCbCrTexture: MTLTexture? = nil,
-        retainedRefs: [AnyObject] = []
-    ) {
-        self.instance = instance
-        self.rgbaTexture = rgbaTexture
-        self.videoYTexture = videoYTexture
-        self.videoCbCrTexture = videoCbCrTexture
-        self.retainedRefs = retainedRefs
-    }
-}
-
-public struct ScrollbarGeometry: Sendable {
-    public let id: String
-    public let trackRectPt: CGRect
-    public let thumbRectPt: CGRect
-    public let hitRectPt: CGRect
-    public let maxOffset: Float
-    public let isHorizontal: Bool
-
-    public init(id: String, trackRectPt: CGRect, thumbRectPt: CGRect, hitRectPt: CGRect, maxOffset: Float, isHorizontal: Bool) {
-        self.id = id
-        self.trackRectPt = trackRectPt
-        self.thumbRectPt = thumbRectPt
-        self.hitRectPt = hitRectPt
-        self.maxOffset = maxOffset
-        self.isHorizontal = isHorizontal
-    }
-}
-
-public struct BehindWindowCutout: Sendable {
-    public let rectPx: SIMD4<Float>
-    public let radiusPx: Float
-    public let opacity: Float
-    public let bottomFadePx: Float
-    public let bottomCutoffPx: Float
-
-    public init(
-        rectPx: SIMD4<Float>,
-        radiusPx: Float,
-        opacity: Float = 1.0,
-        bottomFadePx: Float = 0,
-        bottomCutoffPx: Float = 0
-    ) {
-        self.rectPx = rectPx
-        self.radiusPx = radiusPx
-        self.opacity = opacity
-        self.bottomFadePx = bottomFadePx
-        self.bottomCutoffPx = bottomCutoffPx
-    }
-}
-
-// MARK: - Optional Host Style Transform Protocol
-
-/// Optional host-provided style transform hook for custom theming, visual filters,
-/// or app-specific shader uniforms. Defaults to `nil` (zero overhead, pure modern Liquid Glass).
-public protocol RenderStyleTransform: Sendable {
-    /// Two custom floats forwarded into GPU frame uniforms (`UIFrameUniformsGPU.aux.x` / `.w`
-    /// and `BackdropUniformsGPU.pad0` / `.pad1`). Defaults to `.zero`.
-    var shaderAuxParams: SIMD2<Float> { get }
-
-    func resolvePalette(
-        isLight: Bool,
-        reduceTransparency: Bool,
-        increaseContrast: Bool
-    ) -> ZeroKitPalette
-
-    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float
-
-    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float>
-
-    func transformRectBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float,
-        fill: SIMD4<Float>,
-        rectPt: CGRect
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
-
-    func transformCardBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
-
-    func transformShadow(
-        radiusPt: Float,
-        sigmaPt: Float,
-        offsetYPt: Float,
-        color: SIMD4<Float>,
-        opacity: Float,
-        rectPt: CGRect
-    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float)
-
-    func transformGlyph(
-        color: SIMD4<Float>,
-        vibrancy: GlyphVibrancy,
-        isLightMode: Bool,
-        sizePt: CGFloat
-    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float)
-
-    func textSelectionStyle(
-        palette: ZeroKitPalette,
-        isLightMode: Bool,
-        isOverlay: Bool
-    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool)
-}
-
-public extension RenderStyleTransform {
-    var shaderAuxParams: SIMD2<Float> { .zero }
-
-    func resolvePalette(
-        isLight: Bool,
-        reduceTransparency: Bool,
-        increaseContrast: Bool
-    ) -> ZeroKitPalette {
-        ZeroKitPalette.resolved(
-            isLight: isLight,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
-    }
-
-    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float { radiusPt }
-
-    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float> { color }
-
-    func transformRectBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float,
-        fill: SIMD4<Float>,
-        rectPt: CGRect
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        (border, borderWidthPt)
-    }
-
-    func transformCardBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        (border, borderWidthPt)
-    }
-
-    func transformShadow(
-        radiusPt: Float,
-        sigmaPt: Float,
-        offsetYPt: Float,
-        color: SIMD4<Float>,
-        opacity: Float,
-        rectPt: CGRect
-    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float) {
-        (radiusPt, sigmaPt, 0, offsetYPt, color, opacity)
-    }
-
-    func transformGlyph(
-        color: SIMD4<Float>,
-        vibrancy: GlyphVibrancy,
-        isLightMode: Bool,
-        sizePt: CGFloat
-    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float) {
-        (color, vibrancy, -Float(sizePt))
-    }
-
-    func textSelectionStyle(
-        palette: ZeroKitPalette,
-        isLightMode: Bool,
-        isOverlay: Bool
-    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
-        (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34), 3.0, false)
-    }
-}
-
-// MARK: - Immutable RenderScene + Agent JSON Introspection
-
-public struct RenderScene {
-    public let viewportPt: CGSize
-    public let scale: Float
-    public let isLightMode: Bool
-    public let styleAuxParams: SIMD2<Float>
-    public let backdrop: BackdropUniformsGPU
-    public let aurora: AuroraBackgroundState
-    public let clearColor: SIMD4<Float>
-    public private(set) var layerUI: [[UIInstanceGPU]]
-    public private(set) var layerUIVibrancy: [[GlyphVibrancy]]
-    public private(set) var layerCards: [[CardDrawCommand]]
-    public private(set) var layerGlyphs: [[[GlyphInstanceGPU]]]
-    public private(set) var layerVibrantLighterGlyphs: [[[GlyphInstanceGPU]]]
-    public private(set) var layerVibrantDarkerGlyphs: [[[GlyphInstanceGPU]]]
-    public private(set) var layerOrderedGroups: [[OrderedDrawGroupSlice]]
-    public let cachedTotalUIInstances: Int
-    public let cachedTotalCards: Int
-    public let cachedTotalGlyphQuads: Int
-    public let glassBandsPx: [SIMD4<Float>]
-    public let cutouts: [BehindWindowCutout]
-    public let scrollEdgePocket: ScrollEdgePocketConfig?
-    public let stage3D: StagePerspective3D
-    public let liquidField: LiquidFieldUniformsGPU
-    public let liquidFields: [LiquidFieldUniformsGPU]
-    public let hitRegions: [HitRegion]
-    public let axContainers: [AXContainer]
-    public let scrollZones: [ScrollZone]
-    public let scrollbars: [String: ScrollbarGeometry]
-    public let namedRectsPt: [String: CGRect]
-    public let isAnimating: Bool
-    public let compositePromotedCardIntoBlurPyramid: Bool
-    public let hasInFlightTextureLoads: Bool
-    public let skipDefaultBackdrop: Bool
-    public let externalGlassBackdropTexture: MTLTexture?
-    public let externalGlassBackdropSizePx: SIMD2<Float>
-    public let externalGlassBackdropOffsetPx: SIMD2<Float>
-    public let externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float>
-    public let requiresOffscreenSceneTexture: Bool
-    public let atlasGeneration: UInt64
-    public let userPayload: AnyObject?
-    public let retainedFrameRefs: [AnyObject]
-
-    public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty }
-    public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
-    public var hasActiveAnimations: Bool { isAnimating }
-    /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).
-    public var hasRetainedGeometry: Bool {
-        let n = RenderLayer.allCases.count
-        return layerUI.count == n &&
-            layerUIVibrancy.count == n &&
-            layerCards.count == n &&
-            layerGlyphs.count == n &&
-            layerVibrantLighterGlyphs.count == n &&
-            layerVibrantDarkerGlyphs.count == n &&
-            layerOrderedGroups.count == n
-    }
-
-    public var totalUIInstances: Int { cachedTotalUIInstances }
-    public var totalCards: Int { cachedTotalCards }
-    public var totalGlyphQuads: Int { cachedTotalGlyphQuads }
-
-    /// Releases transient GPU instance arrays once `Compositor.encode` has copied them to Metal ring
-    /// buffers, keeping `RenderContext`'s backing arrays uniquely referenced (refcount == 1) so the
-    /// next frame's `beginFrame()` avoids 120 Hz Swift copy-on-write reallocations (~1.3 MB/frame).
-    public mutating func releaseGeometryStorage() {
-        layerUI = []
-        layerUIVibrancy = []
-        layerCards = []
-        layerGlyphs = []
-        layerVibrantLighterGlyphs = []
-        layerVibrantDarkerGlyphs = []
-        layerOrderedGroups = []
-    }
-
-    public func hitTest(pointPt: CGPoint, includeNonInteractive: Bool = false, minZOrder: Int? = nil) -> HitRegion? {
-        var best: HitRegion?
-        for region in hitRegions {
-            guard region.isEnabled else { continue }
-            if !includeNonInteractive && !region.isInteractive { continue }
-            if let minZ = minZOrder, region.zOrder < minZ { continue }
-            if let clip = region.clipRectPt, !clip.contains(pointPt) { continue }
-            guard region.containsScreenPoint(pointPt) else { continue }
-            if best == nil || region.zOrder >= best!.zOrder {
-                best = region
-            }
-        }
-        return best
-    }
-
-    public func horizontalScrollZone(at pointPt: CGPoint) -> ScrollZone? {
-        scrollZones.last { $0.isHorizontal && $0.rectPt.contains(pointPt) }
-    }
-
-    /// Structured Agent Ghost-Click diagnostic explaining why a click at `pointPt` succeeded or
-    /// was intercepted by another region (higher z-order, disabled, or clipped).
-    public struct GhostClickDiagnostic: Codable, Sendable {
-        public let target: String
-        public let pointPt: [Double]
-        public let visible: Bool
-        public let enabled: Bool
-        public let reachable: Bool
-        public let actualWinner: String?
-        public let interceptedBy: String?
-        public let reason: String
-        public let candidateCount: Int
-
-        public init(
-            target: String,
-            pointPt: [Double],
-            visible: Bool,
-            enabled: Bool,
-            reachable: Bool,
-            actualWinner: String?,
-            interceptedBy: String?,
-            reason: String,
-            candidateCount: Int
-        ) {
-            self.target = target
-            self.pointPt = pointPt
-            self.visible = visible
-            self.enabled = enabled
-            self.reachable = reachable
-            self.actualWinner = actualWinner
-            self.interceptedBy = interceptedBy
-            self.reason = reason
-            self.candidateCount = candidateCount
-        }
-    }
-
-    public static func diagnoseClick(in regions: [HitRegion], at pointPt: CGPoint, intendedTargetID: String) -> GhostClickDiagnostic {
-        let targetRegion = regions.first { $0.id == intendedTargetID }
-        let visible = targetRegion != nil
-        let enabled = targetRegion?.isEnabled ?? false
-
-        var candidates: [HitRegion] = []
-        var winner: HitRegion?
-        for r in regions {
-            if let clip = r.clipRectPt, !clip.contains(pointPt) { continue }
-            if r.containsScreenPoint(pointPt) {
-                candidates.append(r)
-                if r.isEnabled && (winner == nil || r.zOrder >= winner!.zOrder) {
-                    winner = r
-                }
-            }
-        }
-
-        let reachable: Bool
-        let interceptedBy: String?
-        let reason: String
-        if !visible {
-            reachable = false
-            interceptedBy = winner?.id
-            reason = "targetNotInScene"
-        } else if !enabled {
-            reachable = false
-            interceptedBy = winner?.id
-            reason = "targetDisabled"
-        } else if let tr = targetRegion, !tr.containsScreenPoint(pointPt) {
-            reachable = false
-            interceptedBy = winner?.id
-            reason = "pointOutsideTargetBounds"
-        } else if let tr = targetRegion, let clip = tr.clipRectPt, !clip.contains(pointPt) {
-            reachable = false
-            interceptedBy = winner?.id
-            reason = "clippedByAncestor"
-        } else if winner?.id == intendedTargetID {
-            reachable = true
-            interceptedBy = nil
-            reason = "ok"
-        } else {
-            reachable = false
-            interceptedBy = winner?.id
-            reason = "higherZOrder"
-        }
-
-        return GhostClickDiagnostic(
-            target: intendedTargetID,
-            pointPt: [(Double(pointPt.x) * 10).rounded() / 10, (Double(pointPt.y) * 10).rounded() / 10],
-            visible: visible,
-            enabled: enabled,
-            reachable: reachable,
-            actualWinner: winner?.id,
-            interceptedBy: interceptedBy,
-            reason: reason,
-            candidateCount: candidates.count
-        )
-    }
-
-    public func diagnoseClick(at pointPt: CGPoint, intendedTargetID: String) -> GhostClickDiagnostic {
-        Self.diagnoseClick(in: hitRegions, at: pointPt, intendedTargetID: intendedTargetID)
-    }
-
-    /// Deterministic JSON snapshot of the entire rendered scene for headless coding-agent verification.
-    public func dumpSceneJSON() -> String {
-        struct RectDTO: Encodable {
-            let x: Double, y: Double, w: Double, h: Double
-            init(_ r: CGRect) {
-                x = (Double(r.origin.x) * 10).rounded() / 10
-                y = (Double(r.origin.y) * 10).rounded() / 10
-                w = (Double(r.size.width) * 10).rounded() / 10
-                h = (Double(r.size.height) * 10).rounded() / 10
-            }
-        }
-        struct HitDTO: Encodable {
-            let id: String
-            let role: String
-            let label: String
-            let value: String?
-            let groupID: String?
-            let selected: Bool
-            let enabled: Bool
-            let zOrder: Int
-            let rect: RectDTO
-        }
-        struct SceneDTO: Encodable {
-            let viewportPt: [Double]
-            let scale: Float
-            let isLightMode: Bool
-            let needsBlurPyramid: Bool
-            let glassBandCount: Int
-            let totalUIInstances: Int
-            let totalCards: Int
-            let totalGlyphQuads: Int
-            let hitRegionCount: Int
-            let namedRects: [String: RectDTO]
-            let accessibilityNodes: [HitDTO]
-        }
-
-        let named = Dictionary(uniqueKeysWithValues: namedRectsPt.map { ($0.key, RectDTO($0.value)) })
-        let axNodes = hitRegions.map {
-            HitDTO(
-                id: $0.id,
-                role: $0.role.rawValue,
-                label: $0.label,
-                value: $0.value,
-                groupID: $0.groupID,
-                selected: $0.isSelected,
-                enabled: $0.isEnabled,
-                zOrder: $0.zOrder,
-                rect: RectDTO($0.rectPt)
-            )
-        }
-        let dto = SceneDTO(
-            viewportPt: [Double(viewportPt.width), Double(viewportPt.height)],
-            scale: scale,
-            isLightMode: isLightMode,
-            needsBlurPyramid: needsBlurPyramid,
-            glassBandCount: glassBandsPx.count,
-            totalUIInstances: totalUIInstances,
-            totalCards: totalCards,
-            totalGlyphQuads: totalGlyphQuads,
-            hitRegionCount: hitRegions.count,
-            namedRects: named,
-            accessibilityNodes: axNodes
-        )
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? enc.encode(dto), let str = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return str
-    }
-}
-
 // MARK: - Immediate-Mode Per-Frame RenderContext
 
 public final class RenderContext {
@@ -1606,6 +160,7 @@ public final class RenderContext {
         public let focalPx: Float
     }
     public private(set) var activeCardTransform: Card3DTransform? = nil
+    private var attributedLinkCounter: Int = 0
 
     public var time: Float { backdrop.time }
     public var contentOriginXPt: CGFloat { isRTL ? trailingSafeAreaPt : leadingSafeAreaPt }
@@ -1614,7 +169,7 @@ public final class RenderContext {
         CGRect(x: contentOriginXPt, y: 0, width: contentWidthPt, height: viewportPt.height)
     }
 
-    private var activeStyleTransform: (any RenderStyleTransform)? {
+    internal var activeStyleTransform: (any RenderStyleTransform)? {
         styleTransformSuspended ? nil : styleTransform
     }
 
@@ -1706,7 +261,7 @@ public final class RenderContext {
     /// Active scoped opacity multiplier set by `withOpacity(_:_:)` (multiplied into every emitted UI, card, text, and symbol draw call).
     public private(set) var activeOpacity: Float = 1.0
 
-    private func appendUI(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer) {
+    internal func appendUI(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer) {
         var finalInst = inst
         if activeOpacity < 0.9999 {
             finalInst.params0.w *= activeOpacity
@@ -1966,6 +521,7 @@ public final class RenderContext {
         defaultFocusRingLayer = .overlay
         activeClipPt = nil
         activeOpacity = 1.0
+        attributedLinkCounter = 0
         isAnimating = false
     }
 
@@ -2563,6 +1119,7 @@ public final class RenderContext {
             scale: scale,
             isLightMode: isLightMode,
             styleAuxParams: styleTransform?.shaderAuxParams ?? .zero,
+            allowFastSolidUIPath: (activeStyleTransform == nil),
             backdrop: backdrop,
             aurora: aurora,
             clearColor: clearColor,
@@ -4076,6 +2633,248 @@ public final class RenderContext {
         return cursorY - yPt
     }
 
+    /// Draws a single line using an arbitrary `ZeroKitFontDescriptor` (custom `.ttf`/`.otf` family,
+    /// real SF Mono / New York / SF Pro Rounded, tabular numerals, or variable-font axes).
+    @discardableResult
+    public func drawText(
+        _ text: String,
+        xPt: Float,
+        yPt: Float,
+        font descriptor: ZeroKitFontDescriptor,
+        sizePt: CGFloat = 13,
+        trackingPt: Float = 0,
+        color: SIMD4<Float>,
+        opacity: Float = 1.0,
+        isRTL: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        vibrancy: GlyphVibrancy = .none,
+        applyTextScale: Bool = false
+    ) -> Float {
+        let effOpacity = opacity * activeOpacity
+        guard !text.isEmpty, effOpacity > 0.002 else { return 0 }
+        let effSizePt = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
+        let effectiveRTL = isRTL ?? self.isRTL
+        let shaped = atlas.shapeLine(
+            text: text,
+            descriptor: descriptor,
+            sizePt: effSizePt,
+            scale: scale,
+            isRTL: effectiveRTL,
+            trackingPt: trackingPt
+        )
+        let clipPx = toClipPx(clipPt)
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: effSizePt)
+            ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(effSizePt))
+        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
+        let oxPt = Float(subCanvasOffsetPt.x)
+        let oyPt = Float(subCanvasOffsetPt.y)
+        let snapPixels = (activeCardTransform == nil)
+        let baselineYPx = snapPixels ? floorf((yPt + oyPt + shaped.ascentPt) * scale + 0.502) : ((yPt + oyPt + shaped.ascentPt) * scale)
+        let originXPx = snapPixels ? floorf((xPt + oxPt) * scale + 0.502) : ((xPt + oxPt) * scale)
+        let effVib = styled.vibrancy
+        let vMode = Float(effVib.rawValue)
+        let ct0 = activeCardTransform.map { SIMD4<Float>($0.centerPx.x, $0.centerPx.y, $0.tiltX, $0.tiltY) } ?? .zero
+        let ct1 = activeCardTransform.map { SIMD4<Float>($0.scale, $0.focalPx, 0, 0) } ?? .zero
+        let layerIdx = resolvedLayer(layer, defaultLayer: .baseChrome).rawValue
+
+        for g in shaped.glyphs {
+            let e = g.entry
+            let gx = snapPixels
+                ? originXPx + floorf(g.xPt * scale + 0.502) + floorf(e.bearingXPt * scale + 0.502)
+                : originXPx + (g.xPt + e.bearingXPt) * scale
+            let gy = snapPixels
+                ? baselineYPx - floorf(g.yPt * scale + 0.502) - floorf(e.bearingYPt * scale + 0.502) - floorf(e.heightPt * scale + 0.502)
+                : baselineYPx - (g.yPt + e.bearingYPt + e.heightPt) * scale
+            let gw = snapPixels ? (e.widthPt * scale).rounded() : (e.widthPt * scale)
+            let gh = snapPixels ? (e.heightPt * scale).rounded() : (e.heightPt * scale)
+            let pageIdx = e.pageIndex
+            let inst = GlyphInstanceGPU(
+                rect: SIMD4<Float>(gx, gy, gw, gh),
+                uvRect: SIMD4<Float>(e.u0, e.v0, e.u1, e.v1),
+                color: finalColor,
+                clipRect: clipPx,
+                isColorGlyph: e.isColor ? 1.0 : 0.0,
+                isR8Mono: e.isR8 ? 1.0 : 0.0,
+                vibrancyMode: e.isColor ? 0.0 : vMode,
+                glyphHint: e.isColor ? 0.0 : styled.glyphHint,
+                cardTransform0: ct0,
+                cardTransform1: ct1
+            )
+            let effectiveVibrancy: GlyphVibrancy = e.isColor ? .none : effVib
+            switch effectiveVibrancy {
+            case .none:
+                while layerGlyphs[layerIdx].count <= pageIdx { layerGlyphs[layerIdx].append([]) }
+                layerGlyphs[layerIdx][pageIdx].append(inst)
+            case .plusLighter:
+                while layerVibrantLighterGlyphs[layerIdx].count <= pageIdx { layerVibrantLighterGlyphs[layerIdx].append([]) }
+                layerVibrantLighterGlyphs[layerIdx][pageIdx].append(inst)
+            case .plusDarker:
+                while layerVibrantDarkerGlyphs[layerIdx].count <= pageIdx { layerVibrantDarkerGlyphs[layerIdx].append([]) }
+                layerVibrantDarkerGlyphs[layerIdx][pageIdx].append(inst)
+            }
+        }
+        return shaped.widthPt
+    }
+
+    private func projectCardTransformRectPt(_ rectPt: CGRect) -> CGRect {
+        guard let ct = activeCardTransform else { return rectPt }
+        let ox = Float(subCanvasOffsetPt.x)
+        let oy = Float(subCanvasOffsetPt.y)
+        let cy = cosf(ct.tiltY), sy = sinf(ct.tiltY)
+        let cx = cosf(ct.tiltX), sx = sinf(ct.tiltX)
+        let focal = max(ct.focalPx, 320.0)
+        func projectPt(_ xPt: CGFloat, _ yPt: CGFloat) -> CGPoint {
+            let px = (Float(xPt) + ox) * scale
+            let py = (Float(yPt) + oy) * scale
+            let lx = (px - ct.centerPx.x) * ct.scale
+            let ly = (py - ct.centerPx.y) * ct.scale
+            let p1x = lx * cy
+            let p1z = -lx * sy
+            let p2y = ly * cx - p1z * sx
+            let p2z = ly * sx + p1z * cx
+            let clipW = max(focal - p2z, 200.0) / focal
+            let projPxX = ct.centerPx.x + p1x / clipW
+            let projPxY = ct.centerPx.y + p2y / clipW
+            return CGPoint(x: CGFloat(projPxX / scale - ox), y: CGFloat(projPxY / scale - oy))
+        }
+        let c0 = projectPt(rectPt.minX, rectPt.minY)
+        let c1 = projectPt(rectPt.maxX, rectPt.minY)
+        let c2 = projectPt(rectPt.minX, rectPt.maxY)
+        let c3 = projectPt(rectPt.maxX, rectPt.maxY)
+        let minX = min(min(c0.x, c1.x), min(c2.x, c3.x))
+        let maxX = max(max(c0.x, c1.x), max(c2.x, c3.x))
+        let minY = min(min(c0.y, c1.y), min(c2.y, c3.y))
+        let maxY = max(max(c0.y, c1.y), max(c2.y, c3.y))
+        return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+    }
+
+    /// Lays out and draws a multi-style `ZeroKitAttributedText` paragraph (mixed fonts, colors,
+    /// inline background pills, underlines, strikethroughs, and links). Returns the layout with
+    /// exact hit-testable link rects relative to `(xPt, yPt)`.
+    @discardableResult
+    public func drawAttributedText(
+        _ attributed: ZeroKitAttributedText,
+        xPt: Float,
+        yPt: Float,
+        maxWidthPt: CGFloat,
+        lineSpacingPt: Float = 3.0,
+        opacity: Float = 1.0,
+        vibrancy: GlyphVibrancy = .none,
+        isRTL: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        registerLinkHitRegions: Bool = false,
+        linkZOrder: Int = 30
+    ) -> ZeroKitAttributedLayout {
+        let effOpacity = opacity * activeOpacity
+        let effectiveRTL = isRTL ?? self.isRTL
+        let layout = atlas.layoutAttributedText(
+            attributed,
+            maxWidthPt: maxWidthPt,
+            scale: scale,
+            lineSpacingPt: lineSpacingPt,
+            isRTL: effectiveRTL
+        )
+        guard effOpacity > 0.002 else { return layout }
+        let targetLayer = resolvedLayer(layer, defaultLayer: .baseChrome)
+        let layerIdx = targetLayer.rawValue
+        let clipPx = toClipPx(clipPt)
+        let oxPt = Float(subCanvasOffsetPt.x)
+        let oyPt = Float(subCanvasOffsetPt.y)
+        let snapPixels = (activeCardTransform == nil)
+        let originXPx = snapPixels ? floorf((xPt + oxPt) * scale + 0.502) : ((xPt + oxPt) * scale)
+        let ct0 = activeCardTransform.map { SIMD4<Float>($0.centerPx.x, $0.centerPx.y, $0.tiltX, $0.tiltY) } ?? .zero
+        let ct1 = activeCardTransform.map { SIMD4<Float>($0.scale, $0.focalPx, 0, 0) } ?? .zero
+
+        for line in layout.lines {
+            let baselineYPx = snapPixels ? floorf((yPt + oyPt + line.baselineYPt) * scale + 0.502) : ((yPt + oyPt + line.baselineYPt) * scale)
+            for run in line.runs {
+                let runWorldRect = run.rectPt.offsetBy(dx: CGFloat(xPt), dy: CGFloat(yPt))
+                let styled = activeStyleTransform?.transformGlyph(color: run.color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: run.sizePt)
+                    ?? (color: run.color, vibrancy: vibrancy, glyphHint: -Float(run.sizePt))
+                // Pass local `opacity` (NOT `effOpacity`) to `addRect` because `appendUI` applies `activeOpacity` once!
+                if let bg = run.backgroundColor, bg.w > 0.002 {
+                    let pill = projectCardTransformRectPt(runWorldRect.insetBy(dx: -3, dy: -1))
+                    addRect(
+                        pill,
+                        radiusPt: run.backgroundCornerRadiusPt,
+                        fill: SIMD4(bg.x, bg.y, bg.z, bg.w),
+                        opacity: opacity,
+                        clipPt: clipPt,
+                        layer: targetLayer
+                    )
+                }
+                let finalGlyphColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
+                let effVib = styled.vibrancy
+                let vMode = Float(effVib.rawValue)
+                for g in run.glyphs {
+                    let e = g.entry
+                    let gx = snapPixels
+                        ? originXPx + floorf(g.xPt * scale + 0.502) + floorf(e.bearingXPt * scale + 0.502)
+                        : originXPx + (g.xPt + e.bearingXPt) * scale
+                    let gy = snapPixels
+                        ? baselineYPx - floorf(g.yPt * scale + 0.502) - floorf(e.bearingYPt * scale + 0.502) - floorf(e.heightPt * scale + 0.502)
+                        : baselineYPx - (g.yPt + e.bearingYPt + e.heightPt) * scale
+                    let gw = snapPixels ? (e.widthPt * scale).rounded() : (e.widthPt * scale)
+                    let gh = snapPixels ? (e.heightPt * scale).rounded() : (e.heightPt * scale)
+                    let pageIdx = e.pageIndex
+                    let inst = GlyphInstanceGPU(
+                        rect: SIMD4<Float>(gx, gy, gw, gh),
+                        uvRect: SIMD4<Float>(e.u0, e.v0, e.u1, e.v1),
+                        color: finalGlyphColor,
+                        clipRect: clipPx,
+                        isColorGlyph: e.isColor ? 1.0 : 0.0,
+                        isR8Mono: e.isR8 ? 1.0 : 0.0,
+                        vibrancyMode: e.isColor ? 0.0 : vMode,
+                        glyphHint: e.isColor ? 0.0 : styled.glyphHint,
+                        cardTransform0: ct0,
+                        cardTransform1: ct1
+                    )
+                    let effectiveVibrancy: GlyphVibrancy = e.isColor ? .none : effVib
+                    switch effectiveVibrancy {
+                    case .none:
+                        while layerGlyphs[layerIdx].count <= pageIdx { layerGlyphs[layerIdx].append([]) }
+                        layerGlyphs[layerIdx][pageIdx].append(inst)
+                    case .plusLighter:
+                        while layerVibrantLighterGlyphs[layerIdx].count <= pageIdx { layerVibrantLighterGlyphs[layerIdx].append([]) }
+                        layerVibrantLighterGlyphs[layerIdx][pageIdx].append(inst)
+                    case .plusDarker:
+                        while layerVibrantDarkerGlyphs[layerIdx].count <= pageIdx { layerVibrantDarkerGlyphs[layerIdx].append([]) }
+                        layerVibrantDarkerGlyphs[layerIdx][pageIdx].append(inst)
+                    }
+                }
+                if run.underline {
+                    let ulRect = projectCardTransformRectPt(CGRect(x: runWorldRect.minX, y: CGFloat(yPt + run.baselineYPt) + 1.5, width: runWorldRect.width, height: 1.0))
+                    addRect(ulRect, radiusPt: 0.5, fill: styled.color, opacity: opacity, clipPt: clipPt, layer: targetLayer)
+                }
+                if run.strikethrough {
+                    let stRect = projectCardTransformRectPt(CGRect(x: runWorldRect.minX, y: runWorldRect.midY, width: runWorldRect.width, height: 1.0))
+                    addRect(stRect, radiusPt: 0.5, fill: styled.color, opacity: opacity, clipPt: clipPt, layer: targetLayer)
+                }
+            }
+        }
+        if registerLinkHitRegions {
+            for link in layout.links {
+                let seq = attributedLinkCounter
+                attributedLinkCounter += 1
+                let r = projectCardTransformRectPt(link.rectPt.offsetBy(dx: CGFloat(xPt), dy: CGFloat(yPt)))
+                let trimmed = link.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                registerHit(HitRegion(
+                    id: "\(link.linkID)_\(seq)",
+                    actionID: link.linkID,
+                    rectPt: r,
+                    clipRectPt: clipPt,
+                    zOrder: linkZOrder,
+                    role: .link,
+                    label: trimmed.isEmpty ? link.linkID : trimmed,
+                    cursor: .pointingHand
+                ))
+            }
+        }
+        return layout
+    }
+
     @discardableResult
     public func drawSymbol(
         _ name: String,
@@ -4088,18 +2887,24 @@ public final class RenderContext {
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
-        vibrancy: GlyphVibrancy = .none
+        vibrancy: GlyphVibrancy = .none,
+        renderingMode: ZeroKitSymbolRenderingMode = .monochrome
     ) -> Bool {
         let effOpacity = opacity * activeOpacity
         guard effOpacity > 0.002,
-              let e = atlas.symbolEntry(name: name, pointSize: pointSize, role: role, scale: scale) else {
+              let e = atlas.symbolEntry(name: name, pointSize: pointSize, role: role, scale: scale, renderingMode: renderingMode) else {
             return false
         }
+        let isColorSymbol = !e.isR8
         let clipPx = toClipPx(clipPt)
-        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: pointSize)
-            ?? (color: color, vibrancy: vibrancy, glyphHint: 0)
-        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
-        let effVib = styled.vibrancy
+        let styled = isColorSymbol
+            ? (color: SIMD4<Float>(1, 1, 1, effOpacity), vibrancy: GlyphVibrancy.none, glyphHint: Float(0))
+            : (activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: pointSize)
+                ?? (color: color, vibrancy: vibrancy, glyphHint: 0))
+        let finalColor = isColorSymbol
+            ? SIMD4<Float>(1, 1, 1, effOpacity)
+            : SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
+        let effVib: GlyphVibrancy = isColorSymbol ? .none : styled.vibrancy
         let effScale = scale * max(0.05, drawScale)
         let cxPt = centerXPt + Float(subCanvasOffsetPt.x)
         let cyPt = centerYPt + Float(subCanvasOffsetPt.y)
@@ -4138,7 +2943,7 @@ public final class RenderContext {
             uvRect: SIMD4<Float>(e.u0, e.v0, e.u1, e.v1),
             color: finalColor,
             clipRect: clipPx,
-            isColorGlyph: 0,
+            isColorGlyph: isColorSymbol ? 1 : 0,
             isR8Mono: e.isR8 ? 1 : 0,
             vibrancyMode: Float(effVib.rawValue),
             cardTransform0: ct0,
@@ -4158,658 +2963,4 @@ public final class RenderContext {
         return true
     }
 
-    // MARK: - Math Helpers (Aspect-Fill, 3D Card Projection, Glass Band Merging)
-
-    public static func aspectFillUV(mediaW: Float, mediaH: Float, targetW: Float, targetH: Float) -> SIMD4<Float> {
-        guard mediaW > 0, mediaH > 0, targetW > 0, targetH > 0 else {
-            return SIMD4<Float>(0, 0, 1, 1)
-        }
-        let mediaAspect = mediaW / mediaH
-        let targetAspect = targetW / targetH
-        if mediaAspect > targetAspect {
-            let frac = targetAspect / mediaAspect
-            let pad = (1.0 - frac) * 0.5
-            return SIMD4<Float>(pad, 0, 1.0 - pad, 1)
-        } else {
-            let frac = mediaAspect / targetAspect
-            let pad = (1.0 - frac) * 0.5
-            return SIMD4<Float>(0, pad, 1, 1.0 - pad)
-        }
-    }
-
-    /// CPU mirror of `cardSurfaceVertex` projection so badges/labels ride in lockstep on 3D-tilted cards.
-    public static func projectCardLocalPoint(
-        localNorm: SIMD2<Float>,
-        cardRectPt: CGRect,
-        liftScale: Float,
-        hoverAmount: Float,
-        tiltNorm: SIMD2<Float>,
-        maxTiltRad: Float
-    ) -> CGPoint {
-        let halfW = Float(cardRectPt.width) * 0.5 * liftScale
-        let halfH = Float(cardRectPt.height) * 0.5 * liftScale
-        let localX = (localNorm.x * 2.0 - 1.0) * halfW
-        let localY = (localNorm.y * 2.0 - 1.0) * halfH
-
-        let tiltX = -tiltNorm.y * maxTiltRad * hoverAmount
-        let tiltY =  tiltNorm.x * maxTiltRad * hoverAmount
-
-        let cy = cosf(tiltY), sy = sinf(tiltY)
-        var p3 = SIMD3<Float>(localX * cy, localY, -localX * sy)
-        let cx = cosf(tiltX), sx = sinf(tiltX)
-        p3 = SIMD3<Float>(p3.x, p3.y * cx - p3.z * sx, p3.y * sx + p3.z * cx)
-
-        let focal = max(max(halfW, halfH) * 5.2, 900.0)
-        let clipW = max(focal - p3.z, 200.0) / focal
-        let cxPt = Float(cardRectPt.midX) + p3.x / clipW
-        let cyPt = Float(cardRectPt.midY) + p3.y / clipW
-        return CGPoint(x: CGFloat(cxPt), y: CGFloat(cyPt))
-    }
-
-    // MARK: - Analytical GPU Vector Paths, Polylines, Beziers, Arcs & Sparklines (Mode 11)
-
-    public enum VectorCapStyle: Sendable {
-        case round
-        case butt
-    }
-
-    /// Emits a single GPU-antialiased SDF vector line segment (Mode 11) with optional gradient, dash pattern, and HDR/EDR glow.
-    public func addLine(
-        from startPt: CGPoint,
-        to endPt: CGPoint,
-        widthPt: Float = 1.5,
-        color: SIMD4<Float>,
-        endColor: SIMD4<Float>? = nil,
-        cap: VectorCapStyle = .round,
-        dashPt: (length: Float, gap: Float, phase: Float)? = nil,
-        glowRadiusPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard widthPt > 0.05, opacity > 0.002 else { return }
-        let ox = subCanvasOffsetPt.x
-        let oy = subCanvasOffsetPt.y
-        let p0 = CGPoint(x: startPt.x + ox, y: startPt.y + oy)
-        let p1 = CGPoint(x: endPt.x + ox, y: endPt.y + oy)
-        let pad = CGFloat(widthPt * 0.5 + max(2.0, glowRadiusPt * 2.0))
-        let minX = min(p0.x, p1.x) - pad
-        let minY = min(p0.y, p1.y) - pad
-        let maxX = max(p0.x, p1.x) + pad
-        let maxY = max(p0.y, p1.y) + pad
-        let bboxPt = CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
-        let rectPx = SIMD4<Float>(
-            Float(bboxPt.origin.x) * scale,
-            Float(bboxPt.origin.y) * scale,
-            Float(bboxPt.width) * scale,
-            Float(bboxPt.height) * scale
-        )
-        let halfWPx = widthPt * 0.5 * scale
-        let dashLenPx = (dashPt?.length ?? 0) * scale
-        let dashGapPx = (dashPt?.gap ?? 0) * scale
-        let dashPhasePx = (dashPt?.phase ?? 0) * scale
-        let inst = UIInstanceGPU(
-            rect: rectPx,
-            clipRect: toClipPx(clipPt),
-            fillColor: color,
-            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
-            borderColor: .zero,
-            params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
-            params2: SIMD4<Float>(Float(p0.x) * scale, Float(p0.y) * scale, Float(p1.x) * scale, Float(p1.y) * scale),
-            params3: SIMD4<Float>(halfWPx, dashLenPx, dashGapPx, dashPhasePx),
-            params4: SIMD4<Float>(0.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, 0.0)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
-    }
-
-    /// Emits a connected sequence of GPU-antialiased SDF vector segments with optional closed loop & gradient along path.
-    public func addPolyline(
-        _ pointsPt: [CGPoint],
-        widthPt: Float = 1.75,
-        color: SIMD4<Float>,
-        endColor: SIMD4<Float>? = nil,
-        closed: Bool = false,
-        cap: VectorCapStyle = .round,
-        dashPt: (length: Float, gap: Float)? = nil,
-        glowRadiusPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard pointsPt.count >= 2 else { return }
-        let segCount = closed ? pointsPt.count : (pointsPt.count - 1)
-        var accumLen: Float = 0
-        for i in 0..<segCount {
-            let a = pointsPt[i]
-            let b = pointsPt[(i + 1) % pointsPt.count]
-            let t0 = Float(i) / Float(max(1, segCount))
-            let t1 = Float(i + 1) / Float(max(1, segCount))
-            let c0: SIMD4<Float>
-            let c1: SIMD4<Float>?
-            if let ec = endColor {
-                c0 = color + (ec - color) * t0
-                c1 = color + (ec - color) * t1
-            } else {
-                c0 = color
-                c1 = nil
-            }
-            let dSpec: (length: Float, gap: Float, phase: Float)? = dashPt.map { ($0.length, $0.gap, accumLen) }
-            addLine(
-                from: a,
-                to: b,
-                widthPt: widthPt,
-                color: c0,
-                endColor: c1,
-                cap: cap,
-                dashPt: dSpec,
-                glowRadiusPt: glowRadiusPt,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-            let dx = Float(b.x - a.x)
-            let dy = Float(b.y - a.y)
-            accumLen += sqrtf(dx * dx + dy * dy)
-        }
-    }
-
-    /// Emits a true single-quad analytical GPU Cubic Bezier SDF stroke (Mode 11 SubMode 4):
-    /// zero segment overlap beads, silky continuous glow falloff, smooth start-to-end gradient, and zero faceting at any zoom.
-    /// (`segments` is retained for API compatibility; GPU evaluation is exact per-pixel.)
-    public func addCubicBezier(
-        from p0: CGPoint,
-        control1 p1: CGPoint,
-        control2 p2: CGPoint,
-        to p3: CGPoint,
-        segments: Int = 20,
-        widthPt: Float = 1.75,
-        color: SIMD4<Float>,
-        endColor: SIMD4<Float>? = nil,
-        glowRadiusPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        _ = segments
-        guard widthPt.isFinite, widthPt > 0.05, opacity.isFinite, (opacity * activeOpacity) > 0.002 else { return }
-        guard p0.x.isFinite, p0.y.isFinite, p1.x.isFinite, p1.y.isFinite,
-              p2.x.isFinite, p2.y.isFinite, p3.x.isFinite, p3.y.isFinite else { return }
-        let safeGlowPt: Float = glowRadiusPt.isFinite ? max(0, glowRadiusPt) : 0
-        let sx0 = Float(p0.x + subCanvasOffsetPt.x) * scale
-        let sy0 = Float(p0.y + subCanvasOffsetPt.y) * scale
-        let sx1 = Float(p1.x + subCanvasOffsetPt.x) * scale
-        let sy1 = Float(p1.y + subCanvasOffsetPt.y) * scale
-        let sx2 = Float(p2.x + subCanvasOffsetPt.x) * scale
-        let sy2 = Float(p2.y + subCanvasOffsetPt.y) * scale
-        let sx3 = Float(p3.x + subCanvasOffsetPt.x) * scale
-        let sy3 = Float(p3.y + subCanvasOffsetPt.y) * scale
-
-        let halfWPx = max(0.35, widthPt * 0.5 * scale)
-        let glowPx = safeGlowPt * scale
-        let padPx = halfWPx + glowPx * 2.6 + 4.0 * scale
-        let minXPx = min(min(sx0, sx1), min(sx2, sx3)) - padPx
-        let maxXPx = max(max(sx0, sx1), max(sx2, sx3)) + padPx
-        let minYPx = min(min(sy0, sy1), min(sy2, sy3)) - padPx
-        let maxYPx = max(max(sy0, sy1), max(sy2, sy3)) + padPx
-        let rectPx = SIMD4<Float>(minXPx, minYPx, max(1, maxXPx - minXPx), max(1, maxYPx - minYPx))
-
-        let inst = UIInstanceGPU(
-            rect: rectPx,
-            clipRect: toClipPx(clipPt),
-            fillColor: color,
-            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
-            borderColor: .zero,
-            params0: SIMD4<Float>(halfWPx, 0, 11.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
-            params2: SIMD4<Float>(sx0, sy0, sx1, sy1),
-            params3: SIMD4<Float>(sx2, sy2, sx3, sy3),
-            params4: SIMD4<Float>(4.0, 0.0, glowPx, 0.0)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
-    }
-
-    /// Emits an exact analytical GPU circular arc / ring / progress gauge (zero polygon faceting at any zoom!).
-    /// Angles are in radians (`0` = 3 o'clock, `-.pi/2` = 12 o'clock; positive sweep runs clockwise in screen space).
-    public func addArc(
-        centerPt: CGPoint,
-        radiusPt: Float,
-        startAngleRad: Float,
-        sweepAngleRad: Float,
-        widthPt: Float = 3.0,
-        color: SIMD4<Float>,
-        endColor: SIMD4<Float>? = nil,
-        cap: VectorCapStyle = .round,
-        dashPt: (length: Float, gap: Float, phase: Float)? = nil,
-        glowRadiusPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard radiusPt > 0.5, widthPt > 0.1, abs(sweepAngleRad) > 1e-4, opacity > 0.002 else { return }
-        let cx = centerPt.x + subCanvasOffsetPt.x
-        let cy = centerPt.y + subCanvasOffsetPt.y
-        let extent = CGFloat(radiusPt + widthPt * 0.5 + max(2.0, glowRadiusPt * 2.0))
-        let bboxPt = CGRect(x: cx - extent, y: cy - extent, width: extent * 2, height: extent * 2)
-        let rectPx = SIMD4<Float>(
-            Float(bboxPt.origin.x) * scale,
-            Float(bboxPt.origin.y) * scale,
-            Float(bboxPt.width) * scale,
-            Float(bboxPt.height) * scale
-        )
-        let dashLenPx = (dashPt?.length ?? 0) * scale
-        let dashGapPx = (dashPt?.gap ?? 0) * scale
-        let dashPhasePx = (dashPt?.phase ?? 0) * scale
-        let inst = UIInstanceGPU(
-            rect: rectPx,
-            clipRect: toClipPx(clipPt),
-            fillColor: color,
-            fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
-            borderColor: .zero,
-            params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
-            params2: SIMD4<Float>(Float(cx) * scale, Float(cy) * scale, radiusPt * scale, widthPt * 0.5 * scale),
-            params3: SIMD4<Float>(startAngleRad, sweepAngleRad, dashLenPx, dashGapPx),
-            params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, dashPhasePx)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
-    }
-
-    /// Emits a subpixel-antialiased analytical GPU circular progress ring (determinate sweep from 12 o'clock
-    /// or smooth indeterminate spinning arc when `progress == nil` or `<= indeterminateThreshold`), with optional
-    /// track, luminous glow, and centered stop square.
-    /// When `spinPhaseRad` is `nil` in indeterminate mode, automatically animates from frame time and marks
-    /// `ctx.isAnimating = true` (respecting `reduceMotion`).
-    public func addProgressRing(
-        centerPt: CGPoint,
-        radiusPt: Float = 7.2,
-        strokeWidthPt: Float = 2.0,
-        progress: Double? = nil,
-        spinPhaseRad: Float? = nil,
-        showsStopSquare: Bool = false,
-        color: SIMD4<Float>? = nil,
-        trackColor: SIMD4<Float>? = nil,
-        glowRadiusPt: Float = 1.6,
-        indeterminateThreshold: Double = 0.005,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard centerPt.x.isFinite, centerPt.y.isFinite,
-              opacity.isFinite, (opacity * activeOpacity) > 0.005,
-              radiusPt.isFinite, radiusPt > 0.5,
-              strokeWidthPt.isFinite, strokeWidthPt > 0.1,
-              glowRadiusPt.isFinite else { return }
-        let cxPx = Float(centerPt.x + subCanvasOffsetPt.x) * scale
-        let cyPx = Float(centerPt.y + subCanvasOffsetPt.y) * scale
-        let extPx = (radiusPt + strokeWidthPt * 0.5 + max(2.0, glowRadiusPt * 2.0)) * scale
-        guard cxPx.isFinite, cyPx.isFinite, extPx.isFinite,
-              (cxPx - extPx).isFinite, (cxPx + extPx).isFinite,
-              (cyPx - extPx).isFinite, (cyPx + extPx).isFinite else { return }
-        let resolvedColor = color ?? palette.accent
-        let resolvedTrack = trackColor ?? SIMD4<Float>(
-            palette.textPrimary.x,
-            palette.textPrimary.y,
-            palette.textPrimary.z,
-            isLightMode ? 0.14 : 0.22
-        )
-        if resolvedTrack.w > 0.002 {
-            addArc(
-                centerPt: centerPt,
-                radiusPt: radiusPt,
-                startAngleRad: 0,
-                sweepAngleRad: Float.pi * 2.0 - 0.001,
-                widthPt: strokeWidthPt,
-                color: resolvedTrack,
-                cap: .butt,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        }
-        let rawProg = (progress?.isFinite == true) ? (progress ?? 0.0) : 0.0
-        let clampedProg = max(0.0, min(1.0, rawProg))
-        let safeThreshold = indeterminateThreshold.isFinite ? max(0.0, min(0.5, indeterminateThreshold)) : 0.005
-        if progress != nil && clampedProg > safeThreshold {
-            let sweep = max(0.08, Float(clampedProg) * (Float.pi * 2.0 - 0.002))
-            addArc(
-                centerPt: centerPt,
-                radiusPt: radiusPt,
-                startAngleRad: -Float.pi * 0.5,
-                sweepAngleRad: sweep,
-                widthPt: strokeWidthPt,
-                color: resolvedColor,
-                cap: .round,
-                glowRadiusPt: glowRadiusPt,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        } else {
-            let phase: Float
-            if let explicit = spinPhaseRad {
-                phase = explicit.isFinite ? explicit : 0
-            } else if reduceMotion {
-                phase = 0
-            } else {
-                let t = backdrop.time.isFinite ? backdrop.time : 0
-                phase = fmodf(t * 5.2, Float.pi * 2.0)
-                isAnimating = true
-            }
-            addArc(
-                centerPt: centerPt,
-                radiusPt: radiusPt,
-                startAngleRad: phase - Float.pi * 0.5,
-                sweepAngleRad: Float.pi * 1.15,
-                widthPt: strokeWidthPt,
-                color: SIMD4<Float>(resolvedColor.x, resolvedColor.y, resolvedColor.z, resolvedColor.w * 0.35),
-                endColor: resolvedColor,
-                cap: .round,
-                glowRadiusPt: glowRadiusPt,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        }
-        if showsStopSquare {
-            let sq = CGFloat(max(4.4, radiusPt * 0.72))
-            addRect(
-                CGRect(x: centerPt.x - sq * 0.5, y: centerPt.y - sq * 0.5, width: sq, height: sq),
-                radiusPt: 1.2,
-                fill: resolvedColor,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        }
-    }
-
-    private func emitTriangleInternal(
-        _ p0: CGPoint,
-        _ p1: CGPoint,
-        _ p2: CGPoint,
-        fill: SIMD4<Float>,
-        fillBottom: SIMD4<Float>? = nil,
-        border: SIMD4<Float> = .zero,
-        borderWidthPt: Float = 0,
-        internalEdgeMask: UInt8 = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard opacity.isFinite, opacity > 0.002,
-              borderWidthPt.isFinite,
-              p0.x.isFinite, p0.y.isFinite,
-              p1.x.isFinite, p1.y.isFinite,
-              p2.x.isFinite, p2.y.isFinite else { return }
-        let ox = subCanvasOffsetPt.x
-        let oy = subCanvasOffsetPt.y
-        let x0 = Float(p0.x + ox) * scale
-        let y0 = Float(p0.y + oy) * scale
-        let x1 = Float(p1.x + ox) * scale
-        let y1 = Float(p1.y + oy) * scale
-        let x2 = Float(p2.x + ox) * scale
-        let y2 = Float(p2.y + oy) * scale
-        guard x0.isFinite, y0.isFinite, x1.isFinite, y1.isFinite, x2.isFinite, y2.isFinite else { return }
-        let area2 = (x1 - x0) * (y0 - y2) - (y1 - y0) * (x0 - x2)
-        guard area2.isFinite, abs(area2) > 1e-2 else { return }
-        let padPx = max(2.0, scale)
-        let minX = min(x0, min(x1, x2)) - padPx
-        let maxX = max(x0, max(x1, x2)) + padPx
-        let minY = min(y0, min(y1, y2)) - padPx
-        let maxY = max(y0, max(y1, y2)) + padPx
-        let widthPx = max(1.0, maxX - minX)
-        let heightPx = max(1.0, maxY - minY)
-        guard minX.isFinite, minY.isFinite, widthPx.isFinite, heightPx.isFinite else { return }
-        let rectPx = SIMD4<Float>(minX, minY, widthPx, heightPx)
-        let inst = UIInstanceGPU(
-            rect: rectPx,
-            clipRect: toClipPx(clipPt),
-            fillColor: fill,
-            fillColorBottom: fillBottom ?? SIMD4<Float>(0, 0, 0, -1),
-            borderColor: border,
-            params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
-            params2: SIMD4<Float>(x0, y0, x1, y1),
-            params3: SIMD4<Float>(x2, y2, max(0, borderWidthPt) * scale, Float(internalEdgeMask)),
-            params4: SIMD4<Float>(3.0, 0, 0, 0)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
-    }
-
-    /// Emits an exact analytical GPU antialiased filled triangle (Mode 11 SubMode 3) with optional vertical
-    /// gradient fill and optional inner stroke border — ideal for carets, notched dividers, arrows, and callout beaks.
-    public func addTriangle(
-        _ p0: CGPoint,
-        _ p1: CGPoint,
-        _ p2: CGPoint,
-        fill: SIMD4<Float>,
-        fillBottom: SIMD4<Float>? = nil,
-        border: SIMD4<Float> = .zero,
-        borderWidthPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        emitTriangleInternal(
-            p0, p1, p2,
-            fill: fill,
-            fillBottom: fillBottom,
-            border: border,
-            borderWidthPt: borderWidthPt,
-            internalEdgeMask: 0,
-            opacity: opacity,
-            clipPt: clipPt,
-            layer: layer
-        )
-    }
-
-    /// Emits a zero-seam filled convex polygon (`points.count >= 3`) as analytical GPU triangles with exact
-    /// canonical half-open ownership along shared internal diagonals (zero coverage dip or translucent seam!).
-    /// Rejects the entire polygon cleanly if any vertex is non-finite.
-    public func addConvexPolygon(
-        _ points: [CGPoint],
-        fill: SIMD4<Float>,
-        border: SIMD4<Float> = .zero,
-        borderWidthPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard points.count >= 3, opacity.isFinite, opacity > 0.002, borderWidthPt.isFinite else { return }
-        let ox = subCanvasOffsetPt.x
-        let oy = subCanvasOffsetPt.y
-        for p in points {
-            guard p.x.isFinite, p.y.isFinite,
-                  (Float(p.x + ox) * scale).isFinite,
-                  (Float(p.y + oy) * scale).isFinite else {
-                return
-            }
-        }
-        let anchor = points[0]
-        let lastIdx = points.count - 2
-        for i in 1...lastIdx {
-            var internalMask: UInt8 = 0
-            if i > 1 { internalMask |= 1 }       // edge p0 -> p[i] is shared with previous fan triangle
-            if i < lastIdx { internalMask |= 4 } // edge p[i+1] -> p0 is shared with next fan triangle
-            emitTriangleInternal(
-                anchor, points[i], points[i + 1],
-                fill: fill,
-                internalEdgeMask: internalMask,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        }
-        if borderWidthPt > 0.1 && border.w > 0.002 {
-            var closed = points
-            closed.append(points[0])
-            addPolyline(closed, widthPt: borderWidthPt, color: border, opacity: opacity, clipPt: clipPt, layer: layer)
-        }
-    }
-
-    /// Emits a GPU-antialiased vertical-gradient area fill between a monotonic-X polyline/sparkline and `baselineYPt`
-    /// (supporting both above- and below-baseline lobes) using Mode 11 SubMode 2 analytical trapezoids.
-    public func addAreaFill(
-        _ pointsPt: [CGPoint],
-        baselineYPt: CGFloat,
-        topColor: SIMD4<Float>,
-        bottomColor: SIMD4<Float>,
-        gradientTopYPt: CGFloat? = nil,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard pointsPt.count >= 2, opacity > 0.002 else { return }
-        let ox = subCanvasOffsetPt.x
-        let oy = subCanvasOffsetPt.y
-        let minDataY = pointsPt.map(\.y).min() ?? baselineYPt
-        let gradTopPx = Float((gradientTopYPt ?? min(minDataY, baselineYPt)) + oy) * scale
-        let basePx = Float(baselineYPt + oy) * scale
-        let targetLayer = resolvedLayer(layer, defaultLayer: .baseChrome)
-        let clipPx = toClipPx(clipPt)
-        let lightF: Float = isLightMode ? 1.0 : 0.0
-        for i in 0..<(pointsPt.count - 1) {
-            let a = pointsPt[i]
-            let b = pointsPt[i + 1]
-            let x0 = Float(a.x + ox) * scale
-            let y0 = Float(a.y + oy) * scale
-            let x1 = Float(b.x + ox) * scale
-            let y1 = Float(b.y + oy) * scale
-            let xLo = min(x0, x1)
-            let xHi = max(x0, x1)
-            guard xHi - xLo > 0.05 else { continue }
-            let padPx = max(2.0, scale)
-            let yTop = min(min(y0, y1), basePx) - padPx
-            let yBot = max(max(y0, y1), basePx) + padPx
-            let rectPx = SIMD4<Float>(xLo, yTop, xHi - xLo, max(1.0, yBot - yTop))
-            let inst = UIInstanceGPU(
-                rect: rectPx,
-                clipRect: clipPx,
-                fillColor: topColor,
-                fillColorBottom: bottomColor,
-                borderColor: .zero,
-                params0: SIMD4<Float>(0, 0, 11.0, opacity),
-                params1: SIMD4<Float>(lightF, 0, backdrop.time, scale),
-                params2: SIMD4<Float>(x0, y0, x1, y1),
-                params3: SIMD4<Float>(basePx, gradTopPx, basePx, 0),
-                params4: SIMD4<Float>(2.0, 0, 0, 0)
-            )
-            appendUI(inst, layer: targetLayer)
-        }
-    }
-
-    /// Emits a normalized data sparkline inside `rectPt` using Mode 11 analytical GPU vector strokes
-    /// with an optional soft vertical gradient area fill underneath.
-    public func addSparkline(
-        values: [Float],
-        in rectPt: CGRect,
-        minValue: Float? = nil,
-        maxValue: Float? = nil,
-        widthPt: Float = 1.75,
-        color: SIMD4<Float>,
-        endColor: SIMD4<Float>? = nil,
-        fillTopColor: SIMD4<Float>? = nil,
-        fillBottomColor: SIMD4<Float>? = nil,
-        glowRadiusPt: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard values.count >= 2, rectPt.width > 2, rectPt.height > 2 else { return }
-        let lo = minValue ?? (values.min() ?? 0)
-        let hi = maxValue ?? (values.max() ?? 1)
-        let span = max(1e-5, hi - lo)
-        var pts: [CGPoint] = []
-        pts.reserveCapacity(values.count)
-        let stepX = rectPt.width / CGFloat(values.count - 1)
-        for (i, v) in values.enumerated() {
-            let norm = max(0, min(1, (v - lo) / span))
-            let x = rectPt.minX + CGFloat(i) * stepX
-            let y = rectPt.maxY - CGFloat(norm) * rectPt.height
-            pts.append(CGPoint(x: x, y: y))
-        }
-        if let fTop = fillTopColor {
-            let fBot = fillBottomColor ?? SIMD4<Float>(fTop.x, fTop.y, fTop.z, 0.0)
-            addAreaFill(
-                pts,
-                baselineYPt: rectPt.maxY,
-                topColor: fTop,
-                bottomColor: fBot,
-                gradientTopYPt: rectPt.minY,
-                opacity: opacity,
-                clipPt: clipPt,
-                layer: layer
-            )
-        }
-        addPolyline(pts, widthPt: widthPt, color: color, endColor: endColor, glowRadiusPt: glowRadiusPt, opacity: opacity, clipPt: clipPt, layer: layer)
-    }
-
-    /// Merges overlapping or nearby Liquid Glass rects into at most `maxBands` scissor bands
-    /// for bounds tracking and coarse viewport coverage.
-    public static func mergedGlassBands(
-        _ rects: [SIMD4<Float>],
-        viewportPx: SIMD2<Float>,
-        maxBands: Int = 24
-    ) -> [SIMD4<Float>] {
-        guard !rects.isEmpty else { return [] }
-        let inflatePx: Float = 48.0
-        let mergePad: Float = 44.0
-        var bands: [SIMD4<Float>] = []
-
-        for r in rects {
-            let minX = max(0, r.x - inflatePx)
-            let minY = max(0, r.y - inflatePx)
-            let maxX = min(viewportPx.x, r.x + r.z + inflatePx)
-            let maxY = min(viewportPx.y, r.y + r.w + inflatePx)
-            guard maxX > minX + 1, maxY > minY + 1 else { continue }
-            var cand = SIMD4<Float>(minX, minY, maxX - minX, maxY - minY)
-
-            var mergedIdx: Int?
-            for i in 0..<bands.count {
-                let b = bands[i]
-                let overlapX = cand.x <= (b.x + b.z + mergePad) && (cand.x + cand.z + mergePad) >= b.x
-                let overlapY = cand.y <= (b.y + b.w + mergePad) && (cand.y + cand.w + mergePad) >= b.y
-                if overlapX && overlapY {
-                    mergedIdx = i
-                    break
-                }
-            }
-            if let idx = mergedIdx {
-                let b = bands[idx]
-                let nx0 = min(b.x, cand.x)
-                let ny0 = min(b.y, cand.y)
-                let nx1 = max(b.x + b.z, cand.x + cand.z)
-                let ny1 = max(b.y + b.w, cand.y + cand.w)
-                cand = SIMD4<Float>(nx0, ny0, nx1 - nx0, ny1 - ny0)
-                bands[idx] = cand
-            } else {
-                bands.append(cand)
-            }
-        }
-
-        while bands.count > maxBands {
-            var bestI = 0, bestJ = 1
-            var bestArea = Float.greatestFiniteMagnitude
-            for i in 0..<bands.count {
-                for j in (i + 1)..<bands.count {
-                    let a = bands[i], b = bands[j]
-                    let nx0 = min(a.x, b.x), ny0 = min(a.y, b.y)
-                    let nx1 = max(a.x + a.z, b.x + b.z), ny1 = max(a.y + a.w, b.y + b.w)
-                    let area = (nx1 - nx0) * (ny1 - ny0)
-                    if area < bestArea {
-                        bestArea = area
-                        bestI = i
-                        bestJ = j
-                    }
-                }
-            }
-            let a = bands[bestI], b = bands[bestJ]
-            let nx0 = min(a.x, b.x), ny0 = min(a.y, b.y)
-            let nx1 = max(a.x + a.z, b.x + b.z), ny1 = max(a.y + a.w, b.y + b.w)
-            bands[bestI] = SIMD4<Float>(nx0, ny0, nx1 - nx0, ny1 - ny0)
-            bands.remove(at: bestJ)
-        }
-        return bands
-    }
 }

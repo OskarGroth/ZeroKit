@@ -1,0 +1,490 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import ZeroKitCore
+
+extension ZeroKitCanvasView {
+    // MARK: - Pure-Metal NSTextInputClient (CJK IME, Dead Keys, Dictation, Emoji)
+
+    public func insertText(_ string: Any, replacementRange: NSRange) {
+        let str: String
+        if let attr = string as? NSAttributedString { str = attr.string }
+        else if let s = string as? String { str = s }
+        else { return }
+
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.insertText(str, replacementRange: replacementRange)
+            requestRender()
+            return
+        }
+        let rep: Range<Int>? = (replacementRange.location != NSNotFound)
+            ? replacementRange.location..<(replacementRange.location + replacementRange.length)
+            : nil
+        controller?.mutateActiveTextEditor { editor in
+            editor.insertText(str, replacementRangeUTF16: rep)
+        }
+        ensureActiveEditorCaretVisible()
+        requestRender()
+    }
+
+    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let str: String
+        var clauses: [MarkedClauseSpan] = []
+        if let attr = string as? NSAttributedString {
+            str = attr.string
+            attr.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: attr.length), options: []) { val, range, _ in
+                let style = (val as? Int) ?? 0
+                let isActive = (style & NSUnderlineStyle.thick.rawValue) != 0
+                clauses.append(MarkedClauseSpan(relativeUTF16Range: range.location..<(range.location + range.length), isActive: isActive))
+            }
+        } else if let s = string as? String {
+            str = s
+        } else {
+            return
+        }
+
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.setMarkedText(str, selectedRange: selectedRange, replacementRange: replacementRange, clauses: clauses)
+            requestRender()
+            return
+        }
+        let selRel = selectedRange.location..<(selectedRange.location + selectedRange.length)
+        let rep: Range<Int>? = (replacementRange.location != NSNotFound)
+            ? replacementRange.location..<(replacementRange.location + replacementRange.length)
+            : nil
+        controller?.mutateActiveTextEditor { editor in
+            editor.setMarkedText(str, selectedRangeRelative: selRel, replacementRangeUTF16: rep, clauses: clauses)
+        }
+        ensureActiveEditorCaretVisible()
+        requestRender()
+    }
+
+    public func unmarkText() {
+        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
+            textInput.unmarkText()
+            requestRender()
+            return
+        }
+        controller?.mutateActiveTextEditor { $0.unmarkText() }
+        requestRender()
+    }
+
+    public func selectedRange() -> NSRange {
+        // Never return NSNotFound when a text client is queried — third-party CJK IMEs
+        // (Sogou, WeType, Rime, Apple Pinyin) can abort candidate placement on NSNotFound.
+        if let ed = controller?.readActiveTextEditor() {
+            return NSRange(location: ed.selectionUTF16.lowerBound, length: ed.selectionUTF16.count)
+        }
+        return controller?.textInputDelegate?.selectedRange() ?? NSRange(location: 0, length: 0)
+    }
+
+    public func markedRange() -> NSRange {
+        if let mr = controller?.readActiveTextEditor()?.markedRangeUTF16 {
+            return NSRange(location: mr.lowerBound, length: mr.count)
+        }
+        return controller?.textInputDelegate?.markedRange() ?? NSRange(location: NSNotFound, length: 0)
+    }
+
+    public func hasMarkedText() -> Bool {
+        if let ed = controller?.readActiveTextEditor() {
+            return ed.hasMarkedText
+        }
+        return controller?.textInputDelegate?.hasMarkedText() ?? false
+    }
+
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        if let ed = controller?.readActiveTextEditor() {
+            guard range.location != NSNotFound else { return nil }
+            let len = ed.utf16Length
+            let lo = max(0, min(len, range.location))
+            let hi = max(lo, min(len, range.location + range.length))
+            actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+            return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
+        }
+        return controller?.textInputDelegate?.attributedSubstring(forProposedRange: range, actualRange: actualRange)
+    }
+
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        [.underlineStyle, .markedClauseSegment]
+    }
+
+    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard let win = window else { return .zero }
+        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
+            let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
+            let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
+            let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: compositor.atlas)
+            let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: compositor.atlas)
+            let sameLine = (p0.lineIndex == p1.lineIndex)
+            let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
+            // Use min(p0.xPt, p1.xPt) + abs(p1.xPt - p0.xPt) so RTL text runs (Arabic, Hebrew)
+            // produce accurate candidate-window rects instead of collapsing to 2pt width.
+            let minXPt = sameLine ? min(p0.xPt, p1.xPt) : p0.xPt
+            let maxXPt = sameLine ? max(p0.xPt, p1.xPt) : p0.xPt
+            let rawX = ctx.rectPt.minX + 12 + CGFloat(minXPt - ed.scrollX)
+            let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
+            let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
+            let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
+            let width = sameLine ? max(2, CGFloat(maxXPt - minXPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
+            actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
+            let localRect = NSRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
+            let inWin = convert(localRect, to: nil)
+            return win.convertToScreen(inWin)
+        }
+        if let textInput = controller?.textInputDelegate {
+            let viewRect = textInput.firstRectInViewPt(forCharacterRange: range, actualRange: actualRange)
+            return win.convertToScreen(convert(viewRect, to: nil))
+        }
+        return .zero
+    }
+
+    public func characterIndex(for point: NSPoint) -> Int {
+        guard let win = window else { return NSNotFound }
+        let winPt = win.convertPoint(fromScreen: point)
+        let viewPt = convert(winPt, from: nil)
+        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
+            let localPt = CGPoint(x: viewPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: viewPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
+            return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: compositor.atlas)
+        }
+        return controller?.textInputDelegate?.characterIndexInViewPt(for: viewPt) ?? NSNotFound
+    }
+
+    public override func doCommand(by selector: Selector) {
+        if controller?.activeTextInputContext == nil {
+            if let textInput = controller?.textInputDelegate, textInput.handleEditorCommand(selector) {
+                requestRender()
+                return
+            }
+            var nextFocus = focusedElementID
+            if controller?.handleCommandSelector(selector, focusedElementID: &nextFocus) == true {
+                focusedElementID = nextFocus
+                requestRender()
+                return
+            }
+            return
+        }
+        guard let ctx = controller?.activeTextInputContext else { return }
+        if selector == #selector(NSResponder.insertNewline(_:)) {
+            if ctx.multiline {
+                controller?.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: compositor.atlas) }
+            } else {
+                controller?.handleTextInputSubmit()
+            }
+            requestRender()
+            return
+        }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            if hasMarkedText() {
+                inputContext?.discardMarkedText()
+                controller?.mutateActiveTextEditor { $0.setMarkedText("", selectedRangeRelative: 0..<0) }
+                requestRender()
+            }
+            return
+        }
+        if selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+            if ctx.multiline {
+                controller?.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: compositor.atlas) }
+                requestRender()
+            }
+            return
+        }
+        let cmd: TextEditorCommand? = switch selector {
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveBackward(_:)): .moveLeft
+        case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveForward(_:)): .moveRight
+        case #selector(NSResponder.moveUp(_:)): .moveUp
+        case #selector(NSResponder.moveDown(_:)): .moveDown
+        case #selector(NSResponder.moveLeftAndModifySelection(_:)), #selector(NSResponder.moveBackwardAndModifySelection(_:)): .moveLeftAndModifySelection
+        case #selector(NSResponder.moveRightAndModifySelection(_:)), #selector(NSResponder.moveForwardAndModifySelection(_:)): .moveRightAndModifySelection
+        case #selector(NSResponder.moveUpAndModifySelection(_:)): .moveUpAndModifySelection
+        case #selector(NSResponder.moveDownAndModifySelection(_:)): .moveDownAndModifySelection
+        case #selector(NSResponder.moveWordLeft(_:)), #selector(NSResponder.moveWordBackward(_:)): .moveWordLeft
+        case #selector(NSResponder.moveWordRight(_:)), #selector(NSResponder.moveWordForward(_:)): .moveWordRight
+        case #selector(NSResponder.moveWordLeftAndModifySelection(_:)), #selector(NSResponder.moveWordBackwardAndModifySelection(_:)): .moveWordLeftAndModifySelection
+        case #selector(NSResponder.moveWordRightAndModifySelection(_:)), #selector(NSResponder.moveWordForwardAndModifySelection(_:)): .moveWordRightAndModifySelection
+        case #selector(NSResponder.moveToBeginningOfLine(_:)), #selector(NSResponder.moveToLeftEndOfLine(_:)), #selector(NSResponder.moveToBeginningOfParagraph(_:)): .moveToBeginningOfLine
+        case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)), #selector(NSResponder.moveToEndOfParagraph(_:)): .moveToEndOfLine
+        case #selector(NSResponder.moveToBeginningOfLineAndModifySelection(_:)), #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToBeginningOfParagraphAndModifySelection(_:)): .moveToBeginningOfLineAndModifySelection
+        case #selector(NSResponder.moveToEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToEndOfParagraphAndModifySelection(_:)): .moveToEndOfLineAndModifySelection
+        case #selector(NSResponder.moveToBeginningOfDocument(_:)): .moveToBeginningOfDocument
+        case #selector(NSResponder.moveToEndOfDocument(_:)): .moveToEndOfDocument
+        case #selector(NSResponder.moveToBeginningOfDocumentAndModifySelection(_:)): .moveToBeginningOfDocumentAndModifySelection
+        case #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)): .moveToEndOfDocumentAndModifySelection
+        case #selector(NSResponder.insertTab(_:)): ctx.multiline ? .insertTab : nil
+        case #selector(NSResponder.pageUp(_:)), #selector(NSResponder.scrollPageUp(_:)): .pageUp
+        case #selector(NSResponder.pageDown(_:)), #selector(NSResponder.scrollPageDown(_:)): .pageDown
+        case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)): .deleteBackward
+        case #selector(NSResponder.deleteForward(_:)): .deleteForward
+        case #selector(NSResponder.deleteWordBackward(_:)): .deleteWordBackward
+        case #selector(NSResponder.deleteWordForward(_:)): .deleteWordForward
+        case #selector(NSResponder.deleteToBeginningOfLine(_:)), #selector(NSResponder.deleteToBeginningOfParagraph(_:)): .deleteToBeginningOfLine
+        case #selector(NSResponder.deleteToEndOfLine(_:)): .deleteToEndOfLine
+        case #selector(NSResponder.deleteToEndOfParagraph(_:)): .deleteToEndOfParagraph
+        case #selector(NSResponder.yank(_:)): .yank
+        case #selector(NSResponder.transpose(_:)): .transpose
+        case #selector(NSResponder.selectAll(_:)): .selectAll
+        default: nil
+        }
+        if let cmd {
+            controller?.mutateActiveTextEditor { $0.perform(cmd, layout: ctx.layout, atlas: compositor.atlas) }
+            requestRender()
+        }
+    }
+
+    // MARK: - Standard macOS Edit Menu Actions
+
+    @objc public func copy(_ sender: Any?) {
+        if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ed.selectedText, forType: .string)
+            return
+        }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.copy(_:))) {
+            requestRender()
+            return
+        }
+        _ = controller?.copyReadOnlySelection()
+    }
+
+    @objc public func cut(_ sender: Any?) {
+        if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ed.selectedText, forType: .string)
+            controller?.mutateActiveTextEditor { $0.perform(.deleteBackward) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        discardIMEIfNeeded()
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.cut(_:))) {
+            requestRender()
+        }
+    }
+
+    @objc public func paste(_ sender: Any?) {
+        if controller?.activeTextInputContext != nil {
+            guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return }
+            let multiline = controller?.activeTextInputContext?.multiline ?? true
+            let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            controller?.mutateActiveTextEditor { $0.insertText(s) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        discardIMEIfNeeded()
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.paste(_:))) {
+            requestRender()
+        }
+    }
+
+    @objc public override func selectAll(_ sender: Any?) {
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { $0.perform(.selectAll) }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSResponder.selectAll(_:))) {
+            requestRender()
+            return
+        }
+        super.selectAll(sender)
+    }
+
+    @objc public func undo(_ sender: Any?) {
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { _ = $0.undo() }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if hasMarkedText() { inputContext?.discardMarkedText() }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.undo)) {
+            requestRender()
+        }
+    }
+
+    @objc public func redo(_ sender: Any?) {
+        if controller?.activeTextInputContext != nil {
+            controller?.mutateActiveTextEditor { _ = $0.redo() }
+            ensureActiveEditorCaretVisible()
+            requestRender()
+            return
+        }
+        if hasMarkedText() { inputContext?.discardMarkedText() }
+        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.redo)) {
+            requestRender()
+        }
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action else { return false }
+        if action == #selector(copy(_:)) {
+            if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty { return true }
+            if let ti = controller?.textInputDelegate, ti.canPerformEditMenuAction(#selector(NSText.copy(_:))) { return true }
+            return controller?.canCopyReadOnlySelection() ?? false
+        }
+        if controller?.activeTextInputContext != nil, let ed = controller?.readActiveTextEditor() {
+            switch action {
+            case #selector(cut(_:)):
+                return !ed.selectedText.isEmpty
+            case #selector(paste(_:)):
+                return NSPasteboard.general.string(forType: .string) != nil
+            case #selector(undo(_:)):
+                return ed.canUndo
+            case #selector(redo(_:)):
+                return ed.canRedo
+            case #selector(selectAll(_:)):
+                return !ed.text.isEmpty
+            default:
+                return true
+            }
+        }
+        if let ti = controller?.textInputDelegate {
+            switch action {
+            case #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:)):
+                return ti.canPerformEditMenuAction(action)
+            case #selector(undo(_:)), #selector(UndoManager.undo):
+                return ti.canPerformEditMenuAction(#selector(UndoManager.undo))
+            case #selector(redo(_:)), #selector(UndoManager.redo):
+                return ti.canPerformEditMenuAction(#selector(UndoManager.redo))
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    // MARK: - Lazy NSAccessibility Delegation
+
+    public override func isAccessibilityElement() -> Bool { false }
+    public override func accessibilityRole() -> NSAccessibility.Role? { controller?.accessibilityContainerRole ?? .group }
+    public override func accessibilityLabel() -> String? { controller?.accessibilityPageTitle }
+    public override func accessibilityChildren() -> [Any]? { axBridge.children() }
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? { axBridge.hitTest(point) ?? self }
+    public override var accessibilityFocusedUIElement: Any? { axBridge.focusedElement() ?? self }
+    public override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { axBridge.customRotors() }
+
+    public func setKeyboardFocus(to elementID: String?) {
+        focusIsKeyboardDriven = (elementID != nil)
+        focusedElementID = elementID
+        axBridge.postFocusChanged(for: elementID)
+        requestRender()
+    }
+
+    public func performAccessibilityPress(regionID: String, actionID: String? = nil, centerPt: CGPoint) {
+        let targetAction = actionID ?? regionID
+        guard isActionAllowedByActiveModal(actionID: targetAction) else { return }
+        if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            applyContextMenuResult(menu.activateItem(forActionID: targetAction))
+            return
+        }
+        focusedElementID = regionID
+        controller?.handleAction(id: targetAction, pointPt: centerPt, modifiers: [], clickCount: 1)
+        requestRender()
+    }
+
+    public func presentContextMenu(forActionID actionID: String, atViewPoint pt: CGPoint) -> Bool {
+        guard isActionAllowedByActiveModal(actionID: actionID) else { return false }
+        let hit = lastScene?.hitRegions.first(where: { $0.actionID == actionID || $0.id == actionID })
+        guard let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil), !menu.items.isEmpty else {
+            return false
+        }
+        return openPureMetalContextMenu(menu: menu, at: pt)
+    }
+
+    public func performCarouselStep(sectionID: String, delta: Int) {
+        controller?.handleCarouselStep(sectionID: sectionID, delta: delta)
+        requestRender()
+    }
+
+    public func performSliderStep(actionID: String, delta: Int) {
+        guard isActionAllowedByActiveModal(actionID: actionID) else { return }
+        controller?.handleSliderStep(actionID: actionID, delta: delta)
+        requestRender()
+    }
+
+    public func scrollElementToVisible(id elementID: String) -> Bool {
+        guard let controller else { return false }
+        let scrolled = controller.scrollRegionToVisible(regionID: elementID, viewportPt: bounds.size)
+        if scrolled { requestRender() }
+        return scrolled
+    }
+
+    public func accessibilityCustomActions(for actionID: String, supportsContextMenu: Bool) -> [NSAccessibilityCustomAction] {
+        guard let controller, isActionAllowedByActiveModal(actionID: actionID) else { return [] }
+        let explicit = controller.accessibilityCustomActions(for: actionID)
+        if !explicit.isEmpty {
+            return explicit.map { entry in
+                NSAccessibilityCustomAction(name: entry.name) { [weak self] in
+                    guard let self, self.isActionAllowedByActiveModal(actionID: actionID) else { return false }
+                    return entry.handler()
+                }
+            }
+        }
+        let hit = lastScene?.hitRegions.first(where: { $0.actionID == actionID || $0.id == actionID })
+        guard supportsContextMenu, let menu = controller.contextMenu(at: hit?.screenCenterPt ?? .zero, hit: hit, defaultMenu: nil) else { return [] }
+        var actions: [NSAccessibilityCustomAction] = []
+        for item in menu.items where !item.isSeparatorItem && !item.isHidden && !item.hasSubmenu && item.isEnabled && !item.title.isEmpty {
+            let capturedAction = item.action
+            let capturedTarget = item.target
+            let capturedItem = item
+            actions.append(NSAccessibilityCustomAction(name: item.title) { [weak self] in
+                guard let self, self.isActionAllowedByActiveModal(actionID: actionID) else { return false }
+                if let action = capturedAction {
+                    NSApp.sendAction(action, to: capturedTarget, from: capturedItem)
+                    return true
+                }
+                return false
+            })
+        }
+        return actions
+    }
+
+    public func notifyAccessibilityLayoutChanged() {
+        axBridge.postLayoutChanged()
+    }
+
+    public func postAccessibilityAnnouncement(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        axBridge.postAnnouncement(message, priority: priority)
+    }
+
+    // MARK: - NSDraggingDestination
+
+    private func extractDragPayload(from info: NSDraggingInfo) -> (urls: [URL], strings: [String], pointPt: CGPoint) {
+        let pb = info.draggingPasteboard
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: false]) as? [URL]) ?? []
+        let strings = (pb.readObjects(forClasses: [NSString.self], options: nil) as? [String]) ?? []
+        let pt = convert(info.draggingLocation, from: nil)
+        return (urls, strings, pt)
+    }
+
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        let payload = extractDragPayload(from: sender)
+        let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender(immediateWake: true)
+        return op
+    }
+
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
+        let payload = extractDragPayload(from: sender)
+        let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender()
+        return op
+    }
+
+    public override func draggingExited(_ sender: NSDraggingInfo?) {
+        controller?.handleDragExited()
+        requestRender()
+    }
+
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let controller, !controller.acceptedDragTypes.isEmpty else { return false }
+        let payload = extractDragPayload(from: sender)
+        let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
+        requestRender(immediateWake: true)
+        return ok
+    }
+}
+#endif

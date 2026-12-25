@@ -392,19 +392,67 @@ public extension ZeroKitPageController {
     func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool { false }
 }
 
+/// Installs macOS native `NSFontDescriptor.withDesign` resolution into `ZeroKitFontRegistry`
+/// so `ZeroKitFontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
+/// Apple SF Mono, New York, and SF Pro Rounded while keeping `ZeroKitCore` 100% AppKit-free.
+public enum MacFontResolver {
+    public static func installIfNeeded() {
+        ZeroKitFontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
+            let nsWeight = NSFont.Weight(rawValue: weight)
+            let base = NSFont.systemFont(ofSize: sizePt, weight: nsWeight)
+            let nsDesign: NSFontDescriptor.SystemDesign
+            switch design {
+            case .default: nsDesign = .default
+            case .monospaced: nsDesign = .monospaced
+            case .serif: nsDesign = .serif
+            case .rounded: nsDesign = .rounded
+            }
+            if nsDesign == .default {
+                return base as CTFont
+            }
+            if let designed = base.fontDescriptor.withDesign(nsDesign),
+               let resolved = NSFont(descriptor: designed, size: sizePt) {
+                return resolved as CTFont
+            }
+            return base as CTFont
+        }
+    }
+}
+
 /// macOS SF Symbols rasterizer plugged into `ZeroKitCore.GlyphAtlas` without importing AppKit in Core.
 public enum MacSymbolRasterizer {
-    public static let rasterizer: SymbolRasterizer = { name, pointSize, role, scale in
-        let weight: NSFont.Weight
+    private static func nsWeight(for role: FontRole) -> NSFont.Weight {
         switch role {
-        case .regular, .italic, .mono, .serifRegular: weight = .regular
-        case .medium, .monoMedium, .serifMedium: weight = .medium
-        case .semibold, .serifSemibold: weight = .semibold
-        case .bold, .serifBold: weight = .bold
-        case .heavy: weight = .heavy
+        case .regular, .italic, .mono, .serifRegular: return .regular
+        case .medium, .monoMedium, .serifMedium: return .medium
+        case .semibold, .serifSemibold: return .semibold
+        case .bold, .serifBold: return .bold
+        case .heavy: return .heavy
         }
-        let cfg = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-            .applying(.preferringMonochrome())
+    }
+
+    private static func nsColor(from c: SIMD4<Float>) -> NSColor {
+        NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+    }
+
+    public static let rasterizer: SymbolRasterizer = { name, pointSize, role, scale in
+        styledRasterizer(name, pointSize, role, scale, .monochrome)
+    }
+
+    public static let styledRasterizer: StyledSymbolRasterizer = { name, pointSize, role, scale, mode in
+        let baseCfg = NSImage.SymbolConfiguration(pointSize: pointSize, weight: nsWeight(for: role))
+        let cfg: NSImage.SymbolConfiguration
+        switch mode {
+        case .monochrome:
+            cfg = baseCfg.applying(.preferringMonochrome())
+        case .hierarchical(let primary):
+            cfg = baseCfg.applying(NSImage.SymbolConfiguration(hierarchicalColor: nsColor(from: primary)))
+        case .palette(let colors):
+            let nsColors = colors.isEmpty ? [NSColor.labelColor] : colors.map(nsColor(from:))
+            cfg = baseCfg.applying(NSImage.SymbolConfiguration(paletteColors: nsColors))
+        case .multicolor:
+            cfg = baseCfg.applying(.preferringMulticolor())
+        }
         guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) else {
             return nil
         }

@@ -15,7 +15,7 @@ import Foundation
 ///     (mode 3) Fast analytical 2D `erf` Gaussian drop shadow approximation
 /// - `glyphQuadVertex` / `glyphQuadFragment` — Subpixel-crisp Retina CoreText + SF Symbols + full-color Emoji renderer.
 public enum ZeroKitShaderSource {
-    public static let source: String = #"""
+    public static let sharedHeaderAndMath: String = #"""
 #include <metal_stdlib>
 using namespace metal;
 
@@ -234,6 +234,7 @@ struct GlyphVertexOut {
     float isColorGlyph;
     float isR8Mono;
     float vibrancyMode;
+    float4 styleAux;
 };
 
 // ============================================================================
@@ -401,6 +402,97 @@ inline float3 ycbcrToDisplayP3(float y, float2 cbcr) {
 // Pass 0: Fullscreen Triangle, Generic Backdrop & 6-Mip 13-Tap Blur Pyramid
 // ============================================================================
 
+// IEEE-754 bitwise finite guard (immune to fast-math assumptions; prevents single NaN/Inf texels from poisoning blur pyramid)
+inline float4 zkSanitize4(float4 v, float4 fallback = float4(0.0, 0.0, 0.0, 1.0)) {
+    bool4 finiteMask = (as_type<uint4>(v) & uint4(0x7F800000u)) != uint4(0x7F800000u);
+    return select(fallback, v, finiteMask);
+}
+
+// 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
+
+inline float appleBlurRadiusToLod(float rPt) {
+    // Converts logical point blur radius to 0.25x Retina mip-0 LOD scale (0.80x factor).
+    float r = rPt * 0.80;
+    float eff = (r < 2.0) ? (r * 0.5 + 1.0) : r;
+    return max(0.0, log2(max(eff, 1e-6)));
+}
+
+inline float appleRefractionOffset(float negD, float invHeight, float amount) {
+    float t = saturate(negD * invHeight);
+    float s = saturate(sqrt(max(0.0, t * (2.0 - t))));
+    return amount - amount * s;
+}
+
+inline float appleApproxErfcHalf(float x) {
+    float t = saturate(x * 0.25 + 0.5) * 4.0 - 2.0;
+    float t2 = t * t;
+    float p = fma(0.00295448, t2, -0.0344543);
+    p = fma(p, t2, 0.168213);
+    p = fma(p, t2, -0.560546);
+    return fma(p, t, 0.5);
+}
+
+inline float3 appleApplyMaxLuma(float3 rgb, float maxLumaComplement) {
+    if (maxLumaComplement <= 0.0) return rgb;
+    float luma = dot(float3(0.2126, 0.7152, 0.0722), rgb);
+    float k = saturate(1.0 - luma * maxLumaComplement);
+    float satBoost = 1.0 + 0.3 * (1.0 - k);
+    return mix(float3(luma * k), rgb * k, float3(satBoost));
+}
+
+// Decoupled luminance/chrominance color matrix:
+// W and B scale luminance; S scales chrominance directly (prevents Light Mode washout).
+inline float3 appleApplyGlassMatrix(float3 rgb, float W, float B, float S, float4 fill) {
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    float3 chroma = rgb - float3(luma);
+    float fa = fill.a;
+    return (1.0 - fa) * (float3(B + (W - B) * luma) + S * chroma) + fa * fill.rgb;
+}
+
+// Vibrant specular rim color matrix (extended [-0.75, 1.0] range for peak catch-light parity).
+inline float3 appleVibrantRimColor(float3 dst) {
+    return clamp(float3(
+        dot(dst, float3( 1.1202, -0.1894, -0.0190)) + 0.1471,
+        dot(dst, float3(-0.0563,  0.9871, -0.0191)) + 0.1471,
+        dot(dst, float3(-0.0563, -0.1893,  1.1574)) + 0.1471
+    ), float3(-0.75), float3(1.0));
+}
+
+struct LiquidFieldUniforms {
+    float4 meta;                // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
+    float4 shapes[10];          // cx, cy, halfW, halfH (pt)
+    float4 radii[10];           // radiusPt, sinA, cosA, jiggleScale
+    float4 ripples[3];          // xy: centerPt, z: age, w: amplitude
+    float4 style;               // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
+};
+
+inline float evalLiquidFieldSDF(float2 pPt, constant LiquidFieldUniforms& lf, thread float& outMeniscus) {
+    int count = min(10, int(lf.meta.x + 0.5));
+    float k = max(lf.meta.y, 1.0);
+    float d = 1e6;
+    float men = 0.0;
+    for (int i = 0; i < count; ++i) {
+        float4 sh = lf.shapes[i];
+        float4 rd = lf.radii[i];
+        float2 q = pPt - sh.xy;
+        if (abs(rd.y) > 1e-4) {
+            q = float2(q.x * rd.z + q.y * rd.y, -q.x * rd.y + q.y * rd.z);
+        }
+        float di = appleSupercircleSDF(q, max(sh.zw, float2(1.0)), rd.x).x;
+        if (i == 0) {
+            d = di;
+        } else {
+            float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
+            men = max(men, 4.0 * h * (1.0 - h));
+            d = mix(di, d, h) - k * h * (1.0 - h);
+        }
+    }
+    outMeniscus = men;
+    return d;
+}
+"""#
+
+    public static let sharedCorePasses: String = #"""
 vertex FullscreenOut fullscreenVertex(uint vid [[vertex_id]]) {
     float2 pos[3] = {
         float2(-1.0, -1.0),
@@ -416,79 +508,6 @@ vertex FullscreenOut fullscreenVertex(uint vid [[vertex_id]]) {
     out.position = float4(pos[vid], 0.0, 1.0);
     out.uv = uv[vid];
     return out;
-}
-
-fragment float4 livingBackdropFragment(
-    FullscreenOut in [[stage_in]],
-    constant BackdropUniforms& u [[buffer(0)]]
-) {
-    float2 px = in.uv * u.resolution;
-    float3 dither = tpdfDither3(px);
-    float3 base = u.baseColor.rgb;
-    float outAlpha = saturate(u.baseColor.a);
-    if (outAlpha <= 0.001) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-
-    float3 modernCol;
-    if (u.style < 0.5) {
-        modernCol = base;
-    } else {
-        float aspect = u.resolution.x / max(u.resolution.y, 1.0);
-        float2 p = (in.uv - 0.5) * float2(aspect, 1.0);
-        if (u.style > 2.5) {
-            if (u.lightMode > 0.5) {
-                float3 bgBase = float3(0.925, 0.935, 0.960);
-                float3 washA = float3(0.80, 0.87, 0.98);
-                float3 washB = float3(0.86, 0.85, 0.96);
-                float w1 = exp(-dot(p - float2(-0.46, -0.28), p - float2(-0.46, -0.28)) * 1.65);
-                float w2 = exp(-dot(p - float2( 0.48,  0.30), p - float2( 0.48,  0.30)) * 1.55);
-                modernCol = mix(bgBase, washA, w1 * 0.55);
-                modernCol = mix(modernCol, washB, w2 * 0.42);
-                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
-                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
-                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
-                float grid = max(lineX, lineY);
-                float cross = lineX * lineY;
-                float arc = 1.0 - smoothstep(0.0, 0.018, abs(length(p - float2(0.0, 0.72)) - 0.96));
-                modernCol = mix(modernCol, float3(0.24, 0.30, 0.44), grid * 0.11 + cross * 0.12 + arc * 0.08);
-            } else {
-                float3 bgBase = float3(0.042, 0.049, 0.072);
-                float3 cobalt = float3(0.095, 0.215, 0.440);
-                float3 arctic = float3(0.055, 0.245, 0.320);
-                float3 indigo = float3(0.165, 0.125, 0.340);
-                float w1 = exp(-dot(p - float2(-0.52, -0.32), p - float2(-0.52, -0.32)) * 1.65);
-                float w2 = exp(-dot(p - float2( 0.50,  0.26), p - float2( 0.50,  0.26)) * 1.55);
-                float w3 = exp(-dot(p - float2( 0.08, -0.45), p - float2( 0.08, -0.45)) * 2.10);
-                modernCol = mix(bgBase, cobalt, w1 * 0.72 * u.intensity);
-                modernCol = mix(modernCol, arctic, w2 * 0.55 * u.intensity);
-                modernCol = mix(modernCol, indigo, w3 * 0.44 * u.intensity);
-                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
-                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
-                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
-                float grid = max(lineX, lineY);
-                float cross = lineX * lineY;
-                float arc1 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 0.96));
-                float arc2 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 1.24));
-                modernCol = mix(modernCol, float3(0.66, 0.78, 0.98), grid * 0.10 + cross * 0.14 + (arc1 + arc2) * 0.085);
-            }
-        } else if (u.style > 1.5) {
-            float a1 = exp(-dot(p - float2(-0.42, -0.24), p - float2(-0.42, -0.24)) * 1.7);
-            float a2 = exp(-dot(p - float2( 0.44,  0.22), p - float2( 0.44,  0.22)) * 1.6);
-            modernCol = base;
-            modernCol = mix(modernCol, u.accentA.rgb, a1 * 0.24 * u.intensity);
-            modernCol = mix(modernCol, u.accentB.rgb, a2 * 0.20 * u.intensity);
-        } else {
-            float field = sin(p.x * 2.1) * cos(p.y * 1.8) + 0.45 * sin(p.x * 3.2 - p.y * 2.5);
-            float band = 1.0 - smoothstep(0.0, 0.055, abs(fract(field * 1.5) - 0.5));
-            float wash = smoothstep(-0.9, 1.1, field);
-            modernCol = mix(base, mix(base, u.accentA.rgb, 0.14 * u.intensity), wash);
-            modernCol = mix(modernCol, mix(base, u.accentB.rgb, 0.18 * u.intensity), band * 0.14 * u.intensity);
-        }
-    }
-
-    float3 c = saturate(modernCol + dither);
-    return float4(c * outAlpha, outAlpha);
 }
 
 // Dual-tone C2-quintic stretched radial GPU Aurora backdrop with PCG32 + TPDF micro-dither.
@@ -536,13 +555,7 @@ fragment float4 auroraBackgroundFragment(
 }
 
 // 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
-// IEEE-754 bitwise finite guard (immune to fast-math assumptions; prevents single NaN/Inf texels from poisoning blur pyramid)
-inline float4 zkSanitize4(float4 v, float4 fallback = float4(0.0, 0.0, 0.0, 1.0)) {
-    bool4 finiteMask = (as_type<uint4>(v) & uint4(0x7F800000u)) != uint4(0x7F800000u);
-    return select(fallback, v, finiteMask);
-}
 
-// 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
 fragment float4 appleBlurCopyFragment(
     FullscreenOut in [[stage_in]],
     texture2d<float> srcTex [[texture(0)]],
@@ -707,6 +720,196 @@ fragment float4 liveCutoutFragment(
     }
     if (mask <= 0.001) discard_fragment();
     return float4(0.0, 0.0, 0.0, mask * u.opacity);
+}
+
+struct _ZKEffectQuadUniforms {
+    float4 rectNorm;
+    float2 viewportPx;
+};
+
+struct ZeroKitEffectVertexOut {
+    float4 position [[position]];
+    float2 uv;
+    float2 pixelPos;
+};
+
+vertex ZeroKitEffectVertexOut _zkEffectQuadVertex(
+    uint vid [[vertex_id]],
+    constant _ZKEffectQuadUniforms& quad [[buffer(0)]]
+) {
+    constexpr float2 kCorners[6] = {
+        float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),
+        float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
+    };
+    float2 c = kCorners[vid];
+    float2 normPos = quad.rectNorm.xy + c * quad.rectNorm.zw;
+    float2 ndc = float2(normPos.x * 2.0 - 1.0, 1.0 - normPos.y * 2.0);
+    ZeroKitEffectVertexOut out;
+    out.position = float4(ndc, 0.0, 1.0);
+    out.uv = c;
+    out.pixelPos = normPos * quad.viewportPx;
+    return out;
+}
+"""#
+
+    public static let uiSolidFragmentSource: String = #"""
+// ============================================================================
+// Specialized Lean PSO: Mode 0 Solid / Gradient / Border SDF UI Quads
+// Single shared Mode 0 implementation called by both `uiSolidFragment` and `uiSurfaceFragment`
+// so specialized fast-path and general-path rendering are bit-for-bit identical!
+// ============================================================================
+
+inline float4 evaluateMode0SolidUI(UIVertexOut in) {
+    float2 halfSize = in.rect.zw * 0.5;
+    float radius = in.params0.x;
+    float borderW = in.params0.y;
+    float opacity = in.params0.w;
+
+    // Exact unrounded borderless fast-path (crisp 1px hairlines, zero adjacent-cell AA seams)
+    if (radius < 0.25 && borderW <= 0.05 && in.params2.y < 0.5) {
+        float gradMode = in.params1.y;
+        float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+        float gradT = uvLocal.y;
+        if (gradMode > 3.5) {
+            gradT = uvLocal.y * uvLocal.y * (3.0 - 2.0 * uvLocal.y);
+        } else if (gradMode > 2.5) {
+            gradT = saturate((uvLocal.y - 0.5) * 2.0);
+        } else if (gradMode > 1.5) {
+            gradT = (uvLocal.x + uvLocal.y) * 0.5;
+        } else if (gradMode > 0.5) {
+            gradT = uvLocal.x;
+        }
+        float4 fill = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
+        if (in.fillColorBottom.a >= 0.0) {
+            float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) / 255.0;
+            fill.rgb = max(fill.rgb + dither, float3(0.0));
+            fill.a = saturate(fill.a + dither);
+        }
+        return float4(max(fill.rgb, float3(0.0)), fill.a * opacity);
+    }
+
+    float backing0 = max(in.params1.w, 1.0);
+    float d;
+    if (in.params2.x > 0.5 && radius > 0.5) {
+        d = appleSupercircleSDF(in.localPos / backing0, halfSize / backing0, radius / backing0).x * backing0;
+    } else {
+        d = sdRoundedRect(in.localPos, halfSize, radius);
+    }
+    float aa = max(fwidth(d), 0.75);
+    float shapeMask = 1.0 - smoothstep(-aa * 0.55, aa * 0.55, d);
+    if (shapeMask <= 0.001) discard_fragment();
+
+    float gradMode = in.params1.y;
+    float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+    float gradT = uvLocal.y;
+    if (gradMode > 3.5) {
+        gradT = uvLocal.y * uvLocal.y * (3.0 - 2.0 * uvLocal.y);
+    } else if (gradMode > 2.5) {
+        gradT = saturate((uvLocal.y - 0.5) * 2.0);
+    } else if (gradMode > 1.5) {
+        gradT = saturate((uvLocal.x + uvLocal.y) * 0.5);
+    } else if (gradMode > 0.5) {
+        gradT = uvLocal.x;
+    }
+    float4 fill = in.fillColorBottom.a >= 0.0 ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
+    float3 rgb = fill.rgb;
+    float alpha = fill.a;
+
+    if (borderW > 0.05 && in.borderColor.a > 0.001) {
+        float borderMask = 1.0 - smoothstep(0.0, aa, abs(d + borderW * 0.5) - borderW * 0.5);
+        float bA = borderMask * in.borderColor.a;
+        float outA = bA + alpha * (1.0 - bA);
+        rgb = (outA > 1e-5) ? (in.borderColor.rgb * bA + rgb * alpha * (1.0 - bA)) / outA : float3(0.0);
+        alpha = outA;
+    }
+
+    if (in.fillColorBottom.a >= 0.0) {
+        rgb = max(rgb + tpdfDither3(in.position.xy), float3(0.0));
+    }
+
+    return float4(rgb, alpha * shapeMask * opacity);
+}
+
+fragment float4 uiSolidFragment(UIVertexOut in [[stage_in]]) {
+    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
+        discard_fragment();
+    }
+    return evaluateMode0SolidUI(in);
+}
+"""#
+
+    public static let coreBody: String = #"""
+fragment float4 livingBackdropFragment(
+    FullscreenOut in [[stage_in]],
+    constant BackdropUniforms& u [[buffer(0)]]
+) {
+    float2 px = in.uv * u.resolution;
+    float3 dither = tpdfDither3(px);
+    float3 base = u.baseColor.rgb;
+    float outAlpha = saturate(u.baseColor.a);
+    if (outAlpha <= 0.001) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    float3 modernCol;
+    if (u.style < 0.5) {
+        modernCol = base;
+    } else {
+        float aspect = u.resolution.x / max(u.resolution.y, 1.0);
+        float2 p = (in.uv - 0.5) * float2(aspect, 1.0);
+        if (u.style > 2.5) {
+            if (u.lightMode > 0.5) {
+                float3 bgBase = float3(0.925, 0.935, 0.960);
+                float3 washA = float3(0.80, 0.87, 0.98);
+                float3 washB = float3(0.86, 0.85, 0.96);
+                float w1 = exp(-dot(p - float2(-0.46, -0.28), p - float2(-0.46, -0.28)) * 1.65);
+                float w2 = exp(-dot(p - float2( 0.48,  0.30), p - float2( 0.48,  0.30)) * 1.55);
+                modernCol = mix(bgBase, washA, w1 * 0.55);
+                modernCol = mix(modernCol, washB, w2 * 0.42);
+                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
+                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
+                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
+                float grid = max(lineX, lineY);
+                float cross = lineX * lineY;
+                float arc = 1.0 - smoothstep(0.0, 0.018, abs(length(p - float2(0.0, 0.72)) - 0.96));
+                modernCol = mix(modernCol, float3(0.24, 0.30, 0.44), grid * 0.11 + cross * 0.12 + arc * 0.08);
+            } else {
+                float3 bgBase = float3(0.042, 0.049, 0.072);
+                float3 cobalt = float3(0.095, 0.215, 0.440);
+                float3 arctic = float3(0.055, 0.245, 0.320);
+                float3 indigo = float3(0.165, 0.125, 0.340);
+                float w1 = exp(-dot(p - float2(-0.52, -0.32), p - float2(-0.52, -0.32)) * 1.65);
+                float w2 = exp(-dot(p - float2( 0.50,  0.26), p - float2( 0.50,  0.26)) * 1.55);
+                float w3 = exp(-dot(p - float2( 0.08, -0.45), p - float2( 0.08, -0.45)) * 2.10);
+                modernCol = mix(bgBase, cobalt, w1 * 0.72 * u.intensity);
+                modernCol = mix(modernCol, arctic, w2 * 0.55 * u.intensity);
+                modernCol = mix(modernCol, indigo, w3 * 0.44 * u.intensity);
+                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
+                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
+                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
+                float grid = max(lineX, lineY);
+                float cross = lineX * lineY;
+                float arc1 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 0.96));
+                float arc2 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 1.24));
+                modernCol = mix(modernCol, float3(0.66, 0.78, 0.98), grid * 0.10 + cross * 0.14 + (arc1 + arc2) * 0.085);
+            }
+        } else if (u.style > 1.5) {
+            float a1 = exp(-dot(p - float2(-0.42, -0.24), p - float2(-0.42, -0.24)) * 1.7);
+            float a2 = exp(-dot(p - float2( 0.44,  0.22), p - float2( 0.44,  0.22)) * 1.6);
+            modernCol = base;
+            modernCol = mix(modernCol, u.accentA.rgb, a1 * 0.24 * u.intensity);
+            modernCol = mix(modernCol, u.accentB.rgb, a2 * 0.20 * u.intensity);
+        } else {
+            float field = sin(p.x * 2.1) * cos(p.y * 1.8) + 0.45 * sin(p.x * 3.2 - p.y * 2.5);
+            float band = 1.0 - smoothstep(0.0, 0.055, abs(fract(field * 1.5) - 0.5));
+            float wash = smoothstep(-0.9, 1.1, field);
+            modernCol = mix(base, mix(base, u.accentA.rgb, 0.14 * u.intensity), wash);
+            modernCol = mix(modernCol, mix(base, u.accentB.rgb, 0.18 * u.intensity), band * 0.14 * u.intensity);
+        }
+    }
+
+    float3 c = saturate(modernCol + dither);
+    return float4(c * outAlpha, outAlpha);
 }
 
 // ============================================================================
@@ -1002,87 +1205,6 @@ vertex UIVertexOut uiSurfaceVertex(
 // ============================================================================
 // Calibrated Liquid Glass Optical Helpers (macOS 26/27 Visual Parity)
 // ============================================================================
-
-inline float appleBlurRadiusToLod(float rPt) {
-    // Converts logical point blur radius to 0.25x Retina mip-0 LOD scale (0.80x factor).
-    float r = rPt * 0.80;
-    float eff = (r < 2.0) ? (r * 0.5 + 1.0) : r;
-    return max(0.0, log2(max(eff, 1e-6)));
-}
-
-inline float appleRefractionOffset(float negD, float invHeight, float amount) {
-    float t = saturate(negD * invHeight);
-    float s = saturate(sqrt(max(0.0, t * (2.0 - t))));
-    return amount - amount * s;
-}
-
-inline float appleApproxErfcHalf(float x) {
-    float t = saturate(x * 0.25 + 0.5) * 4.0 - 2.0;
-    float t2 = t * t;
-    float p = fma(0.00295448, t2, -0.0344543);
-    p = fma(p, t2, 0.168213);
-    p = fma(p, t2, -0.560546);
-    return fma(p, t, 0.5);
-}
-
-inline float3 appleApplyMaxLuma(float3 rgb, float maxLumaComplement) {
-    if (maxLumaComplement <= 0.0) return rgb;
-    float luma = dot(float3(0.2126, 0.7152, 0.0722), rgb);
-    float k = saturate(1.0 - luma * maxLumaComplement);
-    float satBoost = 1.0 + 0.3 * (1.0 - k);
-    return mix(float3(luma * k), rgb * k, float3(satBoost));
-}
-
-// Decoupled luminance/chrominance color matrix:
-// W and B scale luminance; S scales chrominance directly (prevents Light Mode washout).
-inline float3 appleApplyGlassMatrix(float3 rgb, float W, float B, float S, float4 fill) {
-    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    float3 chroma = rgb - float3(luma);
-    float fa = fill.a;
-    return (1.0 - fa) * (float3(B + (W - B) * luma) + S * chroma) + fa * fill.rgb;
-}
-
-// Vibrant specular rim color matrix (extended [-0.75, 1.0] range for peak catch-light parity).
-inline float3 appleVibrantRimColor(float3 dst) {
-    return clamp(float3(
-        dot(dst, float3( 1.1202, -0.1894, -0.0190)) + 0.1471,
-        dot(dst, float3(-0.0563,  0.9871, -0.0191)) + 0.1471,
-        dot(dst, float3(-0.0563, -0.1893,  1.1574)) + 0.1471
-    ), float3(-0.75), float3(1.0));
-}
-
-struct LiquidFieldUniforms {
-    float4 meta;                // x: count (0..10), y: smoothKPt, z: frost (0..1), w: rippleCount (0..3)
-    float4 shapes[10];          // cx, cy, halfW, halfH (pt)
-    float4 radii[10];           // radiusPt, sinA, cosA, jiggleScale
-    float4 ripples[3];          // xy: centerPt, z: age, w: amplitude
-    float4 style;               // x: lightMode, y: time, z: chromaStrength, w: shadowStrength
-};
-
-inline float evalLiquidFieldSDF(float2 pPt, constant LiquidFieldUniforms& lf, thread float& outMeniscus) {
-    int count = min(10, int(lf.meta.x + 0.5));
-    float k = max(lf.meta.y, 1.0);
-    float d = 1e6;
-    float men = 0.0;
-    for (int i = 0; i < count; ++i) {
-        float4 sh = lf.shapes[i];
-        float4 rd = lf.radii[i];
-        float2 q = pPt - sh.xy;
-        if (abs(rd.y) > 1e-4) {
-            q = float2(q.x * rd.z + q.y * rd.y, -q.x * rd.y + q.y * rd.z);
-        }
-        float di = appleSupercircleSDF(q, max(sh.zw, float2(1.0)), rd.x).x;
-        if (i == 0) {
-            d = di;
-        } else {
-            float h = clamp(0.5 + 0.5 * (di - d) / k, 0.0, 1.0);
-            men = max(men, 4.0 * h * (1.0 - h));
-            d = mix(di, d, h) - k * h * (1.0 - h);
-        }
-    }
-    outMeniscus = men;
-    return d;
-}
 
 fragment float4 uiSurfaceFragment(
     UIVertexOut in [[stage_in]],
@@ -2230,27 +2352,9 @@ fragment float4 uiSurfaceFragment(
         return float4(saturate(tinted + dither), mask * opacity);
     }
 
-    // Fast-path for unrounded borderless solid/gradient quads (hairlines, cells, backdrop scrims)
+    // Fast-path for unrounded borderless solid/gradient quads (shared verbatim with `uiSolidFragment`)
     if (mode <= 0.5 && radius < 0.25 && borderW <= 0.05 && in.params2.y < 0.5) {
-        float gradMode = in.params1.y;
-        float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
-        float gradT = uvLocal.y;
-        if (gradMode > 3.5) {
-            gradT = uvLocal.y * uvLocal.y * (3.0 - 2.0 * uvLocal.y);
-        } else if (gradMode > 2.5) {
-            gradT = saturate((uvLocal.y - 0.5) * 2.0);
-        } else if (gradMode > 1.5) {
-            gradT = (uvLocal.x + uvLocal.y) * 0.5;
-        } else if (gradMode > 0.5) {
-            gradT = uvLocal.x;
-        }
-        float4 fill = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
-        if (in.fillColorBottom.a >= 0.0) {
-            float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) / 255.0;
-            fill.rgb = max(fill.rgb + dither, float3(0.0));
-            fill.a = saturate(fill.a + dither);
-        }
-        return float4(max(fill.rgb, float3(0.0)), fill.a * opacity);
+        return evaluateMode0SolidUI(in);
     }
 
     // Mode 1: Calibrated macOS 26/27 Liquid Glass Shader
@@ -2647,48 +2751,8 @@ fragment float4 uiSurfaceFragment(
         return float4(saturate(faceRGB + dither), bodyAlphaScale * coverage * opacity);
     }
 
-    float backing0 = max(in.params1.w, 1.0);
-    float d;
-    if (in.params2.x > 0.5 && radius > 0.5) {
-        d = appleSupercircleSDF(in.localPos / backing0, halfSize / backing0, radius / backing0).x * backing0;
-    } else {
-        d = sdRoundedRect(in.localPos, halfSize, radius);
-    }
-    float aa = max(fwidth(d), 0.75);
-    float shapeMask = 1.0 - smoothstep(-aa * 0.55, aa * 0.55, d);
-    if (shapeMask <= 0.001) discard_fragment();
-
     // Mode 0: Solid / directional gradient SDF primitive + Porter-Duff straight-alpha border
-    float gradMode = in.params1.y;
-    float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
-    float gradT = uvLocal.y;
-    if (gradMode > 3.5) {
-        // C1-continuous cubic ease-in-out (zero derivative at both endpoints — eliminates Mach-band seams)
-        gradT = uvLocal.y * uvLocal.y * (3.0 - 2.0 * uvLocal.y);
-    } else if (gradMode > 2.5) {
-        gradT = saturate((uvLocal.y - 0.5) * 2.0);
-    } else if (gradMode > 1.5) {
-        gradT = saturate((uvLocal.x + uvLocal.y) * 0.5);
-    } else if (gradMode > 0.5) {
-        gradT = uvLocal.x;
-    }
-    float4 fill = in.fillColorBottom.a >= 0.0 ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
-    float3 rgb = fill.rgb;
-    float alpha = fill.a;
-
-    if (borderW > 0.05 && in.borderColor.a > 0.001) {
-        float borderMask = 1.0 - smoothstep(0.0, aa, abs(d + borderW * 0.5) - borderW * 0.5);
-        float bA = borderMask * in.borderColor.a;
-        float outA = bA + alpha * (1.0 - bA);
-        rgb = (outA > 1e-5) ? (in.borderColor.rgb * bA + rgb * alpha * (1.0 - bA)) / outA : float3(0.0);
-        alpha = outA;
-    }
-
-    if (in.fillColorBottom.a >= 0.0) {
-        rgb = max(rgb + tpdfDither3(in.position.xy), float3(0.0));
-    }
-
-    return float4(rgb, alpha * shapeMask * opacity);
+    return evaluateMode0SolidUI(in);
 }
 
 // ============================================================================
@@ -2794,6 +2858,7 @@ vertex GlyphVertexOut glyphQuadVertex(
     out.isColorGlyph = g.flags.x;
     out.isR8Mono = g.flags.y;
     out.vibrancyMode = g.flags.z;
+    out.styleAux = float4(0.0);
     return out;
 }
 
@@ -2838,4 +2903,9 @@ fragment float4 glyphQuadFragment(
     }
 }
 """#
+
+    /// Canonical complete `ZeroKitCore` MSL shader source composed from modular shared sections.
+    public static let source: String =
+        sharedHeaderAndMath + "\n" + sharedCorePasses + "\n" + uiSolidFragmentSource + "\n" + coreBody
+
 }

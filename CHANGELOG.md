@@ -2,6 +2,22 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.4.0] — 2026-12-25
+
+- **Modular Single-Source-of-Truth MSL Shaders & Specialized `uiSolidFragment` PSO:**
+  - Modularized `ZeroKitShaderSource` into composable public sections (`sharedHeaderAndMath`, `sharedCorePasses`, `uiSolidFragmentSource`, `coreBody`) and deduplicated `ShowcaseShaders.swift` to inherit Core's shared structs, SDF math, Liquid Glass math, 6-mip blur pyramid, scroll-edge pocket, aurora, cutout, and solid UI shaders directly (**-739 duplicated MSL lines**).
+  - Added a lean specialized `uiSolidFragment` PSO (`CompositorSharedResources.uiSolidPipeline`) with zero texture bindings and minimal register pressure, automatically batch-routed in `Compositor.encodeLayer` for Mode 0 solid/gradient/border UI runs whenever `RenderScene.allowFastSolidUIPath` is enabled.
+  - Added zero-runtime-compile precompiled `MTLLibrary` & `MTLBinaryArchive` initializers to `ZeroKitShaderEffect` and `ZeroKitComputeKernel`.
+- **First-Class Typography, Custom Fonts, Multi-Tone SF Symbols, & Rich Attributed Text (`ZeroKitTypography`):**
+  - Added `ZeroKitFontDescriptor` (custom `.ttf`/`.otf` family names, real Apple **SF Mono**, **New York**, & **SF Pro Rounded** system designs, variable-font axes, italic, and OpenType tabular numerals `tnum`) and process-scoped `ZeroKitFontRegistry` (`registerFont(at:)` / `registerFont(data:)`).
+  - Added pure-`ZeroKitCore` `ZeroKitAttributedText`, `ZeroKitTextSpan`, `ZeroKitAttributedLayout`, and `RenderContext.drawAttributedText(...)` with mixed fonts, colors, inline background pills, underlines, strikethroughs, and hit-testable link rects.
+  - Added `ZeroKitSymbolRenderingMode` (`.monochrome`, `.hierarchical`, `.palette`, `.multicolor`) with `StyledSymbolRasterizer` wired in both `ZeroKitMac` (`MacSymbolRasterizer`) and `ZeroKitIOS` (`IOSSymbolRasterizer`) onto `.rgba8Unorm` color atlas pages.
+- **O(log P) Indexed Piece Table & Lab3 Cache Hygiene:**
+  - Upgraded `ZeroKitTextBuffer` (`locate`, `substring`, `lineStartOffset`, `lineAndColumn`) from linear piece scans to a lazily-maintained O(log P) cumulative prefix-sum index.
+  - Fixed `Lab3_Markdown100MB`'s `measuredHeights` eviction loop so evicted blocks invalidate `chunks[c].exactSynced` and resync chunk prefix heights cleanly.
+- **Clean Monolith Decompositions (Zero Breaking API Changes):**
+  - Split `Compositor.swift` (`Compositor.swift` + `CompositorSharedResources.swift`), `RenderContext.swift` (`RenderContextTypes.swift` + `RenderContext.swift` + `RenderContext+Vectors.swift`), `ZeroKitCanvasView.swift` (`ZeroKitCanvasView.swift` + `ZeroKitCanvasView+TextAndAX.swift`), and `ZeroKitCLI` (`ZeroKitCLI.swift` + `BlueprintRegistry.swift` + `ProjectScaffolder.swift`).
+
 ## [0.3.0] — 2026-12-25
 
 - **Universal First-Party `ZeroKitAgentInspect` (`ZeroKitMac` + `zerokit init`):**

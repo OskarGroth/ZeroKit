@@ -1,0 +1,979 @@
+import CoreGraphics
+import Darwin
+import Foundation
+import Metal
+import QuartzCore
+import simd
+
+/// Zero-allocation 128-frame rolling ring buffer tracking real `CAMetalDrawable.presentedTime`
+/// cadence, `nextDrawable()` wait stalls, CPU encode time, and GPU execution time.
+public struct FrameTimingSample: Sendable {
+    public var cpuMs: Double = 0
+    public var gpuMs: Double = 0
+    public var drawableWaitMs: Double = 0
+    public var presentedIntervalMs: Double = 0
+    public var dropped: Bool = false
+
+    public init(cpuMs: Double = 0, gpuMs: Double = 0, drawableWaitMs: Double = 0, presentedIntervalMs: Double = 0, dropped: Bool = false) {
+        self.cpuMs = cpuMs
+        self.gpuMs = gpuMs
+        self.drawableWaitMs = drawableWaitMs
+        self.presentedIntervalMs = presentedIntervalMs
+        self.dropped = dropped
+    }
+}
+
+public struct FrameTimingSummary: Sendable {
+    public var sampleCount: Int = 0
+    public var p50PresentedMs: Double = 0
+    public var p95PresentedMs: Double = 0
+    public var p99PresentedMs: Double = 0
+    public var avgGpuMs: Double = 0
+    public var p95GpuMs: Double = 0
+    public var maxDrawableWaitMs: Double = 0
+    public var droppedFrames: Int = 0
+
+    public init() {}
+}
+
+public final class FrameTimingRing {
+    private let lock = NSLock()
+    private var samples: [FrameTimingSample]
+    private var writeIndex: Int = 0
+    private var totalSubmissions: UInt64 = 0
+    private var slotGenerations: [UInt64]
+    private var count: Int = 0
+    private var lastPresentedTime: CFTimeInterval = 0
+    private var totalDropped: Int = 0
+
+    public init(capacity: Int = 128) {
+        let cap = max(16, capacity)
+        self.samples = Array(repeating: FrameTimingSample(), count: cap)
+        self.slotGenerations = Array(repeating: 0, count: cap)
+    }
+
+    /// Reserves a ring slot for an in-flight command buffer so its asynchronous GPU completion
+    /// handler records `gpuMs` onto the exact frame that submitted it (even when pipelined).
+    public func reserveSubmissionSlot() -> (index: Int, generation: UInt64) {
+        lock.lock()
+        let idx = writeIndex
+        totalSubmissions &+= 1
+        let gen = totalSubmissions
+        samples[idx] = FrameTimingSample()
+        slotGenerations[idx] = gen
+        writeIndex = (writeIndex + 1) % samples.count
+        if count < samples.count { count += 1 }
+        lock.unlock()
+        return (idx, gen)
+    }
+
+    public func finishSubmission(slot: (index: Int, generation: UInt64), cpuMs: Double, drawableWaitMs: Double) {
+        lock.lock()
+        if slot.index >= 0 && slot.index < samples.count && slotGenerations[slot.index] == slot.generation {
+            samples[slot.index].cpuMs = cpuMs
+            samples[slot.index].drawableWaitMs = drawableWaitMs
+        }
+        lock.unlock()
+    }
+
+    public func recordSubmission(cpuMs: Double, gpuMs: Double, drawableWaitMs: Double) {
+        lock.lock()
+        let idx = writeIndex
+        totalSubmissions &+= 1
+        samples[idx] = FrameTimingSample(cpuMs: cpuMs, gpuMs: gpuMs, drawableWaitMs: drawableWaitMs)
+        slotGenerations[idx] = totalSubmissions
+        writeIndex = (writeIndex + 1) % samples.count
+        if count < samples.count { count += 1 }
+        lock.unlock()
+    }
+
+    public func recordGpuExecution(slot: (index: Int, generation: UInt64), gpuMs: Double) {
+        guard gpuMs > 0 && gpuMs.isFinite else { return }
+        lock.lock()
+        if slot.index >= 0 && slot.index < samples.count && slotGenerations[slot.index] == slot.generation {
+            samples[slot.index].gpuMs = gpuMs
+        }
+        lock.unlock()
+    }
+
+    public func recordPresented(time: CFTimeInterval, expectedVsyncMs: Double = 8.333) {
+        guard time > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if lastPresentedTime > 0 {
+            let deltaMs = (time - lastPresentedTime) * 1000.0
+            if deltaMs > 0.5 && deltaMs < 250.0 {
+                let prevIdx = (writeIndex + samples.count - 1) % samples.count
+                samples[prevIdx].presentedIntervalMs = deltaMs
+                let isDrop = deltaMs > max(18.0, expectedVsyncMs * 1.65)
+                samples[prevIdx].dropped = isDrop
+                if isDrop { totalDropped += 1 }
+            }
+        }
+        lastPresentedTime = time
+    }
+
+    public func resetPresentedBaseline() {
+        lock.lock()
+        lastPresentedTime = 0
+        lock.unlock()
+    }
+
+    public func summary() -> FrameTimingSummary {
+        lock.lock()
+        let n = count
+        let snapshot = Array(samples.prefix(n))
+        let drops = totalDropped
+        lock.unlock()
+
+        var out = FrameTimingSummary()
+        out.sampleCount = n
+        out.droppedFrames = drops
+        guard n > 0 else { return out }
+
+        var intervals: [Double] = []
+        intervals.reserveCapacity(n)
+        var gpus: [Double] = []
+        gpus.reserveCapacity(n)
+        var maxWait: Double = 0
+        for s in snapshot {
+            if s.drawableWaitMs > maxWait { maxWait = s.drawableWaitMs }
+            if s.presentedIntervalMs > 0.5 { intervals.append(s.presentedIntervalMs) }
+            if s.gpuMs > 0 && s.gpuMs.isFinite { gpus.append(s.gpuMs) }
+        }
+        out.maxDrawableWaitMs = maxWait
+        if !intervals.isEmpty {
+            intervals.sort()
+            func pct(_ p: Double) -> Double {
+                let i = min(intervals.count - 1, max(0, Int((Double(intervals.count - 1) * p).rounded())))
+                return intervals[i]
+            }
+            out.p50PresentedMs = pct(0.50)
+            out.p95PresentedMs = pct(0.95)
+            out.p99PresentedMs = pct(0.99)
+        }
+        if !gpus.isEmpty {
+            let sum = gpus.reduce(0, +)
+            out.avgGpuMs = sum / Double(gpus.count)
+            gpus.sort()
+            let p95Idx = min(gpus.count - 1, max(0, Int((Double(gpus.count - 1) * 0.95).rounded())))
+            out.p95GpuMs = gpus[p95Idx]
+        }
+        return out
+    }
+}
+
+public struct PerfMetrics: Sendable {
+    public var cpuEncodeMs: Double = 0
+    public var gpuExecMs: Double = 0
+    public var drawableWaitMs: Double = 0
+    public var gpuTimingValid: Bool = false
+    public var drawCalls: Int = 0
+    public var uiInstances: Int = 0
+    public var cardCount: Int = 0
+    public var glyphQuads: Int = 0
+    public var offscreenTargetAllocations: Int = 0
+    public var ringBufferBytes: Int = 0
+    public var cachedGlyphs: Int = 0
+    public var atlasResets: Int = 0
+    public var wasSubmitted: Bool = false
+    public var psoArchiveLoaded: Bool = false
+    public var idlePurgeCount: Int = 0
+
+    public init(
+        cpuEncodeMs: Double = 0,
+        gpuExecMs: Double = 0,
+        drawableWaitMs: Double = 0,
+        gpuTimingValid: Bool = false,
+        drawCalls: Int = 0,
+        uiInstances: Int = 0,
+        cardCount: Int = 0,
+        glyphQuads: Int = 0,
+        offscreenTargetAllocations: Int = 0,
+        ringBufferBytes: Int = 0,
+        cachedGlyphs: Int = 0,
+        atlasResets: Int = 0,
+        wasSubmitted: Bool = false,
+        psoArchiveLoaded: Bool = false,
+        idlePurgeCount: Int = 0
+    ) {
+        self.cpuEncodeMs = cpuEncodeMs
+        self.gpuExecMs = gpuExecMs
+        self.drawableWaitMs = drawableWaitMs
+        self.gpuTimingValid = gpuTimingValid
+        self.drawCalls = drawCalls
+        self.uiInstances = uiInstances
+        self.cardCount = cardCount
+        self.glyphQuads = glyphQuads
+        self.offscreenTargetAllocations = offscreenTargetAllocations
+        self.ringBufferBytes = ringBufferBytes
+        self.cachedGlyphs = cachedGlyphs
+        self.atlasResets = atlasResets
+        self.wasSubmitted = wasSubmitted
+        self.psoArchiveLoaded = psoArchiveLoaded
+        self.idlePurgeCount = idlePurgeCount
+    }
+}
+
+public enum CompositorError: Error {
+    case failedToCreateCommandQueue
+    case failedToCompileShaders(String)
+    case failedToCreatePipeline(String)
+    case failedToCreateOffscreenTarget
+}
+
+/// Optional custom/extended Metal shader library override (with optional build-time precompiled `.metallib` provider)
+/// so host apps or showcases can supply extended shader variants without polluting `ZeroKitCore`'s default `.metallib`.
+public struct ShaderLibraryOverride: Sendable {
+    public let source: String
+    public let sourceHash: UInt64
+    public let precompiledDataProvider: @Sendable (UInt64) -> DispatchData?
+    public let cardVertexFunction: String
+    public let cardFragmentFunction: String
+
+    public init(
+        source: String,
+        sourceHash: UInt64? = nil,
+        cardVertexFunction: String = "cardSurfaceVertex",
+        cardFragmentFunction: String = "cardSurfaceFragment",
+        precompiledDataProvider: @escaping @Sendable (UInt64) -> DispatchData? = { _ in nil }
+    ) {
+        self.source = source
+        self.sourceHash = sourceHash ?? CompositorSharedResources.fnv64(source)
+        self.cardVertexFunction = cardVertexFunction
+        self.cardFragmentFunction = cardFragmentFunction
+        self.precompiledDataProvider = precompiledDataProvider
+    }
+}
+
+/// Phase of `CompositorRenderHooks` in which a custom Metal pass is executing.
+public enum CompositorHookPhase: Equatable, Sendable {
+    case background
+    case preGlass
+    case postGlass
+    case overlay
+}
+
+/// Live Metal pass context supplied to `CompositorRenderHooks` (`background`, `preGlass`, `postGlass`, `overlay`),
+/// enabling apps to inject custom Metal rendering (e.g. 3D starfields, meshes, particle sims, depth-buffered passes)
+/// directly into ZeroKit's single command buffer before or after Liquid Glass compositing.
+public struct CompositorPassContext {
+    public let phase: CompositorHookPhase
+    public let commandBuffer: MTLCommandBuffer
+    /// Offscreen scene texture (`nil` on the fast single-pass path when no Liquid Glass blur pyramid is active).
+    public let sceneTexture: MTLTexture?
+    /// Final presentation or offscreen target texture.
+    public let targetTexture: MTLTexture
+    /// 6-level `.rgba16Float` optical blur pyramid (`nil` during `background`/`preGlass` or on single-pass frames).
+    public let glassMipTexture: MTLTexture?
+    public let viewportPx: SIMD2<Int>
+    public let uvScale: SIMD2<Float>
+    public let scale: Float
+    public let scene: RenderScene
+    public let compositor: Compositor
+
+    /// The canonical texture this hook phase should draw into:
+    /// `sceneTexture ?? targetTexture` for `.background` / `.preGlass` (so Liquid Glass refracts it),
+    /// and `targetTexture` for `.postGlass` / `.overlay` (so output composites cleanly on top).
+    public var activeTargetTexture: MTLTexture {
+        switch phase {
+        case .background, .preGlass:
+            return sceneTexture ?? targetTexture
+        case .postGlass, .overlay:
+            return targetTexture
+        }
+    }
+}
+
+/// Custom Metal render-pass hooks injected into `Compositor`'s frame graph (identical order on single-pass and multi-pass):
+/// - `preGlass`: Runs right after layers `0...2` and **before** the 6-mip Liquid Glass blur pyramid (multi-pass) or cutouts/layers `3...4` (single-pass) —
+///   anything drawn into `sceneTexture ?? targetTexture` is automatically blurred & refracted by ZeroKit Liquid Glass!
+/// - `postGlass`: Runs right after cutouts, `scrollEdgePocket`, and layers `3...4` (`.glassChrome`, `.promotedCard`),
+///   and strictly **before** layer `5` (`.overlay`), rendering into `targetTexture`.
+/// - `overlay`: Runs after all ZeroKit layers (`0...5`) finish, rendering final custom overlays into `targetTexture`.
+public struct CompositorRenderHooks {
+    public var background: ((CompositorPassContext) -> Int)?
+    public var preGlass: ((CompositorPassContext) -> Int)?
+    public var postGlass: ((CompositorPassContext) -> Int)?
+    public var overlay: ((CompositorPassContext) -> Int)?
+
+    public init(
+        background: ((CompositorPassContext) -> Int)? = nil,
+        preGlass: ((CompositorPassContext) -> Int)? = nil,
+        postGlass: ((CompositorPassContext) -> Int)? = nil,
+        overlay: ((CompositorPassContext) -> Int)? = nil
+    ) {
+        self.background = background
+        self.preGlass = preGlass
+        self.postGlass = postGlass
+        self.overlay = overlay
+    }
+
+    public var hasAnyHook: Bool {
+        background != nil || preGlass != nil || postGlass != nil || overlay != nil
+    }
+}
+
+/// Ergonomic alias for sharing one `GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, binary archive,
+/// and `TexturePool` across multiple windows, sheets, and popovers.
+public typealias ZeroKitSharedPool = CompositorSharedResources
+
+/// Live snapshot of multi-window GPU resource sharing health across a `ZeroKitSharedPool`.
+public struct ZeroKitPoolStats: Sendable, Equatable {
+    public let registeredCanvases: Int
+    public let activeCanvases: Int
+    public let cachedGlyphs: Int
+    public let texturePoolBytes: Int
+    public let isAtlasVolatile: Bool
+}
+
+/// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
+/// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.
+public final class CompositorSharedResources {
+    private struct CacheKey: Hashable {
+        let registryID: UInt64
+        let shaderHash: UInt64
+        let cardVertexFunction: String
+        let cardFragmentFunction: String
+    }
+
+    private static let lock = NSLock()
+    private static let precompiledLibLock = NSLock()
+    private nonisolated(unsafe) static var cache: [CacheKey: CompositorSharedResources] = [:]
+    private nonisolated(unsafe) static var precompiledCoreLibByDevice: [UInt64: MTLLibrary] = [:]
+    private nonisolated(unsafe) static var defaultShaderOverride: ShaderLibraryOverride?
+
+    internal static func cachePrecompiledCoreLibrary(_ library: MTLLibrary, for device: MTLDevice) {
+        precompiledLibLock.lock()
+        precompiledCoreLibByDevice[device.registryID] = library
+        precompiledLibLock.unlock()
+    }
+
+    internal static func precompiledCoreLibrary(for device: MTLDevice) -> MTLLibrary? {
+        precompiledLibLock.lock()
+        if let cached = precompiledCoreLibByDevice[device.registryID] {
+            precompiledLibLock.unlock()
+            return cached
+        }
+        precompiledLibLock.unlock()
+        let srcHash = fnv64(ZeroKitShaderSource.source)
+        guard let data = ZeroKitCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: srcHash),
+              let lib = try? device.makeLibrary(data: data) else {
+            return nil
+        }
+        cachePrecompiledCoreLibrary(lib, for: device)
+        return lib
+    }
+
+    /// Registers a process-wide default shader library override (pass `nil` to restore pure `ZeroKitCore` shaders).
+    public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
+        lock.lock()
+        defaultShaderOverride = override
+        lock.unlock()
+    }
+
+    public static func fnv64(_ text: String) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        let prime: UInt64 = 1099511628211
+        for b in text.utf8 {
+            h ^= UInt64(b)
+            h &*= prime
+        }
+        return h
+    }
+
+    public let device: MTLDevice
+    public let commandQueue: MTLCommandQueue
+    public let atlas: GlyphAtlas
+    public let fallbackTexture: MTLTexture
+    public let library: MTLLibrary
+    private let cardVertexFunctionName: String
+    private let cardFragmentFunctionName: String
+    private let psoLock = NSLock()
+    private let archiveSaveQueue = DispatchQueue(label: "dev.zerokit.pso-archive", qos: .utility)
+    private var loadedArchive: MTLBinaryArchive?
+    private let archiveURL: URL?
+    private var archiveSaveScheduled = false
+    private var compiledDescriptors: [String: MTLRenderPipelineDescriptor] = [:]
+    private var activeCompositorIDs: Set<ObjectIdentifier> = []
+    private var registeredCompositorIDs: Set<ObjectIdentifier> = []
+    private var _sharedTexturePool: TexturePool?
+    private var _isAtlasVolatile: Bool = false
+
+    /// Returns a process/pool-shared `TexturePool` backed by this pool's `device` and `commandQueue`,
+    /// avoiding duplicate decoded image textures across multiple windows and popovers.
+    public func sharedTexturePool(maxBudgetMB: Int = 128) -> TexturePool {
+        psoLock.lock()
+        defer { psoLock.unlock() }
+        if let existing = _sharedTexturePool {
+            return existing
+        }
+        let pool = TexturePool(device: device, commandQueue: commandQueue, maxBudgetMB: max(16, maxBudgetMB))
+        _sharedTexturePool = pool
+        return pool
+    }
+
+    /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
+    public func poolStats() -> ZeroKitPoolStats {
+        psoLock.lock()
+        let reg = registeredCompositorIDs.count
+        let act = activeCompositorIDs.count
+        let vol = _isAtlasVolatile
+        let texPool = _sharedTexturePool
+        psoLock.unlock()
+        return ZeroKitPoolStats(
+            registeredCanvases: reg,
+            activeCanvases: act,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            texturePoolBytes: texPool?.allocatedBytes ?? 0,
+            isAtlasVolatile: vol
+        )
+    }
+
+    public func registerCompositor(_ compositor: Compositor) {
+        psoLock.lock()
+        let id = ObjectIdentifier(compositor)
+        registeredCompositorIDs.insert(id)
+        activeCompositorIDs.insert(id)
+        if _isAtlasVolatile {
+            _isAtlasVolatile = false
+            atlas.setIdlePurgeable(false)
+        }
+        psoLock.unlock()
+    }
+
+    public func unregisterCompositor(_ compositor: Compositor) {
+        psoLock.lock()
+        let id = ObjectIdentifier(compositor)
+        registeredCompositorIDs.remove(id)
+        activeCompositorIDs.remove(id)
+        let allIdle = activeCompositorIDs.isEmpty
+        if allIdle && !_isAtlasVolatile {
+            _isAtlasVolatile = true
+            atlas.setIdlePurgeable(true)
+        }
+        let texPool = allIdle ? _sharedTexturePool : nil
+        psoLock.unlock()
+        texPool?.trim(toFraction: 0.5)
+    }
+
+    public func markCompositorActive(_ compositor: Compositor) {
+        psoLock.lock()
+        activeCompositorIDs.insert(ObjectIdentifier(compositor))
+        if _isAtlasVolatile {
+            _isAtlasVolatile = false
+            atlas.setIdlePurgeable(false)
+        }
+        psoLock.unlock()
+    }
+
+    public func markCompositorIdle(_ compositor: Compositor) {
+        psoLock.lock()
+        activeCompositorIDs.remove(ObjectIdentifier(compositor))
+        let allIdle = activeCompositorIDs.isEmpty
+        if allIdle && !_isAtlasVolatile {
+            _isAtlasVolatile = true
+            atlas.setIdlePurgeable(true)
+        }
+        let texPool = allIdle ? _sharedTexturePool : nil
+        psoLock.unlock()
+        texPool?.trim(toFraction: 0.5)
+    }
+
+    private var _backdropPipeline: MTLRenderPipelineState?
+    private var _auroraPipeline: MTLRenderPipelineState?
+    private var _appleBlurCopyPipeline: MTLRenderPipelineState?
+    private var _appleBlurDownsamplePipeline: MTLRenderPipelineState?
+    private var _blitPipeline: MTLRenderPipelineState?
+    private var _scrollEdgePocketPipeline: MTLRenderPipelineState?
+    private var _cutoutPipeline: MTLRenderPipelineState?
+    private var _cardPipeline: MTLRenderPipelineState?
+    private var _uiPipeline: MTLRenderPipelineState?
+    private var _uiVibrantLighterPipeline: MTLRenderPipelineState?
+    private var _uiVibrantDarkerPipeline: MTLRenderPipelineState?
+    private var _uiSolidPipeline: MTLRenderPipelineState?
+    private var _uiSolidVibrantLighterPipeline: MTLRenderPipelineState?
+    private var _uiSolidVibrantDarkerPipeline: MTLRenderPipelineState?
+    private var _glyphPipeline: MTLRenderPipelineState?
+    private var _glyphDepthPipeline: MTLRenderPipelineState?
+    private var _glyphVibrantLighterPipeline: MTLRenderPipelineState?
+    private var _glyphVibrantDarkerPipeline: MTLRenderPipelineState?
+    private var _glyphDepthStencilWrite: MTLDepthStencilState?
+    private var formatPipelines: [String: MTLRenderPipelineState] = [:]
+
+    public func backdropPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? backdropPipeline : cachedFormatPipeline(key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false, pixelFormat: pixelFormat)
+    }
+    public func auroraPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? auroraPipeline : cachedFormatPipeline(key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false, pixelFormat: pixelFormat)
+    }
+    public func blitPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? blitPipeline : cachedFormatPipeline(key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false, pixelFormat: pixelFormat)
+    }
+    public func scrollEdgePocketPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? scrollEdgePocketPipeline : cachedFormatPipeline(key: "scrollEdgePocket", vertex: "fullscreenVertex", fragment: "scrollEdgePocketFragment", blending: true, pixelFormat: pixelFormat)
+    }
+    public func cutoutPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? cutoutPipeline : cachedFormatPipeline(key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true, pixelFormat: pixelFormat)
+    }
+    public func cardPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm ? cardPipeline : cachedFormatPipeline(key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true, pixelFormat: pixelFormat)
+    }
+    public func uiPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
+        if pixelFormat == .bgra8Unorm {
+            switch vibrancy {
+            case .none: return uiPipeline
+            case .plusLighter: return uiVibrantLighterPipeline
+            case .plusDarker: return uiVibrantDarkerPipeline
+            }
+        }
+        return cachedFormatPipeline(key: "ui-\(vibrancy.rawValue)", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: vibrancy, pixelFormat: pixelFormat)
+    }
+    public func uiSolidPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
+        if pixelFormat == .bgra8Unorm {
+            switch vibrancy {
+            case .none: return uiSolidPipeline
+            case .plusLighter: return uiSolidVibrantLighterPipeline
+            case .plusDarker: return uiSolidVibrantDarkerPipeline
+            }
+        }
+        return cachedFormatPipeline(key: "uiSolid-\(vibrancy.rawValue)", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: vibrancy, pixelFormat: pixelFormat)
+    }
+    public func glyphDepthPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .bgra8Unorm
+            ? glyphDepthPipeline
+            : cachedFormatPipeline(key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, pixelFormat: pixelFormat, depthFormat: .depth32Float)
+    }
+    public func glyphPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
+        if pixelFormat == .bgra8Unorm {
+            switch vibrancy {
+            case .none: return glyphPipeline
+            case .plusLighter: return glyphVibrantLighterPipeline
+            case .plusDarker: return glyphVibrantDarkerPipeline
+            }
+        }
+        return cachedFormatPipeline(key: "glyph-\(vibrancy.rawValue)", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: vibrancy, pixelFormat: pixelFormat)
+    }
+
+    private func cachedFormatPipeline(
+        key: String,
+        vertex: String,
+        fragment: String,
+        blending: Bool,
+        eraseBlend: Bool = false,
+        vibrantBlend: GlyphVibrancy = .none,
+        pixelFormat: MTLPixelFormat,
+        depthFormat: MTLPixelFormat = .invalid
+    ) -> MTLRenderPipelineState? {
+        let fullKey = "\(key)-fmt\(pixelFormat.rawValue)-d\(depthFormat.rawValue)"
+        psoLock.lock()
+        if let existing = formatPipelines[fullKey] {
+            psoLock.unlock()
+            return existing
+        }
+        psoLock.unlock()
+        var tmp: MTLRenderPipelineState? = nil
+        guard let pso = lazyPipeline(
+            &tmp,
+            key: fullKey,
+            vertex: vertex,
+            fragment: fragment,
+            blending: blending,
+            eraseBlend: eraseBlend,
+            vibrantBlend: vibrantBlend,
+            pixelFormat: pixelFormat,
+            depthFormat: depthFormat
+        ) else {
+            return nil
+        }
+        psoLock.lock()
+        formatPipelines[fullKey] = pso
+        psoLock.unlock()
+        return pso
+    }
+
+    public var backdropPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_backdropPipeline, key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
+    }
+    public var auroraPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_auroraPipeline, key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false)
+    }
+    public var appleBlurCopyPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_appleBlurCopyPipeline, key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
+    }
+    public var appleBlurDownsamplePipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_appleBlurDownsamplePipeline, key: "appleBlurDownsample", vertex: "fullscreenVertex", fragment: "appleBlurDownsampleFragment", blending: false, pixelFormat: .rgba16Float)
+    }
+    public var blitPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_blitPipeline, key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false)
+    }
+    public var scrollEdgePocketPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_scrollEdgePocketPipeline, key: "scrollEdgePocket", vertex: "fullscreenVertex", fragment: "scrollEdgePocketFragment", blending: true)
+    }
+    public var cutoutPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_cutoutPipeline, key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true)
+    }
+    public var cardPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_cardPipeline, key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true)
+    }
+    public var uiPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiPipeline, key: "ui", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true)
+    }
+    public var uiVibrantLighterPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiVibrantLighterPipeline, key: "uiVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusLighter)
+    }
+    public var uiVibrantDarkerPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiVibrantDarkerPipeline, key: "uiVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusDarker)
+    }
+    public var uiSolidPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiSolidPipeline, key: "uiSolid", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true)
+    }
+    public var uiSolidVibrantLighterPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiSolidVibrantLighterPipeline, key: "uiSolidVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusLighter)
+    }
+    public var uiSolidVibrantDarkerPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_uiSolidVibrantDarkerPipeline, key: "uiSolidVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusDarker)
+    }
+    public var glyphPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_glyphPipeline, key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
+    }
+    public var glyphDepthPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_glyphDepthPipeline, key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, depthFormat: .depth32Float)
+    }
+    public var glyphDepthStencilWrite: MTLDepthStencilState? {
+        psoLock.lock()
+        defer { psoLock.unlock() }
+        if let existing = _glyphDepthStencilWrite { return existing }
+        let d = MTLDepthStencilDescriptor()
+        d.depthCompareFunction = .lessEqual
+        d.isDepthWriteEnabled = true
+        guard let state = device.makeDepthStencilState(descriptor: d) else { return nil }
+        _glyphDepthStencilWrite = state
+        return state
+    }
+    public var glyphVibrantLighterPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_glyphVibrantLighterPipeline, key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
+    }
+    public var glyphVibrantDarkerPipeline: MTLRenderPipelineState? {
+        lazyPipeline(&_glyphVibrantDarkerPipeline, key: "glyphVibrantDarker", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusDarker)
+    }
+
+    public let psoArchiveLoadedFromDisk: Bool
+    public let precompiledMetallibLoaded: Bool
+
+    public static func shared(
+        for device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil
+    ) throws -> CompositorSharedResources {
+        lock.lock()
+        defer { lock.unlock() }
+        let activeOverride = shaderOverride ?? defaultShaderOverride
+        let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
+        let cardVF = activeOverride?.cardVertexFunction ?? "cardSurfaceVertex"
+        let cardFF = activeOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
+        let key = CacheKey(
+            registryID: device.registryID,
+            shaderHash: srcHash,
+            cardVertexFunction: cardVF,
+            cardFragmentFunction: cardFF
+        )
+        if let existing = cache[key] {
+            if let r = symbolRasterizer {
+                existing.atlas.installSymbolRasterizerIfAbsent(r)
+            }
+            return existing
+        }
+        let created = try CompositorSharedResources(
+            device: device,
+            symbolRasterizer: symbolRasterizer,
+            shaderOverride: activeOverride,
+            sourceHash: srcHash
+        )
+        cache[key] = created
+        return created
+    }
+
+    /// Creates an isolated, non-singleton GPU resource pool (useful for dedicated multi-window groups or deterministic tests).
+    public static func makeIsolated(
+        for device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer? = nil,
+        shaderOverride: ShaderLibraryOverride? = nil
+    ) throws -> CompositorSharedResources {
+        let activeOverride: ShaderLibraryOverride?
+        if let explicit = shaderOverride {
+            activeOverride = explicit
+        } else {
+            lock.lock()
+            activeOverride = defaultShaderOverride
+            lock.unlock()
+        }
+        let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
+        return try CompositorSharedResources(
+            device: device,
+            symbolRasterizer: symbolRasterizer,
+            shaderOverride: activeOverride,
+            sourceHash: srcHash
+        )
+    }
+
+    private init(
+        device: MTLDevice,
+        symbolRasterizer: SymbolRasterizer?,
+        shaderOverride: ShaderLibraryOverride?,
+        sourceHash srcHash: UInt64
+    ) throws {
+        self.device = device
+        self.cardVertexFunctionName = shaderOverride?.cardVertexFunction ?? "cardSurfaceVertex"
+        self.cardFragmentFunctionName = shaderOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
+        guard let queue = device.makeCommandQueue() else {
+            throw CompositorError.failedToCreateCommandQueue
+        }
+        self.commandQueue = queue
+        self.atlas = GlyphAtlas(device: device, pageSize: 2048, symbolRasterizer: symbolRasterizer)
+
+        // 2x2 zeroed fallback texture preventing Metal nil-binding & read/write aliasing hazards
+        let fbDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
+        fbDesc.usage = [.shaderRead]
+        fbDesc.storageMode = .shared
+        guard let fb = device.makeTexture(descriptor: fbDesc) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        let zeros = [UInt8](repeating: 0, count: 16)
+        fb.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0, withBytes: zeros, bytesPerRow: 8)
+        self.fallbackTexture = fb
+
+        // Prefer build-time precompiled `.metallib` (0 runtime MSL compiler heap, ~120ms faster launch!)
+        // Verified by exact FNV-1a hash against shader source; falls back to runtime compile if edited.
+        let shaderSource = shaderOverride?.source ?? ZeroKitShaderSource.source
+        let precompiledData = shaderOverride?.precompiledDataProvider(srcHash)
+            ?? (shaderOverride == nil ? ZeroKitCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: srcHash) : nil)
+        let library: MTLLibrary
+        var usedPrecompiled = false
+        if let precompiled = precompiledData,
+           let preLib = try? device.makeLibrary(data: precompiled) {
+            library = preLib
+            usedPrecompiled = true
+        } else {
+            let opts = MTLCompileOptions()
+            // Use IEEE-safe math so NaN/Inf guards in .rgba16Float blur passes remain valid
+            if #available(macOS 15.0, iOS 18.0, *) {
+                opts.mathMode = .safe
+            } else {
+                opts.fastMathEnabled = false
+            }
+            do {
+                library = try device.makeLibrary(source: shaderSource, options: opts)
+            } catch {
+                throw CompositorError.failedToCompileShaders("\(error)")
+            }
+        }
+        // Fail fast with a clean typed error instead of crashing mid-frame if a custom shader override omits required entrypoints.
+        // Note: `uiSolidFragment` is intentionally OPTIONAL so third-party v0.3.0 shader overrides remain 100% compatible.
+        let requiredFunctions = [
+            "fullscreenVertex", "livingBackdropFragment", "auroraBackgroundFragment",
+            "appleBlurCopyFragment", "appleBlurDownsampleFragment", "blitFragment",
+            "scrollEdgePocketFragment", "liveCutoutFragment",
+            self.cardVertexFunctionName, self.cardFragmentFunctionName,
+            "uiSurfaceVertex", "uiSurfaceFragment",
+            "glyphQuadVertex", "glyphQuadFragment"
+        ]
+        for fnName in requiredFunctions {
+            if library.makeFunction(name: fnName) == nil {
+                throw CompositorError.failedToCompileShaders("Missing required Metal shader function '\(fnName)'")
+            }
+        }
+        self.library = library
+        self.precompiledMetallibLoaded = usedPrecompiled
+        if shaderOverride == nil && usedPrecompiled {
+            Self.cachePrecompiledCoreLibrary(library, for: device)
+        }
+
+        // Disk-cached MTLBinaryArchive keyed by (shader source hash, card function names, GPU registryID, OS version)
+        // skips AGX shader ISA compilation on warm launches; pipelines themselves are created LAZILY on first use!
+        // Note: iOS Simulator Metal devices lack a physical slice ID and assert inside serialize(to:), so disable archive persistence on Simulator.
+        #if targetEnvironment(simulator)
+        self.archiveURL = nil
+        self.loadedArchive = nil
+        self.psoArchiveLoadedFromDisk = false
+        #else
+        let url = Self.psoArchiveURL(
+            for: device,
+            sourceHash: srcHash,
+            cardVertex: self.cardVertexFunctionName,
+            cardFragment: self.cardFragmentFunctionName
+        )
+        self.archiveURL = url
+        var archive: MTLBinaryArchive? = nil
+        if let url, FileManager.default.isReadableFile(atPath: url.path) {
+            let bad = MTLBinaryArchiveDescriptor()
+            bad.url = url
+            archive = try? device.makeBinaryArchive(descriptor: bad)
+        }
+        self.loadedArchive = archive
+        self.psoArchiveLoadedFromDisk = (archive != nil)
+        #endif
+    }
+
+    private func lazyPipeline(
+        _ slot: inout MTLRenderPipelineState?,
+        key: String,
+        vertex: String,
+        fragment: String,
+        blending: Bool,
+        eraseBlend: Bool = false,
+        vibrantBlend: GlyphVibrancy = .none,
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
+        depthFormat: MTLPixelFormat = .invalid
+    ) -> MTLRenderPipelineState? {
+        psoLock.lock()
+        if let existing = slot {
+            psoLock.unlock()
+            return existing
+        }
+        guard let vf = library.makeFunction(name: vertex),
+              let ff = library.makeFunction(name: fragment) else {
+            psoLock.unlock()
+            return nil
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vf
+        desc.fragmentFunction = ff
+        if depthFormat != .invalid {
+            desc.depthAttachmentPixelFormat = depthFormat
+        }
+        guard let att = desc.colorAttachments[0] else {
+            psoLock.unlock()
+            return nil
+        }
+        att.pixelFormat = pixelFormat
+        if eraseBlend {
+            att.isBlendingEnabled = true
+            att.sourceRGBBlendFactor = .zero
+            att.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            att.sourceAlphaBlendFactor = .zero
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        } else if vibrantBlend == .plusLighter {
+            att.isBlendingEnabled = true
+            att.rgbBlendOperation = .add
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .one
+            att.alphaBlendOperation = .add
+            att.sourceAlphaBlendFactor = .one
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        } else if vibrantBlend == .plusDarker {
+            att.isBlendingEnabled = true
+            att.rgbBlendOperation = .reverseSubtract
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .one
+            att.alphaBlendOperation = .add
+            att.sourceAlphaBlendFactor = .one
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        } else if blending {
+            att.isBlendingEnabled = true
+            att.sourceRGBBlendFactor = .sourceAlpha
+            att.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            att.sourceAlphaBlendFactor = .one
+            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        }
+        let pso: MTLRenderPipelineState
+        var missedArchive = false
+        if let arch = loadedArchive {
+            desc.binaryArchives = [arch]
+            if let cached = try? device.makeRenderPipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil) {
+                pso = cached
+            } else {
+                missedArchive = true
+                desc.binaryArchives = nil
+                guard let compiled = try? device.makeRenderPipelineState(descriptor: desc) else {
+                    psoLock.unlock()
+                    return nil
+                }
+                pso = compiled
+            }
+        } else {
+            missedArchive = true
+            guard let compiled = try? device.makeRenderPipelineState(descriptor: desc) else {
+                psoLock.unlock()
+                return nil
+            }
+            pso = compiled
+        }
+        slot = pso
+        if let copyDesc = desc.copy() as? MTLRenderPipelineDescriptor {
+            copyDesc.binaryArchives = nil
+            compiledDescriptors[key] = copyDesc
+        }
+        if missedArchive, let dstURL = archiveURL {
+            if !archiveSaveScheduled {
+                archiveSaveScheduled = true
+                let dev = device
+                archiveSaveQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self else { return }
+                    self.psoLock.lock()
+                    let descs = Array(self.compiledDescriptors.values)
+                    self.archiveSaveScheduled = false
+                    self.psoLock.unlock()
+                    guard !descs.isEmpty else { return }
+                    let bad = MTLBinaryArchiveDescriptor()
+                    if FileManager.default.isReadableFile(atPath: dstURL.path) {
+                        bad.url = dstURL
+                    }
+                    guard let arch = (try? dev.makeBinaryArchive(descriptor: bad))
+                            ?? (try? dev.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())) else { return }
+                    var addedAny = false
+                    for pd in descs {
+                        guard let copy = pd.copy() as? MTLRenderPipelineDescriptor else { continue }
+                        copy.binaryArchives = nil
+                        if (try? arch.addRenderPipelineFunctions(descriptor: copy)) != nil {
+                            addedAny = true
+                        }
+                    }
+                    guard addedAny else { return }
+                    let tmpURL = dstURL.appendingPathExtension("tmp.\(getpid()).\(UUID().uuidString.prefix(6))")
+                    do {
+                        try arch.serialize(to: tmpURL)
+                        _ = try FileManager.default.replaceItemAt(dstURL, withItemAt: tmpURL)
+                        self.psoLock.lock()
+                        self.loadedArchive = arch
+                        self.psoLock.unlock()
+                    } catch {
+                        try? FileManager.default.removeItem(at: tmpURL)
+                    }
+                }
+            }
+        }
+        psoLock.unlock()
+        return pso
+    }
+
+    private static func shaderSourceFNV64() -> UInt64 {
+        fnv64(ZeroKitShaderSource.source)
+    }
+
+    private static func psoArchiveURL(
+        for device: MTLDevice,
+        sourceHash: UInt64,
+        cardVertex: String = "cardSurfaceVertex",
+        cardFragment: String = "cardSurfaceFragment"
+    ) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("ZeroKit", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var h = sourceHash
+        let prime: UInt64 = 1099511628211
+        h ^= device.registryID
+        h &*= prime
+        for b in cardVertex.utf8 { h ^= UInt64(b); h &*= prime }
+        h ^= 0xFF; h &*= prime
+        for b in cardFragment.utf8 { h ^= UInt64(b); h &*= prime }
+        for b in ProcessInfo.processInfo.operatingSystemVersionString.utf8 {
+            h ^= UInt64(b)
+            h &*= prime
+        }
+        return dir.appendingPathComponent(String(format: "pso-%016llx.metallibcache", h))
+    }
+}
+

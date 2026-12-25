@@ -1473,12 +1473,49 @@ public final class Markdown100MBLab {
         let oldH = blockHeight(at: blockIndex, widthPt: widthPt, fontScale: fs)
         let delta = exactH - oldH
         guard abs(delta) > 0.25 else { return }
+        let c = blockIndex / Self.chunkSize
+        let anchorBlockYBefore = blockTopY(for: blockIndex, widthPt: widthPt, fontScale: fs)
         measuredHeights[blockIndex] = exactH
         if measuredHeights.count > 2048 {
-            // Keep sparse cache bounded while preserving nearby blocks
-            measuredHeights = measuredHeights.filter { abs($0.key - blockIndex) < 512 }
+            // Keep sparse cache bounded while preserving nearby blocks AND clearing `exactSynced`
+            // on any chunk whose cached exact heights were evicted so layout heights never drift stale.
+            // Preserve the current scroll anchor so evicting measurements above the viewport never jumps!
+            var evictedChunks = Set<Int>()
+            var kept: [Int: Float] = [:]
+            kept.reserveCapacity(1024)
+            for (k, v) in measuredHeights {
+                if abs(k - blockIndex) < 512 {
+                    kept[k] = v
+                } else {
+                    evictedChunks.insert(k / Self.chunkSize)
+                }
+            }
+            measuredHeights = kept
+            if !evictedChunks.isEmpty {
+                var runningDelta: Float = 0
+                for idx in chunks.indices {
+                    if runningDelta != 0 {
+                        chunks[idx].yStart += runningDelta
+                    }
+                    if evictedChunks.contains(idx) {
+                        chunks[idx].exactSynced = false
+                        var recomputed: Float = 0
+                        for b in chunks[idx].startBlock..<chunks[idx].endBlock {
+                            recomputed += blockHeight(at: b, widthPt: widthPt, fontScale: fs) + 6.0
+                        }
+                        let diff = recomputed - chunks[idx].totalHeight
+                        chunks[idx].totalHeight = max(20, recomputed)
+                        runningDelta += diff
+                    }
+                }
+                totalContentHeight = max(20, totalContentHeight + runningDelta)
+                let anchorBlockYAfter = blockTopY(for: blockIndex, widthPt: widthPt, fontScale: fs)
+                let anchorShift = anchorBlockYAfter - anchorBlockYBefore
+                if abs(anchorShift) > 0.25 && !isAutoScrubbing && !isDraggingThumb {
+                    scroll.offset = max(0, scroll.offset + anchorShift)
+                }
+            }
         }
-        let c = blockIndex / Self.chunkSize
         if c < chunks.count {
             chunks[c].totalHeight = max(20, chunks[c].totalHeight + delta)
             for k in (c + 1)..<chunks.count {

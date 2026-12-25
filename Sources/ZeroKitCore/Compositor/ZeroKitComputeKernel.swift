@@ -126,7 +126,9 @@ public final class ZeroKitComputeKernel {
         device: MTLDevice,
         mslSource: String,
         kernelFunction: String,
-        includeZeroKitCoreHelpers: Bool = false
+        includeZeroKitCoreHelpers: Bool = false,
+        binaryArchive: MTLBinaryArchive? = nil,
+        strictBinaryArchive: Bool = false
     ) throws {
         self.device = device
         self.kernelFunctionName = kernelFunction
@@ -146,11 +148,60 @@ public final class ZeroKitComputeKernel {
         } catch {
             throw ZeroKitComputeError.libraryCompilationFailed(error.localizedDescription)
         }
+        self.pipelineState = try Self.makePipelineState(
+            device: device,
+            library: library,
+            kernelFunction: kernelFunction,
+            binaryArchive: binaryArchive,
+            strictBinaryArchive: strictBinaryArchive
+        )
+    }
+
+    /// Zero-runtime-compile initializer binding a precompiled `MTLLibrary` compute kernel function
+    /// with optional `MTLBinaryArchive` PSO lookup. When `strictBinaryArchive` is `true`, archive
+    /// misses throw instead of compiling at runtime.
+    public init(
+        device: MTLDevice,
+        library: MTLLibrary,
+        kernelFunction: String,
+        binaryArchive: MTLBinaryArchive? = nil,
+        strictBinaryArchive: Bool = false
+    ) throws {
+        self.device = device
+        self.kernelFunctionName = kernelFunction
+        self.pipelineState = try Self.makePipelineState(
+            device: device,
+            library: library,
+            kernelFunction: kernelFunction,
+            binaryArchive: binaryArchive,
+            strictBinaryArchive: strictBinaryArchive
+        )
+    }
+
+    private static func makePipelineState(
+        device: MTLDevice,
+        library: MTLLibrary,
+        kernelFunction: String,
+        binaryArchive: MTLBinaryArchive?,
+        strictBinaryArchive: Bool
+    ) throws -> MTLComputePipelineState {
         guard let fn = library.makeFunction(name: kernelFunction) else {
             throw ZeroKitComputeError.missingKernelFunction(kernelFunction)
         }
+        if let archive = binaryArchive {
+            let desc = MTLComputePipelineDescriptor()
+            desc.computeFunction = fn
+            desc.binaryArchives = [archive]
+            do {
+                return try device.makeComputePipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil)
+            } catch let archiveErr {
+                if strictBinaryArchive {
+                    throw ZeroKitComputeError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
+                }
+            }
+        }
         do {
-            self.pipelineState = try device.makeComputePipelineState(function: fn)
+            return try device.makeComputePipelineState(function: fn)
         } catch {
             throw ZeroKitComputeError.pipelineCreationFailed(error.localizedDescription)
         }

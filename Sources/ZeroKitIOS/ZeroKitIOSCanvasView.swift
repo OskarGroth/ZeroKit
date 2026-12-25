@@ -75,18 +75,72 @@ public extension ZeroKitIOSPageController {
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
 }
 
+/// Installs iOS native `UIFontDescriptor.withDesign` resolution into `ZeroKitFontRegistry`
+/// so `ZeroKitFontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
+/// Apple SF Mono, New York, and SF Pro Rounded while keeping `ZeroKitCore` 100% UIKit-free.
+public enum IOSFontResolver {
+    public static func installIfNeeded() {
+        ZeroKitFontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
+            let uiWeight = UIFont.Weight(rawValue: weight)
+            let base = UIFont.systemFont(ofSize: sizePt, weight: uiWeight)
+            let uiDesign: UIFontDescriptor.SystemDesign
+            switch design {
+            case .default: uiDesign = .default
+            case .monospaced: uiDesign = .monospaced
+            case .serif: uiDesign = .serif
+            case .rounded: uiDesign = .rounded
+            }
+            if uiDesign == .default {
+                return base as CTFont
+            }
+            if let designed = base.fontDescriptor.withDesign(uiDesign) {
+                return UIFont(descriptor: designed, size: sizePt) as CTFont
+            }
+            return base as CTFont
+        }
+    }
+}
+
 /// Native iOS SF Symbol rasterizer bridging UIKit's SF Symbol vector engine into `GlyphAtlas`.
 public enum IOSSymbolRasterizer {
-    @Sendable public static func rasterizer(_ name: String, _ pointSize: CGFloat, _ role: FontRole, _ scale: CGFloat) -> CGImage? {
-        let weight: UIImage.SymbolWeight = switch role {
-        case .medium, .serifMedium, .monoMedium: .medium
-        case .semibold, .serifSemibold: .semibold
-        case .bold, .serifBold: .bold
-        case .heavy: .heavy
-        case .regular, .italic, .mono, .serifRegular: .regular
+    private static func uiWeight(for role: FontRole) -> UIImage.SymbolWeight {
+        switch role {
+        case .medium, .serifMedium, .monoMedium: return .medium
+        case .semibold, .serifSemibold: return .semibold
+        case .bold, .serifBold: return .bold
+        case .heavy: return .heavy
+        case .regular, .italic, .mono, .serifRegular: return .regular
         }
-        let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-            .applying(UIImage.SymbolConfiguration.preferringMonochrome())
+    }
+
+    private static func uiColor(from c: SIMD4<Float>) -> UIColor {
+        UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: CGFloat(c.w))
+    }
+
+    @Sendable public static func rasterizer(_ name: String, _ pointSize: CGFloat, _ role: FontRole, _ scale: CGFloat) -> CGImage? {
+        styledRasterizer(name, pointSize, role, scale, .monochrome)
+    }
+
+    @Sendable public static func styledRasterizer(
+        _ name: String,
+        _ pointSize: CGFloat,
+        _ role: FontRole,
+        _ scale: CGFloat,
+        _ mode: ZeroKitSymbolRenderingMode
+    ) -> CGImage? {
+        let baseCfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: uiWeight(for: role), scale: .medium)
+        let cfg: UIImage.SymbolConfiguration
+        switch mode {
+        case .monochrome:
+            cfg = baseCfg.applying(UIImage.SymbolConfiguration.preferringMonochrome())
+        case .hierarchical(let primary):
+            cfg = baseCfg.applying(UIImage.SymbolConfiguration(hierarchicalColor: uiColor(from: primary)))
+        case .palette(let colors):
+            let uiColors = colors.isEmpty ? [UIColor.label] : colors.map(uiColor(from:))
+            cfg = baseCfg.applying(UIImage.SymbolConfiguration(paletteColors: uiColors))
+        case .multicolor:
+            cfg = baseCfg.applying(UIImage.SymbolConfiguration.preferringMulticolor())
+        }
         guard let sym = UIImage(systemName: name, withConfiguration: cfg) else { return nil }
         let sz = sym.size
         guard sz.width > 0 && sz.height > 0 else { return nil }
@@ -95,8 +149,12 @@ public enum IOSSymbolRasterizer {
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: sz, format: format)
         let img = renderer.image { _ in
-            UIColor.white.set()
-            sym.withRenderingMode(.alwaysTemplate).draw(in: CGRect(origin: .zero, size: sz))
+            if case .monochrome = mode {
+                UIColor.white.set()
+                sym.withRenderingMode(.alwaysTemplate).draw(in: CGRect(origin: .zero, size: sz))
+            } else {
+                sym.draw(in: CGRect(origin: .zero, size: sz))
+            }
         }
         return img.cgImage
     }
@@ -265,6 +323,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             comp = try Compositor(device: resolvedDev, symbolRasterizer: IOSSymbolRasterizer.rasterizer, shaderOverride: shaderOverride)
             dev = resolvedDev
         }
+        IOSFontResolver.installIfNeeded()
+        comp.atlas.installStyledSymbolRasterizerIfAbsent(IOSSymbolRasterizer.styledRasterizer)
         self.compositor = comp
         self.renderContext = RenderContext(atlas: comp.atlas)
         super.init(frame: frame)

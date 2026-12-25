@@ -3639,6 +3639,203 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         comp.atlas.invalidateAllGlyphs()
         XCTAssertThrowsError(try comp.encodeOffscreen(scene: staleScene))
     }
+
+    // MARK: - Wave 19 (v0.4.0): Modular Shaders, Specialized Solid PSO, Custom Fonts, Rich Text & O(log P) Piece Index
+
+    func testWave19IndexedPieceBufferCorrectnessCPU() throws {
+        var ref = "Line 0\nLine 1\nLine 2\nLine 3\n"
+        let buf = ZeroKitTextBuffer(ref)
+        var rng: UInt64 = 0x5EED_0400_C0DE
+        func nextRand(_ bound: Int) -> Int {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Int((rng >> 33) % UInt64(max(1, bound)))
+        }
+        for step in 0..<250 {
+            let op = nextRand(5)
+            if op <= 1 {
+                let off = nextRand(buf.utf16Length + 1)
+                let ins = (step % 3 == 0) ? "abc\n" : "xy"
+                buf.insert(ins, atUTF16: off)
+                let idx = ref.utf16.index(ref.utf16.startIndex, offsetBy: off)
+                ref.insert(contentsOf: ins, at: idx)
+            } else if op == 2 && buf.utf16Length > 2 {
+                let lo = nextRand(buf.utf16Length - 1)
+                let len = min(buf.utf16Length - lo, 1 + nextRand(4))
+                buf.delete(utf16Range: lo..<(lo + len))
+                let s = ref.utf16.index(ref.utf16.startIndex, offsetBy: lo)
+                let e = ref.utf16.index(s, offsetBy: len)
+                ref.removeSubrange(s..<e)
+            } else if op == 3 && buf.utf16Length > 2 {
+                let lo = nextRand(buf.utf16Length - 1)
+                let len = min(buf.utf16Length - lo, 1 + nextRand(3))
+                buf.replace(utf16Range: lo..<(lo + len), with: "R\n")
+                let s = ref.utf16.index(ref.utf16.startIndex, offsetBy: lo)
+                let e = ref.utf16.index(s, offsetBy: len)
+                ref.replaceSubrange(s..<e, with: "R\n")
+            } else {
+                // Verify O(log P) lineStartOffset & lineAndColumn agree with reference string
+                XCTAssertEqual(buf.fullString(), ref)
+                let lines = ref.split(separator: "\n", omittingEmptySubsequences: false)
+                XCTAssertEqual(buf.lineCount, lines.count)
+                var expectedStart = 0
+                for (li, line) in lines.enumerated() {
+                    XCTAssertEqual(buf.lineStartOffset(forLine: li), expectedStart)
+                    let lc = buf.lineAndColumn(forUTF16Offset: expectedStart)
+                    XCTAssertEqual(lc.line, li)
+                    XCTAssertEqual(lc.column, 0)
+                    expectedStart += line.utf16.count + 1
+                }
+            }
+        }
+        XCTAssertEqual(buf.fullString(), ref)
+        XCTAssertTrue(buf.undo())
+        XCTAssertTrue(buf.redo())
+        XCTAssertEqual(buf.fullString(), ref)
+
+        // Surrogate-pair empty-range safety & CRLF single-grapheme handling
+        let uniBuf = ZeroKitTextBuffer("A😀B")
+        uniBuf.delete(utf16Range: 2..<2)
+        XCTAssertEqual(uniBuf.fullString(), "A😀B", "Empty range inside surrogate pair must not delete emoji")
+        uniBuf.replace(utf16Range: 2..<2, with: "X")
+        XCTAssertEqual(uniBuf.fullString(), "AX😀B", "Empty replacement inside surrogate pair must insert at scalar boundary without deleting emoji")
+        let crlfBuf = ZeroKitTextBuffer("hello\r\nworld")
+        XCTAssertEqual(crlfBuf.lineText(forLine: 0), "hello", "lineText must strip trailing CR in CRLF files")
+        XCTAssertEqual(crlfBuf.previousGraphemeBoundary(beforeUTF16: 7), 5, "Backward grapheme step after CRLF must step over both CR and LF")
+    }
+
+    @MainActor
+    func testWave19ModularShadersSolidPSOPrecompiledCustomFontsAndRichText() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        // 1. Modular shader single-source-of-truth & Showcase inherits Core shared fragments verbatim
+        XCTAssertTrue(ZeroKitShaderSource.source.contains("fragment float4 uiSolidFragment("))
+        XCTAssertTrue(ShowcaseShaderSource.source.hasPrefix(ZeroKitShaderSource.sharedHeaderAndMath))
+        XCTAssertTrue(ShowcaseShaderSource.source.contains(ZeroKitShaderSource.sharedCorePasses))
+        XCTAssertTrue(ShowcaseShaderSource.source.contains(ZeroKitShaderSource.uiSolidFragmentSource))
+
+        // 2. Specialized uiSolidPipeline renders Mode 0 solid + gradient + border quads with exact parity
+        MacFontResolver.installIfNeeded()
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        comp.atlas.installStyledSymbolRasterizerIfAbsent(MacSymbolRasterizer.styledRasterizer)
+        XCTAssertNotNil(comp.resources.uiSolidPipeline)
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 160), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(x: 0, y: 0, width: 240, height: 160), radiusPt: 0, fill: SIMD4(0.1, 0.1, 0.15, 1), layer: .baseChrome)
+        ctx.addRect(CGRect(x: 20, y: 20, width: 100, height: 60), radiusPt: 12, fill: SIMD4(0.2, 0.6, 0.9, 1), border: SIMD4(1, 1, 1, 0.8), borderWidthPt: 1.5, layer: .baseChrome)
+        ctx.addRect(CGRect(x: 130, y: 20, width: 80, height: 1), radiusPt: 0, fill: SIMD4(0.9, 0.2, 0.2, 1), layer: .baseChrome)
+        let solidScene = ctx.finishScene()
+        XCTAssertTrue(solidScene.allowFastSolidUIPath)
+        let (solidImg, solidMetrics) = try comp.encodeOffscreen(scene: solidScene)
+        XCTAssertGreaterThan(solidMetrics.drawCalls, 0)
+        let centerPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: solidImg, x: 140, y: 100))
+        XCTAssertGreaterThan(centerPx.z, 0.7, "Specialized uiSolidFragment must render accurate solid blue fill, got \(centerPx)")
+
+        // Verify exact framebuffer parity between specialized uiSolidFragment and general uiSurfaceFragment
+        var generalScene = solidScene
+        generalScene.allowFastSolidUIPath = false
+        let (generalImg, _) = try comp.encodeOffscreen(scene: generalScene)
+        let parity = ZeroKitPixelOracle.diffImages(
+            reference: solidImg,
+            actual: generalImg,
+            channelTolerance: 1,
+            maxMAE: 0.001,
+            maxMismatchFraction: 0.0
+        )
+        XCTAssertTrue(parity.passed, "Specialized uiSolidFragment must match general Mode 0 pixel-for-pixel: \(parity.summary)")
+
+        // 3. Precompiled MTLLibrary binding (pulling precompiled _zkEffectQuadVertex) & strict binary archive miss
+        let preLibSrc = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct ZeroKitEffectVertexOut { float4 position [[position]]; float2 uv; float2 pixelPos; };
+        fragment float4 precompiledTint(ZeroKitEffectVertexOut in [[stage_in]]) {
+            return float4(0.25, 0.75, 0.5, 1.0);
+        }
+        kernel void precompiledDouble(device float* buf [[buffer(0)]], uint gid [[thread_position_in_grid]]) {
+            buf[gid] = buf[gid] * 2.0;
+        }
+        """
+        let preLib = try device.makeLibrary(source: preLibSrc, options: nil)
+        let effect = try ZeroKitShaderEffect(device: device, library: preLib, fragmentFunction: "precompiledTint", blendMode: .opaque)
+        let fxPixels = try effect.encodeOffscreenFloat32(commandQueue: comp.commandQueue, width: 8, height: 8, uniforms: SIMD4<Float>.zero)
+        XCTAssertEqual(fxPixels[0].x, 0.25, accuracy: 0.01)
+        XCTAssertEqual(fxPixels[0].y, 0.75, accuracy: 0.01)
+        XCTAssertEqual(fxPixels[0].z, 0.50, accuracy: 0.01)
+
+        let emptyArchive = try device.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())
+        XCTAssertThrowsError(
+            try ZeroKitComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble", binaryArchive: emptyArchive, strictBinaryArchive: true),
+            "strictBinaryArchive: true must throw on binary archive miss"
+        )
+
+        let kernel = try ZeroKitComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble")
+        let storage = try ZeroKitStorageBuffer<Float>(device: device, elements: [1.5, 3.0, 4.5, 6.0])
+        try kernel.runSync1D(commandQueue: comp.commandQueue, count: 4, buffers: [storage.buffer])
+        XCTAssertEqual(storage.snapshot(), [3.0, 6.0, 9.0, 12.0])
+
+        // 4. Real system font designs via MacFontResolver (SF Mono, New York, SF Pro Rounded), tabular digits, RTL attributed text, & palette SF Symbols
+        let monoFont = comp.atlas.font(descriptor: .system(design: .monospaced), sizePt: 14)
+        let monoPS = CTFontCopyPostScriptName(monoFont) as String
+        XCTAssertTrue(CTFontGetSymbolicTraits(monoFont).contains(.traitMonoSpace))
+        XCTAssertTrue(monoPS.localizedCaseInsensitiveContains("Mono"), "Expected real SF Mono face, got \(monoPS)")
+        let serifFont = comp.atlas.font(descriptor: .system(design: .serif), sizePt: 14)
+        let serifPS = CTFontCopyPostScriptName(serifFont) as String
+        XCTAssertTrue(serifPS.localizedCaseInsensitiveContains("NewYork") || serifPS.localizedCaseInsensitiveContains("Serif"), "Expected real New York serif face, got \(serifPS)")
+        let roundedFont = comp.atlas.font(descriptor: .system(weight: 0.4, design: .rounded), sizePt: 14)
+        let roundedPS = CTFontCopyPostScriptName(roundedFont) as String
+        XCTAssertTrue(roundedPS.localizedCaseInsensitiveContains("Rounded"), "Expected real SF Pro Rounded face, got \(roundedPS)")
+
+        let tabDesc = ZeroKitFontDescriptor.system(weight: 0.0, design: .default, tabularDigits: true)
+        let w1111 = comp.atlas.measureWidth(text: "1111", descriptor: tabDesc, sizePt: 16)
+        let w8888 = comp.atlas.measureWidth(text: "8888", descriptor: tabDesc, sizePt: 16)
+        XCTAssertEqual(w1111, w8888, accuracy: 0.5, "Tabular digits must align 1111 and 8888 to equal width")
+
+        // RTL attributed layout must honor CTFrameGetLineOrigins (right-aligned inside 280pt box)
+        let rtlRich = ZeroKitAttributedText([
+            ZeroKitTextSpan("שלום", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1), linkID: "rtl_link")
+        ])
+        let rtlLayout = comp.atlas.layoutAttributedText(rtlRich, maxWidthPt: 280, scale: 2.0, isRTL: true)
+        XCTAssertEqual(rtlLayout.links.count, 1)
+        XCTAssertGreaterThan(rtlLayout.links[0].rectPt.minX, 150, "RTL attributed paragraph must apply CoreText line origin X, got \(rtlLayout.links[0].rectPt)")
+
+        let rich = ZeroKitAttributedText([
+            ZeroKitTextSpan("Hello ", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1)),
+            ZeroKitTextSpan("Metal", font: .system(weight: 0.4, design: .rounded), sizePt: 14, color: SIMD4(0.3, 0.7, 1, 1), underline: true, linkID: "link_metal"),
+            ZeroKitTextSpan(" `code`", font: .system(design: .monospaced), sizePt: 13, color: SIMD4(0.9, 0.9, 0.6, 1), backgroundColor: SIMD4(1, 1, 1, 0.14))
+        ])
+        ctx.beginFrame(viewportPt: CGSize(width: 320, height: 140), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addRect(CGRect(x: 0, y: 0, width: 320, height: 140), fill: SIMD4(0.05, 0.06, 0.08, 1), layer: .baseChrome)
+        let richLayout = ctx.drawAttributedText(rich, xPt: 16, yPt: 16, maxWidthPt: 280, layer: .baseChrome, registerLinkHitRegions: true)
+        _ = ctx.drawAttributedText(rich, xPt: 16, yPt: 44, maxWidthPt: 280, layer: .baseChrome, registerLinkHitRegions: true)
+        XCTAssertEqual(richLayout.links.count, 1)
+        let linkRect = richLayout.links[0].rectPt
+        XCTAssertEqual(richLayout.hitTestLink(at: CGPoint(x: linkRect.midX, y: linkRect.midY)), "link_metal")
+        XCTAssertNil(richLayout.hitTestLink(at: CGPoint(x: 0, y: 0)))
+
+        let drewPaletteSym = ctx.drawSymbol(
+            "star.fill",
+            centerXPt: 40,
+            centerYPt: 90,
+            pointSize: 22,
+            color: SIMD4(1, 1, 1, 1),
+            layer: .baseChrome,
+            renderingMode: .palette([SIMD4(1, 0.8, 0.1, 1), SIMD4(0.9, 0.3, 0.2, 1)])
+        )
+        XCTAssertTrue(drewPaletteSym)
+        let symEntry = try XCTUnwrap(comp.atlas.symbolEntry(name: "star.fill", pointSize: 22, role: .medium, scale: 2.0, renderingMode: .palette([SIMD4(1, 0.8, 0.1, 1), SIMD4(0.9, 0.3, 0.2, 1)])))
+        XCTAssertFalse(symEntry.isR8, "Palette/multicolor SF Symbols must rasterize onto RGBA color atlas pages")
+        let richScene = ctx.finishScene()
+        let linkHits = richScene.hitRegions.filter { $0.role == .link }
+        XCTAssertEqual(linkHits.count, 2)
+        XCTAssertNotEqual(linkHits[0].id, linkHits[1].id, "Links across multiple paragraphs must have distinct HitRegion IDs")
+        XCTAssertEqual(linkHits[0].label, "Metal", "Link accessibility label must use visible text, not internal linkID")
+        let (richImg, _) = try comp.encodeOffscreen(scene: richScene)
+        XCTAssertTrue(ZeroKitAgentInspect.verifyNonBlankFramebuffer(richImg).passed)
+    }
 }
 
 @MainActor
