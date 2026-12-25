@@ -879,19 +879,34 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertTrue(win.isOpaque)
         XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
 
-        // Private CABackdropLayer mode: translucent Metal + WindowServer blur with STILL 1 NSView total!
+        let sysReduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+
+        // Private CABackdropLayer mode: translucent Metal + WindowServer blur with STILL 1 NSView total
+        // (or clean opaque fallback when macOS Reduce Transparency is enabled on headless CI VMs).
         canvas.behindWindowMode = .caBackdropLayer(blurRadius: 28, saturation: 1.8)
-        XCTAssertFalse(canvas.metalLayer.isOpaque)
-        XCTAssertFalse(win.isOpaque)
-        if ZeroKitCABackdropFactory.isAvailable {
-            XCTAssertTrue(canvas.isUsingPrivateCABackdropLayer)
-            XCTAssertEqual(canvas.totalWindowNSViewCount(), 1, "CABackdropLayer must keep total window NSView count at 1")
+        if sysReduceTransparency {
+            XCTAssertTrue(canvas.metalLayer.isOpaque)
+            XCTAssertTrue(win.isOpaque)
+            XCTAssertFalse(canvas.isUsingPrivateCABackdropLayer)
+            XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+        } else {
+            XCTAssertFalse(canvas.metalLayer.isOpaque)
+            XCTAssertFalse(win.isOpaque)
+            if ZeroKitCABackdropFactory.isAvailable {
+                XCTAssertTrue(canvas.isUsingPrivateCABackdropLayer)
+                XCTAssertEqual(canvas.totalWindowNSViewCount(), 1, "CABackdropLayer must keep total window NSView count at 1")
+            }
         }
 
         // Public macOS Desktop Glass mode (NSGlassEffectView on macOS 26+ / NSVisualEffectView on macOS 14-25)
         canvas.behindWindowMode = .systemDesktopGlass
-        XCTAssertFalse(canvas.metalLayer.isOpaque)
-        XCTAssertFalse(win.isOpaque)
+        if sysReduceTransparency {
+            XCTAssertTrue(canvas.metalLayer.isOpaque)
+            XCTAssertTrue(win.isOpaque)
+        } else {
+            XCTAssertFalse(canvas.metalLayer.isOpaque)
+            XCTAssertFalse(win.isOpaque)
+        }
         XCTAssertFalse(canvas.isUsingPrivateCABackdropLayer)
 
         // Clean return to opaque
@@ -2191,8 +2206,19 @@ final class ZeroKitTests: XCTestCase {
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.2)
         ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
         let liftedScene = ctx.finishScene()
-        let hasGlassLens = liftedScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z > 6.5 }
-        XCTAssertTrue(hasGlassLens, "Pressing macSwitch must emit Mode 7 Liquid Glass LiftLayer lens on .glassChrome")
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            // Headless CI VMs often enable Reduce Transparency globally: verify Lab 11 emits the opaque
+            // fallback thumb on .glassChrome AND explicitly verify Mode 7 lens when reduceTransparency == false.
+            let hasOpaqueFallbackThumb = liftedScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z < 0.5 && $0.fillColor.w > 0.9 }
+            XCTAssertTrue(hasOpaqueFallbackThumb, "Under Reduce Transparency, pressed macSwitch must emit opaque fallback thumb on .glassChrome")
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.2, reduceTransparency: false)
+            _ = ctx.macSwitch(id: "sw_direct", origin: CGPoint(x: 40, y: 40), progress: 1.0, liftProgress: 1.0, isOn: true, isPressed: true)
+            let directScene = ctx.finishScene()
+            XCTAssertTrue(directScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z > 6.5 }, "macSwitch with reduceTransparency == false must emit Mode 7 Liquid Glass LiftLayer lens on .glassChrome")
+        } else {
+            let hasGlassLens = liftedScene.layerUI[RenderLayer.glassChrome.rawValue].contains { $0.params0.z > 6.5 }
+            XCTAssertTrue(hasGlassLens, "Pressing macSwitch must emit Mode 7 Liquid Glass LiftLayer lens on .glassChrome")
+        }
 
         // Optional state-sheet capture for visual & independent-agent verification
         if let outDir = ProcessInfo.processInfo.environment["ZEROKIT_CAPTURE_CTRL_STATES"] {
