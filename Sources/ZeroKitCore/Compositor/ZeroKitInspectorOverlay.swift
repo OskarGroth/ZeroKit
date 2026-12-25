@@ -118,7 +118,7 @@ public final class ZeroKitInspectorOverlay {
         var occluded: [String] = []
         if showGhostClickAlerts {
             let interactiveRegions = appRegions.filter { $0.isEnabled && $0.isInteractive }
-            for r in interactiveRegions {
+            for r in interactiveRegions where r.role != .group {
                 let eff = visibleRect(of: r)
                 guard eff.width >= 2, eff.height >= 2 else { continue }
                 let center = r.screenCenterPt
@@ -180,7 +180,7 @@ public final class ZeroKitInspectorOverlay {
         let cardH: CGFloat = 152
         let card = CGRect(
             x: max(12, viewportPt.width - cardW - 14),
-            y: max(12, viewportPt.height - cardH - 14),
+            y: max(12, viewportPt.height - cardH - 48),
             width: cardW,
             height: cardH
         )

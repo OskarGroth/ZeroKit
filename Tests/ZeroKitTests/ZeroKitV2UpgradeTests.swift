@@ -1560,4 +1560,50 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         restored.addCard(toColumnID: "c1", title: "Fresh")
         XCTAssertEqual(Set(restored.state.columns[0].cards.map(\.id)).count, 2, "addCard must never collide with restored IDs")
     }
+
+    @MainActor
+    func testWave11BlueprintsGalleryAndGlobalInspectorInShowcase() throws {
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.activeTab = .blueprints
+        let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
+
+        // Every interactive blueprint inside Showcase's Blueprints Gallery passes headless invariants cleanly
+        for bp in BlueprintsGalleryLab.ActiveBlueprint.allCases {
+            ctrl.lab15Blueprints.active = bp
+            _ = try harness.renderFrame()
+            let rep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+            XCTAssertTrue(rep.passed, "Showcase Blueprints Gallery '\(bp.rawValue)' invariants failed: \(rep.violations)")
+        }
+
+        // Clicking a ZeroKitTheme swatch inside Settings live-updates ShowcaseController.activeTheme
+        ctrl.lab15Blueprints.active = .settings
+        _ = try harness.renderFrame()
+        XCTAssertTrue(try harness.click(id: "settings_theme_midnight_oled").dispatched)
+        XCTAssertEqual(ctrl.activeTheme.id, "midnight_oled")
+
+        // Global ⌥⌘I Metal DevTools Inspector works on Showcase, reports 0 ghost alerts, & cycles activeTheme live
+        XCTAssertFalse(ctrl.inspectorOverlay.isEnabled)
+        XCTAssertTrue(try harness.click(id: "bp_gal_inspect").dispatched)
+        XCTAssertTrue(ctrl.inspectorOverlay.isEnabled)
+        _ = try harness.renderFrame()
+        XCTAssertTrue(ctrl.inspectorOverlay.lastOccludedIDs.isEmpty, "Showcase Blueprints tab must have 0 ghost-click alerts in Inspector: \(ctrl.inspectorOverlay.lastOccludedIDs)")
+        XCTAssertTrue(try harness.click(id: "zk_insp_theme").dispatched)
+        XCTAssertEqual(ctrl.activeTheme.id, "high_contrast")
+        XCTAssertEqual(ctrl.lab15Blueprints.settings.prefs.selectedTheme.id, "high_contrast")
+        XCTAssertTrue(ctrl.handleKeyDown(KeyEvent(keyCode: 34, characters: "i", charactersIgnoringModifiers: "i", modifiers: [.command, .option])))
+        XCTAssertFalse(ctrl.inspectorOverlay.isEnabled)
+
+        // Wave 11 Astra regressions: narrow 840pt top nav bar must not overlap utility buttons, and Inspector is suppressed under Command Palette
+        let narrowHarness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
+        _ = try narrowHarness.renderFrame()
+        let narrowRep = try narrowHarness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+        XCTAssertTrue(narrowRep.passed, "Narrow 840pt Showcase top bar invariants failed: \(narrowRep.violations)")
+
+        ctrl.inspectorOverlay.isEnabled = true
+        ctrl.openCommandPalette()
+        let (_, palScene, _) = try harness.renderFrame()
+        XCTAssertFalse(palScene.hitRegions.contains(where: { $0.id.hasPrefix("zk_insp_") }), "Inspector HUD must be suppressed while Command Palette is open")
+        ctrl.dismissCommandPalette()
+    }
 }

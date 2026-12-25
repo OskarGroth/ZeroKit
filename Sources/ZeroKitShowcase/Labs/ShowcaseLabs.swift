@@ -22,6 +22,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
     case macOSControls = 10
     case timeMachine = 11
     case infiniteCanvas = 12
+    case blueprints = 13
 
     public static let primaryTabs: [ShowcaseTab] = [
         .collectionGrid,
@@ -29,6 +30,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         .liquidGlassMedia,
         .beyondCoreAnimation,
         .infiniteCanvas,
+        .blueprints,
         .macOSControls,
         .textImeAccessibility,
         .timeMachine,
@@ -50,6 +52,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .livingTextXRay: return "X-Ray"
         case .timeMachine: return "Time Machine"
         case .infiniteCanvas: return "Canvas"
+        case .blueprints: return "Blueprints"
         }
     }
 
@@ -68,6 +71,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .macOSControls: return "tab_controls"
         case .timeMachine: return "tab_timemachine"
         case .infiniteCanvas: return "tab_canvas"
+        case .blueprints: return "tab_blueprints"
         }
     }
 
@@ -86,6 +90,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .macOSControls: return "switch.2"
         case .timeMachine: return "clock.arrow.circlepath"
         case .infiniteCanvas: return "scribble.variable"
+        case .blueprints: return "square.stack.3d.up"
         }
     }
 }
@@ -183,7 +188,13 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingWindowActionAfterReform: String?
 
     public var activeTab: ShowcaseTab = .collectionGrid
-    public var activeTheme: ZeroKitTheme = .apple
+    public var activeTheme: ZeroKitTheme = .apple {
+        didSet {
+            lab15Blueprints.settings.prefs.selectedTheme = activeTheme
+        }
+    }
+    public let lab15Blueprints = BlueprintsGalleryLab()
+    public let inspectorOverlay = ZeroKitInspectorOverlay(isEnabled: false)
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
     public var showTelemetryPopover: Bool = false
@@ -337,6 +348,22 @@ public final class ShowcaseController: ZeroKitPageController {
         swiftUIModel.onControlsChangedFromSwiftUI = { [weak self] in
             guard let self else { return }
             self.lab11Controls.syncFromSwiftUI(model: self.swiftUIModel)
+            self.canvasView?.requestRender()
+        }
+        lab15Blueprints.settings.onThemeChanged = { [weak self] nextTheme in
+            guard let self else { return }
+            self.activeTheme = nextTheme
+            self.canvasView?.requestRender()
+        }
+        lab15Blueprints.onToggleInspector = { [weak self] in
+            guard let self else { return }
+            self.inspectorOverlay.isEnabled.toggle()
+            self.lab15Blueprints.isInspectorEnabled = self.inspectorOverlay.isEnabled
+            self.canvasView?.requestRender()
+        }
+        inspectorOverlay.onThemeCycle = { [weak self] nextTheme in
+            guard let self else { return }
+            self.activeTheme = nextTheme
             self.canvasView?.requestRender()
         }
     }
@@ -504,6 +531,9 @@ public final class ShowcaseController: ZeroKitPageController {
                 canvasGPUWave.time += dt
                 active = true
             }
+        case .blueprints:
+            let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if lab15Blueprints.step(dt: dt, reduceMotion: rm) { active = true }
         }
 
         if windowShatter.isActive {
@@ -580,7 +610,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Configure calm, restrained macOS backdrop per lab (zero purple aurora behind reading/list views!)
         switch activeTab {
-        case .virtualFeedPinch, .macOSControls, .timeMachine, .infiniteCanvas:
+        case .virtualFeedPinch, .macOSControls, .timeMachine, .infiniteCanvas, .blueprints:
             ctx.backdrop.style = BackdropStyle.solid.rawValue
             ctx.backdrop.intensity = 0.0
         case .collectionGrid:
@@ -687,6 +717,9 @@ public final class ShowcaseController: ZeroKitPageController {
                 ctx.skipDefaultBackdrop = true
             }
             lab14Canvas.draw(into: ctx, boundsPt: contentRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .blueprints:
+            lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
+            lab15Blueprints.draw(into: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
         }
 
         // Top Floating Apple Liquid Glass Navigation Bar + Footer + Overlays
@@ -720,6 +753,14 @@ public final class ShowcaseController: ZeroKitPageController {
         // Always keep backdrop alpha strictly 0 while shattered (even if user switches tabs or scrubs eras live!)
         if windowShatter.isActive {
             ctx.setBackdropAlpha(0.0)
+        }
+        // Global Metal DevTools Inspector Overlay (⌥⌘I) — suppressed while modal Command Palette is open,
+        // and anchored inside the Metal left half whenever a right-half SwiftUI comparison twin is mounted.
+        if inspectorOverlay.isEnabled && !showCommandPalette {
+            let inspVP: CGSize = (hostWindow != nil && swiftUIModel.mode != .hidden)
+                ? CGSize(width: max(260, viewportPt.width * 0.5), height: viewportPt.height)
+                : viewportPt
+            inspectorOverlay.draw(into: ctx, viewportPt: inspVP, hoveredID: hoveredID, pointerPt: pointerPt)
         }
     }
 
@@ -1034,7 +1075,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // 3. Center Navigation Tabs Capsule — continuous morph between 2026 Liquid Glass capsule & 2009/2014 joined segmented bar!
         let tabs = ShowcaseTab.primaryTabs
-        let maxCenterW = max(300, utilRect.minX - brandRect.maxX - gap * 2)
+        let maxCenterW = max(120, utilRect.minX - brandRect.maxX - gap * 2)
         let tabGap: CGFloat = 4.0 * glassT
         let innerPad: CGFloat = 5.0 * glassT
         let minTabW: CGFloat = 66.0 * glassT + 58.0 * unifiedT
@@ -1042,7 +1083,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let tabFontSize: CGFloat = 12.5 * glassT + 11.5 * unifiedT
         let naturalWidths: [CGFloat] = tabs.map { max(minTabW, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: .medium, sizePt: tabFontSize))) + tabPadW) }
         let rawSum = naturalWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap + innerPad * 2
-        let scaleDown = rawSum > maxCenterW ? max(0.72, (maxCenterW - innerPad * 2 - CGFloat(tabs.count - 1) * tabGap) / max(1, naturalWidths.reduce(0, +))) : 1.0
+        let scaleDown = rawSum > maxCenterW ? max(0.35, (maxCenterW - innerPad * 2 - CGFloat(tabs.count - 1) * tabGap) / max(1, naturalWidths.reduce(0, +))) : 1.0
         let tabWidths = naturalWidths.map { floor($0 * scaleDown) }
         let navW = innerPad * 2 + tabWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap
         let navX = brandRect.maxX + gap + max(0, (maxCenterW - navW) * 0.5)
@@ -2376,6 +2417,8 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘6"),
             PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘7"),
             PaletteCommand(id: "cmd_tab_12", title: "Canvas — Infinite Whiteboard & GPU Wave Backdrop", symbol: "scribble.variable", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_13", title: "Blueprints — Interactive shadcn Gallery (100k Table, Settings, Kanban)", symbol: "square.stack.3d.up", shortcut: ""),
+            PaletteCommand(id: "cmd_inspector", title: "Toggle Metal DevTools Inspector (Hit Boxes & Ghost-Click Alerts)", symbol: "viewfinder", shortcut: "⌥⌘I"),
             PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: "⌘9"),
             PaletteCommand(id: "cmd_tab_4", title: "Agent — 0 Hz Idle & Headless Snapshot JSON", symbol: "bolt.batteryblock", shortcut: ""),
             PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: ""),
@@ -2900,6 +2943,10 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        if inspectorOverlay.isEnabled && !showCommandPalette && inspectorOverlay.handleAction(id: id, currentTheme: activeTheme) {
+            lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
+            return
+        }
         switch id {
         case "tab_resize": switchTab(.resizeDuel)
         case "tab_glass": switchTab(.liquidGlassMedia)
@@ -2919,6 +2966,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case "tab_controls": switchTab(.macOSControls)
         case "tab_timemachine": switchTab(.timeMachine)
         case "tab_canvas": switchTab(.infiniteCanvas)
+        case "tab_blueprints": switchTab(.blueprints)
         case "btn_cmd_palette":
             if showCommandPalette {
                 dismissCommandPalette()
@@ -3129,6 +3177,11 @@ public final class ShowcaseController: ZeroKitPageController {
         case "cmd_tab_10": dismissCommandPalette(); switchTab(.macOSControls)
         case "cmd_tab_11": dismissCommandPalette(); switchTab(.timeMachine)
         case "cmd_tab_12": dismissCommandPalette(); switchTab(.infiniteCanvas)
+        case "cmd_tab_13": dismissCommandPalette(); switchTab(.blueprints)
+        case "cmd_inspector":
+            dismissCommandPalette()
+            inspectorOverlay.isEnabled.toggle()
+            lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
         case "cmd_zk_theme_apple": dismissCommandPalette(); activeTheme = .apple
         case "cmd_zk_theme_graphite": dismissCommandPalette(); activeTheme = .graphite
         case "cmd_zk_theme_editorial": dismissCommandPalette(); activeTheme = .editorial
@@ -3211,6 +3264,9 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 return
             }
+            if activeTab == .blueprints && lab15Blueprints.handleAction(id: id, modifiers: modifiers) {
+                return
+            }
             if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
                 if id == "tm_toggle_vortex" || id == "tm_dd_sync_style" {
                     showEraScrubber = lab12TimeMachine.temporalVortexEnabled
@@ -3252,6 +3308,12 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        if inspectorOverlay.isEnabled && !showCommandPalette,
+           let hit = canvasView?.lastScene?.hitTest(pointPt: pointPt),
+           hit.id.hasPrefix("zk_insp_") {
+            // Let ZeroKitCanvasView route clicks on the Inspector HUD straight to handleAction without mutating underlying labs
+            return false
+        }
         if windowShatter.phase == .shattered {
             // Unify drag capture & short-click target via scene hitTest: if a non-body UI overlay (e.g. Command Palette / popover)
             // won hitTest, do NOT fall through to grab a fallen pill behind it!
@@ -3419,6 +3481,8 @@ public final class ShowcaseController: ZeroKitPageController {
             return handled
         case .infiniteCanvas:
             return lab14Canvas.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
+        case .blueprints:
+            return lab15Blueprints.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
         default:
             return false
         }
@@ -3493,6 +3557,8 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         case .infiniteCanvas:
             lab14Canvas.handlePointerDrag(to: pointPt)
+        case .blueprints:
+            lab15Blueprints.handlePointerDrag(to: pointPt)
         default: break
         }
     }
@@ -3527,6 +3593,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case .macOSControls: lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         case .timeMachine: _ = lab12TimeMachine.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         case .infiniteCanvas: lab14Canvas.handlePointerUp()
+        case .blueprints: lab15Blueprints.handlePointerUp()
         default: break
         }
     }
@@ -3580,6 +3647,8 @@ public final class ShowcaseController: ZeroKitPageController {
         activeScrollbarDrag = nil
         draggingEditorID = nil
         lab7Motion.cancelActiveSwipeGesture()
+        lab14Canvas.cancelPointerGesture()
+        lab15Blueprints.cancelActiveGestures()
     }
 
     public func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
@@ -3649,6 +3718,8 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         case .infiniteCanvas:
             lab14Canvas.handleScroll(deltaX: 0, deltaY: -deltaY, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
+        case .blueprints:
+            lab15Blueprints.handleVerticalScroll(deltaY: deltaY, phase: effPhase, momentumPhase: effMom, isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)
         default:
             break
         }
@@ -3685,6 +3756,8 @@ public final class ShowcaseController: ZeroKitPageController {
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
         } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
             lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
+        } else if activeTab == .blueprints {
+            lab15Blueprints.handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, phase: effPhase, momentumPhase: effMom, isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)
         }
     }
 
@@ -3728,6 +3801,8 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         case .infiniteCanvas:
             lab14Canvas.handleScroll(deltaX: 0, deltaY: -deltaY, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
+        case .blueprints:
+            lab15Blueprints.handleVerticalScroll(deltaY: deltaY, phase: began ? .began : (ended ? .ended : .changed), momentumPhase: [], isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)
         default:
             break
         }
@@ -3743,12 +3818,18 @@ public final class ShowcaseController: ZeroKitPageController {
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
         } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
             lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
+        } else if activeTab == .blueprints {
+            lab15Blueprints.handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, phase: began ? .began : (ended ? .ended : .changed), momentumPhase: [], isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)
         }
     }
 
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
         if activeTab == .infiniteCanvas {
             lab14Canvas.handlePinch(magnificationDelta: magnificationDelta, pointerPt: canvasView?.pointerPt)
+            return
+        }
+        if activeTab == .blueprints {
+            lab15Blueprints.handlePinch(magnificationDelta: magnificationDelta, pointerPt: canvasView?.pointerPt)
             return
         }
         if isMillionCellsActive {
@@ -3833,9 +3914,19 @@ public final class ShowcaseController: ZeroKitPageController {
                 return true
             }
         }
+        // Global Metal DevTools Inspector Overlay toggle (⌥⌘I) — suppressed while Command Palette is open
+        if !showCommandPalette && inspectorOverlay.handleKeyDown(event) {
+            lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
+            return true
+        }
         // Infinite Canvas Whiteboard tools & editing shortcuts (V H R O N A P, Cmd+Z/D/A/0, Delete, Escape)
         if activeTab == .infiniteCanvas && !showCommandPalette {
             if lab14Canvas.handleKeyDown(event) {
+                return true
+            }
+        }
+        if activeTab == .blueprints && !showCommandPalette {
+            if lab15Blueprints.handleKeyDown(event) {
                 return true
             }
         }

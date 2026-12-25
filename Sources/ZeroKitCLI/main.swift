@@ -43,7 +43,7 @@ struct ZeroKitCLI {
         ZeroKit CLI — shadcn/ui + Radix for Native Metal (macOS & iOS)
 
         Commands:
-          swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <Preset>] [--force]
+          swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
           swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]
           swift run zerokit diff <Name|Slug> <LocalFile.swift>
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
@@ -510,11 +510,60 @@ struct ZeroKitCLI {
         return nil
     }
 
-    /// Writes `data` to `dst` safely: rejects symlinks & multiply-linked hardlinks (`st_nlink > 1`),
-    /// uses exclusive creation (`O_EXCL | O_NOFOLLOW`) when `!force`, and atomic temp-file + `rename` when `force`.
+    /// Opens (and optionally creates) `dirURL` component-by-component using `openat` + `O_DIRECTORY | O_NOFOLLOW`
+    /// so no symlinked directory component or race-time directory replacement can escape the destination tree.
+    /// Allows macOS's standard root aliases `/tmp`, `/var`, `/etc` by opening `/private/...` directly.
+    static func openVerifiedDirFD(for dirURL: URL, createMissing: Bool) throws -> Int32 {
+        var stdPath = dirURL.standardizedFileURL.path
+        for alias in ["/tmp", "/var", "/etc"] {
+            if stdPath == alias || stdPath.hasPrefix(alias + "/") {
+                stdPath = "/private" + stdPath
+                break
+            }
+        }
+        let comps = URL(fileURLWithPath: stdPath).pathComponents.dropFirst()
+        var curFD = open("/", O_RDONLY | O_DIRECTORY)
+        guard curFD >= 0 else {
+            let errStr = String(cString: strerror(errno))
+            throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to open root directory: \(errStr)"])
+        }
+        var curPath = ""
+        for comp in comps {
+            curPath += "/\(comp)"
+            var nextFD = openat(curFD, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            if nextFD < 0 && errno == ENOENT && createMissing {
+                if mkdirat(curFD, comp, mode_t(0o755)) != 0 && errno != EEXIST {
+                    let err = errno
+                    close(curFD)
+                    throw NSError(domain: "ZeroKitCLI", code: Int(err), userInfo: [NSLocalizedDescriptionKey: "Failed to create directory \(curPath): \(String(cString: strerror(err)))"])
+                }
+                nextFD = openat(curFD, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            }
+            if nextFD < 0 {
+                let err = errno
+                close(curFD)
+                if err == ELOOP || err == ENOTDIR {
+                    throw NSError(domain: "ZeroKitCLI", code: Int(err), userInfo: [NSLocalizedDescriptionKey: "Refusing to write through symlinked or non-directory component: \(curPath)"])
+                }
+                throw NSError(domain: "ZeroKitCLI", code: Int(err), userInfo: [NSLocalizedDescriptionKey: "Failed to open directory \(curPath): \(String(cString: strerror(err)))"])
+            }
+            close(curFD)
+            curFD = nextFD
+        }
+        return curFD
+    }
+
+    /// Writes `data` to `dst` using descriptor-relative `openat` / `fstatat` / `renameat` (`O_NOFOLLOW`),
+    /// eliminating pathname TOCTOU races, rejecting symlinks & multiply-linked hardlinks (`st_nlink > 1`),
+    /// using `O_EXCL` when `!force`, and atomic sibling temp-file + `renameat` when `force`.
     static func writeFileNoFollow(_ data: Data, to dst: URL, force: Bool) throws {
+        let parentDir = dst.deletingLastPathComponent()
+        let filename = dst.lastPathComponent
+        let dirFD = try openVerifiedDirFD(for: parentDir, createMissing: true)
+        defer { close(dirFD) }
+
         var existingStat = stat()
-        if lstat(dst.path, &existingStat) == 0 {
+        if fstatat(dirFD, filename, &existingStat, AT_SYMLINK_NOFOLLOW) == 0 {
             if (existingStat.st_mode & S_IFMT) == S_IFLNK {
                 throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite symlink: \(dst.path)"])
             }
@@ -548,7 +597,7 @@ struct ZeroKitCLI {
         }
 
         if !force {
-            let fd = open(dst.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
+            let fd = openat(dirFD, filename, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
             guard fd >= 0 else {
                 let errStr = String(cString: strerror(errno))
                 throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to open \(dst.path): \(errStr)"])
@@ -558,25 +607,24 @@ struct ZeroKitCLI {
             return
         }
 
-        // Force overwrite: stage into a unique sibling temp file and atomically rename (never truncates in-place!)
-        let tmpName = ".\(dst.lastPathComponent).zk_tmp_\(ProcessInfo.processInfo.processIdentifier)_\(UUID().uuidString.prefix(8))"
-        let tmpURL = dst.deletingLastPathComponent().appendingPathComponent(tmpName)
-        let fd = open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
+        // Force overwrite: stage into a unique sibling temp file inside dirFD and atomically renameat
+        let tmpName = ".\(filename).zk_tmp_\(ProcessInfo.processInfo.processIdentifier)_\(UUID().uuidString.prefix(8))"
+        let fd = openat(dirFD, tmpName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
         guard fd >= 0 else {
             let errStr = String(cString: strerror(errno))
-            throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to stage temp file \(tmpURL.path): \(errStr)"])
+            throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to stage temp file \(tmpName): \(errStr)"])
         }
         do {
-            try writeBytesToFD(fd, tmpURL.path)
+            try writeBytesToFD(fd, tmpName)
             close(fd)
-            if Darwin.rename(tmpURL.path, dst.path) != 0 {
+            if renameat(dirFD, tmpName, dirFD, filename) != 0 {
                 let errStr = String(cString: strerror(errno))
-                unlink(tmpURL.path)
+                unlinkat(dirFD, tmpName, 0)
                 throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed atomic replace \(dst.path): \(errStr)"])
             }
         } catch {
             close(fd)
-            unlink(tmpURL.path)
+            unlinkat(dirFD, tmpName, 0)
             throw error
         }
     }
@@ -794,8 +842,22 @@ struct ZeroKitCLI {
         return "\"\(escaped)\""
     }
 
+    static func parseSemver(_ raw: String) -> (major: Int, minor: Int, patch: Int, normalized: String)? {
+        let trimmed = raw.hasPrefix("v") ? String(raw.dropFirst()) : raw
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              let maj = Int(parts[0]), let min = Int(parts[1]), let pat = Int(parts[2]),
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else {
+            return nil
+        }
+        return (maj, min, pat, trimmed)
+    }
+
     static func runInit(_ args: [String]) -> Int32 {
         var force = false
+        var useRemote = false
+        var remoteRef: String = "main"
+        var platformArg: String = "macos"
         var blueprintArg: String? = nil
         var themeArg: String = "apple"
         var zeroKitPathArg: String? = nil
@@ -807,6 +869,17 @@ struct ZeroKitCLI {
             if a == "--force" {
                 force = true
                 i += 1
+            } else if a == "--remote" {
+                useRemote = true
+                i += 1
+            } else if a == "--ref" {
+                guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --ref.\n", stderr); return 2 }
+                remoteRef = args[i + 1]
+                i += 2
+            } else if a == "--platform" {
+                guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --platform.\n", stderr); return 2 }
+                platformArg = args[i + 1]
+                i += 2
             } else if a == "--blueprint" {
                 guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --blueprint.\n", stderr); return 2 }
                 blueprintArg = args[i + 1]
@@ -829,7 +902,28 @@ struct ZeroKitCLI {
         }
 
         guard positional.count == 2 else {
-            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--zeroKitPath <Path>] [--force]\n", stderr)
+            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
+            return 2
+        }
+
+        if useRemote && zeroKitPathArg != nil {
+            fputs("Cannot combine --remote with --zeroKitPath.\n", stderr)
+            return 2
+        }
+        guard !containsControlCharacters(remoteRef), !remoteRef.contains(where: \.isWhitespace), !remoteRef.isEmpty else {
+            fputs("Invalid --ref '\(remoteRef)'.\n", stderr)
+            return 2
+        }
+        if useRemote, let sem = parseSemver(remoteRef) {
+            if sem.major == 0 && sem.minor < 2 {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 0.2.0 (or --ref main) for ZeroKitTheme, ZeroKitInspectorOverlay & ZeroKitTestKit.\n", stderr)
+                return 2
+            }
+        }
+
+        let platform = platformArg.lowercased()
+        guard ["macos", "ios", "both"].contains(platform) else {
+            fputs("Invalid --platform '\(platformArg)'. Choose: macos, ios, both.\n", stderr)
             return 2
         }
 
@@ -872,11 +966,24 @@ struct ZeroKitCLI {
         }
 
         let destRoot = URL(fileURLWithPath: positional[1], isDirectory: true).standardizedFileURL
+        if let rootSymErr = validateDestDirNoSymlinks(destRoot) {
+            fputs("\(rootSymErr)\n", stderr)
+            return 1
+        }
         let canonDest = destRoot.resolvingSymlinksInPath().path
         let canonRepo = repoRootURL().standardizedFileURL.resolvingSymlinksInPath().path
         let zkURL = (zeroKitPathArg.map { URL(fileURLWithPath: $0).standardizedFileURL } ?? repoRootURL().standardizedFileURL)
         let zkPath = zkURL.path
-        let zkPackageIdentity = zkURL.lastPathComponent
+        let zkPackageIdentity = useRemote ? "ZeroKit" : zkURL.lastPathComponent
+        let packageDepLine: String = {
+            if useRemote {
+                if let sem = parseSemver(remoteRef) {
+                    return ".package(url: \"https://github.com/OskarGroth/ZeroKit.git\", from: \(swiftStringLiteral(sem.normalized)))"
+                }
+                return ".package(url: \"https://github.com/OskarGroth/ZeroKit.git\", branch: \(swiftStringLiteral(remoteRef)))"
+            }
+            return ".package(path: \(swiftStringLiteral(zkPath)))"
+        }()
 
         // Refuse scaffolding directly inside ZeroKit's own repository tree
         if canonDest == canonRepo || canonDest.hasPrefix(canonRepo + "/") {
@@ -884,12 +991,25 @@ struct ZeroKitCLI {
             return 1
         }
 
-        let srcDir = destRoot.appendingPathComponent("Sources/\(appName)", isDirectory: true)
+        let includesMac = (platform == "macos" || platform == "both")
+        let includesIOS = (platform == "ios" || platform == "both")
+        let hasSharedCore = (platform == "both")
+
+        let coreDir = destRoot.appendingPathComponent("Sources/\(appName)Core", isDirectory: true)
+        let macSrcDir = destRoot.appendingPathComponent("Sources/\(appName)", isDirectory: true)
+        let iosSrcDir = destRoot.appendingPathComponent("Sources/\(appName)IOS", isDirectory: true)
         let testDir = destRoot.appendingPathComponent("Tests/\(appName)Tests", isDirectory: true)
-        let bpDir = srcDir.appendingPathComponent("Blueprints", isDirectory: true)
+        let bpOwnerDir: URL = hasSharedCore ? coreDir : (includesMac ? macSrcDir : iosSrcDir)
+        let bpDir = bpOwnerDir.appendingPathComponent("Blueprints", isDirectory: true)
+
+        var dirsToCreate: [URL] = []
+        if hasSharedCore { dirsToCreate.append(coreDir) }
+        if includesMac { dirsToCreate.append(macSrcDir); dirsToCreate.append(testDir) }
+        if includesIOS { dirsToCreate.append(iosSrcDir) }
+        if chosenBP != nil { dirsToCreate.append(bpDir) }
 
         // Reject any symlinked directory component along all target directories before creating/writing anything
-        for dirToCheck in [srcDir, testDir] + (chosenBP != nil ? [bpDir] : []) {
+        for dirToCheck in dirsToCreate {
             if let symErr = validateNoSymlinkComponents(from: destRoot, to: dirToCheck) {
                 fputs("\(symErr)\n", stderr)
                 return 1
@@ -897,24 +1017,34 @@ struct ZeroKitCLI {
         }
 
         let pkgFile = destRoot.appendingPathComponent("Package.swift")
-        let mainFile = srcDir.appendingPathComponent("main.swift")
+        let coreSceneFile = coreDir.appendingPathComponent("\(appName)Scene.swift")
+        let macMainFile = macSrcDir.appendingPathComponent("main.swift")
+        let iosHostFile = iosSrcDir.appendingPathComponent("\(appName)IOSViewController.swift")
         let testFile = testDir.appendingPathComponent("\(appName)Tests.swift")
         let agentsFile = destRoot.appendingPathComponent("AGENTS.md")
-        var plannedOutputs: [URL] = [pkgFile, mainFile, testFile, agentsFile]
+
+        var plannedOutputs: [URL] = [pkgFile, agentsFile]
+        if hasSharedCore { plannedOutputs.append(coreSceneFile) }
+        if includesMac { plannedOutputs.append(macMainFile); plannedOutputs.append(testFile) }
+        if includesIOS { plannedOutputs.append(iosHostFile) }
         if let bp = chosenBP {
             plannedOutputs.append(bpDir.appendingPathComponent(bp.url.lastPathComponent))
         }
 
         // Preflight every output file before touching disk
         for outURL in plannedOutputs {
-            if isSymlinkPath(outURL.path) {
-                fputs("Refusing to overwrite symlink: \(outURL.path)\n", stderr)
-                return 1
-            }
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: outURL.path, isDirectory: &isDir) {
-                if isDir.boolValue {
+            var st = stat()
+            if lstat(outURL.path, &st) == 0 {
+                if (st.st_mode & S_IFMT) == S_IFLNK {
+                    fputs("Refusing to overwrite symlink: \(outURL.path)\n", stderr)
+                    return 1
+                }
+                if (st.st_mode & S_IFMT) == S_IFDIR {
                     fputs("Refusing to overwrite directory: \(outURL.path)\n", stderr)
+                    return 1
+                }
+                if st.st_nlink > 1 {
+                    fputs("Refusing to overwrite multiply-linked hardlink: \(outURL.path)\n", stderr)
                     return 1
                 }
                 if !force {
@@ -924,13 +1054,109 @@ struct ZeroKitCLI {
             }
         }
 
-        do {
-            try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
-            try FileManager.default.createDirectory(at: testDir, withIntermediateDirectories: true)
+        // Stage blueprint payload in memory before touching disk
+        var stagedBlueprintData: Data? = nil
+        if let bp = chosenBP {
+            if let err = preflightBlueprintCopy(src: bp.url, toDir: bpDir, force: force) {
+                fputs("\(err)\n", stderr)
+                return 1
+            }
+            do {
+                stagedBlueprintData = try Data(contentsOf: bp.url)
+            } catch {
+                fputs("Failed to read source blueprint: \(error.localizedDescription)\n", stderr)
+                return 1
+            }
+        }
 
-            if let bp = chosenBP {
-                let rc = copyBlueprintFile(src: bp.url, toDir: bpDir, force: force)
-                guard rc == 0 else { return rc }
+        do {
+            for d in dirsToCreate {
+                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            }
+
+            if let bp = chosenBP, let bpData = stagedBlueprintData {
+                let dst = bpDir.appendingPathComponent(bp.url.lastPathComponent)
+                try writeFileNoFollow(bpData, to: dst, force: force)
+                print("Added \(bp.url.lastPathComponent) -> \(dst.path)")
+            }
+
+            let platformsLine: String = {
+                switch platform {
+                case "ios": return "[.iOS(.v17)]"
+                case "both": return "[.macOS(.v14), .iOS(.v17)]"
+                default: return "[.macOS(.v14)]"
+                }
+            }()
+
+            let productsBlock: String = {
+                switch platform {
+                case "ios":
+                    return """
+                        products: [
+                            .library(name: \(swiftStringLiteral("\(appName)IOS")), targets: [\(swiftStringLiteral("\(appName)IOS"))])
+                        ],
+
+                    """
+                case "both":
+                    return """
+                        products: [
+                            .executable(name: \(swiftStringLiteral(appName)), targets: [\(swiftStringLiteral(appName))]),
+                            .library(name: \(swiftStringLiteral("\(appName)Core")), targets: [\(swiftStringLiteral("\(appName)Core"))]),
+                            .library(name: \(swiftStringLiteral("\(appName)IOS")), targets: [\(swiftStringLiteral("\(appName)IOS"))])
+                        ],
+
+                    """
+                default:
+                    return ""
+                }
+            }()
+
+            var targetBlocks: [String] = []
+            if hasSharedCore {
+                targetBlocks.append("""
+                        .target(
+                            name: \(swiftStringLiteral("\(appName)Core")),
+                            dependencies: [
+                                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity)))
+                            ]
+                        )
+                """)
+            }
+            if includesMac {
+                let coreDep = hasSharedCore ? "                \(swiftStringLiteral("\(appName)Core")),\n" : ""
+                targetBlocks.append("""
+                        .executableTarget(
+                            name: \(swiftStringLiteral(appName)),
+                            dependencies: [
+                \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity)))
+                            ]
+                        )
+                """)
+            }
+            if includesIOS {
+                let coreDep = hasSharedCore ? "                \(swiftStringLiteral("\(appName)Core")),\n" : ""
+                targetBlocks.append("""
+                        .target(
+                            name: \(swiftStringLiteral("\(appName)IOS")),
+                            dependencies: [
+                \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitIOS", package: \(swiftStringLiteral(zkPackageIdentity)), condition: .when(platforms: [.iOS]))
+                            ]
+                        )
+                """)
+            }
+            if includesMac {
+                let coreDep = hasSharedCore ? "                \(swiftStringLiteral("\(appName)Core")),\n" : ""
+                targetBlocks.append("""
+                        .testTarget(
+                            name: \(swiftStringLiteral("\(appName)Tests")),
+                            dependencies: [
+                \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
+                            ]
+                        )
+                """)
             }
 
             let packageSwift = """
@@ -939,25 +1165,12 @@ struct ZeroKitCLI {
 
             let package = Package(
                 name: \(swiftStringLiteral(appName)),
-                platforms: [.macOS(.v14)],
-                dependencies: [
-                    .package(path: \(swiftStringLiteral(zkPath)))
+                platforms: \(platformsLine),
+            \(productsBlock)    dependencies: [
+                    \(packageDepLine)
                 ],
                 targets: [
-                    .executableTarget(
-                        name: \(swiftStringLiteral(appName)),
-                        dependencies: [
-                            .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
-                            .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity)))
-                        ]
-                    ),
-                    .testTarget(
-                        name: \(swiftStringLiteral("\(appName)Tests")),
-                        dependencies: [
-                            .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
-                            .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
-                        ]
-                    )
+            \(targetBlocks.joined(separator: ",\n"))
                 ]
             )
             """
@@ -1239,9 +1452,10 @@ struct ZeroKitCLI {
                 """
             }
 
+            let coreImport = hasSharedCore ? "import \(appName)Core\n" : ""
             let mainSwift = """
             import AppKit
-            import ZeroKitCore
+            \(coreImport)import ZeroKitCore
             import ZeroKitMac
             import simd
 
@@ -1287,6 +1501,194 @@ struct ZeroKitCLI {
             }
             """
 
+            let sharedCoreSceneSwift = """
+            import CoreGraphics
+            import Foundation
+            import ZeroKitCore
+            import simd
+
+            /// Pure-`ZeroKitCore` shared scene module compiled on both macOS and iOS (zero AppKit/UIKit/SwiftUI).
+            public final class \(appName)SharedScene {
+                public var activeTheme: ZeroKitTheme = \(themeExpr)
+                public var counter: Int = 0
+
+                public init() {}
+
+                public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String? = nil, focusedID: String? = nil) {
+                    ctx.theme = activeTheme
+                    ctx.addRect(boundsPt, radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                    let card = CGRect(x: boundsPt.minX + 24, y: boundsPt.minY + 24, width: min(440, max(200, boundsPt.width - 48)), height: 186)
+                    let r = ctx.themeRadius(18)
+                    ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
+                    ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+                    ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
+                    ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+
+                    let btn = CGRect(x: card.minX + 22, y: card.minY + 110, width: 148, height: 36)
+                    let btnInk = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                    ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
+                    ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
+                    ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+                }
+
+                @discardableResult
+                public func handleAction(id: String) -> Bool {
+                    if id == "btn_inc" { counter += 1; return true }
+                    return false
+                }
+            }
+            """
+
+            let iosControllerBody: String = {
+                if let bp = chosenBP, bp.name == "SettingsWindowBlueprint" {
+                    return """
+                    public let settings = SettingsWindowBlueprint(initialTheme: \(themeExpr))
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
+                        settings.step(dt: dt)
+                    }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        let safeRect = CGRect(x: safeArea.left + 8, y: safeArea.top + 8, width: max(120, viewportPt.width - safeArea.left - safeArea.right - 16), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom - 16))
+                        settings.draw(into: ctx, boundsPt: safeRect)
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) { _ = settings.handleAction(id: id) }
+                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool { settings.handlePointerDown(at: pointPt) }
+                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) { settings.handlePointerDrag(to: pointPt) }
+                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) { settings.handlePointerUp() }
+                    """
+                } else if let bp = chosenBP, bp.name == "InfiniteCanvasWhiteboardBlueprint" {
+                    return """
+                    public let canvas = InfiniteCanvasWhiteboardBlueprint()
+                    private var activeTouchID: ObjectIdentifier? = nil
+                    private var isPinching: Bool = false
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
+                        canvas.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                    }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        ctx.theme = \(themeExpr)
+                        let safeRect = CGRect(x: safeArea.left, y: safeArea.top, width: max(120, viewportPt.width - safeArea.left - safeArea.right), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom))
+                        canvas.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) { _ = canvas.handleAction(id: id) }
+                    public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                        if isPinching { return false }
+                        if activeTouchID != nil {
+                            // Second simultaneous finger arrived -> cancel in-flight single-finger draw/drag before pinch
+                            canvas.cancelPointerGesture()
+                            activeTouchID = nil
+                            return false
+                        }
+                        if canvas.handlePointerDown(at: pointPt) {
+                            activeTouchID = id
+                            return true
+                        }
+                        return false
+                    }
+                    public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
+                        guard !isPinching, activeTouchID == id else { return }
+                        canvas.handlePointerDrag(to: pointPt)
+                    }
+                    public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        guard activeTouchID == id else { return }
+                        activeTouchID = nil
+                        if cancelled || isPinching {
+                            canvas.cancelPointerGesture()
+                        } else {
+                            canvas.handlePointerUp()
+                        }
+                    }
+                    public func shouldAllowPinch(at pointPt: CGPoint) -> Bool { true }
+                    public func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {
+                        if began {
+                            isPinching = true
+                            activeTouchID = nil
+                            canvas.cancelPointerGesture()
+                        }
+                        canvas.handlePinch(magnificationDelta: exp2f(delta * 1.55) - 1.0, pointerPt: centerPt)
+                        if ended { isPinching = false }
+                    }
+                    """
+                } else if hasSharedCore {
+                    return """
+                    public let scene = \(appName)SharedScene()
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool { false }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        let safeRect = CGRect(x: safeArea.left, y: safeArea.top, width: max(120, viewportPt.width - safeArea.left - safeArea.right), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom))
+                        scene.draw(into: ctx, boundsPt: safeRect)
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) { _ = scene.handleAction(id: id) }
+                    """
+                } else {
+                    return """
+                    public var counter: Int = 0
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool { false }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        ctx.theme = \(themeExpr)
+                        ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                        let card = CGRect(x: safeArea.left + 20, y: safeArea.top + 24, width: max(200, viewportPt.width - safeArea.left - safeArea.right - 40), height: 176)
+                        let r = ctx.themeRadius(18)
+                        ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
+                        ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+                        let btn = CGRect(x: card.minX + 20, y: card.minY + 104, width: 148, height: 38)
+                        let ink = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                        ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, layer: .glassChrome)
+                        ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: ink, layer: .glassChrome)
+                        ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) {
+                        if id == "btn_inc" { counter += 1 }
+                    }
+                    """
+                }
+            }()
+
+            let iosHostSwift = """
+            #if canImport(UIKit)
+            import UIKit
+            \(coreImport)import ZeroKitCore
+            import ZeroKitIOS
+            import simd
+
+            @MainActor
+            public final class \(appName)IOSController: ZeroKitIOSPageController {
+                public init() {}
+
+            \(iosControllerBody)
+            }
+
+            @MainActor
+            public final class \(appName)IOSViewController: UIViewController {
+                private let controller = \(appName)IOSController()
+                private var canvasView: ZeroKitIOSCanvasView?
+
+                public override func viewDidLoad() {
+                    super.viewDidLoad()
+                    do {
+                        let canvas = try ZeroKitIOSCanvasView(frame: view.bounds)
+                        canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                        canvas.controller = controller
+                        view.addSubview(canvas)
+                        self.canvasView = canvas
+                    } catch {
+                        fatalError("Failed to initialize ZeroKitIOSCanvasView: \\(error)")
+                    }
+                }
+            }
+            #endif
+            """
+
             let testSwift = """
             import XCTest
             import ZeroKitTestKit
@@ -1323,29 +1725,45 @@ struct ZeroKitCLI {
 
             let quotedZK = shellQuote(zkPath)
             let quotedDest = shellQuote(destRoot.path)
+            let bpRelDir = hasSharedCore ? "Sources/\(appName)Core/Blueprints" : (includesMac ? "Sources/\(appName)/Blueprints" : "Sources/\(appName)IOS/Blueprints")
+            let cliPrefix = useRemote ? "swift run zerokit" : "swift run --package-path \(quotedZK) zerokit"
             let agentsMD = """
-            # \(appName) — ZeroKit Metal UI App
+            # \(appName) — ZeroKit Metal UI App (\(platform))
 
-            - **Kit, not framework:** Share `ZeroKitCore` + `ZeroKitMac` via SwiftPM; own all UI code inside `Sources/\(appName)/`.
-            - **Add copy-and-own blueprints:** `swift run --package-path \(quotedZK) zerokit add <slug> Sources/\(appName)/Blueprints`
-            - **Offline docs:** `swift run --package-path \(quotedZK) zerokit docs quickstart | themes | shaders | input | testing`
+            - **Kit, not framework:** Share `ZeroKitCore` + `ZeroKitMac`/`ZeroKitIOS` via SwiftPM; own all UI code inside `Sources/`.
+            - **Add copy-and-own blueprints:** `\(cliPrefix) add <slug...> \(bpRelDir)`
+            - **Diff customized blueprints vs upstream:** `\(cliPrefix) diff <slug> \(bpRelDir)/<Blueprint>.swift`
+            - **Live Metal DevTools:** Press `⌥⌘I` (`ZeroKitInspectorOverlay`) for hit-region wireframes & ghost-click alerts.
             - **Verify headless invariants:** `swift test` (checks 0 ghost clicks, VoiceOver AX projection, and <= 8.33 ms 120 Hz encode).
             """
 
             try writeFileNoFollow(Data(packageSwift.utf8), to: pkgFile, force: force)
-            try writeFileNoFollow(Data(mainSwift.utf8), to: mainFile, force: force)
-            try writeFileNoFollow(Data(testSwift.utf8), to: testFile, force: force)
+            if hasSharedCore {
+                try writeFileNoFollow(Data(sharedCoreSceneSwift.utf8), to: coreSceneFile, force: force)
+            }
+            if includesMac {
+                try writeFileNoFollow(Data(mainSwift.utf8), to: macMainFile, force: force)
+                try writeFileNoFollow(Data(testSwift.utf8), to: testFile, force: force)
+            }
+            if includesIOS {
+                try writeFileNoFollow(Data(iosHostSwift.utf8), to: iosHostFile, force: force)
+            }
             try writeFileNoFollow(Data(agentsMD.utf8), to: agentsFile, force: force)
 
-            print("Scaffolded ZeroKit app '\(appName)' at \(destRoot.path)")
+            print("Scaffolded ZeroKit app '\(appName)' (\(platform)) at \(destRoot.path)")
             if let bp = chosenBP {
-                print("  Blueprint: \(bp.name) (owned in Sources/\(appName)/Blueprints/\(bp.meta.filename))")
+                print("  Blueprint: \(bp.name) (owned in \(bpRelDir)/\(bp.meta.filename))")
             }
             print("  Theme:     \(themeExpr)")
+            print("  ZeroKit:   \(useRemote ? "https://github.com/OskarGroth/ZeroKit.git (\(remoteRef))" : zkPath)")
             print("\nNext steps:")
             print("  cd \(quotedDest)")
-            print("  swift test")
-            print("  swift run")
+            if includesMac {
+                print("  swift test")
+                print("  swift run")
+            } else {
+                print("  # Open Package.swift in Xcode targeting an iOS 17+ Simulator / device")
+            }
             return 0
         } catch {
             fputs("Scaffold failed: \(error.localizedDescription)\n", stderr)

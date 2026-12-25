@@ -1233,6 +1233,7 @@ private func runAgentInspect(args: [String]) throws {
     case "glass": controller.activeTab = .liquidGlassMedia
     case "motion": controller.activeTab = .beyondCoreAnimation
     case "canvas", "whiteboard", "tldraw": controller.activeTab = .infiniteCanvas
+    case "blueprints", "gallery", "shadcn": controller.activeTab = .blueprints
     case "controls": controller.activeTab = .macOSControls
     case "text": controller.activeTab = .textImeAccessibility
     case "timemachine", "time-machine": controller.activeTab = .timeMachine
@@ -1260,6 +1261,22 @@ private func runAgentInspect(args: [String]) throws {
             controller.lab14Canvas.gpuBackdropEnabled = true
             controller.canvasGPUWave.time = 1.4
             _ = controller.canvasGPUWave.warmUp(device: canvas.compositor.device)
+        case (.blueprints, "table"), (.blueprints, "data-table"):
+            controller.lab15Blueprints.active = .dataTable
+        case (.blueprints, "settings"), (.blueprints, "themes"):
+            controller.lab15Blueprints.active = .settings
+        case (.blueprints, "kanban"):
+            controller.lab15Blueprints.active = .kanban
+        case (.blueprints, "editor"):
+            controller.lab15Blueprints.active = .editor
+        case (.blueprints, "nodes"), (.blueprints, "node-graph"):
+            controller.lab15Blueprints.active = .nodeGraph
+        case (.blueprints, "split"), (.blueprints, "split-inspector"):
+            controller.lab15Blueprints.active = .splitInspector
+        case (.blueprints, "inspect"):
+            controller.lab15Blueprints.active = .settings
+            controller.inspectorOverlay.isEnabled = true
+            controller.lab15Blueprints.isInspectorEnabled = true
         case (.beyondCoreAnimation, "reflow"):
             controller.lab7Motion.mode = .reflow
             controller.lab10Living.set3DMode(false, immediate: true)

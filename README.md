@@ -24,7 +24,7 @@ For the past few years, the prevailing trend has been moving *up* the abstractio
 
 1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D—opening up a level of creative freedom in UI design you simply can't reach inside standard framework boxes.
 2. **You stop waiting on OS releases and official APIs.** Need Liquid Glass backported to macOS 14 and iOS 17, or a custom 120 Hz canvas tuned to your exact data model? Build the exact primitive you need—while still letting AppKit and UIKit handle the OS shell (windows, menu bars, file panels, native `NSMenu`, Dictionary `Look Up`, Share sheets, printing) and dropping a Metal canvas (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) strictly where it matters.
-3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **78+ automated GPU/AX/IME/compute tests**, `.rgba32Float` GPU shader math probing (`ZeroKitShaderProbe`), headless 2× Retina snapshots, an offline `shadcn`-style agent CLI (`swift run zerokit init | add | diff | doctor | docs | blueprints`), and a universal CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics, agents can both build and maintain GPU UI effortlessly.
+3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **80 automated GPU/AX/IME/compute tests**, `.rgba32Float` GPU shader math probing (`ZeroKitShaderProbe`), headless 2× Retina snapshots, live `⌥⌘I` Metal DevTools (`ZeroKitInspectorOverlay`), an offline `shadcn`-style agent CLI (`swift run zerokit init | add | diff | doctor | docs | blueprints`), and a universal CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics, agents can both build and maintain GPU UI effortlessly.
 
 ### This Is Not a UI Framework
 
@@ -44,11 +44,13 @@ Think of ZeroKit as **Radix + shadcn/ui for native Metal** — a **shared behavi
   - **`Sources/ZeroKitRecipes/`** — Optional, zero-AppKit/UIKit shadcn/ui-style blueprint & recipe book: **14 pure-`ZeroKitCore` copy-and-own blueprints** (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`, `InfiniteCanvasNodeGraphBlueprint`, `InfiniteCanvasWhiteboardBlueprint`, `LargeTextEditorBlueprint`, `DataTableVirtualBlueprint`, `SettingsWindowBlueprint`, `KanbanBoardBlueprint`) plus full reference recipes (`MacOSControls`, `UIPrimitives`, `StreamingTranscript`, `Markdown100MB`, `Calendar36k`), and drop-in Metal DevTools (`ZeroKitInspectorOverlay`, `⌥⌘I`).
 
 ```bash
-# Scaffold a standalone compiling 1-NSView Metal macOS app in 1 command:
-swift run zerokit init MyStudio ../MyStudio --blueprint whiteboard --theme graphite
+# Scaffold a standalone compiling 1-NSView macOS (or --platform ios / both) Metal app in 1 command:
+swift run zerokit init MyStudio ../MyStudio --blueprint whiteboard --theme graphite --platform both
+# External GitHub dependency (no local checkout needed):
+swift run zerokit init MyStudio ../MyStudio --blueprint settings --remote --ref main
 
 # Copy one or multiple blueprints into your app to own 100% of pixels, layout & shaders:
-swift run zerokit add data-table settings kanban ../MyStudio/Sources/MyStudio/Blueprints
+swift run zerokit add data-table settings kanban ../MyStudio/Sources/MyStudioCore/Blueprints
 
 # Inspect upstream blueprint improvements against your customized local copy:
 swift run zerokit diff whiteboard ../MyStudio/Sources/MyStudio/Blueprints/InfiniteCanvasWhiteboardBlueprint.swift
