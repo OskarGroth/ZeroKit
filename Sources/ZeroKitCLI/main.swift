@@ -212,43 +212,129 @@ struct ZeroKitCLI {
             print("""
             ZeroKit Quickstart (Kit, Not Framework)
             ---------------------------------------
-            - Share the core: import `ZeroKitCore` + `ZeroKitMac` (or `ZeroKitIOS`).
-            - Copy-and-own UI: `swift run zerokit blueprints list` to inspect or copy pure-`ZeroKitCore` blueprints.
-            - Minimal macOS app: host one `ZeroKitCanvasView`, set `canvasView.controller = myController`,
-              implement `step(dt:viewportPt:now:)` and `buildScene(ctx:...)`.
-            - Topics: `swift run zerokit docs shaders | input | testing | invariants | edr`
+            Package.swift (macOS 14+ / iOS 17+):
+              platforms: [.macOS(.v14), .iOS(.v17)]
+              dependencies: [.package(path: "/path/to/ZeroKit")] // or Git URL
+              targets: [
+                .executableTarget(name: "MyApp", dependencies: [
+                  .product(name: "ZeroKitCore", package: "ZeroKit"),
+                  .product(name: "ZeroKitMac", package: "ZeroKit"),
+                ]),
+                .testTarget(name: "MyAppTests", dependencies: [
+                  .product(name: "ZeroKitCore", package: "ZeroKit"),
+                  .product(name: "ZeroKitTestKit", package: "ZeroKit"), // re-exports ZeroKitCore + ZeroKitMac
+                ]),
+              ]
+
+            Minimal macOS controller (`ZeroKitPageController`):
+              @MainActor final class MyController: ZeroKitPageController {
+                  func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+                  func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                  hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                      ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                      ctx.registerHit(HitRegion(id: "btn", rectPt: CGRect(x: 20, y: 20, width: 120, height: 36), role: .button, label: "Go"))
+                  }
+                  func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+              }
+              let canvas = try ZeroKitCanvasView(frame: rect)
+              canvas.controller = myController
+
+            Copy-and-own pure-ZeroKitCore blueprints:
+              swift run zerokit blueprints list | show <Name> | copy <Name> <DestDir>
+            Topics:
+              swift run zerokit docs shaders | input | testing | invariants | edr
             """)
         case "shaders":
             print("""
-            ZeroKit Custom Shaders & Mode 11 Vectors
-            ----------------------------------------
-            - Analytical GPU vectors (1 draw call): `ctx.addLine`, `ctx.addPolyline`, `ctx.addCubicBezier`,
-              `ctx.addArc(..., dashPt:)`, `ctx.addAreaFill`, `ctx.addSparkline(..., fillTopColor:)`.
-            - Multi-field Liquid Glass SDF: `LiquidGlassMorphField` (multiple independent clusters per frame).
-            - Explicit custom MSL passes: use `ZeroKitShaderEffect(device:mslSource:fragmentFunction:)` inside
-              `canvasView.renderHooks` (`preGlass` / `postGlass` / `overlay`). Declare your own `struct Params` at `[[buffer(0)]]`.
-            - Never compile core MSL at runtime: run `./Scripts/compile-metallib.sh` after editing core shaders.
+            ZeroKit Custom Shaders, GPU Compute & Mode 11 Vectors
+            -----------------------------------------------------
+            1) Explicit GPU Compute (`ZeroKitComputeKernel` + `ZeroKitStorageBuffer<T: BitwiseCopyable>`):
+               Buffer slots: `buffers[0..<N]` -> `[[buffer(0..N-1)]]`, `uniforms` -> `[[buffer(uniformBufferIndex ?? N)]]`,
+               `textures[0..<M]` -> `[[texture(0..M-1)]]`. `#include <metal_stdlib>` is auto-prepended.
+                 struct Params { var scale: Float; var bias: Float }
+                 let inBuf  = try ZeroKitStorageBuffer<Float>(device: dev, elements: [1, 2, 3, 4])
+                 let outBuf = try ZeroKitStorageBuffer<Float>(device: dev, count: 4, repeating: 0)
+                 let kernel = try ZeroKitComputeKernel(device: dev, mslSource: \"\"\"
+                     struct Params { float scale; float bias; };
+                     kernel void saxpy(device const float* src [[buffer(0)]], device float* dst [[buffer(1)]],
+                                       constant Params& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+                         dst[i] = src[i] * p.scale + p.bias;
+                     }
+                 \"\"\", kernelFunction: "saxpy")
+                 try kernel.runSync1D(commandQueue: q, count: 4, buffers: [inBuf.buffer, outBuf.buffer], uniforms: Params(scale: 2, bias: 1))
+                 let values: [Float] = outBuf.snapshot() // in-frame: kernel.dispatch1D(commandBuffer: pass.commandBuffer, ...)
+
+            2) Explicit Custom Fragment Pass (`ZeroKitShaderEffect` + `CompositorRenderHooks`):
+               Injected vertex output struct (`[[stage_in]]`):
+                 struct ZeroKitEffectVertexOut { float4 position [[position]]; float2 uv; float2 pixelPos; };
+               Uniforms bind at `[[buffer(0)]]`; `#include <metal_stdlib>` is auto-prepended; `blendMode` defaults to `.alpha`.
+               Hooks (`background`, `preGlass`, `postGlass`, `overlay`) return `Int` (draw count):
+                 let fx = try ZeroKitShaderEffect(device: compositor.device, mslSource: \"\"\"
+                     struct Params { float4 tint; };
+                     fragment float4 myFx(ZeroKitEffectVertexOut in [[stage_in]], constant Params& p [[buffer(0)]]) { return p.tint; }
+                 \"\"\", fragmentFunction: "myFx", blendMode: .alpha)
+                 compositor.renderHooks.overlay = { pass in
+                     fx.encode(into: pass, uniforms: Params(tint: SIMD4(1.5, 0.2, 0.4, 1.0)))
+                 }
+               Offscreen scene render:
+                 let ctx = RenderContext(atlas: compositor.atlas)
+                 ctx.beginFrame(viewportPt: CGSize(width: 256, height: 256), scale: 2, isLightMode: false, time: 0)
+                 let scene = ctx.finishScene()
+                 let (rgbaFloat, w, h, _) = try compositor.encodeOffscreenHalfFloat(scene: scene) // or try compositor.encodeOffscreen(scene: scene) -> (CGImage, PerfMetrics)
+
+            3) Analytical GPU Vectors (Mode 11, 1 draw call):
+               `ctx.addLine`, `ctx.addPolyline`, `ctx.addCubicBezier`, `ctx.addArc(..., dashPt:)`,
+               `ctx.addAreaFill`, `ctx.addSparkline(..., fillTopColor:)`.
+               Never compile core MSL at runtime: run `./Scripts/compile-metallib.sh` after editing core shaders.
             """)
         case "input":
             print("""
-            ZeroKit Headless Input & Layout Primitives (100% Pure ZeroKitCore)
-            ------------------------------------------------------------------
-            - `ZeroKitOverlayManager`: modal/sheet/popover/dialog stack, `activeModalMinZOrder`, protected Escape boundary, focus save/restore, auto-flipping popover placement.
-            - `ZeroKitShortcutRouter` + `ZeroKitKeyChord`: exact modifiers, macOS Shift+symbol normalization, layered scopes, text-editing gating, conflict detection, glyph badges (`⇧⌘Z`).
-            - `ZeroKitSelectionModel<ID>`: click, `⌘`-toggle, `⇧`-range, 1D/2D arrows, 1D/2D closed-AABB marquee lasso + `cancelMarquee()`.
-            - `ZeroKitUndoStack<State>`: bounded undo/redo with uptime coalescing and automatic post-undo boundary sealing.
+            ZeroKit Headless Input, Camera & Layout Primitives (100% Pure ZeroKitCore)
+            --------------------------------------------------------------------------
+            - `ZeroKitCanvasCamera(originWorldPt:zoom:minZoom:maxZoom:)`:
+                worldToScreen(_:) / screenToWorld(_:) (CGPoint & CGRect)
+                pan(byScreenDelta:) / endPan(velocityScreenPtPerSec:) / zoom(by:aroundScreenPt:) / setZoom(_:aroundScreenPt:animated:)
+                fitToWorldRect(_:viewportPt:paddingPt:animated:) / visibleWorldRect(viewportPt:overscanPt:)
+                adaptiveGridStep(baseWorldStep:minScreenStepPt:) / step(dt:reduceMotion:) -> Bool
+            - `ZeroKitOverlayManager`: modal/sheet/popover/dialog stack, `activeModalMinZOrder`, Escape boundary, focus save/restore.
+            - `ZeroKitShortcutRouter` + `ZeroKitKeyChord` (`.cmd("z")`, `.cmdShift("z")`, `.escape`): layered scopes, conflict detection, badges (`⇧⌘Z`).
+            - `ZeroKitSelectionModel<ID>`: click, `⌘`-toggle, `⇧`-range, 1D/2D arrows, 1D/2D marquee lasso + `cancelMarquee()`.
+            - `ZeroKitUndoStack<State>`: bounded undo/redo with uptime coalescing and post-undo boundary sealing.
             - `ZeroKitSplitLayout`: horizontal/vertical draggable split pane with 120 Hz collapsible spring.
             - `ZeroKitTextFieldController` (macOS): reusable IME/CJK, secure Unicode masking, undo/redo, GlyphAtlas parity.
+            - Accessibility: `announceForAccessibility(_:)` & `accessibilityCustomActions(for:)` on both macOS and iOS.
             """)
         case "testing":
             print("""
             ZeroKit Agent Verification & GPU Probing (`import ZeroKitTestKit`)
             ------------------------------------------------------------------
-            - `ZeroKitTestHarness`: offscreen Retina clicks, drags, trackpad scroll + momentum, Tab focus, IME typing,
-              `auditInvariants()` (ghost clicks, AX tree, <= 8.33 ms budget), and `ZeroKitPixelOracle` (Display P3 MAE/luma).
-            - `ZeroKitShaderProbe`: `.rgba32Float` IEEE-754 GPU math unit tests (call live `ZeroKitShaders.source` helpers
-              directly on the GPU and assert exact floats without 8-bit quantization).
-            - Universal MCP: `Scripts/zerokit-mcp.py` (`ZEROKIT_APP_BINARY=/path/to/MyApp.app`).
+            `import ZeroKitTestKit` re-exports `ZeroKitCore` and `ZeroKitMac` (including `ZeroKitPageController`).
+
+            1) IEEE-754 `.rgba32Float` GPU Math Oracle (`ZeroKitShaderProbe`):
+               `evaluate1D` injects `uint idx`, `float u` ([0,1]), `float2 uv`, and optional `ZeroKitShaderSource.source` helpers:
+                 let probe = try ZeroKitShaderProbe()
+                 let out: [SIMD4<Float>] = try probe.evaluate1D(sampleCount: 16, includeZeroKitCoreHelpers: false) {
+                     \"\"\"
+                     float x = float(idx) * 0.25;
+                     return float4(x * x, sin(x), -x, 1.0);
+                     \"\"\"
+                 }
+                 try ZeroKitShaderProbe.assertClose(out[4], expected: SIMD4(1, sin(1), -1, 1), tolerance: 1e-5, label: "x^2")
+               Also: `evaluate(mslSource:fragmentFunction:width:height:uniforms:includeZeroKitCoreHelpers:)`.
+
+            2) Deterministic Headless UI Harness (`@MainActor ZeroKitTestHarness`):
+                 let harness = try ZeroKitTestHarness(viewportPt: CGSize(width: 640, height: 400), buildScene: { ctx, vp, _, _, _ in
+                     ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                     ctx.addRect(CGRect(x: 20, y: 20, width: 120, height: 40), radiusPt: 10, fill: ctx.palette.accent, layer: .baseChrome)
+                     ctx.registerHit(HitRegion(id: "ok", rectPt: CGRect(x: 20, y: 20, width: 120, height: 40), role: .button, label: "OK"))
+                 }, onAction: { id in /* handle click */ })
+                 let (img, scene, metrics) = try harness.renderFrame()
+                 let report = try harness.auditInvariants() // 0 ghost clicks, valid AX, <= 8.33 ms encode
+                 let click = try harness.click(id: "ok")
+                 let px: SIMD4<Float>? = ZeroKitPixelOracle.samplePixel(in: img, x: 80, y: 40) // linear-ish Display P3 RGBA in 0..1
+               Also: `init(controller:viewportPt:scale:isLightMode:shaderOverride:)`, `pressTab()`, `scrollTrackpad(...)`, `drag(...)`.
+
+            3) Universal MCP: `Scripts/zerokit-mcp.py` (`ZEROKIT_APP_BINARY=/path/to/MyApp.app`).
             """)
         case "edr":
             print("""

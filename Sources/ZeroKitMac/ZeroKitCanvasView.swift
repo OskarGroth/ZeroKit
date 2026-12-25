@@ -288,6 +288,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var hoverExitGraceWorkItem: DispatchWorkItem?
     private var pendingHoverGraceRegion: HitRegion?
     public private(set) var pointerPt: CGPoint?
+    /// Posts a live VoiceOver announcement on macOS (e.g. "Saved", "3 items selected", "Zoom 150%").
+    public func announceForAccessibility(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        axBridge.announce(message, priority: priority)
+    }
+
     public func setSyntheticPointer(_ pt: CGPoint?, hoveredID: String? = nil) {
         self.pointerPt = pt
         self.hoveredElementID = hoveredID

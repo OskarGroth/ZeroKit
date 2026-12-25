@@ -34,6 +34,8 @@ public final class ZeroKitAccessibilityBridge {
 
     /// Optional test hook capturing every posted AX notification + target.
     public var onNotificationPosted: ((NSAccessibility.Notification, Any) -> Void)?
+    /// Optional test hook capturing VoiceOver live announcements.
+    public var onAnnouncementPosted: ((String, NSAccessibilityPriorityLevel) -> Void)?
 
     public init(hostView: ZeroKitCanvasView) {
         self.hostView = hostView
@@ -300,6 +302,19 @@ public final class ZeroKitAccessibilityBridge {
     private func post(_ notification: NSAccessibility.Notification, target: Any) {
         onNotificationPosted?(notification, target)
         NSAccessibility.post(element: target, notification: notification)
+    }
+
+    /// Posts a live VoiceOver announcement on macOS (e.g. "Row deleted", "Zoom 150%", "3 items selected").
+    public func announce(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        guard !message.isEmpty else { return }
+        onAnnouncementPosted?(message, priority)
+        guard isAXNotificationActive || onAnnouncementPosted != nil else { return }
+        let target: Any = hostView?.window ?? hostView ?? NSApp as Any
+        let userInfo: [NSAccessibility.NotificationUserInfoKey: Any] = [
+            .announcement: message,
+            .priority: priority.rawValue
+        ]
+        NSAccessibility.post(element: target, notification: .announcementRequested, userInfo: userInfo)
     }
 
     func validateElement(_ element: ZeroKitAXElement, requireEnabled: Bool = false) -> HitRegion? {

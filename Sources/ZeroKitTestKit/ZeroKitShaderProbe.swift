@@ -35,7 +35,7 @@ public enum ZeroKitShaderProbeError: Error, CustomStringConvertible {
 /// texture and reads back exact `[SIMD4<Float>]` values — preserving negative numbers, HDR > 1.0,
 /// SDF distances, refraction vectors, and exact gradients without 8-bit PNG quantization.
 ///
-/// Set `includeZeroKitCoreHelpers: true` to invoke ZeroKit's live canonical `ZeroKitShaders.source`
+/// Set `includeZeroKitCoreHelpers: true` to invoke ZeroKit's live canonical `ZeroKitShaderSource.source`
 /// helpers (`appleSupercircleSDF`, `appleRefractionOffset`, `appleApplyGlassMatrix`, `appleVibrantRimColor`,
 /// `evalLiquidFieldSDF`, etc.) directly on the Apple Silicon GPU.
 public final class ZeroKitShaderProbe {

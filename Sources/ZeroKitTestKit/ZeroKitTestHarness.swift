@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 import Metal
-import ZeroKitCore
-import ZeroKitMac
+@_exported import ZeroKitCore
+@_exported import ZeroKitMac
 import simd
 
 /// Structured result of a headless invariant audit performed by `ZeroKitTestHarness`.
@@ -84,6 +84,50 @@ public final class ZeroKitTestHarness {
         view.controller = controller
         self.canvasView = view
         self.scale = scale
+    }
+
+    /// Lightweight closure-based initializer for quick headless XCTest scenes without defining a custom `ZeroKitPageController` class.
+    public convenience init(
+        viewportPt: CGSize = CGSize(width: 1280, height: 820),
+        scale: Float = 2.0,
+        isLightMode: Bool = false,
+        shaderOverride: ShaderLibraryOverride? = nil,
+        buildScene: @escaping @MainActor (RenderContext, CGSize, String?, String?, String?) -> Void,
+        onAction: (@MainActor (String) -> Void)? = nil
+    ) throws {
+        final class InlineController: ZeroKitPageController {
+            let buildFn: @MainActor (RenderContext, CGSize, String?, String?, String?) -> Void
+            let actionFn: (@MainActor (String) -> Void)?
+            init(
+                buildFn: @escaping @MainActor (RenderContext, CGSize, String?, String?, String?) -> Void,
+                actionFn: (@MainActor (String) -> Void)?
+            ) {
+                self.buildFn = buildFn
+                self.actionFn = actionFn
+            }
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(
+                ctx: RenderContext,
+                viewportPt: CGSize,
+                scale: Float,
+                isLightMode: Bool,
+                hoveredID: String?,
+                focusedID: String?,
+                pointerPt: CGPoint?
+            ) {
+                buildFn(ctx, viewportPt, hoveredID, nil, focusedID)
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                actionFn?(id)
+            }
+        }
+        try self.init(
+            controller: InlineController(buildFn: buildScene, actionFn: onAction),
+            viewportPt: viewportPt,
+            scale: scale,
+            isLightMode: isLightMode,
+            shaderOverride: shaderOverride
+        )
     }
 
     /// Renders one deterministic offscreen Retina Metal frame and updates `lastImage`/`lastScene`/`lastMetrics`.

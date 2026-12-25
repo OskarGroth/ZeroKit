@@ -790,4 +790,193 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(.nan, 0, 0, 1)))
         XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(1, 0, 0, 1), tolerance: -0.1))
     }
+
+    func testWave4ComputeKernelCanvasCameraNodeGraphAndAXAnnouncements() throws {
+        // 1. ZeroKitCanvasCamera: cursor-anchored zoom invariance, pan inertia -> 0 Hz idle, fitToWorldRect & LOD grid
+        var cam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 100, y: 50), zoom: 1.0)
+        let pivot = CGPoint(x: 320, y: 180)
+        let worldBefore = cam.screenToWorld(pivot)
+        cam.zoom(by: 2.5, aroundScreenPt: pivot)
+        let worldAfter1 = cam.screenToWorld(pivot)
+        XCTAssertEqual(worldBefore.x, worldAfter1.x, accuracy: 1e-3, "Cursor-anchored zoom must preserve world X under cursor")
+        XCTAssertEqual(worldBefore.y, worldAfter1.y, accuracy: 1e-3, "Cursor-anchored zoom must preserve world Y under cursor")
+        cam.zoom(by: 0.2, aroundScreenPt: pivot)
+        let worldAfter2 = cam.screenToWorld(pivot)
+        XCTAssertEqual(worldBefore.x, worldAfter2.x, accuracy: 1e-3)
+        XCTAssertEqual(worldBefore.y, worldAfter2.y, accuracy: 1e-3)
+
+        // Pan inertia must coast and settle cleanly to isAnimating == false (0 Hz idle)
+        cam.endPan(velocityScreenPtPerSec: SIMD2<Float>(600, -400))
+        XCTAssertTrue(cam.isAnimating)
+        for _ in 0..<240 { _ = cam.step(dt: 1.0 / 120.0) }
+        XCTAssertFalse(cam.isAnimating, "Camera inertia must settle cleanly to 0 Hz idle")
+
+        // Adaptive grid step keeps on-screen pitch >= minScreenStepPt
+        cam.setZoom(0.15, aroundScreenPt: .zero, animated: false)
+        let gridW = cam.adaptiveGridStep(baseWorldStep: 32, minScreenStepPt: 18)
+        XCTAssertGreaterThanOrEqual(gridW * CGFloat(cam.zoom), 18.0)
+
+        // 2. InfiniteCanvasNodeGraphBlueprint (#9): drag node + coalesced undo/redo + marquee + Fit All
+        let graph = InfiniteCanvasNodeGraphBlueprint()
+        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let graphBounds = CGRect(x: 0, y: 0, width: 960, height: 600)
+        ctx.beginFrame(viewportPt: graphBounds.size, scale: 2.0, isLightMode: false, time: 0)
+        graph.draw(into: ctx, boundsPt: graphBounds, hoveredID: nil)
+        let gScene = ctx.finishScene()
+        XCTAssertEqual(gScene.hitRegions.count, graph.nodes.count)
+
+        let origPos = graph.nodes[0].positionWorldPt
+        let nodeCenterScreen = graph.camera.worldToScreen(CGPoint(x: origPos.x + 40, y: origPos.y + 30))
+        XCTAssertTrue(graph.handlePointerDown(at: nodeCenterScreen))
+        for step in 1...10 {
+            graph.handlePointerDrag(to: CGPoint(x: nodeCenterScreen.x + CGFloat(step * 5), y: nodeCenterScreen.y))
+        }
+        graph.handlePointerUp()
+        XCTAssertEqual(graph.nodes[0].positionWorldPt.x, origPos.x + 50, accuracy: 0.5)
+        XCTAssertEqual(graph.history.undoCount, 1, "Continuous node drag must coalesce to 1 undo step")
+        XCTAssertTrue(graph.handleKeyDown(KeyEvent(keyCode: 6, characters: "z", charactersIgnoringModifiers: "z", modifiers: [.command])))
+        XCTAssertEqual(graph.nodes[0].positionWorldPt.x, origPos.x, accuracy: 0.5)
+        XCTAssertTrue(graph.handleKeyDown(KeyEvent(keyCode: 6, characters: "Z", charactersIgnoringModifiers: "z", modifiers: [.command, .shift])))
+        XCTAssertEqual(graph.nodes[0].positionWorldPt.x, origPos.x + 50, accuracy: 0.5)
+
+        // 3. ZeroKitComputeKernel + ZeroKitStorageBuffer: real 1D Metal GPU compute with unpadded struct (size < stride)
+        struct ComputeParams {
+            var bias: SIMD4<Float>
+            var scale: Float // size=20, stride=32
+        }
+        let computeMSL = """
+        struct ComputeParams {
+            float4 bias;
+            float scale;
+        };
+        kernel void affineVec4(
+            device const float4* src [[buffer(0)]],
+            device float4* dst [[buffer(1)]],
+            constant ComputeParams& p [[buffer(2)]],
+            uint gid [[thread_position_in_grid]]
+        ) {
+            if (gid >= 1024u) return;
+            dst[gid] = src[gid] * p.scale + p.bias;
+        }
+        """
+        let kernel = try ZeroKitComputeKernel(device: dev, mslSource: computeMSL, kernelFunction: "affineVec4")
+        let inVals = (0..<1024).map { i in SIMD4<Float>(Float(i), -Float(i) * 0.5, 1.0, 2.0) }
+        let srcBuf = try ZeroKitStorageBuffer<SIMD4<Float>>(device: dev, elements: inVals)
+        let dstBuf = try ZeroKitStorageBuffer<SIMD4<Float>>(device: dev, count: 1024, repeating: .zero)
+        let queue = try XCTUnwrap(dev.makeCommandQueue())
+        try kernel.runSync1D(
+            commandQueue: queue,
+            count: 1024,
+            buffers: [srcBuf.buffer, dstBuf.buffer],
+            uniforms: ComputeParams(bias: SIMD4(10, -2, 0.5, 0), scale: 3.0)
+        )
+        let outVals = dstBuf.snapshot()
+        XCTAssertEqual(outVals.count, 1024)
+        try ZeroKitShaderProbe.assertClose(outVals[0], expected: SIMD4(10, -2, 3.5, 6.0), tolerance: 1e-4, label: "compute_0")
+        try ZeroKitShaderProbe.assertClose(outVals[513], expected: SIMD4(513 * 3 + 10, -513 * 1.5 - 2, 3.5, 6.0), tolerance: 1e-3, label: "compute_513")
+
+        // 4. ZeroKitComputeKernel 2D texture generation inside CompositorRenderHooks.preGlass refracted by Liquid Glass
+        let texMSL = """
+        kernel void fillGradientTex(
+            texture2d<float, access::write> outTex [[texture(0)]],
+            uint2 gid [[thread_position_in_grid]]
+        ) {
+            if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
+            float2 uv = float2(gid) / float2(max(1u, outTex.get_width()), max(1u, outTex.get_height()));
+            outTex.write(float4(uv.x, uv.y, 0.85, 1.0), gid);
+        }
+        """
+        let texKernel = try ZeroKitComputeKernel(device: dev, mslSource: texMSL, kernelFunction: "fillGradientTex")
+        let tDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 64, height: 64, mipmapped: false)
+        tDesc.usage = [.shaderWrite, .shaderRead]
+        tDesc.storageMode = .private
+        let genTex = try XCTUnwrap(dev.makeTexture(descriptor: tDesc))
+        let blitEff = try ZeroKitShaderEffect(
+            device: dev,
+            mslSource: """
+            fragment float4 sampleGen(ZeroKitEffectVertexOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {
+                constexpr sampler s(mag_filter::linear, min_filter::linear);
+                return t.sample(s, in.uv);
+            }
+            """,
+            fragmentFunction: "sampleGen",
+            blendMode: .opaque
+        )
+        comp.renderHooks = CompositorRenderHooks(preGlass: { pass in
+            _ = texKernel.dispatch2D(commandBuffer: pass.commandBuffer, width: 64, height: 64, textures: [genTex])
+            return blitEff.encode(into: pass, textures: [genTex])
+        })
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 64), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addLiquidGlass(CGRect(x: 8, y: 8, width: 48, height: 48), radiusPt: 12, layer: .glassChrome)
+        let computeGlassScene = ctx.finishScene()
+        let (cgImg, _) = try comp.encodeOffscreen(scene: computeGlassScene)
+        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: cgImg), 0.15)
+
+        // 5. VoiceOver live announcement hook on ZeroKitCanvasView
+        let canvas = try ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        var announced: (String, NSAccessibilityPriorityLevel)?
+        canvas.axBridge.onAnnouncementPosted = { msg, prio in announced = (msg, prio) }
+        canvas.announceForAccessibility("Graph fitted to 100%", priority: .high)
+        XCTAssertEqual(announced?.0, "Graph fitted to 100%")
+        XCTAssertEqual(announced?.1, .high)
+
+        // 6. Wave 4 Astra hardening invariants: storage bounds, camera NaN/large-world precision,
+        //    duplicate node IDs, offscreen Bézier culling, and inline ZeroKitTestHarness initializer
+        XCTAssertThrowsError(try ZeroKitStorageBuffer<Float>(device: dev, count: -1, repeating: 0))
+        let zeroBuf = try ZeroKitStorageBuffer<Float>(device: dev, count: 0, repeating: 1.0)
+        XCTAssertEqual(zeroBuf.count, 0)
+        XCTAssertTrue(zeroBuf.snapshot().isEmpty)
+
+        var badCam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 100, y: 200), zoom: 1.0)
+        badCam.pan(byScreenDelta: CGPoint(x: CGFloat.nan, y: 10))
+        badCam.setZoom(.nan, aroundScreenPt: CGPoint(x: 50, y: 50), animated: true)
+        badCam.animateTo(originWorldPt: CGPoint(x: CGFloat.infinity, y: 0), zoom: 2.0)
+        XCTAssertFalse(badCam.isAnimating, "Non-finite camera inputs must never trap renderer in infinite animation")
+        XCTAssertEqual(badCam.originWorldPt.x, 100, accuracy: 1e-6)
+
+        // Large-world Double-precision spring fit (would lose ~2pt precision if truncated to Float32!)
+        var bigCam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 20_000_000, y: 20_000_000), zoom: 1.0)
+        let farTarget = CGRect(x: 20_000_500.25, y: 20_000_250.75, width: 200, height: 100)
+        bigCam.fitToWorldRect(farTarget, viewportPt: CGSize(width: 800, height: 600), paddingPt: 40, animated: true)
+        _ = bigCam.step(dt: 1.0 / 120.0, reduceMotion: true)
+        let centerScreen = bigCam.worldToScreen(CGPoint(x: farTarget.midX, y: farTarget.midY))
+        XCTAssertEqual(centerScreen.x, 400, accuracy: 0.05)
+        XCTAssertEqual(centerScreen.y, 300, accuracy: 0.05)
+
+        // Duplicate node IDs + 200 offscreen edges must not trap or emit offscreen Bézier quads
+        let dupNodes = [
+            InfiniteCanvasNodeGraphBlueprint.Node(id: "dup", title: "A", subtitle: "1", positionWorldPt: CGPoint(x: 10_000, y: 10_000)),
+            InfiniteCanvasNodeGraphBlueprint.Node(id: "dup", title: "B", subtitle: "2", positionWorldPt: CGPoint(x: 10_400, y: 10_000)),
+            InfiniteCanvasNodeGraphBlueprint.Node(id: "far2", title: "C", subtitle: "3", positionWorldPt: CGPoint(x: 10_800, y: 10_000))
+        ]
+        let offscreenEdges = (0..<200).map { _ in InfiniteCanvasNodeGraphBlueprint.Edge(from: "dup", to: "far2") }
+        let cullGraph = InfiniteCanvasNodeGraphBlueprint(nodes: dupNodes, edges: offscreenEdges)
+        XCTAssertEqual(cullGraph.nodes.count, 2, "Duplicate node IDs must deduplicate on init")
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 400), scale: 1.0, isLightMode: false, time: 0)
+        cullGraph.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 600, height: 400), hoveredID: nil)
+        let culledScene = ctx.finishScene()
+        // Only background rect + dot grid — ZERO Bézier segments (would be 200 * 24 = 4800 if unculled!)
+        XCTAssertLessThan(culledScene.cachedTotalUIInstances, 1000, "Offscreen Bézier edges must be culled before 24-segment subdivision")
+
+        // Inline closure-based ZeroKitTestHarness convenience init
+        var inlineClicked = ""
+        let inlineHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 320, height: 200),
+            buildScene: { rctx, vp, _, _, _ in
+                rctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: rctx.palette.canvasBg, layer: .baseChrome)
+                rctx.addRect(CGRect(x: 20, y: 20, width: 100, height: 36), radiusPt: 8, fill: rctx.palette.accent, layer: .baseChrome)
+                rctx.registerHit(HitRegion(id: "inline_ok", rectPt: CGRect(x: 20, y: 20, width: 100, height: 36), role: .button, label: "OK"))
+            },
+            onAction: { id in inlineClicked = id }
+        )
+        let _ = try inlineHarness.renderFrame()
+        let rep = try inlineHarness.auditInvariants()
+        XCTAssertTrue(rep.passed, "Inline harness invariants failed: \(rep.violations)")
+        let clickRes = try inlineHarness.click(id: "inline_ok")
+        XCTAssertTrue(clickRes.dispatched)
+        XCTAssertEqual(inlineClicked, "inline_ok")
+    }
 }

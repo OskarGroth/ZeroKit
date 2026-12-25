@@ -50,6 +50,7 @@ public protocol ZeroKitIOSPageController: AnyObject {
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { get }
     func handleAccessibilityIncrement(id: String)
     func handleAccessibilityDecrement(id: String)
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
 }
 
 public extension ZeroKitIOSPageController {
@@ -71,6 +72,7 @@ public extension ZeroKitIOSPageController {
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { nil }
     func handleAccessibilityIncrement(id: String) {}
     func handleAccessibilityDecrement(id: String) {}
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
 }
 
 /// Native iOS SF Symbol rasterizer bridging UIKit's SF Symbol vector engine into `GlyphAtlas`.
@@ -109,7 +111,17 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     public let compositor: Compositor
     public let renderContext: RenderContext
-    public weak var controller: ZeroKitIOSPageController?
+    public weak var controller: ZeroKitIOSPageController? {
+        didSet {
+            let oldID = oldValue.map { ObjectIdentifier($0) }
+            let newID = controller.map { ObjectIdentifier($0) }
+            if oldID != newID {
+                controllerEpoch &+= 1
+                cachedAXElements = nil
+            }
+        }
+    }
+    private var controllerEpoch: UInt64 = 0
 
     /// Optional custom Metal render-pass hooks (`preGlass`, `postGlass`, `overlay`), forwarded to `compositor.renderHooks`.
     public var renderHooks: CompositorRenderHooks {
@@ -173,6 +185,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
     public func triggerNotificationHaptic(_ type: UINotificationFeedbackGenerator.FeedbackType) {
         notificationFeedback.notificationOccurred(type)
+    }
+
+    /// Posts a live VoiceOver announcement on iOS/iPadOS (e.g. "Row deleted", "Filter applied", "Zoom 200%").
+    public func announceForAccessibility(_ message: String) {
+        guard !message.isEmpty else { return }
+        UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     // MARK: - UIKeyInput (Native iOS Software & Hardware Keyboard Bridge)
@@ -687,21 +705,33 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                     final class AdjustableAXElement: UIAccessibilityElement {
                         weak var host: ZeroKitIOSCanvasView?
                         let regionID: String
-                        init(container: Any, host: ZeroKitIOSCanvasView, regionID: String) {
+                        let expectedEpoch: UInt64
+                        init(container: Any, host: ZeroKitIOSCanvasView, regionID: String, expectedEpoch: UInt64) {
                             self.host = host
                             self.regionID = regionID
+                            self.expectedEpoch = expectedEpoch
                             super.init(accessibilityContainer: container)
                         }
+                        private func canDispatch() -> ZeroKitIOSPageController? {
+                            guard let host, host.controllerEpoch == expectedEpoch,
+                                  let ctrl = host.controller, let scene = host.lastScene else { return nil }
+                            let currentMinZ = ctrl.modalMinZOrder
+                            guard let live = scene.hitRegions.first(where: { $0.id == regionID && $0.isEnabled }),
+                                  (currentMinZ == nil || live.zOrder >= currentMinZ!) else { return nil }
+                            return ctrl
+                        }
                         override func accessibilityIncrement() {
-                            host?.controller?.handleAccessibilityIncrement(id: regionID)
+                            guard let ctrl = canDispatch() else { return }
+                            ctrl.handleAccessibilityIncrement(id: regionID)
                             host?.requestRender(immediateWake: true)
                         }
                         override func accessibilityDecrement() {
-                            host?.controller?.handleAccessibilityDecrement(id: regionID)
+                            guard let ctrl = canDispatch() else { return }
+                            ctrl.handleAccessibilityDecrement(id: regionID)
                             host?.requestRender(immediateWake: true)
                         }
                     }
-                    el = AdjustableAXElement(container: self, host: self, regionID: region.id)
+                    el = AdjustableAXElement(container: self, host: self, regionID: region.id, expectedEpoch: controllerEpoch)
                 } else {
                     el = UIAccessibilityElement(accessibilityContainer: self)
                 }
@@ -710,6 +740,26 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 el.accessibilityValue = region.value
                 el.accessibilityHint = region.help
                 el.accessibilityFrameInContainerSpace = region.rectPt
+                if let actions = controller?.accessibilityCustomActions(for: region.actionID), !actions.isEmpty {
+                    let expectedEpoch = controllerEpoch
+                    let targetActionID = region.actionID
+                    el.accessibilityCustomActions = actions.map { spec in
+                        let actionName = spec.name
+                        return UIAccessibilityCustomAction(name: actionName) { [weak self] _ in
+                            guard let self, self.controllerEpoch == expectedEpoch,
+                                  let ctrl = self.controller, let liveScene = self.lastScene else { return false }
+                            let currentMinZ = ctrl.modalMinZOrder
+                            guard let liveRegion = liveScene.hitRegions.first(where: { $0.actionID == targetActionID && $0.isEnabled }),
+                                  (currentMinZ == nil || liveRegion.zOrder >= currentMinZ!) else { return false }
+                            guard let liveSpec = ctrl.accessibilityCustomActions(for: targetActionID).first(where: { $0.name == actionName }) else {
+                                return false
+                            }
+                            let handled = liveSpec.handler()
+                            if handled { self.requestRender(immediateWake: true) }
+                            return handled
+                        }
+                    }
+                }
                 switch region.role {
                 case .button, .tab, .toggle, .popUpButton: el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
                 case .slider, .carousel: el.accessibilityTraits = [.adjustable]
