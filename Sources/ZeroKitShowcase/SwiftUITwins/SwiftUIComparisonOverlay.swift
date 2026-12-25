@@ -331,73 +331,14 @@ public struct SwiftUIComparisonView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(0..<100_000, id: \.self) { row in
-                            let author = authors[(row * 7 + row / 13) % authors.count]
-                            let channel = channels[(row * 3 + row / 19) % channels.count]
-                            let m = row % 11
-                            let isPhoto = (m == 3 || m == 9)
-                            let isCode = (m == 5)
-                            let isLong = (m == 1 || m == 6 || m == 8)
-                            let mins = (row * 3) + 1
-                            let timeStr = mins < 60 ? "\(mins)m ago" : (mins < 1440 ? "\(mins / 60)h ago" : "\(mins / 1440)d ago")
-
-                            HStack(alignment: .top, spacing: 12) {
-                                Text(author.1)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(author.2)
-                                    .frame(width: 32, height: 32)
-                                    .background(author.2.opacity(0.20), in: Circle())
-
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 6) {
-                                        Text(author.0).font(.system(size: 13, weight: .semibold))
-                                        Text(channel).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.blue)
-                                        Text("·  \(timeStr)").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                                        Spacer()
-                                        Text("#\(row + 1)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
-                                    }
-                                    if isPhoto, let asset = ShowcasePhotoLibrary.shared.asset(at: row / 3) {
-                                        Text("Shared a new contact sheet frame from \(asset.location):")
-                                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
-                                        ZStack(alignment: .bottomLeading) {
-                                            Image(nsImage: asset.nsImage)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(maxWidth: 320, minHeight: 146, maxHeight: 146)
-                                                .clipped()
-                                            LinearGradient(colors: [.clear, .black.opacity(0.70)], startPoint: .center, endPoint: .bottom)
-                                                .frame(height: 54)
-                                            Text("\(asset.title) · \(asset.location)")
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundStyle(.white.opacity(0.95))
-                                                .padding(.horizontal, 12)
-                                                .padding(.bottom, 8)
-                                        }
-                                        .frame(maxWidth: 320, minHeight: 146, maxHeight: 146)
-                                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                    } else if isCode {
-                                        let snip = codeSnippets[row % codeSnippets.count]
-                                        Text("Pushed a quick \(snip.0) update for the archive exporter:")
-                                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(snip.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                                            Text(swiftUIHighlightCode(snip.1, isLight: model.isLightMode))
-                                                .font(.system(size: 11, design: .monospaced))
-                                        }
-                                        .padding(10)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                                    } else {
-                                        Text(isLong ? longMsgs[row % longMsgs.count] : shortMsgs[row % shortMsgs.count])
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(model.isLightMode ? Color.white.opacity(0.88) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.10), lineWidth: 0.6))
+                            activityFeedRow(
+                                row: row,
+                                authors: authors,
+                                channels: channels,
+                                shortMsgs: shortMsgs,
+                                longMsgs: longMsgs,
+                                codeSnippets: codeSnippets
+                            )
                             .id(row)
                         }
                     }
@@ -411,6 +352,84 @@ public struct SwiftUIComparisonView: View {
             }
         }
         .background(model.isLightMode ? Color(red: 0.961, green: 0.961, blue: 0.969) : Color(red: 0.118, green: 0.118, blue: 0.122))
+    }
+
+    @ViewBuilder
+    private func activityFeedRow(
+        row: Int,
+        authors: [(String, String, Color)],
+        channels: [String],
+        shortMsgs: [String],
+        longMsgs: [String],
+        codeSnippets: [(String, String)]
+    ) -> some View {
+        let author = authors[(row * 7 + row / 13) % authors.count]
+        let channel = channels[(row * 3 + row / 19) % channels.count]
+        let m = row % 11
+        let isPhoto = (m == 3 || m == 9)
+        let isCode = (m == 5)
+        let isLong = (m == 1 || m == 6 || m == 8)
+        let mins = (row * 3) + 1
+        let timeStr = mins < 60 ? "\(mins)m ago" : (mins < 1440 ? "\(mins / 60)h ago" : "\(mins / 1440)d ago")
+
+        HStack(alignment: .top, spacing: 12) {
+            Text(author.1)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(author.2)
+                .frame(width: 32, height: 32)
+                .background(author.2.opacity(0.20), in: Circle())
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(author.0).font(.system(size: 13, weight: .semibold))
+                    Text(channel).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.blue)
+                    Text("·  \(timeStr)").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("#\(row + 1)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                if isPhoto, let asset = ShowcasePhotoLibrary.shared.asset(at: row / 3) {
+                    Text("Shared a new contact sheet frame from \(asset.location):")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    ZStack(alignment: .bottomLeading) {
+                        Image(nsImage: asset.nsImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: 320, minHeight: 146, maxHeight: 146)
+                            .clipped()
+                        LinearGradient(colors: [.clear, .black.opacity(0.70)], startPoint: .center, endPoint: .bottom)
+                            .frame(height: 54)
+                        Text("\(asset.title) · \(asset.location)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95))
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
+                    .frame(maxWidth: 320, minHeight: 146, maxHeight: 146)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                } else if isCode {
+                    let snip = codeSnippets[row % codeSnippets.count]
+                    Text("Pushed a quick \(snip.0) update for the archive exporter:")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(snip.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(swiftUIHighlightCode(snip.1, isLight: model.isLightMode))
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                } else {
+                    Text(isLong ? longMsgs[row % longMsgs.count] : shortMsgs[row % shortMsgs.count])
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(model.isLightMode ? Color.white.opacity(0.88) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.10), lineWidth: 0.6))
     }
 
     private var collectionGridTwinBody: some View {

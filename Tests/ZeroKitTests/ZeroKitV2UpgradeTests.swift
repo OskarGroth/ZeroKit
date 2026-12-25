@@ -2185,6 +2185,44 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(dimFail.passed)
         XCTAssertFalse(dimFail.dimensionsMatched)
     }
+
+    @MainActor
+    func testLiquidGlassMorphFieldShadowPaddingAndLab7InteractiveRipples() throws {
+        // 1. Verify LiquidGlassMorphField.draw() auto-bounds include >= 40pt bottom shadow padding
+        //    so Mode 10's +9pt offset + 22pt shadow falloff never clips.
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 400), scale: 1.0, isLightMode: false, time: 0)
+        let field = LiquidGlassMorphField(smoothKPt: 22, frost: 0.24)
+        field.beginFrame()
+        let pillRect = CGRect(x: 100, y: 120, width: 200, height: 44)
+        field.addCapsule(pillRect, radiusPt: 22)
+        field.draw(into: ctx)
+        let scene = ctx.finishScene()
+        let glassInstances = scene.layerUI[RenderLayer.glassChrome.rawValue]
+        let mode10 = try XCTUnwrap(glassInstances.first(where: { Int($0.params0.z.rounded()) == 10 }))
+        let quadBottomY = CGFloat(mode10.rect.y + mode10.rect.w)
+        let bottomPad = quadBottomY - pillRect.maxY
+        XCTAssertGreaterThanOrEqual(bottomPad, 40.0, "Mode 10 auto-bounds must pad >= 40pt below shape for unclipped drop shadow (got \(bottomPad))")
+
+        // 2. Verify Lab7 Vector & EDR registers BOTH Field #1 and Field #2 hit regions and responds to clicks
+        let lab = BeyondCoreAnimationLab()
+        lab.mode = .vectorEDR
+        let vp = CGSize(width: 1100, height: 740)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.1)
+        lab.buildScene(ctx: ctx, rect: CGRect(origin: .zero, size: vp), hoveredID: nil, pointerPt: nil, device: dev)
+        let labScene = ctx.finishScene()
+        let hitA = try XCTUnwrap(labScene.hitRegions.first(where: { $0.id == "lab7_vector_ripple_a" }), "Multi-Field SDF #1 must register a clickable hit region")
+        let hitB = try XCTUnwrap(labScene.hitRegions.first(where: { $0.id == "lab7_vector_ripple" }), "Field #2 must register a clickable hit region")
+
+        XCTAssertTrue(lab.handlePointerDown(pointPt: CGPoint(x: hitA.rectPt.midX, y: hitA.rectPt.midY)))
+        XCTAssertTrue(lab.step(dt: 1.0 / 60.0, viewportPt: vp, now: 1.0), "Clicking Field #1 must animate capillary ripple")
+        XCTAssertTrue(lab.handlePointerDown(pointPt: CGPoint(x: hitB.rectPt.midX, y: hitB.rectPt.midY)))
+        XCTAssertTrue(lab.step(dt: 1.0 / 60.0, viewportPt: vp, now: 1.1), "Clicking Field #2 must animate capillary ripple")
+    }
 }
 
 @MainActor

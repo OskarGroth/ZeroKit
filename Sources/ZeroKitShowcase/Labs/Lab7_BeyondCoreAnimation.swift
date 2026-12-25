@@ -210,10 +210,13 @@ public final class BeyondCoreAnimationLab {
     private var bezierHistory = ZeroKitUndoStack(initial: BezierPair(p1: SIMD2<Float>(0.34, 0.22), p2: SIMD2<Float>(0.68, 0.78)))
     private var draggingBezierHandle: Int? = nil // 1 or 2
     private var lastBezierRectPt: CGRect = .zero
-    private let morphClusterA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.62)
-    private let morphClusterB = LiquidGlassMorphField(smoothKPt: 26.0, frost: 0.48)
+    private let morphClusterA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.24)
+    private let morphClusterB = LiquidGlassMorphField(smoothKPt: 26.0, frost: 0.16)
     private let vectorCardMorph = ZeroKitMorphGroup(response: 0.28, dampingFraction: 0.86)
+    private var lastMorphClusterARect: CGRect = .zero
     private var lastMorphClusterBRect: CGRect = .zero
+    private struct VectorRippleRing { var centerPt: CGPoint; var age: Float }
+    private var vectorRippleRings: [VectorRippleRing] = []
 
     public init() {
         resetLiquidToolbar(emitRipple: false)
@@ -628,6 +631,15 @@ public final class BeyondCoreAnimationLab {
             if vectorSplit.step(dt: dt, reduceMotion: reduceMotion) { active = true }
             if morphClusterA.step(dt: dt, reduceMotion: reduceMotion) { active = true }
             if morphClusterB.step(dt: dt, reduceMotion: reduceMotion) { active = true }
+            if !vectorRippleRings.isEmpty {
+                if reduceMotion {
+                    vectorRippleRings.removeAll()
+                } else {
+                    for i in vectorRippleRings.indices { vectorRippleRings[i].age += dt }
+                    vectorRippleRings.removeAll { $0.age >= 0.72 }
+                    if !vectorRippleRings.isEmpty { active = true }
+                }
+            }
             if vectorCardMorph.step(dt: dt, reduceMotion: reduceMotion) { active = true }
         }
         return active
@@ -797,31 +809,53 @@ public final class BeyondCoreAnimationLab {
         ctx.addCard(rightPane, radiusPt: 18, border: ctx.palette.borderStrong, borderWidthPt: 0.75, shadowStrength: 0.45, rgbaTexture: photoTex, proceduralSeed: photoTex == nil ? 0.42 : nil, clipPt: rightPane, layer: .cards)
 
         let wobbleA = CGFloat(sinf(vectorTime * 1.7) * 26.0)
-        let clusterAY = rightPane.minY + 72
+        let clusterAY = rightPane.minY + 66
         let pillA1 = CGRect(x: rightPane.midX - 118 + wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
         let pillA2 = CGRect(x: rightPane.midX - 44, y: clusterAY, width: 88, height: 38)
         let pillA3 = CGRect(x: rightPane.midX + 26 - wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
+        lastMorphClusterARect = pillA1.union(pillA2).union(pillA3).insetBy(dx: -12, dy: -12)
         let edrGlassBoost: Float = edrEnabled ? 0.55 : 0.0
-        morphClusterA.beginFrame(smoothKPt: 22.0, frost: 0.62)
+        morphClusterA.beginFrame(smoothKPt: 22.0, frost: 0.24)
         morphClusterA.addCapsule(pillA1)
         morphClusterA.addCapsule(pillA2)
         morphClusterA.addCapsule(pillA3)
         morphClusterA.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
 
         let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-        ctx.drawText("Multi-Field SDF #1", xPt: Float(rightPane.midX - 58), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.drawText("Multi-Field SDF #1 · Click", xPt: Float(rightPane.midX - 74), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.registerHit(HitRegion(id: "lab7_vector_ripple_a", rectPt: lastMorphClusterARect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple on Field 1", cursor: .pointingHand))
 
         let wobbleB = CGFloat(cosf(vectorTime * 2.1) * 20.0)
-        let clusterBY = rightPane.minY + 158
+        let clusterBY = rightPane.minY + 162
         let pillB1 = CGRect(x: rightPane.midX - 88 - wobbleB * 0.5, y: clusterBY, width: 98, height: 42)
         let pillB2 = CGRect(x: rightPane.midX - 10 + wobbleB * 0.5, y: clusterBY, width: 98, height: 42)
         lastMorphClusterBRect = pillB1.union(pillB2).insetBy(dx: -16, dy: -16)
-        morphClusterB.beginFrame(smoothKPt: 26.0, frost: 0.44)
+        morphClusterB.beginFrame(smoothKPt: 26.0, frost: 0.16)
         morphClusterB.addCapsule(pillB1)
         morphClusterB.addCapsule(pillB2)
         morphClusterB.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
         ctx.drawText("Field #2 · Click for Ripple", xPt: Float(rightPane.midX - 74), yPt: Float(clusterBY + 13), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "lab7_vector_ripple", rectPt: lastMorphClusterBRect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple", cursor: .pointingHand))
+
+        // Crisp expanding optical caustic ring feedback synced to capillary refraction ripples
+        for ring in vectorRippleRings {
+            let t = max(0, min(1, ring.age / 0.72))
+            let eased = 1.0 - powf(1.0 - t, 3.0)
+            let radius = 10.0 + eased * 82.0
+            let alpha = (1.0 - t) * (1.0 - t) * 0.75
+            let ringCol = SIMD4<Float>(1.0, 1.0, 1.0, alpha)
+            ctx.addArc(
+                centerPt: ring.centerPt,
+                radiusPt: radius,
+                startAngleRad: 0,
+                sweepAngleRad: Float.pi * 2.0 - 0.001,
+                widthPt: max(1.0, 2.6 * (1.0 - t)),
+                color: ringCol,
+                glowRadiusPt: 4.0 * (1.0 - t),
+                clipPt: rightPane,
+                layer: .glassChrome
+            )
+        }
 
         vectorCardMorph.beginFrame()
         let compactR = CGRect(x: rightPane.minX + 20, y: rightPane.maxY - 82, width: min(252, rightPane.width - 40), height: 60)
@@ -1722,9 +1756,18 @@ public final class BeyondCoreAnimationLab {
         case "lab7_vector_anim_toggle":
             vectorAnimate.toggle()
             return true
+        case "lab7_vector_ripple_a":
+            if !lastMorphClusterARect.isEmpty {
+                let c = CGPoint(x: lastMorphClusterARect.midX, y: lastMorphClusterARect.midY)
+                morphClusterA.triggerRipple(at: c, amplitude: 1.5)
+                vectorRippleRings.append(VectorRippleRing(centerPt: c, age: 0))
+            }
+            return true
         case "lab7_vector_ripple":
             if !lastMorphClusterBRect.isEmpty {
-                morphClusterB.triggerRipple(at: CGPoint(x: lastMorphClusterBRect.midX, y: lastMorphClusterBRect.midY), amplitude: 1.1)
+                let c = CGPoint(x: lastMorphClusterBRect.midX, y: lastMorphClusterBRect.midY)
+                morphClusterB.triggerRipple(at: c, amplitude: 1.5)
+                vectorRippleRings.append(VectorRippleRing(centerPt: c, age: 0))
             }
             return true
         default:
@@ -1759,8 +1802,14 @@ public final class BeyondCoreAnimationLab {
                     return true
                 }
             }
+            if !lastMorphClusterARect.isEmpty && lastMorphClusterARect.contains(pointPt) {
+                morphClusterA.triggerRipple(at: pointPt, amplitude: 1.55)
+                vectorRippleRings.append(VectorRippleRing(centerPt: pointPt, age: 0))
+                return true
+            }
             if !lastMorphClusterBRect.isEmpty && lastMorphClusterBRect.contains(pointPt) {
-                morphClusterB.triggerRipple(at: pointPt, amplitude: 1.15)
+                morphClusterB.triggerRipple(at: pointPt, amplitude: 1.55)
+                vectorRippleRings.append(VectorRippleRing(centerPt: pointPt, age: 0))
                 return true
             }
             return false

@@ -37,7 +37,14 @@ extension RenderContext {
         _ c26: SIMD4<Float>,
         sw: EraSW
     ) -> SIMD4<Float> {
-        c84 * sw.w84 + c97 * sw.w97 + c01 * sw.w01 + c07 * sw.w07 + c12 * sw.w12 + c14 * sw.w14 + c26 * sw.w26
+        var out = c84 * sw.w84
+        out += c97 * sw.w97
+        out += c01 * sw.w01
+        out += c07 * sw.w07
+        out += c12 * sw.w12
+        out += c14 * sw.w14
+        out += c26 * sw.w26
+        return out
     }
 
     @inline(__always)
@@ -51,7 +58,14 @@ extension RenderContext {
         _ v26: Float,
         sw: EraSW
     ) -> Float {
-        v84 * sw.w84 + v97 * sw.w97 + v01 * sw.w01 + v07 * sw.w07 + v12 * sw.w12 + v14 * sw.w14 + v26 * sw.w26
+        var out = v84 * sw.w84
+        out += v97 * sw.w97
+        out += v01 * sw.w01
+        out += v07 * sw.w07
+        out += v12 * sw.w12
+        out += v14 * sw.w14
+        out += v26 * sw.w26
+        return out
     }
 
     /// 2001 Aqua liquid-glass capsule optics: true concentric upper specular dome & lower caustic glow

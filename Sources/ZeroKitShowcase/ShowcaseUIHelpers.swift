@@ -118,7 +118,13 @@ public extension RenderContext {
                 let c12 = SIMD4<Float>(0.10, 0.40, 0.84, 1.0)
                 let c14 = SIMD4<Float>(0.0, 0.478, 1.0, 1.0)
                 let c26 = palette.isLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
-                let base = c84 * sw.w84 + c97 * sw.w97 + c01 * sw.w01 + c07 * sw.w07 + c12 * sw.w12 + c14 * sw.w14 + c26 * sw.w26
+                var base = c84 * sw.w84
+                base += c97 * sw.w97
+                base += c01 * sw.w01
+                base += c07 * sw.w07
+                base += c12 * sw.w12
+                base += c14 * sw.w14
+                base += c26 * sw.w26
                 let deltaL: Float = isPressed ? -0.10 : (isHovered ? 0.05 : 0)
                 let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
                 let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)

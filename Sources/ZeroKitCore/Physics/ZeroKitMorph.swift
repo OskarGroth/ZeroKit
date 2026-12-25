@@ -266,8 +266,18 @@ public final class LiquidGlassMorphField {
         layer: RenderLayer = .glassChrome
     ) {
         guard !shapes.isEmpty else { return }
-        let pad = CGFloat(max(24.0, smoothKPt * 1.15))
-        let targetBounds = boundsPt ?? unionBounds.insetBy(dx: -pad, dy: -pad)
+        // Mode 10 renders a downward-offset (+9pt) soft SDF drop shadow fading out to +22pt (31pt below shapes),
+        // plus meniscus bulge from smoothKPt; use asymmetric padding so bottom drop shadows never clip.
+        let padX = CGFloat(max(30.0, smoothKPt * 1.25))
+        let padTop = CGFloat(max(26.0, smoothKPt * 1.15))
+        let padBottom = CGFloat(max(40.0, smoothKPt * 1.25 + 16.0))
+        let autoBounds = CGRect(
+            x: unionBounds.minX - padX,
+            y: unionBounds.minY - padTop,
+            width: unionBounds.width + padX * 2,
+            height: unionBounds.height + padTop + padBottom
+        )
+        let targetBounds = boundsPt ?? autoBounds
         guard !targetBounds.isNull, targetBounds.width > 2, targetBounds.height > 2 else { return }
         let packedRipples = ripples.map { (centerPt: $0.centerPt, age: $0.age, amplitude: $0.amplitude) }
         ctx.addLiquidField(

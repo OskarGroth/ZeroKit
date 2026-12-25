@@ -740,12 +740,12 @@ public struct AppleEraStyleTransform: RenderStyleTransform {
         let c14 = (palette.isLight || timeline != .macOS)
             ? cSL
             : SIMD4<Float>(0.16, 0.40, 0.72, isOverlay ? 0.42 : 0.58)
-        let fill = c84 * sw.w84
-            + c97 * sw.w97
-            + c01 * sw.w01
-            + cSL * (sw.w07 + sw.w12)
-            + c14 * sw.w14
-            + modernFill * sw.w26
+        var fill = c84 * sw.w84
+        fill += c97 * sw.w97
+        fill += c01 * sw.w01
+        fill += cSL * (sw.w07 + sw.w12)
+        fill += c14 * sw.w14
+        fill += modernFill * sw.w26
         let radius = 0.0 * (sw.w84 + sw.w97) + 1.0 * sw.w01 + 1.5 * (sw.w07 + sw.w12 + sw.w14) + 3.0 * sw.w26
         return (fill, radius, !isOverlay && sw.w84 > 0.5)
     }
