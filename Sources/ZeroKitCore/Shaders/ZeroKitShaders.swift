@@ -536,6 +536,13 @@ fragment float4 auroraBackgroundFragment(
 }
 
 // 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
+// IEEE-754 bitwise finite guard (immune to fast-math assumptions; prevents single NaN/Inf texels from poisoning blur pyramid)
+inline float4 zkSanitize4(float4 v, float4 fallback = float4(0.0, 0.0, 0.0, 1.0)) {
+    bool4 finiteMask = (as_type<uint4>(v) & uint4(0x7F800000u)) != uint4(0x7F800000u);
+    return select(fallback, v, finiteMask);
+}
+
+// 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
 fragment float4 appleBlurCopyFragment(
     FullscreenOut in [[stage_in]],
     texture2d<float> srcTex [[texture(0)]],
@@ -547,13 +554,11 @@ fragment float4 appleBlurCopyFragment(
     float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
     float2 uv = u.uvOrigin + in.uv * scaleUV;
     float2 d = u.texelSize;
-    float4 avg = 0.25 * (
-        srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi))
-    );
-    float4 clean = select(float4(0.0, 0.0, 0.0, 1.0), avg, isfinite(avg));
+    float4 s0 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)));
+    float4 s1 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)));
+    float4 s2 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)));
+    float4 s3 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi)));
+    float4 clean = zkSanitize4(0.25 * (s0 + s1 + s2 + s3));
     if (u.opaqueBgRGB.a > 0.5) {
         float a = saturate(clean.a);
         return float4(clean.rgb + (1.0 - a) * u.opaqueBgRGB.rgb, 1.0);
@@ -574,26 +579,26 @@ fragment float4 appleBlurDownsampleFragment(
     float2 o1 = u.texelSize * 1.960085;
     float2 o2 = u.texelSize * 3.920676;
 
-    float4 sum = srcTex.sample(s, clamp(uv, lo, hi)) * 0.105497;
+    float4 sum = zkSanitize4(srcTex.sample(s, clamp(uv, lo, hi))) * 0.105497;
     sum += (
-        srcTex.sample(s, clamp(uv + float2(-o1.x, 0.0), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( o1.x, 0.0), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(0.0, -o1.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(0.0,  o1.y), lo, hi))
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(-o1.x, 0.0), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2( o1.x, 0.0), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(0.0, -o1.y), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(0.0,  o1.y), lo, hi)))
     ) * 0.090186;
     sum += (
-        srcTex.sample(s, clamp(uv + float2(-o1.x, -o1.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( o1.x, -o1.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(-o1.x,  o1.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( o1.x,  o1.y), lo, hi))
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(-o1.x, -o1.y), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2( o1.x, -o1.y), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(-o1.x,  o1.y), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2( o1.x,  o1.y), lo, hi)))
     ) * 0.077098;
     sum += (
-        srcTex.sample(s, clamp(uv + float2(-o2.x, 0.0), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2( o2.x, 0.0), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(0.0, -o2.y), lo, hi)) +
-        srcTex.sample(s, clamp(uv + float2(0.0,  o2.y), lo, hi))
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(-o2.x, 0.0), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2( o2.x, 0.0), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(0.0, -o2.y), lo, hi))) +
+        zkSanitize4(srcTex.sample(s, clamp(uv + float2(0.0,  o2.y), lo, hi)))
     ) * 0.056341;
-    return select(float4(0.0, 0.0, 0.0, 1.0), sum, isfinite(sum));
+    return zkSanitize4(sum);
 }
 
 fragment float4 blitFragment(
@@ -602,7 +607,7 @@ fragment float4 blitFragment(
     constant BlitUniforms& u [[buffer(0)]]
 ) {
     constexpr sampler s(address::clamp_to_edge, filter::linear);
-    return srcTex.sample(s, in.uv * u.uvScale);
+    return zkSanitize4(srcTex.sample(s, in.uv * u.uvScale));
 }
 
 // High-precision Abramowitz & Stegun 7.1.26 complementary error function (|err| < 1.5e-7).
@@ -818,7 +823,7 @@ fragment float4 cardSurfaceFragment(
         }
         float2 suv = mix(in.uvRect.xy, in.uvRect.zw, clamp(in.cardUV, 0.0, 1.0));
         constexpr sampler sNearest(address::clamp_to_edge, filter::nearest, mip_filter::none);
-        float4 tex = (shimmerActive > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv);
+        float4 tex = zkSanitize4((shimmerActive > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
         float a = tex.a * opacity;
         if (a <= 0.002) {
             discard_fragment();
@@ -864,7 +869,7 @@ fragment float4 cardSurfaceFragment(
         float grad = smoothstep(0.0, 1.0, mediaCardUV.y);
         baseRGB = saturate(mix(in.tintColor.rgb * 1.15, in.tintColor.rgb * 0.78, grad));
     } else if (mediaMode > 0.5) {
-        float3 texRGB = rgbaTex.sample(s, uv).rgb;
+        float3 texRGB = zkSanitize4(rgbaTex.sample(s, uv)).rgb;
         baseRGB = mix(baseRGB, texRGB, mediaFade);
     }
 
@@ -894,7 +899,7 @@ fragment float4 cardSurfaceFragment(
                 float3 bl = float3(0.0);
                 for (int k = 0; k < 9; ++k) {
                     float2 suv = clamp(uv + offsets[k] * rUV, in.uvRect.xy, in.uvRect.zw);
-                    float3 sampleRGB = mix(in.tintColor.rgb, rgbaTex.sample(s, suv, level(1.8)).rgb, mediaFade);
+                    float3 sampleRGB = mix(in.tintColor.rgb, zkSanitize4(rgbaTex.sample(s, suv, level(1.8))).rgb, mediaFade);
                     if (hasLiveVid) {
                         float sy = videoYTex.sample(s, suv).r;
                         float2 scb = videoCbCrTex.sample(s, suv).rg;
@@ -1120,49 +1125,76 @@ fragment float4 uiSurfaceFragment(
             float2 b = 3.0 * (p2 - p1) - c;
             float2 a = p3 - p0 - c - b;
 
-            // 16-span piecewise chord projection for guaranteed global minimum even on tight S-curves & loops
-            float bestDist2 = 1e30;
-            float bestT = 0.0;
+            // 24-span piecewise chord projection recording up to 3 strict local minima of d^2(t)
+            // (a cubic Bezier's squared-distance derivative is degree 5 => at most 3 local minima on [0,1]).
+            // Refining all 3 local-minimum seeds guarantees global accuracy even on cusps & tight self-loops!
+            constexpr int N = 24;
+            constexpr float invN = 1.0 / float(N);
+            float segD2[N];
+            float segT[N];
             float2 prevPt = p0;
-            constexpr float invN = 1.0 / 16.0;
-            for (int seg = 1; seg <= 16; ++seg) {
-                float t1 = float(seg) * invN;
+            for (int seg = 0; seg < N; ++seg) {
+                float t1 = float(seg + 1) * invN;
                 float2 currPt = ((a * t1 + b) * t1 + c) * t1 + p0;
                 float2 e = currPt - prevPt;
                 float eLen2 = dot(e, e);
                 float u = (eLen2 > 1e-5) ? saturate(dot(evalPos - prevPt, e) / eLen2) : 0.0;
-                float2 proj = prevPt + e * u;
-                float2 dv = evalPos - proj;
-                float d2 = dot(dv, dv);
-                if (d2 < bestDist2) {
-                    bestDist2 = d2;
-                    bestT = (float(seg - 1) + u) * invN;
-                }
+                float2 dv = evalPos - (prevPt + e * u);
+                segD2[seg] = dot(dv, dv);
+                segT[seg] = (float(seg) + u) * invN;
                 prevPt = currPt;
             }
 
-            // 4 damped monotone-descent Newton-Raphson steps on dot(B(t) - p, B'(t)) = 0 for <1e-5px accuracy
-            float t = bestT;
-            float2 q = ((a * t + b) * t + c) * t + p0;
-            float2 diff = q - evalPos;
-            float curDist2 = dot(diff, diff);
-            for (int iter = 0; iter < 4; ++iter) {
-                float2 d1 = (3.0 * a * t + 2.0 * b) * t + c;
-                float2 d2 = 6.0 * a * t + 2.0 * b;
-                float denom = dot(d1, d1) + dot(diff, d2);
-                if (abs(denom) <= 1e-4) break;
-                float stepT = clamp(dot(diff, d1) / denom, -invN, invN);
-                float tCand = clamp(t - stepT, 0.0, 1.0);
-                float2 qCand = ((a * tCand + b) * tCand + c) * tCand + p0;
-                float2 diffCand = qCand - evalPos;
-                float d2Cand = dot(diffCand, diffCand);
-                if (d2Cand <= curDist2) {
-                    t = tCand;
-                    q = qCand;
-                    diff = diffCand;
-                    curDist2 = d2Cand;
-                } else {
-                    break;
+            float bestD2[3] = { 1e30, 1e30, 1e30 };
+            float bestT[3]  = { 0.0, 0.5, 1.0 };
+            for (int seg = 0; seg < N; ++seg) {
+                float d = segD2[seg];
+                bool isLocalMin = (seg == 0 || d <= segD2[seg - 1]) && (seg == N - 1 || d <= segD2[seg + 1]);
+                if (!isLocalMin) continue;
+                float ts = segT[seg];
+                if (d < bestD2[0]) {
+                    bestD2[2] = bestD2[1]; bestT[2] = bestT[1];
+                    bestD2[1] = bestD2[0]; bestT[1] = bestT[0];
+                    bestD2[0] = d;         bestT[0] = ts;
+                } else if (d < bestD2[1]) {
+                    bestD2[2] = bestD2[1]; bestT[2] = bestT[1];
+                    bestD2[1] = d;         bestT[1] = ts;
+                } else if (d < bestD2[2]) {
+                    bestD2[2] = d;         bestT[2] = ts;
+                }
+            }
+
+            // Refine all local-minimum seeds with 4 damped monotone-descent Newton-Raphson steps
+            float t = bestT[0];
+            float curDist2 = 1e30;
+            for (int branch = 0; branch < 3; ++branch) {
+                if (bestD2[branch] >= 1e29) break;
+                float tb = bestT[branch];
+                float2 q = ((a * tb + b) * tb + c) * tb + p0;
+                float2 diff = q - evalPos;
+                float d2b = dot(diff, diff);
+                for (int iter = 0; iter < 4; ++iter) {
+                    float2 d1 = (3.0 * a * tb + 2.0 * b) * tb + c;
+                    float2 d2 = 6.0 * a * tb + 2.0 * b;
+                    float denom = dot(d1, d1) + dot(diff, d2);
+                    if (abs(denom) <= 1e-4) break;
+                    float stepT = clamp(dot(diff, d1) / denom, -invN, invN);
+                    float tCand = clamp(tb - stepT, 0.0, 1.0);
+                    float2 qCand = ((a * tCand + b) * tCand + c) * tCand + p0;
+                    float2 diffCand = qCand - evalPos;
+                    float d2Cand = dot(diffCand, diffCand);
+                    if (d2Cand <= d2b) {
+                        tb = tCand;
+                        q = qCand;
+                        diff = diffCand;
+                        d2b = d2Cand;
+                    } else {
+                        break;
+                    }
+                }
+                if (d2b < curDist2) {
+                    curDist2 = d2b;
+                    t = tb;
                 }
             }
 
@@ -1505,7 +1537,7 @@ fragment float4 uiSurfaceFragment(
                 float effBlurR = blurAlpha * 5.0 * userFrost;
                 float baseLod = appleBlurRadiusToLod(effBlurR);
                 float4 baseRaw = (effBlurR < 0.25)
-                    ? sceneTex.sample(s, refrUV)
+                    ? zkSanitize4(sceneTex.sample(s, refrUV))
                     : glassMipTex.sample(sMip, refrUV, level(baseLod));
                 float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
 
@@ -2055,7 +2087,7 @@ fragment float4 uiSurfaceFragment(
             float effBlurR = blurAlpha * 5.0 * userFrost;
             float baseLod = appleBlurRadiusToLod(effBlurR);
             float4 baseRaw = (effBlurR < 0.25)
-                ? sceneTex.sample(s, refrUV)
+                ? zkSanitize4(sceneTex.sample(s, refrUV))
                 : glassMipTex.sample(sMip, refrUV, level(baseLod));
             float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
 

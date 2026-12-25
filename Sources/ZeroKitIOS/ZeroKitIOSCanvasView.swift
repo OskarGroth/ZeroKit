@@ -238,6 +238,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var cachedAXElements: [UIAccessibilityElement]?
     private var cachedAXGeneration: UInt64 = 0
     private var sceneGeneration: UInt64 = 0
+    private var isBackgrounded: Bool = false
+    private var isAppActive: Bool = true
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
     public var sharedPool: ZeroKitSharedPool { compositor.resources }
@@ -287,6 +289,13 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        let appState = UIApplication.shared.applicationState
+        isBackgrounded = (appState == .background)
+        isAppActive = (appState != .background && appState != .inactive)
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
         pinch.delegate = self
@@ -302,7 +311,37 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         displayLink?.invalidate()
+    }
+
+    @objc private func handleAppWillResignActive() {
+        isAppActive = false
+        displayLink?.isPaused = true
+        isIdleSuspended = true
+    }
+
+    @objc private func handleAppDidEnterBackground() {
+        isAppActive = false
+        isBackgrounded = true
+        displayLink?.isPaused = true
+        isIdleSuspended = true
+        idleReclaimWorkItem?.cancel()
+        idleReclaimWorkItem = nil
+        compositor.enterIdleMemoryReclaim()
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        isAppActive = true
+        isBackgrounded = false
+        if window != nil {
+            setupDisplayLinkIfNeeded()
+            requestRender(immediateWake: true)
+        }
+    }
+
+    @objc private func handleMemoryWarning() {
+        compositor.enterIdleMemoryReclaim()
     }
 
     public override func didMoveToWindow() {
@@ -377,6 +416,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         idleReclaimWorkItem?.cancel()
         idleReclaimWorkItem = nil
         isDirty = true
+        guard isAppActive && !isBackgrounded else { return }
         isIdleSuspended = false
         lastActivityTime = CACurrentMediaTime()
         setupDisplayLinkIfNeeded()
@@ -388,15 +428,17 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             dl.preferredFrameRateRange = Self.preferredDisplayLinkRange()
             dl.isPaused = false
         }
-        if immediateWake && wasIdle && window != nil && !isRenderingFrame && bounds.width > 1 && bounds.height > 1 {
+        if immediateWake && wasIdle && window != nil && isAppActive && !isBackgrounded && !isRenderingFrame && bounds.width > 1 && bounds.height > 1 {
             let geom = syncLayerGeometry()
             isDirty = false
-            _ = renderSingleFrame(dt: 1.0 / 120.0, scale: geom.scale)
+            if !renderSingleFrame(dt: 1.0 / 120.0, scale: geom.scale) {
+                isDirty = true
+            }
         }
     }
 
     @objc private func onDisplayLink(_ link: CADisplayLink) {
-        guard bounds.width > 1, bounds.height > 1, !isRenderingFrame else { return }
+        guard isAppActive, !isBackgrounded, bounds.width > 1, bounds.height > 1, !isRenderingFrame else { return }
         let now = CACurrentMediaTime()
         let dt = lastTickTime > 0 ? Float(max(1.0 / 240.0, min(1.0 / 20.0, now - lastTickTime))) : (1.0 / 120.0)
         lastTickTime = now
@@ -426,7 +468,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
         let geom = syncLayerGeometry()
         isDirty = false
-        _ = renderSingleFrame(dt: physDt, scale: geom.scale)
+        if !renderSingleFrame(dt: physDt, scale: geom.scale) {
+            isDirty = true
+        }
         if ctrlAnimating || (lastScene?.isAnimating ?? false) {
             lastActivityTime = now
         }
@@ -434,7 +478,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     @discardableResult
     private func renderSingleFrame(dt: Float, scale: Float) -> Bool {
-        guard !isRenderingFrame, bounds.width > 1, bounds.height > 1 else { return false }
+        guard isAppActive, !isBackgrounded, !isRenderingFrame, bounds.width > 1, bounds.height > 1 else { return false }
         isRenderingFrame = true
         defer { isRenderingFrame = false }
 
@@ -467,14 +511,14 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             activeTouchPt: activeTouchPt,
             pressedID: pressedHitID
         )
-        let scene = renderContext.finishScene()
-        lastScene = scene
-        sceneGeneration &+= 1
-        cachedAXElements = nil
-        reconcileModalTouchGating(timestamp: CACurrentMediaTime())
+        var scene = renderContext.finishScene()
 
         let tWait0 = CACurrentMediaTime()
-        guard let drawable = metalLayer.nextDrawable() else { return false }
+        guard let drawable = metalLayer.nextDrawable() else {
+            scene.releaseGeometryStorage()
+            isDirty = true
+            return false
+        }
         let waitMs = (CACurrentMediaTime() - tWait0) * 1000.0
         let expectedVsyncMs = 1000.0 / Double(max(60, window?.screen.maximumFramesPerSecond ?? 120))
         let metrics = compositor.encode(
@@ -484,22 +528,30 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             drawableWaitMs: waitMs,
             expectedVsyncMs: expectedVsyncMs
         )
+        scene.releaseGeometryStorage()
         lastMetrics = metrics
-        if metrics.wasSubmitted {
-            let tNow = CACurrentMediaTime()
-            recentFrameTimestamps.append(tNow)
-            let cutoff = tNow - 0.5
-            while let first = recentFrameTimestamps.first, first < cutoff {
-                recentFrameTimestamps.removeFirst()
-            }
-            if recentFrameTimestamps.count >= 2,
-               let first = recentFrameTimestamps.first,
-               let last = recentFrameTimestamps.last,
-               last > first {
-                currentFPS = Double(recentFrameTimestamps.count - 1) / (last - first)
-            }
+        guard metrics.wasSubmitted else {
+            isDirty = true
+            return false
         }
-        return metrics.wasSubmitted
+        // Only publish `lastScene` and invalidate AX after GPU submission succeeds, preventing ghost-click desync.
+        lastScene = scene
+        sceneGeneration &+= 1
+        cachedAXElements = nil
+        reconcileModalTouchGating(timestamp: CACurrentMediaTime())
+        let tNow = CACurrentMediaTime()
+        recentFrameTimestamps.append(tNow)
+        let cutoff = tNow - 0.5
+        while let first = recentFrameTimestamps.first, first < cutoff {
+            recentFrameTimestamps.removeFirst()
+        }
+        if recentFrameTimestamps.count >= 2,
+           let first = recentFrameTimestamps.first,
+           let last = recentFrameTimestamps.last,
+           last > first {
+            currentFPS = Double(recentFrameTimestamps.count - 1) / (last - first)
+        }
+        return true
     }
 
     // MARK: - Direct Single-UIView Simultaneous Multi-Touch & Pinch Routing
@@ -608,9 +660,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let ratio = curScale / max(0.05, lastPinchScale)
             lastPinchScale = curScale
             let logDelta = Float(log2(ratio))
-            // Map log2(scaleRatio) cleanly into Calendar36kLab's log2 zoom space (delta * 1.55 == log2 change)
-            let normalizedDelta = max(-0.45, min(0.45, logDelta / 1.55))
-            controller?.handlePinch(delta: normalizedDelta, centerPt: center, began: false, ended: false)
+            // Deliver clean, domain-neutral log2(scaleRatio) pinch deltas to the controller.
+            let clampedDelta = max(-1.0, min(1.0, logDelta))
+            controller?.handlePinch(delta: clampedDelta, centerPt: center, began: false, ended: false)
             requestRender(immediateWake: true)
         case .ended, .cancelled, .failed:
             let shouldEmitEnd = isPinchActive && !pinchCancelledByModal
@@ -823,23 +875,33 @@ public struct ZeroKitIOSCanvasRepresentable: UIViewRepresentable {
         self.isLightMode = isLightMode
     }
 
-    public func makeUIView(context: Context) -> ZeroKitIOSCanvasView {
-        let view = try! ZeroKitIOSCanvasView(frame: .zero)
-        view.controller = controller
-        if let light = isLightMode {
-            view.followSystemAppearance = false
-            view.isLightMode = light
+    public func makeUIView(context: Context) -> UIView {
+        do {
+            let view = try ZeroKitIOSCanvasView(frame: .zero)
+            view.controller = controller
+            if let light = isLightMode {
+                view.followSystemAppearance = false
+                view.isLightMode = light
+            }
+            return view
+        } catch {
+            let label = UILabel()
+            label.text = "Metal GPU unavailable: \(error.localizedDescription)"
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.textColor = .secondaryLabel
+            return label
         }
-        return view
     }
 
-    public func updateUIView(_ uiView: ZeroKitIOSCanvasView, context: Context) {
-        uiView.controller = controller
+    public func updateUIView(_ uiView: UIView, context: Context) {
+        guard let canvas = uiView as? ZeroKitIOSCanvasView else { return }
+        canvas.controller = controller
         if let light = isLightMode {
-            uiView.followSystemAppearance = false
-            uiView.isLightMode = light
+            canvas.followSystemAppearance = false
+            canvas.isLightMode = light
         }
-        uiView.requestRender()
+        canvas.requestRender()
     }
 }
 #endif

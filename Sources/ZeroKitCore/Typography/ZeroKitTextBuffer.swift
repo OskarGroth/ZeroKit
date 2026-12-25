@@ -508,4 +508,100 @@ public final class ZeroKitTextBuffer {
         let col = max(0, min(range.count, column))
         return range.lowerBound + col
     }
+
+    // MARK: - Grapheme-Cluster Boundary Helpers (Line-Scoped, Never Truncates Clusters)
+
+    /// Extracts the enclosing line slice around `offset` (including any trailing `\n` boundary),
+    /// capped to a generous ±16,384 UTF-16 unit window for pathological single-line multi-MB files.
+    private func graphemeWindow(around offset: Int) -> (start: Int, slice: String) {
+        let clamped = max(0, min(utf16Length, offset))
+        let lc = lineAndColumn(forUTF16Offset: clamped)
+        let lr = lineRange(forLine: lc.line)
+        let lineEndWithNL = min(utf16Length, lr.upperBound + (lr.upperBound < utf16Length ? 1 : 0))
+        let maxHalf = 16384
+        let winStart = snapToUnicodeScalarBoundary(max(lr.lowerBound, clamped - maxHalf))
+        var winEnd = min(lineEndWithNL, clamped + maxHalf)
+        if winEnd < utf16Length, snapToUnicodeScalarBoundary(winEnd) < winEnd {
+            winEnd = min(utf16Length, winEnd + 1)
+        }
+        return (winStart, substring(utf16Range: winStart..<winEnd))
+    }
+
+    /// Snaps a UTF-16 offset downward to the start of its enclosing Unicode extended grapheme cluster
+    /// (preserving surrogate pairs, ZWJ emoji sequences like 👨‍👩‍👧‍👦, flags, skin tones, and combining marks).
+    public func snapToGraphemeBoundary(_ rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        if clamped == 0 || clamped == utf16Length { return clamped }
+        let (winStart, slice) = graphemeWindow(around: clamped)
+        let localTarget = clamped - winStart
+        var utf16Cursor = 0
+        for ch in slice {
+            let len = ch.utf16.count
+            if localTarget < utf16Cursor + len {
+                return winStart + utf16Cursor
+            }
+            utf16Cursor += len
+        }
+        return clamped
+    }
+
+    /// Snaps an upper-bound UTF-16 offset upward to the end of its enclosing grapheme cluster when inside one.
+    public func snapUpperBoundToGraphemeBoundary(_ rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        if clamped == 0 || clamped == utf16Length { return clamped }
+        let (winStart, slice) = graphemeWindow(around: clamped)
+        let localTarget = clamped - winStart
+        var utf16Cursor = 0
+        for ch in slice {
+            let len = ch.utf16.count
+            if localTarget == utf16Cursor {
+                return winStart + utf16Cursor
+            }
+            if localTarget < utf16Cursor + len {
+                return min(utf16Length, winStart + utf16Cursor + len)
+            }
+            utf16Cursor += len
+        }
+        return clamped
+    }
+
+    /// Returns the UTF-16 start offset of the extended grapheme cluster immediately preceding `rawOffset`.
+    public func previousGraphemeBoundary(beforeUTF16 rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        if clamped == 0 { return 0 }
+        // Stepping back from offset 0 of a line crosses the preceding '\n' cleanly
+        if let prevUnit = codeUnit(atUTF16: clamped - 1), prevUnit == Self.newlineUTF16 {
+            return clamped - 1
+        }
+        let (winStart, slice) = graphemeWindow(around: clamped)
+        let localTarget = clamped - winStart
+        var prevBoundary = 0
+        var utf16Cursor = 0
+        for ch in slice {
+            let len = ch.utf16.count
+            if utf16Cursor + len >= localTarget {
+                return winStart + utf16Cursor
+            }
+            utf16Cursor += len
+            prevBoundary = utf16Cursor
+        }
+        return winStart + prevBoundary
+    }
+
+    /// Returns the UTF-16 end offset of the extended grapheme cluster starting at or enclosing `rawOffset`.
+    public func nextGraphemeBoundary(afterUTF16 rawOffset: Int) -> Int {
+        let clamped = max(0, min(utf16Length, rawOffset))
+        if clamped >= utf16Length { return utf16Length }
+        let (winStart, slice) = graphemeWindow(around: clamped)
+        let localTarget = clamped - winStart
+        var utf16Cursor = 0
+        for ch in slice {
+            let len = ch.utf16.count
+            if utf16Cursor + len > localTarget {
+                return min(utf16Length, winStart + utf16Cursor + len)
+            }
+            utf16Cursor += len
+        }
+        return min(utf16Length, clamped + 1)
+    }
 }

@@ -2,6 +2,21 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.3.0] — 2026-12-25
+
+- **Universal First-Party `ZeroKitAgentInspect` (`ZeroKitMac` + `zerokit init`):**
+  - Promoted `--agent-inspect` out of `ZeroKitShowcaseApp` into `ZeroKitMac` (`ZeroKitAgentInspect.runIfRequested` & programmatic `ZeroKitAgentInspect.inspect`), giving every macOS ZeroKit app headless 2× Retina PNG capture, scripted action playback (`step`, `click`, `diagnose_click`, `hover`, `drag`, `scroll`, `key` with IME-first Escape, `type`, `resize`, `record`), live `NSAccessibility` tree serialization, ghost-click occlusion diagnostics, and invariant assertions in one line.
+  - Wired `ZeroKitAgentInspect.runIfRequested` into every `zerokit init` macOS starter (`window` and `menubar`) and added CI smoke verification.
+  - Refactored `ZeroKitShowcaseApp/main.swift` to delegate to `ZeroKitAgentInspect.inspect`, removing ~400 lines of duplicated harness code.
+- **P0 Safety, Lifecycle, & GPU Correctness Fixes:**
+  - **Read-Only Markdown Protection (`Markdown100MBRecipe`):** Separated read-only user file indexing (`indexExistingFile(at:)`) from synthetic corpus generation so passing an existing caller `url:` never overwrites user files.
+  - **iOS Lifecycle & Memory Hardening (`ZeroKitIOSCanvasView`):** Added `UIApplication.willResignActiveNotification`, `didEnterBackgroundNotification`, `didBecomeActiveNotification`, and `didReceiveMemoryWarningNotification` observers to halt all Metal command-buffer submissions in background, reclaim idle VRAM, release `RenderScene` geometry storage after encode, and remove Showcase's hardcoded `/ 1.55` Calendar pinch divisor from `ZeroKitIOSCanvasView`.
+  - **Zero-Crash `Compositor` & SwiftUI Bridges:** Eliminated `fatalError`, `try!`, and force-unwrapped ring-buffer allocations in `Compositor` / `CompositorSharedResources`, included `cardVertexFunction` & `cardFragmentFunction` in `CacheKey` + PSO archive hashing, validated `scene.atlasGeneration == atlas.generation` on all `encode*` entrypoints, prevented committing blank frames if offscreen target allocation fails, and replaced `try!` in `ZeroKitCanvasRepresentable` & `ZeroKitIOSCanvasRepresentable` with graceful fallback views.
+  - **No Ghost-Click Desync on Skipped Frames:** Gated `lastScene` publication, `sceneGeneration`, `isDirty = false`, and AX invalidation in both `ZeroKitCanvasView` and `ZeroKitIOSCanvasView` on `nextDrawable()` + `wasSubmitted == true`.
+  - **IEEE-Safe Shaders & 2-Seed Cubic Bézier SDF:** Removed `-ffast-math` from `Scripts/compile-metallib.sh` and runtime fallback `MTLCompileOptions`, added bitwise `zkSanitize4` NaN/Inf guards across `.rgba16Float` Liquid Glass blur passes, and upgraded Mode 11 SubMode 4 Cubic Bézier SDF to refine the top 2 separated branch minima (eliminating wrong-branch misses on tight self-looping curves).
+  - **Grapheme-Cluster Editing & RTL IME:** Added O(1) bounded-window grapheme cluster boundary helpers on `ZeroKitTextBuffer` wired into `LargeTextEditorBlueprint`, and fixed RTL IME `firstRect(forCharacterRange:)` width calculation in `ZeroKitCanvasView`.
+  - **App Store Manifest & Toolchain Hygiene:** Added `Sources/ZeroKitCore/PrivacyInfo.xcprivacy` (`NSPrivacyAccessedAPICategorySystemBootTime` / `35F9.1`), aligned `Package.swift` to `swift-tools-version: 6.0` (Swift 5 language mode) for `BitwiseCopyable`, and refreshed `README.md` and `Sources/ZeroKitRecipes/README.md`.
+
 ## [0.2.5] — 2026-12-25
 
 - **`withCardTransform` Perspective Parity (`RenderContext`):**

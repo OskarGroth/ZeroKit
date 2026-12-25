@@ -1,0 +1,676 @@
+#if os(macOS)
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import Metal
+import UniformTypeIdentifiers
+import ZeroKitCore
+
+/// Universal headless AI-agent visual & semantic inspector shipped inside `ZeroKitMac`.
+///
+/// Any macOS ZeroKit application can enable `--agent-inspect` in one line inside `main.swift`:
+/// ```swift
+/// if ZeroKitAgentInspect.runIfRequested(makeController: { AppController() }) { exit(0) }
+/// ```
+///
+/// Supported CLI flags:
+/// - `--agent-inspect`: Activates headless 2x Retina inspection & exits without opening a window.
+/// - `--size WxH`: Sets logical viewport size in points (default `1120x740`, minimum `320x240`).
+/// - `--scale S`: Sets Retina backing scale override (default `2.0`, clamped `1.0...3.0`).
+/// - `--light` / `--dark`: Sets explicit light or dark appearance (disables system appearance following).
+/// - `--screenshot /path/to/out.png`: Saves the final 2x Retina Display P3 PNG screenshot.
+/// - `--actions '<json>'`: Executes a deterministic sequence of UI actions (`step`, `click`, `diagnose_click`,
+///   `hover`, `drag`, `scroll`, `key`, `type`, `resize`, `record`, plus app-specific custom actions).
+/// - `--assert-invariants`: Exits with status `1` if any invariant check fails (blank framebuffer, empty
+///   accessibility tree, ghost-click occlusion, failed action, or CPU encode over 120 Hz budget).
+@MainActor
+public enum ZeroKitAgentInspect {
+    public typealias HeadlessSnapshot = (image: CGImage, scene: RenderScene, metrics: PerfMetrics)
+
+    public enum InspectError: Error, CustomStringConvertible {
+        case metalUnavailable
+        case invalidActionsJSON(String)
+        case custom(String)
+
+        public var description: String {
+            switch self {
+            case .metalUnavailable:
+                return "No Metal GPU device available for headless inspection."
+            case .invalidActionsJSON(let msg):
+                return "Invalid --actions JSON: \(msg)"
+            case .custom(let msg):
+                return msg
+            }
+        }
+    }
+
+    @MainActor
+    public struct ActionContext {
+        public let canvas: ZeroKitCanvasView
+        public let controller: ZeroKitPageController
+        public var snapshot: HeadlessSnapshot
+        public var simTime: CFTimeInterval
+        public var recordFrameIndex: Int
+        public let defaultScale: Float
+
+        public mutating func writeFramePNG(_ image: CGImage, to directory: String) throws {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: directory) {
+                try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            }
+            let path = String(format: "%@/frame_%05d.png", directory, recordFrameIndex)
+            try ZeroKitAgentInspect.savePNG(image, to: URL(fileURLWithPath: path))
+            recordFrameIndex += 1
+        }
+    }
+
+    public struct InspectResult {
+        public let report: [String: Any]
+        public let jsonData: Data
+        public let allInvariantsPassed: Bool
+        public let finalSnapshot: HeadlessSnapshot
+    }
+
+    /// Returns `true` when `--agent-inspect` is present in `arguments`.
+    public static func shouldRun(arguments: [String] = CommandLine.arguments) -> Bool {
+        arguments.contains("--agent-inspect")
+    }
+
+    /// Extracts the value immediately following `flag` in `arguments`, if present.
+    public static func argumentValue(_ flag: String, in arguments: [String]) -> String? {
+        guard let idx = arguments.firstIndex(of: flag), idx + 1 < arguments.count else { return nil }
+        return arguments[idx + 1]
+    }
+
+    /// Writes a `CGImage` to disk as a PNG file (creating parent directories automatically).
+    public nonisolated static func savePNG(_ image: CGImage, to url: URL) throws {
+        let fm = FileManager.default
+        let parent = url.deletingLastPathComponent()
+        if !fm.fileExists(atPath: parent.path) {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw InspectError.custom("Unable to create PNG destination at \(url.path)")
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw InspectError.custom("Unable to finalize PNG output at \(url.path)")
+        }
+    }
+
+    /// Samples a rendered framebuffer to verify it is non-blank (non-zero alpha and visible luminance variance).
+    public nonisolated static func verifyNonBlankFramebuffer(_ image: CGImage) -> (passed: Bool, lumaRange: Double) {
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else { return (false, 0) }
+        let sampleW = min(64, w)
+        let sampleH = min(64, h)
+        var buf = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+        guard let ctx = CGContext(
+            data: &buf,
+            width: sampleW,
+            height: sampleH,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return (false, 0) }
+        ctx.interpolationQuality = .low
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+        var minLuma = 255.0
+        var maxLuma = 0.0
+        var nonZeroAlpha = 0
+        for i in stride(from: 0, to: buf.count, by: 4) {
+            let a = buf[i + 3]
+            if a > 0 { nonZeroAlpha += 1 }
+            let luma = 0.2126 * Double(buf[i]) + 0.7152 * Double(buf[i + 1]) + 0.0722 * Double(buf[i + 2])
+            if luma < minLuma { minLuma = luma }
+            if luma > maxLuma { maxLuma = luma }
+        }
+        let range = max(0, maxLuma - minLuma)
+        return (nonZeroAlpha > 0 && range >= 4.0, (range * 10).rounded() / 10)
+    }
+
+    /// Runs headless inspection programmatically and returns the structured JSON report + final snapshot
+    /// without terminating the host process (ideal for unit tests and embedded tooling).
+    public static func inspect(
+        arguments: [String] = CommandLine.arguments,
+        defaultSize: CGSize = CGSize(width: 1120, height: 740),
+        defaultScale: Float = 2.0,
+        device: MTLDevice? = nil,
+        makeController: () throws -> ZeroKitPageController,
+        configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)? = nil,
+        customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
+        extraReport: ((ZeroKitCanvasView, ZeroKitPageController, HeadlessSnapshot, [[String: Any]]) -> (fields: [String: Any], checks: [[String: Any]]))? = nil
+    ) throws -> InspectResult {
+        let isLight = arguments.contains("--light")
+        let screenshotPath = argumentValue("--screenshot", in: arguments)
+        let actionsJSON = argumentValue("--actions", in: arguments)
+
+        var vpW = min(8192, max(320, defaultSize.width.isFinite ? defaultSize.width : 1120))
+        var vpH = min(8192, max(240, defaultSize.height.isFinite ? defaultSize.height : 740))
+        if let sz = argumentValue("--size", in: arguments) {
+            let parts = sz.lowercased().split(separator: "x")
+            if parts.count == 2,
+               let w = Double(parts[0]), let h = Double(parts[1]),
+               w.isFinite, h.isFinite, w >= 320, h >= 240, w <= 8192, h <= 8192 {
+                vpW = CGFloat(w)
+                vpH = CGFloat(h)
+            }
+        }
+        var captureScale = max(1.0, min(3.0, defaultScale.isFinite ? defaultScale : 2.0))
+        if let scaleStr = argumentValue("--scale", in: arguments), let s = Float(scaleStr), s.isFinite {
+            captureScale = max(1.0, min(3.0, s))
+        }
+
+        func finiteDouble(_ value: Any?, min lo: Double = -1e6, max hi: Double = 1e6) -> Double? {
+            guard let v = value as? Double, v.isFinite, v >= lo, v <= hi else { return nil }
+            return v
+        }
+
+        guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
+            throw InspectError.metalUnavailable
+        }
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: vpW, height: vpH), device: resolvedDevice)
+        // Warm common Metal PSOs before the initial measured snapshot so cold binary-archive misses
+        // on clean CI machines never trip the 120 Hz steady-state CPU encode budget invariant.
+        let res = canvas.compositor.resources
+        _ = res.backdropPipeline
+        _ = res.uiPipeline
+        _ = res.glyphPipeline
+        _ = res.cardPipeline
+        _ = res.blitPipeline
+        _ = res.appleBlurCopyPipeline
+        _ = res.appleBlurDownsamplePipeline
+        let controller = try makeController()
+        canvas.controller = controller
+        canvas.followSystemAppearance = false
+        canvas.isLightMode = isLight
+
+        if let configure {
+            try configure(canvas, controller, arguments)
+        }
+
+        var actionCtx = ActionContext(
+            canvas: canvas,
+            controller: controller,
+            snapshot: try canvas.captureHeadlessSnapshot(scaleOverride: captureScale),
+            simTime: 1.0,
+            recordFrameIndex: 0,
+            defaultScale: captureScale
+        )
+
+        var actionLog: [[String: Any]] = []
+        var failedDiagnoses: [[String: Any]] = []
+        var failedActions: [[String: Any]] = []
+
+        if let actionsJSON {
+            guard let data = actionsJSON.data(using: .utf8),
+                  let parsed = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                throw InspectError.invalidActionsJSON("Expected a JSON array of action objects.")
+            }
+            for act in parsed {
+                let op = (act["op"] as? String ?? "").lowercased()
+                if let customAction, let customResult = try customAction(op, act, &actionCtx) {
+                    actionLog.append(customResult)
+                    if (customResult["ok"] as? Bool) == false {
+                        failedActions.append(customResult)
+                    }
+                    continue
+                }
+
+                switch op {
+                case "record":
+                    guard let dir = act["dir"] as? String, !dir.isEmpty else {
+                        let rec: [String: Any] = ["op": "record", "ok": false, "reason": "missingDir"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    let frames = max(1, min(1800, act["frames"] as? Int ?? 60))
+                    let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 30.0))
+                    let recScale = Float(finiteDouble(act["scale"], min: 1.0, max: 3.0) ?? Double(captureScale))
+                    let fromX = finiteDouble(act["fromX"])
+                    let fromY = finiteDouble(act["fromY"])
+                    let toX = finiteDouble(act["toX"])
+                    let toY = finiteDouble(act["toY"])
+                    for f in 0..<frames {
+                        let u = frames > 1 ? Double(f) / Double(frames - 1) : 1.0
+                        let smooth = u * u * (3.0 - 2.0 * u)
+                        if let fx = fromX, let fy = fromY, let tx = toX, let ty = toY {
+                            let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
+                            let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
+                            canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
+                            controller.handleHover(id: hit?.id, pointerPt: pt)
+                        }
+                        actionCtx.simTime += Double(dt)
+                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                        try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
+                    }
+                    actionLog.append(["op": "record", "frames": frames, "totalFrames": actionCtx.recordFrameIndex, "ok": true])
+
+                case "hover":
+                    if let clear = act["clear"] as? Bool, clear {
+                        canvas.setSyntheticPointer(nil, hoveredID: nil)
+                        controller.handleHover(id: nil, pointerPt: nil)
+                    } else if let x = finiteDouble(act["x"]), let y = finiteDouble(act["y"]) {
+                        let pt = CGPoint(x: x, y: y)
+                        let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
+                        canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
+                        controller.handleHover(id: hit?.id, pointerPt: pt)
+                    } else if let targetID = act["id"] as? String,
+                              let hit = actionCtx.snapshot.scene.hitRegions.last(where: { $0.id == targetID }) {
+                        let pt = hit.screenCenterPt
+                        canvas.setSyntheticPointer(pt, hoveredID: targetID)
+                        controller.handleHover(id: targetID, pointerPt: pt)
+                    } else {
+                        let rec: [String: Any] = ["op": "hover", "ok": false, "reason": "invalidHoverTarget"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionLog.append(["op": "hover", "ok": true])
+
+                case "drag":
+                    guard let fx = finiteDouble(act["fromX"]), let fy = finiteDouble(act["fromY"]),
+                          let tx = finiteDouble(act["toX"]), let ty = finiteDouble(act["toY"]) else {
+                        let rec: [String: Any] = ["op": "drag", "ok": false, "reason": "missingOrInvalidCoords"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    let frames = max(2, min(600, act["frames"] as? Int ?? 30))
+                    let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 30.0))
+                    let dir = act["dir"] as? String
+                    let recScale = Float(finiteDouble(act["scale"], min: 1.0, max: 3.0) ?? Double(captureScale))
+                    let startPt = CGPoint(x: fx, y: fy)
+                    canvas.setSyntheticPointer(startPt, hoveredID: nil)
+                    _ = controller.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: [])
+                    for f in 0..<frames {
+                        let u = Double(f) / Double(frames - 1)
+                        let smooth = u * u * (3.0 - 2.0 * u)
+                        let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
+                        canvas.setSyntheticPointer(pt, hoveredID: nil)
+                        controller.handlePointerDrag(pointPt: pt)
+                        actionCtx.simTime += Double(dt)
+                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                        if let dir, !dir.isEmpty {
+                            try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
+                        }
+                    }
+                    let endPt = CGPoint(x: tx, y: ty)
+                    controller.handlePointerUp(pointPt: endPt)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                    actionLog.append(["op": "drag", "frames": frames, "ok": true])
+
+                case "step":
+                    let frames = max(1, min(600, act["frames"] as? Int ?? 1))
+                    let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 120.0))
+                    for _ in 0..<frames {
+                        actionCtx.simTime += Double(dt)
+                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                    }
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionLog.append(["op": "step", "frames": frames, "dt": Double(dt), "ok": true])
+
+                case "resize":
+                    let nw = CGFloat(finiteDouble(act["width"], min: 320, max: 8192) ?? Double(canvas.bounds.width))
+                    let nh = CGFloat(finiteDouble(act["height"], min: 240, max: 8192) ?? Double(canvas.bounds.height))
+                    canvas.frame = NSRect(x: 0, y: 0, width: max(320, min(8192, nw)), height: max(240, min(8192, nh)))
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionLog.append(["op": "resize", "width": Double(canvas.bounds.width), "height": Double(canvas.bounds.height), "ok": true])
+
+                case "scroll":
+                    let dy = Float(finiteDouble(act["dy"]) ?? 0)
+                    let dx = Float(finiteDouble(act["dx"]) ?? 0)
+                    let zoneID = act["zoneID"] as? String ?? ""
+                    if abs(dx) > 1e-4 {
+                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: dx, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
+                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
+                    }
+                    if abs(dy) > 1e-4 || abs(dx) <= 1e-4 {
+                        controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
+                        controller.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
+                    }
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionLog.append(["op": "scroll", "dx": Double(dx), "dy": Double(dy), "ok": true])
+
+                case "type":
+                    guard let text = act["text"] as? String, !text.isEmpty else {
+                        let rec: [String: Any] = ["op": "type", "ok": false, "reason": "missingText"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    if controller.activeTextInputContext != nil {
+                        controller.mutateActiveTextEditor { ed in
+                            ed.insertText(text)
+                        }
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                        actionLog.append(["op": "type", "text": text, "ok": true])
+                    } else if let textDel = controller.textInputDelegate {
+                        textDel.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                        actionLog.append(["op": "type", "text": text, "ok": true])
+                    } else {
+                        let rec: [String: Any] = ["op": "type", "text": text, "ok": false, "reason": "noActiveTextEditor"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                    }
+
+                case "key":
+                    let keyName = (act["key"] as? String ?? "").lowercased()
+                    var mods: KeyModifiers = []
+                    if (act["cmd"] as? Bool) == true { mods.insert(.command) }
+                    if (act["shift"] as? Bool) == true { mods.insert(.shift) }
+                    if (act["option"] as? Bool) == true { mods.insert(.option) }
+                    if (act["control"] as? Bool) == true || (act["ctrl"] as? Bool) == true { mods.insert(.control) }
+                    guard let (keyCode, chars) = mapKeyName(keyName) else {
+                        let rec: [String: Any] = ["op": "key", "key": keyName, "ok": false, "reason": "unsupportedKey"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    let activeTextBefore = controller.activeTextInputContext
+                    let hasTextDelegate = (controller.textInputDelegate != nil)
+                    var handled: Bool
+                    if keyCode == 53 && (activeTextBefore != nil || hasTextDelegate) && canvas.hasMarkedText() {
+                        canvas.setMarkedText(
+                            "",
+                            selectedRange: NSRange(location: 0, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0)
+                        )
+                        handled = true
+                    } else {
+                        handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
+                    }
+                    if !handled && (keyName == "return" || keyName == "enter") && controller.activeTextInputContext != nil {
+                        controller.handleTextInputSubmit()
+                        handled = true
+                    }
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    if handled {
+                        actionLog.append(["op": "key", "key": keyName, "ok": true, "handled": true])
+                    } else {
+                        let rec: [String: Any] = ["op": "key", "key": keyName, "ok": false, "handled": false, "reason": "keyNotHandled"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                    }
+
+                case "click", "diagnose_click":
+                    let targetID = act["id"] as? String
+                    var clickPt: CGPoint? = nil
+                    if let tid = targetID {
+                        guard let region = actionCtx.snapshot.scene.hitRegions.first(where: { $0.id == tid }) else {
+                            let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "targetNotInScene"]
+                            actionLog.append(rec)
+                            failedDiagnoses.append(rec)
+                            continue
+                        }
+                        if abs(region.bodyAngleRad) > 1e-5 {
+                            clickPt = region.screenCenterPt
+                        } else {
+                            let eff = region.clipRectPt.map { region.rectPt.intersection($0) } ?? region.rectPt
+                            if eff.isNull || eff.width <= 0.5 || eff.height <= 0.5 {
+                                let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "clippedOutOfViewport"]
+                                actionLog.append(rec)
+                                failedDiagnoses.append(rec)
+                                continue
+                            }
+                            clickPt = CGPoint(x: eff.midX, y: eff.midY)
+                        }
+                    } else if let x = finiteDouble(act["x"]), let y = finiteDouble(act["y"]) {
+                        clickPt = CGPoint(x: x, y: y)
+                    }
+                    guard let pt = clickPt, pt.x.isFinite, pt.y.isFinite else {
+                        let rec: [String: Any] = ["op": op, "target": targetID ?? "unknown", "ok": false, "reason": "missingOrInvalidPoint"]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
+                    let minZ = canvas.activeModalMinZOrder
+                    let eligibleRegions = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
+                    var diagDict: [String: Any] = [:]
+                    var reachable = true
+                    if let tid = targetID {
+                        let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetID: tid)
+                        reachable = diag.reachable
+                        diagDict = [
+                            "target": diag.target,
+                            "pointPt": diag.pointPt,
+                            "visible": diag.visible,
+                            "enabled": diag.enabled,
+                            "reachable": diag.reachable,
+                            "actualWinner": diag.actualWinner as Any,
+                            "interceptedBy": diag.interceptedBy as Any,
+                            "reason": diag.reason,
+                            "candidateCount": diag.candidateCount
+                        ]
+                        if !diag.reachable {
+                            failedDiagnoses.append(diagDict)
+                        }
+                    }
+                    if op == "click" && reachable {
+                        let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt, minZOrder: minZ)
+                        let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
+                        controller.handlePointerUp(pointPt: pt)
+                        if !consumed, let hid = hit?.actionID {
+                            controller.handleAction(id: hid, pointPt: pt, modifiers: [], clickCount: 1)
+                        }
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    }
+                    actionLog.append([
+                        "op": op,
+                        "target": targetID ?? String(format: "%.1f,%.1f", Double(pt.x), Double(pt.y)),
+                        "ok": reachable,
+                        "diagnostic": diagDict
+                    ])
+
+                default:
+                    let rec: [String: Any] = ["op": op, "ok": false, "reason": "unsupportedOp"]
+                    actionLog.append(rec)
+                    failedActions.append(rec)
+                }
+            }
+        }
+
+        let snap = actionCtx.snapshot
+        if let screenshotPath {
+            try savePNG(snap.image, to: URL(fileURLWithPath: screenshotPath))
+        }
+
+        // Query real NSAccessibility hierarchy via ZeroKitAccessibilityBridge
+        // (supports both leaf ZeroKitAXElement nodes AND ZeroKitAXContainerElement landmarks!)
+        let axBridge = ZeroKitAccessibilityBridge(hostView: canvas)
+        let axChildren: [Any] = axBridge.children()
+        var axRoleSet = Set<String>()
+        var axTotalNodeCount = 0
+        func serializeAX(_ raw: Any) -> [String: Any]? {
+            guard let el = raw as? NSAccessibilityElement else { return nil }
+            axTotalNodeCount += 1
+            let roleRaw = el.accessibilityRole()?.rawValue ?? "AXUnknown"
+            axRoleSet.insert(roleRaw)
+            let subRaw: [Any] = el.accessibilityChildren() ?? []
+            let subSerialized = subRaw.compactMap { serializeAX($0) }
+            let nodeID: String
+            if let leaf = el as? ZeroKitAXElement {
+                nodeID = leaf.regionID
+            } else if let container = el as? ZeroKitAXContainerElement {
+                nodeID = container.id
+            } else {
+                nodeID = el.accessibilityIdentifier() ?? ""
+            }
+            var node: [String: Any] = [
+                "id": nodeID,
+                "role": roleRaw,
+                "label": el.accessibilityLabel() ?? "",
+                "enabled": el.isAccessibilityEnabled(),
+                "childCount": subSerialized.count
+            ]
+            if let val = el.accessibilityValue() as? String, !val.isEmpty {
+                node["value"] = val
+            }
+            if !subSerialized.isEmpty {
+                node["children"] = subSerialized
+            }
+            return node
+        }
+        let axTreeDTO = axChildren.compactMap { serializeAX($0) }
+
+        let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
+            [
+                "id": r.id,
+                "role": r.role.rawValue,
+                "axRole": ZeroKitAXElement.exportedRoleName(for: r.role),
+                "label": r.label,
+                "value": r.value ?? "",
+                "rect": [
+                    "x": (Double(r.rectPt.origin.x) * 10).rounded() / 10,
+                    "y": (Double(r.rectPt.origin.y) * 10).rounded() / 10,
+                    "w": (Double(r.rectPt.width) * 10).rounded() / 10,
+                    "h": (Double(r.rectPt.height) * 10).rounded() / 10
+                ],
+                "zOrder": r.zOrder,
+                "isSelected": r.isSelected,
+                "isEnabled": r.isEnabled,
+                "isInteractive": r.isInteractive
+            ]
+        }
+
+        var checks: [[String: Any]] = []
+        let fbCheck = verifyNonBlankFramebuffer(snap.image)
+        checks.append(["name": "non_empty_framebuffer", "passed": fbCheck.passed, "lumaRange": fbCheck.lumaRange])
+        let hasAX = !axChildren.isEmpty
+        checks.append(["name": "non_empty_ax_projection", "passed": hasAX, "topLevelCount": axChildren.count, "totalNodes": axTotalNodeCount])
+        let noGhostFailures = failedDiagnoses.isEmpty
+        checks.append(["name": "zero_ghost_click_occlusions", "passed": noGhostFailures, "failures": failedDiagnoses.count])
+        let allActionsOK = failedActions.isEmpty
+        checks.append(["name": "all_actions_succeeded", "passed": allActionsOK, "failures": failedActions.count])
+        let gpuWithinBudget = snap.metrics.cpuEncodeMs < 8.33
+        checks.append(["name": "cpu_encode_under_120hz_budget", "passed": gpuWithinBudget, "cpuEncodeMs": snap.metrics.cpuEncodeMs])
+
+        var extraFields: [String: Any] = [:]
+        if let extraReport {
+            let extra = extraReport(canvas, controller, snap, actionLog)
+            extraFields = extra.fields
+            checks.append(contentsOf: extra.checks)
+        }
+
+        let allPassed = checks.allSatisfy { ($0["passed"] as? Bool) == true }
+        var out: [String: Any] = [
+            "viewportPt": ["w": Double(canvas.bounds.width), "h": Double(canvas.bounds.height)],
+            "pixelSize": ["w": snap.image.width, "h": snap.image.height],
+            "scale": Double(captureScale),
+            "isLightMode": canvas.isLightMode,
+            "metrics": [
+                "cpuEncodeMs": snap.metrics.cpuEncodeMs,
+                "gpuExecMs": snap.metrics.gpuExecMs,
+                "drawCalls": snap.metrics.drawCalls,
+                "uiInstances": snap.metrics.uiInstances,
+                "glyphQuads": snap.metrics.glyphQuads
+            ],
+            "axProjection": [
+                "topLevelCount": axChildren.count,
+                "totalNodeCount": axTotalNodeCount,
+                "exportedRoles": axRoleSet.sorted(),
+                "tree": axTreeDTO
+            ],
+            "hitRegionCount": hitRegionsDTO.count,
+            "hitRegions": hitRegionsDTO,
+            "actionLog": actionLog,
+            "invariants": [
+                "allPassed": allPassed,
+                "checks": checks
+            ]
+        ]
+        for (k, v) in extraFields {
+            out[k] = v
+        }
+        if let screenshotPath {
+            out["screenshotPath"] = screenshotPath
+        }
+
+        let jsonData = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
+        return InspectResult(
+            report: out,
+            jsonData: jsonData,
+            allInvariantsPassed: allPassed,
+            finalSnapshot: snap
+        )
+    }
+
+    /// Drop-in CLI hook for any ZeroKit macOS app's `main.swift`.
+    /// When `--agent-inspect` is present, runs headless inspection, prints JSON to stdout, and exits
+    /// (`0` on success, `1` on error or failed `--assert-invariants`). Returns `false` when `--agent-inspect` is absent.
+    @discardableResult
+    public static func runIfRequested(
+        arguments: [String] = CommandLine.arguments,
+        defaultSize: CGSize = CGSize(width: 1120, height: 740),
+        defaultScale: Float = 2.0,
+        makeController: () throws -> ZeroKitPageController,
+        configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)? = nil,
+        customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
+        extraReport: ((ZeroKitCanvasView, ZeroKitPageController, HeadlessSnapshot, [[String: Any]]) -> (fields: [String: Any], checks: [[String: Any]]))? = nil
+    ) -> Bool {
+        guard shouldRun(arguments: arguments) else { return false }
+        let assertInvariants = arguments.contains("--assert-invariants")
+        do {
+            let result = try inspect(
+                arguments: arguments,
+                defaultSize: defaultSize,
+                defaultScale: defaultScale,
+                makeController: makeController,
+                configure: configure,
+                customAction: customAction,
+                extraReport: extraReport
+            )
+            print(String(data: result.jsonData, encoding: .utf8) ?? "{}")
+            if assertInvariants && !result.allInvariantsPassed {
+                fputs("Agent inspect invariant assertion failed.\n", stderr)
+                exit(1)
+            }
+            exit(0)
+        } catch {
+            fputs("ZeroKitAgentInspect failed: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    private static func mapKeyName(_ keyName: String) -> (UInt16, String)? {
+        switch keyName {
+        case "return", "enter": return (36, "\r")
+        case "escape", "esc": return (53, "\u{1B}")
+        case "tab": return (48, "\t")
+        case "backspace", "delete": return (51, "\u{7F}")
+        case "forwarddelete", "del": return (117, "")
+        case "space": return (49, " ")
+        case "up": return (126, "")
+        case "down": return (125, "")
+        case "left": return (123, "")
+        case "right": return (124, "")
+        case "home": return (115, "")
+        case "end": return (119, "")
+        case "pageup": return (116, "")
+        case "pagedown": return (121, "")
+        case "a": return (0, "a")
+        case "c": return (8, "c")
+        case "e": return (14, "e")
+        case "f": return (3, "f")
+        case "i": return (34, "i")
+        case "k": return (40, "k")
+        case "n": return (45, "n")
+        case "r": return (15, "r")
+        case "s": return (1, "s")
+        case "v": return (9, "v")
+        case "w": return (13, "w")
+        case "x": return (7, "x")
+        case "z": return (6, "z")
+        default: return nil
+        }
+    }
+}
+#endif

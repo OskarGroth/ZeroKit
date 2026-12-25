@@ -20,20 +20,28 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
         self.onCanvasReady = onCanvasReady
     }
 
-    public func makeNSView(context: Context) -> ZeroKitCanvasView {
-        let view = try! ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        view.controller = controller
-        view.isLightMode = isLightMode
-        onCanvasReady?(view)
-        return view
+    public func makeNSView(context: Context) -> NSView {
+        do {
+            let view = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            view.controller = controller
+            view.isLightMode = isLightMode
+            onCanvasReady?(view)
+            return view
+        } catch {
+            let fallback = NSTextField(labelWithString: "Metal GPU unavailable: \(error.localizedDescription)")
+            fallback.alignment = .center
+            fallback.textColor = .secondaryLabelColor
+            return fallback
+        }
     }
 
-    public func updateNSView(_ nsView: ZeroKitCanvasView, context: Context) {
-        if nsView.controller !== controller {
-            nsView.controller = controller
+    public func updateNSView(_ nsView: NSView, context: Context) {
+        guard let canvas = nsView as? ZeroKitCanvasView else { return }
+        if canvas.controller !== controller {
+            canvas.controller = controller
         }
-        nsView.isLightMode = isLightMode
-        nsView.requestRender()
+        canvas.isLightMode = isLightMode
+        canvas.requestRender()
     }
 }
 

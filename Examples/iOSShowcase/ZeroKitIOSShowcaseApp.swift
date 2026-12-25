@@ -4162,8 +4162,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 return
             }
             if !ended && delta.isFinite {
-                // ZeroKitIOSCanvasView sends log2-scaled pinch deltas (1.55x); convert to linear magnificationDelta
-                let magDelta = exp2f(delta * 1.55) - 1.0
+                // ZeroKitIOSCanvasView sends clean log2(scaleRatio) pinch deltas; convert to linear magnificationDelta
+                let magDelta = exp2f(delta) - 1.0
                 iosCanvas.handlePinch(magnificationDelta: magDelta, pointerPt: centerPt)
             }
             return
@@ -4186,7 +4186,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         if isCalendarPinching && abs(delta) > 0.0001 {
-            calendarLab.handlePinch(delta: delta, pointerPt: centerPt)
+            calendarLab.handlePinch(delta: max(-0.45, min(0.45, delta / 1.55)), pointerPt: centerPt)
         }
     }
 

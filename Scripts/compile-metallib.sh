@@ -34,14 +34,14 @@ open(hash_out, "w", encoding="utf-8").write(f"{h:#018x}\n")
 print(f"[{src_path.split('/')[-1]}] Extracted {len(msl)} bytes of MSL (FNV-1a={h:#018x})")
 PY
 
-    # 1. macOS (arm64 / macOS 14+)
-    xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -O2 -ffast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_mac.air"
+    # 1. macOS (arm64 / macOS 14+) — IEEE-safe math (no -ffast-math so NaN/Inf guards remain valid)
+    xcrun -sdk macosx metal -std=metal3.1 -mmacosx-version-min=14.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_mac.air"
     xcrun -sdk macosx metallib "$SUB_DIR/${LABEL}_mac.air" -o "$SUB_DIR/${LABEL}_mac.metallib"
 
     # 2. iOS Device (arm64 / iOS 17+)
     local IOS_DEV_LIB=""
     if xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
-        xcrun -sdk iphoneos metal -std=metal3.1 -mios-version-min=17.0 -O2 -ffast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_ios.air"
+        xcrun -sdk iphoneos metal -std=metal3.1 -mios-version-min=17.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_ios.air"
         xcrun -sdk iphoneos metallib "$SUB_DIR/${LABEL}_ios.air" -o "$SUB_DIR/${LABEL}_ios.metallib"
         IOS_DEV_LIB="$SUB_DIR/${LABEL}_ios.metallib"
     fi
@@ -49,7 +49,7 @@ PY
     # 3. iOS Simulator (arm64 / iOS 17+ Simulator)
     local IOS_SIM_LIB=""
     if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
-        xcrun -sdk iphonesimulator metal -std=metal3.1 -mios-simulator-version-min=17.0 -O2 -ffast-math -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_sim.air"
+        xcrun -sdk iphonesimulator metal -std=metal3.1 -mios-simulator-version-min=17.0 -O2 -c "$SUB_DIR/$LABEL.metal" -o "$SUB_DIR/${LABEL}_sim.air"
         xcrun -sdk iphonesimulator metallib "$SUB_DIR/${LABEL}_sim.air" -o "$SUB_DIR/${LABEL}_sim.metallib"
         IOS_SIM_LIB="$SUB_DIR/${LABEL}_sim.metallib"
     fi

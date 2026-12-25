@@ -3466,6 +3466,203 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         blurView.viewDidEndLiveResize()
         XCTAssertFalse(blurView.isUsingLiveResizeMaskStretch)
     }
+
+    // MARK: - Wave 18 (v0.3.0): Universal AgentInspect, Read-Only Markdown, Grapheme Editing, NaN-Safe Blur & Self-Loop Bezier
+
+    func testMarkdown100MBReadOnlyFilePreserved() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zerokit_user_doc_\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let userContent = "# My Precious Document\n\nDo NOT overwrite this user file.\n"
+        try userContent.write(to: tmp, atomically: true, encoding: .utf8)
+
+        let lab = MobileMarkdown100MBLab()
+        XCTAssertTrue(lab.loadSynchronously(targetBytes: 256 * 1024, url: tmp))
+        let afterBytes = try String(contentsOf: tmp, encoding: .utf8)
+        XCTAssertEqual(afterBytes, userContent, "Passing an existing user URL must NEVER overwrite it with synthetic Markdown")
+        XCTAssertGreaterThanOrEqual(lab.blocks.count, 2)
+
+        let returned = MobileMarkdown100MBLab.ensureCorpusFileOnDisk(targetBytes: 256 * 1024, url: tmp)
+        XCTAssertEqual(returned, tmp)
+        XCTAssertEqual(try String(contentsOf: tmp, encoding: .utf8), userContent)
+    }
+
+    func testLargeTextEditorGraphemeClusterBoundaries() throws {
+        let editor = LargeTextEditorBlueprint(initialText: "")
+        let sample = "A👨‍👩‍👧‍👦e\u{0301}B"
+        editor.insertText(sample)
+        XCTAssertEqual(editor.buffer.substring(utf16Range: 0..<editor.buffer.utf16Length), sample)
+        XCTAssertEqual(editor.caretUTF16, sample.utf16.count)
+
+        // Delete backward removes 1 whole grapheme cluster per press: "B", then "é", then "👨‍👩‍👧‍👦"
+        editor.deleteBackward()
+        XCTAssertEqual(editor.buffer.substring(utf16Range: 0..<editor.buffer.utf16Length), "A👨‍👩‍👧‍👦e\u{0301}")
+        editor.deleteBackward()
+        XCTAssertEqual(editor.buffer.substring(utf16Range: 0..<editor.buffer.utf16Length), "A👨‍👩‍👧‍👦")
+        editor.deleteBackward()
+        XCTAssertEqual(editor.buffer.substring(utf16Range: 0..<editor.buffer.utf16Length), "A")
+
+        // Forward movement & deleteForward also respect grapheme clusters
+        editor.insertText("👨‍👩‍👧‍👦e\u{0301}Z")
+        editor.setSelection(utf16Range: 1..<1, anchor: 1) // right after "A"
+        editor.moveCaretHorizontal(delta: 1)
+        XCTAssertEqual(editor.caretUTF16, 1 + "👨‍👩‍👧‍👦".utf16.count)
+        editor.deleteForward() // removes "é" as a single cluster
+        XCTAssertEqual(editor.buffer.substring(utf16Range: 0..<editor.buffer.utf16Length), "A👨‍👩‍👧‍👦Z")
+
+        // setSelection inside a combining mark sequence snaps to whole grapheme boundary (never splits e + combining acute)
+        editor.insertText("e\u{0301}")
+        let eEnd = editor.caretUTF16
+        editor.setSelection(utf16Range: (eEnd - 1)..<(eEnd - 1)) // attempted mid-cluster offset between 'e' and '\u{0301}'
+        XCTAssertEqual(editor.caretUTF16, eEnd - 2, "setSelection must snap mid-combining-mark caret to cluster start")
+    }
+
+    @MainActor
+    func testWave18UniversalAgentInspectAndGPUCorrectness() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        // 1. Universal ZeroKitAgentInspect works for ANY ZeroKitPageController without ShowcaseApp
+        let ctrl = MinimalWave18InspectController()
+        let tmpPNG = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zerokit_agent_inspect_\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmpPNG) }
+        let res = try ZeroKitAgentInspect.inspect(
+            arguments: [
+                "App", "--agent-inspect", "--size", "640x420",
+                "--screenshot", tmpPNG.path,
+                "--actions", #"[{"op":"click","id":"btn_ping"},{"op":"step","frames":2}]"#
+            ],
+            device: device,
+            makeController: { ctrl }
+        )
+        XCTAssertTrue(res.allInvariantsPassed, "Universal AgentInspect invariants failed: \(res.report["invariants"] ?? "")")
+        XCTAssertEqual(ctrl.clicks, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tmpPNG.path))
+        let axProj = try XCTUnwrap(res.report["axProjection"] as? [String: Any])
+        XCTAssertGreaterThan((axProj["totalNodeCount"] as? Int) ?? 0, 1, "Landmark AXContainer + child element must both serialize")
+
+        // Out-of-range JSON coordinates (1e30) must fail cleanly without trapping
+        let badCoordsRes = try ZeroKitAgentInspect.inspect(
+            arguments: ["App", "--agent-inspect", "--actions", #"[{"op":"click","x":1e30,"y":0}]"#],
+            device: device,
+            makeController: { MinimalWave18InspectController() }
+        )
+        XCTAssertFalse(badCoordsRes.allInvariantsPassed)
+
+        // 2. ShaderLibraryOverride validation throws typed error on missing entrypoint (never fatalError)
+        let badOverride = ShaderLibraryOverride(
+            source: ZeroKitShaderSource.source,
+            cardVertexFunction: "nonexistentCardVertexFn",
+            cardFragmentFunction: "cardSurfaceFragment"
+        )
+        XCTAssertThrowsError(try CompositorSharedResources.makeIsolated(for: device, shaderOverride: badOverride))
+
+        // 3. Self-looping Cubic Bezier SDF (Astra counterexample): (0,0),(2000,2000),(0,2000),(600,100)
+        // True curve passes within ~0.10px of (496.5, 566.5) on the second branch!
+        let comp = try Compositor(device: device)
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 700, height: 700), scale: 1.0, isLightMode: false, time: 0)
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.skipDefaultBackdrop = true
+        ctx.addCubicBezier(
+            from: CGPoint(x: 0, y: 0),
+            control1: CGPoint(x: 2000, y: 2000),
+            control2: CGPoint(x: 0, y: 2000),
+            to: CGPoint(x: 600, y: 100),
+            widthPt: 4.0,
+            color: SIMD4<Float>(0, 1, 0, 1),
+            layer: .baseChrome
+        )
+        let bezScene = ctx.finishScene()
+        let (bezRGBA, bezW, bezH, _) = try comp.encodeOffscreenHalfFloat(scene: bezScene)
+        let pxIdx = (566 * bezW + 496) * 4
+        XCTAssertGreaterThan(bezW, 500)
+        XCTAssertGreaterThan(bezH, 600)
+        XCTAssertGreaterThan(bezRGBA[pxIdx + 1], 0.5, "Self-loop cubic Bezier must resolve the closest branch at (496,566), got G=\(bezRGBA[pxIdx + 1])")
+
+        // 3b. Astra's second Cubic Bezier counterexample: (0,0),(500,500),(1700,1200),(0,200) at (873.5, 700.5)
+        ctx.beginFrame(viewportPt: CGSize(width: 1000, height: 800), scale: 1.0, isLightMode: false, time: 0)
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.skipDefaultBackdrop = true
+        ctx.addCubicBezier(
+            from: CGPoint(x: 0, y: 0),
+            control1: CGPoint(x: 500, y: 500),
+            control2: CGPoint(x: 1700, y: 1200),
+            to: CGPoint(x: 0, y: 200),
+            widthPt: 4.0,
+            color: SIMD4<Float>(0, 1, 0, 1),
+            layer: .baseChrome
+        )
+        let (bez2RGBA, bez2W, _, _) = try comp.encodeOffscreenHalfFloat(scene: ctx.finishScene())
+        let px2Idx = (700 * bez2W + 873) * 4
+        XCTAssertGreaterThan(bez2RGBA[px2Idx + 1], 0.5, "Astra hairpin Bezier must resolve closest branch at (873,700), got G=\(bez2RGBA[px2Idx + 1])")
+
+        // 4. NaN-injected .rgba16Float scene texture through Liquid Glass blur pyramid produces strictly finite output
+        let nanTexDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 64, height: 64, mipmapped: false)
+        nanTexDesc.usage = [.shaderRead]
+        nanTexDesc.storageMode = .shared
+        let nanTex = try XCTUnwrap(device.makeTexture(descriptor: nanTexDesc))
+        #if arch(arm64)
+        var rawF16 = [Float16](repeating: Float16(0.5), count: 64 * 64 * 4)
+        for y in 24..<40 {
+            for x in 24..<40 {
+                let idx = (y * 64 + x) * 4
+                rawF16[idx] = .nan
+                rawF16[idx + 1] = .infinity
+                rawF16[idx + 2] = -.infinity
+                rawF16[idx + 3] = 1.0
+            }
+        }
+        rawF16.withUnsafeBytes { ptr in
+            nanTex.replace(region: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0, withBytes: ptr.baseAddress!, bytesPerRow: 64 * 4 * MemoryLayout<Float16>.stride)
+        }
+        #endif
+        comp.enableEDR = true
+        ctx.beginFrame(viewportPt: CGSize(width: 128, height: 128), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.addCard(CGRect(x: 0, y: 0, width: 128, height: 128), radiusPt: 0, rgbaTexture: nanTex, layer: .cards)
+        ctx.addLiquidGlass(CGRect(x: 16, y: 16, width: 96, height: 96), radiusPt: 16, layer: .glassChrome)
+        let nanScene = ctx.finishScene()
+        let (glassRGBA, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: nanScene)
+        var nonFiniteCount = 0
+        for v in glassRGBA where !v.isFinite {
+            nonFiniteCount += 1
+        }
+        XCTAssertEqual(nonFiniteCount, 0, "Liquid Glass blur pyramid must sanitize NaN/Inf texels without poisoning output")
+
+        // 5. Atlas generation mismatch guard on encodeOffscreen
+        ctx.beginFrame(viewportPt: CGSize(width: 128, height: 128), scale: 1.0, isLightMode: false, time: 0)
+        ctx.drawText("Atlas Guard", xPt: 8, yPt: 8, role: .regular, sizePt: 13, color: SIMD4(1, 1, 1, 1))
+        let staleScene = ctx.finishScene()
+        comp.atlas.invalidateAllGlyphs()
+        XCTAssertThrowsError(try comp.encodeOffscreen(scene: staleScene))
+    }
+}
+
+@MainActor
+private final class MinimalWave18InspectController: ZeroKitPageController {
+    var clicks = 0
+    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+        ctx.registerAXContainer(AXContainer(id: "main_landmark", rectPt: CGRect(origin: .zero, size: viewportPt), role: .toolbar, label: "Main Area"))
+        let btn = CGRect(x: 40, y: 40, width: 160, height: 40)
+        ctx.addRect(btn, radiusPt: 10, fill: ctx.palette.accent, layer: .glassChrome)
+        ctx.drawText("Ping (\(clicks))", xPt: 60, yPt: 52, role: .semibold, sizePt: 14, color: SIMD4(1, 1, 1, 1), layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "btn_ping", rectPt: btn, zOrder: 20, role: .button, label: "Ping Button", groupID: "main_landmark"))
+    }
+    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        if id == "btn_ping" { clicks += 1 }
+    }
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { false }
+    func handlePointerDrag(pointPt: CGPoint) {}
+    func handlePointerUp(pointPt: CGPoint) {}
+    func handleHover(id: String?, pointerPt: CGPoint?) {}
+    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleKeyDown(_ event: KeyEvent) -> Bool { false }
 }
 
 @MainActor

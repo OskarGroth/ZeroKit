@@ -1307,7 +1307,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if immediateWake && wasIdle && window != nil && !isRenderingFrame && !effectiveLiveResize {
             let geom = syncLayerGeometry()
             isDirty = false
-            _ = renderSingleFrame(dt: 1.0 / 120.0, scale: geom.scale, presentsWithTransaction: false)
+            if !renderSingleFrame(dt: 1.0 / 120.0, scale: geom.scale, presentsWithTransaction: false) {
+                isDirty = true
+            }
         }
     }
 
@@ -1441,6 +1443,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             presentsWithTransaction: useSync,
             isFinalIdleFrame: settleIdle
         )
+        if !ok {
+            isDirty = true
+        }
         if useSync {
             CATransaction.commit()
         }
@@ -1576,7 +1581,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         isDirty = false
-        renderSingleFrame(dt: physDt, scale: geom.scale, presentsWithTransaction: false)
+        if !renderSingleFrame(dt: physDt, scale: geom.scale, presentsWithTransaction: false) {
+            isDirty = true
+        }
     }
 
     @discardableResult
@@ -1647,18 +1654,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if let menu = activeContextMenu {
             menu.draw(into: renderContext, viewportPt: bounds.size)
         }
-        let scene = renderContext.finishScene()
+        var scene = renderContext.finishScene()
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
         syncBehindWindowBackdropCard(for: ctrl)
         let deferHide = syncLiveOverlayHostsIfNeeded(for: ctrl, scene: scene, synchronousTransaction: effectiveSyncPresent)
-        lastScene = scene
-        sceneGeneration &+= 1
-        syncCaretBlinkTimer()
 
         overlayHideGen &+= 1
         let hideGen = overlayHideGen
         let tDrawable0 = CACurrentMediaTime()
-        guard let drawable = metalLayer.nextDrawable() else { return false }
+        guard let drawable = metalLayer.nextDrawable() else {
+            scene.releaseGeometryStorage()
+            isDirty = true
+            return false
+        }
         let drawableWaitMs = (CACurrentMediaTime() - tDrawable0) * 1000.0
         if deferHide.hideScene || deferHide.hideMirror {
             drawable.addPresentedHandler { [weak self] _ in
@@ -1694,10 +1702,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             drawableWaitMs: drawableWaitMs,
             expectedVsyncMs: vsyncMs
         )
-        // Release transient GPU arrays on `lastScene` immediately after encode copies them to Metal ring
+        // Release transient GPU arrays on `scene` immediately after encode copies them to Metal ring
         // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).
-        lastScene?.releaseGeometryStorage()
-        guard m.wasSubmitted else { return false }
+        scene.releaseGeometryStorage()
+        guard m.wasSubmitted else {
+            isDirty = true
+            return false
+        }
+        // Only publish `lastScene` and advance hit-testing / Accessibility AFTER GPU submission succeeds,
+        // preventing ghost-click desync between what is rendered on screen and what handles pointer/AX events.
+        lastScene = scene
+        sceneGeneration &+= 1
+        syncCaretBlinkTimer()
         if let pub = sharedBackdropPublisher, window != nil {
             let pxW = drawable.texture.width
             let pxH = drawable.texture.height
@@ -3354,11 +3370,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: compositor.atlas)
             let sameLine = (p0.lineIndex == p1.lineIndex)
             let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
-            let rawX = ctx.rectPt.minX + 12 + CGFloat(p0.xPt - ed.scrollX)
+            // Use min(p0.xPt, p1.xPt) + abs(p1.xPt - p0.xPt) so RTL text runs (Arabic, Hebrew)
+            // produce accurate candidate-window rects instead of collapsing to 2pt width.
+            let minXPt = sameLine ? min(p0.xPt, p1.xPt) : p0.xPt
+            let maxXPt = sameLine ? max(p0.xPt, p1.xPt) : p0.xPt
+            let rawX = ctx.rectPt.minX + 12 + CGFloat(minXPt - ed.scrollX)
             let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
             let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
             let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
-            let width = sameLine ? max(2, CGFloat(p1.xPt - p0.xPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
+            let width = sameLine ? max(2, CGFloat(maxXPt - minXPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
             actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
             let localRect = NSRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
             let inWin = convert(localRect, to: nil)

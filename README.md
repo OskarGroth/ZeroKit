@@ -10,7 +10,10 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Release:** [`v0.2.2` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+> **Release:** [`v0.3.0` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+
+**ZeroKit = Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`).**  
+Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.
 
 For decades, UI frameworks existed so developers could leverage them to rapidly build applications without having to write and maintain a renderer, layout engine, and control library from scratch. Going straight to the GPU only made sense for big teams shipping games or AAA creative suites—everyone else stayed inside SwiftUI, AppKit, UIKit, Electron, or React Native and lived with their scrolling, resize, and optical ceilings.
 
@@ -23,8 +26,8 @@ While building [Superspace](https://superspace.sh), I started straight with a cu
 For the past few years, the prevailing trend has been moving *up* the abstraction stack—teams ditching native frameworks for Electron or React Native to ship faster. Abundant intelligence rubber-bands that trend in the opposite direction: when writing, testing, and maintaining low-level rendering code stops being the scarce resource, you can go hyper-native, or straight to Metal.
 
 1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching machinery just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D—opening up a level of creative freedom in UI design you simply can't reach inside standard framework boxes.
-2. **You stop waiting on OS releases and official APIs.** Need Liquid Glass backported to macOS 14 and iOS 17, or a custom 120 Hz canvas tuned to your exact data model? Build the exact primitive you need—while still letting AppKit and UIKit handle the OS shell (windows, menu bars, file panels, native `NSMenu`, Dictionary `Look Up`, Share sheets, printing) and dropping a Metal canvas (`ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`) strictly where it matters.
-3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **89+ automated GPU/AX/IME/compute tests**, `.rgba32Float` GPU shader math probing (`ZeroKitShaderProbe`), headless 2× Retina golden PNG diffing with diff-heatmap export (`ZeroKitPixelOracle.verifyGoldenPNG`), live `⌥⌘I` Metal DevTools (`ZeroKitInspectorOverlay`), an offline `shadcn`-style agent CLI (`swift run zerokit init | add | diff | doctor | docs | blueprints`), GitHub Actions CI, and a universal CLI/MCP inspector (`--agent-inspect` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that dumps hit regions, live `NSAccessibility` trees, and ghost-click diagnostics, agents can both build and maintain GPU UI effortlessly.
+2. **You stop waiting on OS releases and official APIs.** Need Liquid Glass backported to macOS 14 and iOS 17, custom full-window chrome, or a 120 Hz canvas tuned to your exact data model? Own every pixel directly — while plugging cleanly into native OS services (IME, VoiceOver, file panels, Dictionary `Look Up`, Share sheets, printing) and embedding via `ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable` wherever hybrid hosting makes sense.
+3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs rotted because you couldn't inspect hit targets in CI or tell when an invisible rect quietly ate a click. With **95+ automated GPU/AX/IME/compute tests**, `.rgba32Float` GPU shader math probing (`ZeroKitShaderProbe`), headless 2× Retina golden PNG diffing with diff-heatmap export (`ZeroKitPixelOracle.verifyGoldenPNG`), live `⌥⌘I` Metal DevTools (`ZeroKitInspectorOverlay`), an offline `shadcn`-style agent CLI (`swift run zerokit init | add | diff | doctor | docs | blueprints`), GitHub Actions CI, and a universal first-party inspector shipped inside `ZeroKitMac` (`ZeroKitAgentInspect.runIfRequested` + [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py)) that gives **every** ZeroKit app `--agent-inspect` out of the box, agents can both build and maintain GPU UI effortlessly.
 
 ### This Is Not a UI Framework
 
@@ -155,7 +158,7 @@ A pure-Metal, tldraw-style infinite canvas built from ZeroKit's headless primiti
 
 ---
 
-### 9. iOS Companion — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
+### 10. iOS Companion — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
 
 <img src="Docs/Media/readme-ios.jpg" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
 
@@ -201,7 +204,7 @@ ZeroKit was built in a few days to prove out the hard primitives, not to check e
 |---|---|---|
 | **GPU Compositing & Optics** | Shared `O(1)` 6-mip blur pyramid (`0.31 / 255` avg MAE vs. macOS 27 captures), 256 px-bucketed targets, synchronous live resize, multi-window `ZeroKitSharedPool` (shared `GlyphAtlas`, PSOs, & `TexturePool` with refcounted idle reclaim), `0 Hz` idle + App Nap release + volatile VRAM reclaim | Add custom multi-GPU adapter selection for external eGPU setups |
 | **Virtualization & Streaming** | `O(N/256)` prefix-sum chunk reflow (`0.38 ms` for 100 MB), 120 Hz streaming transcript with `0.0 pt` anchor drift, 36.5k-event calendar, 2,000-item spring masonry, 1M-cell sheet, Dynamic Type glyph scaling, `FlexLayout` v2 (`flex-wrap`, intrinsic CoreText sizing via `ctx.computeLayout`, & automatic `isRTL` mirroring) | Add grid-template spans and baseline text alignment across mixed-font rows |
-| **Text & IME** | CoreText shaping (Latin, CJK, Arabic, Emoji), Swedish dead keys, multi-clause CJK IME with cancel restore, `ZeroKitTextInputDelegate`, native macOS Look Up / Share / Speech menus | Swap to a rope / piece-table buffer for huge editable docs, add visual Bidi caret & disjoint selection, wire `UITextInput` on iOS, and delegate Writing Tools / spellcheck to `NSTextView` where needed |
+| **Text & IME** | CoreText shaping (Latin, CJK, Arabic, Emoji), Swedish dead keys, multi-clause CJK IME with cancel restore, RTL IME candidate rects, `ZeroKitTextBuffer` UTF-16 piece-table with grapheme-cluster editing (`LargeTextEditorBlueprint`), `ZeroKitTextInputDelegate`, native macOS Look Up / Share / Speech menus | Add visual Bidi caret & disjoint selection, wire full `UITextInput` on iOS, and delegate Writing Tools / spellcheck to `NSTextView` where needed |
 | **Accessibility** | Lazy on-demand `NSAccessibility` / `UIAccessibilityElement` projection across 22 semantic roles + `ZeroKitAXContainerElement` + VoiceOver slider/carousel increment/decrement + Z-order modal focus trapping + `--agent-inspect` verification | Add VoiceOver document rotors, off-screen virtualized list row announcements, and `accessibilityCustomActions` on iOS swipe rows |
 | **OS Integration** | `ZeroKitCanvasRepresentable` hybrid SwiftUI/AppKit embedding, in-window pure-Metal Liquid Glass context menus (`ZeroKitContextMenuOverlay`), App Store–safe `.systemDesktopGlass` fallback (`.caBackdropLayer` strictly opt-in) | Delegate cross-app Drag & Drop, Printing/PDF pagination, Services, and window-escaping native `NSMenu`/popovers to AppKit/UIKit |
 
@@ -211,7 +214,7 @@ ZeroKit was built in a few days to prove out the hard primitives, not to check e
 
 ### Prerequisites
 - **Apple Silicon Mac** running **macOS 14+** (macOS 26/27 SDK + Xcode required to compile the Showcase's `.glassEffect` / `NSGlassEffectView` comparison overlays; `ZeroKitCore` itself targets macOS 14+ with zero AppKit/SwiftUI imports).
-- **Swift 5.10+ / Xcode** (`swift run` and `swift test` work out of the box using the committed precompiled shaders).
+- **Swift 6.0+ / Xcode** (`swift run` and `swift test` work out of the box using the committed precompiled shaders; `ZeroKitCore` bundles a valid `PrivacyInfo.xcprivacy`).
 - **`./Scripts/build-app.sh`** also requires **Python 3** and the **Xcode Metal Toolchain** (`xcrun -sdk macosx metal` / `metallib`).
 
 ```bash
@@ -222,7 +225,7 @@ open ZeroKitShowcase.app
 # Build, install, and launch the 1-UIView iOS Showcase on the booted iOS Simulator
 ./Scripts/build-ios-sim.sh
 
-# Run all 62 GPU, purity, render-hook, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, context-menu, IME, and AX tests
+# Run all 95 automated GPU, purity, render-hook, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, context-menu, IME, AX, and AgentInspect tests
 swift test
 
 # Headless 2x Retina inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)

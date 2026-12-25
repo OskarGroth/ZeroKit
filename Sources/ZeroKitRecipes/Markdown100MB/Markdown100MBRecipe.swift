@@ -334,15 +334,23 @@ public final class MobileMarkdown100MBLab {
 
     /// Streams a genuinely varied, monotonically numbered UTF-8 Markdown file directly to disk
     /// in 256 KB chunks via atomic rename (zero 100 MB transient heap spike!).
+    ///
+    /// Safety: When `url` points to an existing file on disk that is NOT the internal temporary cache path,
+    /// this function refuses to overwrite user data unless `allowOverwrite` is explicitly `true`.
     public nonisolated static func ensureCorpusFileOnDisk(
         targetBytes: Int = defaultTargetBytes,
-        url: URL? = nil
+        url: URL? = nil,
+        allowOverwrite: Bool = false
     ) -> URL? {
         let dest = url ?? defaultCacheURL(targetBytes: targetBytes)
         if let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
-           let sz = (attrs[.size] as? NSNumber)?.intValue,
-           sz == targetBytes {
-            return dest
+           let sz = (attrs[.size] as? NSNumber)?.intValue {
+            if sz == targetBytes {
+                return dest
+            }
+            if url != nil && !allowOverwrite {
+                return dest
+            }
         }
 
         let tmpURL = dest.appendingPathExtension("tmp.\(UUID().uuidString)")
@@ -545,6 +553,17 @@ public final class MobileMarkdown100MBLab {
             unlink(tmpURL.path)
             return nil
         }
+        if url != nil && !allowOverwrite {
+            if renamex_np(tmpURL.path, dest.path, UInt32(RENAME_EXCL)) != 0 {
+                let err = errno
+                unlink(tmpURL.path)
+                if err == EEXIST {
+                    return dest
+                }
+                return nil
+            }
+            return dest
+        }
         if rename(tmpURL.path, dest.path) != 0 {
             unlink(tmpURL.path)
             return nil
@@ -552,15 +571,40 @@ public final class MobileMarkdown100MBLab {
         return dest
     }
 
+    /// Maximum supported file size for 32-bit block offsets (`~4 GiB - 1 KiB`).
+    public nonisolated static let maxSupportedFileBytes: Int = Int(UInt32.max) - 1024
+
+    /// Read-only `mmap` + multi-core NEON `memchr` block indexing for an existing Markdown file on disk.
+    /// Never modifies or overwrites the caller's file. Rejects files exceeding `maxSupportedFileBytes`.
+    public nonisolated static func indexExistingFile(at url: URL) -> IndexedPayload? {
+        let t0 = CACurrentMediaTime()
+        guard let mapped = MMapReadOnlyBuffer(url: url),
+              mapped.byteCount <= maxSupportedFileBytes else {
+            return nil
+        }
+        let (blocks, lines) = indexUTF8BufferParallel(base: mapped.baseAddress, totalBytes: mapped.byteCount)
+        let chunks = buildChunkSummaryTable(for: blocks)
+        let ms = (CACurrentMediaTime() - t0) * 1000.0
+        return IndexedPayload(mapped: mapped, blocks: blocks, chunks: chunks, totalLines: lines, elapsedMs: ms)
+    }
+
     /// Background-safe generation + read-only `mmap` + multi-core NEON `memchr` block indexing
     /// + 256-block chunk summary table construction (ZERO main-thread O(N) block traversal!).
+    ///
+    /// When `url` is provided and already exists on disk, it is opened strictly read-only (never overwritten!).
+    /// When `url` is `nil` (or points to a non-existent path), generates the deterministic synthetic corpus.
     public nonisolated static func buildAndIndexCorpus(
         targetBytes: Int = defaultTargetBytes,
         url: URL? = nil
     ) -> IndexedPayload? {
+        if let explicitURL = url, FileManager.default.fileExists(atPath: explicitURL.path) {
+            return indexExistingFile(at: explicitURL)
+        }
+        let clampedTarget = min(max(1, targetBytes), maxSupportedFileBytes)
         let t0 = CACurrentMediaTime()
-        guard let fileURL = ensureCorpusFileOnDisk(targetBytes: targetBytes, url: url),
-              let mapped = MMapReadOnlyBuffer(url: fileURL) else {
+        guard let fileURL = ensureCorpusFileOnDisk(targetBytes: clampedTarget, url: url),
+              let mapped = MMapReadOnlyBuffer(url: fileURL),
+              mapped.byteCount <= maxSupportedFileBytes else {
             return nil
         }
         let (blocks, lines) = indexUTF8BufferParallel(base: mapped.baseAddress, totalBytes: mapped.byteCount)

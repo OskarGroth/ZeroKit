@@ -88,16 +88,16 @@ public final class LargeTextEditorBlueprint {
     // MARK: - Selection & Editing API
 
     public func setSelection(utf16Range: Range<Int>, anchor: Int? = nil) {
-        let lo = buffer.snapToUnicodeScalarBoundary(utf16Range.lowerBound)
+        let lo = buffer.snapToGraphemeBoundary(utf16Range.lowerBound)
         let hi: Int
         if utf16Range.isEmpty {
             hi = lo
         } else {
-            hi = max(lo, buffer.snapUpperBoundToUnicodeScalarBoundary(utf16Range.upperBound))
+            hi = max(lo, buffer.snapUpperBoundToGraphemeBoundary(utf16Range.upperBound))
         }
         selectionUTF16 = lo..<hi
         if let a = anchor {
-            let snappedA = (a >= hi && hi > lo) ? hi : buffer.snapToUnicodeScalarBoundary(a)
+            let snappedA = (a >= hi && hi > lo) ? hi : buffer.snapToGraphemeBoundary(a)
             anchorUTF16 = max(lo, min(hi, snappedA))
         } else {
             anchorUTF16 = lo
@@ -328,7 +328,7 @@ public final class LargeTextEditorBlueprint {
             selectionUTF16 = start..<start
             anchorUTF16 = start
         } else if caretUTF16 > 0 {
-            let prev = buffer.snapToUnicodeScalarBoundary(caretUTF16 - 1)
+            let prev = buffer.previousGraphemeBoundary(beforeUTF16: caretUTF16)
             buffer.delete(utf16Range: prev..<caretUTF16)
             selectionUTF16 = prev..<prev
             anchorUTF16 = prev
@@ -343,7 +343,8 @@ public final class LargeTextEditorBlueprint {
             selectionUTF16 = start..<start
             anchorUTF16 = start
         } else if caretUTF16 < buffer.utf16Length {
-            buffer.delete(utf16Range: caretUTF16..<(caretUTF16 + 1))
+            let next = buffer.nextGraphemeBoundary(afterUTF16: caretUTF16)
+            buffer.delete(utf16Range: caretUTF16..<next)
         }
         ensureCaretVisible()
     }
@@ -351,7 +352,7 @@ public final class LargeTextEditorBlueprint {
     @discardableResult
     public func undo() -> Bool {
         guard buffer.undo() else { return false }
-        let pos = buffer.snapToUnicodeScalarBoundary(min(caretUTF16, buffer.utf16Length))
+        let pos = buffer.snapToGraphemeBoundary(min(caretUTF16, buffer.utf16Length))
         selectionUTF16 = pos..<pos
         anchorUTF16 = pos
         ensureCaretVisible()
@@ -361,7 +362,7 @@ public final class LargeTextEditorBlueprint {
     @discardableResult
     public func redo() -> Bool {
         guard buffer.redo() else { return false }
-        let pos = buffer.snapToUnicodeScalarBoundary(min(caretUTF16, buffer.utf16Length))
+        let pos = buffer.snapToGraphemeBoundary(min(caretUTF16, buffer.utf16Length))
         selectionUTF16 = pos..<pos
         anchorUTF16 = pos
         ensureCaretVisible()
@@ -379,13 +380,9 @@ public final class LargeTextEditorBlueprint {
         }
         let target: Int
         if delta < 0 {
-            target = caretUTF16 > 0 ? buffer.snapToUnicodeScalarBoundary(caretUTF16 - 1) : 0
+            target = buffer.previousGraphemeBoundary(beforeUTF16: caretUTF16)
         } else {
-            var next = min(buffer.utf16Length, caretUTF16 + 1)
-            if next < buffer.utf16Length && buffer.snapToUnicodeScalarBoundary(next) == caretUTF16 {
-                next = min(buffer.utf16Length, next + 1)
-            }
-            target = next
+            target = buffer.nextGraphemeBoundary(afterUTF16: caretUTF16)
         }
         if extendingSelection {
             selectionUTF16 = min(anchorUTF16, target)..<max(anchorUTF16, target)
@@ -399,7 +396,7 @@ public final class LargeTextEditorBlueprint {
     public func moveCaretVertical(deltaLines: Int, extendingSelection: Bool = false) {
         let lc = buffer.lineAndColumn(forUTF16Offset: caretUTF16)
         let targetLine = max(0, min(buffer.lineCount - 1, lc.line + deltaLines))
-        let target = buffer.snapToUnicodeScalarBoundary(buffer.utf16Offset(line: targetLine, column: lc.column))
+        let target = buffer.snapToGraphemeBoundary(buffer.utf16Offset(line: targetLine, column: lc.column))
         if extendingSelection {
             selectionUTF16 = min(anchorUTF16, target)..<max(anchorUTF16, target)
         } else {

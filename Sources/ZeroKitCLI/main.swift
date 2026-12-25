@@ -1702,6 +1702,7 @@ struct ZeroKitCLI {
                     """
                 }
                 let initialHeightExpr = useFormBP ? "controller.form.preferredHeightPt()" : "136"
+                let inspectHeightExpr = useFormBP ? "420" : "240"
                 mainSwift = """
                 import AppKit
                 \(coreImport)import ZeroKitCore
@@ -1764,6 +1765,12 @@ struct ZeroKitCLI {
                 }
 
                 MainActor.assumeIsolated {
+                    if ZeroKitAgentInspect.runIfRequested(
+                        defaultSize: CGSize(width: 348, height: \(inspectHeightExpr)),
+                        makeController: { MenuBarPopoverController() }
+                    ) {
+                        exit(0)
+                    }
                     let app = NSApplication.shared
                     app.setActivationPolicy(.accessory)
                     let delegate = MenuBarAppDelegate()
@@ -1812,6 +1819,17 @@ struct ZeroKitCLI {
             }
 
             MainActor.assumeIsolated {
+                if ZeroKitAgentInspect.runIfRequested(
+                    defaultSize: CGSize(width: 1120, height: 740),
+                    makeController: { AppController() },
+                    configure: { canvas, ctrl, _ in
+                        if let appCtrl = ctrl as? AppController {
+                            appCtrl.canvasView = canvas
+                        }
+                    }
+                ) {
+                    exit(0)
+                }
                 let app = NSApplication.shared
                 app.setActivationPolicy(.regular)
                 let delegate = AppDelegate()
@@ -1929,7 +1947,7 @@ struct ZeroKitCLI {
                             activeTouchID = nil
                             canvas.cancelPointerGesture()
                         }
-                        canvas.handlePinch(magnificationDelta: exp2f(delta * 1.55) - 1.0, pointerPt: centerPt)
+                        canvas.handlePinch(magnificationDelta: exp2f(delta) - 1.0, pointerPt: centerPt)
                         if ended { isPinching = false }
                     }
                     """

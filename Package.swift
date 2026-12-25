@@ -1,4 +1,4 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -21,6 +21,9 @@ let package = Package(
         .target(
             name: "ZeroKitCore",
             path: "Sources/ZeroKitCore",
+            resources: [
+                .copy("PrivacyInfo.xcprivacy")
+            ],
             linkerSettings: [
                 .linkedFramework("Metal"),
                 .linkedFramework("QuartzCore"),
@@ -111,5 +114,6 @@ let package = Package(
             dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         )
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

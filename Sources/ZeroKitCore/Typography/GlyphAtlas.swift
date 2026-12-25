@@ -412,6 +412,12 @@ public final class GlyphAtlas {
         }
     }
 
+    /// Invalidates all cached glyph pages and increments `generation` so stale `RenderScene`s
+    /// cannot sample recycled atlas coordinates (useful after custom font registration or memory pressure).
+    public func invalidateAllGlyphs() {
+        recycleAllPages(now: CACurrentMediaTime())
+    }
+
     private func recycleAllPages(now: CFTimeInterval) {
         if !pages.isEmpty {
             retiredPages.append(RetiredPageBatch(textures: pages, retiredAt: now))

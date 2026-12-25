@@ -67,19 +67,26 @@ jobs:
           if [ "$HAS_GPU" = "1" ]; then
             swift test
           else
-            swift test --filter "testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL"
+            swift test --filter "testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries"
           fi
 
       - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitRecipes + Showcase)
         run: ./Scripts/build-ios-sim.sh --no-launch
 
-      - name: Smoke-test zerokit init (macOS + iOS local scaffold)
+      - name: Smoke-test zerokit init + universal --agent-inspect (macOS + iOS local scaffold)
         run: |
+          HAS_GPU=$(python3 -c 'import json; r=json.load(open("/tmp/zerokit-doctor.json")); cs=r if isinstance(r,list) else r.get("checks",[]); print("1" if any(c.get("name")=="metal_gpu" and c.get("status")=="PASS" for c in cs) else "0")')
           SMOKE_DIR="$(mktemp -d)"
           trap 'rm -rf "$SMOKE_DIR"' EXIT
           swift run zerokit init SmokeApp "$SMOKE_DIR/SmokeApp" --blueprint settings --theme graphite --platform macos
           (cd "$SMOKE_DIR/SmokeApp" && swift build)
+          if [ "$HAS_GPU" = "1" ]; then
+            (cd "$SMOKE_DIR/SmokeApp" && swift run SmokeApp --agent-inspect --assert-invariants > /dev/null)
+          fi
           swift run zerokit init SmokeMenuBar "$SMOKE_DIR/SmokeMenuBar" --template menubar --theme graphite --platform macos
           (cd "$SMOKE_DIR/SmokeMenuBar" && swift build)
+          if [ "$HAS_GPU" = "1" ]; then
+            (cd "$SMOKE_DIR/SmokeMenuBar" && swift run SmokeMenuBar --agent-inspect --assert-invariants > /dev/null)
+          fi
           swift run zerokit init SmokeBoth "$SMOKE_DIR/SmokeBoth" --blueprint whiteboard --platform both
           test -f "$SMOKE_DIR/SmokeBoth/Sources/SmokeBothIOS/SmokeBothIOSViewController.swift"
