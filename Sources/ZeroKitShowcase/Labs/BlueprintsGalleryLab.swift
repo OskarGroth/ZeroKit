@@ -20,6 +20,7 @@ public final class BlueprintsGalleryLab {
         case editor = "editor"
         case nodeGraph = "node-graph"
         case splitInspector = "split-inspector"
+        case formControls = "form-controls"
 
         public var title: String {
             switch self {
@@ -29,6 +30,7 @@ public final class BlueprintsGalleryLab {
             case .editor: return "100k Editor"
             case .nodeGraph: return "Node Graph"
             case .splitInspector: return "Split Inspector"
+            case .formControls: return "Form Controls"
             }
         }
 
@@ -40,6 +42,7 @@ public final class BlueprintsGalleryLab {
             case .editor: return "Editor"
             case .nodeGraph: return "Nodes"
             case .splitInspector: return "Split"
+            case .formControls: return "Forms"
             }
         }
 
@@ -55,6 +58,7 @@ public final class BlueprintsGalleryLab {
     public let editor = LargeTextEditorBlueprint(initialText: LargeTextEditorBlueprint.sampleDocument(lineCount: 25_000))
     public let nodeGraph = InfiniteCanvasNodeGraphBlueprint()
     public let splitInspector = SplitInspectorBlueprint()
+    public let formControls = FormControlsBlueprint()
 
     public var onToggleInspector: (() -> Void)? = nil
     public var onCopyCLI: ((String) -> Void)? = nil
@@ -83,6 +87,8 @@ public final class BlueprintsGalleryLab {
             if nodeGraph.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .splitInspector:
             if splitInspector.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .formControls:
+            if formControls.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         }
         return anim
     }
@@ -180,6 +186,15 @@ public final class BlueprintsGalleryLab {
             nodeGraph.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID)
         case .splitInspector:
             splitInspector.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID)
+        case .formControls:
+            let cardW = min(460, max(280, stageRect.width))
+            let cardRect = CGRect(
+                x: stageRect.midX - cardW * 0.5,
+                y: stageRect.minY,
+                width: cardW,
+                height: max(120, stageRect.height)
+            )
+            formControls.draw(into: ctx, boundsPt: cardRect, hoveredID: hoveredID, focusedID: focusedID)
         }
     }
 
@@ -212,6 +227,8 @@ public final class BlueprintsGalleryLab {
             return settings.handleAction(id: id)
         case .kanban:
             return kanban.handleAction(id: id)
+        case .formControls:
+            return formControls.handleAction(id: id)
         case .editor, .nodeGraph, .splitInspector:
             return false
         }
@@ -232,6 +249,8 @@ public final class BlueprintsGalleryLab {
             return nodeGraph.handlePointerDown(at: pointPt, modifiers: modifiers)
         case .splitInspector:
             return splitInspector.handlePointerDown(at: pointPt, clickCount: clickCount)
+        case .formControls:
+            return formControls.handlePointerDown(at: pointPt)
         }
     }
 
@@ -243,6 +262,7 @@ public final class BlueprintsGalleryLab {
         case .editor: editor.handlePointerDrag(to: pointPt)
         case .nodeGraph: nodeGraph.handlePointerDrag(to: pointPt)
         case .splitInspector: splitInspector.handlePointerDrag(to: pointPt)
+        case .formControls: formControls.handlePointerDrag(to: pointPt)
         }
     }
 
@@ -254,6 +274,7 @@ public final class BlueprintsGalleryLab {
         case .editor: editor.handlePointerUp()
         case .nodeGraph: nodeGraph.handlePointerUp()
         case .splitInspector: splitInspector.handlePointerUp()
+        case .formControls: formControls.handlePointerUp()
         }
     }
 
@@ -264,6 +285,7 @@ public final class BlueprintsGalleryLab {
         editor.handlePointerUp()
         nodeGraph.handlePointerUp()
         splitInspector.handlePointerUp()
+        formControls.handlePointerUp()
     }
 
     public func handleVerticalScroll(
@@ -304,6 +326,8 @@ public final class BlueprintsGalleryLab {
             }
         case .splitInspector:
             break
+        case .formControls:
+            formControls.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         }
     }
 
@@ -332,13 +356,22 @@ public final class BlueprintsGalleryLab {
     }
 
     @discardableResult
-    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+    public func handleSliderStep(actionID: String, delta: Int) -> Bool {
+        if active == .formControls {
+            return formControls.handleSliderStep(id: actionID, delta: delta)
+        }
+        return false
+    }
+
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil) -> Bool {
         switch active {
         case .dataTable: return dataTable.handleKeyDown(event)
         case .kanban: return kanban.handleKeyDown(event)
         case .editor: return editor.handleKeyDown(event)
         case .nodeGraph: return nodeGraph.handleKeyDown(event)
         case .splitInspector: return splitInspector.handleKeyDown(event)
+        case .formControls: return formControls.handleKeyDown(event, focusedID: focusedID)
         case .settings: return false
         }
     }

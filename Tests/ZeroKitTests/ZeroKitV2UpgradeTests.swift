@@ -1740,7 +1740,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         popVC.loadView()
         XCTAssertEqual(popVC.behindWindowMode, .transparentOverlay)
         XCTAssertTrue(popVC.autoBecomeFirstResponder)
-        XCTAssertEqual(popVC.canvasView?.behindWindowMode, .transparentOverlay)
+        if MTLCreateSystemDefaultDevice() != nil {
+            XCTAssertEqual(popVC.canvasView?.behindWindowMode, .transparentOverlay)
+        } else {
+            XCTAssertNotNil(popVC.view)
+        }
         XCTAssertEqual(popVC.preferredContentSize, NSSize(width: 300, height: 140))
         popVC.minContentHeightPt = 60
         popVC.maxContentHeightPt = 400
@@ -2222,6 +2226,139 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(lab.step(dt: 1.0 / 60.0, viewportPt: vp, now: 1.0), "Clicking Field #1 must animate capillary ripple")
         XCTAssertTrue(lab.handlePointerDown(pointPt: CGPoint(x: hitB.rectPt.midX, y: hitB.rectPt.midY)))
         XCTAssertTrue(lab.step(dt: 1.0 / 60.0, viewportPt: vp, now: 1.1), "Clicking Field #2 must animate capillary ripple")
+    }
+
+    @MainActor
+    func testWave14FormControlsBlueprintPopoverBlurAndMenuBarStarter() throws {
+        // 1. Pure-ZeroKitCore FormControlsBlueprint: Dark & Light mode + transparent backdrop invariants
+        let form = FormControlsBlueprint(transparentBackdrop: false)
+        let harness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 420, height: 520),
+            buildScene: { ctx, vp, _, _, _ in
+                form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: nil)
+            },
+            onAction: { id in
+                _ = form.handleAction(id: id)
+            }
+        )
+        let darkReport = try harness.auditInvariants()
+        XCTAssertTrue(darkReport.passed, "FormControlsBlueprint Dark invariants failed: \(darkReport.violations)")
+        let (_, sceneCollapsed, _) = try harness.renderFrame()
+        XCTAssertNil(sceneCollapsed.hitRegions.first(where: { $0.id == "form.toggle.stats" }), "Collapsed disclosure body toggle must not register hidden hit regions")
+        let collapsedH = form.lastContentHeightPt
+
+        // Toggle switch via click + spring settle to 0 Hz
+        XCTAssertTrue(form.launchAtLogin)
+        let togClick = try harness.click(id: "form.toggle.launch")
+        XCTAssertTrue(togClick.dispatched)
+        XCTAssertFalse(form.launchAtLogin)
+        XCTAssertTrue(form.step(dt: 1.0 / 120.0), "Toggle spring must animate after state change")
+        var settled = false
+        for _ in 0..<240 {
+            if !form.step(dt: 1.0 / 120.0) { settled = true; break }
+        }
+        XCTAssertTrue(settled, "FormControlsBlueprint springs must settle to 0 Hz idle")
+
+        // Spring-animated DisclosureCard expands height smoothly and reveals hidden toggle
+        let discClick = try harness.click(id: "form.disclosure.advanced")
+        XCTAssertTrue(discClick.dispatched)
+        XCTAssertTrue(form.isDisclosureExpanded)
+        XCTAssertTrue(form.step(dt: 1.0 / 60.0), "DisclosureCard spring must animate")
+        for _ in 0..<240 { _ = form.step(dt: 1.0 / 120.0) }
+        let (_, sceneExpanded, _) = try harness.renderFrame()
+        XCTAssertGreaterThan(form.lastContentHeightPt, collapsedH + 60, "Expanded DisclosureCard must grow dynamic content height")
+        XCTAssertNotNil(sceneExpanded.hitRegions.first(where: { $0.id == "form.toggle.stats" }), "Expanded disclosure body toggle must become interactive")
+        let expandedReport = try harness.auditInvariants()
+        XCTAssertTrue(expandedReport.passed, "Expanded FormControlsBlueprint invariants failed: \(expandedReport.violations)")
+
+        // Reduce motion snaps immediately with 0 animation frames
+        _ = form.handleAction(id: "form.disclosure.advanced")
+        XCTAssertFalse(form.step(dt: 1.0 / 60.0, reduceMotion: true))
+        XCTAssertEqual(form.preferredHeightPt(), collapsedH, accuracy: 1.5)
+
+        // Keyboard slider nudging & segmented arrows (Space/Return intentionally returns false -> canvas validated focus)
+        let beforeBlur = form.blurIntensity
+        XCTAssertTrue(form.handleKeyDown(KeyEvent(keyCode: 124, characters: "", modifiers: []), focusedID: "form.slider.blur"))
+        XCTAssertGreaterThan(form.blurIntensity, beforeBlur)
+        XCTAssertTrue(form.handleKeyDown(KeyEvent(keyCode: 115, characters: "", modifiers: []), focusedID: "form.slider.blur"))
+        XCTAssertEqual(form.blurIntensity, 0, accuracy: 0.001)
+        XCTAssertFalse(form.handleKeyDown(KeyEvent(keyCode: 49, characters: " ", modifiers: []), focusedID: "form.toggle.stats"), "Space must delegate to ZeroKitCanvasView's live focus validator, never stale/hidden IDs")
+
+        // Astra P1 regressions: NaN/Inf blur sanitization, invalid public index bounds, VoiceOver slider step, short-viewport scrolling
+        form.setBlurIntensity(.nan)
+        XCTAssertTrue(form.blurIntensity.isFinite && form.blurIntensity == 0)
+        form.setBlurIntensity(.infinity)
+        XCTAssertTrue(form.blurIntensity.isFinite && form.blurIntensity == 0)
+        XCTAssertTrue(form.handleSliderStep(id: "form.slider.blur", delta: 2))
+        XCTAssertEqual(form.blurIntensity, 0.10, accuracy: 0.001)
+        XCTAssertTrue(form.handleSliderStep(id: "form.slider.blur", delta: -1))
+        XCTAssertEqual(form.blurIntensity, 0.05, accuracy: 0.001)
+
+        form.appearanceIndex = Int.max
+        XCTAssertTrue(form.handleKeyDown(KeyEvent(keyCode: 123, characters: "", modifiers: []), focusedID: "form.seg.appearance.0"))
+        XCTAssertEqual(form.appearanceIndex, 1)
+        form.selectedProfileIndex = -2
+        form.onOpenPopUpMenu = nil
+        XCTAssertTrue(form.handleAction(id: "form.popup.profile"))
+        XCTAssertEqual(form.selectedProfileIndex, 1)
+
+        // PopUp trigger callback + anchor rect
+        var capturedAnchor: CGRect = .zero
+        form.onOpenPopUpMenu = { rect, _, _ in capturedAnchor = rect }
+        _ = form.handleAction(id: "form.popup.profile")
+        XCTAssertGreaterThan(capturedAnchor.width, 80)
+        form.onOpenPopUpMenu = nil
+
+        // Short-viewport bounded scrolling & auto-scroll focused footer button into view
+        let shortHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 360, height: 260),
+            buildScene: { ctx, vp, _, _, _ in
+                form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: "form.btn.apply")
+            }
+        )
+        _ = try shortHarness.renderFrame()
+        let (_, shortScene, _) = try shortHarness.renderFrame()
+        XCTAssertGreaterThan(form.scrollY.offset, 40, "Focusing off-screen Apply button on a short viewport must scroll it into view")
+        XCTAssertNotNil(shortScene.hitRegions.first(where: { $0.id == "form.btn.apply" }))
+        let shortReport = try shortHarness.auditInvariants()
+        XCTAssertTrue(shortReport.passed, "Short-viewport FormControlsBlueprint invariants failed: \(shortReport.violations)")
+        form.scrollY.offset = 0
+
+        // Light mode + transparent backdrop vibrancy invariants
+        form.transparentBackdrop = true
+        let lightHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 360, height: 520),
+            isLightMode: true,
+            buildScene: { ctx, vp, _, _, _ in
+                form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: nil)
+            }
+        )
+        _ = try lightHarness.renderFrame() // Warm fresh GlyphAtlas before timing steady-state 120 Hz encode budget
+        let lightReport = try lightHarness.auditInvariants()
+        XCTAssertTrue(lightReport.passed, "FormControlsBlueprint Light+Transparent invariants failed: \(lightReport.violations)")
+
+        // 2. ZeroKitPopoverViewController with mounted ZeroKitBackdropBlurView (blur behind Metal + luma forwarding!)
+        let blurView = ZeroKitBackdropBlurView(blurRadius: 24, saturation: 1.35)
+        let popCtrl = MinimalWave12PopoverController()
+        let popVC = ZeroKitPopoverViewController(
+            controller: popCtrl,
+            initialSize: NSSize(width: 348, height: 360),
+            backdropBlurView: blurView
+        )
+        _ = popVC.view
+        XCTAssertEqual(popVC.view.subviews.count, 2, "Container view must host [backdropBlurView, canvasView]")
+        XCTAssertTrue(popVC.view.subviews.first === blurView, "ZeroKitBackdropBlurView must sit behind ZeroKitCanvasView")
+        XCTAssertTrue(popVC.view.subviews.last === popVC.canvasView)
+        var userHookCalled = false
+        let existingForward = blurView.onLumaChanged
+        blurView.onLumaChanged = { luma, isLight in
+            userHookCalled = true
+            existingForward?(luma, isLight)
+        }
+        blurView.onLumaChanged?(0.78, true)
+        XCTAssertTrue(userHookCalled)
+        XCTAssertEqual(popVC.canvasView?.externalBehindWindowLuma ?? -1, 0.78, accuracy: 0.001)
+        XCTAssertEqual(popVC.canvasView?.externalAdaptiveGlassIsLight, true)
     }
 }
 

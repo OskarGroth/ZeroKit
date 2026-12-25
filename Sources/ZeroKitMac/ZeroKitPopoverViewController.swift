@@ -32,6 +32,11 @@ open class ZeroKitPopoverViewController: NSViewController {
     /// Optional weak reference to the owning `NSPopover` so `contentSize` stays locked in sync when height changes.
     public weak var hostingPopover: NSPopover?
 
+    /// Optional WindowServer Gaussian blur view mounted directly behind `canvasView`.
+    /// When supplied, `loadView()` hosts `[backdropBlurView, canvasView]` inside a container view and automatically
+    /// forwards `backdropBlurView`'s `tracksLuma` readings into `canvasView.setExternalBehindWindowLuma(...)`.
+    public let backdropBlurView: ZeroKitBackdropBlurView?
+
     /// Optional callback invoked whenever a new `preferredContentSize` is committed.
     public var onPreferredContentSizeChanged: ((NSSize) -> Void)?
 
@@ -50,6 +55,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         autoBecomeFirstResponder: Bool = true,
         behindWindowMode: ZeroKitBehindWindowMode = .transparentOverlay,
         hostingPopover: NSPopover? = nil,
+        backdropBlurView: ZeroKitBackdropBlurView? = nil,
         canvasFactory: ((NSRect) throws -> ZeroKitCanvasView)? = nil,
         onPreferredContentSizeChanged: ((NSSize) -> Void)? = nil,
         onRequestDismiss: (() -> Void)? = nil
@@ -58,6 +64,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         self.autoBecomeFirstResponder = autoBecomeFirstResponder
         self.behindWindowMode = behindWindowMode
         self.hostingPopover = hostingPopover
+        self.backdropBlurView = backdropBlurView
         self.canvasFactory = canvasFactory
         self.onPreferredContentSizeChanged = onPreferredContentSizeChanged
         self.onRequestDismiss = onRequestDismiss
@@ -95,7 +102,29 @@ open class ZeroKitPopoverViewController: NSViewController {
         cv.autoresizingMask = [.width, .height]
         cv.controller = pageController
         self.canvasView = cv
-        self.view = cv
+
+        if let blurView = backdropBlurView {
+            let container = NSView(frame: frame)
+            container.autoresizingMask = [.width, .height]
+            blurView.frame = frame
+            blurView.autoresizingMask = [.width, .height]
+            container.addSubview(blurView)
+            container.addSubview(cv)
+
+            // Forward live behind-window luminance readings from blurView into canvasView
+            // while preserving any caller-supplied `onLumaChanged` callback.
+            let existingHandler = blurView.onLumaChanged
+            blurView.onLumaChanged = { [weak cv] luma, isLight in
+                cv?.setExternalBehindWindowLuma(luma, isLightBackdrop: isLight)
+                existingHandler?(luma, isLight)
+            }
+            if let existingLuma = blurView.currentLuma, let existingLight = blurView.isLightBackdrop {
+                cv.setExternalBehindWindowLuma(existingLuma, isLightBackdrop: existingLight)
+            }
+            self.view = container
+        } else {
+            self.view = cv
+        }
     }
 
     open override func viewDidAppear() {

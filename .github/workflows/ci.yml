@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-verify:
     name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
@@ -44,8 +48,9 @@ jobs:
           cat /tmp/zerokit-doctor.json
           python3 - <<'PY'
           import json, sys
-          data = json.load(open("/tmp/zerokit-doctor.json"))
-          bad = [c for c in data.get("checks", []) if not c.get("passed") and c.get("id") != "metal_gpu"]
+          raw = json.load(open("/tmp/zerokit-doctor.json"))
+          checks = raw if isinstance(raw, list) else raw.get("checks", [])
+          bad = [c for c in checks if c.get("status") == "FAIL" and c.get("name") != "metal_gpu"]
           if bad:
               print("FAIL non-GPU doctor checks:", bad, file=sys.stderr)
               sys.exit(1)
@@ -59,7 +64,7 @@ jobs:
 
       - name: Run SwiftPM tests (full GPU suite when Metal GPU present; CPU/AppKit suite on GPU-less VMs)
         run: |
-          HAS_GPU=$(python3 -c 'import json; d=json.load(open("/tmp/zerokit-doctor.json")); print("1" if any(c.get("id")=="metal_gpu" and c.get("passed") for c in d.get("checks",[])) else "0")')
+          HAS_GPU=$(python3 -c 'import json; r=json.load(open("/tmp/zerokit-doctor.json")); cs=r if isinstance(r,list) else r.get("checks",[]); print("1" if any(c.get("name")=="metal_gpu" and c.get("status")=="PASS" for c in cs) else "0")')
           if [ "$HAS_GPU" = "1" ]; then
             swift test
           else
@@ -75,5 +80,7 @@ jobs:
           trap 'rm -rf "$SMOKE_DIR"' EXIT
           swift run zerokit init SmokeApp "$SMOKE_DIR/SmokeApp" --blueprint settings --theme graphite --platform macos
           (cd "$SMOKE_DIR/SmokeApp" && swift build)
+          swift run zerokit init SmokeMenuBar "$SMOKE_DIR/SmokeMenuBar" --template menubar --theme graphite --platform macos
+          (cd "$SMOKE_DIR/SmokeMenuBar" && swift build)
           swift run zerokit init SmokeBoth "$SMOKE_DIR/SmokeBoth" --blueprint whiteboard --platform both
           test -f "$SMOKE_DIR/SmokeBoth/Sources/SmokeBothIOS/SmokeBothIOSViewController.swift"

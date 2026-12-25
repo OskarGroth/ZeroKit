@@ -43,7 +43,7 @@ struct ZeroKitCLI {
         ZeroKit CLI — shadcn/ui + Radix for Native Metal (macOS & iOS)
 
         Commands:
-          swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
+          swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
           swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]
           swift run zerokit diff <Name|Slug> <LocalFile.swift>
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
@@ -412,7 +412,8 @@ struct ZeroKitCLI {
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
         "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
         "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
-        "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"])
+        "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
+        "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
@@ -858,6 +859,7 @@ struct ZeroKitCLI {
         var useRemote = false
         var remoteRef: String = "main"
         var platformArg: String = "macos"
+        var templateArg: String = "window"
         var blueprintArg: String? = nil
         var themeArg: String = "apple"
         var zeroKitPathArg: String? = nil
@@ -879,6 +881,10 @@ struct ZeroKitCLI {
             } else if a == "--platform" {
                 guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --platform.\n", stderr); return 2 }
                 platformArg = args[i + 1]
+                i += 2
+            } else if a == "--template" {
+                guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --template.\n", stderr); return 2 }
+                templateArg = args[i + 1]
                 i += 2
             } else if a == "--blueprint" {
                 guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --blueprint.\n", stderr); return 2 }
@@ -902,7 +908,7 @@ struct ZeroKitCLI {
         }
 
         guard positional.count == 2 else {
-            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
+            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
             return 2
         }
 
@@ -925,6 +931,24 @@ struct ZeroKitCLI {
         guard ["macos", "ios", "both"].contains(platform) else {
             fputs("Invalid --platform '\(platformArg)'. Choose: macos, ios, both.\n", stderr)
             return 2
+        }
+        let template = templateArg.lowercased()
+        guard ["window", "menubar"].contains(template) else {
+            fputs("Invalid --template '\(templateArg)'. Choose: window, menubar.\n", stderr)
+            return 2
+        }
+        if useRemote && template == "menubar", let sem = parseSemver(remoteRef) {
+            if sem.major == 0 && (sem.minor < 2 || (sem.minor == 2 && sem.patch < 1)) {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': --template menubar requires ZeroKit >= 0.2.1 (or --ref main) for ZeroKitPopoverViewController(backdropBlurView:).\n", stderr)
+                return 2
+            }
+        }
+        if template == "menubar" && platform != "macos" {
+            fputs("Template 'menubar' is macOS-only (received --platform \(platform)).\n", stderr)
+            return 2
+        }
+        if template == "menubar" && blueprintArg == nil {
+            blueprintArg = "form-controls"
         }
 
         let appName = positional[0]
@@ -1403,6 +1427,77 @@ struct ZeroKitCLI {
                     func handleKeyDown(_ event: KeyEvent) -> Bool { board.handleKeyDown(event) }
                 }
                 """
+            } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: NSObject, ZeroKitPageController {
+                    let form = FormControlsBlueprint()
+                    let inspector = ZeroKitInspectorOverlay()
+                    var activeTheme: ZeroKitTheme = \(themeExpr)
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    override init() {
+                        super.init()
+                        inspector.onThemeCycle = { [weak self] next in self?.activeTheme = next }
+                        form.onOpenPopUpMenu = { [weak self] anchorRect, options, selectedIndex in
+                            self?.openProfileMenu(anchorRectPt: anchorRect, options: options, selectedIndex: selectedIndex)
+                        }
+                    }
+
+                    private func openProfileMenu(anchorRectPt: CGRect, options: [String], selectedIndex: Int) {
+                        guard let cv = canvasView else { return }
+                        let menu = NSMenu(title: "Display Target")
+                        for (idx, title) in options.enumerated() {
+                            let item = NSMenuItem(title: title, action: #selector(selectProfileItem(_:)), keyEquivalent: "")
+                            item.target = self
+                            item.tag = idx
+                            item.state = (idx == selectedIndex) ? .on : .off
+                            menu.addItem(item)
+                        }
+                        cv.openAnchoredGlassMenu(menu, anchorRectPt: anchorRectPt)
+                    }
+
+                    @objc private func selectProfileItem(_ sender: NSMenuItem) {
+                        form.selectProfile(index: sender.tag)
+                        canvasView?.requestRender(immediateWake: true)
+                    }
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        form.step(dt: dt, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        ctx.theme = activeTheme
+                        ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                        let cardW = min(460, max(280, viewportPt.width - 48))
+                        let cardH = max(120, viewportPt.height - 48)
+                        let cardRect = CGRect(x: (viewportPt.width - cardW) * 0.5, y: 24, width: cardW, height: cardH)
+                        form.draw(into: ctx, boundsPt: cardRect, hoveredID: hoveredID, focusedID: focusedID)
+                        inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
+                        _ = form.handleAction(id: id)
+                    }
+
+                    func handleSliderStep(actionID: String, delta: Int) {
+                        _ = form.handleSliderStep(id: actionID, delta: delta)
+                    }
+
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { form.handlePointerDown(at: pointPt) }
+                    func handlePointerDrag(pointPt: CGPoint) { form.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { form.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        form.scrollY.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool {
+                        if inspector.handleKeyDown(event) { return true }
+                        return form.handleKeyDown(event, focusedID: canvasView?.focusedElementID)
+                    }
+                }
+                """
             } else {
                 let bpNote = chosenBP.map { "// Copied blueprint ready in Sources/\(appName)/Blueprints/\($0.meta.filename)\n" } ?? ""
                 controllerSnippet = """
@@ -1453,7 +1548,209 @@ struct ZeroKitCLI {
             }
 
             let coreImport = hasSharedCore ? "import \(appName)Core\n" : ""
-            let mainSwift = """
+            let mainSwift: String
+            if template == "menubar" {
+                let useFormBP = (chosenBP?.name == "FormControlsBlueprint")
+                let menubarControllerBody: String
+                if useFormBP {
+                    menubarControllerBody = """
+                    @MainActor
+                    final class MenuBarPopoverController: NSObject, ZeroKitPageController {
+                        let form = FormControlsBlueprint(transparentBackdrop: true)
+                        let inspector = ZeroKitInspectorOverlay()
+                        var activeTheme: ZeroKitTheme = \(themeExpr)
+                        weak var popoverVC: ZeroKitPopoverViewController?
+
+                        override init() {
+                            super.init()
+                            inspector.onThemeCycle = { [weak self] next in self?.activeTheme = next }
+                            form.onOpenPopUpMenu = { [weak self] anchorRect, options, selectedIndex in
+                                self?.openProfileMenu(anchorRectPt: anchorRect, options: options, selectedIndex: selectedIndex)
+                            }
+                        }
+
+                        private func openProfileMenu(anchorRectPt: CGRect, options: [String], selectedIndex: Int) {
+                            guard let cv = popoverVC?.canvasView else { return }
+                            let menu = NSMenu(title: "Display Target")
+                            for (idx, title) in options.enumerated() {
+                                let item = NSMenuItem(title: title, action: #selector(selectProfileItem(_:)), keyEquivalent: "")
+                                item.target = self
+                                item.tag = idx
+                                item.state = (idx == selectedIndex) ? .on : .off
+                                menu.addItem(item)
+                            }
+                            cv.openAnchoredGlassMenu(menu, anchorRectPt: anchorRectPt)
+                        }
+
+                        @objc private func selectProfileItem(_ sender: NSMenuItem) {
+                            form.selectProfile(index: sender.tag)
+                            popoverVC?.canvasView?.requestRender(immediateWake: true)
+                        }
+
+                        func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                            let active = form.step(dt: dt, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                            popoverVC?.updatePreferredHeight(form.preferredHeightPt())
+                            return active
+                        }
+
+                        func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                        hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                            ctx.theme = activeTheme
+                            ctx.skipDefaultBackdrop = true
+                            ctx.clearColor = .zero
+                            form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt), hoveredID: hoveredID, focusedID: focusedID)
+                            popoverVC?.updatePreferredHeight(form.lastContentHeightPt)
+                            inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
+                        }
+
+                        func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                            if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
+                            _ = form.handleAction(id: id)
+                        }
+
+                        func handleSliderStep(actionID: String, delta: Int) {
+                            _ = form.handleSliderStep(id: actionID, delta: delta)
+                        }
+
+                        func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+                            form.handlePointerDown(at: pointPt)
+                        }
+
+                        func handlePointerDrag(pointPt: CGPoint) { form.handlePointerDrag(to: pointPt) }
+                        func handlePointerUp(pointPt: CGPoint) { form.handlePointerUp() }
+
+                        func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                            form.scrollY.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
+                        }
+
+                        func handleKeyDown(_ event: KeyEvent) -> Bool {
+                            if event.keyCode == 53 { // Escape dismisses popover cleanly
+                                popoverVC?.requestDismiss()
+                                return true
+                            }
+                            if inspector.handleKeyDown(event) { return true }
+                            return form.handleKeyDown(event, focusedID: popoverVC?.canvasView?.focusedElementID)
+                        }
+                    }
+                    """
+                } else {
+                    let bpNote = chosenBP.map { "// Copied blueprint ready in Sources/\(appName)/Blueprints/\($0.meta.filename)\n" } ?? ""
+                    menubarControllerBody = """
+                    \(bpNote)@MainActor
+                    final class MenuBarPopoverController: ZeroKitPageController {
+                        let inspector = ZeroKitInspectorOverlay()
+                        var activeTheme: ZeroKitTheme = \(themeExpr)
+                        weak var popoverVC: ZeroKitPopoverViewController?
+                        var counter: Int = 0
+
+                        init() {
+                            inspector.onThemeCycle = { [weak self] next in self?.activeTheme = next }
+                        }
+
+                        func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+
+                        func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                        hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                            ctx.theme = activeTheme
+                            ctx.drawsDefaultFocusRing = true
+                            ctx.skipDefaultBackdrop = true
+                            ctx.clearColor = .zero
+                            let ink = ctx.adaptiveGlassVibrancy(primary: true)
+                            let sec = ctx.adaptiveGlassVibrancy(primary: false)
+                            ctx.drawText(\(swiftStringLiteral(appName)), xPt: 18, yPt: 18, role: .semibold, sizePt: 16, color: ink.color, layer: .baseChrome, vibrancy: ink.vibrancy)
+                            ctx.drawText("120 Hz Metal Menu Bar Popover · Clicks: \\(counter)", xPt: 18, yPt: 42, role: .regular, sizePt: 12, color: sec.color, layer: .baseChrome, vibrancy: sec.vibrancy)
+                            let btn = CGRect(x: 18, y: 76, width: 140, height: 32)
+                            let btnInk = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                            ctx.addRect(btn, radiusPt: ctx.themeRadius(8), fill: ctx.palette.accent, layer: .baseChrome)
+                            ctx.drawText("Increment", xPt: Float(btn.minX + 34), yPt: Float(btn.minY + 8), role: .semibold, sizePt: 12.5, color: btnInk, layer: .baseChrome)
+                            ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment", isFocused: focusedID == "btn_inc", cursor: .pointingHand))
+                            inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
+                        }
+
+                        func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                            if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
+                            if id == "btn_inc" { counter += 1 }
+                        }
+
+                        func handleKeyDown(_ event: KeyEvent) -> Bool {
+                            if event.keyCode == 53 { popoverVC?.requestDismiss(); return true }
+                            return inspector.handleKeyDown(event)
+                        }
+                    }
+                    """
+                }
+                let initialHeightExpr = useFormBP ? "controller.form.preferredHeightPt()" : "136"
+                mainSwift = """
+                import AppKit
+                \(coreImport)import ZeroKitCore
+                import ZeroKitMac
+                import simd
+
+                \(menubarControllerBody)
+
+                @MainActor
+                final class MenuBarAppDelegate: NSObject, NSApplicationDelegate {
+                    private var statusItem: NSStatusItem?
+                    private let popover = NSPopover()
+                    private let controller = MenuBarPopoverController()
+                    private var popoverVC: ZeroKitPopoverViewController?
+
+                    func applicationDidFinishLaunching(_ notification: Notification) {
+                        let blurView = ZeroKitBackdropBlurView(
+                            blurRadius: 28,
+                            saturation: 1.45,
+                            backdropScale: 0.5,
+                            reduceTransparencyFallbackColor: NSColor.windowBackgroundColor
+                        )
+                        blurView.tracksLuma = true
+                        blurView.windowServerAware = true
+
+                        let vc = ZeroKitPopoverViewController(
+                            controller: controller,
+                            initialSize: NSSize(width: 348, height: \(initialHeightExpr)),
+                            autoBecomeFirstResponder: true,
+                            behindWindowMode: .transparentOverlay,
+                            hostingPopover: popover,
+                            backdropBlurView: blurView
+                        )
+                        controller.popoverVC = vc
+                        self.popoverVC = vc
+
+                        popover.behavior = .transient
+                        popover.animates = true
+                        popover.contentViewController = vc
+                        popover.contentSize = vc.preferredContentSize
+
+                        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                        if let button = item.button {
+                            button.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: \(swiftStringLiteral(appName)))
+                            button.action = #selector(togglePopover(_:))
+                            button.target = self
+                        }
+                        self.statusItem = item
+                    }
+
+                    @objc private func togglePopover(_ sender: AnyObject?) {
+                        guard let button = statusItem?.button else { return }
+                        if popover.isShown {
+                            popover.performClose(sender)
+                        } else {
+                            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+                            NSApp.activate(ignoringOtherApps: true)
+                        }
+                    }
+                }
+
+                MainActor.assumeIsolated {
+                    let app = NSApplication.shared
+                    app.setActivationPolicy(.accessory)
+                    let delegate = MenuBarAppDelegate()
+                    app.delegate = delegate
+                    app.run()
+                }
+                """
+            } else {
+                mainSwift = """
             import AppKit
             \(coreImport)import ZeroKitCore
             import ZeroKitMac
@@ -1500,6 +1797,7 @@ struct ZeroKitCLI {
                 app.run()
             }
             """
+            }
 
             let sharedCoreSceneSwift = """
             import CoreGraphics
@@ -1612,6 +1910,27 @@ struct ZeroKitCLI {
                         canvas.handlePinch(magnificationDelta: exp2f(delta * 1.55) - 1.0, pointerPt: centerPt)
                         if ended { isPinching = false }
                     }
+                    """
+                } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
+                    return """
+                    public let form = FormControlsBlueprint()
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
+                        form.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                    }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        ctx.theme = \(themeExpr)
+                        let safeRect = CGRect(x: safeArea.left + 8, y: safeArea.top + 8, width: max(220, viewportPt.width - safeArea.left - safeArea.right - 16), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom - 16))
+                        form.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) { _ = form.handleAction(id: id) }
+                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool { form.handleTouchBegan(at: pointPt) }
+                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) { form.handleTouchMoved(to: pointPt) }
+                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) { form.handleTouchEnded() }
+                    public func handleAccessibilityIncrement(id: String) { _ = form.handleSliderStep(id: id, delta: 1) }
+                    public func handleAccessibilityDecrement(id: String) { _ = form.handleSliderStep(id: id, delta: -1) }
                     """
                 } else if hasSharedCore {
                     return """
@@ -1750,7 +2069,7 @@ struct ZeroKitCLI {
             }
             try writeFileNoFollow(Data(agentsMD.utf8), to: agentsFile, force: force)
 
-            print("Scaffolded ZeroKit app '\(appName)' (\(platform)) at \(destRoot.path)")
+            print("Scaffolded ZeroKit app '\(appName)' (\(platform), template: \(template)) at \(destRoot.path)")
             if let bp = chosenBP {
                 print("  Blueprint: \(bp.name) (owned in \(bpRelDir)/\(bp.meta.filename))")
             }

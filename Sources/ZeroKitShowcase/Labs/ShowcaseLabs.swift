@@ -3598,6 +3598,12 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
+    public func handleSliderStep(actionID: String, delta: Int) {
+        if activeTab == .blueprints && !showCommandPalette {
+            _ = lab15Blueprints.handleSliderStep(actionID: actionID, delta: delta)
+        }
+    }
+
     public func runAgentHeadlessSnapshot() {
         guard let cv = canvasView else { return }
         let t0 = CACurrentMediaTime()
@@ -3926,7 +3932,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
         if activeTab == .blueprints && !showCommandPalette {
-            if lab15Blueprints.handleKeyDown(event) {
+            if lab15Blueprints.handleKeyDown(event, focusedID: canvasView?.focusedElementID) {
                 return true
             }
         }

@@ -2,6 +2,14 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.2.1] — 2026-12-25
+
+- **Blueprint #15 (`FormControlsBlueprint`):** Added copy-and-own pure-`ZeroKitCore` native form controls & spring-animated `DisclosureCard` (grouped `FormCard`, `Spring1D` + `ZeroKitOKLab` toggles, continuous/stepped slider with VoiceOver `handleSliderStep`, spring-gliding segmented picker, PopUp trigger exposing `lastPopUpAnchorRectPt`, primary/secondary/destructive buttons, bounded vertical `ScrollAxisState` with focus auto-scroll, and automatic `ctx.drawsDefaultFocusRing`). Also live in `ZeroKitShowcase`'s **Blueprints** gallery.
+- **Menu Bar + Popover Starter (`zerokit init --template menubar`):** Scaffolds a standalone compiling 120 Hz Metal macOS menu bar utility wiring `NSStatusBar` + `NSPopover`, `ZeroKitPopoverViewController(backdropBlurView:)`, live `ZeroKitBackdropBlurView(tracksLuma: true, windowServerAware: true)`, anchored pure-Metal menus (`openAnchoredGlassMenu`), dynamic popover height sync, and an owned copy of `FormControlsBlueprint`.
+- **`ZeroKitPopoverViewController(backdropBlurView:)`:** Optionally mounts `ZeroKitBackdropBlurView` directly behind `ZeroKitCanvasView` inside a container view and automatically forwards `tracksLuma` luminance readings to `canvasView.setExternalBehindWindowLuma(...)`.
+- **`LiquidGlassMorphField` & Lab 7 Polish:** Fixed bottom drop-shadow clipping via asymmetric Mode 10 shadow-aware auto-bounds (`>= 40 pt` bottom padding) and made both `Multi-Field SDF #1` and `Field #2` interactive with expanding luminous capillary ripples.
+- **Xcode 26.3 CI Hardening:** Broke 4 chained `SIMD4<Float>` / SwiftUI `ForEach` expressions to prevent Swift type-checker timeouts on `macos-15` runners, fixed `zerokit doctor --json` schema parsing, added workflow concurrency cancellation, and hardened GPU-less CI test fallbacks.
+
 ## [0.2.0] — 2026-12-25
 
 ZeroKit `v0.2.0` establishes ZeroKit's positioning as **Radix + shadcn/ui for Native Metal (macOS & iOS)**: a shared, zero-framework GPU & behavioral core (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS` + `ZeroKitTestKit`) paired with copy-and-own pure-`ZeroKitCore` blueprints (`ZeroKitRecipes` + `zerokit` CLI), battle-tested across both `ZeroKitShowcase` and production shipping apps.
