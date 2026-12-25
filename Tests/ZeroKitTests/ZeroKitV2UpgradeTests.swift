@@ -3938,8 +3938,26 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             stillMoving = unified.step(dt: 1.0 / 120.0, viewportPt: CGSize(width: 720, height: 420), now: 0)
             if !stillMoving { break }
         }
-        XCTAssertGreaterThan(steppedFrames, 5, "Toggling switch & disclosure must animate over multiple frames before settling")
+        if harness.canvasView.reduceMotion {
+            XCTAssertEqual(steppedFrames, 1, "When OS Reduce Motion is enabled, switch & disclosure must snap immediately in 1 step")
+        } else {
+            XCTAssertGreaterThan(steppedFrames, 5, "Toggling switch & disclosure must animate over multiple frames before settling")
+        }
         XCTAssertFalse(stillMoving, "ZeroKitControlStateStore springs must settle cleanly to 0 Hz idle")
+
+        // Deterministic Reduce-Motion=false spring verification independent of host OS accessibility settings
+        let detStore = ZeroKitControlStateStore()
+        _ = detStore.spring(id: "det_sw", target: 0, reduceMotion: false)
+        _ = detStore.spring(id: "det_sw", target: 1, reduceMotion: false)
+        var detFrames = 0
+        var detMoving = true
+        for _ in 0..<240 {
+            detFrames += 1
+            detMoving = detStore.step(dt: 1.0 / 120.0)
+            if !detMoving { break }
+        }
+        XCTAssertGreaterThan(detFrames, 5, "ZeroKitControlStateStore must animate over multiple frames when reduceMotion=false")
+        XCTAssertFalse(detMoving, "ZeroKitControlStateStore must settle cleanly to 0 Hz idle")
     }
 
     func testWave21FrameTimingRingExactMissedVSyncAccounting() {
