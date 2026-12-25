@@ -760,7 +760,10 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 el.accessibilityLabel = region.label
                 el.accessibilityValue = region.value
                 el.accessibilityHint = region.help
-                el.accessibilityFrameInContainerSpace = region.rectPt
+                let boundsPt = region.screenBoundingRectPt
+                let visibleFrame = region.clipRectPt.map { boundsPt.intersection($0) } ?? boundsPt
+                guard !visibleFrame.isNull, visibleFrame.width >= 1, visibleFrame.height >= 1 else { continue }
+                el.accessibilityFrameInContainerSpace = visibleFrame
                 if let actions = controller?.accessibilityCustomActions(for: region.actionID), !actions.isEmpty {
                     let expectedEpoch = controllerEpoch
                     let targetActionID = region.actionID

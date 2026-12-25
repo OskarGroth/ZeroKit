@@ -810,6 +810,9 @@ public struct HitRegion: Sendable {
     public let roleDescription: String?
     public let bodyPivotPt: CGPoint
     public let bodyAngleRad: Float
+    public let bodyScale: Float
+    /// Optional local-space (pre-rigid-body-transform) clip rect preserved through rotation.
+    public let localClipRectPt: CGRect?
     /// Optional corner radius override for `RenderContext.drawsDefaultFocusRing` (`nil` = auto).
     public let focusRingCornerRadiusPt: Float?
     /// When `true`, skips `RenderContext.drawsDefaultFocusRing` even if `isFocused == true` (for controls drawing a custom ring).
@@ -842,6 +845,8 @@ public struct HitRegion: Sendable {
         roleDescription: String? = nil,
         bodyPivotPt: CGPoint = .zero,
         bodyAngleRad: Float = 0,
+        bodyScale: Float = 1.0,
+        localClipRectPt: CGRect? = nil,
         focusRingCornerRadiusPt: Float? = nil,
         suppressDefaultFocusRing: Bool = false,
         focusRingLayer: RenderLayer? = nil
@@ -867,51 +872,73 @@ public struct HitRegion: Sendable {
         self.roleDescription = roleDescription
         self.bodyPivotPt = bodyPivotPt
         self.bodyAngleRad = bodyAngleRad
+        self.bodyScale = bodyScale.isFinite ? max(0, bodyScale) : 1.0
+        self.localClipRectPt = localClipRectPt
         self.focusRingCornerRadiusPt = focusRingCornerRadiusPt
         self.suppressDefaultFocusRing = suppressDefaultFocusRing
         self.focusRingLayer = focusRingLayer
     }
 
-    /// Exact point hit-test accounting for optional 2D rigid-body rotation (`bodyAngleRad` around `bodyPivotPt`).
+    /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.
     public func containsScreenPoint(_ pointPt: CGPoint) -> Bool {
-        if abs(bodyAngleRad) <= 1e-5 {
+        guard bodyScale > 0.001 else { return false }
+        let hasAngle = abs(bodyAngleRad) > 1e-5
+        let hasScale = abs(bodyScale - 1.0) > 1e-4
+        if !hasAngle && !hasScale {
+            if let lc = localClipRectPt, !lc.contains(pointPt) { return false }
             return rectPt.contains(pointPt)
         }
-        let dx = Float(pointPt.x - bodyPivotPt.x)
-        let dy = Float(pointPt.y - bodyPivotPt.y)
-        let c = cosf(-bodyAngleRad)
-        let s = sinf(-bodyAngleRad)
+        let invScale: Float = 1.0 / bodyScale
+        let dx = Float(pointPt.x - bodyPivotPt.x) * invScale
+        let dy = Float(pointPt.y - bodyPivotPt.y) * invScale
+        let c = hasAngle ? cosf(-bodyAngleRad) : 1.0
+        let s = hasAngle ? sinf(-bodyAngleRad) : 0.0
         let localPt = CGPoint(
             x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
             y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
         )
+        if let lc = localClipRectPt, !lc.contains(localPt) { return false }
         return rectPt.contains(localPt)
     }
 
-    /// Screen-space center of this hit region after any 2D rigid-body rotation.
+    /// Screen-space center of this hit region after any 2D rigid-body rotation and uniform scale.
     public var screenCenterPt: CGPoint {
         let mid = CGPoint(x: rectPt.midX, y: rectPt.midY)
-        if abs(bodyAngleRad) <= 1e-5 { return mid }
-        let dx = Float(mid.x - bodyPivotPt.x)
-        let dy = Float(mid.y - bodyPivotPt.y)
-        let c = cosf(bodyAngleRad)
-        let s = sinf(bodyAngleRad)
+        let hasAngle = abs(bodyAngleRad) > 1e-5
+        let hasScale = abs(bodyScale - 1.0) > 1e-4
+        if !hasAngle && !hasScale { return mid }
+        let dx = Float(mid.x - bodyPivotPt.x) * bodyScale
+        let dy = Float(mid.y - bodyPivotPt.y) * bodyScale
+        let c = hasAngle ? cosf(bodyAngleRad) : 1.0
+        let s = hasAngle ? sinf(bodyAngleRad) : 0.0
         return CGPoint(
             x: bodyPivotPt.x + CGFloat(dx * c - dy * s),
             y: bodyPivotPt.y + CGFloat(dx * s + dy * c)
         )
     }
 
-    /// Screen-space axis-aligned bounding box of this hit region after any 2D rigid-body rotation (used by VoiceOver/AX frames).
+    /// Screen-space axis-aligned bounding box of this hit region after any 2D rigid-body rotation & uniform scale (used by VoiceOver/AX frames).
     public var screenBoundingRectPt: CGRect {
-        if abs(bodyAngleRad) <= 1e-5 { return rectPt }
-        let c = CGFloat(cosf(bodyAngleRad))
-        let s = CGFloat(sinf(bodyAngleRad))
+        guard bodyScale > 0.001 else { return .zero }
+        let effectiveLocalRect: CGRect
+        if let lc = localClipRectPt {
+            let inter = rectPt.intersection(lc)
+            if inter.isNull || inter.isEmpty { return .zero }
+            effectiveLocalRect = inter
+        } else {
+            effectiveLocalRect = rectPt
+        }
+        let hasAngle = abs(bodyAngleRad) > 1e-5
+        let hasScale = abs(bodyScale - 1.0) > 1e-4
+        if !hasAngle && !hasScale { return effectiveLocalRect }
+        let sc = CGFloat(bodyScale)
+        let c = (hasAngle ? CGFloat(cosf(bodyAngleRad)) : 1.0) * sc
+        let s = (hasAngle ? CGFloat(sinf(bodyAngleRad)) : 0.0) * sc
         let corners = [
-            CGPoint(x: rectPt.minX, y: rectPt.minY),
-            CGPoint(x: rectPt.maxX, y: rectPt.minY),
-            CGPoint(x: rectPt.maxX, y: rectPt.maxY),
-            CGPoint(x: rectPt.minX, y: rectPt.maxY)
+            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.minY),
+            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.minY),
+            CGPoint(x: effectiveLocalRect.maxX, y: effectiveLocalRect.maxY),
+            CGPoint(x: effectiveLocalRect.minX, y: effectiveLocalRect.maxY)
         ]
         var minX = CGFloat.greatestFiniteMagnitude
         var minY = CGFloat.greatestFiniteMagnitude
@@ -1164,12 +1191,23 @@ public struct RenderScene {
     public let externalGlassBackdropOffsetPx: SIMD2<Float>
     public let externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float>
     public let requiresOffscreenSceneTexture: Bool
+    public let atlasGeneration: UInt64
     public let userPayload: AnyObject?
     public let retainedFrameRefs: [AnyObject]
 
     public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty }
     public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
     public var hasActiveAnimations: Bool { isAnimating }
+    /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).
+    public var hasRetainedGeometry: Bool {
+        let n = RenderLayer.allCases.count
+        return layerUI.count == n &&
+            layerUIVibrancy.count == n &&
+            layerCards.count == n &&
+            layerGlyphs.count == n &&
+            layerVibrantLighterGlyphs.count == n &&
+            layerVibrantDarkerGlyphs.count == n
+    }
 
     public var totalUIInstances: Int { cachedTotalUIInstances }
     public var totalCards: Int { cachedTotalCards }
@@ -1613,15 +1651,44 @@ public final class RenderContext {
     }
 
     @inline(__always)
+    /// Active scoped clip rectangle set by `withClip(_:_:)` (automatically intersected with explicit `clipPt:` and `HitRegion.clipRectPt`).
+    public private(set) var activeClipPt: CGRect? = nil
+    /// Active scoped opacity multiplier set by `withOpacity(_:_:)` (multiplied into every emitted UI, card, text, and symbol draw call).
+    public private(set) var activeOpacity: Float = 1.0
+
     private func appendUI(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer) {
+        var finalInst = inst
+        if activeOpacity < 0.9999 {
+            finalInst.params0.w *= activeOpacity
+            if finalInst.params0.w <= 0.002 { return }
+        }
         let idx = layer.rawValue
-        layerUI[idx].append(inst)
+        layerUI[idx].append(finalInst)
         layerUIVibrancy[idx].append(vibrancy)
     }
 
     /// Registers a screen-space pixel rect that requires Pass 1's variable-blur pyramid (for host shader extensions).
     public func registerGlassBandPx(_ rectPx: SIMD4<Float>) {
         rawGlassRectsPx.append(rectPx)
+    }
+
+    /// Intersects `rectPx` with `clipPx` before appending to `rawGlassRectsPx`; returns `false` if completely clipped out.
+    @inline(__always)
+    private func appendClippedGlassBandPx(_ rectPx: SIMD4<Float>, clipPx: SIMD4<Float>) -> Bool {
+        if clipPx.z > 0 {
+            if clipPx.x < -500_000 { return false }
+            let clipH = abs(clipPx.w)
+            guard clipH > 0 else { return false }
+            let x0 = max(rectPx.x, clipPx.x)
+            let y0 = max(rectPx.y, clipPx.y)
+            let x1 = min(rectPx.x + rectPx.z, clipPx.x + clipPx.z)
+            let y1 = min(rectPx.y + rectPx.w, clipPx.y + clipH)
+            if x1 <= x0 || y1 <= y0 { return false }
+            rawGlassRectsPx.append(SIMD4<Float>(x0, y0, x1 - x0, y1 - y0))
+            return true
+        }
+        rawGlassRectsPx.append(rectPx)
+        return true
     }
 
     /// Sets the premultiplied opacity of the living backdrop (`0.0` = fully transparent for behind-window desktop glass).
@@ -1687,11 +1754,19 @@ public final class RenderContext {
         bottomFadePt: Float = 0,
         bottomCutoffPt: Float = 0
     ) {
-        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
+        let effOpacity = opacity * activeOpacity
+        guard rectPt.width > 1, rectPt.height > 1, effOpacity > 0.002 else { return }
+        var effectiveRectPt = rectPt
+        if let clip = activeClipPt {
+            if clip.isNull || clip.isEmpty || clip.width <= 0 || clip.height <= 0 { return }
+            let inter = rectPt.intersection(clip)
+            if inter.isNull || inter.width <= 1 || inter.height <= 1 { return }
+            effectiveRectPt = inter
+        }
         cutouts.append(BehindWindowCutout(
-            rectPx: toPx(rectPt),
+            rectPx: toPx(effectiveRectPt),
             radiusPx: radiusPt * scale,
-            opacity: max(0, min(1, opacity)),
+            opacity: max(0, min(1, effOpacity)),
             bottomFadePx: max(0, bottomFadePt) * scale,
             bottomCutoffPx: max(0, bottomCutoffPt) * scale
         ))
@@ -1829,6 +1904,8 @@ public final class RenderContext {
         drawsDefaultFocusRing = false
         focusRingColor = nil
         defaultFocusRingLayer = .overlay
+        activeClipPt = nil
+        activeOpacity = 1.0
         isAnimating = false
     }
 
@@ -1838,6 +1915,31 @@ public final class RenderContext {
         let prev = activeLayer
         activeLayer = layer
         defer { activeLayer = prev }
+        body()
+    }
+
+    /// Temporarily intersects `clipPt` with any active clip for ALL enclosed primitives, text, symbols, cards, and `HitRegion`s.
+    @inline(__always)
+    public func withClip(_ clipPt: CGRect?, _ body: () -> Void) {
+        let prev = activeClipPt
+        if let c = clipPt {
+            if let existing = prev {
+                activeClipPt = (existing.isNull || c.isNull) ? .null : existing.intersection(c)
+            } else {
+                activeClipPt = c
+            }
+        }
+        defer { activeClipPt = prev }
+        body()
+    }
+
+    /// Temporarily multiplies `opacity` into ALL enclosed UI rects, Liquid Glass, shadows, cards, Retina text, and SF Symbols.
+    @inline(__always)
+    public func withOpacity(_ alpha: Float, _ body: () -> Void) {
+        let clamped = alpha.isFinite ? max(0, min(1, alpha)) : 0
+        let prev = activeOpacity
+        activeOpacity = prev * clamped
+        defer { activeOpacity = prev }
         body()
     }
 
@@ -1857,6 +1959,7 @@ public final class RenderContext {
         let prevPrefix = subCanvasActionPrefix
         let prevViewport = viewportPt
         let prevLayer = activeLayer
+        let prevClip = activeClipPt
         let prevLead = leadingSafeAreaPt
         let prevTrail = trailingSafeAreaPt
         let prevTop = topSafeAreaPt
@@ -1864,6 +1967,9 @@ public final class RenderContext {
         subCanvasOffsetPt = CGPoint(x: prevOffset.x + offsetPt.x, y: prevOffset.y + offsetPt.y)
         subCanvasZOrderOffset = prevZOrder + zOrderOffset
         subCanvasRemapToShell = prevRemap || remapToShell
+        if let c = prevClip, !c.isNull, !c.isEmpty, offsetPt != .zero {
+            activeClipPt = c.offsetBy(dx: -offsetPt.x, dy: -offsetPt.y)
+        }
         if let actionPrefix {
             subCanvasActionPrefix = (prevPrefix ?? "") + actionPrefix
         }
@@ -1880,6 +1986,7 @@ public final class RenderContext {
             subCanvasActionPrefix = prevPrefix
             viewportPt = prevViewport
             activeLayer = prevLayer
+            activeClipPt = prevClip
             leadingSafeAreaPt = prevLead
             trailingSafeAreaPt = prevTrail
             topSafeAreaPt = prevTop
@@ -2193,9 +2300,10 @@ public final class RenderContext {
         var outLayerUIVibrancy = layerUIVibrancy
         if drawsDefaultFocusRing {
             let minModalZ = activeModalMinZOrder
-            for r in hitRegions where r.isFocused && r.isEnabled && r.isInteractive && !r.suppressDefaultFocusRing {
+            for r in hitRegions where r.isFocused && r.isEnabled && r.isInteractive && !r.suppressDefaultFocusRing && r.bodyScale > 0.001 {
                 if let minModalZ, r.zOrder < minModalZ { continue }
-                let targetRect = abs(r.bodyAngleRad) > 1e-5 ? r.screenBoundingRectPt : r.rectPt
+                let targetRect = (abs(r.bodyAngleRad) > 1e-5 || abs(r.bodyScale - 1.0) > 1e-4 || r.localClipRectPt != nil) ? r.screenBoundingRectPt : r.rectPt
+                guard targetRect.width > 1 && targetRect.height > 1 else { continue }
                 if let clip = r.clipRectPt {
                     let visible = targetRect.intersection(clip)
                     if visible.isNull || visible.width <= 1 || visible.height <= 1 { continue }
@@ -2259,6 +2367,7 @@ public final class RenderContext {
             externalGlassBackdropOffsetPx: externalGlassBackdropOffsetPx,
             externalGlassBackdropOpaqueFallbackRGB: externalGlassBackdropOpaqueFallbackRGB,
             requiresOffscreenSceneTexture: requiresOffscreenSceneTexture,
+            atlasGeneration: atlas.generation,
             userPayload: userPayload,
             retainedFrameRefs: retainedFrameRefs
         )
@@ -2273,16 +2382,28 @@ public final class RenderContext {
     public var currentHitRegions: [HitRegion] { hitRegions }
 
     public func registerHit(_ region: HitRegion) {
+        let effectiveClip: CGRect?
+        if let activeClip = activeClipPt {
+            if let regClip = region.clipRectPt {
+                effectiveClip = (activeClip.isNull || regClip.isNull) ? .null : activeClip.intersection(regClip)
+            } else {
+                effectiveClip = activeClip
+            }
+        } else {
+            effectiveClip = region.clipRectPt
+        }
         let capturedFocusLayer: RenderLayer? = region.focusRingLayer.map { resolvedLayer($0, defaultLayer: defaultFocusRingLayer) }
             ?? (subCanvasRemapToShell ? resolvedLayer(defaultFocusRingLayer, defaultLayer: defaultFocusRingLayer) : nil)
-        if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil && capturedFocusLayer == region.focusRingLayer {
+        let suppressRing = region.suppressDefaultFocusRing || activeOpacity <= 0.002
+        if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil && capturedFocusLayer == region.focusRingLayer && effectiveClip == region.clipRectPt && suppressRing == region.suppressDefaultFocusRing {
             hitRegions.append(region)
             return
         }
         let dx = subCanvasOffsetPt.x
         let dy = subCanvasOffsetPt.y
         let translatedRect = region.rectPt.offsetBy(dx: dx, dy: dy)
-        let translatedClip = region.clipRectPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
+        let translatedClip = effectiveClip.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
+        let translatedLocalClip = region.localClipRectPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
         let p = subCanvasActionPrefix ?? ""
         hitRegions.append(HitRegion(
             id: p.isEmpty ? region.id : (p + region.id),
@@ -2306,8 +2427,10 @@ public final class RenderContext {
             roleDescription: region.roleDescription,
             bodyPivotPt: CGPoint(x: region.bodyPivotPt.x + dx, y: region.bodyPivotPt.y + dy),
             bodyAngleRad: region.bodyAngleRad,
+            bodyScale: region.bodyScale,
+            localClipRectPt: translatedLocalClip,
             focusRingCornerRadiusPt: region.focusRingCornerRadiusPt,
-            suppressDefaultFocusRing: region.suppressDefaultFocusRing,
+            suppressDefaultFocusRing: suppressRing,
             focusRingLayer: capturedFocusLayer
         ))
     }
@@ -2365,8 +2488,20 @@ public final class RenderContext {
     }
 
     @inline(__always)
+    private func effectiveClipPt(_ clipPt: CGRect?) -> CGRect? {
+        switch (activeClipPt, clipPt) {
+        case (nil, nil): return nil
+        case (let a?, nil): return a
+        case (nil, let b?): return b
+        case (let a?, let b?):
+            if a.isNull || b.isNull { return .null }
+            return a.intersection(b)
+        }
+    }
+
+    @inline(__always)
     public func toClipPx(_ clipPt: CGRect?) -> SIMD4<Float> {
-        guard let c = clipPt else { return .zero }
+        guard let c = effectiveClipPt(clipPt) else { return .zero }
         // CRITICAL: A non-nil empty/null clip rect (e.g. from `cardRect.intersection(viewport)` when scrolled offscreen)
         // MUST reject all fragments rather than collapsing to `.zero` (which the shader treats as unclipped!).
         if c.isNull || c.isEmpty || c.width <= 0 || c.height <= 0 {
@@ -2401,18 +2536,22 @@ public final class RenderContext {
         body()
     }
 
-    /// Applies a 2D rigid-body translation + rotation around `pivotPt` to ALL GPU primitives
-    /// (UI rects, Liquid Glass, shadows, cards, Retina glyphs) AND clickable `HitRegion`s emitted
-    /// inside `body`, keeping live UI components 100% interactive even while tumbling across the screen!
+    /// Applies a 2D similarity transform (translation + rotation + uniform GPU scale around `pivotPt`)
+    /// to ALL GPU primitives (UI rects, Liquid Glass, shadows, cards, Retina glyphs) AND clickable
+    /// `HitRegion`s emitted inside `body`, keeping live UI components 100% interactive with zero
+    /// `GlyphAtlas` size-churn or CoreText hinting jitter.
     public func withRigidBody(
-        offsetPt: CGPoint,
+        offsetPt: CGPoint = .zero,
         pivotPt: CGPoint,
-        angleRad: Float,
+        angleRad: Float = 0,
+        scale rigidScale: Float = 1.0,
         _ body: () -> Void
     ) {
+        let safeScale: Float = rigidScale.isFinite ? max(0, rigidScale) : 1.0
         let hasOffset = abs(offsetPt.x) > 0.001 || abs(offsetPt.y) > 0.001
         let hasAngle = abs(angleRad) > 1e-4
-        guard hasOffset || hasAngle else {
+        let hasScale = abs(safeScale - 1.0) > 1e-4
+        guard hasOffset || hasAngle || hasScale else {
             body()
             return
         }
@@ -2422,64 +2561,210 @@ public final class RenderContext {
         let vlStarts = layerVibrantLighterGlyphs.map { $0.map(\.count) }
         let vdStarts = layerVibrantDarkerGlyphs.map { $0.map(\.count) }
         let glassStart = rawGlassRectsPx.count
+        let cutoutStart = cutouts.count
         let hitStart = hitRegions.count
 
-        body()
+        // Preserve any outer scoped clip in screen space so `withClip { withRigidBody(...) { ... } }`
+        // clips the transformed result accurately without rotating/scaling the outer clip box.
+        let outerClipPt = activeClipPt
+        let outerClipPx: SIMD4<Float> = (outerClipPt != nil) ? toClipPx(nil) : .zero
+        let outerClipScreenPt: CGRect? = outerClipPt.map { c in
+            if c.isNull || c.isEmpty || c.width <= 0 || c.height <= 0 { return .null }
+            return (subCanvasOffsetPt == .zero) ? c : c.offsetBy(dx: subCanvasOffsetPt.x, dy: subCanvasOffsetPt.y)
+        }
+        activeClipPt = nil
+        do {
+            defer { activeClipPt = outerClipPt }
+            body()
+        }
+
+        // Scale <= 0.001 collapses geometry to invisible: prune emitted primitives & hits cleanly.
+        if safeScale <= 0.001 {
+            for l in 0..<layerUI.count {
+                if layerUI[l].count > uiStarts[l] {
+                    layerUI[l].removeLast(layerUI[l].count - uiStarts[l])
+                    layerUIVibrancy[l].removeLast(layerUIVibrancy[l].count - uiStarts[l])
+                }
+                if layerCards[l].count > cardStarts[l] {
+                    layerCards[l].removeLast(layerCards[l].count - cardStarts[l])
+                }
+                func pruneGlyphPages(_ pages: inout [[GlyphInstanceGPU]], starts: [Int]) {
+                    for p in 0..<pages.count {
+                        let s = p < starts.count ? starts[p] : 0
+                        if pages[p].count > s {
+                            pages[p].removeLast(pages[p].count - s)
+                        }
+                    }
+                }
+                pruneGlyphPages(&layerGlyphs[l], starts: glyphStarts[l])
+                pruneGlyphPages(&layerVibrantLighterGlyphs[l], starts: vlStarts[l])
+                pruneGlyphPages(&layerVibrantDarkerGlyphs[l], starts: vdStarts[l])
+            }
+            if rawGlassRectsPx.count > glassStart {
+                rawGlassRectsPx.removeLast(rawGlassRectsPx.count - glassStart)
+            }
+            if cutouts.count > cutoutStart {
+                cutouts.removeLast(cutouts.count - cutoutStart)
+            }
+            if hitRegions.count > hitStart {
+                hitRegions.removeLast(hitRegions.count - hitStart)
+            }
+            return
+        }
 
         let dxPx = Float(offsetPt.x) * scale
         let dyPx = Float(offsetPt.y) * scale
-        let newPivotPt = CGPoint(x: pivotPt.x + offsetPt.x, y: pivotPt.y + offsetPt.y)
-        let pivPx = SIMD2<Float>(Float(newPivotPt.x) * scale, Float(newPivotPt.y) * scale)
+        let newPivotScreenPt = CGPoint(
+            x: pivotPt.x + offsetPt.x + subCanvasOffsetPt.x,
+            y: pivotPt.y + offsetPt.y + subCanvasOffsetPt.y
+        )
+        let pivPx = SIMD2<Float>(Float(newPivotScreenPt.x) * scale, Float(newPivotScreenPt.y) * scale)
         let sinA = hasAngle ? sinf(angleRad) : 0
         let cosA = hasAngle ? cosf(angleRad) : 1
-        let xf = SIMD4<Float>(pivPx.x, pivPx.y, sinA, cosA)
+        let mSin = sinA * safeScale
+        let mCos = cosA * safeScale
+        let xf = SIMD4<Float>(pivPx.x, pivPx.y, mSin, mCos)
+        let hasLinearTransform = hasAngle || hasScale
 
+        @inline(__always)
+        func composeTransform(existingXform: SIMD4<Float>) -> (dx: Float, dy: Float, xform: SIMD4<Float>) {
+            let innerHasLinear = abs(existingXform.z) > 1e-5 || abs(existingXform.w - 1.0) > 1e-5
+            if !innerHasLinear {
+                return (dxPx, dyPx, hasLinearTransform ? xf : existingXform)
+            }
+            if !hasLinearTransform {
+                return (dxPx, dyPx, SIMD4<Float>(existingXform.x + dxPx, existingXform.y + dyPx, existingXform.z, existingXform.w))
+            }
+            // Exact closed-form composition of 2D similarity transforms:
+            // P_new = P2 + M2 * (P1 + d - P2), M_new = M2 * M1, rectShift = P_new - P1.
+            let rx = (existingXform.x + dxPx) - pivPx.x
+            let ry = (existingXform.y + dyPx) - pivPx.y
+            let pNewX = pivPx.x + rx * mCos - ry * mSin
+            let pNewY = pivPx.y + rx * mSin + ry * mCos
+            let cNew = mCos * existingXform.w - mSin * existingXform.z
+            let sNew = mSin * existingXform.w + mCos * existingXform.z
+            return (pNewX - existingXform.x, pNewY - existingXform.y, SIMD4<Float>(pNewX, pNewY, sNew, cNew))
+        }
+
+        @inline(__always)
+        func transformAndIntersectClipPx(_ innerClipPx: SIMD4<Float>, composedDx: Float, composedDy: Float) -> SIMD4<Float> {
+            if innerClipPx.z > 0 && innerClipPx.x < -500_000 {
+                return innerClipPx
+            }
+            if outerClipPx.z > 0 && outerClipPx.x < -500_000 {
+                return outerClipPx
+            }
+            if innerClipPx.z > 0 && innerClipPx.w < 0 {
+                // Already encoded as a local-space (pre-xform) clip from a nested rotated rigid body:
+                // translate with rect.xy so it remains glued through arbitrary outer transforms.
+                return SIMD4<Float>(innerClipPx.x + composedDx, innerClipPx.y + composedDy, innerClipPx.z, innerClipPx.w)
+            }
+            if innerClipPx.z > 0 && hasAngle {
+                // Encode rotated inner clip in local (pre-xform) pixel coordinates using negative height sentinel.
+                return SIMD4<Float>(innerClipPx.x + composedDx, innerClipPx.y + composedDy, innerClipPx.z, -innerClipPx.w)
+            }
+            var transformed: SIMD4<Float> = .zero
+            if innerClipPx.z > 0 {
+                let tx = innerClipPx.x + dxPx
+                let ty = innerClipPx.y + dyPx
+                if hasScale {
+                    transformed = SIMD4<Float>(
+                        pivPx.x + (tx - pivPx.x) * safeScale,
+                        pivPx.y + (ty - pivPx.y) * safeScale,
+                        innerClipPx.z * safeScale,
+                        innerClipPx.w * safeScale
+                    )
+                } else {
+                    transformed = SIMD4<Float>(tx, ty, innerClipPx.z, innerClipPx.w)
+                }
+            }
+            if outerClipPx.z <= 0 {
+                return transformed
+            }
+            if transformed.z <= 0 {
+                return outerClipPx
+            }
+            let x0 = max(transformed.x, outerClipPx.x)
+            let y0 = max(transformed.y, outerClipPx.y)
+            let x1 = min(transformed.x + transformed.z, outerClipPx.x + outerClipPx.z)
+            let y1 = min(transformed.y + transformed.w, outerClipPx.y + outerClipPx.w)
+            if x1 <= x0 || y1 <= y0 {
+                return SIMD4<Float>(-1_000_000, -1_000_000, 1, 1)
+            }
+            return SIMD4<Float>(x0, y0, x1 - x0, y1 - y0)
+        }
+
+        var shiftedLiquidFieldIndices = Set<Int>()
         for l in 0..<layerUI.count {
             if uiStarts[l] < layerUI[l].count {
                 for i in uiStarts[l]..<layerUI[l].count {
-                    layerUI[l][i].rect.x += dxPx
-                    layerUI[l][i].rect.y += dyPx
-                    if layerUI[l][i].params0.z > 10.5 {
+                    let composed = composeTransform(existingXform: layerUI[l][i].xform)
+                    layerUI[l][i].rect.x += composed.dx
+                    layerUI[l][i].rect.y += composed.dy
+                    let modeVal = layerUI[l][i].params0.z
+                    if modeVal > 10.5 {
                         let subMode = layerUI[l][i].params4.x
-                        layerUI[l][i].params2.x += dxPx
-                        layerUI[l][i].params2.y += dyPx
+                        layerUI[l][i].params2.x += composed.dx
+                        layerUI[l][i].params2.y += composed.dy
                         if subMode < 0.5 {
-                            layerUI[l][i].params2.z += dxPx
-                            layerUI[l][i].params2.w += dyPx
+                            layerUI[l][i].params2.z += composed.dx
+                            layerUI[l][i].params2.w += composed.dy
                         } else if subMode > 2.5 {
-                            layerUI[l][i].params2.z += dxPx
-                            layerUI[l][i].params2.w += dyPx
-                            layerUI[l][i].params3.x += dxPx
-                            layerUI[l][i].params3.y += dyPx
+                            layerUI[l][i].params2.z += composed.dx
+                            layerUI[l][i].params2.w += composed.dy
+                            layerUI[l][i].params3.x += composed.dx
+                            layerUI[l][i].params3.y += composed.dy
                         } else if subMode > 1.5 {
-                            layerUI[l][i].params2.z += dxPx
-                            layerUI[l][i].params2.w += dyPx
-                            layerUI[l][i].params3.x += dyPx
-                            layerUI[l][i].params3.y += dyPx
-                            layerUI[l][i].params3.z += dyPx
+                            layerUI[l][i].params2.z += composed.dx
+                            layerUI[l][i].params2.w += composed.dy
+                            layerUI[l][i].params3.x += composed.dy
+                            layerUI[l][i].params3.y += composed.dy
+                            layerUI[l][i].params3.z += composed.dy
+                        }
+                    } else if modeVal > 3.5 && modeVal < 4.5 {
+                        // Mode 4 metaball evaluates SDF in local pixel space (rect.xy + localTopLeft)
+                        layerUI[l][i].params2.x += composed.dx
+                        layerUI[l][i].params2.y += composed.dy
+                        layerUI[l][i].params3.x += composed.dx
+                        layerUI[l][i].params3.y += composed.dy
+                    } else if modeVal > 9.5 && modeVal < 10.5 {
+                        // Mode 10 liquid field evaluates SDF in local point space ((rect.xy + localTopLeft) / backing)
+                        let fieldIdx = Int(layerUI[l][i].params2.y.rounded())
+                        if fieldIdx >= 0 && fieldIdx < liquidFields.count && shiftedLiquidFieldIndices.insert(fieldIdx).inserted {
+                            let shiftPtX = composed.dx / scale
+                            let shiftPtY = composed.dy / scale
+                            var lf = liquidFields[fieldIdx]
+                            let n = Int(lf.meta.x.rounded())
+                            if n > 0 { lf.shapes0.x += shiftPtX; lf.shapes0.y += shiftPtY }
+                            if n > 1 { lf.shapes1.x += shiftPtX; lf.shapes1.y += shiftPtY }
+                            if n > 2 { lf.shapes2.x += shiftPtX; lf.shapes2.y += shiftPtY }
+                            if n > 3 { lf.shapes3.x += shiftPtX; lf.shapes3.y += shiftPtY }
+                            if n > 4 { lf.shapes4.x += shiftPtX; lf.shapes4.y += shiftPtY }
+                            if n > 5 { lf.shapes5.x += shiftPtX; lf.shapes5.y += shiftPtY }
+                            if n > 6 { lf.shapes6.x += shiftPtX; lf.shapes6.y += shiftPtY }
+                            if n > 7 { lf.shapes7.x += shiftPtX; lf.shapes7.y += shiftPtY }
+                            if n > 8 { lf.shapes8.x += shiftPtX; lf.shapes8.y += shiftPtY }
+                            if n > 9 { lf.shapes9.x += shiftPtX; lf.shapes9.y += shiftPtY }
+                            let rN = Int(lf.meta.w.rounded())
+                            if rN > 0 { lf.ripple0.x += shiftPtX; lf.ripple0.y += shiftPtY }
+                            if rN > 1 { lf.ripple1.x += shiftPtX; lf.ripple1.y += shiftPtY }
+                            if rN > 2 { lf.ripple2.x += shiftPtX; lf.ripple2.y += shiftPtY }
+                            liquidFields[fieldIdx] = lf
+                            if fieldIdx == 0 { self.liquidField = lf }
                         }
                     }
-                    if hasAngle {
-                        layerUI[l][i].clipRect = .zero
-                        layerUI[l][i].xform = xf
-                    } else if layerUI[l][i].clipRect.z > 0 {
-                        layerUI[l][i].clipRect.x += dxPx
-                        layerUI[l][i].clipRect.y += dyPx
-                    }
+                    layerUI[l][i].xform = composed.xform
+                    layerUI[l][i].clipRect = transformAndIntersectClipPx(layerUI[l][i].clipRect, composedDx: composed.dx, composedDy: composed.dy)
                 }
             }
             if cardStarts[l] < layerCards[l].count {
                 for i in cardStarts[l]..<layerCards[l].count {
                     var inst = layerCards[l][i].instance
-                    inst.rect.x += dxPx
-                    inst.rect.y += dyPx
-                    if hasAngle {
-                        inst.clipRect = .zero
-                        inst.xform = xf
-                    } else if inst.clipRect.z > 0 {
-                        inst.clipRect.x += dxPx
-                        inst.clipRect.y += dyPx
-                    }
+                    let composed = composeTransform(existingXform: inst.xform)
+                    inst.rect.x += composed.dx
+                    inst.rect.y += composed.dy
+                    inst.xform = composed.xform
+                    inst.clipRect = transformAndIntersectClipPx(inst.clipRect, composedDx: composed.dx, composedDy: composed.dy)
                     let cmd = layerCards[l][i]
                     layerCards[l][i] = CardDrawCommand(
                         instance: inst,
@@ -2495,15 +2780,11 @@ public final class RenderContext {
                     let s = p < starts.count ? starts[p] : 0
                     if s < pages[p].count {
                         for i in s..<pages[p].count {
-                            pages[p][i].rect.x += dxPx
-                            pages[p][i].rect.y += dyPx
-                            if hasAngle {
-                                pages[p][i].clipRect = .zero
-                                pages[p][i].xform = xf
-                            } else if pages[p][i].clipRect.z > 0 {
-                                pages[p][i].clipRect.x += dxPx
-                                pages[p][i].clipRect.y += dyPx
-                            }
+                            let composed = composeTransform(existingXform: pages[p][i].xform)
+                            pages[p][i].rect.x += composed.dx
+                            pages[p][i].rect.y += composed.dy
+                            pages[p][i].xform = composed.xform
+                            pages[p][i].clipRect = transformAndIntersectClipPx(pages[p][i].clipRect, composedDx: composed.dx, composedDy: composed.dy)
                         }
                     }
                 }
@@ -2518,16 +2799,16 @@ public final class RenderContext {
                 var r = rawGlassRectsPx[i]
                 r.x += dxPx
                 r.y += dyPx
-                if hasAngle {
-                    // Expand AABB for rotated glass rect so blur pyramid covers full rotated bounds
+                if hasLinearTransform {
+                    // Expand/scale AABB so blur pyramid covers exact scaled/rotated glass bounds
                     let cx = r.x + r.z * 0.5
                     let cy = r.y + r.w * 0.5
                     let rdx = cx - pivPx.x
                     let rdy = cy - pivPx.y
-                    let ncx = pivPx.x + rdx * cosA - rdy * sinA
-                    let ncy = pivPx.y + rdx * sinA + rdy * cosA
-                    let bw = abs(r.z * cosA) + abs(r.w * sinA)
-                    let bh = abs(r.z * sinA) + abs(r.w * cosA)
+                    let ncx = pivPx.x + rdx * mCos - rdy * mSin
+                    let ncy = pivPx.y + rdx * mSin + rdy * mCos
+                    let bw = abs(r.z * mCos) + abs(r.w * mSin)
+                    let bh = abs(r.z * mSin) + abs(r.w * mCos)
                     r = SIMD4<Float>(ncx - bw * 0.5, ncy - bh * 0.5, bw, bh)
                 }
                 rawGlassRectsPx[i] = r
@@ -2535,13 +2816,98 @@ public final class RenderContext {
         }
 
         if hitStart < hitRegions.count {
+            let scaleCG = CGFloat(safeScale)
             for i in hitStart..<hitRegions.count {
                 let h = hitRegions[i]
+                let innerHasLinear = abs(h.bodyAngleRad) > 1e-5 || abs(h.bodyScale - 1.0) > 1e-4
+                let shiftedRectPt: CGRect
+                let finalPivotPt: CGPoint
+                let finalAngleRad: Float
+                let finalScale: Float
+                if !innerHasLinear {
+                    shiftedRectPt = h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y)
+                    finalPivotPt = hasLinearTransform ? newPivotScreenPt : h.bodyPivotPt
+                    finalAngleRad = hasAngle ? angleRad : 0
+                    finalScale = safeScale
+                } else if !hasLinearTransform {
+                    shiftedRectPt = h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y)
+                    finalPivotPt = CGPoint(x: h.bodyPivotPt.x + offsetPt.x, y: h.bodyPivotPt.y + offsetPt.y)
+                    finalAngleRad = h.bodyAngleRad
+                    finalScale = h.bodyScale
+                } else {
+                    let rx = Float(h.bodyPivotPt.x + offsetPt.x - newPivotScreenPt.x)
+                    let ry = Float(h.bodyPivotPt.y + offsetPt.y - newPivotScreenPt.y)
+                    let pNew = CGPoint(
+                        x: newPivotScreenPt.x + CGFloat(rx * mCos - ry * mSin),
+                        y: newPivotScreenPt.y + CGFloat(rx * mSin + ry * mCos)
+                    )
+                    shiftedRectPt = h.rectPt.offsetBy(dx: pNew.x - h.bodyPivotPt.x, dy: pNew.y - h.bodyPivotPt.y)
+                    finalPivotPt = pNew
+                    finalAngleRad = h.bodyAngleRad + angleRad
+                    finalScale = h.bodyScale * safeScale
+                }
+
+                let rectShiftX = shiftedRectPt.origin.x - h.rectPt.origin.x
+                let rectShiftY = shiftedRectPt.origin.y - h.rectPt.origin.y
+                let collapsedScale: Float = (finalScale <= 0.001) ? 0.0 : finalScale
+
+                var finalLocalClipPt: CGRect? = h.localClipRectPt.map { lc in
+                    (lc.isNull || lc.isEmpty) ? .null : lc.offsetBy(dx: rectShiftX, dy: rectShiftY)
+                }
+                var transformedClipPt: CGRect? = nil
+                if let c = h.clipRectPt {
+                    if c.isNull || c.isEmpty || c.width <= 0 || c.height <= 0 {
+                        transformedClipPt = .null
+                    } else if hasAngle {
+                        // Preserve rotated inner clip in local space so HitRegion.containsScreenPoint tests it exactly!
+                        let movedLocal = c.offsetBy(dx: rectShiftX, dy: rectShiftY)
+                        if let existingLocal = finalLocalClipPt {
+                            if existingLocal.isNull || existingLocal.isEmpty {
+                                finalLocalClipPt = .null
+                            } else {
+                                let inter = existingLocal.intersection(movedLocal)
+                                finalLocalClipPt = (inter.isNull || inter.isEmpty) ? .null : inter
+                            }
+                        } else {
+                            finalLocalClipPt = movedLocal
+                        }
+                    } else {
+                        let moved = c.offsetBy(dx: offsetPt.x, dy: offsetPt.y)
+                        if hasScale {
+                            transformedClipPt = CGRect(
+                                x: newPivotScreenPt.x + (moved.origin.x - newPivotScreenPt.x) * scaleCG,
+                                y: newPivotScreenPt.y + (moved.origin.y - newPivotScreenPt.y) * scaleCG,
+                                width: moved.width * scaleCG,
+                                height: moved.height * scaleCG
+                            )
+                        } else {
+                            transformedClipPt = moved
+                        }
+                    }
+                }
+                let finalClipPt: CGRect?
+                if let outer = outerClipScreenPt {
+                    if outer.isNull || outer.isEmpty {
+                        finalClipPt = .null
+                    } else if let inner = transformedClipPt {
+                        if inner.isNull || inner.isEmpty {
+                            finalClipPt = .null
+                        } else {
+                            let inter = inner.intersection(outer)
+                            finalClipPt = (inter.isNull || inter.isEmpty) ? .null : inter
+                        }
+                    } else {
+                        finalClipPt = outer
+                    }
+                } else {
+                    finalClipPt = transformedClipPt
+                }
+
                 hitRegions[i] = HitRegion(
                     id: h.id,
                     actionID: h.actionID,
-                    rectPt: h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y),
-                    clipRectPt: hasAngle ? nil : h.clipRectPt?.offsetBy(dx: offsetPt.x, dy: offsetPt.y),
+                    rectPt: shiftedRectPt,
+                    clipRectPt: finalClipPt,
                     zOrder: h.zOrder,
                     role: h.role,
                     label: h.label,
@@ -2557,8 +2923,10 @@ public final class RenderContext {
                     cursor: h.cursor,
                     carouselSectionID: h.carouselSectionID,
                     roleDescription: h.roleDescription,
-                    bodyPivotPt: newPivotPt,
-                    bodyAngleRad: angleRad,
+                    bodyPivotPt: finalPivotPt,
+                    bodyAngleRad: finalAngleRad,
+                    bodyScale: collapsedScale,
+                    localClipRectPt: finalLocalClipPt,
                     focusRingCornerRadiusPt: h.focusRingCornerRadiusPt,
                     suppressDefaultFocusRing: h.suppressDefaultFocusRing,
                     focusRingLayer: h.focusRingLayer
@@ -2617,7 +2985,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
         if reduceTransparency {
             let opaqueFill = isLightMode
@@ -2630,10 +2998,11 @@ public final class RenderContext {
             return
         }
         let rectPx = toPx(rectPt)
-        rawGlassRectsPx.append(rectPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let inst = UIInstanceGPU(
             rect: rectPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: tint,
             borderColor: .zero,
             params0: SIMD4<Float>(radiusPt * scale, 0, 7.0, opacity),
@@ -2659,7 +3028,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
         let effectiveLight = (lightModeOverride ?? (isLightMode ? 1.0 : 0.0)) > 0.5
         if reduceTransparency {
@@ -2693,10 +3062,11 @@ public final class RenderContext {
         }
         let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
         let rectPx = toPx(rectPt)
-        rawGlassRectsPx.append(rectPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let inst = UIInstanceGPU(
             rect: rectPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: tint ?? SIMD4<Float>(0, 0, 0, 0),
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: border ?? palette.glassBorder,
@@ -2731,14 +3101,15 @@ public final class RenderContext {
         continuous: Bool = true,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let rectPx = toPx(rectPt)
-        rawGlassRectsPx.append(rectPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let inst = UIInstanceGPU(
             rect: rectPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: tint ?? .zero,
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: border ?? .zero,
@@ -2762,16 +3133,18 @@ public final class RenderContext {
         materialTag: Float = 0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let rPx = toPx(rectPt)
         let radPx = min(rPx.z, rPx.w) * 0.5
+        let clipPx = toClipPx(clipPt)
         if !reduceTransparency {
-            rawGlassRectsPx.append(rPx)
+            guard appendClippedGlassBandPx(rPx, clipPx: clipPx) else { return }
         }
         let inst = UIInstanceGPU(
             rect: rPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: .zero,
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: SIMD4<Float>(1, 1, 1, 0.45),
@@ -2791,15 +3164,16 @@ public final class RenderContext {
         featherPt: Float = 28,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let expanded = rectPt.insetBy(dx: CGFloat(-featherPt), dy: CGFloat(-featherPt))
         let rectPx = toPx(expanded)
-        rawGlassRectsPx.append(rectPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let inst = UIInstanceGPU(
             rect: rectPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: tint,
             params0: SIMD4<Float>(radiusPt * scale, 0, 2.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
@@ -2819,11 +3193,12 @@ public final class RenderContext {
         edrSpecularBoost: Float = 0.0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
-        guard !shapes.isEmpty, boundsPt.width > 2, boundsPt.height > 2 else { return }
+        guard !shapes.isEmpty, boundsPt.width > 2, boundsPt.height > 2, (opacity * activeOpacity) > 0.002 else { return }
         let bboxPx = toPx(boundsPt)
-        rawGlassRectsPx.append(bboxPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(bboxPx, clipPx: clipPx) else { return }
 
         var lf = LiquidFieldUniformsGPU.empty
         let n = min(10, shapes.count)
@@ -2885,28 +3260,30 @@ public final class RenderContext {
         strength: Float = 1.0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
+        guard (opacity * activeOpacity) > 0.002 else { return }
         let unionRect = rectA.union(rectB).insetBy(dx: CGFloat(-smoothKPt * 0.85), dy: CGFloat(-smoothKPt * 0.85))
         let bboxPx = toPx(unionRect)
-        rawGlassRectsPx.append(bboxPx)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(bboxPx, clipPx: clipPx) else { return }
 
         let pA = SIMD4<Float>(
-            Float(rectA.midX) * scale,
-            Float(rectA.midY) * scale,
+            Float(rectA.midX + subCanvasOffsetPt.x) * scale,
+            Float(rectA.midY + subCanvasOffsetPt.y) * scale,
             Float(rectA.width * 0.5) * scale,
             Float(rectA.height * 0.5) * scale
         )
         let pB = SIMD4<Float>(
-            Float(rectB.midX) * scale,
-            Float(rectB.midY) * scale,
+            Float(rectB.midX + subCanvasOffsetPt.x) * scale,
+            Float(rectB.midY + subCanvasOffsetPt.y) * scale,
             Float(rectB.width * 0.5) * scale,
             Float(rectB.height * 0.5) * scale
         )
         let p4 = SIMD4<Float>(radiusAPt * scale, radiusBPt * scale, smoothKPt * scale, 0)
         let inst = UIInstanceGPU(
             rect: bboxPx,
-            clipRect: toClipPx(clipPt),
+            clipRect: clipPx,
             fillColor: tint ?? palette.glassTint,
             borderColor: palette.glassBorder,
             params0: SIMD4<Float>(0, 0, 4.0, opacity),
@@ -2930,9 +3307,9 @@ public final class RenderContext {
         rim: SIMD4<Float>,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .baseChrome
+        layer: RenderLayer? = nil
     ) {
-        guard boundsPt.width > 1, boundsPt.height > 1, opacity > 0.002 else { return }
+        guard boundsPt.width > 1, boundsPt.height > 1, (opacity * activeOpacity) > 0.002 else { return }
         let h = max(1.0, Float(boundsPt.height))
         let top = Float(boundsPt.minY)
         let nL0 = (leftY0Pt - top) / h
@@ -2963,7 +3340,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, opacity > 0.002 else { return }
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let sh = activeStyleTransform?.transformShadow(
             radiusPt: radiusPt,
             sigmaPt: sigmaPt,
@@ -3013,9 +3390,10 @@ public final class RenderContext {
         selectionRingWidthPt: Float = 0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .cards
+        layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
+        let effOpacity = opacity * activeOpacity
+        guard rectPt.width > 1, rectPt.height > 1, effOpacity > 0.002 else { return }
         let mediaMode: Float
         let uvRect: SIMD4<Float>
         if let vf = videoFrame {
@@ -3051,7 +3429,7 @@ public final class RenderContext {
             uvRect: uvRect,
             borderColor: cardBorder.border,
             tintColor: tint,
-            params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, opacity),
+            params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, effOpacity),
             params1: SIMD4<Float>(tiltNorm.x, tiltNorm.y, liftScale, shadowStrength),
             params2: SIMD4<Float>(mediaMode, 1.0, proceduralSeed ?? 0, backdrop.time),
             params3: SIMD4<Float>(captionBlurHeightPt * scale, scrimStrength, 0.0, scale),
@@ -3078,7 +3456,8 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        guard rectPt.width > 1, rectPt.height > 1, opacity > 0.002 else { return }
+        let effOpacity = opacity * activeOpacity
+        guard rectPt.width > 1, rectPt.height > 1, effOpacity > 0.002 else { return }
         let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
         let inst = CardInstanceGPU(
             rect: toPx(rectPt),
@@ -3086,7 +3465,7 @@ public final class RenderContext {
             uvRect: uvRect,
             borderColor: .zero,
             tintColor: .zero,
-            params0: SIMD4<Float>(0, 0, 0, opacity),
+            params0: SIMD4<Float>(0, 0, 0, effOpacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
             params2: SIMD4<Float>(4.0, 1.0, 0, backdrop.time),
             params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
@@ -3102,9 +3481,42 @@ public final class RenderContext {
         layerCards[resolvedLayer(layer, defaultLayer: .overlay).rawValue].append(cmd)
     }
 
+    /// Intersects a pre-built GPU `clipRect` (in pixels) with `activeClipPt` when scoped clipping is active.
+    @inline(__always)
+    private func intersectExistingClipPx(_ existingClipPx: SIMD4<Float>) -> SIMD4<Float> {
+        guard activeClipPt != nil else { return existingClipPx }
+        let activePx = toClipPx(nil)
+        if activePx.z <= 0 { return existingClipPx }
+        if activePx.x < -500_000 { return activePx }
+        if existingClipPx.z <= 0 { return activePx }
+        if existingClipPx.x < -500_000 { return existingClipPx }
+        if existingClipPx.w < 0 { return existingClipPx }
+        let x0 = max(existingClipPx.x, activePx.x)
+        let y0 = max(existingClipPx.y, activePx.y)
+        let x1 = min(existingClipPx.x + existingClipPx.z, activePx.x + activePx.z)
+        let y1 = min(existingClipPx.y + existingClipPx.w, activePx.y + activePx.w)
+        if x1 <= x0 || y1 <= y0 { return SIMD4<Float>(-1_000_000, -1_000_000, 1, 1) }
+        return SIMD4<Float>(x0, y0, x1 - x0, y1 - y0)
+    }
+
     /// Appends a custom pre-built `CardDrawCommand` directly into a render layer (used by custom shader extensions).
     public func appendCardCommand(_ cmd: CardDrawCommand, layer: RenderLayer? = nil) {
-        layerCards[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(cmd)
+        var inst = cmd.instance
+        if activeOpacity < 0.9999 {
+            inst.params0.w *= activeOpacity
+            if inst.params0.w <= 0.002 { return }
+        }
+        if activeClipPt != nil {
+            inst.clipRect = intersectExistingClipPx(inst.clipRect)
+        }
+        let outCmd = CardDrawCommand(
+            instance: inst,
+            rgbaTexture: cmd.rgbaTexture,
+            videoYTexture: cmd.videoYTexture,
+            videoCbCrTexture: cmd.videoCbCrTexture,
+            retainedRefs: cmd.retainedRefs
+        )
+        layerCards[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(outCmd)
     }
 
     /// Read-only view of cards emitted into `layer` during the current frame.
@@ -3114,7 +3526,11 @@ public final class RenderContext {
 
     /// Appends a custom pre-built `UIInstanceGPU` directly into a render layer (used by extended control primitives).
     public func appendUIInstance(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer? = nil) {
-        appendUI(inst, vibrancy: vibrancy, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+        var finalInst = inst
+        if activeClipPt != nil {
+            finalInst.clipRect = intersectExistingClipPx(finalInst.clipRect)
+        }
+        appendUI(finalInst, vibrancy: vibrancy, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
 
     // MARK: - Retina Text & SF Symbols
@@ -3146,7 +3562,8 @@ public final class RenderContext {
         vibrancy: GlyphVibrancy = .none,
         applyTextScale: Bool = false
     ) -> Float {
-        guard !text.isEmpty, opacity > 0.002 else { return 0 }
+        let effOpacity = opacity * activeOpacity
+        guard !text.isEmpty, effOpacity > 0.002 else { return 0 }
         let effSizePt = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         let effectiveRTL = isRTL ?? self.isRTL
         let useDirectTruncate = !effectiveRTL && maxWidthPt != nil && !Self.containsRTLScalar(text)
@@ -3166,7 +3583,7 @@ public final class RenderContext {
         let clipPx = toClipPx(clipPt)
         let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: effSizePt)
             ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(effSizePt))
-        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * opacity)
+        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
         let glyphHint = styled.glyphHint
         let oxPt = Float(subCanvasOffsetPt.x)
         let oyPt = Float(subCanvasOffsetPt.y)
@@ -3361,14 +3778,15 @@ public final class RenderContext {
         layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none
     ) -> Bool {
-        guard opacity > 0.002,
+        let effOpacity = opacity * activeOpacity
+        guard effOpacity > 0.002,
               let e = atlas.symbolEntry(name: name, pointSize: pointSize, role: role, scale: scale) else {
             return false
         }
         let clipPx = toClipPx(clipPt)
         let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: pointSize)
             ?? (color: color, vibrancy: vibrancy, glyphHint: 0)
-        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * opacity)
+        let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
         let effVib = styled.vibrancy
         let effScale = scale * max(0.05, drawScale)
         let cxPt = centerXPt + Float(subCanvasOffsetPt.x)
@@ -3681,7 +4099,7 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard centerPt.x.isFinite, centerPt.y.isFinite,
-              opacity.isFinite, opacity > 0.005,
+              opacity.isFinite, (opacity * activeOpacity) > 0.005,
               radiusPt.isFinite, radiusPt > 0.5,
               strokeWidthPt.isFinite, strokeWidthPt > 0.1,
               glowRadiusPt.isFinite else { return }

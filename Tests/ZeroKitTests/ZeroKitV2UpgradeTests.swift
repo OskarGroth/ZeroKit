@@ -3,7 +3,7 @@ import Foundation
 import Metal
 import XCTest
 import ZeroKitCore
-import ZeroKitMac
+@testable import ZeroKitMac
 import ZeroKitRecipes
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
@@ -2771,8 +2771,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
                 // Universal overlay stack Z-order monotonicity invariant after every step
                 let zOrders = ctrl.overlays.stack.map(\.baseZOrder)
-                for i in 1..<zOrders.count {
-                    XCTAssertGreaterThan(zOrders[i], zOrders[i - 1], ctxMsg("Overlay stack Z-order must remain strictly ascending"))
+                if zOrders.count > 1 {
+                    for i in 1..<zOrders.count {
+                        XCTAssertGreaterThan(zOrders[i], zOrders[i - 1], ctxMsg("Overlay stack Z-order must remain strictly ascending"))
+                    }
                 }
             }
 
@@ -2781,6 +2783,250 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             XCTAssertFalse(ctrl.overlays.hasActiveModal, ctxMsg("dismissAll must clear active modals"))
             XCTAssertNil(ctrl.overlays.activeModalMinZOrder, ctxMsg("dismissAll must clear activeModalMinZOrder"))
         }
+    }
+
+    @MainActor
+    func testWave16AddCardActiveLayerScopedClipOpacityRigidScaleZoomGuardAndSnapshot() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let compositor = try Compositor(device: device)
+        let ctx = RenderContext(atlas: compositor.atlas)
+        let vp = CGSize(width: 400, height: 300)
+
+        // 1. RenderContext.addCard obeys ctx.activeLayer (default .cards when activeLayer == .baseChrome)
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.addCard(CGRect(x: 10, y: 10, width: 80, height: 60), radiusPt: 8, tint: SIMD4<Float>(1, 0, 0, 1))
+        ctx.withLayer(.overlay) {
+            ctx.addCard(CGRect(x: 100, y: 10, width: 80, height: 60), radiusPt: 8, tint: SIMD4<Float>(0, 1, 0, 1))
+            ctx.addCard(CGRect(x: 200, y: 10, width: 80, height: 60), radiusPt: 8, tint: SIMD4<Float>(0, 0, 1, 1), layer: .promotedCard)
+        }
+        let layerScene = ctx.finishScene()
+        XCTAssertEqual(layerScene.layerCards[RenderLayer.cards.rawValue].count, 1, "Default addCard must emit into .cards")
+        XCTAssertEqual(layerScene.layerCards[RenderLayer.overlay.rawValue].count, 1, "addCard inside withLayer(.overlay) must emit into .overlay")
+        XCTAssertEqual(layerScene.layerCards[RenderLayer.promotedCard.rawValue].count, 1, "Explicit layer: on addCard must still override activeLayer")
+
+        // 2. Scoped withClip(_:) + withOpacity(_:) + withSubCanvas alignment
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.withClip(CGRect(x: 20, y: 20, width: 100, height: 100)) {
+            ctx.withClip(CGRect(x: 50, y: 40, width: 100, height: 100)) {
+                // Intersection = (50, 40, 70, 80)
+                ctx.addRect(CGRect(x: 0, y: 0, width: 200, height: 200), fill: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "clipped_hit", rectPt: CGRect(x: 0, y: 0, width: 200, height: 200), zOrder: 10))
+            }
+            ctx.withClip(CGRect(x: 200, y: 200, width: 50, height: 50)) {
+                // Disjoint -> reject-all clip sentinel
+                ctx.addRect(CGRect(x: 0, y: 0, width: 200, height: 200), fill: SIMD4<Float>(1, 0, 0, 1), layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "disjoint_hit", rectPt: CGRect(x: 0, y: 0, width: 200, height: 200), zOrder: 20))
+            }
+            ctx.withSubCanvas(offsetPt: CGPoint(x: 30, y: 10)) {
+                // Outer clip (20,20,100,100) shifted to local (-10,10,100,100), intersected with local (0,0,40,40)
+                // -> local (0,10,40,30) -> screen (30,20,40,30)
+                ctx.withClip(CGRect(x: 0, y: 0, width: 40, height: 40)) {
+                    ctx.addRect(CGRect(x: 0, y: 0, width: 40, height: 40), fill: SIMD4<Float>(0, 1, 0, 1), layer: .cards)
+                }
+            }
+        }
+        ctx.withOpacity(0.5) {
+            ctx.withOpacity(0.5) {
+                ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4<Float>(1, 1, 1, 1), opacity: 1.0, layer: .overlay)
+                ctx.addCard(CGRect(x: 10, y: 10, width: 40, height: 40), radiusPt: 4, tint: SIMD4<Float>(1, 1, 1, 1), opacity: 1.0, layer: .overlay)
+            }
+            ctx.withOpacity(0.0) {
+                ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4<Float>(1, 1, 1, 1), layer: .shellOverlay)
+                ctx.addLiquidGlass(CGRect(x: 10, y: 10, width: 80, height: 40), radiusPt: 12, layer: .glassChrome)
+            }
+        }
+        let clipOpScene = ctx.finishScene()
+        XCTAssertEqual(clipOpScene.layerUI[RenderLayer.baseChrome.rawValue].count, 2)
+        XCTAssertEqual(clipOpScene.layerUI[RenderLayer.baseChrome.rawValue][0].clipRect, SIMD4<Float>(50, 40, 70, 80))
+        XCTAssertLessThan(clipOpScene.layerUI[RenderLayer.baseChrome.rawValue][1].clipRect.x, -500_000, "Disjoint nested clips must emit reject-all sentinel")
+        XCTAssertEqual(clipOpScene.layerUI[RenderLayer.cards.rawValue][0].clipRect, SIMD4<Float>(30, 20, 40, 30), "withClip inside withSubCanvas must not double-offset")
+        XCTAssertEqual(clipOpScene.hitTest(pointPt: CGPoint(x: 60, y: 50))?.id, "clipped_hit")
+        XCTAssertNil(clipOpScene.hitTest(pointPt: CGPoint(x: 30, y: 30)), "Point outside intersected clip must not hit")
+        XCTAssertEqual(clipOpScene.layerUI[RenderLayer.overlay.rawValue].first?.params0.w ?? -1, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(clipOpScene.layerCards[RenderLayer.overlay.rawValue].first?.instance.params0.w ?? -1, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(clipOpScene.layerUI[RenderLayer.shellOverlay.rawValue].count, 0, "withOpacity(0) must skip emitting UI instances")
+        XCTAssertTrue(clipOpScene.glassBandsPx.isEmpty, "withOpacity(0) must not emit glass blur bands")
+
+        // 3. GPU-verified withRigidBody(scale:) + nested scale + outer withClip + scale==0 pruning
+        let pivot = CGPoint(x: 200, y: 150)
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.withClip(CGRect(x: 185, y: 100, width: 100, height: 100)) {
+            ctx.withRigidBody(pivotPt: pivot, scale: 0.5) {
+                // Original 100x100 centered at (200,150) -> scaled 50x50 covering x:[175..225], y:[125..175]
+                // Clipped by outer screen clip x:[185..285] -> visible x:[185..225], y:[125..175]
+                ctx.addRect(CGRect(x: 150, y: 100, width: 100, height: 100), fill: SIMD4<Float>(1, 0, 0, 1), layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "scaled_btn", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 10))
+                ctx.withRigidBody(pivotPt: pivot, scale: 0.5) {
+                    // Nested 0.5 * 0.5 = 0.25 -> 25x25 covering x:[187.5..212.5]
+                    ctx.registerHit(HitRegion(id: "nested_scaled_btn", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 20))
+                }
+            }
+        }
+        ctx.withRigidBody(pivotPt: pivot, scale: 0.0) {
+            ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4<Float>(0, 1, 0, 1), layer: .cards)
+            ctx.registerHit(HitRegion(id: "zero_scaled_btn", rectPt: CGRect(x: 10, y: 10, width: 40, height: 40), zOrder: 30))
+        }
+        let scaleScene = ctx.finishScene()
+        XCTAssertEqual(scaleScene.layerUI[RenderLayer.cards.rawValue].count, 0, "scale == 0 must prune emitted geometry")
+        XCTAssertNil(scaleScene.hitRegions.first(where: { $0.id == "zero_scaled_btn" }), "scale == 0 must prune emitted hit regions")
+        XCTAssertEqual(scaleScene.hitTest(pointPt: CGPoint(x: 200, y: 150))?.id, "nested_scaled_btn")
+        XCTAssertEqual(scaleScene.hitTest(pointPt: CGPoint(x: 220, y: 150))?.id, "scaled_btn")
+        XCTAssertNil(scaleScene.hitTest(pointPt: CGPoint(x: 180, y: 150)), "Outer screen clip x>=185 must clip scaled HitRegion")
+        XCTAssertNil(scaleScene.hitTest(pointPt: CGPoint(x: 240, y: 150)), "Point outside 0.5x scaled rect (maxX=225) must miss")
+        let nestedHit = try XCTUnwrap(scaleScene.hitRegions.first(where: { $0.id == "nested_scaled_btn" }))
+        XCTAssertEqual(nestedHit.bodyScale, 0.25, accuracy: 1e-4)
+        XCTAssertEqual(nestedHit.screenBoundingRectPt.width, 25.0, accuracy: 1e-3)
+
+        let (scaledImg, _) = try compositor.encodeOffscreen(scene: scaleScene)
+        let insidePx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 200, y: 150))
+        let outerClippedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 180, y: 150))
+        let outsideScaledPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 240, y: 150))
+        XCTAssertGreaterThan(insidePx.x, 0.8, "Center of 0.5x scaled red rect must render red on GPU")
+        XCTAssertLessThan(outerClippedPx.x, 0.1, "Outer screen clip must clip scaled rect pixels at x=180")
+        XCTAssertLessThan(outsideScaledPx.x, 0.1, "Pixels at x=240 (inside unscaled 100x100, outside 0.5x 50x50) must stay black")
+
+        // 4. ZeroKitCanvasView double-click zoom guard
+        let guardHarness = try ZeroKitTestHarness(
+            viewportPt: vp,
+            scale: 1.0,
+            buildScene: { ctx, size, _, _, _ in
+                ctx.skipDefaultBackdrop = true
+                ctx.clearColor = SIMD4<Float>(0, 0.8, 0, 1)
+                ctx.addRect(CGRect(origin: .zero, size: size), fill: SIMD4<Float>(0, 0.8, 0, 1), layer: .baseChrome)
+            }
+        )
+        let cv = guardHarness.canvasView
+        XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 40, y: 20), timestamp: 10.0, clickCount: 2))
+        cv.recordInteractiveControlClick(at: CGPoint(x: 40, y: 20), timestamp: 10.0)
+        XCTAssertTrue(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 50, y: 24), timestamp: 10.15, clickCount: 2), "Rapid double-click within 28pt of just-clicked control must suppress titlebar zoom")
+        XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 50, y: 24), timestamp: 10.15, clickCount: 1), "Single-click must not be suppressed")
+        XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 100, y: 20), timestamp: 10.15, clickCount: 2), "Double-click > 28pt away must not be suppressed")
+        XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 42, y: 20), timestamp: 10.0 + NSEvent.doubleClickInterval + 0.1, clickCount: 2), "Double-click after NSEvent.doubleClickInterval must not be suppressed")
+
+        // 5. One-shot compositor.snapshotSceneTexture() (multi-pass fast blit) & snapshotSceneTexture(from:) (single-pass fallback)
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        // Pass 0 content (red rect)
+        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4<Float>(0.9, 0.1, 0.1, 1), layer: .baseChrome)
+        // Glass trigger + .overlay modal (blue rect covering center — must NOT appear in Pass 0 snapshot!)
+        ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 60, height: 30), radiusPt: 10, layer: .glassChrome)
+        ctx.addRect(CGRect(x: 100, y: 75, width: 200, height: 150), fill: SIMD4<Float>(0.1, 0.2, 0.95, 1), layer: .overlay)
+        let multiPassScene = ctx.finishScene()
+        _ = try compositor.encodeOffscreen(scene: multiPassScene)
+
+        let fastSnap = try XCTUnwrap(compositor.snapshotSceneTexture(), "Multi-pass frame must support zero-re-render GPU blit snapshot")
+        XCTAssertEqual(fastSnap.width, 400)
+        XCTAssertEqual(fastSnap.height, 300)
+
+        // Composite snapshot back as a single quad into a fresh frame and inspect pixels
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, rgbaTexture: fastSnap, layer: .cards)
+        let replayImg = try compositor.encodeOffscreen(scene: ctx.finishScene()).image
+        let snapCenter = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: replayImg, x: 200, y: 150))
+        XCTAssertGreaterThan(snapCenter.x, 0.7, "Pass 0 snapshot must preserve outgoing page content")
+        XCTAssertLessThan(snapCenter.z, 0.25, "Pass 0 snapshot must exclude .overlay / shell chrome")
+
+        // Single-pass frame must invalidate stale sceneTex blit and work via snapshotSceneTexture(from:)
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0.05, 0.85, 0.15, 1)
+        ctx.addRect(CGRect(origin: .zero, size: vp), fill: SIMD4<Float>(0.05, 0.85, 0.15, 1), layer: .baseChrome)
+        let singlePassScene = ctx.finishScene()
+        _ = try compositor.encodeOffscreen(scene: singlePassScene)
+        XCTAssertNil(compositor.snapshotSceneTexture(), "Single-pass frame must NOT return stale sceneTex from an earlier multi-pass page")
+        let fallbackSnap = try XCTUnwrap(compositor.snapshotSceneTexture(from: singlePassScene))
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, rgbaTexture: fallbackSnap, layer: .cards)
+        let fallbackImg = try compositor.encodeOffscreen(scene: ctx.finishScene()).image
+        let fbCenter = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: fallbackImg, x: 200, y: 150))
+        XCTAssertGreaterThan(fbCenter.y, 0.7, "Single-pass fallback snapshot must render Pass 0 green page accurately")
+
+        // ZeroKitCanvasView convenience wrapper automatically falls back to lastScene on single-pass pages,
+        // AND must survive production `releaseGeometryStorage()` without crashing (Astra P0.1)!
+        _ = try guardHarness.renderFrame()
+        var released = singlePassScene
+        released.releaseGeometryStorage()
+        XCTAssertFalse(released.hasRetainedGeometry)
+        XCTAssertNil(compositor.snapshotSceneTexture(from: released), "Defensive guard must reject released scene instead of crashing")
+        guardHarness.canvasView.releaseLastSceneGeometryForTesting()
+        let viewSnap = try XCTUnwrap(guardHarness.canvasView.snapshotSceneTexture(), "Canvas snapshot must cleanly rebuild when lastScene geometry was released")
+        XCTAssertEqual(viewSnap.width, 400)
+        XCTAssertEqual(viewSnap.height, 300)
+
+        // 6. Astra P1.1 (semaphore deinit safety), P1.3 (rotated inner clip), P1.4 (nested tiny scale collapse), P1.5 (subcanvas metaball), P2.3 (null-clipped glass), P2.8 (gesture/window-scoped guard)
+        do {
+            let ephemeralCompositor = try Compositor(device: device)
+            let snap = ephemeralCompositor.snapshotSceneTexture(from: singlePassScene)
+            XCTAssertNotNil(snap, "Ephemeral compositor snapshot must not SIGTRAP on immediate deinit")
+        }
+
+        // P1.3: Rotated inner clip (+90 deg clockwise around (200,150)):
+        // Full rect x:[150..250], y:[100..200], inner clip right half x:[200..250], y:[100..200].
+        // After +90 deg rotation around (200,150): local (225, 150) -> screen (200, 175) [INSIDE clip],
+        // local (175, 150) -> screen (200, 125) [CLIPPED OUT]!
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.withRigidBody(pivotPt: pivot, angleRad: Float.pi * 0.5) {
+            ctx.withClip(CGRect(x: 200, y: 100, width: 50, height: 100)) {
+                ctx.addRect(CGRect(x: 150, y: 100, width: 100, height: 100), fill: SIMD4<Float>(0, 0.9, 1, 1), layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "rot_clipped_hit", rectPt: CGRect(x: 150, y: 100, width: 100, height: 100), zOrder: 10))
+            }
+        }
+        // P1.4: Nested small scales 0.02 * 0.02 = 0.0004 must collapse, NEVER resurrect to 1.0!
+        ctx.withRigidBody(pivotPt: pivot, scale: 0.02) {
+            ctx.withRigidBody(pivotPt: pivot, scale: 0.02) {
+                ctx.registerHit(HitRegion(id: "tiny_nested_hit", rectPt: CGRect(x: 100, y: 50, width: 200, height: 200), zOrder: 50))
+            }
+        }
+        // P2.3: Fully clipped glass inside withClip(.null) must NOT trigger blur pyramid!
+        ctx.withClip(.null) {
+            ctx.addLiquidGlass(CGRect(x: 10, y: 10, width: 80, height: 40), radiusPt: 10, layer: .glassChrome)
+        }
+        let rotScene = ctx.finishScene()
+        XCTAssertTrue(rotScene.glassBandsPx.isEmpty, "Glass inside withClip(.null) must not emit blur bands")
+        let tinyHit = try XCTUnwrap(rotScene.hitRegions.first(where: { $0.id == "tiny_nested_hit" }))
+        XCTAssertEqual(tinyHit.bodyScale, 0.0, accuracy: 1e-6, "Composed scale <= 0.001 must collapse to 0, never resurrect to 1.0")
+        XCTAssertFalse(tinyHit.containsScreenPoint(pivot))
+        XCTAssertEqual(tinyHit.screenBoundingRectPt, .zero)
+        XCTAssertEqual(rotScene.hitTest(pointPt: CGPoint(x: 200, y: 175))?.id, "rot_clipped_hit", "Unclipped half of rotated hit region must hit")
+        XCTAssertNil(rotScene.hitTest(pointPt: CGPoint(x: 200, y: 125)), "Clipped half of rotated hit region must miss")
+        let (rotImg, _) = try compositor.encodeOffscreen(scene: rotScene)
+        let rotVisiblePx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: rotImg, x: 200, y: 175))
+        let rotClippedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: rotImg, x: 200, y: 125))
+        XCTAssertGreaterThan(rotVisiblePx.z, 0.8, "Unclipped rotated half must render cyan on GPU")
+        XCTAssertLessThan(rotClippedPx.z, 0.1, "Clipped rotated half must be discarded by local-space fragment clip")
+
+        // P1.5: addLiquidMetaball must include subCanvasOffsetPt + withRigidBody shift
+        ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
+        ctx.withSubCanvas(offsetPt: CGPoint(x: 50, y: 20)) {
+            ctx.withRigidBody(offsetPt: CGPoint(x: 10, y: 5), pivotPt: .zero) {
+                ctx.addLiquidMetaball(
+                    rectA: CGRect(x: 0, y: 0, width: 40, height: 40),
+                    radiusAPt: 10,
+                    rectB: CGRect(x: 50, y: 0, width: 40, height: 40),
+                    radiusBPt: 10
+                )
+            }
+        }
+        let metaScene = ctx.finishScene()
+        let metaInst = try XCTUnwrap(metaScene.layerUI[RenderLayer.glassChrome.rawValue].first)
+        XCTAssertEqual(metaInst.params2.x, 80, accuracy: 0.5, "Metaball shapeA center must include subCanvasOffset + rigidBody offset (20+50+10=80)")
+        XCTAssertEqual(metaInst.params2.y, 45, accuracy: 0.5, "Metaball shapeA center Y must include subCanvasOffset + rigidBody offset (20+20+5=45)")
+
+        // P2.8: Timestamp 0.0 validity + clearInteractiveControlClick resets guard
+        cv.recordInteractiveControlClick(at: CGPoint(x: 30, y: 15), timestamp: 0.0)
+        XCTAssertTrue(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 32, y: 15), timestamp: 0.1, clickCount: 2))
+        cv.clearInteractiveControlClick()
+        XCTAssertFalse(cv.shouldSuppressWindowDragDoubleClick(at: CGPoint(x: 32, y: 15), timestamp: 0.1, clickCount: 2))
     }
 }
 
@@ -2846,11 +3092,11 @@ private final class BehavioralFuzzController: ZeroKitPageController {
 
         for entry in overlays.stack where !entry.isDismissing {
             if entry.id == "popover" {
-                ctx.addRect(popoverRect, radiusPt: 12, fill: ctx.palette.surface, layer: .foreground)
+                ctx.addRect(popoverRect, radiusPt: 12, fill: ctx.palette.surface, layer: .glassChrome)
                 let btn = CGRect(x: popoverRect.minX + 16, y: popoverRect.minY + 16, width: 120, height: 30)
                 ctx.registerHit(HitRegion(id: "fuzz.popover.btn", rectPt: btn, zOrder: entry.baseZOrder + 10, role: .button, label: "Popover Action"))
             } else if entry.id == "protected" {
-                ctx.addRect(protectedRect, radiusPt: 12, fill: ctx.palette.surface, layer: .foreground)
+                ctx.addRect(protectedRect, radiusPt: 12, fill: ctx.palette.surface, layer: .glassChrome)
                 let btn = CGRect(x: protectedRect.minX + 16, y: protectedRect.minY + 16, width: 120, height: 30)
                 ctx.registerHit(HitRegion(id: "fuzz.protected.btn", rectPt: btn, zOrder: entry.baseZOrder + 10, role: .button, label: "Protected Action"))
             }

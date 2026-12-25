@@ -470,6 +470,72 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Convenience accessor for the cross-window shared `TexturePool` attached to `sharedPool`.
     public var sharedTexturePool: TexturePool { compositor.resources.sharedTexturePool() }
 
+    /// Captures a one-shot Pass 0 GPU snapshot texture (backdrop + layers `0...2` without shell chrome)
+    /// for navigation transitions (e.g. freezing/dimming/scaling down an outgoing page behind an expanding detail morph).
+    /// Uses a fast GPU blit from `sceneTex` when available; if the last frame took the single-pass path,
+    /// released transient geometry storage, or reset `GlyphAtlas` during idle reclaim, cleanly rebuilds
+    /// a temporary Pass 0 scene without mutating `lastScene`, `hitRegions`, or controller state.
+    public func snapshotSceneTexture() -> MTLTexture? {
+        if let fastBlit = compositor.snapshotSceneTexture() {
+            return fastBlit
+        }
+        if let scene = lastScene,
+           scene.hasRetainedGeometry,
+           scene.atlasGeneration == compositor.atlas.generation,
+           let snap = compositor.snapshotSceneTexture(from: scene) {
+            return snap
+        }
+        guard let ctrl = controller, bounds.width > 1, bounds.height > 1 else {
+            return nil
+        }
+        let now = CACurrentMediaTime()
+        _ = compositor.wakeFromIdleMemoryReclaim()
+        compositor.atlas.beginFrame(now: now)
+        let scale = lastScene?.scale ?? Float(window?.backingScaleFactor ?? (metalLayer.contentsScale > 0 ? metalLayer.contentsScale : (NSScreen.main?.backingScaleFactor ?? 2.0)))
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
+        let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
+        let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.followSystemAccent = followSystemAccent
+        tempCtx.beginFrame(
+            viewportPt: bounds.size,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: Float(now - startTime),
+            isRTL: isRTL,
+            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
+            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
+            topSafeAreaPt: topSafe,
+            isWindowKey: window?.isKeyWindow ?? true,
+            textScale: textScale,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
+            glassTintAmount: glassTintAmount,
+            behindWindowLuma: resolvedBehindWindowLumaState().luma,
+            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
+            systemAccentColor: sysAccent,
+            pressedElementID: pressedElementID
+        )
+        tempCtx.activeModalMinZOrder = activeModalMinZOrder
+        ctrl.buildScene(
+            ctx: tempCtx,
+            viewportPt: bounds.size,
+            scale: scale,
+            isLightMode: isLightMode,
+            hoveredID: hoveredElementID,
+            focusedID: visibleFocusedElementID,
+            pointerPt: pointerPt
+        )
+        let freshScene = tempCtx.finishScene()
+        return compositor.snapshotSceneTexture(from: freshScene)
+    }
+
+    internal func releaseLastSceneGeometryForTesting() {
+        lastScene?.releaseGeometryStorage()
+    }
+
     public init(
         frame: NSRect = .zero,
         device: MTLDevice? = nil,
@@ -894,6 +960,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        clearInteractiveControlClick()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
@@ -1891,13 +1958,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         var helpRegions: [HitRegion] = []
         for r in scene.hitRegions where r.help != nil && !(r.help?.isEmpty ?? true) {
             if let minZ, r.zOrder < minZ { continue }
+            let boundsPt = r.screenBoundingRectPt
+            guard boundsPt.width >= 4, boundsPt.height >= 4 else { continue }
             helpRegions.append(r)
             hasher.combine(r.id)
             hasher.combine(r.help)
-            hasher.combine(Int(r.rectPt.minX.rounded()))
-            hasher.combine(Int(r.rectPt.minY.rounded()))
-            hasher.combine(Int(r.rectPt.width.rounded()))
-            hasher.combine(Int(r.rectPt.height.rounded()))
+            hasher.combine(Int(boundsPt.minX.rounded()))
+            hasher.combine(Int(boundsPt.minY.rounded()))
+            hasher.combine(Int(boundsPt.width.rounded()))
+            hasher.combine(Int(boundsPt.height.rounded()))
         }
         let sig = hasher.finalize()
         guard sig != lastToolTipSignature else { return }
@@ -1906,7 +1975,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         toolTipStringsByTag.removeAll(keepingCapacity: true)
         for r in helpRegions {
             guard let help = r.help, !help.isEmpty else { continue }
-            let visible = r.clipRectPt.map { r.rectPt.intersection($0) } ?? r.rectPt
+            let boundsPt = r.screenBoundingRectPt
+            let visible = r.clipRectPt.map { boundsPt.intersection($0) } ?? boundsPt
             guard !visible.isNull, visible.width >= 4, visible.height >= 4 else { continue }
             let tag = addToolTip(visible, owner: self, userData: nil)
             toolTipStringsByTag[tag] = help
@@ -2203,9 +2273,38 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
-    private func handleWindowDragClick(with event: NSEvent) {
+    private var lastInteractiveControlClickTime: TimeInterval? = nil
+    private var lastInteractiveControlClickPt: CGPoint = .zero
+    private weak var lastInteractiveControlClickWindow: NSWindow? = nil
+
+    internal func clearInteractiveControlClick() {
+        lastInteractiveControlClickTime = nil
+        lastInteractiveControlClickPt = .zero
+        lastInteractiveControlClickWindow = nil
+    }
+
+    internal func recordInteractiveControlClick(at pointPt: CGPoint, timestamp: TimeInterval, window: NSWindow? = nil) {
+        lastInteractiveControlClickTime = timestamp
+        lastInteractiveControlClickPt = pointPt
+        lastInteractiveControlClickWindow = window ?? self.window
+    }
+
+    internal func shouldSuppressWindowDragDoubleClick(at pointPt: CGPoint, timestamp: TimeInterval, clickCount: Int, window: NSWindow? = nil) -> Bool {
+        guard clickCount >= 2, let lastTime = lastInteractiveControlClickTime else { return false }
+        let effectiveWin = window ?? self.window
+        if lastInteractiveControlClickWindow !== effectiveWin { return false }
+        let dt = timestamp - lastTime
+        guard dt >= 0 && dt <= NSEvent.doubleClickInterval else { return false }
+        let dist = hypot(pointPt.x - lastInteractiveControlClickPt.x, pointPt.y - lastInteractiveControlClickPt.y)
+        return dist <= 28.0
+    }
+
+    private func handleWindowDragClick(with event: NSEvent, pointPt: CGPoint) {
         guard let window else { return }
         if event.clickCount == 2 {
+            if shouldSuppressWindowDragDoubleClick(at: pointPt, timestamp: event.timestamp, clickCount: event.clickCount, window: window) {
+                return
+            }
             let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
             switch action {
             case "Minimize":
@@ -2215,7 +2314,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             default:
                 window.performZoom(nil)
             }
+        } else if event.clickCount == 1 {
+            // A fresh single-click on empty titlebar space starts a brand new gesture sequence.
+            clearInteractiveControlClick()
+            window.performDrag(with: event)
         } else {
+            if shouldSuppressWindowDragDoubleClick(at: pointPt, timestamp: event.timestamp, clickCount: event.clickCount, window: window) {
+                return
+            }
             window.performDrag(with: event)
         }
     }
@@ -2333,7 +2439,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
         if hit == nil, let curID = hoveredElementID,
            let curRegion = lastScene?.hitRegions.first(where: { ($0.actionID == curID || $0.id == curID) && $0.supportsHoverPromotion }) {
-            if curRegion.rectPt.insetBy(dx: -2, dy: -2).contains(pt) {
+            if curRegion.screenBoundingRectPt.insetBy(dx: -2, dy: -2).contains(pt) {
                 return
             }
             if pendingHoverGraceRegion?.id != curRegion.id {
@@ -2402,10 +2508,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
         if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
+            recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
             applyContextMenuResult(menu.handleLeftMouseDown(at: pt))
             return
         }
         if handleOverlayScrollerMouseDown(at: pt) {
+            recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
             return
         }
         if event.modifierFlags.contains(.control),
@@ -2440,9 +2548,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         if controller?.handlePointerDown(pointPt: pt, clickCount: event.clickCount, modifiers: mods) == true {
             isPointerDragging = true
+            let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
+            recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
             if let activeID = controller?.activeTextInputContext?.id {
                 focusedElementID = activeID
-            } else if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
+            } else if let hit {
                 focusedElementID = hit.id
             }
             syncCaretBlinkTimer()
@@ -2451,8 +2561,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
             if hit.role == .group && controller?.isWindowDragRegion(pointPt: pt) == true {
-                handleWindowDragClick(with: event)
+                handleWindowDragClick(with: event, pointPt: pt)
                 return
+            }
+            if hit.role != .group {
+                recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
+            } else if event.clickCount == 1 {
+                clearInteractiveControlClick()
             }
             if focusedElementID != hit.id && hasMarkedText() {
                 controller?.textInputDelegate?.unmarkText()
@@ -2480,7 +2595,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         // Drag window smoothly from empty titlebar/chrome areas (with double-click maximize/minimize!)
         if controller?.isWindowDragRegion(pointPt: pt) == true {
-            handleWindowDragClick(with: event)
+            handleWindowDragClick(with: event, pointPt: pt)
         }
     }
 
@@ -2927,7 +3042,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if let minZ, r.zOrder < minZ { return false }
             switch r.role {
             case .button, .toggle, .toggleChip, .tab, .radioButton, .pageDot, .disclosure, .slider, .popUpButton, .textField, .textArea, .searchField, .menuItem:
-                return r.rectPt.width >= 6 && r.rectPt.height >= 6
+                let b = r.screenBoundingRectPt
+                return b.width >= 6 && b.height >= 6
             default:
                 return false
             }
@@ -3060,7 +3176,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                             inputContext?.discardMarkedText()
                             controller?.mutateActiveTextEditor { $0.unmarkText() }
                         }
-                        controller?.handleAction(id: region.actionID, pointPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY), modifiers: [], clickCount: 1)
+                        controller?.handleAction(id: region.actionID, pointPt: region.screenCenterPt, modifiers: [], clickCount: 1)
                     }
                     syncCaretBlinkTimer()
                     requestRender()
@@ -3076,7 +3192,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                if let minZ = activeModalMinZOrder, r.zOrder < minZ { return false }
                return true
            }) {
-            performAccessibilityPress(regionID: region.id, actionID: region.actionID, centerPt: CGPoint(x: region.rectPt.midX, y: region.rectPt.midY))
+            performAccessibilityPress(regionID: region.id, actionID: region.actionID, centerPt: region.screenCenterPt)
             return
         }
         if activeText != nil {

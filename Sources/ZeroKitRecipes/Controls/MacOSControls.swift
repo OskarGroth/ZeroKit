@@ -274,7 +274,7 @@ public extension RenderContext {
         color: SIMD4<Float>? = nil,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .baseChrome
+        layer: RenderLayer? = nil
     ) {
         let col = color ?? (isLightMode
             ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)

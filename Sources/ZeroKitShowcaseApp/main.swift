@@ -1518,7 +1518,19 @@ private func runAgentInspect(args: [String]) throws {
                     failedActions.append(rec)
                     continue
                 }
-                var handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
+                let activeTextBefore = controller.activeTextInputContext
+                let hasTextDelegate = (controller.textInputDelegate != nil)
+                var handled: Bool
+                if keyCode == 53 && (activeTextBefore != nil || hasTextDelegate) && canvas.hasMarkedText() {
+                    canvas.setMarkedText(
+                        "",
+                        selectedRange: NSRange(location: 0, length: 0),
+                        replacementRange: NSRange(location: NSNotFound, length: 0)
+                    )
+                    handled = true
+                } else {
+                    handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
+                }
                 if !handled && (keyName == "return" || keyName == "enter") && controller.activeTextInputContext != nil {
                     controller.handleTextInputSubmit()
                     handled = true
@@ -1563,10 +1575,12 @@ private func runAgentInspect(args: [String]) throws {
                     failedActions.append(rec)
                     continue
                 }
+                let minZ = canvas.activeModalMinZOrder
+                let eligibleRegions = minZ.map { mz in snap.scene.hitRegions.filter { $0.zOrder >= mz } } ?? snap.scene.hitRegions
                 var diagDict: [String: Any] = [:]
                 var reachable = true
                 if let tid = targetID {
-                    let diag = snap.scene.diagnoseClick(at: pt, intendedTargetID: tid)
+                    let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetID: tid)
                     reachable = diag.reachable
                     diagDict = [
                         "target": diag.target,
@@ -1587,10 +1601,10 @@ private func runAgentInspect(args: [String]) throws {
                     if targetID == "stream_trigger_above_expand" {
                         exercisedStreamAnchor = true
                     }
-                    let hit = snap.scene.hitTest(pointPt: pt)
+                    let hit = snap.scene.hitTest(pointPt: pt, minZOrder: minZ)
                     let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
                     controller.handlePointerUp(pointPt: pt)
-                    if !consumed, let hid = hit?.id {
+                    if !consumed, let hid = hit?.actionID {
                         controller.handleAction(id: hid, pointPt: pt, modifiers: [], clickCount: 1)
                     }
                     snap = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)

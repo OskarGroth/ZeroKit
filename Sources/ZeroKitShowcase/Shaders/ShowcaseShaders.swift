@@ -170,6 +170,7 @@ struct CardVertexOut {
     float2 cardUV;
     float2 screenUV;
     float2 pixelPos;
+    float2 localClipPos;
     float4 clipRect;
     float4 uvRect;
     float4 borderColor;
@@ -236,6 +237,7 @@ struct GlyphVertexOut {
     float2 uv;
     float4 color;
     float2 pixelPos;
+    float2 localPixelPos;
     float4 clipRect;
     float isColorGlyph;
     float isR8Mono;
@@ -559,6 +561,17 @@ inline bool isClipped(float2 px, float4 clipRect) {
     if (clipRect.z <= 0.0 || clipRect.w <= 0.0) return false;
     return px.x < clipRect.x || px.y < clipRect.y ||
            px.x > clipRect.x + clipRect.z || px.y > clipRect.y + clipRect.w;
+}
+
+inline bool isClippedDual(float2 screenPx, float2 localPx, float4 clipRect) {
+    if (clipRect.z <= 0.0 || clipRect.w == 0.0) return false;
+    if (clipRect.w < 0.0) {
+        float h = -clipRect.w;
+        return localPx.x < clipRect.x || localPx.y < clipRect.y ||
+               localPx.x > clipRect.x + clipRect.z || localPx.y > clipRect.y + h;
+    }
+    return screenPx.x < clipRect.x || screenPx.y < clipRect.y ||
+           screenPx.x > clipRect.x + clipRect.z || screenPx.y > clipRect.y + clipRect.w;
 }
 
 inline float3 srgbToLinear(float3 c) {
@@ -1124,8 +1137,9 @@ vertex CardVertexOut cardSurfaceVertex(
     float2 projected = p3.xy / clipW;
 
     float2 center = inst.rect.xy + inst.rect.zw * 0.5;
-    float2 pixelPos = center + projected;
-    if (abs(inst.xform.z) > 1e-5) {
+    float2 localClipPos = center + projected;
+    float2 pixelPos = localClipPos;
+    if (abs(inst.xform.z) > 1e-5 || abs(inst.xform.w - 1.0) > 1e-5) {
         float2 rd = pixelPos - inst.xform.xy;
         pixelPos = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
                                           rd.x * inst.xform.z + rd.y * inst.xform.w);
@@ -1142,6 +1156,7 @@ vertex CardVertexOut cardSurfaceVertex(
     out.cardUV = (local + halfSize) / max(halfSize * 2.0, float2(1.0));
     out.screenUV = pixelPos / max(resolution, float2(1.0));
     out.pixelPos = pixelPos;
+    out.localClipPos = localClipPos;
     out.clipRect = inst.clipRect;
     out.uvRect = inst.uvRect;
     out.borderColor = inst.borderColor;
@@ -1162,7 +1177,7 @@ fragment float4 cardSurfaceFragment(
     texture2d<float> videoYTex [[texture(1)]],
     texture2d<float> videoCbCrTex [[texture(2)]]
 ) {
-    if (isClipped(in.position.xy, in.clipRect)) {
+    if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
 
@@ -1464,7 +1479,7 @@ vertex UIVertexOut uiSurfaceVertex(
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);
     float2 px = inst.rect.xy + localTL;
-    if (abs(inst.xform.z) > 1e-5) {
+    if (abs(inst.xform.z) > 1e-5 || abs(inst.xform.w - 1.0) > 1e-5) {
         float2 rd = px - inst.xform.xy;
         px = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
                                     rd.x * inst.xform.z + rd.y * inst.xform.w);
@@ -1622,7 +1637,7 @@ fragment float4 uiSurfaceFragment(
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]]
 ) {
-    if (isClipped(in.position.xy, in.clipRect)) {
+    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
     }
 
@@ -1891,7 +1906,7 @@ fragment float4 uiSurfaceFragment(
     if (mode > 9.5) {
         float backing = max(in.params1.w, 1.0);
         float gs = saturate(glassStrength);
-        float2 pPt = in.pixelPos / backing;
+        float2 pPt = (in.rect.xy + in.localTopLeft) / backing;
         float meniscus = 0.0;
         float dPt = evalLiquidFieldSDF(pPt, liquidField, meniscus);
         float aaPt = max(fwidth(dPt), 1e-4);
@@ -2618,7 +2633,7 @@ fragment float4 uiSurfaceFragment(
     if (mode > 3.5 && mode < 4.5) {
         float backing = max(in.params1.w, 1.0);
         float gs = saturate(glassStrength);
-        float2 pPt = in.pixelPos / backing;
+        float2 pPt = (in.rect.xy + in.localTopLeft) / backing;
         float2 cA = in.params2.xy / backing, hA = max(in.params2.zw / backing, float2(1.0));
         float2 cB = in.params3.xy / backing, hB = max(in.params3.zw / backing, float2(1.0));
         float rA = in.params4.x / backing, rB = in.params4.y / backing, k = max(in.params4.z / backing, 1.0);
@@ -3535,8 +3550,9 @@ vertex GlyphVertexOut glyphQuadVertex(
     };
     GlyphInstance g = instances[iid];
     float2 c = kCorners[vid];
-    float2 pos = g.rect.xy + c * g.rect.zw;
-    if (abs(g.xform.z) > 1e-5) {
+    float2 localPos = g.rect.xy + c * g.rect.zw;
+    float2 pos = localPos;
+    if (abs(g.xform.z) > 1e-5 || abs(g.xform.w - 1.0) > 1e-5) {
         float2 rd = pos - g.xform.xy;
         pos = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
                                   rd.x * g.xform.z + rd.y * g.xform.w);
@@ -3635,6 +3651,7 @@ vertex GlyphVertexOut glyphQuadVertex(
     out.uv = uv;
     out.color = outColor;
     out.pixelPos = screenPx;
+    out.localPixelPos = localPos;
     out.clipRect = g.clipRect;
     out.isColorGlyph = g.flags.x;
     out.isR8Mono = g.flags.y;
@@ -3649,7 +3666,7 @@ fragment float4 glyphQuadFragment(
     GlyphVertexOut in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]]
 ) {
-    if (isClipped(in.position.xy, in.clipRect)) {
+    if (isClippedDual(in.position.xy, in.localPixelPos, in.clipRect)) {
         discard_fragment();
     }
     constexpr sampler s(address::clamp_to_edge, filter::linear);

@@ -928,6 +928,7 @@ public final class Compositor {
     private let minGlyphCap = 512
     private let shrinkHysteresisFrames = 16
     private var offscreenTargetsVolatile: Bool = false
+    private var sceneTexPopulatedInLastFrame: Bool = false
 
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
@@ -1000,6 +1001,165 @@ public final class Compositor {
         bucketSizePx = (0, 0)
         activeOffscreenPx = (0, 0)
         offscreenTargetsVolatile = false
+        sceneTexPopulatedInLastFrame = false
+    }
+
+    /// Captures a cheap GPU blit snapshot of the last Pass 0 `sceneTex` (backdrop + layers 0...2 without shell chrome)
+    /// into a standalone `.private` `MTLTexture` (`usage: [.shaderRead]`).
+    ///
+    /// Designed for one-shot navigation transitions (e.g. freezing, dimming, and gently scaling down an outgoing page
+    /// behind an expanding Card → Detail morph as a single quad with zero CPU readback and zero controller side effects).
+    /// The copy is scheduled on this compositor's FIFO `commandQueue`, so the returned texture is immediately safe to
+    /// sample in subsequent frames on this compositor (and any work on the same queue) without stalling the CPU.
+    /// Returns `nil` if the last committed frame did not populate `sceneTex` (e.g. single-pass frame with no Liquid Glass) —
+    /// use `snapshotSceneTexture(from:)` or `ZeroKitCanvasView.snapshotSceneTexture()` for guaranteed fallback capture.
+    public func snapshotSceneTexture() -> MTLTexture? {
+        guard sceneTexPopulatedInLastFrame,
+              !offscreenTargetsVolatile,
+              let src = sceneTex,
+              activeOffscreenPx.0 > 0,
+              activeOffscreenPx.1 > 0,
+              activeOffscreenPx.0 <= src.width,
+              activeOffscreenPx.1 <= src.height else {
+            return nil
+        }
+        let w = activeOffscreenPx.0
+        let h = activeOffscreenPx.1
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: src.pixelFormat,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        desc.storageMode = .private
+        guard let dst = device.makeTexture(descriptor: desc),
+              let cmdBuf = commandQueue.makeCommandBuffer(),
+              let blit = cmdBuf.makeBlitCommandEncoder() else {
+            return nil
+        }
+        blit.copy(
+            from: src,
+            sourceSlice: 0,
+            sourceLevel: 0,
+            sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+            sourceSize: MTLSize(width: w, height: h, depth: 1),
+            to: dst,
+            destinationSlice: 0,
+            destinationLevel: 0,
+            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+        )
+        blit.endEncoding()
+        cmdBuf.commit()
+        cmdBuf.waitUntilScheduled()
+        return dst
+    }
+
+    /// Renders a standalone one-shot Pass 0 snapshot (backdrop/aurora + layers `0...2` without `.glassChrome`/`.shellChrome`/`.overlay`)
+    /// from `scene` into a fresh `.private` `MTLTexture` (`usage: [.renderTarget, .shaderRead]`).
+    /// Works identically for both single-pass and multi-pass pages. The render is scheduled on this compositor's FIFO
+    /// `commandQueue` (immediately safe to sample on the same compositor/queue without a CPU stall).
+    /// Returns `nil` defensively if `scene.releaseGeometryStorage()` was already called or if `GlyphAtlas` was reset since `scene` was built.
+    public func snapshotSceneTexture(from scene: RenderScene) -> MTLTexture? {
+        _ = wakeFromIdleMemoryReclaim()
+        guard scene.hasRetainedGeometry,
+              scene.atlasGeneration == atlas.generation else {
+            return nil
+        }
+        let pxW = max(1, Int((Float(scene.viewportPt.width) * scene.scale).rounded()))
+        let pxH = max(1, Int((Float(scene.viewportPt.height) * scene.scale).rounded()))
+        let fmt: MTLPixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: fmt,
+            width: pxW,
+            height: pxH,
+            mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .private
+        guard let dst = device.makeTexture(descriptor: desc) else { return nil }
+
+        let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
+        guard waitResult == .success else { return nil }
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else {
+            inflightSemaphore.signal()
+            return nil
+        }
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
+        let staging = uploadBuffers(scene: scene, slot: slot)
+        activeStaging = staging
+        defer { activeStaging = nil }
+        let res = SIMD2<Float>(Float(pxW), Float(pxH))
+        let uvScale = SIMD2<Float>(1, 1)
+
+        var didCustomBg = false
+        if let bgHook = renderHooks.background {
+            let bgDraws = bgHook(CompositorPassContext(
+                phase: .background,
+                commandBuffer: cmdBuf,
+                sceneTexture: dst,
+                targetTexture: dst,
+                glassMipTexture: nil,
+                viewportPx: SIMD2<Int>(pxW, pxH),
+                uvScale: uvScale,
+                scale: scene.scale,
+                scene: scene,
+                compositor: self
+            ))
+            if bgDraws > 0 { didCustomBg = true }
+        }
+        let pass0 = didCustomBg
+            ? makeLoadRenderPass(texture: dst)
+            : makeRenderPass(texture: dst, clear: scene.aurora.enabled ? nil : scene.clearColor)
+        if let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) {
+            enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            if !didCustomBg {
+                if scene.aurora.enabled {
+                    _ = encodeAurora(enc: enc0, scene: scene, res: res, pixelFormat: fmt)
+                } else if !scene.skipDefaultBackdrop {
+                    _ = encodeBackdrop(enc: enc0, backdrop: scene.backdrop, res: res, pixelFormat: fmt)
+                }
+            }
+            let pass0Layers = scene.compositePromotedCardIntoBlurPyramid ? [0, 1, 2, RenderLayer.promotedCard.rawValue] : [0, 1, 2]
+            for layerIdx in pass0Layers {
+                _ = encodeLayer(
+                    enc: enc0,
+                    layerIdx: layerIdx,
+                    scene: scene,
+                    staging: staging,
+                    res: res,
+                    uvScale: uvScale,
+                    glassMipTex: resources.fallbackTexture,
+                    sceneTex: resources.fallbackTexture,
+                    pixelFormat: fmt
+                )
+            }
+            enc0.endEncoding()
+        }
+        if let preGlass = renderHooks.preGlass {
+            _ = preGlass(CompositorPassContext(
+                phase: .preGlass,
+                commandBuffer: cmdBuf,
+                sceneTexture: dst,
+                targetTexture: dst,
+                glassMipTexture: nil,
+                viewportPx: SIMD2<Int>(pxW, pxH),
+                uvScale: uvScale,
+                scale: scene.scale,
+                scene: scene,
+                compositor: self
+            ))
+        }
+        let sem = inflightSemaphore
+        let retainedRefs = collectRetainedRefs(scene)
+        cmdBuf.addCompletedHandler { _ in
+            _ = retainedRefs
+            sem.signal()
+        }
+        cmdBuf.commit()
+        cmdBuf.waitUntilScheduled()
+        return dst
     }
 
     /// Reclaims idle GPU & allocator memory ~1.5s after display-link pause:
@@ -1131,7 +1291,9 @@ public final class Compositor {
         ringSlot = (ringSlot + 1) % 3
 
         let dstTex = drawable.texture
-        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        sceneTexPopulatedInLastFrame = false
+        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        let drawCalls = graph.drawCalls
 
         #if !targetEnvironment(simulator)
         if !presentsWithTransaction {
@@ -1170,11 +1332,13 @@ public final class Compositor {
 
         if presentsWithTransaction {
             cmdBuf.commit()
+            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
             cmdBuf.waitUntilScheduled()
             drawable.present()
         } else {
             cmdBuf.present(drawable)
             cmdBuf.commit()
+            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         }
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -1223,8 +1387,10 @@ public final class Compositor {
 
         let slot = ringSlot
         ringSlot = (ringSlot + 1) % 3
-        _ = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        sceneTexPopulatedInLastFrame = false
+        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
         cmdBuf.commit()
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         cmdBuf.waitUntilCompleted()
 
         let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
@@ -1270,8 +1436,11 @@ public final class Compositor {
         let slot = ringSlot
         ringSlot = (ringSlot + 1) % 3
         let t0 = CACurrentMediaTime()
-        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        sceneTexPopulatedInLastFrame = false
+        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        let drawCalls = graph.drawCalls
         cmdBuf.commit()
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         // Measure CPU submission latency BEFORE blocking on GPU completion
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
@@ -1354,8 +1523,11 @@ public final class Compositor {
         let slot = ringSlot
         ringSlot = (ringSlot + 1) % 3
 
-        let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        sceneTexPopulatedInLastFrame = false
+        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        let drawCalls = graph.drawCalls
         cmdBuf.commit()
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
 
@@ -1547,7 +1719,7 @@ public final class Compositor {
         dstTex: MTLTexture,
         cmdBuf: MTLCommandBuffer,
         slot: Int
-    ) -> Int {
+    ) -> (drawCalls: Int, populatedSceneTex: Bool) {
         let pxW = dstTex.width
         let pxH = dstTex.height
         let dstFmt = dstTex.pixelFormat
@@ -1663,7 +1835,7 @@ public final class Compositor {
             if let overlay = hooks.overlay {
                 drawCalls += overlay(singlePassCtx(.overlay))
             }
-            return drawCalls
+            return (drawCalls, false)
         }
 
         // Multi-pass optical Liquid Glass path with 256px-bucketed offscreen targets
@@ -1671,7 +1843,7 @@ public final class Compositor {
         guard let sTex = sceneTex,
               let gMip = glassMipTex,
               glassMipViews.count == gMip.mipmapLevelCount else {
-            return drawCalls
+            return (drawCalls, false)
         }
 
         let uvScale = SIMD2<Float>(Float(pxW) / Float(sTex.width), Float(pxH) / Float(sTex.height))
@@ -1700,7 +1872,7 @@ public final class Compositor {
             ? makeLoadRenderPass(texture: sTex)
             : makeRenderPass(texture: sTex, clear: scene.aurora.enabled ? nil : scene.clearColor)
         guard let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) else {
-            return drawCalls
+            return (drawCalls, false)
         }
         enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
         if !didCustomBg {
@@ -1967,7 +2139,7 @@ public final class Compositor {
             ))
         }
 
-        return drawCalls
+        return (drawCalls, true)
     }
 
     private func encodeBackdrop(enc: MTLRenderCommandEncoder, backdrop: BackdropUniformsGPU, res: SIMD2<Float>, pixelFormat: MTLPixelFormat = .bgra8Unorm) -> Int {

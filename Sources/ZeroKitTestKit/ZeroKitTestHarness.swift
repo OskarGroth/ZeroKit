@@ -356,13 +356,26 @@ public final class ZeroKitTestHarness {
         sceneStale = true
     }
 
-    /// Dispatches a synthetic `KeyEvent` to `controller.handleKeyDown`.
+    /// Dispatches a synthetic `KeyEvent` matching `ZeroKitCanvasView.keyDown` IME-first Escape precedence:
+    /// Escape during active IME composition cancels marked text first (restoring pre-composition text)
+    /// before invoking `controller.handleKeyDown`.
     @discardableResult
     public func pressKey(
         keyCode: UInt16,
         characters: String = "",
         modifiers: KeyModifiers = []
     ) -> Bool {
+        let activeTextBefore = controller?.activeTextInputContext
+        let hasTextDelegate = (controller?.textInputDelegate != nil)
+        if keyCode == 53 && (activeTextBefore != nil || hasTextDelegate) && canvasView.hasMarkedText() {
+            canvasView.setMarkedText(
+                "",
+                selectedRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            sceneStale = true
+            return true
+        }
         let ev = KeyEvent(
             keyCode: keyCode,
             characters: characters,
@@ -370,6 +383,13 @@ public final class ZeroKitTestHarness {
             modifiers: modifiers
         )
         let handled = controller?.handleKeyDown(ev) ?? false
+        if handled {
+            if let activeID = controller?.activeTextInputContext?.id {
+                canvasView.focusedElementID = activeID
+            } else if activeTextBefore != nil {
+                canvasView.focusedElementID = nil
+            }
+        }
         sceneStale = true
         return handled
     }

@@ -2,6 +2,19 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.2.3] — 2026-12-25
+
+- **`RenderContext` Layering, Scoped Clip/Opacity, & GPU Rigid-Body Scaling:**
+  - Fixed `RenderContext.addCard` (plus `addAppleWindowMaterial`, `addCrystalSphere3D`, `addSkySmoke`, `addLiquidField`, `addLiquidMetaball`, `addBezierRibbon`, `LiquidGlassMorphField.draw`, and `addMacSpinner`) defaulting to non-optional concrete layers that overrode `ctx.activeLayer` / `ctx.withLayer(...)`.
+  - Added scoped `ctx.withClip(_:_:)` (intersecting with active clips across primitives, `appendCardCommand`/`appendUIInstance`, cutouts, `withSubCanvas`, and `HitRegion`s, and pruning fully clipped glass from the blur pyramid) and `ctx.withOpacity(_:_:)` (multiplying across UI, glass, cards, Retina text, SF Symbols, progress rings, and suppressing hidden default focus rings).
+  - Added `scale: Float = 1.0` to `ctx.withRigidBody(offsetPt:pivotPt:angleRad:scale:_:)` with zero extra GPU struct bytes (`xform = (pivotPx, scale*sinA, scale*cosA)`), closed-form nested similarity composition, exact local-space rotated clipping (`isClippedDual` + `HitRegion.localClipRectPt`), consistent sub-`0.001` scale collapse, Mode 4/Mode 10 liquid SDF tracking + `subCanvasOffsetPt`, and `HitRegion.screenBoundingRectPt`/`screenCenterPt` parity across macOS & iOS interaction/AX consumers.
+- **Double-Click Titlebar Zoom Guard (`ZeroKitCanvasView`):**
+  - Added window- and gesture-scoped recent control click tracking (`recordInteractiveControlClick` / `shouldSuppressWindowDragDoubleClick`) so rapidly double-clicking a gliding or disappearing titlebar/toolbar button never triggers accidental `window.performZoom(nil)` / `miniaturize(nil)`.
+- **One-Shot Navigation Snapshots (`snapshotSceneTexture`):**
+  - Added `Compositor.snapshotSceneTexture()` (zero-stall Pass 0 `sceneTex` GPU blit), `Compositor.snapshotSceneTexture(from:)` (standalone Pass 0 render with strong semaphore capture, full `collectRetainedRefs`, and defensive geometry/atlas-generation guards), and `ZeroKitCanvasView.snapshotSceneTexture()` (automatic fallback rebuild when `lastScene?.releaseGeometryStorage()` ran on production onscreen frames).
+- **Test Harness & Agent Inspector Parity:**
+  - Aligned `ZeroKitTestHarness.pressKey` and `ZeroKitShowcase --agent-inspect` with `ZeroKitCanvasView`'s IME-first Escape precedence and modal Z-order filtering.
+
 ## [0.2.2] — 2026-12-25
 
 - **Multi-Window GPU Resource Sharing (`ZeroKitSharedPool`):**

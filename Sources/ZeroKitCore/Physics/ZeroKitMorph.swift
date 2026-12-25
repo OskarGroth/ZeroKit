@@ -263,7 +263,7 @@ public final class LiquidGlassMorphField {
         edrSpecularBoost: Float = 0.0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
-        layer: RenderLayer = .glassChrome
+        layer: RenderLayer? = nil
     ) {
         guard !shapes.isEmpty else { return }
         // Mode 10 renders a downward-offset (+9pt) soft SDF drop shadow fading out to +22pt (31pt below shapes),
