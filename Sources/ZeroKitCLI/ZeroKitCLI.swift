@@ -44,8 +44,8 @@ struct ZeroKitCLI {
 
         Commands:
           swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
-          swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]
-          swift run zerokit diff <Name|Slug> <LocalFile.swift>
+          swift run zerokit add <Name|Slug> [<Name|Slug> ...] [<DestDir>] [--force]   (omitting <DestDir> reads blueprintsDir from zerokit.json)
+          swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all blueprints in zerokit.json)
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
@@ -53,17 +53,46 @@ struct ZeroKitCLI {
         """)
     }
 
-    // MARK: - Repo Root Discovery (Works from Package Root or Subdirectory)
+    // MARK: - Repo Root Discovery (Works from Package Root, Subdirectory, ZEROKIT_ROOT, or Installed Binary)
+
+    private static func isZeroKitRepoRoot(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: url.appendingPathComponent("Package.swift").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Blueprints").path)
+    }
 
     static func repoRootURL() -> URL {
-        // Resolve relative to this compiled source file first (`.../Sources/ZeroKitCLI/main.swift` -> repo root)
+        // 1. Explicit ZEROKIT_ROOT environment override
+        if let envRoot = ProcessInfo.processInfo.environment["ZEROKIT_ROOT"], !envRoot.isEmpty {
+            let u = URL(fileURLWithPath: envRoot, isDirectory: true).standardizedFileURL
+            if isZeroKitRepoRoot(u) { return u }
+        }
+        // 2. Relative to this compiled source file (`.../Sources/ZeroKitCLI/ZeroKitCLI.swift` -> repo root)
         let fileURL = URL(fileURLWithPath: #filePath)
         let candidate = fileURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        if FileManager.default.fileExists(atPath: candidate.appendingPathComponent("Package.swift").path) {
+        if isZeroKitRepoRoot(candidate) {
             return candidate
+        }
+        // 3. Walk ancestors of executable path when invoked with a path (handles `.build/.../zerokit` or symlinked installs)
+        if let exeArg = CommandLine.arguments.first, exeArg.contains("/") {
+            var cur = URL(fileURLWithPath: exeArg).resolvingSymlinksInPath().deletingLastPathComponent()
+            for _ in 0..<8 {
+                if isZeroKitRepoRoot(cur) { return cur }
+                let parent = cur.deletingLastPathComponent()
+                if parent.path == cur.path { break }
+                cur = parent
+            }
+        }
+        // 4. Walk ancestors of current working directory
+        var cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true).standardizedFileURL
+        for _ in 0..<6 {
+            if isZeroKitRepoRoot(cwd) { return cwd }
+            let parent = cwd.deletingLastPathComponent()
+            if parent.path == cwd.path { break }
+            cwd = parent
         }
         return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     }

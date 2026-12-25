@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Release:** [`v0.4.0` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+> **Release:** [`v0.5.0` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
 
 **ZeroKit = Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`).**  
 Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.

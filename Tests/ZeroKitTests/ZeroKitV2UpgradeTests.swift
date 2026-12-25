@@ -3836,6 +3836,111 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (richImg, _) = try comp.encodeOffscreen(scene: richScene)
         XCTAssertTrue(ZeroKitAgentInspect.verifyNonBlankFramebuffer(richImg).passed)
     }
+
+    @MainActor
+    func testWave20UnifiedShadcnComponentsAndCrossPlatformSceneController() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available")
+        }
+
+        final class DemoUnifiedController: ZeroKitSceneController {
+            let state = ZeroKitControlStateStore()
+            var toggled = false
+            var sliderVal: Float = 0.45
+            var segIndex = 0
+            var expanded = false
+            var editor = TextEditorState(text: "Metal")
+            var clicks = 0
+
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                state.step(dt: dt)
+            }
+
+            func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
+                ctx.drawsDefaultFocusRing = true
+                ctx.addRect(CGRect(origin: .zero, size: input.viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                let root = LayoutBox(id: "root", axis: .vertical, gap: 12, padding: .all(20), children: [
+                    LayoutBox(id: "card", axis: .vertical, gap: 10, padding: .all(14), align: .stretch, width: 360, children: [
+                        LayoutBox(id: "btn", height: 34),
+                        LayoutBox(id: "sw", height: 32),
+                        LayoutBox(id: "sl", height: 40),
+                        LayoutBox(id: "seg", height: 30),
+                        LayoutBox(id: "pop", height: 30),
+                        LayoutBox(id: "tf", height: 32)
+                    ])
+                ])
+                let scope = ZeroKitLayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
+                ZeroKitComponents.drawCard(into: ctx, rectPt: scope.rect("card"), layer: .baseChrome)
+                ZeroKitComponents.drawButton(into: ctx, id: "w20_btn", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("btn"), variant: .primary, isHovered: input.hoveredID == "w20_btn", layer: .baseChrome)
+                ZeroKitComponents.drawSwitch(into: ctx, state: state, id: "w20_sw", label: "EDR Headroom", isOn: toggled, rectPt: scope.rect("sw"), layer: .baseChrome)
+                ZeroKitComponents.drawSlider(into: ctx, id: "w20_sl", label: "Blur Radius", value: sliderVal, rectPt: scope.rect("sl"), layer: .baseChrome)
+                ZeroKitComponents.drawSegmented(into: ctx, state: state, id: "w20_seg", options: ["Auto", "Dark", "Light"], selectedIndex: segIndex, rectPt: scope.rect("seg"), hoveredID: input.hoveredID, layer: .baseChrome)
+                ZeroKitComponents.drawPopUp(into: ctx, id: "w20_pop", title: "GPU", selectedValue: "Apple Silicon", rectPt: scope.rect("pop"), layer: .baseChrome)
+                ZeroKitComponents.drawTextField(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
+                _ = ZeroKitComponents.drawDisclosure(
+                    into: ctx,
+                    state: state,
+                    id: "w20_disc",
+                    title: "Advanced",
+                    isExpanded: expanded,
+                    originPt: CGPoint(x: 400, y: 20),
+                    widthPt: 260,
+                    expandedBodyHeightPt: 60,
+                    layer: .baseChrome
+                ) { bodyRect in
+                    ctx.drawText("120 Hz Metal", xPt: Float(bodyRect.minX), yPt: Float(bodyRect.minY + 8), role: .regular, sizePt: 12, color: ctx.palette.textSecondary, layer: .baseChrome)
+                }
+            }
+
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                switch id {
+                case "w20_btn": clicks += 1
+                case "w20_sw": toggled.toggle()
+                case "w20_seg_1": segIndex = 1
+                case "w20_disc": expanded.toggle()
+                default: break
+                }
+            }
+
+            func handleAccessibilityIncrement(id: String) {
+                if id == "w20_sl" { sliderVal = min(1, sliderVal + 0.1) }
+            }
+        }
+
+        let unified = DemoUnifiedController()
+        let adapter = ZeroKitMacSceneControllerAdapter(unified)
+        let harness = try ZeroKitTestHarness(controller: adapter, viewportPt: CGSize(width: 720, height: 420))
+        let (img, scene, _) = try harness.renderFrame()
+        let report = try harness.auditInvariants()
+        XCTAssertTrue(report.passed, "ZeroKitComponents scene must pass all invariants: \(report.violations)")
+        XCTAssertTrue(ZeroKitAgentInspect.verifyNonBlankFramebuffer(img).passed)
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_btn" && $0.role == .button })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_sw" && $0.role == .toggle })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_sl" && $0.role == .slider })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_seg_1" && $0.role == .radioButton })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_pop" && $0.role == .popUpButton })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_tf" && $0.role == .textField })
+        XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_disc" && $0.role == .disclosure })
+
+        XCTAssertTrue(try harness.click(id: "w20_btn").dispatched)
+        XCTAssertEqual(unified.clicks, 1)
+        XCTAssertTrue(try harness.click(id: "w20_sw").dispatched)
+        XCTAssertTrue(unified.toggled)
+        XCTAssertTrue(try harness.click(id: "w20_disc").dispatched)
+        XCTAssertTrue(unified.expanded)
+
+        // Rebuild scene so springs receive their updated targets, then step until settled (0 Hz idle guarantee)
+        _ = try harness.renderFrame()
+        var steppedFrames = 0
+        var stillMoving = true
+        for _ in 0..<240 {
+            steppedFrames += 1
+            stillMoving = unified.step(dt: 1.0 / 120.0, viewportPt: CGSize(width: 720, height: 420), now: 0)
+            if !stillMoving { break }
+        }
+        XCTAssertGreaterThan(steppedFrames, 5, "Toggling switch & disclosure must animate over multiple frames before settling")
+        XCTAssertFalse(stillMoving, "ZeroKitControlStateStore springs must settle cleanly to 0 Hz idle")
+    }
 }
 
 @MainActor

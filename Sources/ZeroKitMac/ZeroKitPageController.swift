@@ -481,6 +481,141 @@ public enum MacSymbolRasterizer {
     }
 }
 
+/// Adapter bridging a pure-`ZeroKitCore` `ZeroKitSceneController` onto macOS `ZeroKitPageController`.
+/// Write your scene once in `ZeroKitCore` and host it identically on macOS and iOS.
+@MainActor
+public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
+    public let sceneController: ZeroKitSceneController
+
+    public init(_ sceneController: ZeroKitSceneController) {
+        self.sceneController = sceneController
+    }
+
+    public func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+        sceneController.step(dt: dt, viewportPt: viewportPt, now: now)
+    }
+
+    public func buildScene(
+        ctx: RenderContext,
+        viewportPt: CGSize,
+        scale: Float,
+        isLightMode: Bool,
+        hoveredID: String?,
+        focusedID: String?,
+        pointerPt: CGPoint?
+    ) {
+        let insets = ZeroKitEdgeInsets(
+            top: ctx.topSafeAreaPt,
+            leading: ctx.leadingSafeAreaPt,
+            bottom: 0,
+            trailing: ctx.trailingSafeAreaPt
+        )
+        let input = ZeroKitFrameInput(
+            viewportPt: viewportPt,
+            safeArea: insets,
+            scale: scale,
+            isLightMode: isLightMode,
+            hoveredID: hoveredID,
+            focusedID: focusedID,
+            pressedID: ctx.pressedElementID,
+            pointerPt: pointerPt
+        )
+        sceneController.buildScene(ctx: ctx, input: input)
+    }
+
+    public func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        sceneController.handleAction(id: id, pointPt: pointPt, modifiers: modifiers, clickCount: clickCount)
+    }
+
+    public func handleHover(id: String?, pointerPt: CGPoint?) {
+        sceneController.handleHover(id: id, pointerPt: pointerPt)
+    }
+
+    public func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        sceneController.handlePointerDown(pointPt: pointPt, clickCount: clickCount, modifiers: modifiers)
+    }
+
+    public func handlePointerDrag(pointPt: CGPoint) {
+        sceneController.handlePointerDrag(pointPt: pointPt)
+    }
+
+    public func handlePointerUp(pointPt: CGPoint) {
+        sceneController.handlePointerUp(pointPt: pointPt, cancelled: false)
+    }
+
+    public func cancelActiveGestures() {
+        sceneController.handlePointerUp(pointPt: .zero, cancelled: true)
+    }
+
+    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+        sceneController.handleKeyDown(event)
+    }
+
+    public func handleVerticalScroll(
+        deltaY: Float,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        isPrecise: Bool,
+        viewportPt: CGSize
+    ) {
+        sceneController.handleScroll(
+            deltaX: 0,
+            deltaY: deltaY,
+            isGestureActive: phase == .began || phase == .changed,
+            isGestureEnded: phase == .ended || phase == .cancelled,
+            isMomentum: momentumPhase == .began || momentumPhase == .changed,
+            isDiscrete: !isPrecise && phase == [] && momentumPhase == [],
+            viewportPt: viewportPt
+        )
+    }
+
+    public func handleHorizontalScroll(
+        zoneID: String,
+        deltaX: Float,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        isPrecise: Bool,
+        viewportPt: CGSize
+    ) {
+        sceneController.handleScroll(
+            deltaX: deltaX,
+            deltaY: 0,
+            isGestureActive: phase == .began || phase == .changed,
+            isGestureEnded: phase == .ended || phase == .cancelled,
+            isMomentum: momentumPhase == .began || momentumPhase == .changed,
+            isDiscrete: !isPrecise && phase == [] && momentumPhase == [],
+            viewportPt: viewportPt
+        )
+    }
+
+    public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+        sceneController.handlePinch(
+            magnificationDelta: magnificationDelta,
+            centerPt: .zero,
+            began: phase == .began,
+            ended: phase == .ended || phase == .cancelled
+        )
+    }
+
+    public var modalMinZOrder: Int? { sceneController.modalMinZOrder }
+
+    public func handleSliderStep(actionID: String, delta: Int) {
+        if delta > 0 {
+            sceneController.handleAccessibilityIncrement(id: actionID)
+        } else if delta < 0 {
+            sceneController.handleAccessibilityDecrement(id: actionID)
+        }
+    }
+
+    public func handleCarouselStep(sectionID: String, delta: Int) {
+        if delta > 0 {
+            sceneController.handleAccessibilityIncrement(id: sectionID)
+        } else if delta < 0 {
+            sceneController.handleAccessibilityDecrement(id: sectionID)
+        }
+    }
+}
+
 /// Process resident memory (RSS) & Mach `phys_footprint` reader for live telemetry.
 public enum ProcessTelemetry {
     public static func memoryUsageMB() -> (rssMB: Double, footprintMB: Double) {

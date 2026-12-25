@@ -213,13 +213,14 @@ extension ZeroKitCLI {
         }
 
         let pkgFile = destRoot.appendingPathComponent("Package.swift")
+        let manifestFile = destRoot.appendingPathComponent(ZeroKitManifest.filename)
         let coreSceneFile = coreDir.appendingPathComponent("\(appName)Scene.swift")
-        let macMainFile = macSrcDir.appendingPathComponent("main.swift")
+        let macMainFile = macSrcDir.appendingPathComponent("\(appName)App.swift")
         let iosHostFile = iosSrcDir.appendingPathComponent("\(appName)IOSViewController.swift")
         let testFile = testDir.appendingPathComponent("\(appName)Tests.swift")
         let agentsFile = destRoot.appendingPathComponent("AGENTS.md")
 
-        var plannedOutputs: [URL] = [pkgFile, agentsFile]
+        var plannedOutputs: [URL] = [pkgFile, manifestFile, agentsFile]
         if hasSharedCore { plannedOutputs.append(coreSceneFile) }
         if includesMac { plannedOutputs.append(macMainFile); plannedOutputs.append(testFile) }
         if includesIOS { plannedOutputs.append(iosHostFile) }
@@ -348,6 +349,7 @@ extension ZeroKitCLI {
                         .testTarget(
                             name: \(swiftStringLiteral("\(appName)Tests")),
                             dependencies: [
+                                \(swiftStringLiteral(appName)),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
@@ -914,18 +916,22 @@ extension ZeroKitCLI {
                     }
                 }
 
-                MainActor.assumeIsolated {
-                    if ZeroKitAgentInspect.runIfRequested(
-                        defaultSize: CGSize(width: 348, height: \(inspectHeightExpr)),
-                        makeController: { MenuBarPopoverController() }
-                    ) {
-                        exit(0)
+                @main
+                enum \(appName)Entry {
+                    @MainActor
+                    static func main() {
+                        if ZeroKitAgentInspect.runIfRequested(
+                            defaultSize: CGSize(width: 348, height: \(inspectHeightExpr)),
+                            makeController: { MenuBarPopoverController() }
+                        ) {
+                            exit(0)
+                        }
+                        let app = NSApplication.shared
+                        app.setActivationPolicy(.accessory)
+                        let delegate = MenuBarAppDelegate()
+                        app.delegate = delegate
+                        app.run()
                     }
-                    let app = NSApplication.shared
-                    app.setActivationPolicy(.accessory)
-                    let delegate = MenuBarAppDelegate()
-                    app.delegate = delegate
-                    app.run()
                 }
                 """
             } else {
@@ -968,23 +974,27 @@ extension ZeroKitCLI {
                 func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
             }
 
-            MainActor.assumeIsolated {
-                if ZeroKitAgentInspect.runIfRequested(
-                    defaultSize: CGSize(width: 1120, height: 740),
-                    makeController: { AppController() },
-                    configure: { canvas, ctrl, _ in
-                        if let appCtrl = ctrl as? AppController {
-                            appCtrl.canvasView = canvas
+            @main
+            enum \(appName)Entry {
+                @MainActor
+                static func main() {
+                    if ZeroKitAgentInspect.runIfRequested(
+                        defaultSize: CGSize(width: 1120, height: 740),
+                        makeController: { AppController() },
+                        configure: { canvas, ctrl, _ in
+                            if let appCtrl = ctrl as? AppController {
+                                appCtrl.canvasView = canvas
+                            }
                         }
+                    ) {
+                        exit(0)
                     }
-                ) {
-                    exit(0)
+                    let app = NSApplication.shared
+                    app.setActivationPolicy(.regular)
+                    let delegate = AppDelegate()
+                    app.delegate = delegate
+                    app.run()
                 }
-                let app = NSApplication.shared
-                app.setActivationPolicy(.regular)
-                let delegate = AppDelegate()
-                app.delegate = delegate
-                app.run()
             }
             """
             }
@@ -1031,20 +1041,56 @@ extension ZeroKitCLI {
                 if let bp = chosenBP, bp.name == "SettingsWindowBlueprint" {
                     return """
                     public let settings = SettingsWindowBlueprint(initialTheme: \(themeExpr))
+                    private var activeTouchID: ObjectIdentifier? = nil
+                    private var isScrollingTouch: Bool = false
+                    private var lastTouchY: CGFloat = 0
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
-                        settings.step(dt: dt)
+                        settings.scrollY.profile = .iOSTouch
+                        return settings.step(dt: dt)
                     }
 
                     public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
                         let safeRect = CGRect(x: safeArea.left + 8, y: safeArea.top + 8, width: max(120, viewportPt.width - safeArea.left - safeArea.right - 16), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom - 16))
-                        settings.draw(into: ctx, boundsPt: safeRect)
+                        settings.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
                     }
 
                     public func handleTap(id: String, pointPt: CGPoint) { _ = settings.handleAction(id: id) }
-                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool { settings.handlePointerDown(at: pointPt) }
-                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) { settings.handlePointerDrag(to: pointPt) }
-                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) { settings.handlePointerUp() }
+                    public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                        guard activeTouchID == nil else { return false }
+                        activeTouchID = id
+                        if settings.handlePointerDown(at: pointPt) {
+                            isScrollingTouch = false
+                            return true
+                        }
+                        isScrollingTouch = true
+                        lastTouchY = pointPt.y
+                        settings.scrollY.profile = .iOSTouch
+                        settings.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, isTouchMayBegin: true, now: time)
+                        return true
+                    }
+                    public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
+                        guard activeTouchID == id else { return }
+                        if isScrollingTouch {
+                            let dy = Float(pointPt.y - lastTouchY)
+                            lastTouchY = pointPt.y
+                            // Invert finger displacement into content scroll delta
+                            settings.scrollY.applyScrollInput(delta: -dy, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
+                        } else {
+                            settings.handlePointerDrag(to: pointPt)
+                        }
+                    }
+                    public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        guard activeTouchID == id else { return }
+                        activeTouchID = nil
+                        if isScrollingTouch {
+                            isScrollingTouch = false
+                            settings.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: cancelled, isDiscrete: false, now: time)
+                            if cancelled { settings.scrollY.velocity = 0 }
+                        } else {
+                            settings.handlePointerUp()
+                        }
+                    }
                     """
                 } else if let bp = chosenBP, bp.name == "InfiniteCanvasWhiteboardBlueprint" {
                     return """
@@ -1198,36 +1244,42 @@ extension ZeroKitCLI {
             #endif
             """
 
+            let testViewportSize = template == "menubar" ? "CGSize(width: 348, height: 420)" : "CGSize(width: 960, height: 640)"
+            let testControllerInit = template == "menubar"
+                ? "let controller = MenuBarPopoverController()"
+                : "let controller = AppController()"
+            let testAttachCanvas = template == "menubar"
+                ? ""
+                : "controller.canvasView = harness.canvasView\n"
             let testSwift = """
             import XCTest
             import ZeroKitTestKit
+            @testable import \(appName)
 
             final class \(appName)Tests: XCTestCase {
                 @MainActor
-                func testHeadlessRenderAndInvariants() throws {
-                    var clicks = 0
+                func testAppControllerHeadlessRenderInvariantsAndInteraction() throws {
+                    \(testControllerInit)
                     let harness = try ZeroKitTestHarness(
-                        viewportPt: CGSize(width: 960, height: 640),
-                        buildScene: { ctx, vp, _, _, _ in
-                            ctx.theme = \(themeExpr)
-                            ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
-                            let btn = CGRect(x: 40, y: 40, width: 140, height: 38)
-                            ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, layer: .baseChrome)
-                            ctx.registerHit(HitRegion(id: "primary_cta", rectPt: btn, role: .button, label: "Primary Action"))
-                        },
-                        onAction: { id in
-                            if id == "primary_cta" { clicks += 1 }
-                        }
+                        controller: controller,
+                        viewportPt: \(testViewportSize)
                     )
-                    let (img, _, metrics) = try harness.renderFrame()
+                    \(testAttachCanvas)
+                    let (img, scene, metrics) = try harness.renderFrame()
                     let report = try harness.auditInvariants()
                     XCTAssertTrue(report.passed, "Invariant violations: \\(report.violations)")
                     XCTAssertLessThan(metrics.cpuEncodeMs, 8.33)
                     XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: img), 0.001)
 
-                    let click = try harness.click(id: "primary_cta")
-                    XCTAssertTrue(click.dispatched)
-                    XCTAssertEqual(clicks, 1)
+                    // Exercise a real interactive HitRegion emitted by the generated controller
+                    let firstInteractive = try XCTUnwrap(
+                        scene.hitRegions.first(where: {
+                            $0.isEnabled && $0.isInteractive && $0.role != .group && $0.role != .staticText && $0.role != .heading && $0.role != .image
+                        }),
+                        "Expected generated controller to emit at least one interactive HitRegion"
+                    )
+                    let click = try harness.click(id: firstInteractive.id)
+                    XCTAssertTrue(click.dispatched, "Expected click on '\\(firstInteractive.id)' to dispatch cleanly")
                 }
             }
             """
@@ -1236,17 +1288,32 @@ extension ZeroKitCLI {
             let quotedDest = shellQuote(destRoot.path)
             let bpRelDir = hasSharedCore ? "Sources/\(appName)Core/Blueprints" : (includesMac ? "Sources/\(appName)/Blueprints" : "Sources/\(appName)IOS/Blueprints")
             let cliPrefix = useRemote ? "swift run zerokit" : "swift run --package-path \(quotedZK) zerokit"
+            var manifest = ZeroKitManifest(
+                appName: appName,
+                platform: platform,
+                template: template,
+                theme: themeArg,
+                blueprintsDir: bpRelDir,
+                blueprints: []
+            )
+            if let bp = chosenBP, let bpData = stagedBlueprintData {
+                manifest.upsertBlueprint(name: bp.name, slug: bp.meta.slug, filename: bp.meta.filename, payload: bpData)
+            }
+            let manifestJSON = try manifest.encodedJSON()
             let agentsMD = """
             # \(appName) — ZeroKit Metal UI App (\(platform))
 
             - **Kit, not framework:** Share `ZeroKitCore` + `ZeroKitMac`/`ZeroKitIOS` via SwiftPM; own all UI code inside `Sources/`.
-            - **Add copy-and-own blueprints:** `\(cliPrefix) add <slug...> \(bpRelDir)`
-            - **Diff customized blueprints vs upstream:** `\(cliPrefix) diff <slug> \(bpRelDir)/<Blueprint>.swift`
+            - **Project manifest:** `zerokit.json` tracks installed blueprints + SHA-256 hashes.
+            - **Add copy-and-own blueprints:** `\(cliPrefix) add <slug...>` (auto-uses `blueprintsDir` from `zerokit.json`)
+            - **Diff customized blueprints vs upstream:** `\(cliPrefix) diff`
             - **Live Metal DevTools:** Press `⌥⌘I` (`ZeroKitInspectorOverlay`) for hit-region wireframes & ghost-click alerts.
-            - **Verify headless invariants:** `swift test` (checks 0 ghost clicks, VoiceOver AX projection, and <= 8.33 ms 120 Hz encode).
+            - **AI Headless Inspection:** `swift run \(appName) --agent-inspect --assert-invariants`
+            - **Verify headless invariants:** `swift test` (exercises real `AppController`, 0 ghost clicks, VoiceOver AX, <= 8.33 ms 120 Hz encode).
             """
 
             try writeFileNoFollow(Data(packageSwift.utf8), to: pkgFile, force: force)
+            try writeFileNoFollow(manifestJSON, to: manifestFile, force: force)
             if hasSharedCore {
                 try writeFileNoFollow(Data(sharedCoreSceneSwift.utf8), to: coreSceneFile, force: force)
             }

@@ -315,18 +315,54 @@ extension ZeroKitCLI {
                 positional.append(a)
             }
         }
-        guard positional.count >= 2 else {
-            fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]\n", stderr)
+        guard !positional.isEmpty else {
+            fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] [<DestDir>] [--force]\n", stderr)
             fputs("Example: swift run zerokit add whiteboard data-table kanban ./Sources/MyApp/Blueprints\n", stderr)
             return 2
         }
-        let queries = Array(positional.dropLast())
-        let destPath = positional.last!
-        guard !containsControlCharacters(destPath) else {
-            fputs("Destination path contains invalid control characters.\n", stderr)
-            return 2
-        }
         let list = discoverBlueprints()
+        let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let manifestInCWD = ZeroKitManifest.findManifestURL(startingAt: cwdURL)
+
+        let queries: [String]
+        let destDir: URL
+        if positional.count == 1 {
+            guard let mURL = manifestInCWD, let manifest = ZeroKitManifest.load(from: mURL) else {
+                fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]\n", stderr)
+                fputs("(Or run inside a directory containing a valid zerokit.json to omit <DestDir>.)\n", stderr)
+                return 2
+            }
+            guard let safeDir = ZeroKitManifest.validatedRelativeSubpath(manifest.blueprintsDir, under: mURL.deletingLastPathComponent()) else {
+                fputs("Refusing unsafe blueprintsDir '\(manifest.blueprintsDir)' in \(mURL.path).\n", stderr)
+                return 1
+            }
+            queries = positional
+            destDir = safeDir
+        } else if let mURL = manifestInCWD,
+                  let manifest = ZeroKitManifest.load(from: mURL),
+                  resolveBlueprint(query: positional.last!, in: list) != nil,
+                  !positional.last!.contains("/") {
+            // Every positional argument matched a blueprint slug -> use validated blueprintsDir from zerokit.json!
+            guard let safeDir = ZeroKitManifest.validatedRelativeSubpath(manifest.blueprintsDir, under: mURL.deletingLastPathComponent()) else {
+                fputs("Refusing unsafe blueprintsDir '\(manifest.blueprintsDir)' in \(mURL.path).\n", stderr)
+                return 1
+            }
+            queries = positional
+            destDir = safeDir
+        } else {
+            queries = Array(positional.dropLast())
+            let destPath = positional.last!
+            guard !containsControlCharacters(destPath) else {
+                fputs("Destination path contains invalid control characters.\n", stderr)
+                return 2
+            }
+            // Reject ambiguous bare slug typos when inside a manifest project (explicit dest paths should contain "/" or exist)
+            if manifestInCWD != nil && !destPath.contains("/") && !FileManager.default.fileExists(atPath: destPath) {
+                fputs("Unknown blueprint slug '\(destPath)' (pass a path containing '/' such as './\(destPath)' to target a new directory).\n", stderr)
+                return 2
+            }
+            destDir = URL(fileURLWithPath: destPath, isDirectory: true)
+        }
         var matches: [(name: String, url: URL, meta: BlueprintMeta)] = []
         var seenNames = Set<String>()
         for q in queries {
@@ -338,7 +374,9 @@ extension ZeroKitCLI {
                 matches.append(match)
             }
         }
-        let destDir = URL(fileURLWithPath: destPath, isDirectory: true)
+        // Preflight manifest (if any) BEFORE writing any blueprint files to disk
+        let owningManifestURL = ZeroKitManifest.findManifestURL(startingAt: destDir)
+        let owningManifest = owningManifestURL.flatMap { ZeroKitManifest.load(from: $0) }
         // Preflight EVERY blueprint and stage ALL payloads in memory before mutating disk
         var staged: [(match: (name: String, url: URL, meta: BlueprintMeta), payload: Data)] = []
         for m in matches {
@@ -363,6 +401,25 @@ extension ZeroKitCLI {
                 print("  Summary:    \(item.match.meta.summary)")
                 print("  Primitives: \(item.match.meta.primitives.joined(separator: ", "))")
             }
+            if let mURL = owningManifestURL, var manifest = owningManifest {
+                let projectRoot = mURL.deletingLastPathComponent().standardizedFileURL
+                let rootPrefix = projectRoot.path.hasSuffix("/") ? projectRoot.path : (projectRoot.path + "/")
+                let destStd = destDir.standardizedFileURL
+                for item in staged {
+                    let dstPath = destStd.appendingPathComponent(item.match.meta.filename).path
+                    let relPath: String? = dstPath.hasPrefix(rootPrefix) ? String(dstPath.dropFirst(rootPrefix.count)) : nil
+                    manifest.upsertBlueprint(
+                        name: item.match.name,
+                        slug: item.match.meta.slug,
+                        filename: item.match.meta.filename,
+                        relativePath: relPath,
+                        payload: item.payload
+                    )
+                }
+                let encoded = try manifest.encodedJSON()
+                try writeFileNoFollow(encoded, to: mURL, force: true)
+                print("Updated \(mURL.path)")
+            }
         } catch {
             fputs("Copy failed: \(error.localizedDescription)\n", stderr)
             return 1
@@ -372,12 +429,66 @@ extension ZeroKitCLI {
     }
 
     static func runDiff(_ args: [String]) -> Int32 {
+        let list = discoverBlueprints()
+        // Manifest-driven diff when called with 0 args (all tracked blueprints) or 1 arg (<slug>) inside a project with zerokit.json
+        if args.isEmpty || (args.count == 1 && !args[0].hasPrefix("--")) {
+            let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            guard let mURL = ZeroKitManifest.findManifestURL(startingAt: cwdURL),
+                  let manifest = ZeroKitManifest.load(from: mURL) else {
+                fputs("Usage: swift run zerokit diff <Name|Slug> <LocalFile.swift>\n", stderr)
+                fputs("       swift run zerokit diff [<Name|Slug>]   (inside a directory with zerokit.json)\n", stderr)
+                return 2
+            }
+            let projectRoot = mURL.deletingLastPathComponent().standardizedFileURL
+            guard let bpRoot = ZeroKitManifest.validatedRelativeSubpath(manifest.blueprintsDir, under: projectRoot) else {
+                fputs("Refusing unsafe blueprintsDir '\(manifest.blueprintsDir)' in \(mURL.path).\n", stderr)
+                return 2
+            }
+            let targets: [ZeroKitManifest.BlueprintEntry]
+            if let singleQuery = args.first {
+                let q = singleQuery.lowercased()
+                targets = manifest.blueprints.filter {
+                    $0.name.lowercased() == q || $0.slug.lowercased() == q
+                }
+                if targets.isEmpty {
+                    fputs("Blueprint '\(singleQuery)' is not tracked in \(mURL.path).\n", stderr)
+                    return 2
+                }
+            } else {
+                targets = manifest.blueprints
+            }
+            if targets.isEmpty {
+                print("No blueprints tracked in \(mURL.path).")
+                return 0
+            }
+            var anyDiff: Int32 = 0
+            for entry in targets {
+                let localURL: URL
+                if let rel = entry.relativePath, !rel.isEmpty {
+                    guard let validated = ZeroKitManifest.validatedRelativeSubpath(rel, under: projectRoot) else {
+                        fputs("Refusing unsafe relativePath '\(rel)' in \(mURL.path).\n", stderr)
+                        return 2
+                    }
+                    localURL = validated
+                } else {
+                    guard let safeName = ZeroKitManifest.validatedSingleFilename(entry.filename) else {
+                        fputs("Refusing unsafe filename '\(entry.filename)' in \(mURL.path).\n", stderr)
+                        return 2
+                    }
+                    localURL = bpRoot.appendingPathComponent(safeName)
+                }
+                let code = runDiff([entry.slug, localURL.path])
+                if code == 2 { return 2 }
+                if code == 1 { anyDiff = 1 }
+            }
+            return anyDiff
+        }
+
         guard args.count == 2, !args[0].hasPrefix("--"), !args[1].hasPrefix("--") else {
             fputs("Usage: swift run zerokit diff <Name|Slug> <LocalFile.swift>\n", stderr)
             fputs("Example: swift run zerokit diff whiteboard ./Sources/MyApp/Blueprints/InfiniteCanvasWhiteboardBlueprint.swift\n", stderr)
             return 2
         }
-        let list = discoverBlueprints()
         guard let match = resolveBlueprint(query: args[0], in: list) else {
             fputs("Blueprint '\(args[0])' not found. Run `swift run zerokit blueprints list`.\n", stderr)
             return 2
@@ -388,12 +499,12 @@ extension ZeroKitCLI {
             return 2
         }
         var st = stat()
-        guard stat(localPath, &st) == 0 else {
+        guard lstat(localPath, &st) == 0 else {
             fputs("Local blueprint file not found: \(localPath)\n", stderr)
             return 2
         }
         guard (st.st_mode & S_IFMT) == S_IFREG else {
-            fputs("Refusing to diff non-regular file (directory/FIFO/device): \(localPath)\n", stderr)
+            fputs("Refusing to diff non-regular or symlinked file: \(localPath)\n", stderr)
             return 2
         }
 

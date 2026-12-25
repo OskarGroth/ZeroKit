@@ -48,6 +48,9 @@ public protocol ZeroKitIOSPageController: AnyObject {
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
     var modalMinZOrder: Int? { get }
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { get }
+    func handleHover(id: String?, pointerPt: CGPoint?)
+    func handleKeyDown(_ event: KeyEvent) -> Bool
+    func handleAccessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool
     func handleAccessibilityIncrement(id: String)
     func handleAccessibilityDecrement(id: String)
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
@@ -70,6 +73,9 @@ public extension ZeroKitIOSPageController {
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
     var modalMinZOrder: Int? { nil }
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { nil }
+    func handleHover(id: String?, pointerPt: CGPoint?) {}
+    func handleKeyDown(_ event: KeyEvent) -> Bool { false }
+    func handleAccessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool { false }
     func handleAccessibilityIncrement(id: String) {}
     func handleAccessibilityDecrement(id: String) {}
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
@@ -163,12 +169,45 @@ public enum IOSSymbolRasterizer {
 /// Single `UIView` Metal host for iOS / iPadOS (120 Hz ProMotion `CADisplayLink`, true 0 Hz idle,
 /// Display P3 `CAMetalLayer`, direct touch routing, and lazy `UIAccessibilityElement` projection).
 @MainActor
-public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UIKeyInput {
+public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UITextInput, UIEditMenuInteractionDelegate {
     public override class var layerClass: AnyClass { CAMetalLayer.self }
     public var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
     public let compositor: Compositor
     public let renderContext: RenderContext
+    /// Opt-in Extended Dynamic Range (`.rgba16Float` + `extendedDisplayP3`) for XDR highlights on iOS/iPadOS.
+    /// Defaults to `false` (`.bgra8Unorm` Display P3) for optimal memory bandwidth.
+    public var enableEDR: Bool = false {
+        didSet {
+            if enableEDR != oldValue {
+                applyColorFormatConfiguration()
+                requestRender(immediateWake: true)
+            }
+        }
+    }
+    /// Strongly retained adapter when using `setSceneController(_:)`.
+    private var retainedSceneAdapter: ZeroKitIOSSceneControllerAdapter?
+    /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this iOS canvas view.
+    public func setSceneController(_ sceneController: ZeroKitSceneController?) {
+        if let sc = sceneController {
+            let adapter = ZeroKitIOSSceneControllerAdapter(sc)
+            adapter.hostView = self
+            let prev = retainedSceneAdapter
+            retainedSceneAdapter = adapter
+            controller = adapter
+            _ = prev
+        } else {
+            controller = nil
+            retainedSceneAdapter = nil
+        }
+    }
+    internal weak var _inputDelegate: UITextInputDelegate?
+    internal lazy var _tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
+    internal var _markedTextStyle: [NSAttributedString.Key: Any]?
+    internal var editMenuInteraction: UIEditMenuInteraction?
+    internal var hoveredElementID: String?
+    internal var lastHoverPt: CGPoint?
+    internal var cachedAXElementsByID: [String: UIAccessibilityElement] = [:]
     /// Per-view slow-motion / time-scale debugging multiplier (`1.0` = real-time, `1.0 / 3.0` = 3× slow-mo).
     /// Multiplies with process-wide `ZeroKitDebug.animationTimeScale` inside the display-link step loop.
     public var debugTimeScale: Float = 1.0
@@ -182,12 +221,35 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let oldID = oldValue.map { ObjectIdentifier($0) }
             let newID = controller.map { ObjectIdentifier($0) }
             if oldID != newID {
+                let ts = CACurrentMediaTime()
+                for (tid, tr) in trackedTouches where tr.claimed {
+                    oldValue?.handleTouchEnded(id: tid, pointPt: tr.currentPt, time: ts, cancelled: true)
+                }
+                trackedTouches.removeAll()
+                primaryTouchID = nil
+                activeTouchPt = nil
+                pressedHitID = nil
+                hoveredElementID = nil
+                lastHoverPt = nil
+                if isPinchActive {
+                    isPinchActive = false
+                    pinchCancelledByModal = false
+                    lastPinchScale = 1.0
+                    oldValue?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
+                }
+                if let adapter = retainedSceneAdapter, controller !== adapter {
+                    retainedSceneAdapter = nil
+                }
+                lastScene = nil
+                sceneGeneration &+= 1
                 controllerEpoch &+= 1
                 cachedAXElements = nil
+                cachedAXElementsByID.removeAll(keepingCapacity: true)
+                requestRender(immediateWake: true)
             }
         }
     }
-    private var controllerEpoch: UInt64 = 0
+    internal var controllerEpoch: UInt64 = 0
 
     /// Optional custom Metal render-pass hooks (`preGlass`, `postGlass`, `overlay`), forwarded to `compositor.renderHooks`.
     public var renderHooks: CompositorRenderHooks {
@@ -335,8 +397,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         isAccessibilityElement = false
 
         metalLayer.device = dev
-        metalLayer.pixelFormat = .bgra8Unorm
-        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        applyColorFormatConfiguration()
         metalLayer.framebufferOnly = false
         metalLayer.maximumDrawableCount = 3
         metalLayer.isOpaque = true
@@ -364,6 +425,51 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         pinch.delaysTouchesEnded = false
         addGestureRecognizer(pinch)
         pinchRecognizer = pinch
+
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(onHover(_:)))
+        addGestureRecognizer(hover)
+
+        let editMenu = UIEditMenuInteraction(delegate: self)
+        addInteraction(editMenu)
+        self.editMenuInteraction = editMenu
+    }
+
+    private func applyColorFormatConfiguration() {
+        compositor.enableEDR = enableEDR
+        if enableEDR {
+            metalLayer.pixelFormat = .rgba16Float
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            #if !targetEnvironment(simulator)
+            metalLayer.wantsExtendedDynamicRangeContent = true
+            #endif
+        } else {
+            metalLayer.pixelFormat = .bgra8Unorm
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            #if !targetEnvironment(simulator)
+            metalLayer.wantsExtendedDynamicRangeContent = false
+            #endif
+        }
+    }
+
+    @objc private func onHover(_ gr: UIHoverGestureRecognizer) {
+        switch gr.state {
+        case .began, .changed:
+            let pt = gr.location(in: self)
+            lastHoverPt = pt
+            let hit = lastScene?.hitTest(pointPt: pt, minZOrder: controller?.modalMinZOrder)
+            hoveredElementID = hit?.id
+            controller?.handleHover(id: hit?.id, pointerPt: pt)
+            requestRender(immediateWake: true)
+        case .ended, .cancelled, .failed:
+            if hoveredElementID != nil || lastHoverPt != nil {
+                hoveredElementID = nil
+                lastHoverPt = nil
+                controller?.handleHover(id: nil, pointerPt: nil)
+                requestRender(immediateWake: true)
+            }
+        default:
+            break
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -562,6 +668,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             increaseContrast: increaseContrast,
             reduceMotion: reduceMotion
         )
+        renderContext.activeModalMinZOrder = controller?.modalMinZOrder
+        renderContext.pressedElementID = pressedHitID
         controller?.buildScene(
             ctx: renderContext,
             viewportPt: bounds.size,
@@ -829,7 +937,17 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         requestRender(immediateWake: true)
     }
 
-    // MARK: - Lazy iOS VoiceOver Accessibility Projection (1 UIView -> Full Semantic Tree)
+    // MARK: - Container-Aware iOS VoiceOver Projection (Persistent Element Identity + Activate/Scroll)
+
+    public override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let ctrl = controller else { return false }
+        let handled = ctrl.handleAccessibilityScroll(direction)
+        if handled {
+            requestRender(immediateWake: true)
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        }
+        return handled
+    }
 
     public override var accessibilityElements: [Any]? {
         get {
@@ -838,55 +956,117 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 return cached
             }
             let minZ = controller?.modalMinZOrder
-            var built: [UIAccessibilityElement] = []
-            built.reserveCapacity(scene.hitRegions.count)
+
+            final class InteractiveAXElement: UIAccessibilityElement {
+                weak var host: ZeroKitIOSCanvasView?
+                var regionID: String
+                var actionID: String
+                var expectedEpoch: UInt64
+                var isAdjustable: Bool
+
+                init(container: Any, host: ZeroKitIOSCanvasView, regionID: String, actionID: String, expectedEpoch: UInt64, isAdjustable: Bool) {
+                    self.host = host
+                    self.regionID = regionID
+                    self.actionID = actionID
+                    self.expectedEpoch = expectedEpoch
+                    self.isAdjustable = isAdjustable
+                    super.init(accessibilityContainer: container)
+                }
+
+                private func liveRegion() -> (ctrl: ZeroKitIOSPageController, region: HitRegion, visibleFrame: CGRect)? {
+                    guard let host, host.controllerEpoch == expectedEpoch,
+                          let ctrl = host.controller, let scene = host.lastScene else { return nil }
+                    let currentMinZ = ctrl.modalMinZOrder
+                    guard let live = scene.hitRegions.first(where: { $0.id == regionID && $0.isEnabled && $0.isInteractive }),
+                          (currentMinZ == nil || live.zOrder >= currentMinZ!) else { return nil }
+                    let boundsPt = live.screenBoundingRectPt
+                    let vis = live.clipRectPt.map { boundsPt.intersection($0) } ?? boundsPt
+                    guard !vis.isNull, vis.width >= 1, vis.height >= 1 else { return nil }
+                    return (ctrl, live, vis)
+                }
+
+                override func accessibilityActivate() -> Bool {
+                    guard let (ctrl, live, vis) = liveRegion() else { return false }
+                    switch live.role {
+                    case .staticText, .heading, .image, .group, .progressIndicator:
+                        return false
+                    default:
+                        break
+                    }
+                    ctrl.handleTap(id: live.actionID, pointPt: CGPoint(x: vis.midX, y: vis.midY))
+                    host?.requestRender(immediateWake: true)
+                    return true
+                }
+
+                override func accessibilityIncrement() {
+                    guard isAdjustable, let (ctrl, live, _) = liveRegion() else { return }
+                    ctrl.handleAccessibilityIncrement(id: live.actionID)
+                    host?.requestRender(immediateWake: true)
+                }
+
+                override func accessibilityDecrement() {
+                    guard isAdjustable, let (ctrl, live, _) = liveRegion() else { return }
+                    ctrl.handleAccessibilityDecrement(id: live.actionID)
+                    host?.requestRender(immediateWake: true)
+                }
+            }
+
+            // Order elements by semantic AXContainer landmarks first (matching macOS VoiceOver grouping), then standalone regions
+            var orderedRegions: [HitRegion] = []
+            orderedRegions.reserveCapacity(scene.hitRegions.count)
+            var seenIDs = Set<String>()
+            for container in scene.axContainers {
+                for region in scene.hitRegions where region.isEnabled && region.groupID == container.id {
+                    if let minZ, region.zOrder < minZ { continue }
+                    if seenIDs.insert(region.id).inserted {
+                        orderedRegions.append(region)
+                    }
+                }
+            }
             for region in scene.hitRegions where region.isEnabled {
                 if let minZ, region.zOrder < minZ { continue }
+                if seenIDs.insert(region.id).inserted {
+                    orderedRegions.append(region)
+                }
+            }
+
+            var built: [UIAccessibilityElement] = []
+            built.reserveCapacity(orderedRegions.count)
+            var nextCache: [String: UIAccessibilityElement] = [:]
+            nextCache.reserveCapacity(orderedRegions.count)
+
+            for region in orderedRegions {
+                let boundsPt = region.screenBoundingRectPt
+                let visibleFrame = region.clipRectPt.map { boundsPt.intersection($0) } ?? boundsPt
+                guard !visibleFrame.isNull, visibleFrame.width >= 1, visibleFrame.height >= 1 else { continue }
+
+                let isAdj = (region.role == .slider || region.role == .carousel)
                 let el: UIAccessibilityElement
-                if region.role == .slider || region.role == .carousel {
-                    final class AdjustableAXElement: UIAccessibilityElement {
-                        weak var host: ZeroKitIOSCanvasView?
-                        let regionID: String
-                        let expectedEpoch: UInt64
-                        init(container: Any, host: ZeroKitIOSCanvasView, regionID: String, expectedEpoch: UInt64) {
-                            self.host = host
-                            self.regionID = regionID
-                            self.expectedEpoch = expectedEpoch
-                            super.init(accessibilityContainer: container)
-                        }
-                        private func canDispatch() -> ZeroKitIOSPageController? {
-                            guard let host, host.controllerEpoch == expectedEpoch,
-                                  let ctrl = host.controller, let scene = host.lastScene else { return nil }
-                            let currentMinZ = ctrl.modalMinZOrder
-                            guard let live = scene.hitRegions.first(where: { $0.id == regionID && $0.isEnabled }),
-                                  (currentMinZ == nil || live.zOrder >= currentMinZ!) else { return nil }
-                            return ctrl
-                        }
-                        override func accessibilityIncrement() {
-                            guard let ctrl = canDispatch() else { return }
-                            ctrl.handleAccessibilityIncrement(id: regionID)
-                            host?.requestRender(immediateWake: true)
-                        }
-                        override func accessibilityDecrement() {
-                            guard let ctrl = canDispatch() else { return }
-                            ctrl.handleAccessibilityDecrement(id: regionID)
-                            host?.requestRender(immediateWake: true)
-                        }
-                    }
-                    el = AdjustableAXElement(container: self, host: self, regionID: region.id, expectedEpoch: controllerEpoch)
+                if let reused = cachedAXElementsByID[region.id] as? InteractiveAXElement,
+                   reused.expectedEpoch == controllerEpoch {
+                    reused.host = self
+                    reused.regionID = region.id
+                    reused.actionID = region.actionID
+                    reused.isAdjustable = isAdj
+                    el = reused
                 } else {
-                    el = UIAccessibilityElement(accessibilityContainer: self)
+                    el = InteractiveAXElement(
+                        container: self,
+                        host: self,
+                        regionID: region.id,
+                        actionID: region.actionID,
+                        expectedEpoch: controllerEpoch,
+                        isAdjustable: isAdj
+                    )
                 }
                 el.accessibilityIdentifier = region.id
                 el.accessibilityLabel = region.label
                 el.accessibilityValue = region.value
                 el.accessibilityHint = region.help
-                let boundsPt = region.screenBoundingRectPt
-                let visibleFrame = region.clipRectPt.map { boundsPt.intersection($0) } ?? boundsPt
-                guard !visibleFrame.isNull, visibleFrame.width >= 1, visibleFrame.height >= 1 else { continue }
                 el.accessibilityFrameInContainerSpace = visibleFrame
                 if let actions = controller?.accessibilityCustomActions(for: region.actionID), !actions.isEmpty {
                     let expectedEpoch = controllerEpoch
+                    let targetRegionID = region.id
                     let targetActionID = region.actionID
                     el.accessibilityCustomActions = actions.map { spec in
                         let actionName = spec.name
@@ -894,8 +1074,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                             guard let self, self.controllerEpoch == expectedEpoch,
                                   let ctrl = self.controller, let liveScene = self.lastScene else { return false }
                             let currentMinZ = ctrl.modalMinZOrder
-                            guard let liveRegion = liveScene.hitRegions.first(where: { $0.actionID == targetActionID && $0.isEnabled }),
-                                  (currentMinZ == nil || liveRegion.zOrder >= currentMinZ!) else { return false }
+                            guard let liveRegion = liveScene.hitRegions.first(where: {
+                                $0.id == targetRegionID && $0.actionID == targetActionID && $0.isEnabled && $0.isInteractive
+                            }), (currentMinZ == nil || liveRegion.zOrder >= currentMinZ!) else { return false }
+                            let b = liveRegion.screenBoundingRectPt
+                            let v = liveRegion.clipRectPt.map { b.intersection($0) } ?? b
+                            guard !v.isNull, v.width >= 1, v.height >= 1 else { return false }
                             guard let liveSpec = ctrl.accessibilityCustomActions(for: targetActionID).first(where: { $0.name == actionName }) else {
                                 return false
                             }
@@ -904,19 +1088,31 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                             return handled
                         }
                     }
+                } else {
+                    el.accessibilityCustomActions = nil
                 }
                 switch region.role {
-                case .button, .tab, .toggle, .popUpButton: el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
-                case .slider, .carousel: el.accessibilityTraits = [.adjustable]
-                case .link: el.accessibilityTraits = [.link]
-                case .image: el.accessibilityTraits = [.image]
-                case .progressIndicator: el.accessibilityTraits = [.updatesFrequently]
-                case .heading: el.accessibilityTraits = [.header]
-                case .staticText: el.accessibilityTraits = [.staticText]
-                default: el.accessibilityTraits = []
+                case .button, .tab, .toggle, .toggleChip, .radioButton, .popUpButton, .disclosure, .menuItem:
+                    el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
+                case .slider, .carousel:
+                    el.accessibilityTraits = [.adjustable]
+                case .link:
+                    el.accessibilityTraits = [.link]
+                case .image:
+                    el.accessibilityTraits = [.image]
+                case .progressIndicator:
+                    el.accessibilityTraits = [.updatesFrequently]
+                case .heading:
+                    el.accessibilityTraits = [.header]
+                case .staticText:
+                    el.accessibilityTraits = [.staticText]
+                default:
+                    el.accessibilityTraits = []
                 }
                 built.append(el)
+                nextCache[region.id] = el
             }
+            cachedAXElementsByID = nextCache
             cachedAXElements = built
             cachedAXGeneration = sceneGeneration
             return built

@@ -65,7 +65,10 @@ let package = Package(
         ),
         .target(
             name: "ZeroKitTestKit",
-            dependencies: ["ZeroKitCore", "ZeroKitMac"],
+            dependencies: [
+                "ZeroKitCore",
+                .target(name: "ZeroKitMac", condition: .when(platforms: [.macOS]))
+            ],
             path: "Sources/ZeroKitTestKit"
         ),
         .target(

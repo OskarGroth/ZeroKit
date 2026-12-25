@@ -2,6 +2,18 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [0.5.0] — 2026-12-25
+
+- **Unified Composable `shadcn` Control Kit (`ZeroKitRecipes/Controls/ZeroKitComponents.swift`):**
+  - Added canonical pure-`ZeroKitCore` macOS 27 / iOS 27 Liquid Glass components backed by `ZeroKitControlStateStore` (120 Hz spring store with guaranteed 0 Hz idle settle) and `ZeroKitLayoutScope`: `ZKCard`, `ZKButton` (`.primary`, `.secondary`, `.destructive`, `.ghost`, `.glass`), `ZKSwitch` (`ZeroKitOKLab` perceptual off→accent blend), `ZKSlider`, `ZKSegmented` (concentric spring pill), `ZKPopUp`, `ZKDisclosure` (120 Hz spring clip + opacity reveal), and `ZKTextField`.
+- **Unified Cross-Platform Controller (`ZeroKitSceneController`) & Production `ZeroKitIOS` Parity:**
+  - Added pure-`ZeroKitCore` `ZeroKitSceneController`, `ZeroKitFrameInput`, and `ZeroKitEdgeInsets` bridged by both `ZeroKitMacSceneControllerAdapter` (`ZeroKitCanvasView.setSceneController(_:)`) and `ZeroKitIOSSceneControllerAdapter` (`ZeroKitIOSCanvasView.setSceneController(_:)`) so apps can author one Metal scene and host it identically on macOS and iOS.
+  - Upgraded `ZeroKitIOSCanvasView` with full `UITextInput` (CJK IME marked text, selection ranges, caret/firstRect geometry, `UITextInputStringTokenizer`, `UIEditMenuInteraction` Cut/Copy/Paste/Select All via `ZeroKitIOSMarkedTextInputDelegate`), opt-in `.rgba16Float` EDR (`enableEDR`), iPadOS `UIHoverGestureRecognizer` + hardware keyboard `pressesBegan` -> `KeyEvent`, and container-aware VoiceOver projection with persistent `UIAccessibilityElement` identity, `accessibilityActivate()`, and `accessibilityScroll(_:)`.
+  - Split platform-pure `ZeroKitPixelOracle` out of `ZeroKitTestHarness.swift` and made `ZeroKitTestKit`'s `ZeroKitMac` dependency macOS-conditional so pixel/golden verification compiles cleanly on iOS as well.
+- **Manifest-Driven CLI (`zerokit.json`), Resilient Discovery, & Real Generated Tests (`ZeroKitCLI`):**
+  - `zerokit init` now writes a `zerokit.json` project manifest tracking installed blueprints + SHA-256 hashes, uses `@main` entrypoints so generated `Tests/` targets `@testable import` and verify the **real generated `AppController` / `MenuBarPopoverController`** (not a placeholder button), and wires smooth vertical touch scrolling into iOS `SettingsWindowBlueprint` starters.
+  - `zerokit add` and `zerokit diff` are now `zerokit.json`-aware (omit `<DestDir>` or diff all tracked blueprints automatically) and `repoRootURL()` resolves cleanly via `ZEROKIT_ROOT`, `#filePath`, executable ancestors, or CWD.
+
 ## [0.4.0] — 2026-12-25
 
 - **Modular Single-Source-of-Truth MSL Shaders & Specialized `uiSolidFragment` PSO:**

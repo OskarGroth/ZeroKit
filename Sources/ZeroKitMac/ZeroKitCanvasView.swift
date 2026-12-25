@@ -155,6 +155,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    private var retainedSceneAdapter: ZeroKitMacSceneControllerAdapter?
+    /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
+    public func setSceneController(_ sceneController: ZeroKitSceneController?) {
+        if let sc = sceneController {
+            let adapter = ZeroKitMacSceneControllerAdapter(sc)
+            retainedSceneAdapter = adapter
+            controller = adapter
+        } else {
+            retainedSceneAdapter = nil
+            controller = nil
+        }
+    }
+
     /// Optional shared GPU backdrop hub this canvas publishes its rendered scene texture into
     /// (zero CPU readback — pure GPU blit) so floating sibling canvases can refract it through Liquid Glass.
     public var sharedBackdropPublisher: ZeroKitBackdropShare? {
@@ -3069,8 +3082,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if let minZ, r.zOrder < minZ { return false }
             switch r.role {
             case .button, .toggle, .toggleChip, .tab, .radioButton, .pageDot, .disclosure, .slider, .popUpButton, .textField, .textArea, .searchField, .menuItem, .link:
-                let b = r.screenBoundingRectPt
-                return b.width >= 6 && b.height >= 6
+                let rawBounds = r.screenBoundingRectPt
+                let b = r.clipRectPt.map { rawBounds.intersection($0) } ?? rawBounds
+                return !b.isNull && b.width >= 6 && b.height >= 6
             default:
                 return false
             }
