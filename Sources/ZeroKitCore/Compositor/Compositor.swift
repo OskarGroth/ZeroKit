@@ -1266,16 +1266,27 @@ public final class Compositor {
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0
 
         let count = pxW * pxH * 4
+        var out = [Float]()
+        out.reserveCapacity(count)
+        #if arch(arm64)
         var rawF16 = [Float16](repeating: 0, count: count)
         let bytesPerRow = pxW * 4 * MemoryLayout<Float16>.stride
         rawF16.withUnsafeMutableBytes { ptr in
             dstTex.getBytes(ptr.baseAddress!, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, pxW, pxH), mipmapLevel: 0)
         }
-        var out = [Float]()
-        out.reserveCapacity(count)
         for v in rawF16 {
             out.append(Float(v))
         }
+        #else
+        var rawU16 = [UInt16](repeating: 0, count: count)
+        let bytesPerRow = pxW * 4 * MemoryLayout<UInt16>.stride
+        rawU16.withUnsafeMutableBytes { ptr in
+            dstTex.getBytes(ptr.baseAddress!, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, pxW, pxH), mipmapLevel: 0)
+        }
+        for bits in rawU16 {
+            out.append(Self.decodeFloat16Bits(bits))
+        }
+        #endif
 
         let metrics = PerfMetrics(
             cpuEncodeMs: cpuSubmitMs,
@@ -1292,6 +1303,31 @@ public final class Compositor {
             wasSubmitted: true
         )
         return (out, pxW, pxH, metrics)
+    }
+
+    /// Pure-Swift IEEE-754 binary16 (`Float16`) to `Float` decoder used on architectures without `Float16`
+    /// (such as macOS `x86_64` universal archive slices). Handles normals, subnormals, ±0, ±Inf, and NaN.
+    public static func decodeFloat16Bits(_ bits: UInt16) -> Float {
+        let sign: UInt32 = UInt32(bits & 0x8000) << 16
+        let exp: UInt32 = UInt32((bits >> 10) & 0x1F)
+        let mant: UInt32 = UInt32(bits & 0x03FF)
+        if exp == 0 {
+            if mant == 0 {
+                return Float(bitPattern: sign)
+            }
+            // Subnormal half-float: (-1)^sign * mant * 2^-24
+            let mag = ldexpf(Float(mant), -24)
+            return sign != 0 ? -mag : mag
+        }
+        if exp == 0x1F {
+            if mant == 0 {
+                return Float(bitPattern: sign | 0x7F80_0000) // ±Inf
+            }
+            return Float(bitPattern: sign | 0x7FC0_0000 | (mant << 13)) // Quiet NaN preserving payload
+        }
+        let f32Exp: UInt32 = (exp + (127 - 15)) << 23
+        let f32Mant: UInt32 = mant << 13
+        return Float(bitPattern: sign | f32Exp | f32Mant)
     }
 
     /// Encodes all staged glyph batches for `layer` with custom per-slice `stage3D2` uniforms

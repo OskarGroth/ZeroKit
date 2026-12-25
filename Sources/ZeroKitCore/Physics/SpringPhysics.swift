@@ -200,6 +200,8 @@ public struct ScrollAxisState: Equatable, Sendable {
     private var bounceInitialRate: Double = 0
     private var bounceElapsed: Double = 0
     private var inertiaAllowsBounce: Bool = true
+    /// Set when a shelf release projected past `[0, maxOffset]` so trailing short momentum still aligns cleanly on end.
+    private var pendingShelfEdgeAlign: Bool = false
     /// Hardware HID event timestamp supplied by the host canvas for accurate velocity estimation
     /// immune to RunLoop event coalescing jitter.
     @MainActor
@@ -618,6 +620,155 @@ public struct ScrollAxisState: Equatable, Sendable {
         let freshVel: Float = (lastInputTime > 0 && (now - lastInputTime) <= 0.05) ? lastInputVelocity * 0.35 : 0
         targetOffset = clamped
         velocity = max(-2400, min(2400, freshVel))
+    }
+
+    /// Pure-`ZeroKitCore` horizontal shelf scroll handler that projects natural finger-lift momentum
+    /// directly onto an aligned card stop in ONE continuous glide while preserving Apple
+    /// `_NSElasticDeltaForTimeDelta` edge rubber-banding past `[0, maxOffset]`.
+    public mutating func applyShelfScrollWithAlignedSnap(
+        delta: Float,
+        isTouchMayBegin: Bool = false,
+        isTouchActive: Bool,
+        isTouchEnded: Bool,
+        isTouchCancelled: Bool = false,
+        isMomentum: Bool,
+        isMomentumEnded: Bool,
+        isDiscrete: Bool,
+        cardStridePt: Float,
+        stops: [Float]? = nil,
+        now: CFAbsoluteTime = ProcessInfo.processInfo.systemUptime
+    ) {
+        let safeDelta: Float = delta.isFinite ? delta : 0
+        let stride = cardStridePt.isFinite ? max(40, cardStridePt) : 240
+
+        // Normalize custom stops: filter finite, clamp to [0, maxOffset], sort ascending, deduplicate within 0.5pt.
+        let normalizedStops: [Float]? = stops.map { raw in
+            let clampedSorted = raw.filter(\.isFinite).map { max(0, min(maxOffset, $0)) }.sorted()
+            var deduped: [Float] = []
+            deduped.reserveCapacity(clampedSorted.count)
+            for s in clampedSorted {
+                if let last = deduped.last, abs(s - last) <= 0.5 { continue }
+                deduped.append(s)
+            }
+            return deduped
+        }
+
+        func nearestStop(to value: Float) -> Float {
+            let clamped = max(0, min(maxOffset, value))
+            if let normalizedStops, !normalizedStops.isEmpty {
+                return normalizedStops.min(by: { abs($0 - clamped) < abs($1 - clamped) }) ?? clamped
+            }
+            return max(0, min(maxOffset, round(clamped / stride) * stride))
+        }
+
+        if isDiscrete {
+            pendingShelfEdgeAlign = false
+            guard abs(safeDelta) > 0.5 else { return }
+            let dir: Float = safeDelta > 0 ? 1 : -1
+            let current = max(0, min(maxOffset, targetOffset ?? offset))
+            if let normalizedStops, normalizedStops.count >= 2 {
+                let target: Float
+                if dir > 0 {
+                    target = normalizedStops.first(where: { $0 > current + 0.5 }) ?? normalizedStops.last!
+                } else {
+                    target = normalizedStops.last(where: { $0 < current - 0.5 }) ?? normalizedStops.first!
+                }
+                ignoringMomentum = true
+                animateTo(target)
+            } else {
+                let nextIdx = round(current / stride) + dir
+                let target = max(0, min(maxOffset, nextIdx * stride))
+                ignoringMomentum = true
+                animateTo(target)
+            }
+            return
+        }
+
+        if isTouchMayBegin || isTouchActive {
+            pendingShelfEdgeAlign = false
+        }
+
+        applyScrollInput(
+            delta: safeDelta,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded || isTouchCancelled,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: false,
+            isTouchMayBegin: isTouchMayBegin,
+            allowBounce: true,
+            now: now
+        )
+
+        if isMomentumEnded {
+            if pendingShelfEdgeAlign {
+                pendingShelfEdgeAlign = false
+                if !isOutOfBounds && !bounceActive && targetOffset == nil && maxOffset > 1 {
+                    let target = nearestStop(to: offset)
+                    if abs(target - offset) > 0.5 {
+                        animateTo(target)
+                    }
+                }
+            }
+            return
+        }
+
+        if isTouchCancelled && !isMomentum {
+            pendingShelfEdgeAlign = false
+            if !isOutOfBounds && maxOffset > 1 {
+                let target = nearestStop(to: offset)
+                ignoringMomentum = true
+                animateTo(target)
+            }
+            return
+        }
+
+        if isTouchEnded && !isMomentum {
+            guard !isOutOfBounds, maxOffset > 1 else {
+                pendingShelfEdgeAlign = false
+                return
+            }
+            let v = lastInputVelocity.isFinite ? lastInputVelocity : 0
+            let projected = projectedLandingOffset(decelerationRate: 0.996, now: now)
+            // Preserve native edge rubber-band bounce if release momentum carries past either end,
+            // while arming deferred alignment in case actual OS momentum stops short of the edge.
+            guard projected >= -2 && projected <= maxOffset + 2 else {
+                pendingShelfEdgeAlign = true
+                return
+            }
+            pendingShelfEdgeAlign = false
+
+            let chosen: Float
+            if let normalizedStops, normalizedStops.count >= 2 {
+                let clampedProj = max(0, min(maxOffset, projected))
+                if abs(v) > 200 {
+                    let forward = v > 0
+                    if let directional = normalizedStops.filter({ forward ? ($0 >= offset + 4) : ($0 <= offset - 4) })
+                        .min(by: { abs($0 - clampedProj) < abs($1 - clampedProj) }) {
+                        chosen = directional
+                    } else {
+                        chosen = normalizedStops.min(by: { abs($0 - clampedProj) < abs($1 - clampedProj) }) ?? clampedProj
+                    }
+                } else {
+                    chosen = normalizedStops.min(by: { abs($0 - clampedProj) < abs($1 - clampedProj) }) ?? clampedProj
+                }
+            } else {
+                let clampedProj = max(0, min(maxOffset, projected))
+                var idx = round(clampedProj / stride)
+                if abs(v) > 200 {
+                    let curIdx = round(offset / stride)
+                    if idx == curIdx {
+                        idx = curIdx + (v > 0 ? 1 : -1)
+                    }
+                }
+                chosen = max(0, min(maxOffset, idx * stride))
+            }
+
+            let clampedTarget = max(0, min(maxOffset, chosen))
+            ignoringMomentum = true
+            let glideVel = max(-3600, min(3600, v * 0.55))
+            animateTo(clampedTarget, initialVelocity: glideVel)
+        }
     }
 
     /// Advances scroll momentum, snap target, and critically-damped rubber-band bounce at 120Hz.

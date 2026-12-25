@@ -1381,10 +1381,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
             glassTintAmount: glassTintAmount,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )
+        renderContext.activeModalMinZOrder = activeModalMinZOrder
         if sharedBackdropPublisher != nil {
             renderContext.requiresOffscreenSceneTexture = true
         }
@@ -1536,10 +1538,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
             glassTintAmount: glassTintAmount,
             systemAccentColor: sysAccent,
             pressedElementID: pressedElementID
         )
+        renderContext.activeModalMinZOrder = activeModalMinZOrder
         if sharedBackdropPublisher != nil {
             renderContext.requiresOffscreenSceneTexture = true
         }
@@ -1988,6 +1992,46 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         activeContextMenu = overlay
         requestRender(immediateWake: true)
         return true
+    }
+
+    /// Computes nested submenu depth for `menu` (capped to prevent pathological cycles).
+    private static func menuDepth(_ menu: NSMenu, visited: inout Set<ObjectIdentifier>, limit: Int = 8) -> Int {
+        guard limit > 0 else { return 1 }
+        let id = ObjectIdentifier(menu)
+        guard visited.insert(id).inserted else { return 1 }
+        defer { visited.remove(id) }
+        var maxSub = 0
+        for item in menu.items where !item.isHidden {
+            if let sub = item.submenu, !sub.items.isEmpty {
+                maxSub = max(maxSub, menuDepth(sub, visited: &visited, limit: limit - 1))
+            }
+        }
+        return 1 + maxSub
+    }
+
+    /// Opens an RTL-aware, upward-or-downward anchored pure-Metal Liquid Glass menu anchored to `anchorRectPt`.
+    /// Automatically falls back to native AppKit `NSMenu.popUp` when submenu nesting exceeds 2 levels OR when
+    /// the root menu or any submenu would overflow the viewport height, ensuring commands never become unreachable.
+    @discardableResult
+    public func openAnchoredGlassMenu(
+        _ menu: NSMenu,
+        anchorRectPt: CGRect,
+        openAbove: Bool = false
+    ) -> Bool {
+        let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
+        guard fit.hasRows else { return false }
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let x = isRTL ? anchorRectPt.maxX : anchorRectPt.minX
+        let y: CGFloat = openAbove
+            ? max(12, anchorRectPt.minY - fit.rootHeightPt - 6)
+            : (anchorRectPt.maxY + 4)
+
+        var visited = Set<ObjectIdentifier>()
+        let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
+        if tooDeep || !fit.fitsAllCommands {
+            return menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: self)
+        }
+        return openPureMetalContextMenu(menu: menu, at: CGPoint(x: x, y: y))
     }
 
     private func applyContextMenuResult(_ result: ZeroKitContextMenuOverlay.EventResult) {

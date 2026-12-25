@@ -251,6 +251,36 @@ public final class ZeroKitContextMenuOverlay {
     private static let minWidthPt: CGFloat = 186
     private static let maxWidthPt: CGFloat = 310
 
+    /// Measures exact normalized panel height (matching `parseRows` + `layoutPanel`) and checks whether
+    /// both the root menu and every level-2 submenu fit inside `viewportPt` without clipping any command.
+    public static func measureMenuFit(menu: NSMenu, viewportPt: CGSize) -> (rootHeightPt: CGFloat, fitsAllCommands: Bool, hasRows: Bool) {
+        let rows = parseRows(from: menu, prefix: "measure")
+        guard !rows.isEmpty else { return (0, false, false) }
+        func panelHeight(for list: [MenuRow]) -> CGFloat {
+            var total = panelPadYPt * 2
+            for row in list {
+                if row.isSeparator {
+                    total += rowHeightSeparatorPt
+                } else {
+                    total += (row.subtitle != nil) ? rowHeightSubtitlePt : rowHeightStandardPt
+                }
+            }
+            return total
+        }
+        let maxVisibleH = max(0, viewportPt.height - panelInsetPt * 2)
+        let rootH = panelHeight(for: rows)
+        var fits = (viewportPt.width >= minWidthPt + panelInsetPt * 2) && (rootH <= maxVisibleH + 0.5)
+        if fits {
+            for row in rows {
+                if let sub = row.submenuRows, panelHeight(for: sub) > maxVisibleH + 0.5 {
+                    fits = false
+                    break
+                }
+            }
+        }
+        return (rootH, fits, true)
+    }
+
     private func layoutPanel(
         rows: [MenuRow],
         desiredOrigin: CGPoint,

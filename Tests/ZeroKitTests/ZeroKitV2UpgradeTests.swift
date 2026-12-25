@@ -1606,4 +1606,376 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(palScene.hitRegions.contains(where: { $0.id.hasPrefix("zk_insp_") }), "Inspector HUD must be suppressed while Command Palette is open")
         ctrl.dismissCommandPalette()
     }
+
+    @MainActor
+    func testWave12BackdropUpstreamPrimitivesAndHosts() throws {
+        // --- Part A: Pure CPU & AppKit tests (run even without a Metal GPU) ---
+
+        // 1. ZeroKitOKLab round-trip, perceptual interpolation, shiftLightness, NaN safety & concentricRadius
+        let coral = SIMD3<Float>(0.92, 0.34, 0.28)
+        let roundTrip = ZeroKitOKLab.okLabToSRGB(ZeroKitOKLab.sRGBToOKLab(coral))
+        XCTAssertEqual(roundTrip.x, coral.x, accuracy: 0.002)
+        XCTAssertEqual(roundTrip.y, coral.y, accuracy: 0.002)
+        XCTAssertEqual(roundTrip.z, coral.z, accuracy: 0.002)
+        let blue = SIMD3<Float>(0.08, 0.32, 0.96)
+        let yellow = SIMD3<Float>(0.98, 0.86, 0.14)
+        let midOKLab = ZeroKitOKLab.lerpRGB(blue, yellow, t: 0.5)
+        XCTAssertTrue(midOKLab.x.isFinite && midOKLab.y.isFinite && midOKLab.z.isFinite)
+        let midRGBA = ZeroKitOKLab.lerpRGBA(SIMD4(blue, 0.2), SIMD4(yellow, 0.8), t: 0.5)
+        XCTAssertEqual(midRGBA.w, 0.5, accuracy: 0.001)
+        let lighter = ZeroKitOKLab.shiftLightness(SIMD4(coral, 0.9), deltaL: 0.12)
+        XCTAssertGreaterThan(ZeroKitOKLab.sRGBToOKLab(SIMD3(lighter.x, lighter.y, lighter.z)).x,
+                             ZeroKitOKLab.sRGBToOKLab(coral).x)
+        XCTAssertEqual(lighter.w, 0.9, accuracy: 0.001)
+        let nanSafe = ZeroKitOKLab.lerpRGBA(SIMD4(.nan, 0.5, 0.5, .nan), SIMD4(1, 1, 1, 1), t: .nan)
+        XCTAssertTrue(nanSafe.x.isFinite && nanSafe.y.isFinite && nanSafe.z.isFinite && nanSafe.w.isFinite)
+
+        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: 18, insetPt: 8, minPt: 4), 10)
+        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: 6, insetPt: 8, minPt: 4), 4)
+        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: .nan, insetPt: 4, minPt: 4), 4)
+
+        // 2. IEEE-754 binary16 decoder (x86_64 Float16 fallback) — exact across normals, subnormals, HDR, ±0, ±Inf, NaN
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x0000), 0.0)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x8000).sign, .minus)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x3C00), 1.0)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0xC100), -2.5)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x7BFF), 65504.0)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x0001), ldexpf(1.0, -24), accuracy: 1e-10)
+        XCTAssertEqual(Compositor.decodeFloat16Bits(0x03FF), ldexpf(1023.0, -24), accuracy: 1e-8)
+        XCTAssertTrue(Compositor.decodeFloat16Bits(0x7C00).isInfinite && Compositor.decodeFloat16Bits(0x7C00) > 0)
+        XCTAssertTrue(Compositor.decodeFloat16Bits(0xFC00).isInfinite && Compositor.decodeFloat16Bits(0xFC00) < 0)
+        XCTAssertTrue(Compositor.decodeFloat16Bits(0x7E00).isNaN)
+        #if arch(arm64)
+        for sample: Float in [0.0, 0.25, 0.5, 1.0, 1.75, -3.5, 42.25, 1024.0] {
+            let f16 = Float16(sample)
+            XCTAssertEqual(Compositor.decodeFloat16Bits(f16.bitPattern), Float(f16), accuracy: 1e-6)
+        }
+        #endif
+
+        // 3. ScrollAxisState.applyShelfScrollWithAlignedSnap (Astra #7 & #8: unsorted/duplicate stops, short momentum tail, NaN terminal)
+        var shelf = ScrollAxisState(offset: 0, contentExtent: 1200, viewportExtent: 400)
+        let messyStops: [Float] = [0, 400, .nan, 200, 200, 600, 800]
+        var expected: [Float] = [200, 400, 600, 800]
+        for expStop in expected {
+            shelf.applyShelfScrollWithAlignedSnap(
+                delta: 20, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: true,
+                cardStridePt: 200, stops: messyStops, now: 10.0
+            )
+            XCTAssertEqual(shelf.targetOffset, expStop, "Unsorted/duplicate stops must still advance cleanly to \(expStop)")
+        }
+        expected = [600, 400]
+        for expStop in expected {
+            shelf.applyShelfScrollWithAlignedSnap(
+                delta: -20, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: true,
+                cardStridePt: 200, stops: messyStops, now: 11.0
+            )
+            XCTAssertEqual(shelf.targetOffset, expStop)
+        }
+
+        // Trackpad flick inside bounds projects to an aligned stop in one glide
+        let stops: [Float] = [0, 200, 400, 600, 800]
+        shelf.snapTo(120)
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 30, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 20.00
+        )
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 30, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 20.02
+        )
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 20.03
+        )
+        let snappedTarget = try XCTUnwrap(shelf.targetOffset)
+        XCTAssertTrue(stops.contains(snappedTarget), "Projected shelf release target \(snappedTarget) must align to stops")
+        XCTAssertGreaterThan(snappedTarget, 200)
+        XCTAssertTrue(shelf.ignoringMomentum)
+
+        // Projected overshoot preserves edge bounce, AND if momentum ends short of boundary, deferred align settles to nearest stop (Astra #8)
+        shelf.snapTo(660)
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 30.00
+        )
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 30.01
+        )
+        XCTAssertNil(shelf.targetOffset, "Past-end shelf flick must preserve edge rubber-band bounce")
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 45, isTouchActive: false, isTouchEnded: false, isMomentum: true, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 30.03
+        )
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 0, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: true, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 30.05
+        )
+        XCTAssertEqual(shelf.targetOffset, 800, "Short momentum tail after projected overshoot must settle cleanly to nearest stop")
+
+        // NaN delta on terminal .ended must still clear isGestureActive (Astra #8)
+        shelf.snapTo(200)
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: 10, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 40.00
+        )
+        XCTAssertTrue(shelf.isGestureActive)
+        shelf.applyShelfScrollWithAlignedSnap(
+            delta: .nan, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false,
+            cardStridePt: 200, stops: stops, now: 40.02
+        )
+        XCTAssertFalse(shelf.isGestureActive, "NaN delta on terminal touch-ended must still clear isGestureActive")
+
+        // 4. ZeroKitPopoverViewController host ergonomics (Astra #10: external width preservation + hostingPopover sync)
+        let dummyCtrl = MinimalWave12PopoverController()
+        var dismissed = false
+        let popover = NSPopover()
+        let popVC = ZeroKitPopoverViewController(
+            controller: dummyCtrl,
+            initialSize: NSSize(width: 300, height: 140),
+            hostingPopover: popover,
+            onRequestDismiss: { dismissed = true }
+        )
+        popover.contentViewController = popVC
+        popVC.loadView()
+        XCTAssertEqual(popVC.behindWindowMode, .transparentOverlay)
+        XCTAssertTrue(popVC.autoBecomeFirstResponder)
+        XCTAssertEqual(popVC.canvasView?.behindWindowMode, .transparentOverlay)
+        XCTAssertEqual(popVC.preferredContentSize, NSSize(width: 300, height: 140))
+        popVC.minContentHeightPt = 60
+        popVC.maxContentHeightPt = 400
+        popVC.updatePreferredHeight(220, deferToNextRunLoop: false)
+        XCTAssertEqual(popVC.preferredContentSize, NSSize(width: 300, height: 220))
+        XCTAssertEqual(popover.contentSize, NSSize(width: 300, height: 220), "hostingPopover.contentSize must stay in sync")
+        popVC.preferredContentSize = NSSize(width: 480, height: 240)
+        popVC.updatePreferredHeight(270, deferToNextRunLoop: false)
+        XCTAssertEqual(popVC.preferredContentSize, NSSize(width: 480, height: 270), "updatePreferredHeight must preserve externally updated width")
+        popVC.updatePreferredHeight(9999, deferToNextRunLoop: false)
+        XCTAssertEqual(popVC.preferredContentSize.height, 400, "Height must clamp to maxContentHeightPt")
+        popVC.updatePreferredHeight(.nan, deferToNextRunLoop: false)
+        XCTAssertEqual(popVC.preferredContentSize.height, 400, "NaN height must be ignored")
+        popVC.requestDismiss()
+        XCTAssertTrue(dismissed)
+
+        // 5. ZeroKitBackdropBlurView (Astra #11: non-reversed top-to-bottom feather direction + unmasked opaque Reduce Transparency fallback)
+        let blurView = ZeroKitBackdropBlurView(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 240),
+            featherStartPt: 40,
+            featherFullPt: 120,
+            tintColor: NSColor.black.withAlphaComponent(0.12),
+            darkeningScrimAlpha: 0.40
+        )
+        XCTAssertTrue(blurView.isFlipped)
+        XCTAssertNil(blurView.hitTest(NSPoint(x: 50, y: 50)), "Backdrop blur view must be pure click-through")
+        blurView.reduceTransparencyOverride = true
+        blurView.layout()
+        XCTAssertFalse(blurView.isLiveBlurActive)
+        // Verify Reduce Transparency fallback is 100% opaque (unmasked) at feather start (Y=45)
+        let rtLayer = try XCTUnwrap(blurView.layer)
+        func sampleLayerAlpha(_ layer: CALayer, yFromTop: Int) -> UInt8 {
+            let w = 16, h = 240
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            if let cg = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                // Flip CGContext so row 0 corresponds to top of flipped NSView (y=0)
+                cg.translateBy(x: 0, y: CGFloat(h))
+                cg.scaleBy(x: 1, y: -1)
+                layer.render(in: cg)
+            }
+            let row = max(0, min(h - 1, yFromTop))
+            return buf[(row * w + 8) * 4 + 3]
+        }
+        XCTAssertEqual(sampleLayerAlpha(rtLayer, yFromTop: 45), 255, "Reduce Transparency fallback must be fully opaque even inside the feather zone")
+
+        blurView.reduceTransparencyOverride = false
+        blurView.layout()
+        XCTAssertTrue(blurView.isLiveBlurActive)
+        // Verify feather direction is clear at top (Y=44) -> opaque at bottom (Y=200), NOT reversed!
+        let topFeatherAlpha = sampleLayerAlpha(rtLayer, yFromTop: 44)
+        let bottomFeatherAlpha = sampleLayerAlpha(rtLayer, yFromTop: 200)
+        XCTAssertLessThan(topFeatherAlpha, bottomFeatherAlpha, "Feather must ramp from clear at top (Y=44, a=\(topFeatherAlpha)) to opaque at bottom (Y=200, a=\(bottomFeatherAlpha))")
+
+        // 6. ZeroKitCanvasView.openAnchoredGlassMenu (opens pure-Metal overlay for fitting menu, detects overflow for tall menu in small viewport)
+        if let canvas = popVC.canvasView {
+            let emptyMenu = NSMenu()
+            XCTAssertFalse(canvas.openAnchoredGlassMenu(emptyMenu, anchorRectPt: CGRect(x: 20, y: 20, width: 80, height: 24)))
+            let anchoredMenu = NSMenu()
+            anchoredMenu.addItem(NSMenuItem(title: "Refresh", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "r"))
+            XCTAssertTrue(canvas.openAnchoredGlassMenu(anchoredMenu, anchorRectPt: CGRect(x: 20, y: 100, width: 80, height: 24), openAbove: true))
+            XCTAssertTrue(canvas.isContextMenuOpen)
+            canvas.dismissContextMenu(animated: false)
+            XCTAssertFalse(canvas.isContextMenuOpen)
+        }
+        let tallMenu = NSMenu()
+        for i in 1...8 {
+            tallMenu.addItem(NSMenuItem(title: "Command \(i)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""))
+        }
+        let tightFit = ZeroKitContextMenuOverlay.measureMenuFit(menu: tallMenu, viewportPt: CGSize(width: 300, height: 140))
+        XCTAssertTrue(tightFit.hasRows)
+        XCTAssertFalse(tightFit.fitsAllCommands, "8-item menu in 140pt viewport must trigger native AppKit fallback instead of clipping commands")
+    }
+
+    @MainActor
+    func testWave12MetalGPURasterizationAndAutoTextScale() throws {
+        // --- Part B: Metal GPU rasterization, rigid-body Mode 11, zero-seam convex polygon, auto text scale & focus rings ---
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available in headless environment")
+        }
+        let atlas = GlyphAtlas(device: device)
+        let ctx = RenderContext(atlas: atlas)
+
+        // 1. Auto-scaled text measurement matches drawText(..., applyTextScale: true) identically (Astra #3)
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false, time: 0, textScale: 1.0)
+        let w1 = ctx.measureWidth("Dynamic Type Clipping Test", role: .regular, sizePt: 13)
+        let lh1 = ctx.lineHeightPt(role: .regular, sizePt: 13)
+        let wrap1 = ctx.wrapLines("Dynamic Type Clipping Test with enough words to wrap nicely", role: .regular, sizePt: 13, maxWidthPt: 160)
+        XCTAssertEqual(ctx.accentColor, ctx.palette.accent)
+        XCTAssertEqual(ctx.primaryTextColor, ctx.palette.textPrimary)
+        XCTAssertEqual(ctx.secondaryTextColor, ctx.palette.textSecondary)
+        XCTAssertEqual(ctx.mutedTextColor, ctx.palette.textMuted)
+        _ = ctx.finishScene()
+
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false, time: 0, textScale: 1.5)
+        let w15 = ctx.measureWidth("Dynamic Type Clipping Test", role: .regular, sizePt: 13)
+        let drawnW15 = CGFloat(ctx.drawText("Dynamic Type Clipping Test", xPt: 10, yPt: 10, role: .regular, sizePt: 13, color: ctx.primaryTextColor, applyTextScale: true))
+        let w15Unscaled = ctx.measureWidth("Dynamic Type Clipping Test", role: .regular, sizePt: 13, applyTextScale: false)
+        let lh15 = ctx.lineHeightPt(role: .regular, sizePt: 13)
+        let wrap15 = ctx.wrapLines("Dynamic Type Clipping Test with enough words to wrap nicely", role: .regular, sizePt: 13, maxWidthPt: 160)
+        XCTAssertGreaterThan(w15, w1 * 1.35, "ctx.measureWidth must automatically scale by ctx.textScale")
+        XCTAssertEqual(Double(drawnW15), Double(w15), accuracy: 0.25, "drawText(applyTextScale: true) must match ctx.measureWidth exactly")
+        XCTAssertEqual(w15Unscaled, w1, accuracy: 0.01)
+        XCTAssertGreaterThan(lh15, lh1 * 1.35, "ctx.lineHeightPt must automatically scale by ctx.textScale")
+        XCTAssertGreaterThanOrEqual(wrap15.count, wrap1.count)
+        _ = ctx.finishScene()
+
+        // 2. Non-finite geometry rejection (Astra #4) + indeterminate progress auto-spin (Astra #5)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 1.25, reduceMotion: false)
+        ctx.addConvexPolygon([CGPoint(x: 10, y: 10), CGPoint(x: CGFloat.nan, y: 20), CGPoint(x: 30, y: 30)], fill: SIMD4(1, 0, 0, 1), border: SIMD4(1, 1, 1, 1), borderWidthPt: 2)
+        ctx.addProgressRing(centerPt: CGPoint(x: CGFloat.nan, y: 40), radiusPt: 12, progress: 0.5, showsStopSquare: true)
+        XCTAssertEqual(ctx.finishScene().totalUIInstances, 0, "Invalid/NaN polygon or progress ring must emit 0 GPU instances")
+
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 1.25, reduceMotion: false)
+        ctx.addProgressRing(centerPt: CGPoint(x: 50, y: 50), radiusPt: 12)
+        let spinScene = ctx.finishScene()
+        XCTAssertTrue(spinScene.isAnimating, "Default indeterminate addProgressRing must mark scene.isAnimating = true")
+
+        // 3. Automatic focus ring: shell layer preservation, modal Z-gating, and idempotent finishScene() (Astra #6)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 0)
+        ctx.drawsDefaultFocusRing = true
+        ctx.activeModalMinZOrder = 100
+        ctx.registerHit(HitRegion(id: "bg_blocked", rectPt: CGRect(x: 10, y: 10, width: 40, height: 24), zOrder: 10, isFocused: true))
+        ctx.withSubCanvas(offsetPt: .zero, zOrderOffset: 150, remapToShell: true) {
+            ctx.registerHit(HitRegion(id: "shell_modal_btn", rectPt: CGRect(x: 80, y: 20, width: 60, height: 28), zOrder: 10, isFocused: true))
+        }
+        let s1 = ctx.finishScene()
+        let s2 = ctx.finishScene()
+        XCTAssertEqual(s1.layerUI[RenderLayer.overlay.rawValue].count, 0, "Background region below activeModalMinZOrder must not draw a focus ring")
+        XCTAssertEqual(s1.layerUI[RenderLayer.shellOverlay.rawValue].count, 1, "Sub-canvas shell region must emit its focus ring into .shellOverlay")
+        XCTAssertEqual(s2.layerUI[RenderLayer.shellOverlay.rawValue].count, 1, "Calling finishScene() twice must be idempotent")
+
+        // 4. GPU pixel rasterization: triangle, rigid-body translated+rotated triangle (Astra #1), zero-seam convex square diagonal (Astra #2), progress ring & focus ring
+        let comp = try Compositor(device: device)
+        comp.enableEDR = true
+        let vp = CGSize(width: 300, height: 220)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        ctx.skipDefaultBackdrop = true
+        ctx.drawsDefaultFocusRing = true
+
+        // Filled green triangle with inner white border
+        ctx.addTriangle(
+            CGPoint(x: 60, y: 20),
+            CGPoint(x: 100, y: 90),
+            CGPoint(x: 20, y: 90),
+            fill: SIMD4<Float>(0.1, 0.95, 0.2, 1.0),
+            border: SIMD4<Float>(1.0, 1.0, 1.0, 1.0),
+            borderWidthPt: 2.0,
+            layer: .baseChrome
+        )
+
+        // Zero-seam translucent convex square (120,20)-(180,20)-(180,80)-(120,80) — diagonal passes directly through (150, 50)!
+        ctx.addConvexPolygon(
+            [CGPoint(x: 120, y: 20), CGPoint(x: 180, y: 20), CGPoint(x: 180, y: 80), CGPoint(x: 120, y: 80)],
+            fill: SIMD4<Float>(0.0, 0.0, 1.0, 0.5),
+            layer: .baseChrome
+        )
+
+        // Rigid-body translated & 90°-rotated triangle: local (0,-20),(20,20),(-20,20) around (0,0), shifted to (240, 55), rotated +90°
+        ctx.withRigidBody(offsetPt: CGPoint(x: 240, y: 55), pivotPt: .zero, angleRad: Float.pi * 0.5) {
+            ctx.addTriangle(
+                CGPoint(x: 0, y: -20),
+                CGPoint(x: 20, y: 20),
+                CGPoint(x: -20, y: 20),
+                fill: SIMD4<Float>(1.0, 0.2, 0.2, 1.0),
+                layer: .baseChrome
+            )
+        }
+
+        // Progress ring (determinate 50% + stop square) centered at (60, 155)
+        ctx.addProgressRing(
+            centerPt: CGPoint(x: 60, y: 155),
+            radiusPt: 16,
+            strokeWidthPt: 3.0,
+            progress: 0.5,
+            showsStopSquare: true,
+            color: SIMD4<Float>(1.0, 0.85, 0.1, 1.0),
+            trackColor: SIMD4<Float>(0.3, 0.3, 0.3, 0.5),
+            layer: .baseChrome
+        )
+
+        // Automatic focus ring
+        let focusRect = CGRect(x: 165, y: 140, width: 52, height: 28)
+        ctx.registerHit(HitRegion(id: "auto_focus_btn", rectPt: focusRect, zOrder: 10, role: .button, label: "Auto Focus", isFocused: true, focusRingCornerRadiusPt: 6))
+        ctx.registerHit(HitRegion(id: "suppressed_focus_btn", rectPt: CGRect(x: 10, y: 10, width: 30, height: 20), zOrder: 10, role: .button, label: "Suppressed", isFocused: true, suppressDefaultFocusRing: true))
+
+        let scene = ctx.finishScene()
+        XCTAssertEqual(scene.layerUI[RenderLayer.overlay.rawValue].count, 1)
+
+        let (rgba, pxW, pxH, _) = try comp.encodeOffscreenHalfFloat(scene: scene)
+        func pixel(_ ptX: Int, _ ptY: Int) -> (r: Float, g: Float, b: Float, a: Float) {
+            let x = min(pxW - 1, max(0, ptX * 2))
+            let y = min(pxH - 1, max(0, ptY * 2))
+            let idx = (y * pxW + x) * 4
+            return (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3])
+        }
+        let triInside = pixel(60, 65)
+        let triBorderBottom = pixel(60, 89)
+        let triOutside = pixel(22, 25)
+        XCTAssertGreaterThan(triInside.g, 0.75, "Triangle interior must be brightly filled green (got \(triInside))")
+        XCTAssertGreaterThan(triBorderBottom.r, 0.75, "Triangle inner white border must rasterize along edge (got \(triBorderBottom))")
+        XCTAssertLessThan(triOutside.g, 0.05, "Pixel outside triangle must stay clear black")
+
+        // Translucent 0.5-alpha square on black background: interior AND shared diagonal pixel (150, 50) must BOTH equal ~0.50 (zero seam dip or double-blend!)
+        let sqOffDiag = pixel(135, 50)
+        let sqOnDiag = pixel(150, 50)
+        XCTAssertEqual(sqOffDiag.b, 0.5, accuracy: 0.04, "Translucent square interior must blend cleanly to 0.5 blue")
+        XCTAssertEqual(sqOnDiag.b, 0.5, accuracy: 0.04, "Shared internal diagonal pixel must have ZERO seam dip or double-blend (got \(sqOnDiag))")
+
+        // Rigid-body translated & rotated triangle: centroid (0, 6.7) rotated +90° -> (-6.7, 0) + (240, 55) = (233, 55)
+        let rigidTri = pixel(233, 55)
+        XCTAssertGreaterThan(rigidTri.r, 0.80, "Rigid-body translated & rotated triangle must rasterize at transformed screen coordinates (got \(rigidTri))")
+
+        let ringCenterStop = pixel(60, 155)
+        let ringRightArc = pixel(76, 155)
+        let ringEdge = pixel(163, 154)
+        XCTAssertGreaterThan(ringCenterStop.r, 0.75, "Progress ring stop square must render at center")
+        XCTAssertGreaterThan(ringRightArc.r, 0.60, "Progress ring 50% sweep must light 3-o'clock arc")
+        XCTAssertGreaterThan(ringEdge.r + ringEdge.g + ringEdge.b, 0.45, "Automatic focus ring must render on .overlay outside focused HitRegion")
+    }
+}
+
+@MainActor
+private final class MinimalWave12PopoverController: ZeroKitPageController {
+    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 12, fill: ctx.palette.surface, layer: .baseChrome)
+    }
+    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { false }
+    func handlePointerDrag(pointPt: CGPoint) {}
+    func handlePointerUp(pointPt: CGPoint) {}
+    func handleHover(id: String?, pointerPt: CGPoint?) {}
+    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
+    func handleKeyDown(_ event: KeyEvent) -> Bool { false }
 }

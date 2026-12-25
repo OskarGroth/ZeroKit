@@ -426,7 +426,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             topSafeAreaPt: safeAreaInsets.top,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
+            increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion
         )
         controller?.buildScene(
             ctx: renderContext,

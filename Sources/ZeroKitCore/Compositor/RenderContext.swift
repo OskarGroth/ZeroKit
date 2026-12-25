@@ -810,6 +810,12 @@ public struct HitRegion: Sendable {
     public let roleDescription: String?
     public let bodyPivotPt: CGPoint
     public let bodyAngleRad: Float
+    /// Optional corner radius override for `RenderContext.drawsDefaultFocusRing` (`nil` = auto).
+    public let focusRingCornerRadiusPt: Float?
+    /// When `true`, skips `RenderContext.drawsDefaultFocusRing` even if `isFocused == true` (for controls drawing a custom ring).
+    public let suppressDefaultFocusRing: Bool
+    /// Optional explicit layer for `RenderContext.drawsDefaultFocusRing` (automatically captured for sub-canvases at registration).
+    public let focusRingLayer: RenderLayer?
 
     public var clipPt: CGRect? { clipRectPt }
     public var parentGroupID: String? { groupID }
@@ -835,7 +841,10 @@ public struct HitRegion: Sendable {
         carouselSectionID: String? = nil,
         roleDescription: String? = nil,
         bodyPivotPt: CGPoint = .zero,
-        bodyAngleRad: Float = 0
+        bodyAngleRad: Float = 0,
+        focusRingCornerRadiusPt: Float? = nil,
+        suppressDefaultFocusRing: Bool = false,
+        focusRingLayer: RenderLayer? = nil
     ) {
         self.id = id
         self.actionID = actionID ?? id
@@ -858,6 +867,9 @@ public struct HitRegion: Sendable {
         self.roleDescription = roleDescription
         self.bodyPivotPt = bodyPivotPt
         self.bodyAngleRad = bodyAngleRad
+        self.focusRingCornerRadiusPt = focusRingCornerRadiusPt
+        self.suppressDefaultFocusRing = suppressDefaultFocusRing
+        self.focusRingLayer = focusRingLayer
     }
 
     /// Exact point hit-test accounting for optional 2D rigid-body rotation (`bodyAngleRad` around `bodyPivotPt`).
@@ -1380,13 +1392,46 @@ public final class RenderContext {
     public var textScale: Float = 1.0
     public private(set) var reduceTransparency: Bool = false
     public private(set) var increaseContrast: Bool = false
+    public private(set) var reduceMotion: Bool = false
+    /// Optional active modal minimum Z-order (set by host canvas or controller) used to gate automatic focus rings.
+    public var activeModalMinZOrder: Int? = nil
     /// Global macOS Liquid Glass opacity / tint amount (`NSGlassTintAmount`, `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
     public var glassTintAmount: Float = 0.5
     public private(set) var styleTransform: (any RenderStyleTransform)? = nil
     public private(set) var styleTransformSuspended: Bool = false
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
+    /// When `true`, `finishScene()` automatically renders a macOS/iOS-calibrated keyboard focus ring on
+    /// `defaultFocusRingLayer` around every focused, enabled, interactive `HitRegion` (unless `suppressDefaultFocusRing == true`).
+    /// Reset to `false` at the start of every frame so controllers opt in explicitly without boilerplate.
+    public var drawsDefaultFocusRing: Bool = false
+    /// Optional color override for `drawsDefaultFocusRing` and `drawFocusRing(...)` (`nil` = live system accent).
+    public var focusRingColor: SIMD4<Float>? = nil
+    /// Render layer used by the automatic focus-ring pass (defaults to `.overlay`).
+    public var defaultFocusRingLayer: RenderLayer = .overlay
     public private(set) var palette: ZeroKitPalette = .resolved(isLight: false)
+
+    /// Live semantic system accent color (respects macOS/iOS System Accent, Key Window state, and active `ZeroKitTheme`).
+    @inline(__always)
+    public var accentColor: SIMD4<Float> { palette.accent }
+
+    /// Live semantic primary text color (respects Dark/Light mode, Increase Contrast, and active `ZeroKitTheme`).
+    @inline(__always)
+    public var primaryTextColor: SIMD4<Float> { palette.textPrimary }
+
+    /// Live semantic secondary text color.
+    @inline(__always)
+    public var secondaryTextColor: SIMD4<Float> { palette.textSecondary }
+
+    /// Live semantic muted/tertiary text color.
+    @inline(__always)
+    public var mutedTextColor: SIMD4<Float> { palette.textMuted }
+
+    /// Resolved keyboard focus ring color (`focusRingColor` override or live system accent).
+    @inline(__always)
+    public var defaultFocusRingColor: SIMD4<Float> {
+        focusRingColor ?? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.85 : 0.92)
+    }
     /// Active composable design token theme (defaults to `.apple` — macOS 26 / iOS 26 calibrated Liquid Glass).
     /// Setting `ctx.theme` inside `buildScene(...)` refreshes `palette`, `backdrop.baseColor`, and `clearColor`
     /// immediately for the active frame.
@@ -1631,6 +1676,7 @@ public final class RenderContext {
         textScale: Float = 1.0,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false,
+        reduceMotion: Bool = false,
         glassTintAmount: Float = 0.5,
         systemAccentColor: SIMD4<Float>? = nil,
         pressedElementID: String? = nil,
@@ -1647,6 +1693,8 @@ public final class RenderContext {
         self.textScale = max(0.75, textScale)
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
+        self.reduceMotion = reduceMotion
+        self.activeModalMinZOrder = nil
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.systemAccentColor = systemAccentColor
         self.styleTransform = styleTransform
@@ -1724,6 +1772,9 @@ public final class RenderContext {
         clearColor = palette.canvasBg
         liquidField = .empty
         liquidFields.removeAll(keepingCapacity: true)
+        drawsDefaultFocusRing = false
+        focusRingColor = nil
+        defaultFocusRingLayer = .overlay
         isAnimating = false
     }
 
@@ -1836,6 +1887,101 @@ public final class RenderContext {
         basePt * textScale
     }
 
+    /// Resolves a nominal font point size using `textScale` when `applyTextScale` is `true`
+    /// (keep `atlas.systemTextScale == 1.0` when `RenderContext` owns Dynamic Type scaling).
+    @inline(__always)
+    private func effectiveFontSizePt(_ sizePt: CGFloat, applyTextScale: Bool) -> CGFloat {
+        let safe = sizePt.isFinite ? max(1.0, sizePt) : 13.0
+        return applyTextScale ? CGFloat(scaledPt(Float(safe))) : safe
+    }
+
+    /// Measures single-line text width in points, automatically applying `ctx.textScale` (matching `drawText(..., applyTextScale: true)` and `scaledPt(_:)`).
+    public func measureWidth(
+        _ text: String,
+        role: FontRole = .regular,
+        sizePt: CGFloat,
+        trackingPt: Float = 0,
+        applyTextScale: Bool = true
+    ) -> CGFloat {
+        atlas.measureWidth(text: text, role: role, sizePt: effectiveFontSizePt(sizePt, applyTextScale: applyTextScale), trackingPt: trackingPt)
+    }
+
+    /// Wraps text to `maxWidthPt`, automatically applying `ctx.textScale` (matching `drawWrappedText(..., applyTextScale: true)`).
+    public func wrapLines(
+        _ text: String,
+        role: FontRole = .regular,
+        sizePt: CGFloat,
+        maxWidthPt: CGFloat,
+        maxLines: Int = 0,
+        trackingPt: Float = 0,
+        applyTextScale: Bool = true
+    ) -> [WrappedLine] {
+        atlas.wrapLines(
+            text: text,
+            role: role,
+            sizePt: effectiveFontSizePt(sizePt, applyTextScale: applyTextScale),
+            maxWidthPt: maxWidthPt,
+            maxLines: maxLines,
+            trackingPt: trackingPt
+        )
+    }
+
+    /// Computes typographic line height in points, automatically applying `ctx.textScale`.
+    public func lineHeightPt(
+        role: FontRole = .regular,
+        sizePt: CGFloat,
+        multiplier: CGFloat = 1.32,
+        applyTextScale: Bool = true
+    ) -> Float {
+        atlas.lineHeight(role: role, sizePt: effectiveFontSizePt(sizePt, applyTextScale: applyTextScale), multiplier: multiplier)
+    }
+
+    /// Builds a focus-ring `UIInstanceGPU` for `rectPt` without mutating `RenderContext` (used by both `drawFocusRing` and idempotent `finishScene()`).
+    private func makeFocusRingInstance(
+        around rectPt: CGRect,
+        cornerRadiusPt: Float?,
+        color: SIMD4<Float>?,
+        clipPt: CGRect?,
+        applySubCanvasOffset: Bool
+    ) -> UIInstanceGPU? {
+        guard rectPt.width.isFinite, rectPt.height.isFinite, rectPt.width > 1, rectPt.height > 1 else { return nil }
+        let maxR = Float(min(rectPt.width, rectPt.height)) * 0.5
+        let rawBase = cornerRadiusPt ?? min(maxR, themeRadius(8))
+        let baseR = min(maxR, max(0, rawBase.isFinite ? rawBase : 0))
+        let ringColor = color ?? defaultFocusRingColor
+        let expanded = rectPt.insetBy(dx: -2.5, dy: -2.5)
+        let effRect = applySubCanvasOffset ? expanded : expanded.offsetBy(dx: -subCanvasOffsetPt.x, dy: -subCanvasOffsetPt.y)
+        let effClip = applySubCanvasOffset ? clipPt : clipPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: -subCanvasOffsetPt.x, dy: -subCanvasOffsetPt.y) }
+        return UIInstanceGPU(
+            rect: toPx(effRect),
+            clipRect: toClipPx(effClip),
+            fillColor: .zero,
+            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
+            borderColor: ringColor,
+            params0: SIMD4<Float>((baseR + 2.5) * scale, 2.5 * scale, 0.0, 1.0),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0.0, backdrop.time, scale),
+            params2: SIMD4<Float>(1.0, 0.0, 0.0, 1.0)
+        )
+    }
+
+    /// Emits a calibrated continuous-corner keyboard focus ring outside `rectPt`.
+    public func drawFocusRing(
+        around rectPt: CGRect,
+        cornerRadiusPt: Float? = nil,
+        color: SIMD4<Float>? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard let inst = makeFocusRingInstance(
+            around: rectPt,
+            cornerRadiusPt: cornerRadiusPt,
+            color: color,
+            clipPt: clipPt,
+            applySubCanvasOffset: true
+        ) else { return }
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: defaultFocusRingLayer))
+    }
+
     /// Convenience wrapper over `setScrollEdgePocket` with Apple's smoothstep engagement ramp over `rampDistancePt`.
     public func configureTopScrollEdgeEffect(
         scrollOffsetY: CGFloat,
@@ -1936,13 +2082,37 @@ public final class RenderContext {
 
     public func finishScene() -> RenderScene {
         onBeforeFinishScene?(self)
+        var outLayerUI = layerUI
+        var outLayerUIVibrancy = layerUIVibrancy
+        if drawsDefaultFocusRing {
+            let minModalZ = activeModalMinZOrder
+            for r in hitRegions where r.isFocused && r.isEnabled && r.isInteractive && !r.suppressDefaultFocusRing {
+                if let minModalZ, r.zOrder < minModalZ { continue }
+                let targetRect = abs(r.bodyAngleRad) > 1e-5 ? r.screenBoundingRectPt : r.rectPt
+                if let clip = r.clipRectPt {
+                    let visible = targetRect.intersection(clip)
+                    if visible.isNull || visible.width <= 1 || visible.height <= 1 { continue }
+                }
+                if let inst = makeFocusRingInstance(
+                    around: targetRect,
+                    cornerRadiusPt: r.focusRingCornerRadiusPt,
+                    color: focusRingColor,
+                    clipPt: r.clipRectPt,
+                    applySubCanvasOffset: false
+                ) {
+                    let layerIdx = (r.focusRingLayer ?? defaultFocusRingLayer).rawValue
+                    outLayerUI[layerIdx].append(inst)
+                    outLayerUIVibrancy[layerIdx].append(.none)
+                }
+            }
+        }
         let pxW = max(1.0, Float(viewportPt.width) * scale)
         let pxH = max(1.0, Float(viewportPt.height) * scale)
         let bands = Self.mergedGlassBands(rawGlassRectsPx, viewportPx: SIMD2<Float>(pxW, pxH), maxBands: 24)
         let sumPages: ([[[GlyphInstanceGPU]]]) -> Int = { layers in
             layers.reduce(0) { acc, pages in acc + pages.reduce(0) { $0 + $1.count } }
         }
-        let totalUI = layerUI.reduce(0) { $0 + $1.count }
+        let totalUI = outLayerUI.reduce(0) { $0 + $1.count }
         let totalCardCount = layerCards.reduce(0) { $0 + $1.count }
         let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
         return RenderScene(
@@ -1953,8 +2123,8 @@ public final class RenderContext {
             backdrop: backdrop,
             aurora: aurora,
             clearColor: clearColor,
-            layerUI: layerUI,
-            layerUIVibrancy: layerUIVibrancy,
+            layerUI: outLayerUI,
+            layerUIVibrancy: outLayerUIVibrancy,
             layerCards: layerCards,
             layerGlyphs: layerGlyphs,
             layerVibrantLighterGlyphs: layerVibrantLighterGlyphs,
@@ -1996,7 +2166,9 @@ public final class RenderContext {
     public var currentHitRegions: [HitRegion] { hitRegions }
 
     public func registerHit(_ region: HitRegion) {
-        if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil {
+        let capturedFocusLayer: RenderLayer? = region.focusRingLayer.map { resolvedLayer($0, defaultLayer: defaultFocusRingLayer) }
+            ?? (subCanvasRemapToShell ? resolvedLayer(defaultFocusRingLayer, defaultLayer: defaultFocusRingLayer) : nil)
+        if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil && capturedFocusLayer == region.focusRingLayer {
             hitRegions.append(region)
             return
         }
@@ -2026,7 +2198,10 @@ public final class RenderContext {
             carouselSectionID: region.carouselSectionID,
             roleDescription: region.roleDescription,
             bodyPivotPt: CGPoint(x: region.bodyPivotPt.x + dx, y: region.bodyPivotPt.y + dy),
-            bodyAngleRad: region.bodyAngleRad
+            bodyAngleRad: region.bodyAngleRad,
+            focusRingCornerRadiusPt: region.focusRingCornerRadiusPt,
+            suppressDefaultFocusRing: region.suppressDefaultFocusRing,
+            focusRingLayer: capturedFocusLayer
         ))
     }
 
@@ -2158,11 +2333,23 @@ public final class RenderContext {
                     layerUI[l][i].rect.x += dxPx
                     layerUI[l][i].rect.y += dyPx
                     if layerUI[l][i].params0.z > 10.5 {
+                        let subMode = layerUI[l][i].params4.x
                         layerUI[l][i].params2.x += dxPx
                         layerUI[l][i].params2.y += dyPx
-                        if layerUI[l][i].params4.x < 0.5 {
+                        if subMode < 0.5 {
                             layerUI[l][i].params2.z += dxPx
                             layerUI[l][i].params2.w += dyPx
+                        } else if subMode > 2.5 {
+                            layerUI[l][i].params2.z += dxPx
+                            layerUI[l][i].params2.w += dyPx
+                            layerUI[l][i].params3.x += dxPx
+                            layerUI[l][i].params3.y += dyPx
+                        } else if subMode > 1.5 {
+                            layerUI[l][i].params2.z += dxPx
+                            layerUI[l][i].params2.w += dyPx
+                            layerUI[l][i].params3.x += dyPx
+                            layerUI[l][i].params3.y += dyPx
+                            layerUI[l][i].params3.z += dyPx
                         }
                     }
                     if hasAngle {
@@ -2264,7 +2451,10 @@ public final class RenderContext {
                     carouselSectionID: h.carouselSectionID,
                     roleDescription: h.roleDescription,
                     bodyPivotPt: newPivotPt,
-                    bodyAngleRad: angleRad
+                    bodyAngleRad: angleRad,
+                    focusRingCornerRadiusPt: h.focusRingCornerRadiusPt,
+                    suppressDefaultFocusRing: h.suppressDefaultFocusRing,
+                    focusRingLayer: h.focusRingLayer
                 )
             }
         }
@@ -2846,27 +3036,29 @@ public final class RenderContext {
         isRTL: Bool? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
-        vibrancy: GlyphVibrancy = .none
+        vibrancy: GlyphVibrancy = .none,
+        applyTextScale: Bool = false
     ) -> Float {
         guard !text.isEmpty, opacity > 0.002 else { return 0 }
+        let effSizePt = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         let effectiveRTL = isRTL ?? self.isRTL
         let useDirectTruncate = !effectiveRTL && maxWidthPt != nil && !Self.containsRTLScalar(text)
         let shaped: ShapedLine
         var directMaxW: Float? = nil
         if useDirectTruncate, let mw = maxWidthPt {
             guard mw > 4 else { return 0 }
-            shaped = atlas.shapeLine(text: text, role: role, sizePt: sizePt, scale: scale, isRTL: false, trackingPt: trackingPt)
+            shaped = atlas.shapeLine(text: text, role: role, sizePt: effSizePt, scale: scale, isRTL: false, trackingPt: trackingPt)
             if shaped.widthPt > Float(mw) {
                 directMaxW = Float(mw)
             }
         } else {
-            let fitted = maxWidthPt.map { atlas.truncateSingleLine(text: text, role: role, sizePt: sizePt, maxWidthPt: $0, trackingPt: trackingPt) } ?? text
+            let fitted = maxWidthPt.map { atlas.truncateSingleLine(text: text, role: role, sizePt: effSizePt, maxWidthPt: $0, trackingPt: trackingPt) } ?? text
             guard !fitted.isEmpty else { return 0 }
-            shaped = atlas.shapeLine(text: fitted, role: role, sizePt: sizePt, scale: scale, isRTL: effectiveRTL, trackingPt: trackingPt)
+            shaped = atlas.shapeLine(text: fitted, role: role, sizePt: effSizePt, scale: scale, isRTL: effectiveRTL, trackingPt: trackingPt)
         }
         let clipPx = toClipPx(clipPt)
-        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: sizePt)
-            ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(sizePt))
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: effSizePt)
+            ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(effSizePt))
         let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * opacity)
         let glyphHint = styled.glyphHint
         let oxPt = Float(subCanvasOffsetPt.x)
@@ -2933,7 +3125,7 @@ public final class RenderContext {
         }
 
         if let maxW = directMaxW {
-            let ell = atlas.shapeLine(text: "…", role: role, sizePt: sizePt, scale: scale, isRTL: false, trackingPt: trackingPt)
+            let ell = atlas.shapeLine(text: "…", role: role, sizePt: effSizePt, scale: scale, isRTL: false, trackingPt: trackingPt)
             let availW = max(0, maxW - ell.widthPt)
             var lastRightPt: Float = 0
             for g in shaped.glyphs {
@@ -3003,25 +3195,28 @@ public final class RenderContext {
         alignRight: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
-        vibrancy: GlyphVibrancy = .none
+        vibrancy: GlyphVibrancy = .none,
+        applyTextScale: Bool = false
     ) -> Float {
         guard !text.isEmpty, maxWidthPt > 8, opacity > 0.005 else { return 0 }
+        let effSizePt = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         let lines = atlas.wrapLines(
             text: text,
             role: role,
-            sizePt: sizePt,
+            sizePt: effSizePt,
             maxWidthPt: CGFloat(maxWidthPt),
             maxLines: maxLines,
             trackingPt: trackingPt
         )
         var cursorY = yPt
-        let sizeF = Float(sizePt)
-        let lineHeight = sizeF * 1.24 + lineSpacingPt
+        let sizeF = Float(effSizePt)
+        let baseLineH = applyTextScale ? atlas.lineHeight(role: role, sizePt: effSizePt, multiplier: 1.24) : (sizeF * 1.24)
+        let lineHeight = baseLineH + lineSpacingPt
         let useRightAlign = alignRight || isRTL
         for (idx, line) in lines.enumerated() {
             let drawX: Float
             if useRightAlign {
-                let w = Float(atlas.measureWidth(text: line.text, role: role, sizePt: sizePt, trackingPt: trackingPt))
+                let w = Float(atlas.measureWidth(text: line.text, role: role, sizePt: effSizePt, trackingPt: trackingPt))
                 drawX = xPt + maxWidthPt - w
             } else {
                 drawX = xPt
@@ -3031,15 +3226,16 @@ public final class RenderContext {
                 xPt: drawX,
                 yPt: cursorY,
                 role: role,
-                sizePt: sizePt,
+                sizePt: effSizePt,
                 trackingPt: trackingPt,
                 color: color,
                 opacity: opacity,
                 clipPt: clipPt,
                 layer: layer,
-                vibrancy: vibrancy
+                vibrancy: vibrancy,
+                applyTextScale: false
             )
-            cursorY += (idx < lines.count - 1) ? lineHeight : (sizeF * 1.24)
+            cursorY += (idx < lines.count - 1) ? lineHeight : baseLineH
         }
         return cursorY - yPt
     }
@@ -3355,6 +3551,239 @@ public final class RenderContext {
             params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, dashPhasePx)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+    }
+
+    /// Emits a subpixel-antialiased analytical GPU circular progress ring (determinate sweep from 12 o'clock
+    /// or smooth indeterminate spinning arc when `progress == nil` or `<= indeterminateThreshold`), with optional
+    /// track, luminous glow, and centered stop square.
+    /// When `spinPhaseRad` is `nil` in indeterminate mode, automatically animates from frame time and marks
+    /// `ctx.isAnimating = true` (respecting `reduceMotion`).
+    public func addProgressRing(
+        centerPt: CGPoint,
+        radiusPt: Float = 7.2,
+        strokeWidthPt: Float = 2.0,
+        progress: Double? = nil,
+        spinPhaseRad: Float? = nil,
+        showsStopSquare: Bool = false,
+        color: SIMD4<Float>? = nil,
+        trackColor: SIMD4<Float>? = nil,
+        glowRadiusPt: Float = 1.6,
+        indeterminateThreshold: Double = 0.005,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard centerPt.x.isFinite, centerPt.y.isFinite,
+              opacity.isFinite, opacity > 0.005,
+              radiusPt.isFinite, radiusPt > 0.5,
+              strokeWidthPt.isFinite, strokeWidthPt > 0.1,
+              glowRadiusPt.isFinite else { return }
+        let cxPx = Float(centerPt.x + subCanvasOffsetPt.x) * scale
+        let cyPx = Float(centerPt.y + subCanvasOffsetPt.y) * scale
+        let extPx = (radiusPt + strokeWidthPt * 0.5 + max(2.0, glowRadiusPt * 2.0)) * scale
+        guard cxPx.isFinite, cyPx.isFinite, extPx.isFinite,
+              (cxPx - extPx).isFinite, (cxPx + extPx).isFinite,
+              (cyPx - extPx).isFinite, (cyPx + extPx).isFinite else { return }
+        let resolvedColor = color ?? palette.accent
+        let resolvedTrack = trackColor ?? SIMD4<Float>(
+            palette.textPrimary.x,
+            palette.textPrimary.y,
+            palette.textPrimary.z,
+            isLightMode ? 0.14 : 0.22
+        )
+        if resolvedTrack.w > 0.002 {
+            addArc(
+                centerPt: centerPt,
+                radiusPt: radiusPt,
+                startAngleRad: 0,
+                sweepAngleRad: Float.pi * 2.0 - 0.001,
+                widthPt: strokeWidthPt,
+                color: resolvedTrack,
+                cap: .butt,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+        }
+        let rawProg = (progress?.isFinite == true) ? (progress ?? 0.0) : 0.0
+        let clampedProg = max(0.0, min(1.0, rawProg))
+        let safeThreshold = indeterminateThreshold.isFinite ? max(0.0, min(0.5, indeterminateThreshold)) : 0.005
+        if progress != nil && clampedProg > safeThreshold {
+            let sweep = max(0.08, Float(clampedProg) * (Float.pi * 2.0 - 0.002))
+            addArc(
+                centerPt: centerPt,
+                radiusPt: radiusPt,
+                startAngleRad: -Float.pi * 0.5,
+                sweepAngleRad: sweep,
+                widthPt: strokeWidthPt,
+                color: resolvedColor,
+                cap: .round,
+                glowRadiusPt: glowRadiusPt,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+        } else {
+            let phase: Float
+            if let explicit = spinPhaseRad {
+                phase = explicit.isFinite ? explicit : 0
+            } else if reduceMotion {
+                phase = 0
+            } else {
+                let t = backdrop.time.isFinite ? backdrop.time : 0
+                phase = fmodf(t * 5.2, Float.pi * 2.0)
+                isAnimating = true
+            }
+            addArc(
+                centerPt: centerPt,
+                radiusPt: radiusPt,
+                startAngleRad: phase - Float.pi * 0.5,
+                sweepAngleRad: Float.pi * 1.15,
+                widthPt: strokeWidthPt,
+                color: SIMD4<Float>(resolvedColor.x, resolvedColor.y, resolvedColor.z, resolvedColor.w * 0.35),
+                endColor: resolvedColor,
+                cap: .round,
+                glowRadiusPt: glowRadiusPt,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+        }
+        if showsStopSquare {
+            let sq = CGFloat(max(4.4, radiusPt * 0.72))
+            addRect(
+                CGRect(x: centerPt.x - sq * 0.5, y: centerPt.y - sq * 0.5, width: sq, height: sq),
+                radiusPt: 1.2,
+                fill: resolvedColor,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+        }
+    }
+
+    private func emitTriangleInternal(
+        _ p0: CGPoint,
+        _ p1: CGPoint,
+        _ p2: CGPoint,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>? = nil,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        internalEdgeMask: UInt8 = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard opacity.isFinite, opacity > 0.002,
+              borderWidthPt.isFinite,
+              p0.x.isFinite, p0.y.isFinite,
+              p1.x.isFinite, p1.y.isFinite,
+              p2.x.isFinite, p2.y.isFinite else { return }
+        let ox = subCanvasOffsetPt.x
+        let oy = subCanvasOffsetPt.y
+        let x0 = Float(p0.x + ox) * scale
+        let y0 = Float(p0.y + oy) * scale
+        let x1 = Float(p1.x + ox) * scale
+        let y1 = Float(p1.y + oy) * scale
+        let x2 = Float(p2.x + ox) * scale
+        let y2 = Float(p2.y + oy) * scale
+        guard x0.isFinite, y0.isFinite, x1.isFinite, y1.isFinite, x2.isFinite, y2.isFinite else { return }
+        let area2 = (x1 - x0) * (y0 - y2) - (y1 - y0) * (x0 - x2)
+        guard area2.isFinite, abs(area2) > 1e-2 else { return }
+        let padPx = max(2.0, scale)
+        let minX = min(x0, min(x1, x2)) - padPx
+        let maxX = max(x0, max(x1, x2)) + padPx
+        let minY = min(y0, min(y1, y2)) - padPx
+        let maxY = max(y0, max(y1, y2)) + padPx
+        let widthPx = max(1.0, maxX - minX)
+        let heightPx = max(1.0, maxY - minY)
+        guard minX.isFinite, minY.isFinite, widthPx.isFinite, heightPx.isFinite else { return }
+        let rectPx = SIMD4<Float>(minX, minY, widthPx, heightPx)
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: toClipPx(clipPt),
+            fillColor: fill,
+            fillColorBottom: fillBottom ?? SIMD4<Float>(0, 0, 0, -1),
+            borderColor: border,
+            params0: SIMD4<Float>(0, 0, 11.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
+            params2: SIMD4<Float>(x0, y0, x1, y1),
+            params3: SIMD4<Float>(x2, y2, max(0, borderWidthPt) * scale, Float(internalEdgeMask)),
+            params4: SIMD4<Float>(3.0, 0, 0, 0)
+        )
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+    }
+
+    /// Emits an exact analytical GPU antialiased filled triangle (Mode 11 SubMode 3) with optional vertical
+    /// gradient fill and optional inner stroke border — ideal for carets, notched dividers, arrows, and callout beaks.
+    public func addTriangle(
+        _ p0: CGPoint,
+        _ p1: CGPoint,
+        _ p2: CGPoint,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>? = nil,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        emitTriangleInternal(
+            p0, p1, p2,
+            fill: fill,
+            fillBottom: fillBottom,
+            border: border,
+            borderWidthPt: borderWidthPt,
+            internalEdgeMask: 0,
+            opacity: opacity,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    /// Emits a zero-seam filled convex polygon (`points.count >= 3`) as analytical GPU triangles with exact
+    /// canonical half-open ownership along shared internal diagonals (zero coverage dip or translucent seam!).
+    /// Rejects the entire polygon cleanly if any vertex is non-finite.
+    public func addConvexPolygon(
+        _ points: [CGPoint],
+        fill: SIMD4<Float>,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard points.count >= 3, opacity.isFinite, opacity > 0.002, borderWidthPt.isFinite else { return }
+        let ox = subCanvasOffsetPt.x
+        let oy = subCanvasOffsetPt.y
+        for p in points {
+            guard p.x.isFinite, p.y.isFinite,
+                  (Float(p.x + ox) * scale).isFinite,
+                  (Float(p.y + oy) * scale).isFinite else {
+                return
+            }
+        }
+        let anchor = points[0]
+        let lastIdx = points.count - 2
+        for i in 1...lastIdx {
+            var internalMask: UInt8 = 0
+            if i > 1 { internalMask |= 1 }       // edge p0 -> p[i] is shared with previous fan triangle
+            if i < lastIdx { internalMask |= 4 } // edge p[i+1] -> p0 is shared with next fan triangle
+            emitTriangleInternal(
+                anchor, points[i], points[i + 1],
+                fill: fill,
+                internalEdgeMask: internalMask,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
+        }
+        if borderWidthPt > 0.1 && border.w > 0.002 {
+            var closed = points
+            closed.append(points[0])
+            addPolyline(closed, widthPt: borderWidthPt, color: border, opacity: opacity, clipPt: clipPt, layer: layer)
+        }
     }
 
     /// Emits a GPU-antialiased vertical-gradient area fill between a monotonic-X polyline/sparkline and `baselineYPt`

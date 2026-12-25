@@ -1637,12 +1637,101 @@ fragment float4 uiSurfaceFragment(
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
 
-    // Mode 11: Analytical GPU Vector Capsule Stroke, Circular Arc (solid/dashed) & Area Fill (subpixel AA, HDR/EDR glow)
+    // Mode 11: Analytical GPU Vector Capsule Stroke, Circular Arc (solid/dashed), Area Fill & Filled Triangle SDF
     if (mode > 10.5) {
         float aa = max(1.0, 0.75 * max(in.params1.w, 1.0));
+        // Untransformed primitive pixel coordinate so withRigidBody rotations transform Mode 11 primitives cleanly
+        float2 evalPos = in.rect.xy + in.localTopLeft;
         float subMode = in.params4.x;
         float capStyle = in.params4.y;    // 0 = round, 1 = butt
         float glowPx = max(0.0, in.params4.z);
+
+        // SubMode 3: Exact analytical 2D triangle SDF (filled + vertical gradient + inner border + zero-seam convex polygon edge mask)
+        if (subMode > 2.5) {
+            float2 p0 = in.params2.xy;
+            float2 p1 = in.params2.zw;
+            float2 p2 = in.params3.xy;
+            float triBorderW = max(0.0, in.params3.z);
+            int internalMask = int(in.params3.w + 0.5);
+            float2 e0 = p1 - p0;
+            float2 e1 = p2 - p1;
+            float2 e2 = p0 - p2;
+            float area2 = e0.x * e2.y - e0.y * e2.x;
+            if (abs(area2) < 1e-3) {
+                discard_fragment();
+            }
+            float2 v0 = evalPos - p0;
+            float2 v1 = evalPos - p1;
+            float2 v2 = evalPos - p2;
+            float2 pq0 = v0 - e0 * saturate(dot(v0, e0) / max(dot(e0, e0), 1e-5));
+            float2 pq1 = v1 - e1 * saturate(dot(v1, e1) / max(dot(e1, e1), 1e-5));
+            float2 pq2 = v2 - e2 * saturate(dot(v2, e2) / max(dot(e2, e2), 1e-5));
+            float sgn = (area2 >= 0.0) ? 1.0 : -1.0;
+
+            bool discardInternal = false;
+            float2 dMin = float2(1e12, 1e12);
+
+            // Edge 0: p0 -> p1
+            if ((internalMask & 1) != 0) {
+                bool canon = (p0.x < p1.x) || (p0.x == p1.x && p0.y < p1.y);
+                float2 a = canon ? p0 : p1;
+                float2 b = canon ? p1 : p0;
+                float c = (evalPos.x - a.x) * (b.y - a.y) - (evalPos.y - a.y) * (b.x - a.x);
+                float side = (canon ? sgn : -sgn) * c;
+                if (canon ? (side < 0.0) : (side <= 0.0)) { discardInternal = true; }
+            } else {
+                dMin = min(dMin, float2(dot(pq0, pq0), sgn * (v0.x * e0.y - v0.y * e0.x)));
+            }
+
+            // Edge 1: p1 -> p2
+            if ((internalMask & 2) != 0) {
+                bool canon = (p1.x < p2.x) || (p1.x == p2.x && p1.y < p2.y);
+                float2 a = canon ? p1 : p2;
+                float2 b = canon ? p2 : p1;
+                float c = (evalPos.x - a.x) * (b.y - a.y) - (evalPos.y - a.y) * (b.x - a.x);
+                float side = (canon ? sgn : -sgn) * c;
+                if (canon ? (side < 0.0) : (side <= 0.0)) { discardInternal = true; }
+            } else {
+                dMin = min(dMin, float2(dot(pq1, pq1), sgn * (v1.x * e1.y - v1.y * e1.x)));
+            }
+
+            // Edge 2: p2 -> p0
+            if ((internalMask & 4) != 0) {
+                bool canon = (p2.x < p0.x) || (p2.x == p0.x && p2.y < p0.y);
+                float2 a = canon ? p2 : p0;
+                float2 b = canon ? p0 : p2;
+                float c = (evalPos.x - a.x) * (b.y - a.y) - (evalPos.y - a.y) * (b.x - a.x);
+                float side = (canon ? sgn : -sgn) * c;
+                if (canon ? (side < 0.0) : (side <= 0.0)) { discardInternal = true; }
+            } else {
+                dMin = min(dMin, float2(dot(pq2, pq2), sgn * (v2.x * e2.y - v2.y * e2.x)));
+            }
+
+            float dPx = -sqrt(max(0.0, dMin.x)) * (dMin.y >= 0.0 ? 1.0 : -1.0);
+            float triAA = max(fwidth(dPx), 0.75);
+            if (discardInternal) {
+                discard_fragment();
+            }
+            float cov = saturate(0.5 - dPx / triAA);
+            if (cov <= 0.002) {
+                discard_fragment();
+            }
+            float vT = saturate((evalPos.y - in.rect.y) / max(in.rect.w, 1.0));
+            float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, vT) : in.fillColor;
+            if (triBorderW > 0.25 && in.borderColor.a > 0.002) {
+                float borderBand = saturate((dPx + triBorderW) / triAA + 0.5) * in.borderColor.a;
+                float outA = borderBand + col.a * (1.0 - borderBand);
+                float3 outRGB = (outA > 1e-4)
+                    ? (in.borderColor.rgb * borderBand + col.rgb * col.a * (1.0 - borderBand)) / outA
+                    : col.rgb;
+                col = float4(outRGB, outA);
+            }
+            float finalA = col.a * cov * opacity;
+            if (finalA <= 0.002) {
+                discard_fragment();
+            }
+            return float4(max(col.rgb, float3(0.0)), saturate(finalA));
+        }
 
         // SubMode 2: Analytical trapezoid area-fill under/over a monotonic-X curve/sparkline
         if (subMode > 1.5) {
@@ -1653,13 +1742,13 @@ fragment float4 uiSurfaceFragment(
             float gradMaxY = max(in.params3.z, gradMinY + 1.0);
             float xLo = min(a.x, b.x);
             float xHi = max(a.x, b.x);
-            if (in.pixelPos.x < xLo || in.pixelPos.x >= xHi) {
+            if (evalPos.x < xLo || evalPos.x >= xHi) {
                 discard_fragment();
             }
             float2 pL = (a.x <= b.x) ? a : b;
             float2 pR = (a.x <= b.x) ? b : a;
             float dx = max(pR.x - pL.x, 1e-4);
-            float tX = saturate((in.pixelPos.x - pL.x) / dx);
+            float tX = saturate((evalPos.x - pL.x) / dx);
             float yLine = mix(pL.y, pR.y, tX);
             float spanH = abs(yBase - yLine);
             float heightAtten = saturate(spanH / aa);
@@ -1667,13 +1756,13 @@ fragment float4 uiSurfaceFragment(
             float2 seg = pR - pL;
             float segLen = max(length(seg), 1e-4);
             float2 nDown = float2(-seg.y, seg.x) / segLen;
-            float dFromCurve = dot(in.pixelPos - pL, nDown);
+            float dFromCurve = dot(evalPos - pL, nDown);
             float isAboveBase = (yLine <= yBase) ? 1.0 : -1.0;
             float curveMask = smoothstep(-aa * 0.5, aa * 0.5, dFromCurve * isAboveBase);
-            float baseMask = smoothstep(-aa * 0.5, aa * 0.5, (yBase - in.pixelPos.y) * isAboveBase);
+            float baseMask = smoothstep(-aa * 0.5, aa * 0.5, (yBase - evalPos.y) * isAboveBase);
             float mask = curveMask * baseMask * heightAtten;
             if (mask <= 0.002) discard_fragment();
-            float vT = saturate((in.pixelPos.y - gradMinY) / (gradMaxY - gradMinY));
+            float vT = saturate((evalPos.y - gradMinY) / (gradMaxY - gradMinY));
             float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, vT) : in.fillColor;
             return float4(max(col.rgb, float3(0.0)), col.a * mask * opacity);
         }
@@ -1686,7 +1775,7 @@ fragment float4 uiSurfaceFragment(
             float2 a = in.params2.xy;
             float2 b = in.params2.zw;
             float halfW = max(0.35, in.params3.x);
-            float2 pa = in.pixelPos - a;
+            float2 pa = evalPos - a;
             float2 ba = b - a;
             float baLen2 = dot(ba, ba);
             if (baLen2 < 1e-4) {
@@ -1727,7 +1816,7 @@ fragment float4 uiSurfaceFragment(
             float startA = in.params3.x;
             float sweepA = in.params3.y;
             float absSweep = abs(sweepA);
-            float2 rel = in.pixelPos - center;
+            float2 rel = evalPos - center;
             float distC = length(rel);
             float pixA = atan2(rel.y, rel.x);
             float signedDelta = (sweepA >= 0.0) ? (pixA - startA) : (startA - pixA);

@@ -128,6 +128,41 @@ public extension ScrollAxisState {
             now: ts
         )
     }
+
+    /// AppKit `NSEvent.Phase` convenience wrapper around `applyShelfScrollWithAlignedSnap(...)`.
+    /// Projects finger-lift release momentum onto aligned shelf stops in ONE continuous glide while
+    /// preserving native edge rubber-band bounce.
+    @MainActor
+    mutating func applyShelfScrollWithAlignedSnap(
+        delta: Float,
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        cardStridePt: Float,
+        stops: [Float]? = nil,
+        now: CFAbsoluteTime? = nil
+    ) {
+        let ts = now ?? ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
+        let isTouchMayBegin = phase == .mayBegin
+        let isTouchActive = phase == .began || phase == .changed
+        let isTouchEnded = phase == .ended
+        let isTouchCancelled = phase == .cancelled
+        let isMomentum = momentumPhase == .began || momentumPhase == .changed
+        let isMomentumEnded = momentumPhase == .ended || momentumPhase == .cancelled
+        let isDiscrete = (phase == [] && momentumPhase == [])
+        applyShelfScrollWithAlignedSnap(
+            delta: delta,
+            isTouchMayBegin: isTouchMayBegin,
+            isTouchActive: isTouchActive,
+            isTouchEnded: isTouchEnded,
+            isTouchCancelled: isTouchCancelled,
+            isMomentum: isMomentum,
+            isMomentumEnded: isMomentumEnded,
+            isDiscrete: isDiscrete,
+            cardStridePt: cardStridePt,
+            stops: stops,
+            now: ts
+        )
+    }
 }
 
 /// Primary interface for a Metal-first ZeroKit surface.
