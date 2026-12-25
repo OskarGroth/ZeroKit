@@ -426,6 +426,16 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         imeEnd.endEditing()
         XCTAssertEqual(imeEnd.text, "ab你cd")
 
+        // Same via Select All + endEditing() must also yield "ab你cd" (never bypass maxLength!)
+        let imeSelAll = ZeroKitTextFieldController(regionID: "cjk_sa", maxLength: 5)
+        imeSelAll.beginEditing()
+        imeSelAll.insertText("abcd", replacementRange: NSRange(location: NSNotFound, length: 0))
+        imeSelAll.setSelectedRange(NSRange(location: 2, length: 0))
+        imeSelAll.setMarkedText("你好", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        _ = imeSelAll.handleEditMenuAction(#selector(NSResponder.selectAll(_:)))
+        imeSelAll.endEditing()
+        XCTAssertEqual(imeSelAll.text, "ab你cd")
+
         // 5. Overlay Escape must NOT cross a protected modal boundary (`dismissOnEscape: false`)
         //    and dismissing an underlying modal must repair the upper modal's savedFocusID chain.
         var ov = ZeroKitOverlayManager()
@@ -460,5 +470,198 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             _ = iosNoBounce.step(dt: 1.0 / 120.0)
             XCTAssertEqual(iosNoBounce.offset, 0, accuracy: 0.001, "iOS inertia with allowBounce: false must never overscroll")
         }
+    }
+
+    func testWave2ShortcutRouterSelectionModelUndoStackMode11V2AndEDRGlass() throws {
+        // 1. ZeroKitShortcutRouter: exact modifiers, Shift+symbol normalization, scope precedence, text-editing gating, conflicts & badges
+        let router = ZeroKitShortcutRouter()
+        var fired: [String] = []
+        router.register(id: "undo", title: "Undo", chord: .cmd("z"), scope: "global") { fired.append("undo") }
+        router.register(id: "redo", title: "Redo", chord: .cmdShift("z"), scope: "global") { fired.append("redo") }
+        router.register(id: "cmd_k", title: "Command Palette", chord: .cmd("k"), scope: "global", allowDuringTextEditing: true) { fired.append("cmd_k") }
+        router.register(id: "shift_1", title: "Preset 1", chord: .cmdShift("1"), scope: "global") { fired.append("shift_1") }
+        router.register(id: "modal_esc", title: "Close Modal", chord: .escape, scope: "modal") { fired.append("modal_esc") }
+        router.register(id: "global_esc", title: "Clear", chord: .escape, scope: "global") { fired.append("global_esc") }
+        router.register(id: "bare_j", title: "Next", chord: .key("j"), scope: "global") { fired.append("bare_j") }
+        router.register(id: "dup_undo", title: "Dup", chord: .cmd("z"), scope: "global", priority: -1) { fired.append("dup") }
+
+        XCTAssertEqual(ZeroKitKeyChord.cmdShift("z").displayBadge, "⇧⌘Z")
+        XCTAssertEqual(ZeroKitKeyChord.cmdOpt("s").displayBadge, "⌥⌘S")
+        XCTAssertEqual(router.conflicts(inScope: "global").count, 1)
+
+        // Cmd+Z vs Shift+Cmd+Z must never collide; Shift+Cmd+1 matches AppKit's "!" charactersIgnoringModifiers
+        let evCmdZ = KeyEvent(keyCode: 6, characters: "z", charactersIgnoringModifiers: "z", modifiers: [.command])
+        let evShiftCmdZ = KeyEvent(keyCode: 6, characters: "Z", charactersIgnoringModifiers: "z", modifiers: [.command, .shift])
+        let evShiftCmd1 = KeyEvent(keyCode: 18, characters: "!", charactersIgnoringModifiers: "!", modifiers: [.command, .shift])
+        let evCmdK = KeyEvent(keyCode: 40, characters: "k", charactersIgnoringModifiers: "k", modifiers: [.command])
+        XCTAssertEqual(router.dispatch(evCmdZ), "undo")
+        XCTAssertEqual(router.dispatch(evShiftCmdZ), "redo")
+        XCTAssertEqual(router.dispatch(evShiftCmd1), "shift_1")
+        // Modal scope beats global scope & descriptors deduplicate shadowed Escape chord
+        let evEsc = KeyEvent(keyCode: 53)
+        XCTAssertEqual(router.dispatch(evEsc, activeScopes: ["modal", "global"]), "modal_esc")
+        XCTAssertEqual(router.descriptors(activeScopes: ["modal", "global"]).filter { $0.chord == .escape }.map(\.id), ["modal_esc"])
+        // Global ⌘Z & bare keys suppressed during text editing by default, while opt-in ⌘K and Escape still fire
+        let evJ = KeyEvent(keyCode: 38, characters: "j", charactersIgnoringModifiers: "j", modifiers: [])
+        XCTAssertNil(router.dispatch(evJ, isEditingText: true))
+        XCTAssertNil(router.dispatch(evCmdZ, isEditingText: true))
+        XCTAssertEqual(router.dispatch(evCmdK, isEditingText: true), "cmd_k")
+        XCTAssertEqual(router.dispatch(evJ, isEditingText: false), "bare_j")
+        XCTAssertEqual(fired, ["undo", "redo", "shift_1", "modal_esc", "cmd_k", "bare_j"])
+
+        // 2. ZeroKitSelectionModel: click, Cmd-toggle, Shift-range, 2D arrow traversal, 1D marquee & cancelMarquee rollback
+        let ids = (0..<8).map { "i\($0)" }
+        var sel = ZeroKitSelectionModel<String>()
+        sel.handleClick(id: "i1", orderedIDs: ids)
+        sel.handleClick(id: "i3", orderedIDs: ids, modifiers: [.shift])
+        XCTAssertEqual(sel.selectedIDs, Set(["i1", "i2", "i3"]))
+        sel.handleClick(id: "i2", orderedIDs: ids, modifiers: [.command])
+        XCTAssertEqual(sel.selectedIDs, Set(["i1", "i3"]))
+        sel.moveFocus(.down, orderedIDs: ids, columns: 4, extendSelection: false)
+        XCTAssertEqual(sel.focusID, "i6")
+        sel.moveFocus(.right, orderedIDs: ids, columns: 4, extendSelection: true)
+        XCTAssertEqual(sel.selectedIDs, Set(["i6", "i7"]))
+
+        let frames = ids.enumerated().map { (i, id) in (id: id, rectPt: CGRect(x: CGFloat((i % 4) * 100), y: CGFloat((i / 4) * 100), width: 80, height: 80)) }
+        // 1D strictly horizontal marquee drag (height == 0) must still intersect tiles cleanly
+        sel.beginMarquee(at: CGPoint(x: 10, y: 40))
+        sel.updateMarquee(to: CGPoint(x: 240, y: 40), itemFrames: frames)
+        XCTAssertEqual(sel.selectedIDs, Set(["i0", "i1", "i2"]))
+        // Cancelling marquee restores pre-marquee selection cleanly
+        sel.cancelMarquee()
+        XCTAssertEqual(sel.selectedIDs, Set(["i6", "i7"]))
+
+        sel.beginMarquee(at: CGPoint(x: 10, y: 10))
+        sel.updateMarquee(to: CGPoint(x: 150, y: 150), itemFrames: frames)
+        sel.endMarquee()
+        XCTAssertEqual(sel.selectedIDs, Set(["i0", "i1", "i4", "i5"]))
+        sel.beginMarquee(at: CGPoint(x: 210, y: 10), modifiers: [.shift])
+        sel.updateMarquee(to: CGPoint(x: 250, y: 50), itemFrames: frames)
+        sel.endMarquee()
+        XCTAssertEqual(sel.selectedIDs, Set(["i0", "i1", "i2", "i4", "i5"]))
+
+        // 3. ZeroKitUndoStack: time-window coalescing, post-undo boundary sealing, undo/redo & default uptime timestamp
+        var undo = ZeroKitUndoStack(initial: 0, maxDepth: 20, coalesceWindowSeconds: 0.5)
+        undo.record(1, label: "Exposure", coalesceKey: "exp", timestamp: 1.0)
+        undo.record(2, label: "Other", coalesceKey: "other", timestamp: 1.1)
+        XCTAssertEqual(undo.undo(), 1)
+        undo.record(3, label: "Exposure", coalesceKey: "exp", timestamp: 1.2)
+        XCTAssertEqual(undo.undo(), 1, "Post-undo edit must never coalesce across an undo boundary into state 0")
+        XCTAssertEqual(undo.undo(), 0)
+
+        var coalesced = ZeroKitUndoStack(initial: 10, maxDepth: 20, coalesceWindowSeconds: 0.5)
+        coalesced.record(20, label: "Drag", coalesceKey: "slider", timestamp: 1.0)
+        coalesced.record(30, label: "Drag", coalesceKey: "slider", timestamp: 1.1)
+        coalesced.record(40, label: "Drag", coalesceKey: "slider", timestamp: 1.2)
+        XCTAssertEqual(coalesced.undoCount, 1, "Rapid drags with same coalesceKey must coalesce to 1 undo step")
+        XCTAssertEqual(coalesced.undo(), 10)
+        XCTAssertEqual(coalesced.redo(), 40)
+        coalesced.sealCoalescingBoundary()
+        coalesced.record(50, label: "Drag 2", coalesceKey: "slider", timestamp: 1.25)
+        XCTAssertEqual(coalesced.undoCount, 2)
+
+        // 4. New Blueprints #7 & #8 end-to-end interactions (including default-timestamp 120-update drag coalescing!)
+        let gridBP = MarqueeSelectableGridBlueprint()
+        let splitBP = SplitInspectorBlueprint()
+        XCTAssertTrue(splitBP.handleKeyDown(KeyEvent(keyCode: 1, characters: "s", charactersIgnoringModifiers: "s", modifiers: [.command, .option])))
+        XCTAssertTrue(splitBP.state.sidebarCollapsed)
+        XCTAssertTrue(splitBP.handleKeyDown(evCmdZ))
+        XCTAssertFalse(splitBP.state.sidebarCollapsed)
+        XCTAssertTrue(gridBP.handleKeyDown(KeyEvent(keyCode: 0, characters: "a", charactersIgnoringModifiers: "a", modifiers: [.command])))
+        XCTAssertEqual(gridBP.selection.count, gridBP.tiles.count)
+
+        // 120 slider drag updates with omitted timestamps must coalesce to 1 undo checkpoint!
+        var sliderCtx: RenderContext?
+        if let dev = MTLCreateSystemDefaultDevice(), let compTmp = try? Compositor(device: dev) {
+            let c = RenderContext(atlas: compTmp.atlas)
+            c.beginFrame(viewportPt: CGSize(width: 800, height: 600), scale: 2.0, isLightMode: false, time: 0)
+            splitBP.draw(into: c, boundsPt: CGRect(x: 0, y: 0, width: 800, height: 600), hoveredID: nil)
+            _ = c.finishScene()
+            sliderCtx = c
+            _ = splitBP.handlePointerDown(at: CGPoint(x: 50, y: 74))
+            for step in 1...120 {
+                splitBP.handlePointerDrag(to: CGPoint(x: 50 + CGFloat(step), y: 74))
+            }
+            splitBP.handlePointerUp()
+            XCTAssertEqual(splitBP.history.undoCount, 1, "120 slider drag updates with default timestamps must coalesce to 1 checkpoint")
+            XCTAssertTrue(splitBP.undo())
+            XCTAssertEqual(splitBP.state.exposure, 0.5, accuracy: 0.001)
+        }
+        _ = sliderCtx
+
+        // 5. GPU Verification: Mode 11 v2 dashed arc + area-fill sparkline + Mode 1/10 EDR glass specular boost > 1.0
+        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // Render baseline vs Mode 11 area-fill sparkline + dashed arc
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.05, 0.06, 0.08, 1.0)
+        let blankS = ctx.finishScene()
+        let (blankImg, _) = try comp.encodeOffscreen(scene: blankS)
+
+        // Render line-only sparkline + solid arc vs area-fill sparkline + dashed arc to verify both Mode 11 v2 features independently
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.05, 0.06, 0.08, 1.0)
+        ctx.addArc(centerPt: CGPoint(x: 60, y: 90), radiusPt: 38, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 4, color: SIMD4(0.3, 0.9, 1.0, 1.0))
+        ctx.addSparkline(
+            values: [0.1, 0.8, 0.35, 0.92, 0.55, 0.98],
+            in: CGRect(x: 115, y: 30, width: 110, height: 120),
+            widthPt: 2.0,
+            color: SIMD4(0.2, 0.85, 1.0, 1.0)
+        )
+        let lineOnlyS = ctx.finishScene()
+        let (lineOnlyImg, _) = try comp.encodeOffscreen(scene: lineOnlyS)
+
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 180), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.05, 0.06, 0.08, 1.0)
+        ctx.addArc(centerPt: CGPoint(x: 60, y: 90), radiusPt: 38, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 4, color: SIMD4(0.3, 0.9, 1.0, 1.0), dashPt: (8, 6, 3))
+        ctx.addSparkline(
+            values: [0.1, 0.8, 0.35, 0.92, 0.55, 0.98],
+            in: CGRect(x: 115, y: 30, width: 110, height: 120),
+            widthPt: 2.0,
+            color: SIMD4(0.2, 0.85, 1.0, 1.0),
+            fillTopColor: SIMD4(0.2, 0.85, 1.0, 0.45),
+            fillBottomColor: SIMD4(0.2, 0.85, 1.0, 0.0)
+        )
+        let vec2S = ctx.finishScene()
+        let (vec2Img, _) = try comp.encodeOffscreen(scene: vec2S)
+        let mae = ZeroKitPixelOracle.meanAbsoluteError(between: blankImg, and: vec2Img) ?? 0
+        let diffFillDash = ZeroKitPixelOracle.meanAbsoluteError(between: lineOnlyImg, and: vec2Img) ?? 0
+        XCTAssertGreaterThan(mae, 0.015, "Dashed arc + area-fill sparkline must rasterize visibly")
+        XCTAssertGreaterThan(diffFillDash, 0.010, "Dashed arc + gradient area-fill must visibly differ from solid arc + line-only sparkline")
+
+        // Verify EDR Liquid Glass specular boost extends rim pixels > 1.0 in .rgba16Float while SDR stays <= 1.0
+        comp.enableEDR = true
+        ctx.beginFrame(viewportPt: CGSize(width: 220, height: 140), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.7, 0.7, 0.7, 1.0)
+        ctx.addRect(CGRect(x: 0, y: 0, width: 220, height: 140), fill: SIMD4(0.85, 0.85, 0.85, 1.0), layer: .cards)
+        ctx.addLiquidGlass(CGRect(x: 30, y: 30, width: 160, height: 80), radiusPt: 24, strength: 1.0, edrSpecularBoost: 0.65, layer: .glassChrome)
+        let edrGlassS = ctx.finishScene()
+        let (rgbaEDR, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: edrGlassS)
+        let maxChan = rgbaEDR.max() ?? 0
+        XCTAssertGreaterThan(maxChan, 1.15, "Mode 1 Liquid Glass with edrSpecularBoost must emit specular rim > 1.15 in rgba16Float (got \(maxChan))")
+
+        // Verify SDR Mode 1 Liquid Glass (edrSpecularBoost == 0) remains strictly clamped <= 1.01
+        ctx.beginFrame(viewportPt: CGSize(width: 220, height: 140), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.7, 0.7, 0.7, 1.0)
+        ctx.addRect(CGRect(x: 0, y: 0, width: 220, height: 140), fill: SIMD4(0.85, 0.85, 0.85, 1.0), layer: .cards)
+        ctx.addLiquidGlass(CGRect(x: 30, y: 30, width: 160, height: 80), radiusPt: 24, strength: 1.0, edrSpecularBoost: 0.0, layer: .glassChrome)
+        let sdrGlassS = ctx.finishScene()
+        let (rgbaSDR, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: sdrGlassS)
+        let maxSDR = rgbaSDR.max() ?? 0
+        XCTAssertLessThanOrEqual(maxSDR, 1.01, "Mode 1 Liquid Glass with edrSpecularBoost=0 must remain SDR-clamped <= 1.0")
+
+        // Also render Blueprints #7 and #8 into a real Metal scene to prove zero crashes & valid hit regions
+        ctx.beginFrame(viewportPt: CGSize(width: 900, height: 600), scale: 2.0, isLightMode: false, time: 0)
+        gridBP.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 450, height: 600), hoveredID: nil)
+        splitBP.draw(into: ctx, boundsPt: CGRect(x: 450, y: 0, width: 450, height: 600), hoveredID: nil)
+        let bpScene = ctx.finishScene()
+        XCTAssertGreaterThanOrEqual(bpScene.hitRegions.count, 16)
     }
 }

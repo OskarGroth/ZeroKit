@@ -1,0 +1,209 @@
+import CoreGraphics
+import Foundation
+import ZeroKitCore
+import simd
+
+/// Copy-and-own pure-`ZeroKitCore` Blueprint #8: Split-Pane Inspector with Shortcut Router & Coalesced Undo/Redo.
+///
+/// Combines three headless `ZeroKitCore` primitives into a clean native macOS inspector workspace:
+/// - `ZeroKitSplitLayout`: draggable, double-click-to-reset, 120 Hz collapsible divider
+/// - `ZeroKitUndoStack<InspectorState>`: bounded undo/redo history with continuous-drag coalescing
+/// - `ZeroKitShortcutRouter`: declarative `⌘Z`, `⇧⌘Z`, `⌥⌘S` (collapse sidebar), `⌘0` (reset) with auto-generated badges
+public final class SplitInspectorBlueprint {
+    public struct InspectorState: Equatable, Sendable {
+        public var exposure: Float
+        public var contrast: Float
+        public var glassFrost: Float
+        public var sidebarCollapsed: Bool
+
+        public init(exposure: Float = 0.5, contrast: Float = 0.5, glassFrost: Float = 0.45, sidebarCollapsed: Bool = false) {
+            self.exposure = exposure
+            self.contrast = contrast
+            self.glassFrost = glassFrost
+            self.sidebarCollapsed = sidebarCollapsed
+        }
+    }
+
+    public var split = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
+    public var history = ZeroKitUndoStack(initial: InspectorState())
+    public let shortcuts = ZeroKitShortcutRouter()
+
+    private var sliderRects: [String: CGRect] = [:]
+    private var draggingSliderKey: String? = nil
+
+    public var state: InspectorState { history.current }
+
+    public init() {
+        registerDefaultShortcuts()
+    }
+
+    private func registerDefaultShortcuts() {
+        shortcuts.register(id: "inspector.undo", title: "Undo", category: "Edit", chord: .cmd("z")) { [weak self] in
+            self?.undo()
+        }
+        shortcuts.register(id: "inspector.redo", title: "Redo", category: "Edit", chord: .cmdShift("z")) { [weak self] in
+            self?.redo()
+        }
+        shortcuts.register(id: "inspector.toggleSidebar", title: "Toggle Inspector", category: "View", chord: .cmdOpt("s")) { [weak self] in
+            self?.toggleSidebar()
+        }
+        shortcuts.register(id: "inspector.reset", title: "Reset Adjustments", category: "Edit", chord: .cmd("0")) { [weak self] in
+            self?.resetAdjustments()
+        }
+    }
+
+    public func toggleSidebar() {
+        var next = history.current
+        next.sidebarCollapsed.toggle()
+        split.setCollapsed(next.sidebarCollapsed)
+        history.record(next, label: next.sidebarCollapsed ? "Collapse Sidebar" : "Expand Sidebar")
+    }
+
+    public func resetAdjustments() {
+        let next = InspectorState(exposure: 0.5, contrast: 0.5, glassFrost: 0.45, sidebarCollapsed: history.current.sidebarCollapsed)
+        history.record(next, label: "Reset Adjustments")
+    }
+
+    @discardableResult
+    public func undo() -> Bool {
+        guard let restored = history.undo() else { return false }
+        split.setCollapsed(restored.sidebarCollapsed)
+        return true
+    }
+
+    @discardableResult
+    public func redo() -> Bool {
+        guard let restored = history.redo() else { return false }
+        split.setCollapsed(restored.sidebarCollapsed)
+        return true
+    }
+
+    @discardableResult
+    public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        split.step(dt: dt, reduceMotion: reduceMotion)
+    }
+
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent, isEditingText: Bool = false) -> Bool {
+        shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: isEditingText) != nil
+    }
+
+    @discardableResult
+    public func handlePointerDown(at pointPt: CGPoint, clickCount: Int = 1, timestamp: Double? = nil) -> Bool {
+        if split.handlePointerDown(at: pointPt, clickCount: clickCount) {
+            return true
+        }
+        guard !split.isCollapsed else { return false }
+        for (key, rect) in sliderRects where rect.insetBy(dx: -4, dy: -8).contains(pointPt) {
+            draggingSliderKey = key
+            applySliderDrag(key: key, at: pointPt, rect: rect, timestamp: timestamp)
+            return true
+        }
+        return false
+    }
+
+    public func handlePointerDrag(to pointPt: CGPoint, timestamp: Double? = nil) {
+        if split.isDraggingDivider {
+            split.handlePointerDrag(to: pointPt)
+            return
+        }
+        guard !split.isCollapsed else { return }
+        if let key = draggingSliderKey, let rect = sliderRects[key] {
+            applySliderDrag(key: key, at: pointPt, rect: rect, timestamp: timestamp)
+        }
+    }
+
+    public func handlePointerUp() {
+        split.handlePointerUp()
+        if draggingSliderKey != nil {
+            draggingSliderKey = nil
+            history.sealCoalescingBoundary()
+        }
+    }
+
+    private func applySliderDrag(key: String, at pointPt: CGPoint, rect: CGRect, timestamp: Double?) {
+        let frac = Float(max(0, min(1, (pointPt.x - rect.minX) / max(1, rect.width))))
+        var next = history.current
+        let label: String
+        switch key {
+        case "exposure":
+            next.exposure = frac
+            label = "Adjust Exposure"
+        case "contrast":
+            next.contrast = frac
+            label = "Adjust Contrast"
+        case "frost":
+            next.glassFrost = frac
+            label = "Adjust Frost"
+        default:
+            return
+        }
+        history.record(next, label: label, coalesceKey: "slider.\(key)", timestamp: timestamp)
+    }
+
+    public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?) {
+        let frames = split.resolve(in: boundsPt)
+        sliderRects.removeAll(keepingCapacity: true)
+
+        // Leading Inspector Pane
+        if frames.leadingRect.width > 12 {
+            let lead = frames.leadingRect.insetBy(dx: 6, dy: 6)
+            ctx.addRect(lead, radiusPt: 14, fill: ctx.palette.surface, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: lead, layer: .baseChrome)
+            ctx.drawText("Inspector", xPt: Float(lead.minX + 14), yPt: Float(lead.minY + 14), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary, clipPt: lead, layer: .baseChrome)
+
+            let sliders: [(key: String, title: String, value: Float)] = [
+                ("exposure", "Exposure", state.exposure),
+                ("contrast", "Contrast", state.contrast),
+                ("frost", "Glass Frost", state.glassFrost)
+            ]
+            var y = lead.minY + 48
+            for item in sliders {
+                ctx.drawText(item.title, xPt: Float(lead.minX + 14), yPt: Float(y), role: .medium, sizePt: 11.5, color: ctx.palette.textSecondary, clipPt: lead, layer: .baseChrome)
+                let valStr = String(format: "%.0f%%", item.value * 100)
+                let vw = ctx.atlas.measureWidth(text: valStr, role: .monoMedium, sizePt: 11)
+                ctx.drawText(valStr, xPt: Float(lead.maxX - 14 - vw), yPt: Float(y), role: .monoMedium, sizePt: 11, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
+
+                let track = CGRect(x: lead.minX + 14, y: y + 20, width: max(20, lead.width - 28), height: 4)
+                sliderRects[item.key] = track
+                ctx.addRect(track, radiusPt: 2, fill: ctx.palette.surfaceSubtle, clipPt: lead, layer: .baseChrome)
+                ctx.addRect(CGRect(x: track.minX, y: track.minY, width: track.width * CGFloat(item.value), height: 4), radiusPt: 2, fill: ctx.palette.accent, clipPt: lead, layer: .baseChrome)
+                let kx = track.minX + track.width * CGFloat(item.value)
+                ctx.addRect(CGRect(x: kx - 7, y: track.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4(1, 1, 1, 1), border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: lead, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "inspector_slider_\(item.key)", rectPt: track.insetBy(dx: -4, dy: -8), clipRectPt: lead, zOrder: 30, role: .slider, label: item.title, value: valStr))
+                y += 46
+            }
+
+            // Shortcut badge legend auto-generated from ZeroKitShortcutRouter
+            var sy = max(y + 8, lead.maxY - 122)
+            for desc in shortcuts.descriptors(activeScopes: ["global"]).prefix(4) {
+                guard sy + 20 < lead.maxY - 8 else { break }
+                ctx.drawText(desc.title, xPt: Float(lead.minX + 14), yPt: Float(sy), role: .regular, sizePt: 11, color: ctx.palette.textSecondary, clipPt: lead, layer: .baseChrome)
+                let badge = desc.chord.displayBadge
+                let bw = ctx.atlas.measureWidth(text: badge, role: .monoMedium, sizePt: 10.5)
+                let br = CGRect(x: lead.maxX - 14 - bw - 10, y: sy - 2, width: bw + 10, height: 18)
+                ctx.addRect(br, radiusPt: 5, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: lead, layer: .baseChrome)
+                ctx.drawText(badge, xPt: Float(br.minX + 5), yPt: Float(br.minY + 3), role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
+                sy += 24
+            }
+        }
+
+        // Divider (hidden cleanly when collapsed)
+        if frames.dividerLineRect.width > 0.1 {
+            let divCol = (split.isDraggingDivider || hoveredID == "inspector_split_divider") ? ctx.palette.accent : ctx.palette.borderStrong
+            ctx.addRect(CGRect(x: frames.dividerLineRect.midX - 0.75, y: boundsPt.minY + 18, width: 1.5, height: max(20, boundsPt.height - 36)), radiusPt: 0.75, fill: divCol, layer: .baseChrome)
+            ctx.registerHit(HitRegion(id: "inspector_split_divider", rectPt: frames.dividerHitRect, zOrder: 40, role: .group, label: "Resize Inspector", cursor: .resizeLeftRight))
+        }
+
+        // Trailing Preview Canvas
+        let trail = frames.trailingRect.insetBy(dx: 6, dy: 6)
+        let exp = 0.35 + state.exposure * 0.55
+        let con = 0.25 + state.contrast * 0.55
+        ctx.addRect(trail, radiusPt: 14, fill: SIMD4(0.12 * exp, 0.24 * exp, 0.42 * con, 1.0), fillBottom: SIMD4(0.28 * con, 0.14 * exp, 0.38 * exp, 1.0), border: ctx.palette.border, borderWidthPt: 0.75, clipPt: trail, layer: .baseChrome)
+        let pill = CGRect(x: trail.midX - 110, y: trail.midY - 26, width: 220, height: 52)
+        ctx.addLiquidGlass(pill, radiusPt: 26, strength: max(0.2, state.glassFrost), clipPt: trail, layer: .glassChrome)
+        let status = history.canUndo ? "Undo: \(history.undoLabel ?? "")" : "Drag sliders · ⌘Z to undo"
+        let sw = ctx.atlas.measureWidth(text: status, role: .medium, sizePt: 12)
+        let lbl = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: Float(pill.midY - 7), role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
+    }
+}

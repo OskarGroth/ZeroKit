@@ -91,11 +91,11 @@ Live editable editorial typography that reflows around a refractive glass orb at
 
 ---
 
-### 4. Liquid Toolbar & Mitosis (`Motion → Liquid`)
+### 4. Liquid Toolbar, Analytical GPU Vectors & EDR (`Motion → Liquid`, `Motion → Vector & EDR`)
 
 [![Liquid Toolbar and Mitosis Controls](Docs/Media/readme-liquid.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-An elastic Liquid Glass toolbar and satellite controls rendered from a single smooth-minimum signed-distance field. Pull orbs out to stretch and snap a refractive meniscus bridge, bud new controls via mitosis, or fuse them back — continuous optical geometry that rectangular layer trees can't really express.
+An elastic Liquid Glass toolbar and satellite controls rendered from a single smooth-minimum signed-distance field, plus **Mode 11 Analytical GPU Vectors** (solid & dashed circular arcs, gradient area-fill 120 Hz sparklines, draggable Cubic Beziers with `⌘Z` undo), **Multi-Field `LiquidGlassMorphField`** batching, `ZeroKitMorphGroup`, and **`.rgba16Float` EDR headroom** with optional specular Liquid Glass catch-lights (`edrSpecularBoost`).
 
 ---
 

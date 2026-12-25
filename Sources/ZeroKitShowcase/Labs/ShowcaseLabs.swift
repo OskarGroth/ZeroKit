@@ -3751,6 +3751,12 @@ public final class ShowcaseController: ZeroKitPageController {
                 return true
             }
         }
+        // Undo/Redo for draggable Cubic Bezier handles in Motion -> Vector & EDR lab
+        if activeTab == .beyondCoreAnimation && !showCommandPalette {
+            if lab7Motion.handleVectorKeyDown(event) {
+                return true
+            }
+        }
         if event.modifiers == .command {
             switch event.charactersIgnoringModifiers.lowercased() {
             case "k":

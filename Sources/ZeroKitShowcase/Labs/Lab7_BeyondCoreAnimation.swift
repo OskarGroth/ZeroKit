@@ -206,6 +206,8 @@ public final class BeyondCoreAnimationLab {
     private var vectorSplit = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 560, minLeadingPt: 340, maxLeadingPt: 860, minTrailingPt: 280)
     private var bezierP1Norm = SIMD2<Float>(0.34, 0.22)
     private var bezierP2Norm = SIMD2<Float>(0.68, 0.78)
+    private struct BezierPair: Equatable, Sendable { var p1: SIMD2<Float>; var p2: SIMD2<Float> }
+    private var bezierHistory = ZeroKitUndoStack(initial: BezierPair(p1: SIMD2<Float>(0.34, 0.22), p2: SIMD2<Float>(0.68, 0.78)))
     private var draggingBezierHandle: Int? = nil // 1 or 2
     private var lastBezierRectPt: CGRect = .zero
     private let morphClusterA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.62)
@@ -720,9 +722,10 @@ public final class BeyondCoreAnimationLab {
         let start3: Float = vectorTime * 1.1
 
         ctx.addArc(centerPt: ringCenter, radiusPt: rOuter, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 7, color: ctx.palette.surfaceSubtle, layer: .baseChrome)
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter + 10, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 1.5, color: ctx.palette.borderStrong, cap: .butt, dashPt: (4, 5, vectorTime * 14), layer: .baseChrome)
         ctx.addArc(centerPt: ringCenter, radiusPt: rOuter, startAngleRad: -.pi * 0.5, sweepAngleRad: sweep1, widthPt: 7, color: SIMD4(0.12 * hdrBoost, 0.62 * hdrBoost, 1.0 * hdrBoost, 1.0), endColor: SIMD4(0.32 * hdrBoost, 0.96 * hdrBoost, 0.72 * hdrBoost, 1.0), cap: .round, glowRadiusPt: glowR, layer: .baseChrome)
         ctx.addArc(centerPt: ringCenter, radiusPt: rOuter - 14, startAngleRad: -.pi * 0.5 + vectorTime * 0.45, sweepAngleRad: sweep2, widthPt: 5.5, color: SIMD4(0.95 * hdrBoost, 0.38 * hdrBoost, 0.68 * hdrBoost, 1.0), endColor: SIMD4(1.0 * hdrBoost, 0.76 * hdrBoost, 0.24 * hdrBoost, 1.0), cap: .butt, glowRadiusPt: glowR * 0.8, layer: .baseChrome)
-        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter - 26, startAngleRad: start3, sweepAngleRad: .pi * 1.25, widthPt: 4.0, color: SIMD4(0.58 * hdrBoost, 0.46 * hdrBoost, 1.0 * hdrBoost, 1.0), cap: .round, glowRadiusPt: glowR * 0.6, layer: .baseChrome)
+        ctx.addArc(centerPt: ringCenter, radiusPt: rOuter - 26, startAngleRad: start3, sweepAngleRad: .pi * 1.25, widthPt: 4.0, color: SIMD4(0.58 * hdrBoost, 0.46 * hdrBoost, 1.0 * hdrBoost, 1.0), cap: .round, dashPt: (10, 6, -vectorTime * 22), glowRadiusPt: glowR * 0.6, layer: .baseChrome)
 
         let pctLbl = "\(Int((min(1.0, sweep1 / (.pi * 2)) * 100).rounded()))%"
         let pctW = ctx.atlas.measureWidth(text: pctLbl, role: .bold, sizePt: 15)
@@ -747,6 +750,8 @@ public final class BeyondCoreAnimationLab {
             widthPt: 2.25,
             color: SIMD4(0.18 * hdrBoost, 0.72 * hdrBoost, 1.0 * hdrBoost, 1.0),
             endColor: SIMD4(0.26 * hdrBoost, 0.94 * hdrBoost, 0.62 * hdrBoost, 1.0),
+            fillTopColor: SIMD4(0.18 * hdrBoost, 0.78 * hdrBoost, 0.95 * hdrBoost, ctx.isLightMode ? 0.22 : 0.28),
+            fillBottomColor: SIMD4(0.18, 0.78, 0.95, 0.0),
             glowRadiusPt: glowR * 0.8,
             clipPt: sparkBox,
             layer: .baseChrome
@@ -796,11 +801,12 @@ public final class BeyondCoreAnimationLab {
         let pillA1 = CGRect(x: rightPane.midX - 118 + wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
         let pillA2 = CGRect(x: rightPane.midX - 44, y: clusterAY, width: 88, height: 38)
         let pillA3 = CGRect(x: rightPane.midX + 26 - wobbleA * 0.4, y: clusterAY, width: 92, height: 38)
+        let edrGlassBoost: Float = edrEnabled ? 0.55 : 0.0
         morphClusterA.beginFrame(smoothKPt: 22.0, frost: 0.62)
         morphClusterA.addCapsule(pillA1)
         morphClusterA.addCapsule(pillA2)
         morphClusterA.addCapsule(pillA3)
-        morphClusterA.draw(into: ctx, clipPt: rightPane, layer: .glassChrome)
+        morphClusterA.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
 
         let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
         ctx.drawText("Multi-Field SDF #1", xPt: Float(rightPane.midX - 58), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
@@ -813,7 +819,7 @@ public final class BeyondCoreAnimationLab {
         morphClusterB.beginFrame(smoothKPt: 26.0, frost: 0.44)
         morphClusterB.addCapsule(pillB1)
         morphClusterB.addCapsule(pillB2)
-        morphClusterB.draw(into: ctx, clipPt: rightPane, layer: .glassChrome)
+        morphClusterB.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
         ctx.drawText("Field #2 · Click for Ripple", xPt: Float(rightPane.midX - 74), yPt: Float(clusterBY + 13), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "lab7_vector_ripple", rectPt: lastMorphClusterBRect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple", cursor: .pointingHand))
 
@@ -827,7 +833,7 @@ public final class BeyondCoreAnimationLab {
             reduceMotion: reduceMotion
         )
         ctx.addSoftShadow(morphed.rect, radiusPt: morphed.radiusPt, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), clipPt: rightPane, layer: .glassChrome)
-        ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, strength: 1.0, clipPt: rightPane, layer: .glassChrome)
+        ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, strength: 1.0, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
         ctx.drawText("ZeroKitMorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 16), yPt: Float(morphed.rect.minY + 14), role: .semibold, sizePt: 13, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         let subDesc = vectorMorphExpanded
             ? "Continuous critically-damped Spring1D morph across position, size, and corner radius — click card or Morph button to toggle."
@@ -1857,6 +1863,12 @@ public final class BeyondCoreAnimationLab {
                 let ny = Float(max(0.16, min(0.92, (pointPt.y - lastBezierRectPt.minY) / lastBezierRectPt.height)))
                 if handle == 1 { bezierP1Norm = SIMD2<Float>(nx, ny) }
                 else if handle == 2 { bezierP2Norm = SIMD2<Float>(nx, ny) }
+                bezierHistory.record(
+                    BezierPair(p1: bezierP1Norm, p2: bezierP2Norm),
+                    label: "Move Bezier P\(handle)",
+                    coalesceKey: "bezier_p\(handle)",
+                    timestamp: CACurrentMediaTime()
+                )
                 return
             }
         }
@@ -1927,8 +1939,26 @@ public final class BeyondCoreAnimationLab {
         lastDragTime = now
     }
 
+    public func handleVectorKeyDown(_ event: KeyEvent) -> Bool {
+        guard mode == .vectorEDR else { return false }
+        if ZeroKitKeyChord.cmd("z").matches(event), let prev = bezierHistory.undo() {
+            bezierP1Norm = prev.p1
+            bezierP2Norm = prev.p2
+            return true
+        }
+        if ZeroKitKeyChord.cmdShift("z").matches(event), let next = bezierHistory.redo() {
+            bezierP1Norm = next.p1
+            bezierP2Norm = next.p2
+            return true
+        }
+        return false
+    }
+
     public func handlePointerUp() {
-        draggingBezierHandle = nil
+        if draggingBezierHandle != nil {
+            draggingBezierHandle = nil
+            bezierHistory.sealCoalescingBoundary()
+        }
         vectorSplit.handlePointerUp()
         if let idx = draggingLiquidOrbIndex, idx < liquidOrbs.count {
             let orb = liquidOrbs[idx]

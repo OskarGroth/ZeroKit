@@ -44,6 +44,9 @@ public struct ZeroKitSplitLayout: Sendable {
         didSet {
             if isCollapsed != oldValue {
                 collapseSpring.target = isCollapsed ? 0 : 1
+                if isCollapsed {
+                    isDraggingDivider = false
+                }
             }
         }
     }
@@ -95,13 +98,20 @@ public struct ZeroKitSplitLayout: Sendable {
         leadingPt = max(minLeadingPt, min(maxLeadingPt, value))
     }
 
+    public mutating func setCollapsed(_ collapsed: Bool, animated: Bool = true) {
+        isCollapsed = collapsed
+        if !animated {
+            collapseSpring.snap(to: collapsed ? 0 : 1)
+        }
+    }
+
     /// Resolves leading, trailing, visual divider hairline, and generous hit-target rects inside `bounds`.
     public mutating func resolve(in bounds: CGRect) -> ZeroKitSplitFrames {
         let span = (axis == .horizontal) ? bounds.width : bounds.height
         lastContainerSpan = max(1, span)
         let targetLead = clampedLeading(for: span)
         let openFactor = CGFloat(max(0, min(1, collapseSpring.position)))
-        let effLead = targetLead * openFactor
+        let effLead = min(span, targetLead * openFactor)
 
         let leadR: CGRect
         let divLineR: CGRect

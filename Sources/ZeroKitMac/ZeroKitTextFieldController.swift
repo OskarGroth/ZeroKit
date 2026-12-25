@@ -83,6 +83,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         let wasEditing = isEditing
         isEditing = true
         if selectAll {
+            if editorState.hasMarkedText {
+                commitMarkedTextEnforcingMaxLength()
+            }
             editorState.perform(.selectAll)
         }
         ensureCaretVisible()
@@ -481,6 +484,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     public func handleEditorCommand(_ selector: Selector) -> Bool {
+        if editorState.hasMarkedText && selector != #selector(NSResponder.cancelOperation(_:)) {
+            commitMarkedTextEnforcingMaxLength()
+        }
         let prev = editorState.text
         var handled = true
         switch selector {
@@ -588,6 +594,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             applySanitizedInsert(str, replacementRange: NSRange(location: NSNotFound, length: 0))
             return true
         case #selector(NSResponder.selectAll(_:)):
+            if editorState.hasMarkedText {
+                commitMarkedTextEnforcingMaxLength()
+            }
             editorState.perform(.selectAll)
             ensureCaretVisible()
             canvasView?.requestRender(immediateWake: true)

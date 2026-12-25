@@ -1637,12 +1637,47 @@ fragment float4 uiSurfaceFragment(
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
 
-    // Mode 11: Analytical GPU Vector Capsule Stroke & Circular Arc (subpixel AA, dashes, gradients, HDR/EDR glow)
+    // Mode 11: Analytical GPU Vector Capsule Stroke, Circular Arc (solid/dashed) & Area Fill (subpixel AA, HDR/EDR glow)
     if (mode > 10.5) {
         float aa = max(1.0, 0.75 * max(in.params1.w, 1.0));
         float subMode = in.params4.x;
         float capStyle = in.params4.y;    // 0 = round, 1 = butt
         float glowPx = max(0.0, in.params4.z);
+
+        // SubMode 2: Analytical trapezoid area-fill under/over a monotonic-X curve/sparkline
+        if (subMode > 1.5) {
+            float2 a = in.params2.xy;
+            float2 b = in.params2.zw;
+            float yBase = in.params3.x;
+            float gradMinY = in.params3.y;
+            float gradMaxY = max(in.params3.z, gradMinY + 1.0);
+            float xLo = min(a.x, b.x);
+            float xHi = max(a.x, b.x);
+            if (in.pixelPos.x < xLo || in.pixelPos.x >= xHi) {
+                discard_fragment();
+            }
+            float2 pL = (a.x <= b.x) ? a : b;
+            float2 pR = (a.x <= b.x) ? b : a;
+            float dx = max(pR.x - pL.x, 1e-4);
+            float tX = saturate((in.pixelPos.x - pL.x) / dx);
+            float yLine = mix(pL.y, pR.y, tX);
+            float spanH = abs(yBase - yLine);
+            float heightAtten = saturate(spanH / aa);
+            if (heightAtten <= 0.002) discard_fragment();
+            float2 seg = pR - pL;
+            float segLen = max(length(seg), 1e-4);
+            float2 nDown = float2(-seg.y, seg.x) / segLen;
+            float dFromCurve = dot(in.pixelPos - pL, nDown);
+            float isAboveBase = (yLine <= yBase) ? 1.0 : -1.0;
+            float curveMask = smoothstep(-aa * 0.5, aa * 0.5, dFromCurve * isAboveBase);
+            float baseMask = smoothstep(-aa * 0.5, aa * 0.5, (yBase - in.pixelPos.y) * isAboveBase);
+            float mask = curveMask * baseMask * heightAtten;
+            if (mask <= 0.002) discard_fragment();
+            float vT = saturate((in.pixelPos.y - gradMinY) / (gradMaxY - gradMinY));
+            float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, vT) : in.fillColor;
+            return float4(max(col.rgb, float3(0.0)), col.a * mask * opacity);
+        }
+
         float dPx = 1e6;
         float gradT = 0.0;
         float dashMask = 1.0;
@@ -1680,8 +1715,8 @@ fragment float4 uiSurfaceFragment(
                 if (dashLen > 0.5 && dashGap > 0.5) {
                     float period = dashLen + dashGap;
                     float rawS = clampedT * baLen + in.params3.w;
-                    float sPos = fmod(fmod(rawS, period) + period, period);
-                    float dDash = min(sPos, dashLen - sPos);
+                    float u = fmod(fmod(rawS + dashGap * 0.5, period) + period, period) - dashGap * 0.5;
+                    float dDash = min(u, dashLen - u);
                     dashMask = smoothstep(-aa * 0.5, aa * 0.5, dDash);
                 }
             }
@@ -1698,7 +1733,9 @@ fragment float4 uiSurfaceFragment(
             float signedDelta = (sweepA >= 0.0) ? (pixA - startA) : (startA - pixA);
             float twoPi = 6.2831853;
             float wrapped = fmod(fmod(signedDelta, twoPi) + twoPi, twoPi);
-            if (absSweep >= twoPi - 1e-3) {
+            bool isFullCircle = (absSweep >= twoPi - 1e-3);
+            float arcDistPx = wrapped * arcR;
+            if (isFullCircle) {
                 dPx = abs(distC - arcR) - halfW;
                 gradT = wrapped / twoPi;
             } else if (wrapped <= absSweep) {
@@ -1708,21 +1745,43 @@ fragment float4 uiSurfaceFragment(
                 float endA = startA + sweepA;
                 float2 u0 = float2(cos(startA), sin(startA));
                 float2 u1 = float2(cos(endA), sin(endA));
+                float d0, d1;
                 if (capStyle > 0.5) {
                     float rMin = max(0.0, arcR - halfW);
                     float rMax = arcR + halfW;
                     float proj0 = clamp(dot(rel, u0), rMin, rMax);
                     float proj1 = clamp(dot(rel, u1), rMin, rMax);
-                    float d0 = length(rel - u0 * proj0);
-                    float d1 = length(rel - u1 * proj1);
+                    d0 = length(rel - u0 * proj0);
+                    d1 = length(rel - u1 * proj1);
                     dPx = min(d0, d1);
-                    gradT = (d0 < d1) ? 0.0 : 1.0;
                 } else {
-                    float d0 = length(rel - u0 * arcR);
-                    float d1 = length(rel - u1 * arcR);
+                    d0 = length(rel - u0 * arcR);
+                    d1 = length(rel - u1 * arcR);
                     dPx = min(d0, d1) - halfW;
-                    gradT = (d0 < d1) ? 0.0 : 1.0;
                 }
+                gradT = (d0 < d1) ? 0.0 : 1.0;
+                float totalArcPx = absSweep * arcR;
+                float insetPx = min(aa * 0.6, totalArcPx * 0.5);
+                arcDistPx = (d0 < d1) ? insetPx : max(0.0, totalArcPx - insetPx);
+            }
+            float dashLen = in.params3.z;
+            float dashGap = in.params3.w;
+            if (dashLen > 0.5 && dashGap > 0.5) {
+                float period = dashLen + dashGap;
+                float effDashLen = dashLen;
+                float effDashGap = dashGap;
+                if (isFullCircle) {
+                    float circ = twoPi * arcR;
+                    float count = max(1.0, round(circ / period));
+                    float duty = dashLen / period;
+                    period = circ / count;
+                    effDashLen = period * duty;
+                    effDashGap = period - effDashLen;
+                }
+                float arcS = arcDistPx + in.params4.w;
+                float u = fmod(fmod(arcS + effDashGap * 0.5, period) + period, period) - effDashGap * 0.5;
+                float dDash = min(u, effDashLen - u);
+                dashMask = smoothstep(-aa * 0.5, aa * 0.5, dDash);
             }
         }
 
@@ -1897,6 +1956,10 @@ fragment float4 uiSurfaceFragment(
                 float rimA = saturate((lkS + lfS + dk + df + menRim) * gs);
                 float3 vDst = appleVibrantRimColor(col);
                 col = saturate(col * (1.0 - rimA) + vDst * rimA);
+                float edrBoost10 = (in.eraProgress >= 4.999) ? max(0.0, in.params2.z) : 0.0;
+                if (edrBoost10 > 0.001) {
+                    col += float3((lkS + lfS + menRim) * gs * edrBoost10);
+                }
             }
         }
 
@@ -1913,7 +1976,7 @@ fragment float4 uiSurfaceFragment(
             float outA = saturate(coverage + extA + shadAlpha);
             if (outA <= 0.001) discard_fragment();
             float3 outRGB = (col * coverage + darkened * extA) / outA;
-            return float4(saturate(outRGB), outA * opacity);
+            return float4((in.eraProgress >= 4.999 && in.params2.z > 0.001) ? max(outRGB, float3(0.0)) : saturate(outRGB), outA * opacity);
         }
 
         if (in.eraProgress < 4.999 && coverage > 0.002) {
@@ -1937,7 +2000,7 @@ fragment float4 uiSurfaceFragment(
         if (outA <= 0.002) discard_fragment();
         float3 finalRGB = (col * coverage) / max(outA, 1e-4);
         float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
-        return float4(saturate(finalRGB + dither), outA * opacity);
+        return float4((in.eraProgress >= 4.999 && in.params2.z > 0.001) ? max(finalRGB + dither, float3(0.0)) : saturate(finalRGB + dither), outA * opacity);
     }
 
     // Mode 9: True Analytical Ray-Traced 3D Refractive Crystal Sphere (morphs seamlessly 2D Liquid Glass <-> 3D Zeiss Crystal Sphere!)
@@ -2955,7 +3018,9 @@ fragment float4 uiSurfaceFragment(
         float isNestedPill = (1.0 - cardT) * step(0.5, in.params2.x);
         float rimA = (sk + sf + dk + df) * mix(0.65, 1.0, gs) * mix(1.0, 1.42, isNestedPill);
 
-        // Step 8: Composite glass face + outer 0.5pt dark bevel, then apply vibrant rim catch-light
+        // Step 8: Composite glass face + outer 0.5pt dark bevel, then apply vibrant rim catch-light + optional EDR glint
+        float edrBoost1 = (in.eraProgress >= 4.999) ? max(0.0, in.params3.z) : 0.0;
+        float3 edrGlint1 = (edrBoost1 > 0.001) ? float3((sk + sf) * gs * edrBoost1) : float3(0.0);
         if (in.eraProgress >= 3.999 && kfhBg > 1e-5 && coverage < 0.999) {
             if (in.params2.x > 0.5) {
                 // Nested pill: darken parent card beneath outer 0.5pt bevel, then apply rim
@@ -2968,6 +3033,9 @@ fragment float4 uiSurfaceFragment(
                 if (rimA > 1e-4) {
                     float3 vDst = appleVibrantRimColor(outRGB);
                     outRGB = saturate(outRGB * (1.0 - rimA) + vDst * rimA);
+                }
+                if (edrBoost1 > 0.001) {
+                    return float4(max(outRGB + edrGlint1, float3(0.0)), outA * opacity);
                 }
                 return float4(saturate(outRGB), outA * opacity);
             } else {
@@ -2988,6 +3056,9 @@ fragment float4 uiSurfaceFragment(
                 float outA = saturate(coverage + (1.0 - coverage) * max(kfhBg, saturate(rimA)));
                 if (outA <= 0.001) discard_fragment();
                 float3 straightRGB = saturate((darkened - bgM0 * (1.0 - outA)) / max(outA, 1e-5));
+                if (edrBoost1 > 0.001) {
+                    return float4(max(straightRGB + edrGlint1, float3(0.0)), outA * opacity);
+                }
                 return float4(straightRGB, outA * opacity);
             }
         }
@@ -3062,6 +3133,13 @@ fragment float4 uiSurfaceFragment(
             return float4(faceRGB, coverage * opacity);
         }
 
+        if (edrBoost1 > 0.001) {
+            if (bgCoverage < 0.98) {
+                float transA = saturate(max(lightMode > 0.5 ? 0.44 : 0.28, in.fillColor.a));
+                return float4(max(faceRGB + edrGlint1, float3(0.0)), mix(transA, 1.0, bgCoverage) * coverage * opacity);
+            }
+            return float4(max(faceRGB + edrGlint1, float3(0.0)), coverage * opacity);
+        }
         if (bgCoverage < 0.98) {
             float transA = saturate(max(lightMode > 0.5 ? 0.44 : 0.28, in.fillColor.a));
             return float4(saturate(faceRGB), mix(transA, 1.0, bgCoverage) * coverage * opacity);

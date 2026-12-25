@@ -260,6 +260,7 @@ public final class LiquidGlassMorphField {
     public func draw(
         into ctx: RenderContext,
         boundsPt: CGRect? = nil,
+        edrSpecularBoost: Float = 0.0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome
@@ -275,6 +276,7 @@ public final class LiquidGlassMorphField {
             smoothKPt: smoothKPt,
             frost: frost,
             ripples: packedRipples,
+            edrSpecularBoost: edrSpecularBoost,
             opacity: opacity,
             clipPt: clipPt,
             layer: layer

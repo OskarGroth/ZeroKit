@@ -1002,9 +1002,6 @@ public final class Compositor {
             skipped.wasSubmitted = false
             return skipped
         }
-        let slot = ringSlot
-        ringSlot = (ringSlot + 1) % 3
-
         let t0 = CACurrentMediaTime()
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
@@ -1012,6 +1009,8 @@ public final class Compositor {
             skipped.wasSubmitted = false
             return skipped
         }
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
 
         let dstTex = drawable.texture
         let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
@@ -1230,12 +1229,12 @@ public final class Compositor {
         }
         defer { inflightSemaphore.signal() }
 
-        let slot = ringSlot
-        ringSlot = (ringSlot + 1) % 3
         let t0 = CACurrentMediaTime()
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             throw CompositorError.failedToCreateCommandQueue
         }
+        let slot = ringSlot
+        ringSlot = (ringSlot + 1) % 3
 
         let drawCalls = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
         cmdBuf.commit()

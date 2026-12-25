@@ -111,6 +111,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     enum GlassSubmode: Int {
         case liquid = 0
         case shatter = 1
+        case vector = 2
     }
 
     enum ReflowMode: Int {
@@ -178,6 +179,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case reflowOrbit
         case shatterSwirl
         case frostSlider
+        case vectorBezier(Int)
     }
 
     weak var canvasView: ZeroKitIOSCanvasView?
@@ -318,6 +320,17 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var shatterNeedsFinalSettleFrame: Bool = false
     private var shatterElapsedSinceWake: Float = 0
     private var shatterShards: [Shard144] = []
+
+    // Tab 3C: Analytical Mode 11 GPU Vectors, Dashed Arcs, Area Sparkline & Dual LiquidGlassMorphField on iOS
+    private var iosVectorTime: Float = 0
+    private var iosVectorBezierP1 = SIMD2<Float>(0.32, 0.24)
+    private var iosVectorBezierP2 = SIMD2<Float>(0.68, 0.78)
+    private var iosVectorBezierRect: CGRect = .zero
+    private let iosMorphFieldA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.56)
+    private let iosMorphFieldB = LiquidGlassMorphField(smoothKPt: 24.0, frost: 0.42)
+    private let iosVectorCardMorph = ZeroKitMorphGroup(response: 0.28, dampingFraction: 0.86)
+    private var iosVectorMorphExpanded: Bool = false
+    private var iosMorphClusterBRect: CGRect = .zero
     private let shatterCols: Int = 12
     private let shatterRows: Int = 12
     private var shatterCardRect: CGRect = .zero
@@ -372,6 +385,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
 
     init() {
         streamLab.isCompactMobile = true
+        swipeScroll.profile = .iOSTouch
+        calFilterScroll.profile = .iOSTouch
+        gridScroll.profile = .iOSTouch
         calendarLab.configureForMobile(defaultVisibleDays: 3.0, defaultHourHeight: 66.0)
         resetSwipeRows(animated: false)
         buildGridItems()
@@ -1166,6 +1182,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 }
             case .shatter:
                 if stepShatterPhysics(dt: dt, now: now) { active = true }
+            case .vector:
+                let rm = canvasView?.reduceMotion ?? false
+                if !rm {
+                    iosVectorTime += dt
+                    active = true
+                }
+                if iosMorphFieldA.step(dt: dt, reduceMotion: rm) { active = true }
+                if iosMorphFieldB.step(dt: dt, reduceMotion: rm) { active = true }
+                if iosVectorCardMorph.step(dt: dt, reduceMotion: rm) { active = true }
             }
         case .reflow:
             if reflow3DSpring.step(dt: dt) { active = true }
@@ -2886,14 +2911,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let isCompactH = rect.height < 230
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 28
-        let segW: CGFloat = 146
+        let segW: CGFloat = 204
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
             rect: segR,
             segments: [
                 ("ios_glass_sub_liquid", "Liquid"),
-                ("ios_glass_sub_shatter", "Shatter")
+                ("ios_glass_sub_shatter", "Shatter"),
+                ("ios_glass_sub_vector", "Vector")
             ],
             selectedIndex: glassSubmode.rawValue,
             pressedID: pressedID
@@ -2944,7 +2970,126 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 zOrder: 95
             )
             buildShatterSubmode(ctx: ctx, stage: stageR)
+
+        case .vector:
+            let morphW: CGFloat = 86
+            let morphR = CGRect(x: viewport.width - padR - morphW, y: row1Y, width: morphW, height: row1H)
+            if morphR.minX >= segR.maxX + 6 {
+                drawEraButton(
+                    ctx: ctx,
+                    id: "ios_vector_morph_toggle",
+                    rect: morphR,
+                    label: iosVectorMorphExpanded ? "Compact" : "Morph",
+                    symbol: "rectangle.expand.vertical",
+                    isActive: iosVectorMorphExpanded,
+                    isHovered: pressedID == "ios_vector_morph_toggle",
+                    fontSizePt: 10.5,
+                    radiusPt: Float(row1H * 0.5),
+                    modernStyle: iosVectorMorphExpanded ? .accent : .glass,
+                    layer: .glassChrome,
+                    zOrder: 95
+                )
+            }
+            buildVectorMorphSubmode(ctx: ctx, stage: stageR)
         }
+    }
+
+    private func buildVectorMorphSubmode(ctx: RenderContext, stage: CGRect) {
+        guard let comp = canvasView?.compositor else { return }
+        let isWide = stage.width >= 560
+        let gap: CGFloat = 10
+        let vecRect: CGRect
+        let glassRect: CGRect
+        if isWide {
+            let halfW = (stage.width - gap) * 0.5
+            vecRect = CGRect(x: stage.minX, y: stage.minY, width: halfW, height: stage.height)
+            glassRect = CGRect(x: vecRect.maxX + gap, y: stage.minY, width: halfW, height: stage.height)
+        } else {
+            let availH = max(20, stage.height - gap)
+            let topH = max(availH * 0.48, min(availH * 0.56, stage.height * 0.54))
+            vecRect = CGRect(x: stage.minX, y: stage.minY, width: stage.width, height: topH)
+            glassRect = CGRect(x: stage.minX, y: vecRect.maxY + gap, width: stage.width, height: max(20, availH - topH))
+        }
+
+        // Top / Left: Mode 11 Analytical Rings (solid + dashed), Area Sparkline & Touch-Draggable Cubic Bezier
+        ctx.addRect(vecRect, radiusPt: 20, fill: ctx.palette.surface, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: vecRect, layer: .baseChrome)
+        let ringR: Float = Float(min(40.0, max(24.0, vecRect.height * 0.14)))
+        let ringC = CGPoint(x: vecRect.minX + CGFloat(ringR) + 22, y: vecRect.minY + CGFloat(ringR) + 22)
+        let sweep1: Float = (.pi * 1.42) + sinf(iosVectorTime * 1.4) * 0.42
+        ctx.addArc(centerPt: ringC, radiusPt: ringR + 7, startAngleRad: 0, sweepAngleRad: .pi * 2, widthPt: 1.5, color: ctx.palette.borderStrong, cap: .butt, dashPt: (4, 5, iosVectorTime * 14), clipPt: vecRect, layer: .baseChrome)
+        ctx.addArc(centerPt: ringC, radiusPt: ringR, startAngleRad: -.pi * 0.5, sweepAngleRad: sweep1, widthPt: 6, color: SIMD4(0.14, 0.64, 1.0, 1.0), endColor: SIMD4(0.28, 0.94, 0.70, 1.0), cap: .round, glowRadiusPt: 3.0, clipPt: vecRect, layer: .baseChrome)
+        ctx.addArc(centerPt: ringC, radiusPt: ringR - 11, startAngleRad: iosVectorTime * 0.8, sweepAngleRad: .pi * 1.25, widthPt: 4, color: SIMD4(0.95, 0.40, 0.68, 1.0), cap: .butt, dashPt: (8, 5, -iosVectorTime * 18), clipPt: vecRect, layer: .baseChrome)
+
+        let sparkX = ringC.x + CGFloat(ringR) + 20
+        let sparkR = CGRect(x: sparkX, y: vecRect.minY + 14, width: max(60, vecRect.maxX - sparkX - 14), height: max(54, CGFloat(ringR) * 2 + 14))
+        ctx.addRect(sparkR, radiusPt: 12, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: vecRect, layer: .baseChrome)
+        var samples: [Float] = []
+        samples.reserveCapacity(28)
+        for i in 0..<28 {
+            let fi = Float(i)
+            samples.append(0.52 + 0.24 * sinf(fi * 0.42 + iosVectorTime * 3.0) + 0.14 * cosf(fi * 0.9 - iosVectorTime * 1.7))
+        }
+        ctx.addSparkline(
+            values: samples,
+            in: sparkR.insetBy(dx: 10, dy: 12),
+            minValue: 0,
+            maxValue: 1,
+            widthPt: 2.0,
+            color: SIMD4(0.18, 0.72, 1.0, 1.0),
+            endColor: SIMD4(0.26, 0.94, 0.62, 1.0),
+            fillTopColor: SIMD4(0.18, 0.78, 0.95, 0.26),
+            fillBottomColor: SIMD4(0.18, 0.78, 0.95, 0.0),
+            glowRadiusPt: 2.5,
+            clipPt: sparkR,
+            layer: .baseChrome
+        )
+
+        let bezY = sparkR.maxY + 10
+        let bezBox = CGRect(x: vecRect.minX + 12, y: bezY, width: max(60, vecRect.width - 24), height: max(60, vecRect.maxY - bezY - 12))
+        iosVectorBezierRect = bezBox
+        ctx.addRect(bezBox, radiusPt: 14, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: vecRect, layer: .baseChrome)
+        let p0 = CGPoint(x: bezBox.minX + 20, y: bezBox.maxY - 18)
+        let p3 = CGPoint(x: bezBox.maxX - 20, y: bezBox.minY + 20)
+        let p1 = CGPoint(x: bezBox.minX + CGFloat(iosVectorBezierP1.x) * bezBox.width, y: bezBox.minY + CGFloat(iosVectorBezierP1.y) * bezBox.height)
+        let p2 = CGPoint(x: bezBox.minX + CGFloat(iosVectorBezierP2.x) * bezBox.width, y: bezBox.minY + CGFloat(iosVectorBezierP2.y) * bezBox.height)
+        ctx.addLine(from: p0, to: p1, widthPt: 1.25, color: ctx.palette.textMuted, dashPt: (5, 4, iosVectorTime * 16), clipPt: bezBox, layer: .baseChrome)
+        ctx.addLine(from: p3, to: p2, widthPt: 1.25, color: ctx.palette.textMuted, dashPt: (5, 4, -iosVectorTime * 16), clipPt: bezBox, layer: .baseChrome)
+        ctx.addCubicBezier(from: p0, control1: p1, control2: p2, to: p3, segments: 28, widthPt: 3.0, color: SIMD4(0.98, 0.36, 0.72, 1.0), endColor: SIMD4(0.20, 0.80, 1.0, 1.0), glowRadiusPt: 3.5, clipPt: bezBox, layer: .baseChrome)
+        for pt in [p1, p2] {
+            ctx.addRect(CGRect(x: pt.x - 9, y: pt.y - 9, width: 18, height: 18), radiusPt: 9, fill: ctx.palette.surface, border: ctx.palette.accent, borderWidthPt: 2.0, clipPt: bezBox, layer: .baseChrome)
+        }
+
+        // Bottom / Right: Dual Independent LiquidGlassMorphField Clusters + ZeroKitMorphGroup Card
+        let tex = IOSPhotoCache.shared.texture(named: "07_color_prism.jpg", compositor: comp)
+        ctx.addCard(glassRect, radiusPt: 20, border: SIMD4(1, 1, 1, 0.16), borderWidthPt: 0.75, shadowStrength: 0.45, rgbaTexture: tex, clipPt: glassRect, layer: .cards)
+        let wobA = CGFloat(sinf(iosVectorTime * 1.8) * 18.0)
+        let yA = glassRect.minY + max(12, glassRect.height * 0.08)
+        iosMorphFieldA.beginFrame(smoothKPt: 20, frost: 0.56)
+        iosMorphFieldA.addCapsule(CGRect(x: glassRect.midX - 88 + wobA * 0.4, y: yA, width: 88, height: 32))
+        iosMorphFieldA.addCapsule(CGRect(x: glassRect.midX - 2 - wobA * 0.4, y: yA, width: 88, height: 32))
+        iosMorphFieldA.draw(into: ctx, clipPt: glassRect, layer: .glassChrome)
+
+        let wobB = CGFloat(cosf(iosVectorTime * 2.1) * 16.0)
+        let yB = yA + 42
+        let b1 = CGRect(x: glassRect.midX - 86 - wobB * 0.4, y: yB, width: 86, height: 34)
+        let b2 = CGRect(x: glassRect.midX + wobB * 0.4, y: yB, width: 86, height: 34)
+        iosMorphClusterBRect = b1.union(b2).insetBy(dx: -12, dy: -12)
+        iosMorphFieldB.beginFrame(smoothKPt: 22, frost: 0.42)
+        iosMorphFieldB.addCapsule(b1)
+        iosMorphFieldB.addCapsule(b2)
+        iosMorphFieldB.draw(into: ctx, clipPt: glassRect, layer: .glassChrome)
+        ctx.registerHit(HitRegion(id: "ios_vector_ripple", rectPt: iosMorphClusterBRect, clipRectPt: glassRect, zOrder: 50, role: .button, label: "Liquid Glass Ripple"))
+
+        iosVectorCardMorph.beginFrame()
+        let minCardTop = min(glassRect.maxY - 46, yB + 42)
+        let compactR = CGRect(x: glassRect.minX + 14, y: max(minCardTop, glassRect.maxY - 52), width: min(210, glassRect.width - 28), height: 38)
+        let expTop = max(minCardTop, glassRect.maxY - 104)
+        let expandedR = CGRect(x: glassRect.minX + 14, y: expTop, width: max(100, glassRect.width - 28), height: max(38, glassRect.maxY - expTop - 12))
+        let morphed = iosVectorCardMorph.resolve(id: "ios_morph_card", targetRect: iosVectorMorphExpanded ? expandedR : compactR, targetRadiusPt: iosVectorMorphExpanded ? 18 : 13, reduceMotion: canvasView?.reduceMotion ?? false)
+        ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, clipPt: glassRect, layer: .glassChrome)
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        ctx.drawText("ZeroKitMorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.registerHit(HitRegion(id: "ios_vector_morph_card", actionID: "ios_vector_morph_toggle", rectPt: morphed.rect, clipRectPt: glassRect, zOrder: 52, role: .button, label: "Toggle Shared Morph"))
     }
 
     private func liquidGlassMetrics(for fullStage: CGRect) -> (orbR: CGFloat, pillW: CGFloat, pillH: CGFloat, centerY: CGFloat, maxOffX: Float, maxOffY: Float) {
@@ -4140,6 +4285,20 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     return true
                 }
                 return false
+            case .vector:
+                if !iosVectorBezierRect.isEmpty && iosVectorBezierRect.contains(pointPt) {
+                    let p1 = CGPoint(x: iosVectorBezierRect.minX + CGFloat(iosVectorBezierP1.x) * iosVectorBezierRect.width, y: iosVectorBezierRect.minY + CGFloat(iosVectorBezierP1.y) * iosVectorBezierRect.height)
+                    let p2 = CGPoint(x: iosVectorBezierRect.minX + CGFloat(iosVectorBezierP2.x) * iosVectorBezierRect.width, y: iosVectorBezierRect.minY + CGFloat(iosVectorBezierP2.y) * iosVectorBezierRect.height)
+                    if hypot(pointPt.x - p1.x, pointPt.y - p1.y) <= 28 {
+                        touchAxis = .vectorBezier(1)
+                        return true
+                    }
+                    if hypot(pointPt.x - p2.x, pointPt.y - p2.y) <= 28 {
+                        touchAxis = .vectorBezier(2)
+                        return true
+                    }
+                }
+                return false
             }
         case .reflow:
             if !reflowPagerRect.isEmpty && reflowPagerRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
@@ -4278,6 +4437,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 shatterSwirlPt = pointPt
                 shatterLastSwirlTime = time
                 wakeShatterShards()
+            } else if case .vectorBezier(let handle) = touchAxis, iosVectorBezierRect.width > 20, iosVectorBezierRect.height > 20 {
+                let nx = Float(max(0.06, min(0.94, (pointPt.x - iosVectorBezierRect.minX) / iosVectorBezierRect.width)))
+                let ny = Float(max(0.10, min(0.90, (pointPt.y - iosVectorBezierRect.minY) / iosVectorBezierRect.height)))
+                if handle == 1 { iosVectorBezierP1 = SIMD2(nx, ny) } else { iosVectorBezierP2 = SIMD2(nx, ny) }
             }
         case .reflow:
             if case .orbDrag = touchAxis {
@@ -4343,20 +4506,28 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             markdownLab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: cancelled ? 0 : -relVelY)
         case .shatterSwirl:
             shatterSwirlPt = nil
+        case .vectorBezier:
+            break
         case .reflowOrbit:
             break
         case .calFilterScroll:
-            calFilterScroll.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: true)
-            calFilterScroll.velocity = (!cancelled && abs(relVelX) > 60) ? -relVelX : 0
+            let allowBounce = calFilterScroll.maxOffset > 0
+            calFilterScroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
+            if !allowBounce { calFilterScroll.velocity = 0 }
+            else if !cancelled && abs(relVelX) > 60 { calFilterScroll.velocity = max(-12_000, min(12_000, -relVelX)) }
         case .calPan2D:
             calendarLab.handleTouchPan2D(deltaX: 0, deltaY: 0, began: false, ended: true, releaseVelX: cancelled ? 0 : -relVelX, releaseVelY: cancelled ? 0 : -relVelY)
         case .vertical:
             if activeTab == .lists && listsSubmode == .swipe {
-                swipeScroll.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: true)
-                swipeScroll.velocity = (!cancelled && abs(relVelY) > 60) ? -relVelY : 0
+                let allowBounce = swipeScroll.maxOffset > 0
+                swipeScroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
+                if !allowBounce { swipeScroll.velocity = 0 }
+                else if !cancelled && abs(relVelY) > 60 { swipeScroll.velocity = max(-12_000, min(12_000, -relVelY)) }
             } else if activeTab == .grid && gridSubmode == .gallery {
-                gridScroll.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: true)
-                gridScroll.velocity = (!cancelled && abs(relVelY) > 60) ? -relVelY : 0
+                let allowBounce = gridScroll.maxOffset > 0
+                gridScroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
+                if !allowBounce { gridScroll.velocity = 0 }
+                else if !cancelled && abs(relVelY) > 60 { gridScroll.velocity = max(-12_000, min(12_000, -relVelY)) }
             }
         case .orbDrag:
             if activeTab == .glass && !cancelled {
@@ -4424,6 +4595,21 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if id == "ios_glass_sub_shatter" {
             setGlassSubmode(.shatter)
             hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_glass_sub_vector" {
+            setGlassSubmode(.vector)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_vector_morph_toggle" {
+            iosVectorMorphExpanded.toggle()
+            hapticLight.impactOccurred()
+            return
+        }
+        if id == "ios_vector_ripple" {
+            iosMorphFieldB.triggerRipple(at: pointPt, amplitude: 1.15)
+            hapticLight.impactOccurred()
             return
         }
         if id == "ios_shatter_toggle" {
@@ -4618,6 +4804,9 @@ final class ShowcaseViewController: UIViewController {
             case "shatter":
                 controller.setInitialTab(.glass)
                 controller.glassSubmode = .shatter
+            case "vector":
+                controller.setInitialTab(.glass)
+                controller.glassSubmode = .vector
             case "reflow", "reflow-2d":
                 controller.setInitialTab(.reflow)
                 controller.setReflowMode(.flat2D, snap: true)

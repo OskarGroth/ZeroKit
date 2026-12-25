@@ -2312,6 +2312,7 @@ public final class RenderContext {
         isNested: Bool = false,
         frostedOnly: Bool = false,
         isFloatingSidebar: Bool = false,
+        edrSpecularBoost: Float = 0.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
@@ -2359,7 +2360,7 @@ public final class RenderContext {
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, backdrop.time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
-            params3: SIMD4<Float>(glassTintAmount, 1.0, 0.0, 0.0)
+            params3: SIMD4<Float>(glassTintAmount, 1.0, max(0, edrSpecularBoost), 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }
@@ -2472,6 +2473,7 @@ public final class RenderContext {
         smoothKPt: Float = 44.0,
         frost: Float = 0.18,
         ripples: [(centerPt: SIMD2<Float>, age: Float, amplitude: Float)] = [],
+        edrSpecularBoost: Float = 0.0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome
@@ -2521,7 +2523,7 @@ public final class RenderContext {
             borderColor: palette.glassBorder,
             params0: SIMD4<Float>(0, 0, 10.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
-            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), 0, 0),
+            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), max(0, edrSpecularBoost), 0),
             params3: .zero,
             params4: .zero
         )
@@ -3274,6 +3276,7 @@ public final class RenderContext {
         color: SIMD4<Float>,
         endColor: SIMD4<Float>? = nil,
         cap: VectorCapStyle = .round,
+        dashPt: (length: Float, gap: Float, phase: Float)? = nil,
         glowRadiusPt: Float = 0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
@@ -3290,6 +3293,9 @@ public final class RenderContext {
             Float(bboxPt.width) * scale,
             Float(bboxPt.height) * scale
         )
+        let dashLenPx = (dashPt?.length ?? 0) * scale
+        let dashGapPx = (dashPt?.gap ?? 0) * scale
+        let dashPhasePx = (dashPt?.phase ?? 0) * scale
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: toClipPx(clipPt),
@@ -3299,13 +3305,65 @@ public final class RenderContext {
             params0: SIMD4<Float>(0, 0, 11.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
             params2: SIMD4<Float>(Float(cx) * scale, Float(cy) * scale, radiusPt * scale, widthPt * 0.5 * scale),
-            params3: SIMD4<Float>(startAngleRad, sweepAngleRad, 0, 0),
-            params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, 0.0)
+            params3: SIMD4<Float>(startAngleRad, sweepAngleRad, dashLenPx, dashGapPx),
+            params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, dashPhasePx)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
 
-    /// Emits a normalized data sparkline inside `rectPt` using Mode 11 analytical GPU vector strokes.
+    /// Emits a GPU-antialiased vertical-gradient area fill between a monotonic-X polyline/sparkline and `baselineYPt`
+    /// (supporting both above- and below-baseline lobes) using Mode 11 SubMode 2 analytical trapezoids.
+    public func addAreaFill(
+        _ pointsPt: [CGPoint],
+        baselineYPt: CGFloat,
+        topColor: SIMD4<Float>,
+        bottomColor: SIMD4<Float>,
+        gradientTopYPt: CGFloat? = nil,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard pointsPt.count >= 2, opacity > 0.002 else { return }
+        let ox = subCanvasOffsetPt.x
+        let oy = subCanvasOffsetPt.y
+        let minDataY = pointsPt.map(\.y).min() ?? baselineYPt
+        let gradTopPx = Float((gradientTopYPt ?? min(minDataY, baselineYPt)) + oy) * scale
+        let basePx = Float(baselineYPt + oy) * scale
+        let targetLayer = resolvedLayer(layer, defaultLayer: .baseChrome)
+        let clipPx = toClipPx(clipPt)
+        let lightF: Float = isLightMode ? 1.0 : 0.0
+        for i in 0..<(pointsPt.count - 1) {
+            let a = pointsPt[i]
+            let b = pointsPt[i + 1]
+            let x0 = Float(a.x + ox) * scale
+            let y0 = Float(a.y + oy) * scale
+            let x1 = Float(b.x + ox) * scale
+            let y1 = Float(b.y + oy) * scale
+            let xLo = min(x0, x1)
+            let xHi = max(x0, x1)
+            guard xHi - xLo > 0.05 else { continue }
+            let padPx = max(2.0, scale)
+            let yTop = min(min(y0, y1), basePx) - padPx
+            let yBot = max(max(y0, y1), basePx) + padPx
+            let rectPx = SIMD4<Float>(xLo, yTop, xHi - xLo, max(1.0, yBot - yTop))
+            let inst = UIInstanceGPU(
+                rect: rectPx,
+                clipRect: clipPx,
+                fillColor: topColor,
+                fillColorBottom: bottomColor,
+                borderColor: .zero,
+                params0: SIMD4<Float>(0, 0, 11.0, opacity),
+                params1: SIMD4<Float>(lightF, 0, backdrop.time, scale),
+                params2: SIMD4<Float>(x0, y0, x1, y1),
+                params3: SIMD4<Float>(basePx, gradTopPx, basePx, 0),
+                params4: SIMD4<Float>(2.0, 0, 0, 0)
+            )
+            appendUI(inst, layer: targetLayer)
+        }
+    }
+
+    /// Emits a normalized data sparkline inside `rectPt` using Mode 11 analytical GPU vector strokes
+    /// with an optional soft vertical gradient area fill underneath.
     public func addSparkline(
         values: [Float],
         in rectPt: CGRect,
@@ -3314,6 +3372,8 @@ public final class RenderContext {
         widthPt: Float = 1.75,
         color: SIMD4<Float>,
         endColor: SIMD4<Float>? = nil,
+        fillTopColor: SIMD4<Float>? = nil,
+        fillBottomColor: SIMD4<Float>? = nil,
         glowRadiusPt: Float = 0,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
@@ -3331,6 +3391,19 @@ public final class RenderContext {
             let x = rectPt.minX + CGFloat(i) * stepX
             let y = rectPt.maxY - CGFloat(norm) * rectPt.height
             pts.append(CGPoint(x: x, y: y))
+        }
+        if let fTop = fillTopColor {
+            let fBot = fillBottomColor ?? SIMD4<Float>(fTop.x, fTop.y, fTop.z, 0.0)
+            addAreaFill(
+                pts,
+                baselineYPt: rectPt.maxY,
+                topColor: fTop,
+                bottomColor: fBot,
+                gradientTopYPt: rectPt.minY,
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: layer
+            )
         }
         addPolyline(pts, widthPt: widthPt, color: color, endColor: endColor, glowRadiusPt: glowRadiusPt, opacity: opacity, clipPt: clipPt, layer: layer)
     }

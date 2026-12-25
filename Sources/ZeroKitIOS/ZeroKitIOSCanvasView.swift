@@ -158,6 +158,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var pinchRecognizer: UIPinchGestureRecognizer?
     private var lastPinchScale: CGFloat = 1.0
     private var isPinchActive: Bool = false
+    private var pinchCancelledByModal: Bool = false
     public private(set) var reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled
     public private(set) var reduceTransparency: Bool = UIAccessibility.isReduceTransparencyEnabled
     public private(set) var increaseContrast: Bool = UIAccessibility.isDarkerSystemColorsEnabled
@@ -483,7 +484,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         }
         if isPinchActive {
             isPinchActive = false
+            pinchCancelledByModal = true
             lastPinchScale = 1.0
+            if let gr = pinchRecognizer, gr.isEnabled {
+                gr.isEnabled = false
+                gr.isEnabled = true
+            }
             controller?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
         }
     }
@@ -516,9 +522,16 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func onPinch(_ gr: UIPinchGestureRecognizer) {
+        reconcileModalTouchGating(timestamp: CACurrentMediaTime())
         let center = gr.location(in: self)
         switch gr.state {
         case .began:
+            if let minZ = controller?.modalMinZOrder, lastScene?.hitTest(pointPt: center, minZOrder: minZ) == nil {
+                pinchCancelledByModal = true
+                isPinchActive = false
+                return
+            }
+            pinchCancelledByModal = false
             isPinchActive = true
             lastPinchScale = max(0.05, gr.scale)
             // Permanently disqualify all participating pinch touches from tap dispatch on lift
@@ -535,6 +548,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             controller?.handlePinch(delta: 0, centerPt: center, began: true, ended: false)
             requestRender(immediateWake: true)
         case .changed:
+            guard isPinchActive && !pinchCancelledByModal else { return }
             for tid in trackedTouches.keys {
                 if let pt = trackedTouches[tid]?.currentPt,
                    (controller?.shouldAllowPinch(at: pt) ?? false) {
@@ -551,10 +565,14 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             controller?.handlePinch(delta: normalizedDelta, centerPt: center, began: false, ended: false)
             requestRender(immediateWake: true)
         case .ended, .cancelled, .failed:
+            let shouldEmitEnd = isPinchActive && !pinchCancelledByModal
             isPinchActive = false
+            pinchCancelledByModal = false
             lastPinchScale = 1.0
-            controller?.handlePinch(delta: 0, centerPt: center, began: false, ended: true)
-            requestRender(immediateWake: true)
+            if shouldEmitEnd {
+                controller?.handlePinch(delta: 0, centerPt: center, began: false, ended: true)
+                requestRender(immediateWake: true)
+            }
         default:
             break
         }

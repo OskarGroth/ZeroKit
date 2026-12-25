@@ -16,18 +16,20 @@ ZeroKit is a **Kit, not a UI framework** — structured as a **shared behavioral
 - Cross-canvas GPU Liquid Glass backdrop hub (`ZeroKitBackdropShare`): `Sources/ZeroKitMac/ZeroKitBackdropShare.swift`
 - Pure-Metal Liquid Glass context menus (`ZeroKitContextMenuOverlay`): `Sources/ZeroKitMac/ZeroKitContextMenu.swift`
 - Headless modal/sheet/popover/dialog stack manager (`ZeroKitOverlayManager`): `Sources/ZeroKitCore/Input/ZeroKitOverlayManager.swift`
+- Declarative keyboard shortcut router (`ZeroKitShortcutRouter` / `ZeroKitKeyChord`), multi-select & marquee lasso engine (`ZeroKitSelectionModel`), and coalesced undo/redo history (`ZeroKitUndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `ZeroKitSelectionModel.swift`, `ZeroKitUndoStack.swift`
+- Headless resizable/collapsible split pane (`ZeroKitSplitLayout`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`
 - iOS host view (1-`UIView` ProMotion, `UIKeyInput`, haptics, Dynamic Type, `UIAccessibilityElement` modal gating & adjustable controls): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`
 - Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge: `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
 - Behind-window glass / `CABackdropLayer`: `Sources/ZeroKitMac/ZeroKitBehindWindowBackdrop.swift`
-- Frame graph, draw calls, analytical GPU vector paths (`addLine`/`addPolyline`/`addCubicBezier`/`addArc`/`addSparkline`), `RenderStyleTransform`, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
-- Multi-pass Metal compositor, `CompositorRenderHooks` (`preGlass`/`postGlass`/`overlay`), EDR `.rgba16Float` mode, & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
-- Pure core MSL shaders (Liquid Glass, SDF shapes, metaballs, analytical vector strokes/arcs, shadows, 3D cards, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
+- Frame graph, draw calls, analytical GPU vector paths (`addLine`/`addPolyline`/`addCubicBezier`/`addArc` with dashes/`addAreaFill`/`addSparkline`), Liquid Glass EDR specular catch-lights (`edrSpecularBoost`), `RenderStyleTransform`, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`
+- Multi-pass Metal compositor, `CompositorRenderHooks` (`preGlass`/`postGlass`/`overlay`), EDR `.rgba16Float` mode + `encodeOffscreenHalfFloat`, multi-field `LiquidGlassMorphField` batching, & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
+- Pure core MSL shaders (Liquid Glass, SDF shapes, metaballs, analytical vector strokes/dashed arcs/area fills, shadows, 3D cards, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
 - CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
 - Springs, macOS/iOS scroll rubber-banding (`ScrollPhysicsProfile`), & 120 Hz shared-element / Liquid Glass SDF morphing (`ZeroKitMorphGroup`, `LiquidGlassMorphField`): `Sources/ZeroKitCore/Physics/SpringPhysics.swift`, `Sources/ZeroKitCore/Physics/ZeroKitMorph.swift`
 - Zero-collision `ZKEdgeInsets`, Flexbox + `computeAutoGrid` + `MasonryLayout` + `VirtualListLayout`: `Sources/ZeroKitCore/Layout/FlexLayout.swift`
 - Headless verification & Apple-parity test library (`ZeroKitTestHarness`, `ZeroKitPixelOracle`): `Sources/ZeroKitTestKit/ZeroKitTestHarness.swift`
-- Copy-and-own recipes & 6 app blueprints (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Blueprints/` (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`) + `Controls/`, `StreamingTranscript/`, `Markdown100MB/`, `Calendar36k/`
+- Copy-and-own recipes & 8 app blueprints (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Blueprints/` (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`) + `Controls/`, `StreamingTranscript/`, `Markdown100MB/`, `Calendar36k/`
 - Forensic failure log & production gotchas: `Docs/BUILD_LOG.md`, `Docs/METAL_UI_GOTCHAS.md`
 
 **Autonomous verification loop (`ZeroKitTestKit` + `--agent-inspect` + universal MCP):** After editing any ZeroKit scene or control, verify deterministically without brittle pixel-only guesswork:
