@@ -1464,4 +1464,100 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let compactRep = try compactHarness.auditInvariants()
         XCTAssertTrue(compactRep.passed, "SettingsWindowBlueprint compact invariants failed: \(compactRep.violations)")
     }
+
+    @MainActor
+    func testWave10InspectorOverlayAndKanbanBoardBlueprint() throws {
+        // 1. ZeroKitInspectorOverlay: toggle via ⌥⌘I, live ghost-click occlusion alert, theme cycling, clean HUD invariants
+        let inspector = ZeroKitInspectorOverlay(isEnabled: false)
+        XCTAssertTrue(inspector.handleKeyDown(KeyEvent(keyCode: 34, characters: "i", charactersIgnoringModifiers: "i", modifiers: [.command, .option])))
+        XCTAssertTrue(inspector.isEnabled)
+
+        var cycledTheme: ZeroKitTheme = .apple
+        inspector.onThemeCycle = { cycledTheme = $0 }
+        var emitBlocker = true
+
+        let inspHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 720, height: 460),
+            buildScene: { ctx, vp, hov, _, _ in
+                ctx.theme = cycledTheme
+                ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
+                let btn = CGRect(x: 40, y: 40, width: 120, height: 36)
+                ctx.addRect(btn, radiusPt: 8, fill: ctx.palette.accent, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: "ok_btn", rectPt: btn, zOrder: 10, role: .button, label: "OK"))
+                if emitBlocker {
+                    ctx.registerHit(HitRegion(id: "ghost_blocker", rectPt: btn.insetBy(dx: -6, dy: -6), zOrder: 50, role: .button, label: "Blocker"))
+                }
+                inspector.draw(into: ctx, viewportPt: vp, hoveredID: hov, pointerPt: nil)
+            },
+            onAction: { id in _ = inspector.handleAction(id: id, currentTheme: cycledTheme) }
+        )
+        _ = try inspHarness.renderFrame()
+        XCTAssertEqual(inspector.lastHitCount, 2)
+        XCTAssertEqual(inspector.lastOccludedIDs, ["ok_btn"], "Inspector must detect higher-zOrder ghost-click occlusion")
+
+        // Remove blocker -> 0 ghost alerts, AND clicking "Theme ↻" cycles to .graphite!
+        emitBlocker = false
+        _ = try inspHarness.renderFrame()
+        XCTAssertTrue(inspector.lastOccludedIDs.isEmpty)
+        let rep = try inspHarness.auditInvariants()
+        XCTAssertTrue(rep.passed, "Inspector overlay invariants failed: \(rep.violations)")
+        XCTAssertTrue(try inspHarness.click(id: "zk_insp_theme").dispatched)
+        XCTAssertEqual(cycledTheme.id, "graphite")
+        XCTAssertTrue(try inspHarness.click(id: "zk_insp_close").dispatched)
+        XCTAssertFalse(inspector.isEnabled)
+
+        // 2. Blueprint #14: KanbanBoardBlueprint (4 columns, add card, cross-column drag-and-drop, undo/redo, zero ghost clicks)
+        let board = KanbanBoardBlueprint()
+        XCTAssertEqual(board.state.columns.count, 4)
+        let initialBacklog = board.state.columns[0].cards.count
+        let initialProgress = board.state.columns[1].cards.count
+
+        let kbHarness = try ZeroKitTestHarness(
+            viewportPt: CGSize(width: 1120, height: 640),
+            buildScene: { ctx, vp, hov, _, foc in
+                ctx.theme = .graphite
+                board.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = board.handleAction(id: id) }
+        )
+        let (_, kbScene, kbMetrics) = try kbHarness.renderFrame()
+        let kbRep = try kbHarness.auditInvariants()
+        XCTAssertTrue(kbRep.passed, "KanbanBoardBlueprint invariants failed: \(kbRep.violations)")
+        XCTAssertLessThan(kbMetrics.cpuEncodeMs, 8.33)
+
+        // Click '+' button on Backlog -> inserts new card + undoable
+        XCTAssertTrue(try kbHarness.click(id: "kb_add_backlog").dispatched)
+        XCTAssertEqual(board.state.columns[0].cards.count, initialBacklog + 1)
+
+        // Drag card kb_1 from Backlog into In Progress column
+        let kb1Hit = try XCTUnwrap(kbScene.hitRegions.first(where: { $0.id == "kb_card_kb_1" }))
+        let kb4Hit = try XCTUnwrap(kbScene.hitRegions.first(where: { $0.id == "kb_card_kb_4" }))
+        _ = try kbHarness.renderFrame() // refresh card rects after add
+        XCTAssertTrue(board.handlePointerDown(at: CGPoint(x: kb1Hit.rectPt.midX, y: kb1Hit.rectPt.midY)))
+        board.handlePointerDrag(to: CGPoint(x: kb4Hit.rectPt.midX, y: kb4Hit.rectPt.midY))
+        XCTAssertNotNil(board.draggingCardID)
+        XCTAssertEqual(board.dropTargetColumnID, "progress")
+        _ = try kbHarness.renderFrame() // renders floating glass dragged card on .overlay
+        board.handlePointerUp()
+        XCTAssertNil(board.draggingCardID)
+        XCTAssertEqual(board.state.columns[1].cards.count, initialProgress + 1)
+
+        // Cmd+Z undo restores previous column counts; Shift+Cmd+Z redo re-applies
+        XCTAssertTrue(board.handleKeyDown(KeyEvent(keyCode: 6, characters: "z", charactersIgnoringModifiers: "z", modifiers: [.command])))
+        XCTAssertEqual(board.state.columns[1].cards.count, initialProgress)
+        XCTAssertTrue(board.handleKeyDown(KeyEvent(keyCode: 6, characters: "Z", charactersIgnoringModifiers: "z", modifiers: [.command, .shift])))
+        XCTAssertEqual(board.state.columns[1].cards.count, initialProgress + 1)
+
+        // Wave 10 Astra regressions: horizontal scroll zone registered, unique IDs on restored board, same-column midpoint reorder
+        XCTAssertTrue(kbScene.scrollZones.contains(where: { $0.id == "kanban_board_h" && $0.isHorizontal }))
+        let restored = KanbanBoardBlueprint(initialState: .init(columns: [
+            .init(id: "c1", title: "Col", cards: [
+                .init(id: "kb_101", title: "Existing 101", tag: "T", priority: .low),
+                .init(id: "kb_101", title: "Duplicate 101", tag: "T", priority: .low)
+            ])
+        ]))
+        XCTAssertEqual(restored.state.columns[0].cards.count, 1, "Duplicate card IDs must be deduplicated on init")
+        restored.addCard(toColumnID: "c1", title: "Fresh")
+        XCTAssertEqual(Set(restored.state.columns[0].cards.map(\.id)).count, 2, "addCard must never collide with restored IDs")
+    }
 }

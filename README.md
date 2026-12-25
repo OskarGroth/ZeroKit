@@ -41,15 +41,14 @@ Think of ZeroKit as **Radix + shadcn/ui for native Metal** — a **shared behavi
   - **`Sources/ZeroKitMac/` & `Sources/ZeroKitIOS/`** — Thin 1-`NSView` / 1-`UIView` platform hosts (ProMotion, synchronous live resize, `0 Hz` idle, live system accent color + inactive dimming + live macOS `NSGlassTintAmount`, reusable `ZeroKitTextFieldController`, cross-canvas `ZeroKitBackdropShare`, macOS drag-and-drop, keyboard-only focus rings, pure-Metal Liquid Glass context menus via `ZeroKitContextMenuOverlay`, overlay scrollbars, iOS `UIKeyInput` + haptics + Dynamic Type, lazy `NSAccessibility` / `UIAccessibilityElement` with modal Z-order gating, live announcements, custom actions, macOS VoiceOver Custom Rotors, and `ZeroKitCanvasRepresentable`).
   - **`Sources/ZeroKitTestKit/` & `Sources/ZeroKitCLI/`** — Public headless verification library (`ZeroKitTestHarness`, `ZeroKitPixelOracle`, IEEE-754 `.rgba32Float` `ZeroKitShaderProbe`) + offline `shadcn`-style SwiftPM CLI (`swift run zerokit init | add | diff | blueprints | docs | doctor | checklist`).
 - **Copy-and-own the visuals, blueprints & recipes (`shadcn` workflow):**
-  - **`Sources/ZeroKitRecipes/`** — Optional, zero-AppKit/UIKit shadcn/ui-style blueprint & recipe book: **13 pure-`ZeroKitCore` copy-and-own blueprints** (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`, `InfiniteCanvasNodeGraphBlueprint`, `InfiniteCanvasWhiteboardBlueprint`, `LargeTextEditorBlueprint`, `DataTableVirtualBlueprint`, `SettingsWindowBlueprint`) plus full reference recipes (`MacOSControls`, `UIPrimitives`, `StreamingTranscript`, `Markdown100MB`, `Calendar36k`).
+  - **`Sources/ZeroKitRecipes/`** — Optional, zero-AppKit/UIKit shadcn/ui-style blueprint & recipe book: **14 pure-`ZeroKitCore` copy-and-own blueprints** (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`, `InfiniteCanvasNodeGraphBlueprint`, `InfiniteCanvasWhiteboardBlueprint`, `LargeTextEditorBlueprint`, `DataTableVirtualBlueprint`, `SettingsWindowBlueprint`, `KanbanBoardBlueprint`) plus full reference recipes (`MacOSControls`, `UIPrimitives`, `StreamingTranscript`, `Markdown100MB`, `Calendar36k`), and drop-in Metal DevTools (`ZeroKitInspectorOverlay`, `⌥⌘I`).
 
 ```bash
 # Scaffold a standalone compiling 1-NSView Metal macOS app in 1 command:
 swift run zerokit init MyStudio ../MyStudio --blueprint whiteboard --theme graphite
 
-# Copy any blueprint directly into your app to own 100% of pixels, layout & shaders:
-swift run zerokit add data-table ../MyStudio/Sources/MyStudio/Blueprints
-swift run zerokit add settings   ../MyStudio/Sources/MyStudio/Blueprints
+# Copy one or multiple blueprints into your app to own 100% of pixels, layout & shaders:
+swift run zerokit add data-table settings kanban ../MyStudio/Sources/MyStudio/Blueprints
 
 # Inspect upstream blueprint improvements against your customized local copy:
 swift run zerokit diff whiteboard ../MyStudio/Sources/MyStudio/Blueprints/InfiniteCanvasWhiteboardBlueprint.swift

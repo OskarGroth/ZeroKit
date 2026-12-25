@@ -44,7 +44,7 @@ struct ZeroKitCLI {
 
         Commands:
           swift run zerokit init <AppName> <DestDir> [--blueprint <Name|Slug>] [--theme <Preset>] [--force]
-          swift run zerokit add <Name|Slug> <DestDir> [--force]
+          swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]
           swift run zerokit diff <Name|Slug> <LocalFile.swift>
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
@@ -411,7 +411,8 @@ struct ZeroKitCLI {
         "SplitInspectorBlueprint": ("split-inspector", "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring.", ["ZeroKitSplitLayout", "Spring1D", "RenderContext"]),
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
         "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
-        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"])
+        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
+        "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
@@ -491,74 +492,139 @@ struct ZeroKitCLI {
         return nil
     }
 
-    /// Writes `data` to `dst` without following symlinks and (when `!force`) atomically failing if it already exists.
-    static func writeFileNoFollow(_ data: Data, to dst: URL, force: Bool) throws {
-        if isSymlinkPath(dst.path) {
-            throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite symlink: \(dst.path)"])
+    /// Rejects any user-created symlinked ancestor component in `destDir` (allowing macOS's standard
+    /// system root aliases `/tmp -> /private/tmp`, `/var -> /private/var`, `/etc -> /private/etc`).
+    static func validateDestDirNoSymlinks(_ destDir: URL) -> String? {
+        let std = destDir.standardizedFileURL
+        let comps = std.pathComponents
+        var cur = URL(fileURLWithPath: "/", isDirectory: true)
+        let systemRootAliases: Set<String> = ["/tmp", "/var", "/etc"]
+        for comp in comps.dropFirst() {
+            cur = cur.appendingPathComponent(comp, isDirectory: true)
+            let p = cur.path
+            if systemRootAliases.contains(p) { continue }
+            if isSymlinkPath(p) {
+                return "Refusing to write through symlinked directory component: \(p)"
+            }
         }
-        let flags: Int32 = O_WRONLY | O_CREAT | O_NOFOLLOW | (force ? O_TRUNC : O_EXCL)
-        let fd = open(dst.path, flags, mode_t(0o644))
+        return nil
+    }
+
+    /// Writes `data` to `dst` safely: rejects symlinks & multiply-linked hardlinks (`st_nlink > 1`),
+    /// uses exclusive creation (`O_EXCL | O_NOFOLLOW`) when `!force`, and atomic temp-file + `rename` when `force`.
+    static func writeFileNoFollow(_ data: Data, to dst: URL, force: Bool) throws {
+        var existingStat = stat()
+        if lstat(dst.path, &existingStat) == 0 {
+            if (existingStat.st_mode & S_IFMT) == S_IFLNK {
+                throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite symlink: \(dst.path)"])
+            }
+            if (existingStat.st_mode & S_IFMT) == S_IFDIR {
+                throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite directory: \(dst.path)"])
+            }
+            if existingStat.st_nlink > 1 {
+                throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Refusing to overwrite multiply-linked hardlink file: \(dst.path)"])
+            }
+            guard force else {
+                throw NSError(domain: "ZeroKitCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Destination already exists: \(dst.path) (pass --force to overwrite)"])
+            }
+        }
+
+        let writeBytesToFD: (Int32, String) throws -> Void = { fd, label in
+            try data.withUnsafeBytes { rawBuf in
+                guard let basePtr = rawBuf.baseAddress else { return }
+                var remaining = rawBuf.count
+                var offset = 0
+                while remaining > 0 {
+                    let written = Darwin.write(fd, basePtr.advanced(by: offset), remaining)
+                    if written < 0 {
+                        if errno == EINTR { continue }
+                        let errStr = String(cString: strerror(errno))
+                        throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed writing \(label): \(errStr)"])
+                    }
+                    remaining -= written
+                    offset += written
+                }
+            }
+        }
+
+        if !force {
+            let fd = open(dst.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
+            guard fd >= 0 else {
+                let errStr = String(cString: strerror(errno))
+                throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to open \(dst.path): \(errStr)"])
+            }
+            defer { close(fd) }
+            try writeBytesToFD(fd, dst.path)
+            return
+        }
+
+        // Force overwrite: stage into a unique sibling temp file and atomically rename (never truncates in-place!)
+        let tmpName = ".\(dst.lastPathComponent).zk_tmp_\(ProcessInfo.processInfo.processIdentifier)_\(UUID().uuidString.prefix(8))"
+        let tmpURL = dst.deletingLastPathComponent().appendingPathComponent(tmpName)
+        let fd = open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o644))
         guard fd >= 0 else {
             let errStr = String(cString: strerror(errno))
-            throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to open \(dst.path): \(errStr)"])
+            throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to stage temp file \(tmpURL.path): \(errStr)"])
         }
-        defer { close(fd) }
-        try data.withUnsafeBytes { rawBuf in
-            guard let basePtr = rawBuf.baseAddress else { return }
-            var remaining = rawBuf.count
-            var offset = 0
-            while remaining > 0 {
-                let written = Darwin.write(fd, basePtr.advanced(by: offset), remaining)
-                if written < 0 {
-                    if errno == EINTR { continue }
-                    let errStr = String(cString: strerror(errno))
-                    throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed writing \(dst.path): \(errStr)"])
-                }
-                remaining -= written
-                offset += written
+        do {
+            try writeBytesToFD(fd, tmpURL.path)
+            close(fd)
+            if Darwin.rename(tmpURL.path, dst.path) != 0 {
+                let errStr = String(cString: strerror(errno))
+                unlink(tmpURL.path)
+                throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed atomic replace \(dst.path): \(errStr)"])
             }
+        } catch {
+            close(fd)
+            unlink(tmpURL.path)
+            throw error
         }
     }
 
+    static func preflightBlueprintCopy(src: URL, toDir destDir: URL, force: Bool) -> String? {
+        if containsControlCharacters(destDir.path) {
+            return "Destination path contains control characters."
+        }
+        if let symErr = validateDestDirNoSymlinks(destDir) {
+            return symErr
+        }
+        let dst = destDir.appendingPathComponent(src.lastPathComponent)
+        var st = stat()
+        if lstat(dst.path, &st) == 0 {
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                return "Refusing to overwrite symlink at \(dst.path)"
+            }
+            if (st.st_mode & S_IFMT) == S_IFDIR {
+                return "Refusing to overwrite directory at \(dst.path)"
+            }
+            if st.st_nlink > 1 {
+                return "Refusing to overwrite multiply-linked hardlink at \(dst.path)"
+            }
+            if let srcID = try? src.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+               let dstID = try? dst.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+               srcID.isEqual(dstID) {
+                return "Refusing to copy blueprint onto itself or a hard link of itself: \(dst.path)"
+            }
+            if !force {
+                return "Destination already exists: \(dst.path) (pass --force to overwrite)"
+            }
+        }
+        let canonSrc = src.standardizedFileURL.resolvingSymlinksInPath()
+        let canonDst = dst.standardizedFileURL.resolvingSymlinksInPath()
+        if canonSrc == canonDst {
+            return "Refusing to copy blueprint onto itself: \(canonDst.path)"
+        }
+        return nil
+    }
+
     static func copyBlueprintFile(src: URL, toDir destDir: URL, force: Bool) -> Int32 {
+        if let err = preflightBlueprintCopy(src: src, toDir: destDir, force: force) {
+            fputs("\(err)\n", stderr)
+            return 1
+        }
         do {
-            if containsControlCharacters(destDir.path) {
-                fputs("Destination path contains control characters.\n", stderr)
-                return 2
-            }
-            if isSymlinkPath(destDir.path) {
-                fputs("Refusing to write into symlinked destination directory: \(destDir.path)\n", stderr)
-                return 1
-            }
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
             let dst = destDir.appendingPathComponent(src.lastPathComponent)
-            if isSymlinkPath(dst.path) {
-                fputs("Refusing to overwrite symlink at \(dst.path)\n", stderr)
-                return 1
-            }
-            let canonSrc = src.standardizedFileURL.resolvingSymlinksInPath()
-            let canonDst = dst.standardizedFileURL.resolvingSymlinksInPath()
-            if canonSrc == canonDst {
-                fputs("Refusing to copy blueprint onto itself: \(canonDst.path)\n", stderr)
-                return 1
-            }
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: dst.path, isDirectory: &isDir) {
-                if isDir.boolValue {
-                    fputs("Refusing to overwrite directory at \(dst.path)\n", stderr)
-                    return 1
-                }
-                if let srcID = try? src.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
-                   let dstID = try? dst.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
-                   srcID.isEqual(dstID) {
-                    fputs("Refusing to copy blueprint onto a hard link of itself: \(dst.path)\n", stderr)
-                    return 1
-                }
-                guard force else {
-                    fputs("Destination already exists: \(dst.path) (pass --force to overwrite)\n", stderr)
-                    return 1
-                }
-            }
             let payload = try Data(contentsOf: src)
             try writeFileNoFollow(payload, to: dst, force: force)
             print("Added \(src.lastPathComponent) -> \(dst.path)")
@@ -582,24 +648,60 @@ struct ZeroKitCLI {
                 positional.append(a)
             }
         }
-        guard positional.count == 2 else {
-            fputs("Usage: swift run zerokit add <Name|Slug> <DestDir> [--force]\n", stderr)
-            fputs("Example: swift run zerokit add whiteboard ./Sources/MyApp/Blueprints\n", stderr)
+        guard positional.count >= 2 else {
+            fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]\n", stderr)
+            fputs("Example: swift run zerokit add whiteboard data-table kanban ./Sources/MyApp/Blueprints\n", stderr)
+            return 2
+        }
+        let queries = Array(positional.dropLast())
+        let destPath = positional.last!
+        guard !containsControlCharacters(destPath) else {
+            fputs("Destination path contains invalid control characters.\n", stderr)
             return 2
         }
         let list = discoverBlueprints()
-        guard let match = resolveBlueprint(query: positional[0], in: list) else {
-            fputs("Blueprint '\(positional[0])' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+        var matches: [(name: String, url: URL, meta: BlueprintMeta)] = []
+        var seenNames = Set<String>()
+        for q in queries {
+            guard let match = resolveBlueprint(query: q, in: list) else {
+                fputs("Blueprint '\(q)' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+                return 1
+            }
+            if seenNames.insert(match.name).inserted {
+                matches.append(match)
+            }
+        }
+        let destDir = URL(fileURLWithPath: destPath, isDirectory: true)
+        // Preflight EVERY blueprint and stage ALL payloads in memory before mutating disk
+        var staged: [(match: (name: String, url: URL, meta: BlueprintMeta), payload: Data)] = []
+        for m in matches {
+            if let err = preflightBlueprintCopy(src: m.url, toDir: destDir, force: force) {
+                fputs("\(err)\n", stderr)
+                return 1
+            }
+            do {
+                let data = try Data(contentsOf: m.url)
+                staged.append((m, data))
+            } catch {
+                fputs("Failed to read source blueprint \(m.url.lastPathComponent): \(error.localizedDescription)\n", stderr)
+                return 1
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+            for item in staged {
+                let dst = destDir.appendingPathComponent(item.match.url.lastPathComponent)
+                try writeFileNoFollow(item.payload, to: dst, force: force)
+                print("Added \(item.match.url.lastPathComponent) -> \(dst.path)")
+                print("  Summary:    \(item.match.meta.summary)")
+                print("  Primitives: \(item.match.meta.primitives.joined(separator: ", "))")
+            }
+        } catch {
+            fputs("Copy failed: \(error.localizedDescription)\n", stderr)
             return 1
         }
-        let destDir = URL(fileURLWithPath: positional[1], isDirectory: true)
-        let rc = copyBlueprintFile(src: match.url, toDir: destDir, force: force)
-        if rc == 0 {
-            print("  Summary:    \(match.meta.summary)")
-            print("  Primitives: \(match.meta.primitives.joined(separator: ", "))")
-            print("  You now own 100% of \(match.meta.filename) — reshape layout, shaders, and tokens freely.")
-        }
-        return rc
+        print("You now own 100% of \(matches.count == 1 ? matches[0].meta.filename : "\(matches.count) blueprints") — reshape layout, shaders, and tokens freely.")
+        return 0
     }
 
     static func runDiff(_ args: [String]) -> Int32 {
@@ -1041,26 +1143,79 @@ struct ZeroKitCLI {
                     }
                 }
                 """
+            } else if let bp = chosenBP, bp.name == "KanbanBoardBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let board = KanbanBoardBlueprint()
+                    weak var canvasView: ZeroKitCanvasView?
+                    var lastPointerPt: CGPoint?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        board.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        lastPointerPt = pointerPt
+                        ctx.theme = \(themeExpr)
+                        board.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = board.handleAction(id: id)
+                    }
+
+                    func handleHover(id: String?, pointerPt: CGPoint?) { lastPointerPt = pointerPt }
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { board.handlePointerDown(at: pointPt) }
+                    func handlePointerDrag(pointPt: CGPoint) { board.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { board.handlePointerUp() }
+                    func cancelActiveGestures() { board.cancelDrag() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        board.handleVerticalScroll(
+                            at: lastPointerPt,
+                            deltaY: deltaY,
+                            isTouchMayBegin: phase == .mayBegin,
+                            isTouchActive: phase == .began || phase == .changed,
+                            isTouchEnded: phase == .ended || phase == .cancelled,
+                            isMomentum: momentumPhase == .began || momentumPhase == .changed,
+                            isMomentumEnded: momentumPhase == .ended || momentumPhase == .cancelled,
+                            isDiscrete: phase == [] && momentumPhase == [],
+                            now: ProcessInfo.processInfo.systemUptime
+                        )
+                    }
+                    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        board.scrollX.applyScrollInput(delta: deltaX, phase: phase, momentumPhase: momentumPhase)
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool { board.handleKeyDown(event) }
+                }
+                """
             } else {
                 let bpNote = chosenBP.map { "// Copied blueprint ready in Sources/\(appName)/Blueprints/\($0.meta.filename)\n" } ?? ""
                 controllerSnippet = """
                 \(bpNote)@MainActor
                 final class AppController: ZeroKitPageController {
                     weak var canvasView: ZeroKitCanvasView?
+                    var activeTheme: ZeroKitTheme = \(themeExpr)
+                    let inspector = ZeroKitInspectorOverlay()
                     var counter: Int = 0
+
+                    init() {
+                        inspector.onThemeCycle = { [weak self] next in self?.activeTheme = next }
+                    }
 
                     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
 
                     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
                                     hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
-                        ctx.theme = \(themeExpr)
+                        ctx.theme = activeTheme
                         ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
-                        let card = CGRect(x: 40, y: 40, width: min(420, viewportPt.width - 80), height: 180)
+                        let card = CGRect(x: 40, y: 40, width: min(440, viewportPt.width - 80), height: 186)
                         let r = ctx.themeRadius(18)
                         ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
                         ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
                         ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
-                        ctx.drawText("1 NSView · Pure Metal · 0 Hz Idle · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+                        ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
 
                         let btn = CGRect(x: card.minX + 24, y: card.minY + 112, width: 148, height: 36)
                         let btnR = ctx.themeRadius(10)
@@ -1068,10 +1223,17 @@ struct ZeroKitCLI {
                         ctx.addRect(btn, radiusPt: btnR, fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
                         ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
                         ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+
+                        inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
                     }
 
                     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
                         if id == "btn_inc" { counter += 1 }
+                    }
+
+                    func handleKeyDown(_ event: KeyEvent) -> Bool {
+                        inspector.handleKeyDown(event)
                     }
                 }
                 """
