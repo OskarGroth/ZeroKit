@@ -415,7 +415,7 @@ public final class ZeroKitContextMenuOverlay {
 
     // MARK: - Pure-Metal 1:1 Apple Liquid Glass Rendering
 
-    public func draw(into ctx: RenderContext, viewportPt: CGSize) {
+    public func draw(into ctx: RenderContext, viewportPt: CGSize, transparentOverlayBackdrop: Bool = false) {
         guard viewportPt.width > 1, viewportPt.height > 1 else { return }
         ensureLayout(atlas: ctx.atlas, viewportPt: viewportPt, scale: ctx.scale, isRTL: ctx.isRTL)
         guard let root = cachedRootPanel else { return }
@@ -448,7 +448,8 @@ public final class ZeroKitContextMenuOverlay {
                 revealProgress: reveal,
                 anchor: anchorPt,
                 containerID: "ax-context-menu-root",
-                zOrderBase: 9100
+                zOrderBase: 9100,
+                transparentOverlayBackdrop: transparentOverlayBackdrop
             )
 
             if let sub = cachedSubmenuPanel,
@@ -464,7 +465,8 @@ public final class ZeroKitContextMenuOverlay {
                     revealProgress: subReveal,
                     anchor: subAnchor,
                     containerID: "ax-context-menu-sub",
-                    zOrderBase: 9200
+                    zOrderBase: 9200,
+                    transparentOverlayBackdrop: transparentOverlayBackdrop
                 )
             }
         }
@@ -478,7 +480,8 @@ public final class ZeroKitContextMenuOverlay {
         revealProgress: Float,
         anchor: CGPoint,
         containerID: String,
-        zOrderBase: Int
+        zOrderBase: Int,
+        transparentOverlayBackdrop: Bool
     ) {
         guard revealProgress > 0.01 else { return }
         let isLight = ctx.isLightMode
@@ -523,12 +526,25 @@ public final class ZeroKitContextMenuOverlay {
         )
 
         // 2. True optical Apple Liquid Glass panel (triggers scissored Pass-1 blur ONLY over `rect`!)
-        let glassTint = isLight
-            ? SIMD4<Float>(0.97, 0.97, 0.985, 0.56)
-            : SIMD4<Float>(0.11, 0.11, 0.13, 0.52)
-        let glassBorder = isLight
-            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.10)
-            : SIMD4<Float>(1.0, 1.0, 1.0, 0.18)
+        // When `behindWindowMode == .transparentOverlay` (`sceneTex.a == 0` over AppKit video/CALayerHost),
+        // deepen the fallback glass tint floor so menus remain crisply legible with zero washout.
+        let glassTint: SIMD4<Float>
+        let glassBorder: SIMD4<Float>
+        if transparentOverlayBackdrop {
+            glassTint = isLight
+                ? SIMD4<Float>(0.96, 0.965, 0.98, 0.80)
+                : SIMD4<Float>(0.12, 0.125, 0.148, 0.78)
+            glassBorder = isLight
+                ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.24)
+        } else {
+            glassTint = isLight
+                ? SIMD4<Float>(0.97, 0.97, 0.985, 0.56)
+                : SIMD4<Float>(0.11, 0.11, 0.13, 0.52)
+            glassBorder = isLight
+                ? SIMD4<Float>(0.0, 0.0, 0.0, 0.10)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.18)
+        }
         ctx.addLiquidGlass(
             rect,
             radiusPt: radiusPt,

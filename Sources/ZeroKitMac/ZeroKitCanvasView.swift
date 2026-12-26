@@ -19,6 +19,19 @@ private final class WeakDisplayLinkProxy: NSObject {
 /// - **Native `NSTextInputClient`** (full macOS CJK IME, dead keys, dictation, emoji picker, Edit menu)
 /// - **Strictly lazy `NSAccessibility`** projection (zero allocations when VoiceOver is off)
 /// - **Unified H/V trackpad scroll axis disambiguation** + **trackpad pinch gestures**
+/// Optional AppKit file/pasteboard drag-and-drop delegate on `ZeroKitCanvasView` so apps can accept Finder
+/// drags without wrapping `ZeroKitCanvasView` in a custom `NSView`. All coordinates are top-left ZeroKit points.
+@MainActor
+public protocol ZeroKitFileDropDelegate: AnyObject {
+    func canvasView(_ canvasView: ZeroKitCanvasView, dragUpdated urls: [URL], strings: [String], at pointPt: CGPoint) -> NSDragOperation
+    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView)
+    func canvasView(_ canvasView: ZeroKitCanvasView, performDrop urls: [URL], strings: [String], at pointPt: CGPoint) -> Bool
+}
+
+public extension ZeroKitFileDropDelegate {
+    func canvasViewDragExited(_ canvasView: ZeroKitCanvasView) {}
+}
+
 @MainActor
 public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient, NSMenuItemValidation {
     public let compositor: Compositor
@@ -693,12 +706,42 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return SIMD4<Float>(Float(r), Float(g), Float(b), 1.0)
     }
 
-    /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes`.
+    /// Optional standalone AppKit drag-and-drop delegate (takes priority over `controller` drag hooks when set).
+    public weak var fileDropDelegate: ZeroKitFileDropDelegate? {
+        didSet { refreshDraggedTypes() }
+    }
+
+    /// Additional pasteboard drag types registered on this canvas view (merged with `controller?.acceptedDragTypes`;
+    /// defaults to `[.fileURL]` automatically when `fileDropDelegate != nil` and both arrays are empty).
+    public var acceptedDropTypes: [NSPasteboard.PasteboardType] = [] {
+        didSet { refreshDraggedTypes() }
+    }
+
+    /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes` and `acceptedDropTypes`.
     public func refreshDraggedTypes() {
         unregisterDraggedTypes()
-        if let types = controller?.acceptedDragTypes, !types.isEmpty {
-            registerForDraggedTypes(types)
+        var merged: [NSPasteboard.PasteboardType] = controller?.acceptedDragTypes ?? []
+        for t in acceptedDropTypes where !merged.contains(t) {
+            merged.append(t)
         }
+        if merged.isEmpty && fileDropDelegate != nil {
+            merged = [.fileURL]
+        }
+        if !merged.isEmpty {
+            registerForDraggedTypes(merged)
+        }
+    }
+
+    /// Converts an AppKit window-space point (bottom-left origin, e.g. `event.locationInWindow` or `NSDraggingInfo.draggingLocation`)
+    /// into ZeroKit's top-left canvas point space (`isFlipped == true`), avoiding `isFlipped == false` coordinate traps.
+    public func windowPointToCanvasPt(_ windowPoint: NSPoint) -> CGPoint {
+        convert(windowPoint, from: nil)
+    }
+
+    /// Converts a macOS screen-space point (`NSEvent.mouseLocation`) into ZeroKit's top-left canvas point space (`nil` if detached from a window).
+    public func screenPointToCanvasPt(_ screenPoint: NSPoint) -> CGPoint? {
+        guard let win = window else { return nil }
+        return convert(win.convertPoint(fromScreen: screenPoint), from: nil)
     }
 
     public func cancelActiveInteractionsForModal() {
@@ -1780,7 +1823,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
         if let menu = activeContextMenu {
-            menu.draw(into: renderContext, viewportPt: bounds.size)
+            menu.draw(
+                into: renderContext,
+                viewportPt: bounds.size,
+                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
+            )
         }
         var scene = renderContext.finishScene()
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
@@ -1953,7 +2000,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
         if let menu = activeContextMenu {
-            menu.draw(into: renderContext, viewportPt: size)
+            menu.draw(
+                into: renderContext,
+                viewportPt: size,
+                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
+            )
         }
         let scene = renderContext.finishScene()
         lastScene = scene
@@ -2392,9 +2443,35 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return 1 + maxSub
     }
 
-    /// Opens an RTL-aware, upward-or-downward anchored pure-Metal Liquid Glass menu anchored to `anchorRectPt`.
-    /// Automatically falls back to native AppKit `NSMenu.popUp` when submenu nesting exceeds 2 levels OR when
-    /// the root menu or any submenu would overflow the viewport height, ensuring commands never become unreachable.
+    /// Computes the vertical origin (`yPt`, top-left coordinates) for an anchored glass menu, automatically
+    /// flipping above `anchorRectPt` when opening below would overflow `viewportHeightPt - marginPt` and clamping
+    /// cleanly inside `[marginPt, max(marginPt, viewportHeightPt - menuHeightPt - marginPt)]`.
+    public static func computeAnchoredMenuY(
+        anchorRectPt: CGRect,
+        menuHeightPt: CGFloat,
+        viewportHeightPt: CGFloat,
+        openAbove: Bool = false,
+        marginPt: CGFloat = 12
+    ) -> CGFloat {
+        let maxY = max(marginPt, viewportHeightPt - menuHeightPt - marginPt)
+        let belowY = anchorRectPt.maxY + 4
+        let aboveY = anchorRectPt.minY - menuHeightPt - 6
+        if openAbove {
+            return max(marginPt, min(maxY, aboveY))
+        }
+        if belowY + menuHeightPt + marginPt > viewportHeightPt {
+            if aboveY >= marginPt {
+                return min(maxY, aboveY)
+            }
+            return max(marginPt, min(maxY, belowY))
+        }
+        return max(marginPt, min(maxY, belowY))
+    }
+
+    /// Opens an RTL-aware, auto-flipping and viewport-clamped pure-Metal Liquid Glass menu anchored to `anchorRectPt`.
+    /// Automatically flips above the anchor (or clamps within `[12, bounds.height - rootHeightPt - 12]`) when
+    /// opening below would clip off the bottom edge, and falls back to native AppKit `NSMenu.popUp` when submenu
+    /// nesting exceeds 2 levels OR when the menu exceeds the viewport height.
     @discardableResult
     public func openAnchoredGlassMenu(
         _ menu: NSMenu,
@@ -2405,9 +2482,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         guard fit.hasRows else { return false }
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let x = isRTL ? anchorRectPt.maxX : anchorRectPt.minX
-        let y: CGFloat = openAbove
-            ? max(12, anchorRectPt.minY - fit.rootHeightPt - 6)
-            : (anchorRectPt.maxY + 4)
+        let y = Self.computeAnchoredMenuY(
+            anchorRectPt: anchorRectPt,
+            menuHeightPt: fit.rootHeightPt,
+            viewportHeightPt: bounds.height,
+            openAbove: openAbove
+        )
 
         var visited = Set<ObjectIdentifier>()
         let tooDeep = Self.menuDepth(menu, visited: &visited) > 2

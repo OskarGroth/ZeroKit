@@ -955,6 +955,9 @@ public final class ShowcaseController: ZeroKitPageController {
         let brandIconTex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: brandEraYear, appKey: "zerokit", device: canvasView?.compositor.device)
 
         let glassIsLight = ctx.palette.isLight
+        let classicTopW = max(0, min(1, topSW.w84 + topSW.w97 + topSW.w01))
+        let classicBarW = max(0, min(1, topSW.w84 + topSW.w97))
+        let modernGlassW = max(0, glassF - classicTopW)
         windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
             if glassF > 0.01 {
                 ctx.addSoftShadow(brandRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
@@ -1059,20 +1062,49 @@ public final class ShowcaseController: ZeroKitPageController {
                 let isFoc = focusedID == item.id
                 let isPrs = ctx.pressedElementID == item.id
                 if glassF > 0.01 && (item.sel || isHov || isPrs) {
-                    let fillCol: SIMD4<Float>
-                    if item.sel {
-                        fillCol = glassIsLight
-                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.14 : 0.10)
-                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.24 : 0.18)
-                    } else {
-                        fillCol = glassIsLight
-                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.10 : 0.06)
-                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.15 : 0.09)
+                    if classicTopW > 0.01 && item.sel {
+                        // Period-authentic selected state for 1984 System 1 (solid black), 1997 Platinum (sunken slate), 2001 Aqua (glossy blue gel)
+                        let c84Top = isPrs ? SIMD4<Float>(0.18, 0.18, 0.18, 1) : SIMD4<Float>(0, 0, 0, 1)
+                        let c84Bot = c84Top
+                        let c97Top = SIMD4<Float>(0.35, 0.35, 0.39, 1)
+                        let c97Bot = SIMD4<Float>(0.47, 0.47, 0.51, 1)
+                        let c01Top = SIMD4<Float>(0.06, 0.42, 0.93, 1)
+                        let c01Bot = SIMD4<Float>(0.24, 0.68, 1.0, 1)
+                        let normC = max(0.001, classicTopW)
+                        let f84 = topSW.w84 / normC
+                        let f97 = topSW.w97 / normC
+                        let f01 = topSW.w01 / normC
+                        let eraTop = c84Top * f84 + c97Top * f97 + c01Top * f01
+                        let eraBot = c84Bot * f84 + c97Bot * f97 + c01Bot * f01
+                        let eraRim = SIMD4<Float>(0, 0, 0, 1) * f84 + SIMD4<Float>(0.22, 0.22, 0.26, 1) * f97 + SIMD4<Float>(0.05, 0.28, 0.66, 0.95) * f01
+                        let eraRad = Float(ir.height * 0.5) * f01 + 2.0 * f97
+                        let effIR = classicBarW > 0.01 ? ir.insetBy(dx: -1.0 * CGFloat(classicBarW), dy: -1.0 * CGFloat(classicBarW)) : ir
+                        ctx.addRect(effIR, radiusPt: eraRad, fill: eraTop, fillBottom: eraBot, border: isFoc ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92) : eraRim, borderWidthPt: isFoc ? 2.0 : 0.85, opacity: classicTopW * glassF, layer: .glassChrome, bypassStyleTransform: true)
+                        if topSW.w01 > 0.02 {
+                            let glossR = CGRect(x: effIR.minX + 2, y: effIR.minY + 1.5, width: max(4, effIR.width - 4), height: effIR.height * 0.45)
+                            ctx.addRect(glossR, radiusPt: Float(glossR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.65), fillBottom: SIMD4<Float>(1, 1, 1, 0.08), opacity: topSW.w01 * glassF, layer: .glassChrome, bypassStyleTransform: true)
+                        }
                     }
-                    let rimCol: SIMD4<Float> = isFoc
-                        ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92)
-                        : (item.sel ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
-                    ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: fillCol, border: rimCol, borderWidthPt: isFoc ? 2.0 : (item.sel ? 0.75 : 0), opacity: glassF, layer: .glassChrome)
+                    if modernGlassW > 0.01 || !item.sel {
+                        let fillCol: SIMD4<Float>
+                        if item.sel {
+                            fillCol = glassIsLight
+                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.14 : 0.10)
+                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.24 : 0.18)
+                        } else {
+                            fillCol = (glassIsLight || classicTopW > 0.35)
+                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.12 : 0.065)
+                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.15 : 0.09)
+                        }
+                        let rimCol: SIMD4<Float> = isFoc
+                            ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92)
+                            : (item.sel ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
+                        let pillOp = item.sel ? modernGlassW : glassF
+                        let hovRad = Float(ir.height * 0.5) * (1.0 - classicBarW) + 2.0 * topSW.w97
+                        if pillOp > 0.01 {
+                            ctx.addRect(ir, radiusPt: hovRad, fill: fillCol, border: rimCol, borderWidthPt: isFoc ? 2.0 : (item.sel ? 0.75 : 0), opacity: pillOp, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                        }
+                    }
                 } else if isFoc {
                     ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
                 }
@@ -1081,16 +1113,19 @@ public final class ShowcaseController: ZeroKitPageController {
                     let shadowDY: Float = item.sel ? -0.8 : 0.9
                     ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY) + shadowDY, pointSize: 11.5, role: .medium, color: shadowCol, layer: .glassChrome)
                 }
-                let glassIconCol: SIMD4<Float> = item.sel
+                let modernIconCol: SIMD4<Float> = item.sel
                     ? (glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98))
                     : (glassIsLight
                         ? SIMD4<Float>(0.10, 0.11, 0.13, isHov ? 0.92 : 0.78)
                         : SIMD4<Float>(1, 1, 1, isHov ? 0.95 : 0.78))
+                let classicIconCol: SIMD4<Float> = item.sel
+                    ? SIMD4<Float>(1, 1, 1, 0.99)
+                    : SIMD4<Float>(0.06, 0.06, 0.08, isHov ? 0.98 : 0.88)
                 let yosIconCol: SIMD4<Float> = item.sel
                     ? SIMD4<Float>(1, 1, 1, 0.98)
                     : (ctx.isLightMode ? SIMD4<Float>(0.24, 0.24, 0.26, 0.95) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92))
                 let snowIconCol: SIMD4<Float> = item.sel ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.14, 0.14, 0.16, 0.96)
-                let iconCol = glassIconCol * glassF + yosIconCol * yosW + snowIconCol * snowW
+                let iconCol = modernIconCol * modernGlassW + classicIconCol * classicTopW + yosIconCol * yosW + snowIconCol * snowW
                 ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY), pointSize: 12.0 * glassT + 11.5 * unifiedT, role: item.sel ? .semibold : .medium, color: iconCol, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: item.id, rectPt: ir, zOrder: 100, role: .button, label: item.label, isSelected: item.sel))
             }
@@ -1099,8 +1134,8 @@ public final class ShowcaseController: ZeroKitPageController {
         // 3. Center Navigation Tabs Capsule — continuous morph between 2026 Liquid Glass capsule & 2009/2014 joined segmented bar!
         let tabs = ShowcaseTab.primaryTabs
         let maxCenterW = max(120, utilRect.minX - brandRect.maxX - gap * 2)
-        let tabGap: CGFloat = 4.0 * glassT
-        let innerPad: CGFloat = 5.0 * glassT
+            let tabGap: CGFloat = 4.0 * glassT * (1.0 - CGFloat(classicBarW))
+            let innerPad: CGFloat = 5.0 * glassT * (1.0 - CGFloat(classicBarW)) + 1.5 * CGFloat(classicBarW)
         let minTabW: CGFloat = 66.0 * glassT + 58.0 * unifiedT
         let tabPadW: CGFloat = 24.0 * glassT + 22.0 * unifiedT
         let tabFontSize: CGFloat = 12.5 * glassT + 11.5 * unifiedT
@@ -1126,8 +1161,9 @@ public final class ShowcaseController: ZeroKitPageController {
             var tabRects: [CGRect] = []
             tabRects.reserveCapacity(tabs.count)
             var selectedIdx = 0
-            let innerTabY = navRect.minY + 4.0 * glassT
-            let innerTabH = navRect.height - 8.0 * glassT
+            let padY: CGFloat = 4.0 * glassT * (1.0 - CGFloat(classicBarW)) + 1.5 * CGFloat(classicBarW)
+            let innerTabY = navRect.minY + padY
+            let innerTabH = navRect.height - padY * 2.0
             var curTabX = navRect.minX + innerPad
             for (i, tab) in tabs.enumerated() {
                 let tw = tabWidths[i]
@@ -1162,10 +1198,21 @@ public final class ShowcaseController: ZeroKitPageController {
                 for (i, tab) in tabs.enumerated() where i != selectedIdx {
                     if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
                         let isPrs = ctx.pressedElementID == tab.shortID
-                        let hovFill: SIMD4<Float> = glassIsLight
-                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.095 : 0.055)
+                        let hovFill: SIMD4<Float> = (glassIsLight || classicTopW > 0.35)
+                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.12 : 0.065)
                             : SIMD4<Float>(1, 1, 1, isPrs ? 0.13 : 0.075)
-                        ctx.addRect(tabRects[i], radiusPt: Float(innerTabH * 0.5), fill: hovFill, opacity: glassF, layer: .glassChrome)
+                        let hovRad = Float(innerTabH * 0.5) * (1.0 - classicBarW) + 2.0 * topSW.w97
+                        ctx.addRect(tabRects[i], radiusPt: hovRad, fill: hovFill, opacity: glassF, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                    }
+                }
+
+                // Classic 1984 / 1997 subtle vertical tab dividers between unselected segments
+                if classicBarW > 0.05 {
+                    let divCol = SIMD4<Float>(0, 0, 0, 0.85) * (topSW.w84 / max(0.001, classicBarW))
+                        + SIMD4<Float>(0.52, 0.52, 0.56, 0.85) * (topSW.w97 / max(0.001, classicBarW))
+                    for i in 1..<tabRects.count {
+                        let dx = round(tabRects[i].minX)
+                        ctx.addRect(CGRect(x: dx, y: innerTabY, width: 1.0, height: innerTabH), fill: divCol, opacity: classicBarW * glassF, layer: .glassChrome, bypassStyleTransform: true)
                     }
                 }
 
@@ -1176,25 +1223,64 @@ public final class ShowcaseController: ZeroKitPageController {
                     height: innerTabH
                 )
                 let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID
-                let pillTop: SIMD4<Float> = glassIsLight
-                    ? SIMD4<Float>(0, 0, 0, selPressed ? 0.135 : 0.095)
-                    : SIMD4<Float>(1, 1, 1, selPressed ? 0.23 : 0.175)
-                let pillBot: SIMD4<Float> = glassIsLight
-                    ? SIMD4<Float>(0, 0, 0, selPressed ? 0.110 : 0.072)
-                    : SIMD4<Float>(1, 1, 1, selPressed ? 0.18 : 0.125)
-                let pillRim: SIMD4<Float> = glassIsLight
-                    ? SIMD4<Float>(0, 0, 0, 0.14)
-                    : SIMD4<Float>(1, 1, 1, 0.18)
-                ctx.addRect(
-                    pillRect,
-                    radiusPt: Float(innerTabH * 0.5),
-                    fill: pillTop,
-                    fillBottom: pillBot,
-                    border: pillRim,
-                    borderWidthPt: 0.75,
-                    opacity: glassF,
-                    layer: .glassChrome
-                )
+                if modernGlassW > 0.01 {
+                    let pillTop: SIMD4<Float> = glassIsLight
+                        ? SIMD4<Float>(0, 0, 0, selPressed ? 0.135 : 0.095)
+                        : SIMD4<Float>(1, 1, 1, selPressed ? 0.23 : 0.175)
+                    let pillBot: SIMD4<Float> = glassIsLight
+                        ? SIMD4<Float>(0, 0, 0, selPressed ? 0.110 : 0.072)
+                        : SIMD4<Float>(1, 1, 1, selPressed ? 0.18 : 0.125)
+                    let pillRim: SIMD4<Float> = glassIsLight
+                        ? SIMD4<Float>(0, 0, 0, 0.14)
+                        : SIMD4<Float>(1, 1, 1, 0.18)
+                    ctx.addRect(
+                        pillRect,
+                        radiusPt: Float(innerTabH * 0.5),
+                        fill: pillTop,
+                        fillBottom: pillBot,
+                        border: pillRim,
+                        borderWidthPt: 0.75,
+                        opacity: modernGlassW,
+                        layer: .glassChrome
+                    )
+                }
+                if classicTopW > 0.01 {
+                    // Authentic era selection pill: 1984 1-bit inverted black, 1997 sunken Platinum slate bevel, 2001 glossy Aqua blue gel
+                    let normC = max(0.001, classicTopW)
+                    let f84 = topSW.w84 / normC
+                    let f97 = topSW.w97 / normC
+                    let f01 = topSW.w01 / normC
+                    let c84Top = selPressed ? SIMD4<Float>(0.16, 0.16, 0.16, 1) : SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+                    let c84Bot = c84Top
+                    let c97Top = selPressed ? SIMD4<Float>(0.28, 0.28, 0.32, 1) : SIMD4<Float>(0.355, 0.355, 0.395, 1.0)
+                    let c97Bot = selPressed ? SIMD4<Float>(0.38, 0.38, 0.42, 1) : SIMD4<Float>(0.475, 0.475, 0.515, 1.0)
+                    let c01Top = selPressed ? SIMD4<Float>(0.04, 0.34, 0.82, 1) : SIMD4<Float>(0.06, 0.43, 0.95, 1.0)
+                    let c01Bot = selPressed ? SIMD4<Float>(0.18, 0.58, 0.94, 1) : SIMD4<Float>(0.25, 0.69, 1.0, 1.0)
+                    let eraTop = c84Top * f84 + c97Top * f97 + c01Top * f01
+                    let eraBot = c84Bot * f84 + c97Bot * f97 + c01Bot * f01
+                    let eraRim = SIMD4<Float>(0, 0, 0, 1) * f84 + SIMD4<Float>(0.22, 0.22, 0.26, 1.0) * f97 + SIMD4<Float>(0.05, 0.28, 0.66, 0.95) * f01
+                    let eraRad = Float(innerTabH * 0.5) * f01 + 2.0 * f97
+                    ctx.addRect(
+                        pillRect,
+                        radiusPt: eraRad,
+                        fill: eraTop,
+                        fillBottom: eraBot,
+                        border: eraRim,
+                        borderWidthPt: 0.85 * (f97 + f01),
+                        opacity: classicTopW * glassF,
+                        layer: .glassChrome,
+                        bypassStyleTransform: true
+                    )
+                    if topSW.w97 > 0.02 {
+                        // Sunken top inner bevel shadow on 1997 Platinum selected tab
+                        ctx.addRect(CGRect(x: pillRect.minX + 1, y: pillRect.minY + 1, width: max(4, pillRect.width - 2), height: 2.5), fill: SIMD4<Float>(0, 0, 0, 0.34), fillBottom: SIMD4<Float>(0, 0, 0, 0), opacity: topSW.w97 * glassF, clipPt: pillRect, layer: .glassChrome, bypassStyleTransform: true)
+                    }
+                    if topSW.w01 > 0.02 {
+                        // Iconic 2001 OS X Aqua upper glass highlight reflection
+                        let glossR = CGRect(x: pillRect.minX + 4, y: pillRect.minY + 1.5, width: max(8, pillRect.width - 8), height: pillRect.height * 0.46)
+                        ctx.addRect(glossR, radiusPt: Float(glossR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.68), fillBottom: SIMD4<Float>(1, 1, 1, 0.08), opacity: topSW.w01 * glassF, clipPt: pillRect, layer: .glassChrome, bypassStyleTransform: true)
+                    }
+                }
             }
 
             // B) Unified Snow Leopard / Yosemite joined segmented bar (fades smoothly with unifiedF)
@@ -1256,19 +1342,26 @@ public final class ShowcaseController: ZeroKitPageController {
                     let sDY: Float = isSelected ? -0.9 : 0.9
                     ctx.drawText(tab.title, xPt: tx, yPt: ty + sDY, role: role, sizePt: tabFontSize, color: sShad, clipPt: r, layer: .glassChrome)
                 }
-                let glassTxt: SIMD4<Float>
+                if (topSW.w97 + topSW.w01) > 0.02 && isSelected {
+                    let cShad = SIMD4<Float>(0, 0, 0, 0.42 * min(1.0, topSW.w97 + topSW.w01))
+                    ctx.drawText(tab.title, xPt: tx, yPt: ty - 0.8, role: role, sizePt: tabFontSize, color: cShad, clipPt: r, layer: .glassChrome)
+                }
+                let modernTxt: SIMD4<Float>
                 if isSelected {
-                    glassTxt = glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+                    modernTxt = glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
                 } else {
-                    glassTxt = glassIsLight
+                    modernTxt = glassIsLight
                         ? SIMD4<Float>(0.08, 0.09, 0.11, isHov ? 0.92 : 0.74)
                         : SIMD4<Float>(1, 1, 1, isHov ? 0.94 : 0.76)
                 }
+                let classicTxt: SIMD4<Float> = isSelected
+                    ? SIMD4<Float>(1, 1, 1, 1.0)
+                    : SIMD4<Float>(0.05, 0.05, 0.07, isHov ? 0.98 : 0.92)
                 let yosTxt: SIMD4<Float> = isSelected
                     ? SIMD4<Float>(1, 1, 1, 0.98)
                     : (ctx.isLightMode ? SIMD4<Float>(0.18, 0.18, 0.20, 0.96) : SIMD4<Float>(0.92, 0.94, 0.97, 0.92))
                 let snowTxt: SIMD4<Float> = isSelected ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.125, 0.125, 0.135, 0.98)
-                let textCol = glassTxt * glassF + yosTxt * yosW + snowTxt * snowW
+                let textCol = modernTxt * modernGlassW + classicTxt * classicTopW + yosTxt * yosW + snowTxt * snowW
                 ctx.drawText(tab.title, xPt: tx, yPt: ty, role: role, sizePt: tabFontSize, color: textCol, clipPt: r, layer: .glassChrome)
                 ctx.registerHit(HitRegion(
                     id: tab.shortID,

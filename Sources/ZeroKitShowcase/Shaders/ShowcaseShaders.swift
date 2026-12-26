@@ -505,7 +505,9 @@ vertex CardVertexOut cardSurfaceVertex(
     float scale = inst.params1.z > 0.01 ? inst.params1.z : 1.0;
     float backingScale = max(1.0, inst.params3.w);
     float hoverAmt = inst.params0.z;
-    float shadowMargin = (inst.params1.w > 0.01 ? mix(22.0, 48.0, hoverAmt) : 2.0) * backingScale;
+    float ambientSigmaPt = mix(12.0, 26.0, hoverAmt);
+    float ambientOffsetYPt = mix(6.0, 18.0, hoverAmt);
+    float shadowMargin = (inst.params1.w > 0.01 ? (ambientSigmaPt * 4.4 + ambientOffsetYPt) : 2.0) * backingScale;
 
     float2 halfSize = inst.rect.zw * 0.5 * scale;
     float2 expandedHalf = halfSize + float2(shadowMargin);
@@ -719,17 +721,33 @@ fragment float4 cardSurfaceFragment(
     float d = sdRoundedRect(in.localPx, in.cardHalfPx, radius);
     float aa = max(fwidth(d), 0.75);
 
-    // 1. Exact analytical 2D erf Gaussian drop shadow
+    // 1. Dual-layer physical Gaussian drop shadow (tight contact + wide ambient) with 2-tap TPDF dither
     float4 outColor = float4(0.0);
     if (shadowStrength > 0.001 && d > -1.0) {
-        float shadowYOffset = mix(5.0, 18.0, hoverAmt) * backingScale;
-        float shadowSigma = mix(10.0, 28.0, hoverAmt) * backingScale;
-        float gAlpha = gaussianShadowAlpha(in.localPx - float2(0.0, shadowYOffset), in.cardHalfPx, radius, shadowSigma);
-        float shadowAlpha = gAlpha * mix(0.16, 0.45, hoverAmt) * shadowStrength * smoothstep(-1.0, 1.5, d);
+        float contactY = mix(1.5, 4.0, hoverAmt) * backingScale;
+        float contactSigma = mix(2.5, 6.0, hoverAmt) * backingScale;
+        float contactA = gaussianShadowAlpha(in.localPx - float2(0.0, contactY), in.cardHalfPx, radius, contactSigma) * mix(0.14, 0.24, hoverAmt);
+
+        float ambientY = mix(6.0, 18.0, hoverAmt) * backingScale;
+        float ambientSigma = mix(12.0, 26.0, hoverAmt) * backingScale;
+        float ambientA = gaussianShadowAlpha(in.localPx - float2(0.0, ambientY), in.cardHalfPx, radius, ambientSigma) * mix(0.14, 0.34, hoverAmt);
+
+        float combined = saturate(contactA + ambientA * (1.0 - contactA * 0.5));
+        float shadowAlpha = combined * shadowStrength * smoothstep(-1.0, 1.5, d);
+        if (shadowAlpha > 0.001) {
+            float tpdf = (interleavedGradientNoise(in.position.xy) - interleavedGradientNoise(in.position.xy + float2(17.0, 31.0))) / 255.0;
+            shadowAlpha = saturate(shadowAlpha + tpdf);
+        }
         outColor = float4(0.0, 0.0, 0.0, shadowAlpha * opacity);
     }
 
-    float cardMask = 1.0 - smoothstep(-aa * 0.65, aa * 0.65, d);
+    // Zero-radius axis-aligned cards use exact binary coverage (eliminates 1px Porter-Duff 0.75 crease on abutting strips)
+    bool isAxisAlignedZeroRadius = (radius <= 0.25)
+        && (abs(dfdx(in.localPx.y)) < 1e-3)
+        && (abs(dfdy(in.localPx.x)) < 1e-3);
+    float cardMask = isAxisAlignedZeroRadius
+        ? (d <= 0.0005 ? 1.0 : 0.0)
+        : (1.0 - smoothstep(-aa * 0.65, aa * 0.65, d));
     if (cardMask <= 0.001) {
         if (outColor.a <= 0.001) discard_fragment();
         return outColor;

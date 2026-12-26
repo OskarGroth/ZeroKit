@@ -459,6 +459,12 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if let dropDelegate = fileDropDelegate {
+            let payload = extractDragPayload(from: sender)
+            let op = dropDelegate.canvasView(self, dragUpdated: payload.urls, strings: payload.strings, at: payload.pointPt)
+            requestRender(immediateWake: true)
+            return op
+        }
         guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
@@ -467,6 +473,12 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if let dropDelegate = fileDropDelegate {
+            let payload = extractDragPayload(from: sender)
+            let op = dropDelegate.canvasView(self, dragUpdated: payload.urls, strings: payload.strings, at: payload.pointPt)
+            requestRender()
+            return op
+        }
         guard let controller, !controller.acceptedDragTypes.isEmpty else { return [] }
         let payload = extractDragPayload(from: sender)
         let op = controller.handleDragUpdated(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
@@ -475,11 +487,22 @@ extension ZeroKitCanvasView {
     }
 
     public override func draggingExited(_ sender: NSDraggingInfo?) {
+        if let dropDelegate = fileDropDelegate {
+            dropDelegate.canvasViewDragExited(self)
+            requestRender()
+            return
+        }
         controller?.handleDragExited()
         requestRender()
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let dropDelegate = fileDropDelegate {
+            let payload = extractDragPayload(from: sender)
+            let ok = dropDelegate.canvasView(self, performDrop: payload.urls, strings: payload.strings, at: payload.pointPt)
+            requestRender(immediateWake: true)
+            return ok
+        }
         guard let controller, !controller.acceptedDragTypes.isEmpty else { return false }
         let payload = extractDragPayload(from: sender)
         let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)

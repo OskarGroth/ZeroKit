@@ -264,6 +264,172 @@ final class SurfaceMaterialTests: XCTestCase {
         XCTAssertTrue(ControlContracts.self == ZeroKitControlContracts.self)
     }
 
+    // MARK: - 6. Kanban 120 Hz Spring Drag/Drop, Neighbor Reflow, Landing & Undo Flight
+
+    func testKanban120HzSpringChoreographySameColumnReorderAndIdleSettle() throws {
+        let board = KanbanBoardBlueprint()
+        let harness = try TestHarness(
+            viewportPt: CGSize(width: 1120, height: 640),
+            buildScene: { ctx, vp, hov, _, foc in
+                ctx.theme = .apple
+                board.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hov, focusedID: foc)
+            },
+            onAction: { id in _ = board.handleAction(id: id) }
+        )
+
+        // Frame 1: cards initialize settled at 0 Hz idle
+        let (_, scene0, _) = try harness.renderFrame()
+        XCTAssertFalse(board.isAnimatingCards, "Initial resting Kanban board must be settled at 0 Hz idle")
+        XCTAssertEqual(board.state.columns[0].cards.map(\.id), ["kb_1", "kb_2", "kb_3"])
+
+        // Same-column drag: drag kb_1 (index 0) below kb_2 (index 1) -> [kb_2, kb_1, kb_3]
+        let kb1 = try XCTUnwrap(scene0.hitRegions.first(where: { $0.id == "kb_card_kb_1" }))
+        let kb2 = try XCTUnwrap(scene0.hitRegions.first(where: { $0.id == "kb_card_kb_2" }))
+        XCTAssertTrue(board.handlePointerDown(at: CGPoint(x: kb1.rectPt.midX, y: kb1.rectPt.midY)))
+        XCTAssertTrue(board.isAnimatingCards)
+        board.handlePointerDrag(to: CGPoint(x: kb2.rectPt.midX, y: kb2.rectPt.minY + 12))
+        XCTAssertEqual(board.dropTargetColumnID, "backlog")
+        XCTAssertEqual(board.dropTargetIndex, 1)
+
+        // Step a few frames while dragging -> kb_2 glides smoothly upward into slot 0 while gap opens at slot 1
+        for _ in 0..<8 {
+            _ = board.step(dt: 1.0 / 60.0)
+            _ = try harness.renderFrame()
+        }
+        let (_, sceneDrag, _) = try harness.renderFrame()
+        let kb2MidDrag = try XCTUnwrap(sceneDrag.hitRegions.first(where: { $0.id == "kb_card_kb_2" }))
+        XCTAssertLessThan(kb2MidDrag.rectPt.minY, kb2.rectPt.minY - 20, "Neighbor card kb_2 should glide upward to collapse source gap while dragging kb_1")
+
+        // Drop kb_1 -> commits order [kb_2, kb_1, kb_3] and lands smoothly on .overlay before settling to 0 Hz idle
+        board.handlePointerUp()
+        XCTAssertNil(board.draggingCardID)
+        XCTAssertEqual(board.state.columns[0].cards.map(\.id), ["kb_2", "kb_1", "kb_3"])
+        XCTAssertTrue(board.isAnimatingCards, "Dropped card should animate smoothly into its target slot")
+
+        // Run springs to rest -> must cleanly reach 0 Hz idle
+        for _ in 0..<120 {
+            _ = board.step(dt: 1.0 / 60.0)
+            _ = try harness.renderFrame()
+        }
+        XCTAssertFalse(board.isAnimatingCards, "Kanban card springs must settle cleanly to 0 Hz idle")
+
+        // Cross-column move + Undo triggers smooth animation, and reduceMotion snaps immediately
+        let kb4 = try XCTUnwrap(scene0.hitRegions.first(where: { $0.id == "kb_card_kb_4" }))
+        let (_, sceneSettled, _) = try harness.renderFrame()
+        let kb1After = try XCTUnwrap(sceneSettled.hitRegions.first(where: { $0.id == "kb_card_kb_1" }))
+        XCTAssertTrue(board.handlePointerDown(at: CGPoint(x: kb1After.rectPt.midX, y: kb1After.rectPt.midY)))
+        board.handlePointerDrag(to: CGPoint(x: kb4.rectPt.midX, y: kb4.rectPt.minY + 12))
+        board.handlePointerUp()
+        XCTAssertTrue(board.state.columns[1].cards.contains(where: { $0.id == "kb_1" }))
+        _ = try harness.renderFrame()
+        XCTAssertTrue(board.undo())
+        _ = try harness.renderFrame()
+        XCTAssertTrue(board.isAnimatingCards, "Undo cross-column restore should animate card flight cleanly")
+        XCTAssertFalse(board.step(dt: 1.0 / 60.0, reduceMotion: true), "reduceMotion must snap all Kanban springs immediately")
+        XCTAssertFalse(board.isAnimatingCards)
+    }
+
+    // MARK: - 7. Backdrop Upstreams (Menu Auto-Flip, Bucket-Safe validMaxUV, 0pt Card Coverage, FileDrop, Coords, Transparent Menu)
+
+    func testBackdropUpstreamsMenuFlipValidMaxUVZeroRadiusCoverageFileDropAndCoords() throws {
+        // 1. Anchored menu auto-flip & clamp
+        let normalY = ZeroKitCanvasView.computeAnchoredMenuY(
+            anchorRectPt: CGRect(x: 40, y: 80, width: 120, height: 28),
+            menuHeightPt: 180,
+            viewportHeightPt: 600
+        )
+        XCTAssertEqual(normalY, 112, accuracy: 0.01)
+
+        let flippedY = ZeroKitCanvasView.computeAnchoredMenuY(
+            anchorRectPt: CGRect(x: 40, y: 520, width: 120, height: 28),
+            menuHeightPt: 200,
+            viewportHeightPt: 600
+        )
+        XCTAssertEqual(flippedY, 314, accuracy: 0.01, "Near bottom edge, menu must flip cleanly above anchor")
+
+        let clampedY = ZeroKitCanvasView.computeAnchoredMenuY(
+            anchorRectPt: CGRect(x: 40, y: 260, width: 120, height: 28),
+            menuHeightPt: 460,
+            viewportHeightPt: 520
+        )
+        XCTAssertGreaterThanOrEqual(clampedY, 12)
+        XCTAssertLessThanOrEqual(clampedY + 460, 520 - 12 + 0.01)
+
+        // 2. Bucket-safe validMaxUV on CompositorPassContext (non-256-aligned viewport inside 256px bucketed sceneTex)
+        var capturedValidMaxUV: SIMD2<Float>?
+        var capturedSceneSize: SIMD2<Int>?
+        var capturedViewportPx: SIMD2<Int>?
+        let uvHarness = try TestHarness(
+            viewportPt: CGSize(width: 300, height: 200),
+            buildScene: { ctx, vp, _, _, _ in
+                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.clearColor = SIMD4(0.1, 0.1, 0.12, 1)
+                ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 100, height: 60), radiusPt: 12)
+            }
+        )
+        uvHarness.canvasView.reduceTransparencyOverride = false
+        uvHarness.canvasView.renderHooks = CompositorRenderHooks(preGlass: { pass in
+            capturedValidMaxUV = pass.validMaxUV
+            let tex = pass.sceneTexture ?? pass.targetTexture
+            capturedSceneSize = SIMD2<Int>(tex.width, tex.height)
+            capturedViewportPx = pass.viewportPx
+            return 0
+        })
+        _ = try uvHarness.renderFrame()
+        let vUV = try XCTUnwrap(capturedValidMaxUV)
+        let texSz = try XCTUnwrap(capturedSceneSize)
+        let vpPx = try XCTUnwrap(capturedViewportPx)
+        XCTAssertEqual(vUV.x, Float(min(texSz.x, vpPx.x) - 1) / Float(texSz.x), accuracy: 1e-5)
+        XCTAssertEqual(vUV.y, Float(min(texSz.y, vpPx.y) - 1) / Float(texSz.y), accuracy: 1e-5)
+
+        // 3. Zero-radius abutting cards GPU seam check (zero Porter-Duff 0.75 crease at x = 100pt!)
+        let seamHarness = try TestHarness(
+            viewportPt: CGSize(width: 200, height: 120),
+            buildScene: { ctx, vp, _, _, _ in
+                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.clearColor = SIMD4(0, 0, 0, 1)
+                ctx.addCard(CGRect(x: 0, y: 0, width: 100, height: vp.height), radiusPt: 0, border: .zero, borderWidthPt: 0, tint: SIMD4(1, 1, 1, 1), shadowStrength: 0, layer: .cards)
+                ctx.addCard(CGRect(x: 100, y: 0, width: 100, height: vp.height), radiusPt: 0, border: .zero, borderWidthPt: 0, tint: SIMD4(1, 1, 1, 1), shadowStrength: 0, layer: .cards)
+            }
+        )
+        let (seamImg, _, _) = try seamHarness.renderFrame()
+        let seamLuma = averageLuma(of: seamImg, inFractionRect: CGRect(x: 0.49, y: 0.25, width: 0.02, height: 0.50))
+        XCTAssertGreaterThan(seamLuma, 0.96, "Abutting 0pt-radius cards must have zero 1px seam crease (got luma=\(seamLuma))")
+
+        // 4. File drop delegate registration & windowPointToCanvasPt top-left conversion
+        final class DummyDropDelegate: ZeroKitFileDropDelegate {
+            func canvasView(_ canvasView: ZeroKitCanvasView, dragUpdated urls: [URL], strings: [String], at pointPt: CGPoint) -> NSDragOperation { .copy }
+            func canvasView(_ canvasView: ZeroKitCanvasView, performDrop urls: [URL], strings: [String], at pointPt: CGPoint) -> Bool { true }
+        }
+        let canvas = try ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let dropDel = DummyDropDelegate()
+        canvas.fileDropDelegate = dropDel
+        XCTAssertTrue(canvas.registeredDraggedTypes.contains(.fileURL))
+        canvas.acceptedDropTypes = [.string]
+        XCTAssertTrue(canvas.registeredDraggedTypes.contains(.string))
+        // Bottom-left window y=0 converts cleanly to top-left canvas y=300 on flipped NSView
+        let flippedPt = canvas.windowPointToCanvasPt(NSPoint(x: 42, y: 0))
+        XCTAssertEqual(flippedPt.x, 42, accuracy: 0.01)
+        XCTAssertEqual(flippedPt.y, 300, accuracy: 0.01)
+
+        // 5. Transparent overlay menu deeper glass floor
+        let menu = NSMenu(title: "Test")
+        menu.addItem(withTitle: "Action", action: nil, keyEquivalent: "")
+        let overlay = try XCTUnwrap(ZeroKitContextMenuOverlay(menu: menu, anchorPt: CGPoint(x: 40, y: 40)))
+        _ = overlay.step(dt: 1.0 / 60.0, reduceMotion: true)
+        let atlas = GlyphAtlas(device: canvas.compositor.device)
+        let ctxNormal = RenderContext(atlas: atlas)
+        ctxNormal.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false)
+        overlay.draw(into: ctxNormal, viewportPt: CGSize(width: 400, height: 300), transparentOverlayBackdrop: false)
+        let normalGlassAlpha = ctxNormal.finishScene().layerUI[RenderLayer.shellMenuOverlay.rawValue].first(where: { $0.params0.z > 0.5 && $0.params0.z < 1.5 })?.fillColor.w ?? 0
+
+        let ctxTrans = RenderContext(atlas: atlas)
+        ctxTrans.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false)
+        overlay.draw(into: ctxTrans, viewportPt: CGSize(width: 400, height: 300), transparentOverlayBackdrop: true)
+        let transGlassAlpha = ctxTrans.finishScene().layerUI[RenderLayer.shellMenuOverlay.rawValue].first(where: { $0.params0.z > 0.5 && $0.params0.z < 1.5 })?.fillColor.w ?? 0
+        XCTAssertGreaterThan(transGlassAlpha, normalGlassAlpha + 0.15, "transparentOverlay menu must use a deeper fallback glass floor")
+    }
+
     // MARK: - Helper
 
     private func averageLuma(of image: CGImage, inFractionRect frac: CGRect) -> Double {

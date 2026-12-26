@@ -120,7 +120,7 @@ public final class BlueprintsGalleryLab {
         case .settings:
             if settings.step(dt: dt) { anim = true }
         case .kanban:
-            if kanban.step(dt: dt) { anim = true }
+            if kanban.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .editor:
             if editor.step(dt: dt) { anim = true }
         case .nodeGraph:

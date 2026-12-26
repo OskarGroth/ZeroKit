@@ -333,6 +333,20 @@ public struct CompositorPassContext {
             return targetTexture
         }
     }
+
+    /// Bucket-safe maximum UV coordinate for sampling `sceneTexture` (or `targetTexture` when `sceneTexture == nil`)
+    /// without reading past `viewportPx` into 256px-bucketed VRAM padding: `(min(texSize, viewportPx) - 1) / texSize`.
+    public var validMaxUV: SIMD2<Float> {
+        let tex = sceneTexture ?? targetTexture
+        let texW = max(1, tex.width)
+        let texH = max(1, tex.height)
+        let validW = max(1, min(texW, viewportPx.x))
+        let validH = max(1, min(texH, viewportPx.y))
+        return SIMD2<Float>(
+            Float(max(0, validW - 1)) / Float(texW),
+            Float(max(0, validH - 1)) / Float(texH)
+        )
+    }
 }
 
 /// Custom Metal render-pass hooks injected into `Compositor`'s frame graph (identical order on single-pass and multi-pass):
