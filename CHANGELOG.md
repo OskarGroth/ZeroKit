@@ -2,6 +2,31 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [1.2.0] — 2026-12-26
+
+- **Programmable Optical Material System (`SurfaceMaterial` + `MaterialBlendMode` + Mode 12 Metal + `CABackdropLayer`):**
+  - Added pure-`ZeroKitCore` `SurfaceMaterial` and `MaterialBlendMode` (`.normal`, `.plusLighter`, `.plusDarker`, `.colorDodge`, `.colorBurn`, `.softLight`, `.overlay`, `.multiply`, `.screen`) with continuous `blurRadiusPt`, `saturation`, `brightness`, optional Liquid Glass edge `refraction`, `noiseGrain`, two-stage CoreUI `luminosityFill` + `tintFill`, Control Center dual `innerRim` + `outerRim` nested separation, automatic opaque Reduce Transparency and inactive-window fallbacks, fluent modifiers, 120 Hz OKLab `SurfaceMaterial.lerp(_:_:t:)`, and 11 Light/Dark calibrated recipes (`.ultraThin`, `.thin`, `.regular`, `.thick`, `.sidebar`, `.popover`, `.menu`, `.hudWindow`, `.controlCenter`, `.controlCenterNested`, `.liquidGlass`).
+  - Added **Mode 12** optical material fragment shader (`RenderContext.addMaterial(...)`) across both `ZeroKitShaders` and `ShowcaseShaders` using the shared 6-mip Gaussian blur pyramid (zero extra render passes, smooth `0→2pt` full-res transition, premultiplied/transparent backdrop alpha preservation).
+  - Bridged the exact same `SurfaceMaterial` struct onto macOS behind-window QuartzCore `CABackdropLayer` via `ZeroKitBackdropBlurView.apply(_:cornerRadius:isWindowActive:)` (with automatic window-key observation) and `ZeroKitBehindWindowMode.material(_:)`.
+  - Added copy-and-own `MaterialAtom` (`swift run zerokit add material`) and interactive `MaterialStudioBlueprint` (`swift run zerokit add material-studio` + `Blueprints → Materials` in `ZeroKitShowcase`).
+- **Clean Swift API Naming Standard (Zero SDK Collisions, Full `v1.0.2` / `v1.1.0` Compatibility):**
+  - Removed `ZK*` abbreviations and redundant `ZeroKit*` prefixes on pure domain/layout/input/physics/typography/recipe/test-kit types (`Theme`, `ColorPalette`, `OKLab`, `OverlayManager`, `FocusCoordinator`, `ControlContracts`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `SplitLayout`, `CanvasCamera`, `SnapEngine`, `TextBuffer`, `MorphGroup`, `HeroTransition`, `ShaderEffect`, `ComputeKernel`, `StorageBuffer`, `LayoutInsets`, `DirectionalInsets`, `FontDesign`, `FontDescriptor`, `FontRegistry`, `CanvasSymbolRenderingMode`, `AttributedText`, `TextSpan`, `Components`, `ButtonVariant`, `ControlStateStore`, `LayoutScope`, `TestHarness`, `PixelOracle`, `ShaderProbe`, plus all 9 `Atoms/`), renamed `UIPrimitives.ButtonStyle` → `ControlButtonStyle` to eliminate a `SwiftUI.ButtonStyle` collision, and retained silent `public typealias`es + 2-arg overloads for seamless backwards compatibility.
+- **Kanban 120 Hz Spring Choreography & Era-Accurate Outer Tab Bar:**
+  - Upgraded `KanbanBoardBlueprint` with live full-card target gap opening, source column collapse, lifted drag scale/shadow/velocity-driven tilt, velocity-preserving spring landing on drop, cross-column Undo/Redo flight, card pop-in, zero-lag scroll compensation, `reduceMotion` snapping, and `0 Hz` idle settle.
+  - Updated `ZeroKitShowcase`'s outer synced top tab & utility bars with period-authentic selection chrome across **1984 System 1** (1-bit inverted black + white text + crisp dividers), **1997 Mac OS 8 Platinum** (sunken dark slate bevel + white text), and **2001 OS X Aqua** (glossy blue gel pill + upper specular reflection + white text).
+- **Production App Upstreams (`ZeroKitCore` + `ZeroKitMac`):**
+  - Auto-flip & viewport clamp in `ZeroKitCanvasView.openAnchoredGlassMenu` (`computeAnchoredMenuY`).
+  - Bucket-safe `CompositorPassContext.validMaxUV` for sampling 256px-bucketed `sceneTexture` safely.
+  - Dual-layer physical card shadows (contact + ambient), `4.4σ + offsetY` quad margin, 2-tap TPDF shadow dither, and exact binary coverage for axis-aligned `0pt`-radius cards (eliminating 1px Porter-Duff creases on abutting full-bleed strips).
+  - First-class `ZeroKitFileDropDelegate` + `acceptedDropTypes`, `windowPointToCanvasPt` / `screenPointToCanvasPt`, and deeper fallback glass floor for `ZeroKitContextMenuOverlay` under `.transparentOverlay`.
+  - **113 / 113** automated `ZeroKitTests` passing across macOS `arm64`, `x86_64`, and iOS 17+ Simulator.
+
+## [1.1.0] — 2026-12-26
+
+- **Shared Interaction Kernel, Headless Control Behaviors & Copy-and-Own Atomic Registry:**
+  - Added unified `FocusCoordinator` (canonical Tab order, roving `focusGroupID`, prefix typeahead, modal Z-order trapping) shared across `ZeroKitMac`, `ZeroKitIOS`, `ZeroKitTestKit`, and `ZeroKitAgentInspect`.
+  - Added pure-value headless control behaviors (`SliderBehavior`, `ToggleBehavior`, `ChoiceGroupBehavior`, `DisclosureBehavior`, `ComboboxBehavior`), wrapped multiline `<textarea>` support in `ZeroKitTextFieldController`, multi-scene `ZeroKitAgentInspect.runScenes(_:)`, caller-owned zero-copy 420v NV12 `VideoTextureProvider.attachExternal`, executable `ControlContracts`, and standalone `Atoms/` + `zerokit atoms list` / `zerokit add` / `zerokit verify --json`.
+
 ## [1.0.2] — 2026-12-26
 
 - **Interactive `ComponentsGalleryBlueprint` (Blueprint #16 — `Blueprints → Components & Type`):**

@@ -1,5 +1,10 @@
 [![ZeroKit — Direct-to-Metal UI for macOS & iOS](Docs/Media/og-cover.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
+[![ZeroKit CI](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml/badge.svg)](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml)
+[![Release v1.2.0](https://img.shields.io/badge/release-v1.2.0-blue)](CHANGELOG.md)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)](Package.swift)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 *What does software engineering look like when humans are no longer writing the code?*
 
 <details>
@@ -10,7 +15,7 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Release:** [`v1.0.2` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+> **Release:** [`v1.2.0` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
 
 **ZeroKit = Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`).**  
 Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.
@@ -35,21 +40,40 @@ ZeroKit is intentionally **not** a drop-in replacement for SwiftUI, AppKit, or U
 
 The point is the opposite: every piece of `ZeroKitCore` is small, readable, zero-dependency Swift + Metal that your AI agent can understand in seconds and bend to your exact product. When your app needs something that isn't here yet, you don't file an issue and wait — you build that exact primitive directly and lock it down with `--agent-inspect` and `swift test`.
 
-#### Architecture & How to Use This Repo
+### See It in Action
 
-Think of ZeroKit as **Radix + shadcn/ui for native Metal** — a **shared behavioral & GPU core** paired with **copy-and-own visual recipes** (a kit, not a visual framework):
+#### 1. Programmable Optical `SurfaceMaterial` Studio (`Blueprints → Materials`)
+![Programmable Optical SurfaceMaterial Studio](Docs/Media/material-studio.gif)
 
-- **Share the core as a SwiftPM dependency (don't fork per app):**
-  - **`Sources/ZeroKitCore/`** — 100% pure Metal UI substrate (zero AppKit/UIKit/SwiftUI, zero showcase/era shaders, `arm64` + `x86_64` macOS universal archive safe, bundled `PrivacyInfo.xcprivacy`): `Compositor` + specialized zero-texture `uiSolidFragment` PSO + modular `ZeroKitShaderSource` + `CompositorRenderHooks` + precompiled `ShaderEffect` & explicit GPU compute (`ComputeKernel` + `StorageBuffer<T: BitwiseCopyable>`) + `ShaderLibraryOverride` + optional EDR `.rgba16Float` mode (with IEEE-754 binary16 `x86_64` fallback), `RenderContext` + **programmable optical `SurfaceMaterial` & `MaterialBlendMode`** (`ctx.addMaterial(...)` Mode 12 — unboxed `NSVisualEffectView` + Control Center dual-rim nested panels + hybrid Liquid Glass edge refraction + 120 Hz `SurfaceMaterial.lerp`) + composable design tokens (`Theme`, `ColorPalette`, `OKLab`, `concentricRadius`, WCAG contrast helpers) + first-class typography (`FontDescriptor`, custom `.ttf`/`.otf` `FontRegistry`, real SF Mono/New York/SF Pro Rounded, `tnum`, `AttributedText` rich spans & links, `CanvasSymbolRenderingMode` multi-tone RGBA SF Symbols, auto-scaled text measurement) + opt-in automatic keyboard focus rings (`drawsDefaultFocusRing`) + Mode 11 analytical GPU vectors (`addLine`/`addPolyline`/`addCubicBezier`/`addArc` with dashes/`addProgressRing`/`addAreaFill`/`addSparkline`/`addTriangle`/`addConvexPolygon` with zero-seam shared diagonals), calibrated `O(1)` Liquid Glass MSL + `edrSpecularBoost` + top scroll-edge glass pocket, unified `ZeroKitSceneController` + shared interaction kernel (`FocusCoordinator` roving focus groups & typeahead, headless `SliderBehavior` / `ToggleBehavior` / `ChoiceGroupBehavior` / `DisclosureBehavior` / `ComboboxBehavior`, `OverlayManager` with auto-flip/alignment/shrink, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `SplitLayout`, `CanvasCamera`, `SnapEngine`, `O(log P)` indexed `TextBuffer` UTF-16 piece-table), `MorphGroup` & `HeroTransition`, CoreText `GlyphAtlas`, `TextEditorState` + `TextEditorLayout`, `FlexLayout` v2 (`LayoutInsets`) + `MasonryLayout` + `VirtualListLayout`, `SpringPhysics`, mipmapped `TexturePool`, and zero-copy 420v `VideoTextureProvider` (looping + caller-owned `attachExternal`). All `v1.0.2` `ZeroKit*` names remain available via compatibility `typealias`es.
-  - **`Sources/ZeroKitMac/` & `Sources/ZeroKitIOS/`** — Thin 1-`NSView` / 1-`UIView` platform hosts sharing `ZeroKitSceneController` and `FocusCoordinator`: ProMotion, synchronous live resize, `0 Hz` idle, live system accent color + inactive dimming + live macOS `NSGlassTintAmount`, WindowServer `CABackdropLayer` programmable material bridge (`ZeroKitBackdropBlurView.apply(_ material:)` + `ZeroKitBehindWindowMode.material(_:)` + `tracksLuma` cross-composition vibrancy), universal first-party `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes(_:)` with `--scene <name|all>` & `--hover`), `ZeroKitPopoverViewController`, single-line & wrapped multiline `ZeroKitTextFieldController`, cross-canvas `ZeroKitBackdropShare`, pure-Metal Liquid Glass context & anchored menus (`ZeroKitContextMenuOverlay` + `openAnchoredGlassMenu`), production iOS `ZeroKitIOSCanvasView` parity (full `UITextInput` CJK IME + `UIEditMenuInteraction`, `.rgba16Float` EDR, iPadOS `UIHoverGestureRecognizer` + hardware keyboard Tab/roving-arrow focus, background GPU-submission halt + memory-warning reclaim, persistent container-ordered VoiceOver), lazy `NSAccessibility` / `UIAccessibilityElement` with modal Z-order gating, live announcements, custom actions, macOS VoiceOver Custom Rotors, and `ZeroKitCanvasRepresentable` / `ZeroKitIOSCanvasRepresentable`.
-  - **`Sources/ZeroKitTestKit/` & `Sources/ZeroKitCLI/`** — Public headless verification library (`TestHarness`, reusable executable `ControlContracts`, platform-pure `PixelOracle` with golden PNG diffing & diff heatmaps, IEEE-754 `.rgba32Float` `ShaderProbe`) + `zerokit.json` manifest-driven `shadcn`-style SwiftPM CLI (`swift run zerokit init | add | diff | atoms | blueprints | verify | docs | doctor | checklist`).
-- **Copy-and-own the visuals, atoms & blueprints (`shadcn` workflow):**
-  - **`Sources/ZeroKitRecipes/`** — Optional, zero-AppKit/UIKit shadcn/ui-style control & blueprint kit: **9 standalone pure-`ZeroKitCore` atomic component files** in `Atoms/` (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom` — installable individually via `zerokit add button slider material dialog combobox --dry-run --json`), unified composable controls (`Components`, `ControlStateStore`), **17 pure-`ZeroKitCore` copy-and-own blueprints** (including `MaterialStudioBlueprint`) plus full reference recipes (`MacOSControls`, `UIPrimitives`, `StreamingTranscript`, `Markdown100MB`, `Calendar36k`), and drop-in Metal DevTools (`InspectorOverlay`, `⌥⌘I`).
+Unboxed `NSVisualEffectView`, macOS Control Center dual-rim nested tiles, and refractive Liquid Glass as one pure Swift value type (`SurfaceMaterial`) — 120 Hz OKLab spring-interpolatable, running identically on Mode 12 Metal (`ctx.addMaterial`) and behind-window QuartzCore `CABackdropLayer` (`ZeroKitBackdropBlurView.apply(_:)` / `ZeroKitBehindWindowMode.material(_:)`).
+
+#### 2. 100 MB Markdown & 120 Hz Streaming Transcript (`Lists`)
+![100 MB Markdown and 120 Hz Streaming Transcript](Docs/Media/lists-100mb-stream.gif)
+
+**`1.0 ms` GPU scrub · `0.0 pt` streaming anchor drift · `0` blanks · `91 MiB` RAM** inside 1 `NSView` — while SwiftUI `LazyVStack` on the exact same 100 MB file drops to `12.2 fps` scrub / `2.7 fps` resize / `2.3 GiB` RAM ([full 3-way benchmark below](#benchmarks-10-mb--100-mb-markdown)).
+
+#### 3. Agent Cold-Start & Self-Verification Loop (`zerokit init → add → verify`)
+![ZeroKit Agent Cold-Start and Self-Verification Loop](Docs/Media/agent-cold-start-verify.gif)
+
+Coding agents scaffold a 1-`NSView` Metal app, copy standalone pure-`ZeroKitCore` atoms (`button`, `slider`, `material`), and self-verify clicks, roving focus, Dynamic Type, and Metal encode budgets headlessly with `zerokit verify --json` (`0.132 ms` CPU encode, `0` ghost clicks, `0` warnings).
+
+---
+
+### Architecture (`Radix + shadcn/ui for Metal`)
+
+Share the behavioral & GPU substrate as a SwiftPM dependency; copy-and-own the visual atoms and blueprints directly into your app:
+
+| Module | Role | Key Primitives |
+|---|---|---|
+| **[`ZeroKitCore`](Sources/ZeroKitCore/)** | Pure Swift + Metal substrate (zero AppKit/UIKit/SwiftUI, `arm64` + `x86_64` + iOS 17+) | `Compositor` (`0 Hz` idle, specialized solid PSO, EDR `.rgba16Float`, `CompositorRenderHooks` with bucket-safe `validMaxUV`), `RenderContext`, `SurfaceMaterial` & `MaterialBlendMode` (Mode 12), Mode 11 analytical GPU vectors, `ShaderEffect`, `ComputeKernel`, `Theme` & `OKLab`, `FontRegistry` & `AttributedText`, `FocusCoordinator` + headless `*Behavior` state machines, `OverlayManager`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `TextBuffer`, `MorphGroup` & `HeroTransition`, `FlexLayout` v2, `TexturePool`, zero-copy 420v `VideoTextureProvider` |
+| **[`ZeroKitMac`](Sources/ZeroKitMac/) & [`ZeroKitIOS`](Sources/ZeroKitIOS/)** | Thin 1-`NSView` / 1-`UIView` platform hosts | ProMotion + synchronous live resize, live system accent & macOS `NSGlassTintAmount`, behind-window `CABackdropLayer` (`SurfaceMaterial` + `tracksLuma`), universal `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes`), single/multiline CJK IME (`ZeroKitTextFieldController` & `UITextInput`), `ZeroKitContextMenuOverlay` + auto-flipping `openAnchoredGlassMenu`, `ZeroKitFileDropDelegate`, `ZeroKitPopoverViewController`, lazy `NSAccessibility` / `UIAccessibility` + VoiceOver rotors, `ZeroKitCanvasRepresentable` |
+| **[`ZeroKitRecipes`](Sources/ZeroKitRecipes/)** | Copy-and-own visual kit (zero AppKit/UIKit/SwiftUI) | **9 standalone atoms** in `Atoms/` (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`), composable `Components`, **17 copy-and-own blueprints** (`MaterialStudio`, `Kanban` 120 Hz springs, `Whiteboard`, `DataTable 100k`, `100k Editor`, `Settings`, `ComponentsGallery`, etc.), and `InspectorOverlay` (`⌥⌘I`) |
+| **[`ZeroKitTestKit`](Sources/ZeroKitTestKit/) & [`ZeroKitCLI`](Sources/ZeroKitCLI/)** | Headless GPU/AX verification & `shadcn`-style CLI | `TestHarness`, executable `ControlContracts`, platform-pure `PixelOracle` (golden PNG + diff heatmaps), `.rgba32Float` `ShaderProbe`, and `zerokit.json`-driven CLI (`init \| add \| diff \| atoms \| blueprints \| verify \| docs \| doctor \| checklist`) |
 
 ```bash
 # Scaffold a standalone compiling 1-NSView macOS (or --platform ios / both) Metal app in 1 command:
-swift run zerokit init MyStudio ../MyStudio --blueprint whiteboard --theme graphite --platform both
-# Scaffold a 120 Hz Metal Menu Bar + Popover utility (ZeroKitPopoverViewController + ZeroKitBackdropBlurView tracksLuma + FormControlsBlueprint):
+swift run zerokit init MyStudio ../MyStudio --blueprint material-studio --theme apple --platform both
+# Scaffold a 120 Hz Metal Menu Bar + Popover utility:
 swift run zerokit init MyBar ../MyBar --template menubar --theme graphite
 # External GitHub dependency (no local checkout needed):
 swift run zerokit init MyStudio ../MyStudio --blueprint settings --remote --ref main
@@ -63,13 +87,10 @@ swift run zerokit verify ../MyStudio --json
 
 # Inspect upstream atom/blueprint improvements against your customized local copy:
 swift run zerokit diff slider ../MyStudio/Sources/MyStudioCore/Blueprints/SliderAtom.swift
-
-# Machine-readable catalogs for coding agents:
-swift run zerokit atoms list --json
-swift run zerokit blueprints list --json
 ```
-- **`Sources/ZeroKitShowcase/` & `Examples/iOSShowcase/`** — The standalone 9-tab macOS & iOS showcase (40-Year Time Machine, Shatter, 3D AR, tldraw-style Infinite Canvas with live GPU compute wave backdrop, Blind Test, Benchmarks), plugging its showcase shaders and 3D AR extrusion into `ZeroKitCore` via `CompositorSharedResources.registerShaderOverride` and `CompositorRenderHooks`.
-- **Pair it with your coding agent:** Copy [`skills/zerokit/`](skills/zerokit/) into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`, and wire up [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) (universal: set `ZEROKIT_APP_BINARY` or pass `binary` to inspect any ZeroKit app) so your agent can visually verify its own changes.
+
+- **`Sources/ZeroKitShowcase/` & `Examples/iOSShowcase/`** — Standalone 9-tab macOS & iOS showcase plugging showcase-only shaders and 3D AR extrusion into `ZeroKitCore` via `CompositorSharedResources.registerShaderOverride` and `CompositorRenderHooks`.
+- **Pair it with your coding agent:** Copy [`skills/zerokit/`](skills/zerokit/) into `~/.claude/skills/`, `~/.gemini/config/skills/`, or `.agents/skills/`, and wire up [`Scripts/zerokit-mcp.py`](Scripts/zerokit-mcp.py) so your agent can visually verify its own changes.
 
 #### Custom Metal Render Passes (`CompositorRenderHooks`)
 
@@ -232,7 +253,7 @@ open ZeroKitShowcase.app
 # Build, install, and launch the 1-UIView iOS Showcase on the booted iOS Simulator
 ./Scripts/build-ios-sim.sh
 
-# Run all 100 automated GPU, purity, render-hook, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, context-menu, typography, components, IME, AX, timing, and AgentInspect tests
+# Run all 113 automated GPU, purity, material, render-hook, pixel-parity, 40-year era, 3D reflow, window-shatter, calendar, streaming, context-menu, typography, components, Kanban, IME, AX, timing, and AgentInspect tests
 swift test
 
 # Headless 2x Retina inspection & invariant assertions (also exposed over MCP via Scripts/zerokit-mcp.py)
