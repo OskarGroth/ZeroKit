@@ -26,8 +26,21 @@ public final class ComponentsGalleryBlueprint {
 
     // Interactive control state (all default to 0 Hz idle at rest!)
     public var liveTabularCounter: Bool = false
-    public var disableDemoControls: Bool = false
-    public var radiusScalePreview: Float = 1.0 // 0.25 ... 1.75
+    public var disableDemoControls: Bool = false {
+        didSet { radiusSlider.isDisabled = disableDemoControls }
+    }
+    public var radiusSlider = SliderBehavior(
+        id: "zk_cg_slider_radius",
+        value: 1.0,
+        range: 0.25...1.75,
+        step: 0.1,
+        largeStep: 0.25,
+        knobWidthPt: ZeroKitComponents.sliderKnobWidthPt
+    )
+    public var radiusScalePreview: Float {
+        get { radiusSlider.value }
+        set { radiusSlider.value = SliderBehavior.clamp(newValue, to: radiusSlider.range) }
+    }
     public var densityIndex: Int = 1           // 0 = Compact, 1 = Standard, 2 = Relaxed
     public var selectedBackendIndex: Int = 0
     public var isDisclosureExpanded: Bool = true
@@ -37,7 +50,7 @@ public final class ComponentsGalleryBlueprint {
     public var statusMessage: String = "Ready · Try any control or link"
 
     private var elapsedTickerSec: Double = 42.189
-    private var draggingSlider: Bool = false
+    private var draggingSlider: Bool { radiusSlider.isDragging }
     private var lastSliderTrackRect: CGRect = .zero
     private var lastViewportRect: CGRect = .zero
 
@@ -712,37 +725,32 @@ public final class ComponentsGalleryBlueprint {
             specimenEditor.unmarkText()
             isSpecimenFocused = false
         }
-        guard !disableDemoControls, !lastSliderTrackRect.isEmpty else { return false }
-        let expanded = lastSliderTrackRect.insetBy(dx: -8, dy: -12).intersection(lastViewportRect)
-        if !expanded.isNull && !expanded.isEmpty && expanded.contains(pointPt) {
-            draggingSlider = true
-            updateSlider(at: pointPt)
+        radiusSlider.isDisabled = disableDemoControls
+        if radiusSlider.handlePointerDown(at: pointPt, trackRect: lastSliderTrackRect, viewportClip: lastViewportRect) {
+            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
             return true
         }
         return false
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
-        if draggingSlider {
-            updateSlider(at: pointPt)
+        if radiusSlider.handlePointerDrag(to: pointPt, trackRect: lastSliderTrackRect) {
+            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
         }
     }
 
-    public func handlePointerUp() {
-        draggingSlider = false
-    }
-
-    private func updateSlider(at pointPt: CGPoint) {
-        guard lastSliderTrackRect.width > 1 else { return }
-        let norm = Float(max(0.0, min(1.0, (pointPt.x - lastSliderTrackRect.minX) / lastSliderTrackRect.width)))
-        radiusScalePreview = 0.25 + norm * 1.5
-        statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
+    public func handlePointerUp(cancelled: Bool = false) {
+        if radiusSlider.handlePointerUp(cancelled: cancelled) {
+            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
+        }
     }
 
     @discardableResult
     public func handleSliderStep(id: String, delta: Int) -> Bool {
-        guard id == "zk_cg_slider_radius", !disableDemoControls else { return false }
-        radiusScalePreview = max(0.25, min(1.75, radiusScalePreview + Float(delta) * 0.1))
+        guard id == radiusSlider.id else { return false }
+        radiusSlider.isDisabled = disableDemoControls
+        guard !radiusSlider.isDisabled else { return false }
+        _ = radiusSlider.stepBy(delta)
         statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
         return true
     }
@@ -754,9 +762,10 @@ public final class ComponentsGalleryBlueprint {
             isSpecimenFocused = false
             return true
         }
-        if focusedID == "zk_cg_slider_radius", !disableDemoControls {
-            if event.keyCode == 123 { return handleSliderStep(id: "zk_cg_slider_radius", delta: -1) }
-            if event.keyCode == 124 { return handleSliderStep(id: "zk_cg_slider_radius", delta: 1) }
+        radiusSlider.isDisabled = disableDemoControls
+        if radiusSlider.handleKeyDown(event, isFocused: focusedID == radiusSlider.id) {
+            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
+            return true
         }
         return false
     }

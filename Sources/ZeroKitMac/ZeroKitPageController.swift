@@ -491,6 +491,7 @@ public enum MacSymbolRasterizer {
 @MainActor
 public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
     public let sceneController: ZeroKitSceneController
+    private var lastPointerPt: CGPoint = .zero
 
     public init(_ sceneController: ZeroKitSceneController) {
         self.sceneController = sceneController
@@ -533,23 +534,27 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
     }
 
     public func handleHover(id: String?, pointerPt: CGPoint?) {
+        if let pt = pointerPt { lastPointerPt = pt }
         sceneController.handleHover(id: id, pointerPt: pointerPt)
     }
 
     public func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
-        sceneController.handlePointerDown(pointPt: pointPt, clickCount: clickCount, modifiers: modifiers)
+        lastPointerPt = pointPt
+        return sceneController.handlePointerDown(pointPt: pointPt, clickCount: clickCount, modifiers: modifiers)
     }
 
     public func handlePointerDrag(pointPt: CGPoint) {
+        lastPointerPt = pointPt
         sceneController.handlePointerDrag(pointPt: pointPt)
     }
 
     public func handlePointerUp(pointPt: CGPoint) {
+        lastPointerPt = pointPt
         sceneController.handlePointerUp(pointPt: pointPt, cancelled: false)
     }
 
     public func cancelActiveGestures() {
-        sceneController.handlePointerUp(pointPt: .zero, cancelled: true)
+        sceneController.handlePointerUp(pointPt: lastPointerPt, cancelled: true)
     }
 
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
@@ -596,7 +601,7 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
         sceneController.handlePinch(
             magnificationDelta: magnificationDelta,
-            centerPt: .zero,
+            centerPt: lastPointerPt,
             began: phase == .began,
             ended: phase == .ended || phase == .cancelled
         )
@@ -605,18 +610,26 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
     public var modalMinZOrder: Int? { sceneController.modalMinZOrder }
 
     public func handleSliderStep(actionID: String, delta: Int) {
-        if delta > 0 {
-            sceneController.handleAccessibilityIncrement(id: actionID)
-        } else if delta < 0 {
-            sceneController.handleAccessibilityDecrement(id: actionID)
+        guard delta != 0 else { return }
+        let steps = (delta == Int.min) ? 32 : min(32, abs(delta))
+        for _ in 0..<steps {
+            if delta > 0 {
+                sceneController.handleAccessibilityIncrement(id: actionID)
+            } else {
+                sceneController.handleAccessibilityDecrement(id: actionID)
+            }
         }
     }
 
     public func handleCarouselStep(sectionID: String, delta: Int) {
-        if delta > 0 {
-            sceneController.handleAccessibilityIncrement(id: sectionID)
-        } else if delta < 0 {
-            sceneController.handleAccessibilityDecrement(id: sectionID)
+        guard delta != 0 else { return }
+        let steps = (delta == Int.min) ? 32 : min(32, abs(delta))
+        for _ in 0..<steps {
+            if delta > 0 {
+                sceneController.handleAccessibilityIncrement(id: sectionID)
+            } else {
+                sceneController.handleAccessibilityDecrement(id: sectionID)
+            }
         }
     }
 }

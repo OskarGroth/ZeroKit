@@ -374,7 +374,7 @@ extension ZeroKitCLI {
             }
 
             let packageSwift = """
-            // swift-tools-version: 5.10
+            // swift-tools-version: 6.0
             import PackageDescription
 
             let package = Package(
@@ -385,7 +385,8 @@ extension ZeroKitCLI {
                 ],
                 targets: [
             \(targetBlocks.joined(separator: ",\n"))
-                ]
+                ],
+                swiftLanguageModes: [.v5]
             )
             """
 
@@ -677,11 +678,12 @@ extension ZeroKitCLI {
                     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         gallery.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
                     }
-                    func handleAccessibilityIncrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: 1) }
-                    func handleAccessibilityDecrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: -1) }
+                    func handleSliderStep(actionID: String, delta: Int) {
+                        _ = gallery.handleSliderStep(id: actionID, delta: delta)
+                    }
                     func handleKeyDown(_ event: KeyEvent) -> Bool {
                         if inspector.handleKeyDown(event) { return true }
-                        return gallery.handleKeyDown(event, focusedID: nil)
+                        return gallery.handleKeyDown(event, focusedID: canvasView?.focusedElementID)
                     }
                 }
                 """

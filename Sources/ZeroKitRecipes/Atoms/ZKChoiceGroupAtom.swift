@@ -1,0 +1,101 @@
+import CoreGraphics
+import Foundation
+import ZeroKitCore
+import simd
+
+/// Copy-and-own Atom: `ZKChoiceGroupAtom` (`zerokit add segmented` / `zerokit add tabs`).
+///
+/// Pure `ZeroKitCore` skin backed directly by headless `ChoiceGroupBehavior`.
+/// Registers a single roving `focusGroupID` so Tab enters the group once and Arrow/Home/End/Typeahead
+/// navigate across enabled items cleanly on macOS, iOS, and headless verification.
+public enum ZKChoiceGroupAtom {
+    public enum Style: String, Sendable {
+        case segmented
+        case tabs
+    }
+
+    public static func draw(
+        into ctx: RenderContext,
+        behavior: ChoiceGroupBehavior,
+        rectPt: CGRect,
+        style: Style = .segmented,
+        springIndex: Float? = nil,
+        hoveredID: String? = nil,
+        focusedID: String? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        zOrder: Int = 25
+    ) {
+        guard !behavior.items.isEmpty, rectPt.width > 4, rectPt.height > 4 else { return }
+        let pal = ctx.palette
+        let targetLayer = layer ?? ctx.activeLayer
+        let count = behavior.items.count
+        let clampedSel = max(0, min(count - 1, behavior.selectedIndex))
+        let indicatorPos = max(0, min(Float(count - 1), springIndex ?? Float(clampedSel)))
+
+        let outerR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(style == .tabs ? 12 : 10))
+        let pad: CGFloat = 2.5
+        let innerR = ZeroKitTheme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
+
+        if style == .tabs {
+            ctx.addLiquidGlass(rectPt, radiusPt: outerR, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
+        } else {
+            ctx.addRect(rectPt, radiusPt: outerR, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)
+        }
+
+        let segW = max(1, (rectPt.width - pad * 2) / CGFloat(count))
+        let pillRect = CGRect(
+            x: rectPt.minX + pad + segW * CGFloat(indicatorPos),
+            y: rectPt.minY + pad,
+            width: segW,
+            height: max(1, rectPt.height - pad * 2)
+        )
+        ctx.addSoftShadow(pillRect, radiusPt: innerR, sigmaPt: 3, offsetYPt: 1, color: SIMD4(0, 0, 0, 0.14), clipPt: clipPt, layer: targetLayer)
+        ctx.addRect(pillRect, radiusPt: innerR, fill: pal.surfaceElevated, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: targetLayer)
+
+        let fontSize: CGFloat = 12
+        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
+        let axRole: AXRole = (style == .tabs) ? .tab : .radioButton
+
+        for (i, item) in behavior.items.enumerated() {
+            let hitID = behavior.hitID(forItemID: item.id)
+            let segRect = CGRect(x: rectPt.minX + pad + segW * CGFloat(i), y: rectPt.minY + pad, width: segW, height: pillRect.height)
+            let isSel = (item.id == behavior.selectedID)
+            let isHov = (hoveredID == hitID)
+            let alphaMul: Float = item.isDisabled ? 0.42 : 1.0
+            let baseCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
+            let textCol = SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alphaMul)
+            let availW = max(0, segRect.width - 8)
+            let tw = min(availW, ctx.measureWidth(item.label, role: isSel ? .semibold : .medium, sizePt: fontSize))
+            if availW >= 6 {
+                let segClip = clipPt.map { $0.intersection(segRect) } ?? segRect
+                ctx.drawText(
+                    item.label,
+                    xPt: Float(max(segRect.minX + 4, segRect.midX - tw * 0.5)),
+                    yPt: Float(segRect.midY - lineH * 0.5 + 1),
+                    role: isSel ? .semibold : .medium,
+                    sizePt: fontSize,
+                    color: textCol,
+                    maxWidthPt: availW,
+                    clipPt: segClip,
+                    layer: targetLayer,
+                    applyTextScale: true
+                )
+            }
+            ctx.registerHit(HitRegion(
+                id: hitID,
+                rectPt: segRect,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: axRole,
+                label: item.label,
+                groupID: behavior.groupID,
+                isSelected: isSel,
+                isFocused: focusedID == hitID,
+                isEnabled: !item.isDisabled,
+                cursor: item.isDisabled ? .arrow : .pointingHand,
+                focusGroupID: behavior.groupID
+            ))
+        }
+    }
+}

@@ -211,6 +211,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     internal var _markedTextStyle: [NSAttributedString.Key: Any]?
     internal var editMenuInteraction: UIEditMenuInteraction?
     internal var hoveredElementID: String?
+    public internal(set) var focusedElementID: String?
     internal var lastHoverPt: CGPoint?
     internal var cachedAXElementsByID: [String: UIAccessibilityElement] = [:]
     /// Per-view slow-motion / time-scale debugging multiplier (`1.0` = real-time, `1.0 / 3.0` = 3× slow-mo).
@@ -235,6 +236,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 activeTouchPt = nil
                 pressedHitID = nil
                 hoveredElementID = nil
+                focusedElementID = nil
                 lastHoverPt = nil
                 if isPinchActive {
                     isPinchActive = false
@@ -468,6 +470,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         case .ended, .cancelled, .failed:
             if hoveredElementID != nil || lastHoverPt != nil {
                 hoveredElementID = nil
+                focusedElementID = nil
                 lastHoverPt = nil
                 controller?.handleHover(id: nil, pointerPt: nil)
                 requestRender(immediateWake: true)
@@ -852,6 +855,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        focusedElementID = nil
         reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         let minZ = controller?.modalMinZOrder
         for touch in touches {
@@ -1096,24 +1100,37 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 } else {
                     el.accessibilityCustomActions = nil
                 }
+                var traits: UIAccessibilityTraits = []
                 switch region.role {
-                case .button, .tab, .toggle, .toggleChip, .radioButton, .popUpButton, .disclosure, .menuItem:
-                    el.accessibilityTraits = region.isSelected ? [.button, .selected] : [.button]
+                case .button, .popUpButton, .disclosure, .menuItem:
+                    traits = region.isSelected ? [.button, .selected] : [.button]
+                case .tab, .radioButton, .pageDot:
+                    traits = region.isSelected ? [.button, .selected] : [.button]
+                case .toggle, .toggleChip:
+                    traits = region.isSelected ? [.button, .selected] : [.button]
                 case .slider, .carousel:
-                    el.accessibilityTraits = [.adjustable]
+                    traits = [.adjustable]
                 case .link:
-                    el.accessibilityTraits = [.link]
+                    traits = [.link]
                 case .image:
-                    el.accessibilityTraits = [.image]
+                    traits = [.image]
                 case .progressIndicator:
-                    el.accessibilityTraits = [.updatesFrequently]
+                    traits = [.updatesFrequently]
                 case .heading:
-                    el.accessibilityTraits = [.header]
+                    traits = [.header]
                 case .staticText:
-                    el.accessibilityTraits = [.staticText]
+                    traits = [.staticText]
+                case .searchField:
+                    traits = [.searchField, .allowsDirectInteraction]
+                case .textField, .textArea:
+                    traits = [.allowsDirectInteraction]
                 default:
-                    el.accessibilityTraits = []
+                    traits = []
                 }
+                if !region.isEnabled {
+                    traits.insert(.notEnabled)
+                }
+                el.accessibilityTraits = traits
                 built.append(el)
                 nextCache[region.id] = el
             }

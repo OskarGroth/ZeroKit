@@ -9,6 +9,13 @@ public enum ZeroKitPopoverEdge: Equatable, Sendable {
     case leading
 }
 
+/// Preferred alignment along the cross-axis for `ZeroKitOverlayManager.anchoredPopoverRect(...)`.
+public enum ZeroKitPopoverAlignment: Equatable, Sendable {
+    case start
+    case center
+    case end
+}
+
 /// Kind of overlay managed by `ZeroKitOverlayManager`.
 public enum ZeroKitOverlayKind: Equatable, Sendable {
     case modal
@@ -18,17 +25,24 @@ public enum ZeroKitOverlayKind: Equatable, Sendable {
     case toast
 }
 
-/// Resolved geometry for an anchored popover including the final edge after auto-flipping
-/// and the arrow tip point along the popover edge.
+/// Resolved geometry for an anchored popover including the final edge after auto-flipping,
+/// available space for scrolling oversized popovers, and the arrow tip point along the popover edge.
 public struct ZeroKitPopoverPlacement: Equatable, Sendable {
     public var rectPt: CGRect
     public var resolvedEdge: ZeroKitPopoverEdge
     public var arrowTipPt: CGPoint
+    public var availableSizePt: CGSize
 
-    public init(rectPt: CGRect, resolvedEdge: ZeroKitPopoverEdge, arrowTipPt: CGPoint) {
+    public init(
+        rectPt: CGRect,
+        resolvedEdge: ZeroKitPopoverEdge,
+        arrowTipPt: CGPoint,
+        availableSizePt: CGSize? = nil
+    ) {
         self.rectPt = rectPt
         self.resolvedEdge = resolvedEdge
         self.arrowTipPt = arrowTipPt
+        self.availableSizePt = availableSizePt ?? rectPt.size
     }
 }
 
@@ -286,32 +300,64 @@ public struct ZeroKitOverlayManager: Sendable {
         return anyActive
     }
 
-    /// Computes a viewport-clamped, auto-flipping anchored popover rect with arrow tip position.
+    /// Computes a viewport-clamped, auto-flipping anchored popover rect with cross-axis alignment,
+    /// `availableSizePt` shrinking for oversized content, and arrow tip position.
     public static func anchoredPopoverRect(
         anchor: CGRect,
         size: CGSize,
         viewport: CGSize,
         preferredEdge: ZeroKitPopoverEdge = .bottom,
+        alignment: ZeroKitPopoverAlignment = .center,
         gapPt: CGFloat = 8,
-        edgeInsetPt: CGFloat = 12
+        edgeInsetPt: CGFloat = 12,
+        shrinkToFit: Bool = true
     ) -> ZeroKitPopoverPlacement {
-        let vpW = max(size.width + edgeInsetPt * 2, viewport.width)
-        let vpH = max(size.height + edgeInsetPt * 2, viewport.height)
+        let availVPW = max(1, viewport.width - edgeInsetPt * 2)
+        let availVPH = max(1, viewport.height - edgeInsetPt * 2)
+        let effW = shrinkToFit ? min(size.width, availVPW) : size.width
+        let effH = shrinkToFit ? min(size.height, availVPH) : size.height
 
-        func candidateRect(for edge: ZeroKitPopoverEdge) -> CGRect {
+        func alignedX(for width: CGFloat) -> CGFloat {
+            let raw: CGFloat = switch alignment {
+            case .start: anchor.minX
+            case .center: anchor.midX - width * 0.5
+            case .end: anchor.maxX - width
+            }
+            return max(edgeInsetPt, min(max(edgeInsetPt, viewport.width - width - edgeInsetPt), raw))
+        }
+
+        func alignedY(for height: CGFloat) -> CGFloat {
+            let raw: CGFloat = switch alignment {
+            case .start: anchor.minY
+            case .center: anchor.midY - height * 0.5
+            case .end: anchor.maxY - height
+            }
+            return max(edgeInsetPt, min(max(edgeInsetPt, viewport.height - height - edgeInsetPt), raw))
+        }
+
+        func availableSpace(for edge: ZeroKitPopoverEdge) -> CGSize {
             switch edge {
             case .bottom:
-                let x = max(edgeInsetPt, min(vpW - size.width - edgeInsetPt, anchor.midX - size.width * 0.5))
-                return CGRect(x: x, y: anchor.maxY + gapPt, width: size.width, height: size.height)
+                return CGSize(width: availVPW, height: max(1, (viewport.height - edgeInsetPt) - (anchor.maxY + gapPt)))
             case .top:
-                let x = max(edgeInsetPt, min(vpW - size.width - edgeInsetPt, anchor.midX - size.width * 0.5))
-                return CGRect(x: x, y: anchor.minY - gapPt - size.height, width: size.width, height: size.height)
+                return CGSize(width: availVPW, height: max(1, (anchor.minY - gapPt) - edgeInsetPt))
             case .trailing:
-                let y = max(edgeInsetPt, min(vpH - size.height - edgeInsetPt, anchor.midY - size.height * 0.5))
-                return CGRect(x: anchor.maxX + gapPt, y: y, width: size.width, height: size.height)
+                return CGSize(width: max(1, (viewport.width - edgeInsetPt) - (anchor.maxX + gapPt)), height: availVPH)
             case .leading:
-                let y = max(edgeInsetPt, min(vpH - size.height - edgeInsetPt, anchor.midY - size.height * 0.5))
-                return CGRect(x: anchor.minX - gapPt - size.width, y: y, width: size.width, height: size.height)
+                return CGSize(width: max(1, (anchor.minX - gapPt) - edgeInsetPt), height: availVPH)
+            }
+        }
+
+        func candidateRect(for edge: ZeroKitPopoverEdge, width w: CGFloat, height h: CGFloat) -> CGRect {
+            switch edge {
+            case .bottom:
+                return CGRect(x: alignedX(for: w), y: anchor.maxY + gapPt, width: w, height: h)
+            case .top:
+                return CGRect(x: alignedX(for: w), y: anchor.minY - gapPt - h, width: w, height: h)
+            case .trailing:
+                return CGRect(x: anchor.maxX + gapPt, y: alignedY(for: h), width: w, height: h)
+            case .leading:
+                return CGRect(x: anchor.minX - gapPt - w, y: alignedY(for: h), width: w, height: h)
             }
         }
 
@@ -332,31 +378,57 @@ public struct ZeroKitOverlayManager: Sendable {
         }
 
         var chosenEdge = preferredEdge
-        var chosenRect = candidateRect(for: preferredEdge)
+        var chosenAvail = availableSpace(for: preferredEdge)
+        var chosenRect = candidateRect(for: preferredEdge, width: effW, height: effH)
+        var foundExactFit = false
         for edge in order {
-            let cand = candidateRect(for: edge)
+            let cand = candidateRect(for: edge, width: effW, height: effH)
             if fits(cand, edge: edge) {
                 chosenEdge = edge
+                chosenAvail = availableSpace(for: edge)
                 chosenRect = cand
+                foundExactFit = true
                 break
             }
         }
 
-        // Final clamp strictly inside viewport safe margins
-        chosenRect.origin.x = max(edgeInsetPt, min(max(edgeInsetPt, viewport.width - size.width - edgeInsetPt), chosenRect.origin.x))
-        chosenRect.origin.y = max(edgeInsetPt, min(max(edgeInsetPt, viewport.height - size.height - edgeInsetPt), chosenRect.origin.y))
-
-        let arrowTip: CGPoint = switch chosenEdge {
-        case .bottom:
-            CGPoint(x: max(chosenRect.minX + 14, min(chosenRect.maxX - 14, anchor.midX)), y: chosenRect.minY)
-        case .top:
-            CGPoint(x: max(chosenRect.minX + 14, min(chosenRect.maxX - 14, anchor.midX)), y: chosenRect.maxY)
-        case .trailing:
-            CGPoint(x: chosenRect.minX, y: max(chosenRect.minY + 14, min(chosenRect.maxY - 14, anchor.midY)))
-        case .leading:
-            CGPoint(x: chosenRect.maxX, y: max(chosenRect.minY + 14, min(chosenRect.maxY - 14, anchor.midY)))
+        // If no edge fits full height/width, pick the edge with the largest available axis space and shrink cleanly.
+        if !foundExactFit {
+            let bestEdge = order.max { a, b in
+                let sa = availableSpace(for: a)
+                let sb = availableSpace(for: b)
+                let scoreA = (a == .bottom || a == .top) ? sa.height : sa.width
+                let scoreB = (b == .bottom || b == .top) ? sb.height : sb.width
+                return scoreA < scoreB
+            } ?? preferredEdge
+            chosenEdge = bestEdge
+            chosenAvail = availableSpace(for: bestEdge)
+            let w = shrinkToFit ? min(effW, max(min(effW, 48), chosenAvail.width)) : effW
+            let h = shrinkToFit ? min(effH, max(min(effH, 48), chosenAvail.height)) : effH
+            chosenRect = candidateRect(for: bestEdge, width: w, height: h)
         }
 
-        return ZeroKitPopoverPlacement(rectPt: chosenRect, resolvedEdge: chosenEdge, arrowTipPt: arrowTip)
+        // Final clamp strictly inside viewport safe margins
+        chosenRect.origin.x = max(edgeInsetPt, min(max(edgeInsetPt, viewport.width - chosenRect.width - edgeInsetPt), chosenRect.origin.x))
+        chosenRect.origin.y = max(edgeInsetPt, min(max(edgeInsetPt, viewport.height - chosenRect.height - edgeInsetPt), chosenRect.origin.y))
+
+        let arrowPad = min(14, min(chosenRect.width, chosenRect.height) * 0.25)
+        let arrowTip: CGPoint = switch chosenEdge {
+        case .bottom:
+            CGPoint(x: max(chosenRect.minX + arrowPad, min(chosenRect.maxX - arrowPad, anchor.midX)), y: chosenRect.minY)
+        case .top:
+            CGPoint(x: max(chosenRect.minX + arrowPad, min(chosenRect.maxX - arrowPad, anchor.midX)), y: chosenRect.maxY)
+        case .trailing:
+            CGPoint(x: chosenRect.minX, y: max(chosenRect.minY + arrowPad, min(chosenRect.maxY - arrowPad, anchor.midY)))
+        case .leading:
+            CGPoint(x: chosenRect.maxX, y: max(chosenRect.minY + arrowPad, min(chosenRect.maxY - arrowPad, anchor.midY)))
+        }
+
+        return ZeroKitPopoverPlacement(
+            rectPt: chosenRect,
+            resolvedEdge: chosenEdge,
+            arrowTipPt: arrowTip,
+            availableSizePt: chosenAvail
+        )
     }
 }

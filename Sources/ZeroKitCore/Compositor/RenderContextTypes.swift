@@ -850,6 +850,17 @@ public struct HitRegion: Sendable {
     public let suppressDefaultFocusRing: Bool
     /// Optional explicit layer for `RenderContext.drawsDefaultFocusRing` (automatically captured for sub-canvases at registration).
     public let focusRingLayer: RenderLayer?
+    /// Logical roving keyboard focus group ID (distinct from AX container `groupID`).
+    /// Regions sharing a non-nil `focusGroupID` collapse to a single Tab stop and support arrow-key roving focus.
+    public let focusGroupID: String?
+    /// Optional numeric value for range controls (sliders, progress bars, steppers).
+    public let numericValue: Double?
+    /// Optional numeric bounds for range controls.
+    public let numericRange: ClosedRange<Double>?
+    /// Optional expanded/collapsed state for disclosures, popovers, comboboxes, and tree items.
+    public let isExpanded: Bool?
+    /// Marks a form control as currently invalid for accessibility and automated contract checks.
+    public let isInvalid: Bool
 
     public var clipPt: CGRect? { clipRectPt }
     public var parentGroupID: String? { groupID }
@@ -880,7 +891,12 @@ public struct HitRegion: Sendable {
         localClipRectPt: CGRect? = nil,
         focusRingCornerRadiusPt: Float? = nil,
         suppressDefaultFocusRing: Bool = false,
-        focusRingLayer: RenderLayer? = nil
+        focusRingLayer: RenderLayer? = nil,
+        focusGroupID: String? = nil,
+        numericValue: Double? = nil,
+        numericRange: ClosedRange<Double>? = nil,
+        isExpanded: Bool? = nil,
+        isInvalid: Bool = false
     ) {
         self.id = id
         self.actionID = actionID ?? id
@@ -908,6 +924,11 @@ public struct HitRegion: Sendable {
         self.focusRingCornerRadiusPt = focusRingCornerRadiusPt
         self.suppressDefaultFocusRing = suppressDefaultFocusRing
         self.focusRingLayer = focusRingLayer
+        self.focusGroupID = focusGroupID
+        self.numericValue = numericValue
+        self.numericRange = numericRange
+        self.isExpanded = isExpanded
+        self.isInvalid = isInvalid
     }
 
     /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.
@@ -1316,7 +1337,7 @@ public struct RenderScene {
     }
 
     public static func diagnoseClick(in regions: [HitRegion], at pointPt: CGPoint, intendedTargetID: String) -> GhostClickDiagnostic {
-        let targetRegion = regions.first { $0.id == intendedTargetID }
+        let targetRegion = regions.last { $0.id == intendedTargetID }
         let visible = targetRegion != nil
         let enabled = targetRegion?.isEnabled ?? false
 
@@ -1326,7 +1347,7 @@ public struct RenderScene {
             if let clip = r.clipRectPt, !clip.contains(pointPt) { continue }
             if r.containsScreenPoint(pointPt) {
                 candidates.append(r)
-                if r.isEnabled && (winner == nil || r.zOrder >= winner!.zOrder) {
+                if r.isEnabled && r.isInteractive && (winner == nil || r.zOrder >= winner!.zOrder) {
                     winner = r
                 }
             }
@@ -1343,6 +1364,10 @@ public struct RenderScene {
             reachable = false
             interceptedBy = winner?.id
             reason = "targetDisabled"
+        } else if let tr = targetRegion, !tr.isInteractive {
+            reachable = false
+            interceptedBy = winner?.id
+            reason = "targetNotInteractive"
         } else if let tr = targetRegion, !tr.containsScreenPoint(pointPt) {
             reachable = false
             interceptedBy = winner?.id

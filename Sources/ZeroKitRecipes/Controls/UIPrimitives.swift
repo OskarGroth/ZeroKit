@@ -95,9 +95,9 @@ public extension RenderContext {
             let tint: SIMD4<Float>
             let glassBorder: SIMD4<Float>
             if isSelected {
-                tint = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isPressed ? 0.42 : (isLightMode ? 0.24 : 0.30))
+                tint = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isPressed ? 0.42 : (palette.isLight ? 0.24 : 0.30))
                 glassBorder = isFocused ? focusRing : SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.55)
-            } else if isLightMode {
+            } else if palette.isLight {
                 tint = isPressed ? SIMD4<Float>(0, 0, 0, 0.14) : (isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.08)))
                 glassBorder = isFocused ? focusRing : SIMD4<Float>(0.08, 0.10, 0.14, 0.22)
             } else {
@@ -111,7 +111,7 @@ public extension RenderContext {
                     radiusPt: radius,
                     sigmaPt: 4.0,
                     offsetYPt: 3.0,
-                    color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.02 : 0.03),
+                    color: SIMD4<Float>(0, 0, 0, palette.isLight ? 0.02 : 0.03),
                     clipPt: clipPt,
                     layer: layer
                 )
@@ -129,9 +129,9 @@ public extension RenderContext {
                 layer: layer
             )
             if isSelected {
-                textColor = isLightMode ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                textColor = palette.isLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.92) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
             } else {
-                let vp = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
+                let vp = GlyphVibrancy.glassPrimary(isLightMode: palette.isLight)
                 textColor = vp.color
                 textVibrancy = vp.vibrancy
             }
@@ -289,7 +289,7 @@ public extension RenderContext {
             // 1a. Live Search Match Highlights (when searchHighlightQuery is non-empty)
             if let q = searchHighlightQuery, !q.isEmpty {
                 let ns = state.text as NSString
-                let matchFill = SIMD4<Float>(palette.warn.x, palette.warn.y, palette.warn.z, isLightMode ? 0.34 : 0.36)
+                let matchFill = SIMD4<Float>(palette.warn.x, palette.warn.y, palette.warn.z, palette.isLight ? 0.34 : 0.36)
                 var searchLoc = 0
                 while searchLoc < ns.length {
                     let found = ns.range(of: q, options: [.caseInsensitive], range: NSRange(location: searchLoc, length: ns.length - searchLoc))
@@ -473,20 +473,20 @@ public extension RenderContext {
         let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
         let frac = max(0, min(1, scrollOffset / maxOff))
         let active = isHovered || isDragging
-        let trackFill = isLightMode
+        let trackFill = palette.isLight
             ? SIMD4<Float>(0.08, 0.10, 0.14, active ? 0.10 : 0.04)
             : SIMD4<Float>(1.0, 1.0, 1.0, active ? 0.10 : 0.04)
         let thumbColor: SIMD4<Float>
         if isDragging {
-            thumbColor = isLightMode
+            thumbColor = palette.isLight
                 ? SIMD4<Float>(0.10, 0.12, 0.18, 0.72)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.72)
         } else if isHovered {
-            thumbColor = isLightMode
+            thumbColor = palette.isLight
                 ? SIMD4<Float>(0.10, 0.12, 0.18, 0.54)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.52)
         } else {
-            thumbColor = isLightMode
+            thumbColor = palette.isLight
                 ? SIMD4<Float>(0.10, 0.12, 0.16, 0.36)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
         }

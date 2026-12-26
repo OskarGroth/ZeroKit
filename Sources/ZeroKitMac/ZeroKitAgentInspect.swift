@@ -72,6 +72,44 @@ public enum ZeroKitAgentInspect {
         public let finalSnapshot: HeadlessSnapshot
     }
 
+    public struct SceneSpec {
+        public let name: String
+        public let defaultSize: CGSize
+        public let defaultScale: Float
+        public let makeCanvas: ((NSRect, MTLDevice) throws -> ZeroKitCanvasView)?
+        public let makeController: () throws -> ZeroKitPageController
+        public let configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)?
+        public let customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)?
+        public let extraReport: ((ZeroKitCanvasView, ZeroKitPageController, HeadlessSnapshot, [[String: Any]]) -> (fields: [String: Any], checks: [[String: Any]]))?
+
+        public init(
+            name: String,
+            defaultSize: CGSize = CGSize(width: 1120, height: 740),
+            defaultScale: Float = 2.0,
+            makeCanvas: ((NSRect, MTLDevice) throws -> ZeroKitCanvasView)? = nil,
+            makeController: @escaping () throws -> ZeroKitPageController,
+            configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)? = nil,
+            customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
+            extraReport: ((ZeroKitCanvasView, ZeroKitPageController, HeadlessSnapshot, [[String: Any]]) -> (fields: [String: Any], checks: [[String: Any]]))? = nil
+        ) {
+            self.name = name
+            self.defaultSize = defaultSize
+            self.defaultScale = defaultScale
+            self.makeCanvas = makeCanvas
+            self.makeController = makeController
+            self.configure = configure
+            self.customAction = customAction
+            self.extraReport = extraReport
+        }
+    }
+
+    public struct MultiSceneInspectResult {
+        public let sceneResults: [String: InspectResult]
+        public let report: [String: Any]
+        public let jsonData: Data
+        public let allInvariantsPassed: Bool
+    }
+
     /// Returns `true` when `--agent-inspect` is present in `arguments`.
     public static func shouldRun(arguments: [String] = CommandLine.arguments) -> Bool {
         arguments.contains("--agent-inspect")
@@ -148,6 +186,7 @@ public enum ZeroKitAgentInspect {
         let isLight = arguments.contains("--light")
         let screenshotPath = argumentValue("--screenshot", in: arguments)
         let actionsJSON = argumentValue("--actions", in: arguments)
+        let hoverFlag = argumentValue("--hover", in: arguments)
 
         var vpW = min(8192, max(320, defaultSize.width.isFinite ? defaultSize.width : 1120))
         var vpH = min(8192, max(240, defaultSize.height.isFinite ? defaultSize.height : 740))
@@ -206,11 +245,11 @@ public enum ZeroKitAgentInspect {
 
         // Perform one warmup capture so cold CoreText/Metal state caches do not distort the steady-state
         // initial CPU encode measurement on clean CI VMs.
-        _ = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+        _ = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: 1.0)
         var actionCtx = ActionContext(
             canvas: canvas,
             controller: controller,
-            snapshot: try canvas.captureHeadlessSnapshot(scaleOverride: captureScale),
+            snapshot: try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: 1.0),
             simTime: 1.0,
             recordFrameIndex: 0,
             defaultScale: captureScale
@@ -220,12 +259,25 @@ public enum ZeroKitAgentInspect {
         var failedDiagnoses: [[String: Any]] = []
         var failedActions: [[String: Any]] = []
 
+        var parsedActions: [[String: Any]] = []
         if let actionsJSON {
             guard let data = actionsJSON.data(using: .utf8),
                   let parsed = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
                 throw InspectError.invalidActionsJSON("Expected a JSON array of action objects.")
             }
-            for act in parsed {
+            parsedActions = parsed
+        }
+        if let hoverFlag, !hoverFlag.isEmpty {
+            let coords = hoverFlag.split(separator: ",")
+            if coords.count == 2, let hx = Double(coords[0]), let hy = Double(coords[1]), hx.isFinite, hy.isFinite {
+                parsedActions.append(["op": "hover", "x": hx, "y": hy])
+            } else {
+                parsedActions.append(["op": "hover", "id": hoverFlag])
+            }
+        }
+
+        if !parsedActions.isEmpty {
+            for act in parsedActions {
                 let op = (act["op"] as? String ?? "").lowercased()
                 if let customAction, let customResult = try customAction(op, act, &actionCtx) {
                     actionLog.append(customResult)
@@ -255,13 +307,13 @@ public enum ZeroKitAgentInspect {
                         let smooth = u * u * (3.0 - 2.0 * u)
                         if let fx = fromX, let fy = fromY, let tx = toX, let ty = toY {
                             let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
-                            let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
+                            let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt, minZOrder: canvas.activeModalMinZOrder)
                             canvas.setSyntheticPointer(pt, hoveredID: hit?.actionID)
                             controller.handleHover(id: hit?.actionID, pointerPt: pt)
                         }
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
                         try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
                     }
                     actionLog.append(["op": "record", "frames": frames, "totalFrames": actionCtx.recordFrameIndex, "ok": true])
@@ -272,22 +324,30 @@ public enum ZeroKitAgentInspect {
                         controller.handleHover(id: nil, pointerPt: nil)
                     } else if let x = finiteDouble(act["x"]), let y = finiteDouble(act["y"]) {
                         let pt = CGPoint(x: x, y: y)
-                        let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
+                        let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt, minZOrder: canvas.activeModalMinZOrder)
                         canvas.setSyntheticPointer(pt, hoveredID: hit?.actionID)
                         controller.handleHover(id: hit?.actionID, pointerPt: pt)
-                    } else if let targetID = act["id"] as? String,
-                              let hit = actionCtx.snapshot.scene.hitRegions.last(where: { $0.id == targetID })
-                                ?? actionCtx.snapshot.scene.hitRegions.last(where: { $0.actionID == targetID }) {
-                        let pt = hit.screenCenterPt
-                        canvas.setSyntheticPointer(pt, hoveredID: hit.actionID)
-                        controller.handleHover(id: hit.actionID, pointerPt: pt)
+                    } else if let targetID = act["id"] as? String {
+                        let minZ = canvas.activeModalMinZOrder
+                        let candidates = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
+                        if let hit = candidates.last(where: { $0.id == targetID })
+                            ?? candidates.last(where: { $0.actionID == targetID }) {
+                            let pt = hit.screenCenterPt
+                            canvas.setSyntheticPointer(pt, hoveredID: hit.actionID)
+                            controller.handleHover(id: hit.actionID, pointerPt: pt)
+                        } else {
+                            let rec: [String: Any] = ["op": "hover", "ok": false, "reason": "invalidHoverTarget"]
+                            actionLog.append(rec)
+                            failedActions.append(rec)
+                            continue
+                        }
                     } else {
                         let rec: [String: Any] = ["op": "hover", "ok": false, "reason": "invalidHoverTarget"]
                         actionLog.append(rec)
                         failedActions.append(rec)
                         continue
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     actionLog.append(["op": "hover", "ok": true])
 
                 case "drag":
@@ -313,14 +373,14 @@ public enum ZeroKitAgentInspect {
                         controller.handlePointerDrag(pointPt: pt)
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
                         if let dir, !dir.isEmpty {
                             try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
                         }
                     }
                     let endPt = CGPoint(x: tx, y: ty)
                     controller.handlePointerUp(pointPt: endPt)
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
                     actionLog.append(["op": "drag", "frames": frames, "ok": true])
 
                 case "step":
@@ -330,14 +390,14 @@ public enum ZeroKitAgentInspect {
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     actionLog.append(["op": "step", "frames": frames, "dt": Double(dt), "ok": true])
 
                 case "resize":
                     let nw = CGFloat(finiteDouble(act["width"], min: 320, max: 8192) ?? Double(canvas.bounds.width))
                     let nh = CGFloat(finiteDouble(act["height"], min: 240, max: 8192) ?? Double(canvas.bounds.height))
                     canvas.frame = NSRect(x: 0, y: 0, width: max(320, min(8192, nw)), height: max(240, min(8192, nh)))
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     actionLog.append(["op": "resize", "width": Double(canvas.bounds.width), "height": Double(canvas.bounds.height), "ok": true])
 
                 case "scroll":
@@ -352,7 +412,7 @@ public enum ZeroKitAgentInspect {
                         controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
                         controller.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     actionLog.append(["op": "scroll", "dx": Double(dx), "dy": Double(dy), "ok": true])
 
                 case "type":
@@ -366,11 +426,11 @@ public enum ZeroKitAgentInspect {
                         controller.mutateActiveTextEditor { ed in
                             ed.insertText(text)
                         }
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                         actionLog.append(["op": "type", "text": text, "ok": true])
                     } else if let textDel = controller.textInputDelegate {
                         textDel.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                         actionLog.append(["op": "type", "text": text, "ok": true])
                     } else {
                         let rec: [String: Any] = ["op": "type", "text": text, "ok": false, "reason": "noActiveTextEditor"]
@@ -404,11 +464,55 @@ public enum ZeroKitAgentInspect {
                     } else {
                         handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
                     }
+                    if !handled && keyCode == 48 {
+                        let backward = mods.contains(.shift)
+                        if let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+                            in: actionCtx.snapshot.scene,
+                            currentID: canvas.focusedElementID,
+                            backward: backward,
+                            minZOrder: canvas.activeModalMinZOrder,
+                            requireVisibleGeometry: true
+                        ) {
+                            canvas.setKeyboardFocus(to: nextID)
+                            _ = canvas.scrollElementToVisible(id: nextID)
+                            handled = true
+                        }
+                    }
+                    if !handled, let fid = canvas.focusedElementID,
+                       (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 || keyCode == 115 || keyCode == 119) {
+                        let target: HitRegion? = switch keyCode {
+                        case 123: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: -1, minZOrder: canvas.activeModalMinZOrder)
+                        case 124: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: 1, minZOrder: canvas.activeModalMinZOrder)
+                        case 126: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: -1, minZOrder: canvas.activeModalMinZOrder)
+                        case 125: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: 1, minZOrder: canvas.activeModalMinZOrder)
+                        case 115: ZeroKitFocusCoordinator.edgeOfFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, toEnd: false, minZOrder: canvas.activeModalMinZOrder)
+                        case 119: ZeroKitFocusCoordinator.edgeOfFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, toEnd: true, minZOrder: canvas.activeModalMinZOrder)
+                        default: nil
+                        }
+                        if let nextRegion = target {
+                            canvas.setKeyboardFocus(to: nextRegion.id)
+                            if nextRegion.role == .radioButton || nextRegion.role == .tab {
+                                controller.handleAction(id: nextRegion.actionID, pointPt: nextRegion.screenCenterPt, modifiers: [], clickCount: 1)
+                            }
+                            handled = true
+                        }
+                    }
+                    if !handled && (keyName == "return" || keyName == "enter" || keyName == "space"),
+                       controller.activeTextInputContext == nil,
+                       let fid = canvas.focusedElementID,
+                       let region = actionCtx.snapshot.scene.hitRegions.first(where: { r in
+                           guard r.id == fid && r.isEnabled else { return false }
+                           if let minZ = canvas.activeModalMinZOrder, r.zOrder < minZ { return false }
+                           return true
+                       }) {
+                        controller.handleAction(id: region.actionID, pointPt: region.screenCenterPt, modifiers: [], clickCount: 1)
+                        handled = true
+                    }
                     if !handled && (keyName == "return" || keyName == "enter") && controller.activeTextInputContext != nil {
                         controller.handleTextInputSubmit()
                         handled = true
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     if handled {
                         actionLog.append(["op": "key", "key": keyName, "ok": true, "handled": true])
                     } else {
@@ -419,11 +523,13 @@ public enum ZeroKitAgentInspect {
 
                 case "click", "diagnose_click":
                     let targetID = act["id"] as? String
+                    let minZ = canvas.activeModalMinZOrder
+                    let eligibleRegions = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
                     var resolvedRegionID: String? = targetID
                     var clickPt: CGPoint? = nil
                     if let tid = targetID {
-                        guard let region = actionCtx.snapshot.scene.hitRegions.first(where: { $0.id == tid })
-                            ?? actionCtx.snapshot.scene.hitRegions.first(where: { $0.actionID == tid }) else {
+                        guard let region = eligibleRegions.last(where: { $0.id == tid })
+                            ?? eligibleRegions.last(where: { $0.actionID == tid }) else {
                             let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "targetNotInScene"]
                             actionLog.append(rec)
                             failedDiagnoses.append(rec)
@@ -451,8 +557,6 @@ public enum ZeroKitAgentInspect {
                         failedActions.append(rec)
                         continue
                     }
-                    let minZ = canvas.activeModalMinZOrder
-                    let eligibleRegions = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
                     var diagDict: [String: Any] = [:]
                     var reachable = true
                     if let tid = resolvedRegionID {
@@ -474,13 +578,14 @@ public enum ZeroKitAgentInspect {
                         }
                     }
                     if op == "click" && reachable {
+                        canvas.setKeyboardFocus(to: nil)
                         let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt, minZOrder: minZ)
                         let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
                         controller.handlePointerUp(pointPt: pt)
                         if !consumed, let hid = hit?.actionID {
                             controller.handleAction(id: hid, pointPt: pt, modifiers: [], clickCount: 1)
                         }
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale)
+                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
                     }
                     actionLog.append([
                         "op": op,
@@ -532,6 +637,8 @@ public enum ZeroKitAgentInspect {
             ]
             if let val = el.accessibilityValue() as? String, !val.isEmpty {
                 node["value"] = val
+            } else if let num = el.accessibilityValue() as? NSNumber {
+                node["value"] = num
             }
             if !subSerialized.isEmpty {
                 node["children"] = subSerialized
@@ -541,7 +648,7 @@ public enum ZeroKitAgentInspect {
         let axTreeDTO = axChildren.compactMap { serializeAX($0) }
 
         let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
-            [
+            var dict: [String: Any] = [
                 "id": r.id,
                 "actionID": r.actionID,
                 "role": r.role.rawValue,
@@ -557,8 +664,14 @@ public enum ZeroKitAgentInspect {
                 "zOrder": r.zOrder,
                 "isSelected": r.isSelected,
                 "isEnabled": r.isEnabled,
-                "isInteractive": r.isInteractive
+                "isInteractive": r.isInteractive,
+                "isInvalid": r.isInvalid
             ]
+            if let fg = r.focusGroupID { dict["focusGroupID"] = fg }
+            if let nv = r.numericValue { dict["numericValue"] = nv }
+            if let nr = r.numericRange { dict["numericRange"] = [nr.lowerBound, nr.upperBound] }
+            if let exp = r.isExpanded { dict["isExpanded"] = exp }
+            return dict
         }
 
         var checks: [[String: Any]] = []
@@ -665,6 +778,168 @@ public enum ZeroKitAgentInspect {
             fputs("ZeroKitAgentInspect failed: \(error)\n", stderr)
             exit(1)
         }
+    }
+
+    /// Runs headless inspection across one or more named scenes (`--scene <name|all>`, `--hover <id|x,y>`,
+    /// `--screenshot-dir <dir>` or `--screenshot <path>`) without terminating the host process.
+    public static func inspectScenes(
+        _ scenes: [SceneSpec],
+        arguments: [String] = CommandLine.arguments,
+        device: MTLDevice? = nil
+    ) throws -> MultiSceneInspectResult {
+        guard !scenes.isEmpty else {
+            throw InspectError.custom("ZeroKitAgentInspect.inspectScenes requires at least one SceneSpec.")
+        }
+        let requested = argumentValue("--scene", in: arguments)
+        let selected: [SceneSpec]
+        if let req = requested {
+            if req.lowercased() == "all" {
+                selected = scenes
+            } else if let match = scenes.first(where: { $0.name.lowercased() == req.lowercased() }) {
+                selected = [match]
+            } else {
+                let names = scenes.map(\.name).joined(separator: ", ")
+                throw InspectError.custom("Unknown --scene '\(req)'. Available scenes: \(names), all")
+            }
+        } else {
+            selected = [scenes[0]]
+        }
+
+        let screenshotDir = argumentValue("--screenshot-dir", in: arguments)
+        let baseScreenshot = argumentValue("--screenshot", in: arguments)
+        let resolvedDevice = device ?? MTLCreateSystemDefaultDevice()
+        guard let resolvedDevice else {
+            throw InspectError.metalUnavailable
+        }
+
+        func stripFlag(_ flag: String, from args: [String]) -> [String] {
+            var out: [String] = []
+            var i = 0
+            while i < args.count {
+                if args[i] == flag {
+                    i += 2
+                } else {
+                    out.append(args[i])
+                    i += 1
+                }
+            }
+            return out
+        }
+
+        let cleanedArgs = stripFlag("--screenshot", from: stripFlag("--screenshot-dir", from: stripFlag("--scene", from: arguments)))
+        var sceneResults: [String: InspectResult] = [:]
+        var sceneReports: [String: Any] = [:]
+        var passedCount = 0
+
+        func sanitizedSceneSlug(_ raw: String) throws -> String {
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+            let cleaned = String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+            guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else {
+                throw InspectError.custom("Invalid scene name '\(raw)' for screenshot output.")
+            }
+            return cleaned
+        }
+
+        for spec in selected {
+            var sceneArgs = cleanedArgs
+            if let dir = screenshotDir, !dir.isEmpty {
+                let safeName = try sanitizedSceneSlug(spec.name)
+                let baseDir = URL(fileURLWithPath: dir, isDirectory: true).standardizedFileURL
+                let outURL = baseDir.appendingPathComponent("\(safeName).png").standardizedFileURL
+                guard outURL.deletingLastPathComponent().path == baseDir.path else {
+                    throw InspectError.custom("Scene screenshot path escapes --screenshot-dir for scene '\(spec.name)'.")
+                }
+                sceneArgs.append(contentsOf: ["--screenshot", outURL.path])
+            } else if let base = baseScreenshot, !base.isEmpty {
+                if selected.count == 1 {
+                    sceneArgs.append(contentsOf: ["--screenshot", base])
+                } else {
+                    let safeName = try sanitizedSceneSlug(spec.name)
+                    let url = URL(fileURLWithPath: base).standardizedFileURL
+                    let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
+                    let stem = url.deletingPathExtension().lastPathComponent
+                    let outURL = url.deletingLastPathComponent().appendingPathComponent("\(stem)_\(safeName).\(ext)").standardizedFileURL
+                    guard outURL.deletingLastPathComponent().path == url.deletingLastPathComponent().path else {
+                        throw InspectError.custom("Scene screenshot path escapes target directory for scene '\(spec.name)'.")
+                    }
+                    sceneArgs.append(contentsOf: ["--screenshot", outURL.path])
+                }
+            }
+            let result = try inspect(
+                arguments: sceneArgs,
+                defaultSize: spec.defaultSize,
+                defaultScale: spec.defaultScale,
+                device: resolvedDevice,
+                makeCanvas: spec.makeCanvas,
+                makeController: spec.makeController,
+                configure: spec.configure,
+                customAction: spec.customAction,
+                extraReport: spec.extraReport
+            )
+            sceneResults[spec.name] = result
+            sceneReports[spec.name] = result.report
+            if result.allInvariantsPassed {
+                passedCount += 1
+            }
+        }
+
+        let allPassed = (passedCount == selected.count)
+        let aggregate: [String: Any] = [
+            "selectedScenes": selected.map(\.name),
+            "availableScenes": scenes.map(\.name),
+            "summary": [
+                "total": selected.count,
+                "passed": passedCount,
+                "failed": selected.count - passedCount,
+                "allPassed": allPassed
+            ],
+            "scenes": sceneReports
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: aggregate, options: [.prettyPrinted, .sortedKeys])
+        return MultiSceneInspectResult(
+            sceneResults: sceneResults,
+            report: aggregate,
+            jsonData: jsonData,
+            allInvariantsPassed: allPassed
+        )
+    }
+
+    /// Multi-scene CLI hook for apps with multiple screens/pages (`--agent-inspect --scene <name|all>`).
+    /// Supports `--hover <id|x,y>`, `--screenshot-dir <dir>`, and aggregate `--assert-invariants`.
+    @discardableResult
+    public static func runScenes(
+        _ scenes: [SceneSpec],
+        arguments: [String] = CommandLine.arguments
+    ) -> Bool {
+        guard shouldRun(arguments: arguments) else { return false }
+        let assertInvariants = arguments.contains("--assert-invariants")
+        do {
+            let result = try inspectScenes(scenes, arguments: arguments)
+            print(String(data: result.jsonData, encoding: .utf8) ?? "{}")
+            if assertInvariants && !result.allInvariantsPassed {
+                fputs("Agent inspect multi-scene invariant assertion failed.\n", stderr)
+                exit(1)
+            }
+            exit(0)
+        } catch {
+            fputs("ZeroKitAgentInspect failed: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+
+    /// Convenience dictionary overload for `runScenes(_:)` when all scenes share default canvas settings.
+    @discardableResult
+    public static func runScenes(
+        _ scenes: [String: () throws -> ZeroKitPageController],
+        defaultSize: CGSize = CGSize(width: 1120, height: 740),
+        defaultScale: Float = 2.0,
+        arguments: [String] = CommandLine.arguments
+    ) -> Bool {
+        let specs = scenes.keys.sorted().compactMap { name -> SceneSpec? in
+            guard let factory = scenes[name] else { return nil }
+            return SceneSpec(name: name, defaultSize: defaultSize, defaultScale: defaultScale, makeController: factory)
+        }
+        return runScenes(specs, arguments: arguments)
     }
 
     private static func mapKeyName(_ keyName: String) -> (UInt16, String)? {

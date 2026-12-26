@@ -805,8 +805,19 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func isAccessibilityDisclosed() -> Bool {
-        guard isValid, let r = region, r.role == .disclosure else { return false }
-        return r.isSelected
+        guard isValid, let r = region else { return false }
+        if let exp = r.isExpanded { return exp }
+        return r.role == .disclosure ? r.isSelected : false
+    }
+
+    public override func accessibilityMinValue() -> Any? {
+        guard isValid, let nr = region?.numericRange else { return nil }
+        return NSNumber(value: nr.lowerBound)
+    }
+
+    public override func accessibilityMaxValue() -> Any? {
+        guard isValid, let nr = region?.numericRange else { return nil }
+        return NSNumber(value: nr.upperBound)
     }
 
     public override func accessibilityFrame() -> NSRect {
@@ -835,7 +846,9 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
             return (r.carouselSectionID != nil || r.role == .slider) && r.isEnabled
         case #selector(isAccessibilityDisclosed):
-            return r.role == .disclosure
+            return r.role == .disclosure || r.isExpanded != nil
+        case #selector(accessibilityMinValue), #selector(accessibilityMaxValue):
+            return r.numericRange != nil
         case #selector(accessibilityValue):
             switch r.role {
             case .heading, .staticText, .toggle, .toggleChip, .slider, .pageDot, .radioButton, .tab, .disclosure, .carousel, .textField, .textArea, .searchField, .progressIndicator:

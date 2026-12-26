@@ -305,7 +305,8 @@ public final class ZeroKitTestHarness {
         return trace
     }
 
-    /// Advances keyboard focus via synthetic Tab / Shift+Tab, activating keyboard-driven focus ring visibility.
+    /// Advances keyboard focus via synthetic Tab / Shift+Tab using the exact shared `ZeroKitFocusCoordinator`
+    /// consumed by `ZeroKitCanvasView` and `ZeroKitIOSCanvasView`.
     @discardableResult
     public func pressTab(backward: Bool = false) throws -> String? {
         let scene: RenderScene
@@ -314,29 +315,16 @@ public final class ZeroKitTestHarness {
         } else {
             scene = try renderFrame().scene
         }
-        let minZ = canvasView.activeModalMinZOrder
-        let focusable = scene.hitRegions.filter { r in
-            guard r.isEnabled && r.isInteractive else { return false }
-            if let minZ, r.zOrder < minZ { return false }
-            switch r.role {
-            case .button, .toggle, .toggleChip, .tab, .radioButton, .slider, .textField, .textArea, .searchField, .link, .pageDot, .disclosure:
-                return true
-            default:
-                return false
-            }
-        }
-        guard !focusable.isEmpty else {
+        guard let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+            in: scene,
+            currentID: canvasView.focusedElementID,
+            backward: backward,
+            minZOrder: canvasView.activeModalMinZOrder,
+            requireVisibleGeometry: true
+        ) else {
             canvasView.setKeyboardFocus(to: nil)
             return nil
         }
-        let current = canvasView.focusedElementID
-        let nextIdx: Int
-        if let cur = current, let idx = focusable.firstIndex(where: { $0.id == cur }) {
-            nextIdx = backward ? (idx - 1 + focusable.count) % focusable.count : (idx + 1) % focusable.count
-        } else {
-            nextIdx = backward ? (focusable.count - 1) : 0
-        }
-        let nextID = focusable[nextIdx].id
         _ = canvasView.scrollElementToVisible(id: nextID)
         canvasView.setKeyboardFocus(to: nextID)
         sceneStale = true

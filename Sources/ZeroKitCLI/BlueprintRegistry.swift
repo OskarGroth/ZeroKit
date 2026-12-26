@@ -6,6 +6,89 @@ import ZeroKitCore
 extension ZeroKitCLI {
     // MARK: - Copy-and-Own Blueprints Registry (`shadcn` Metadata + Copy/Add/Init)
 
+    struct AtomMeta: Codable {
+        let name: String
+        let slugs: [String]
+        let summary: String
+        let behavior: String
+        let filename: String
+        let lines: Int
+    }
+
+    static let atomCatalog: [String: (slugs: [String], summary: String, behavior: String)] = [
+        "ZKButtonAtom": (["button"], "5-variant Metal button (.primary/.secondary/.destructive/.ghost/.glass) with Dynamic Type & HIG ink contrast.", "HitRegion(.button)"),
+        "ZKToggleAtom": (["switch", "checkbox", "toggle"], "Liquid Glass capsule switch & tri-state (.off/.on/.mixed) checkbox.", "ToggleBehavior"),
+        "ZKSliderAtom": (["slider"], "Continuous/stepped Metal slider with unified knob/pointer geometry and VoiceOver range export.", "SliderBehavior"),
+        "ZKChoiceGroupAtom": (["segmented", "tabs", "choice-group"], "Spring-gliding segmented control & glass tab bar with roving focusGroupID and typeahead.", "ChoiceGroupBehavior"),
+        "ZKTextInputAtom": (["textfield", "textarea", "text-input"], "Single-line input and wrapped multiline textarea with multi-rect selection, multi-clause IME, and error state.", "TextEditorState + TextEditorLayout"),
+        "ZKDisclosureAtom": (["disclosure"], "120 Hz spring-animated collapsible disclosure card with scoped clip/opacity and AX expanded state.", "DisclosureBehavior"),
+        "ZKDialogPopoverAtom": (["dialog", "popover", "tooltip", "toast"], "Modal dialog scrim, auto-flipping/shrinking Liquid Glass popover, tooltip, and toast banner.", "ZeroKitOverlayManager"),
+        "ZKComboboxAtom": (["combobox", "select"], "Searchable Liquid Glass combobox & command palette with fuzzy search, scrollable results, and IME.", "ComboboxBehavior + TextEditorState")
+    ]
+
+    static func discoverAtoms() -> [(name: String, url: URL, meta: AtomMeta)] {
+        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Atoms")
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        return entries
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { url in
+                let name = url.deletingPathExtension().lastPathComponent
+                let info = atomCatalog[name]
+                let defaultSlug = name
+                    .replacingOccurrences(of: "ZK", with: "")
+                    .replacingOccurrences(of: "Atom", with: "")
+                    .lowercased()
+                let lineCount = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
+                let meta = AtomMeta(
+                    name: name,
+                    slugs: info?.slugs ?? [defaultSlug],
+                    summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own atomic component.",
+                    behavior: info?.behavior ?? "ZeroKitCore",
+                    filename: url.lastPathComponent,
+                    lines: lineCount
+                )
+                return (name: name, url: url, meta: meta)
+            }
+    }
+
+    static func resolveAtom(query rawQuery: String, in list: [(name: String, url: URL, meta: AtomMeta)]) -> (name: String, url: URL, meta: AtomMeta)? {
+        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return list.first {
+            $0.name.lowercased() == q
+                || $0.meta.slugs.contains(where: { $0.lowercased() == q })
+        }
+    }
+
+    static func runAtoms(_ args: [String]) -> Int32 {
+        let list = discoverAtoms()
+        let sub = args.first ?? "list"
+        switch sub {
+        case "list":
+            if args.contains("--json") {
+                let enc = JSONEncoder()
+                enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? enc.encode(list.map(\.meta)), let json = String(data: data, encoding: .utf8) {
+                    print(json)
+                    return 0
+                }
+                return 1
+            }
+            print("Copy-and-own ZeroKit Atomic Components (\(list.count) standalone pure-ZeroKitCore files):")
+            for atom in list {
+                let slugsStr = atom.meta.slugs.joined(separator: ", ").padding(toLength: 26, withPad: " ", startingAt: 0)
+                print("  - \(slugsStr)  \(atom.name) (\(atom.meta.lines) lines)  [\(atom.meta.behavior)]")
+            }
+            print("\nAdd:  swift run zerokit add button slider dialog combobox <DestDir> [--dry-run] [--json]")
+            return 0
+        default:
+            fputs("Unknown atoms subcommand '\(sub)'. Use: list [--json]\n", stderr)
+            return 2
+        }
+    }
+
     struct BlueprintMeta: Codable {
         let name: String
         let slug: String
@@ -337,10 +420,16 @@ extension ZeroKitCLI {
 
     static func runAdd(_ args: [String]) -> Int32 {
         var force = false
+        var dryRun = false
+        var asJSON = false
         var positional: [String] = []
         for a in args {
             if a == "--force" {
                 force = true
+            } else if a == "--dry-run" {
+                dryRun = true
+            } else if a == "--json" {
+                asJSON = true
             } else if a.hasPrefix("--") {
                 fputs("Unknown option '\(a)'.\n", stderr)
                 return 2
@@ -349,19 +438,24 @@ extension ZeroKitCLI {
             }
         }
         guard !positional.isEmpty else {
-            fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] [<DestDir>] [--force]\n", stderr)
-            fputs("Example: swift run zerokit add whiteboard data-table kanban ./Sources/MyApp/Blueprints\n", stderr)
+            fputs("Usage: swift run zerokit add <Atom|Blueprint> [...] [<DestDir>] [--force] [--dry-run] [--json]\n", stderr)
+            fputs("Example: swift run zerokit add button slider dialog combobox ./Sources/MyApp/Components\n", stderr)
             return 2
         }
-        let list = discoverBlueprints()
+        let bpList = discoverBlueprints()
+        let atomList = discoverAtoms()
         let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         let manifestInCWD = ZeroKitManifest.findManifestURL(startingAt: cwdURL)
+
+        func matchesAnyRegistryItem(_ q: String) -> Bool {
+            resolveAtom(query: q, in: atomList) != nil || resolveBlueprint(query: q, in: bpList) != nil
+        }
 
         let queries: [String]
         let destDir: URL
         if positional.count == 1 {
             guard let mURL = manifestInCWD, let manifest = ZeroKitManifest.load(from: mURL) else {
-                fputs("Usage: swift run zerokit add <Name|Slug> [<Name|Slug> ...] <DestDir> [--force]\n", stderr)
+                fputs("Usage: swift run zerokit add <Atom|Blueprint> [...] <DestDir> [--force] [--dry-run] [--json]\n", stderr)
                 fputs("(Or run inside a directory containing a valid zerokit.json to omit <DestDir>.)\n", stderr)
                 return 2
             }
@@ -373,9 +467,8 @@ extension ZeroKitCLI {
             destDir = safeDir
         } else if let mURL = manifestInCWD,
                   let manifest = ZeroKitManifest.load(from: mURL),
-                  resolveBlueprint(query: positional.last!, in: list) != nil,
+                  matchesAnyRegistryItem(positional.last!),
                   !positional.last!.contains("/") {
-            // Every positional argument matched a blueprint slug -> use validated blueprintsDir from zerokit.json!
             guard let safeDir = ZeroKitManifest.validatedRelativeSubpath(manifest.blueprintsDir, under: mURL.deletingLastPathComponent()) else {
                 fputs("Refusing unsafe blueprintsDir '\(manifest.blueprintsDir)' in \(mURL.path).\n", stderr)
                 return 1
@@ -389,75 +482,182 @@ extension ZeroKitCLI {
                 fputs("Destination path contains invalid control characters.\n", stderr)
                 return 2
             }
-            // Reject ambiguous bare slug typos when inside a manifest project (explicit dest paths should contain "/" or exist)
             if manifestInCWD != nil && !destPath.contains("/") && !FileManager.default.fileExists(atPath: destPath) {
-                fputs("Unknown blueprint slug '\(destPath)' (pass a path containing '/' such as './\(destPath)' to target a new directory).\n", stderr)
+                fputs("Unknown component or blueprint slug '\(destPath)' (pass a path containing '/' such as './\(destPath)' to target a new directory).\n", stderr)
                 return 2
             }
             destDir = URL(fileURLWithPath: destPath, isDirectory: true)
         }
-        var matches: [(name: String, url: URL, meta: BlueprintMeta)] = []
-        var seenNames = Set<String>()
+
+        struct PlannedFile {
+            let name: String
+            let slug: String
+            let kind: String // "atom" | "blueprint" | "companion"
+            let summary: String
+            let primitives: [String]
+            let srcURL: URL
+            let payload: Data
+        }
+
+        var planned: [PlannedFile] = []
+        var seenFilenames = Set<String>()
         for q in queries {
-            guard let match = resolveBlueprint(query: q, in: list) else {
-                fputs("Blueprint '\(q)' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+            if let atom = resolveAtom(query: q, in: atomList) {
+                guard seenFilenames.insert(atom.meta.filename).inserted else { continue }
+                if let err = preflightBlueprintCopy(src: atom.url, toDir: destDir, force: force) {
+                    fputs("\(err)\n", stderr)
+                    return 1
+                }
+                guard let data = try? Data(contentsOf: atom.url) else {
+                    fputs("Failed to read source atom \(atom.meta.filename)\n", stderr)
+                    return 1
+                }
+                planned.append(PlannedFile(
+                    name: atom.name,
+                    slug: atom.meta.slugs.first ?? q.lowercased(),
+                    kind: "atom",
+                    summary: atom.meta.summary,
+                    primitives: [atom.meta.behavior],
+                    srcURL: atom.url,
+                    payload: data
+                ))
+            } else if let bp = resolveBlueprint(query: q, in: bpList) {
+                guard seenFilenames.insert(bp.meta.filename).inserted else { continue }
+                if let err = preflightBlueprintCopy(src: bp.url, toDir: destDir, force: force) {
+                    fputs("\(err)\n", stderr)
+                    return 1
+                }
+                guard let data = try? Data(contentsOf: bp.url) else {
+                    fputs("Failed to read source blueprint \(bp.meta.filename)\n", stderr)
+                    return 1
+                }
+                planned.append(PlannedFile(
+                    name: bp.name,
+                    slug: bp.meta.slug,
+                    kind: "blueprint",
+                    summary: bp.meta.summary,
+                    primitives: bp.meta.primitives,
+                    srcURL: bp.url,
+                    payload: data
+                ))
+                for comp in companionSources(forBlueprintName: bp.name) {
+                    guard seenFilenames.insert(comp.lastPathComponent).inserted else { continue }
+                    let compDst = destDir.appendingPathComponent(comp.lastPathComponent)
+                    if FileManager.default.fileExists(atPath: compDst.path) && !force { continue }
+                    if let err = preflightBlueprintCopy(src: comp, toDir: destDir, force: force) {
+                        fputs("\(err)\n", stderr)
+                        return 1
+                    }
+                    guard let compData = try? Data(contentsOf: comp) else {
+                        fputs("Failed to read companion source \(comp.lastPathComponent)\n", stderr)
+                        return 1
+                    }
+                    let compName = comp.deletingPathExtension().lastPathComponent
+                    planned.append(PlannedFile(
+                        name: compName,
+                        slug: compName.lowercased(),
+                        kind: "companion",
+                        summary: "Companion control dependency for \(bp.name)",
+                        primitives: ["ZeroKitCore"],
+                        srcURL: comp,
+                        payload: compData
+                    ))
+                }
+            } else {
+                fputs("Component or blueprint '\(q)' not found. Run `swift run zerokit atoms list` or `swift run zerokit blueprints list`.\n", stderr)
                 return 1
             }
-            if seenNames.insert(match.name).inserted {
-                matches.append(match)
-            }
         }
-        // Preflight manifest (if any) BEFORE writing any blueprint files to disk
+
         let owningManifestURL = ZeroKitManifest.findManifestURL(startingAt: destDir)
         let owningManifest = owningManifestURL.flatMap { ZeroKitManifest.load(from: $0) }
-        // Preflight EVERY blueprint and stage ALL payloads in memory before mutating disk
-        var staged: [(match: (name: String, url: URL, meta: BlueprintMeta), payload: Data)] = []
-        for m in matches {
-            if let err = preflightBlueprintCopy(src: m.url, toDir: destDir, force: force) {
-                fputs("\(err)\n", stderr)
-                return 1
+
+        if dryRun {
+            if asJSON {
+                let items: [[String: Any]] = planned.map { item in
+                    [
+                        "name": item.name,
+                        "slug": item.slug,
+                        "kind": item.kind,
+                        "filename": item.srcURL.lastPathComponent,
+                        "destination": destDir.appendingPathComponent(item.srcURL.lastPathComponent).path,
+                        "sha256": ZeroKitManifest.sha256Hex(item.payload),
+                        "primitives": item.primitives
+                    ]
+                }
+                let out: [String: Any] = ["dryRun": true, "destinationDir": destDir.path, "files": items]
+                if let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]),
+                   let s = String(data: d, encoding: .utf8) {
+                    print(s)
+                }
+            } else {
+                print("Dry run — would write \(planned.count) file(s) into \(destDir.path):")
+                for item in planned {
+                    print("  [\(item.kind)] \(item.srcURL.lastPathComponent) -> \(destDir.appendingPathComponent(item.srcURL.lastPathComponent).path)")
+                }
             }
-            do {
-                let data = try Data(contentsOf: m.url)
-                staged.append((m, data))
-            } catch {
-                fputs("Failed to read source blueprint \(m.url.lastPathComponent): \(error.localizedDescription)\n", stderr)
-                return 1
-            }
+            return 0
         }
+
         do {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-            for item in staged {
-                let dst = destDir.appendingPathComponent(item.match.url.lastPathComponent)
+            for item in planned {
+                let dst = destDir.appendingPathComponent(item.srcURL.lastPathComponent)
                 try writeFileNoFollow(item.payload, to: dst, force: force)
-                print("Added \(item.match.url.lastPathComponent) -> \(dst.path)")
-                print("  Summary:    \(item.match.meta.summary)")
-                print("  Primitives: \(item.match.meta.primitives.joined(separator: ", "))")
+                if !asJSON {
+                    print("Added \(item.srcURL.lastPathComponent) -> \(dst.path)")
+                    if item.kind != "companion" {
+                        print("  Summary:    \(item.summary)")
+                        print("  Primitives: \(item.primitives.joined(separator: ", "))")
+                    }
+                }
             }
             if let mURL = owningManifestURL, var manifest = owningManifest {
                 let projectRoot = mURL.deletingLastPathComponent().standardizedFileURL
                 let rootPrefix = projectRoot.path.hasSuffix("/") ? projectRoot.path : (projectRoot.path + "/")
                 let destStd = destDir.standardizedFileURL
-                for item in staged {
-                    let dstPath = destStd.appendingPathComponent(item.match.meta.filename).path
+                for item in planned {
+                    let filename = item.srcURL.lastPathComponent
+                    let dstPath = destStd.appendingPathComponent(filename).path
                     let relPath: String? = dstPath.hasPrefix(rootPrefix) ? String(dstPath.dropFirst(rootPrefix.count)) : nil
                     manifest.upsertBlueprint(
-                        name: item.match.name,
-                        slug: item.match.meta.slug,
-                        filename: item.match.meta.filename,
+                        name: item.name,
+                        slug: item.slug,
+                        filename: filename,
                         relativePath: relPath,
                         payload: item.payload
                     )
                 }
                 let encoded = try manifest.encodedJSON()
                 try writeFileNoFollow(encoded, to: mURL, force: true)
-                print("Updated \(mURL.path)")
+                if !asJSON {
+                    print("Updated \(mURL.path)")
+                }
             }
         } catch {
             fputs("Copy failed: \(error.localizedDescription)\n", stderr)
             return 1
         }
-        print("You now own 100% of \(matches.count == 1 ? matches[0].meta.filename : "\(matches.count) blueprints") — reshape layout, shaders, and tokens freely.")
+        if asJSON {
+            let items: [[String: Any]] = planned.map { item in
+                [
+                    "name": item.name,
+                    "slug": item.slug,
+                    "kind": item.kind,
+                    "filename": item.srcURL.lastPathComponent,
+                    "destination": destDir.appendingPathComponent(item.srcURL.lastPathComponent).path,
+                    "sha256": ZeroKitManifest.sha256Hex(item.payload),
+                    "primitives": item.primitives
+                ]
+            }
+            let out: [String: Any] = ["dryRun": false, "destinationDir": destDir.path, "files": items]
+            if let d = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                print(s)
+            }
+        } else {
+            print("You now own 100% of \(planned.count == 1 ? planned[0].srcURL.lastPathComponent : "\(planned.count) files") — reshape layout, shaders, and tokens freely.")
+        }
         return 0
     }
 
@@ -519,11 +719,23 @@ extension ZeroKitCLI {
 
         guard args.count == 2, !args[0].hasPrefix("--"), !args[1].hasPrefix("--") else {
             fputs("Usage: swift run zerokit diff <Name|Slug> <LocalFile.swift>\n", stderr)
-            fputs("Example: swift run zerokit diff whiteboard ./Sources/MyApp/Blueprints/InfiniteCanvasWhiteboardBlueprint.swift\n", stderr)
+            fputs("Example: swift run zerokit diff slider ./Sources/MyApp/Blueprints/ZKSliderAtom.swift\n", stderr)
             return 2
         }
-        guard let match = resolveBlueprint(query: args[0], in: list) else {
-            fputs("Blueprint '\(args[0])' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+        let atomList = discoverAtoms()
+        let upstreamURL: URL
+        let upstreamFilename: String
+        if let bp = resolveBlueprint(query: args[0], in: list) {
+            upstreamURL = bp.url
+            upstreamFilename = bp.meta.filename
+        } else if let atom = resolveAtom(query: args[0], in: atomList) {
+            upstreamURL = atom.url
+            upstreamFilename = atom.meta.filename
+        } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Controls/ZeroKitComponents.swift")
+            upstreamFilename = "ZeroKitComponents.swift"
+        } else {
+            fputs("Atom or blueprint '\(args[0])' not found. Run `swift run zerokit atoms list` or `swift run zerokit blueprints list`.\n", stderr)
             return 2
         }
         let localPath = args[1]
@@ -533,7 +745,7 @@ extension ZeroKitCLI {
         }
         var st = stat()
         guard lstat(localPath, &st) == 0 else {
-            fputs("Local blueprint file not found: \(localPath)\n", stderr)
+            fputs("Local file not found: \(localPath)\n", stderr)
             return 2
         }
         guard (st.st_mode & S_IFMT) == S_IFREG else {
@@ -545,10 +757,10 @@ extension ZeroKitCLI {
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/diff")
         proc.arguments = [
             "-u",
-            "--label", "upstream/\(match.meta.filename)",
+            "--label", "upstream/\(upstreamFilename)",
             "--label", "local/\(URL(fileURLWithPath: localPath).lastPathComponent)",
             "--",
-            match.url.path,
+            upstreamURL.path,
             localPath
         ]
         let outPipe = Pipe()
@@ -561,7 +773,7 @@ extension ZeroKitCLI {
             let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             if proc.terminationStatus == 0 {
-                print("Identical to upstream \(match.meta.filename) (0 lines changed).")
+                print("Identical to upstream \(upstreamFilename) (0 lines changed).")
                 return 0
             } else if proc.terminationStatus == 1 {
                 if let text = String(data: outData, encoding: .utf8) {

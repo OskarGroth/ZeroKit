@@ -1774,6 +1774,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return true
     }
 
+    /// Optional Dynamic Type text scale override (primarily for deterministic testing & `ZeroKitControlContracts`).
+    public var textScaleOverride: Float? = nil
+
     /// Headless deterministic snapshot of the current controller at the current viewport & scale.
     public func captureHeadlessSnapshot(scaleOverride: Float? = nil, timeOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
         let scale = scaleOverride ?? currentBackingScale()
@@ -1783,7 +1786,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         compositor.atlas.beginFrame(now: now)
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let topSafe = max(safeAreaInsets.top, controller?.minimumTopSafeAreaPt ?? 0)
-        let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let systemTextScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         renderContext.followSystemAccent = followSystemAccent
         renderContext.beginFrame(
@@ -3077,28 +3081,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func cycleKeyboardFocus(backward: Bool) -> Bool {
         guard let scene = lastScene else { return false }
-        let minZ = activeModalMinZOrder
-        let focusable = scene.hitRegions.filter { r in
-            guard r.isEnabled else { return false }
-            if let minZ, r.zOrder < minZ { return false }
-            switch r.role {
-            case .button, .toggle, .toggleChip, .tab, .radioButton, .pageDot, .disclosure, .slider, .popUpButton, .textField, .textArea, .searchField, .menuItem, .link:
-                let rawBounds = r.screenBoundingRectPt
-                let b = r.clipRectPt.map { rawBounds.intersection($0) } ?? rawBounds
-                return !b.isNull && b.width >= 6 && b.height >= 6
-            default:
-                return false
-            }
-        }
-        guard !focusable.isEmpty else { return false }
-        let nextID: String
-        if let cur = focusedElementID, let idx = focusable.firstIndex(where: { $0.id == cur }) {
-            let nextIdx = backward
-                ? (idx - 1 + focusable.count) % focusable.count
-                : (idx + 1) % focusable.count
-            nextID = focusable[nextIdx].id
-        } else {
-            nextID = (backward ? focusable.last : focusable.first)!.id
+        guard let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+            in: scene,
+            currentID: focusedElementID,
+            backward: backward,
+            minZOrder: activeModalMinZOrder,
+            requireVisibleGeometry: true
+        ) else {
+            return false
         }
         setKeyboardFocus(to: nextID)
         _ = scrollElementToVisible(id: nextID)
@@ -3224,6 +3214,36 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     requestRender()
                     return
                 }
+            }
+        }
+        // Roving focus-group arrow / Home / End navigation (Base UI / WAI-ARIA composite widget contract)
+        if activeText == nil, let scene = lastScene, let fid = focusedElementID {
+            let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
+            let target: HitRegion?
+            switch event.keyCode {
+            case 123: // Left
+                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: activeModalMinZOrder)
+            case 124: // Right
+                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: activeModalMinZOrder)
+            case 126: // Up
+                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: activeModalMinZOrder)
+            case 125: // Down
+                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: activeModalMinZOrder)
+            case 115: // Home
+                target = ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: activeModalMinZOrder)
+            case 119: // End
+                target = ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: activeModalMinZOrder)
+            default:
+                target = nil
+            }
+            if let nextRegion = target {
+                setKeyboardFocus(to: nextRegion.id)
+                _ = scrollElementToVisible(id: nextRegion.id)
+                if nextRegion.role == .radioButton || nextRegion.role == .tab {
+                    controller?.handleAction(id: nextRegion.actionID, pointPt: nextRegion.screenCenterPt, modifiers: [], clickCount: 1)
+                }
+                requestRender(immediateWake: true)
+                return
             }
         }
         // Space or Return activates the keyboard-focused button/tab/toggle when not editing text

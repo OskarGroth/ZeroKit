@@ -235,7 +235,7 @@ public enum ZeroKitComponents {
         let fontSize: CGFloat = 12.5
         let symW: CGFloat = symbol != nil ? 16 : 0
         let availTextW = max(0, rectPt.width - 16 - symW)
-        let textW = min(availTextW, ctx.measureWidth(title, role: .medium, sizePt: fontSize, applyTextScale: false))
+        let textW = min(availTextW, ctx.measureWidth(title, role: .medium, sizePt: fontSize))
         let contentW = textW + symW
         let startX = max(rectPt.minX + 8, rectPt.midX - contentW * 0.5)
         let btnClip = clipPt.map { $0.intersection(rectPt) } ?? rectPt
@@ -251,7 +251,7 @@ public enum ZeroKitComponents {
                 layer: targetLayer
             )
         }
-        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15, applyTextScale: false))
+        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
         if availTextW >= 8 {
             ctx.drawText(
                 title,
@@ -262,7 +262,8 @@ public enum ZeroKitComponents {
                 color: textColor,
                 maxWidthPt: availTextW,
                 clipPt: btnClip,
-                layer: targetLayer
+                layer: targetLayer,
+                applyTextScale: true
             )
         }
 
@@ -326,7 +327,7 @@ public enum ZeroKitComponents {
             }
         }
 
-        let offTrack = ctx.isLightMode
+        let offTrack = pal.isLight
             ? SIMD4<Float>(0.78, 0.79, 0.82, 0.92 * alphaMul)
             : SIMD4<Float>(0.26, 0.27, 0.30, 0.92 * alphaMul)
         let onTrack = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, alphaMul)
@@ -365,6 +366,17 @@ public enum ZeroKitComponents {
 
     // MARK: - ZKSlider
 
+    /// Canonical knob width for `ZKSlider` so pointer mapping and knob rendering share identical geometry.
+    public static let sliderKnobWidthPt: CGFloat = 24
+
+    /// Inverse geometry helper matching `drawSlider` knob travel (`trackWidth - sliderKnobWidthPt`).
+    public static func sliderNormalizedValue(forPointerX xPt: CGFloat, trackRect: CGRect, knobWidthPt: CGFloat = sliderKnobWidthPt) -> Float {
+        let usable = max(1, trackRect.width - knobWidthPt)
+        let halfKnob = knobWidthPt * 0.5
+        let raw = (xPt - (trackRect.minX + halfKnob)) / usable
+        return Float(max(0.0, min(1.0, raw)))
+    }
+
     /// Draws a macOS 27 continuous/stepped capsule slider with fill track, glass-style elongated knob, and `AXRole.slider`.
     /// Returns the interactive track rect (in points) for pointer drag hit-testing.
     @discardableResult
@@ -395,29 +407,29 @@ public enum ZeroKitComponents {
         let alphaMul: Float = isDisabled ? 0.45 : 1.0
 
         let topY = rectPt.minY + 2
-        let valW = ctx.measureWidth(displayText, role: .mono, sizePt: 11.5, applyTextScale: false)
+        let valW = ctx.measureWidth(displayText, role: .mono, sizePt: 11.5)
         let sliderLabelMaxW = max(0, rectPt.width - valW - 10)
         if sliderLabelMaxW >= 8 {
-            ctx.drawText(label, xPt: Float(rectPt.minX), yPt: Float(topY), role: .medium, sizePt: 12.5, color: SIMD4(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul), maxWidthPt: sliderLabelMaxW, clipPt: clipPt, layer: targetLayer)
+            ctx.drawText(label, xPt: Float(rectPt.minX), yPt: Float(topY), role: .medium, sizePt: 12.5, color: SIMD4(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul), maxWidthPt: sliderLabelMaxW, clipPt: clipPt, layer: targetLayer, applyTextScale: true)
         }
-        ctx.drawText(displayText, xPt: Float(rectPt.maxX - valW), yPt: Float(topY + 1), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clipPt, layer: targetLayer)
+        ctx.drawText(displayText, xPt: Float(rectPt.maxX - valW), yPt: Float(topY + 1), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clipPt, layer: targetLayer, applyTextScale: true)
 
         let trackH: CGFloat = 6
-        let knobW: CGFloat = 24
+        let knobW: CGFloat = sliderKnobWidthPt
         let knobH: CGFloat = 16
         let trackY = rectPt.maxY - knobH * 0.5 - trackH * 0.5 - 2
         let trackRect = CGRect(x: rectPt.minX, y: trackY, width: rectPt.width, height: trackH)
-        let trackBg = ctx.isLightMode
+        let trackBg = pal.isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.12 * alphaMul)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.14 * alphaMul)
         ctx.addRect(trackRect, radiusPt: Float(trackH * 0.5), fill: trackBg, clipPt: clipPt, layer: targetLayer)
 
-        let fillW = max(trackH, trackRect.width * CGFloat(norm))
+        let usable = max(0, trackRect.width - knobW)
+        let knobX = trackRect.minX + usable * CGFloat(norm)
+        let fillW = max(trackH, (knobX + knobW * 0.5) - trackRect.minX)
         let fillRect = CGRect(x: trackRect.minX, y: trackRect.minY, width: min(trackRect.width, fillW), height: trackH)
         ctx.addRect(fillRect, radiusPt: Float(trackH * 0.5), fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, alphaMul), clipPt: clipPt, layer: targetLayer)
 
-        let usable = max(0, trackRect.width - knobW)
-        let knobX = trackRect.minX + usable * CGFloat(norm)
         let knobRect = CGRect(x: knobX, y: trackRect.midY - knobH * 0.5, width: knobW, height: knobH)
         ctx.addSoftShadow(knobRect, radiusPt: Float(knobH * 0.5), sigmaPt: isDragging ? 7 : 4, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.24 * alphaMul), clipPt: clipPt, layer: targetLayer)
         let knobFill = SIMD4<Float>(1, 1, 1, (isDragging ? 0.92 : 0.98) * alphaMul)
@@ -434,7 +446,9 @@ public enum ZeroKitComponents {
             value: displayText,
             isFocused: isFocused,
             isEnabled: !isDisabled,
-            cursor: isDisabled ? .arrow : .pointingHand
+            cursor: isDisabled ? .arrow : .pointingHand,
+            numericValue: Double(safeVal),
+            numericRange: lo...hi
         ))
         return trackRect
     }
@@ -479,7 +493,7 @@ public enum ZeroKitComponents {
         ctx.addRect(pillRect, radiusPt: innerR, fill: pal.surfaceElevated, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: targetLayer)
 
         let fontSize: CGFloat = 12
-        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15, applyTextScale: false))
+        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
         for (i, option) in options.enumerated() {
             let itemID = "\(id)_\(i)"
             let segRect = CGRect(x: rectPt.minX + pad + segW * CGFloat(i), y: rectPt.minY + pad, width: segW, height: pillRect.height)
@@ -487,7 +501,7 @@ public enum ZeroKitComponents {
             let isHov = (hoveredID == itemID)
             let textCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
             let availSegW = max(0, segRect.width - 8)
-            let tw = min(availSegW, ctx.measureWidth(option, role: isSel ? .semibold : .medium, sizePt: fontSize, applyTextScale: false))
+            let tw = min(availSegW, ctx.measureWidth(option, role: isSel ? .semibold : .medium, sizePt: fontSize))
             if availSegW >= 6 {
                 let segClip = clipPt.map { $0.intersection(segRect) } ?? segRect
                 ctx.drawText(
@@ -499,7 +513,8 @@ public enum ZeroKitComponents {
                     color: textCol,
                     maxWidthPt: availSegW,
                     clipPt: segClip,
-                    layer: targetLayer
+                    layer: targetLayer,
+                    applyTextScale: true
                 )
             }
             ctx.registerHit(HitRegion(
@@ -509,9 +524,11 @@ public enum ZeroKitComponents {
                 zOrder: zOrder,
                 role: .radioButton,
                 label: option,
+                groupID: id,
                 isSelected: isSel,
                 isFocused: focusedID == itemID,
-                cursor: .pointingHand
+                cursor: .pointingHand,
+                focusGroupID: id
             ))
         }
     }
@@ -539,7 +556,7 @@ public enum ZeroKitComponents {
         ctx.addRect(rectPt, radiusPt: radius, fill: fill, border: pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
 
         let fontSize: CGFloat = 12.5
-        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15, applyTextScale: false))
+        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
         ctx.drawText(
             selectedValue,
             xPt: Float(rectPt.minX + 10),
@@ -549,7 +566,8 @@ public enum ZeroKitComponents {
             color: pal.textPrimary,
             maxWidthPt: max(20, rectPt.width - 34),
             clipPt: clipPt,
-            layer: targetLayer
+            layer: targetLayer,
+            applyTextScale: true
         )
         ctx.drawSymbol(
             "chevron.up.chevron.down",
@@ -634,7 +652,8 @@ public enum ZeroKitComponents {
             value: isExpanded ? "Expanded" : "Collapsed",
             isSelected: isExpanded,
             isFocused: isFocused,
-            cursor: .pointingHand
+            cursor: .pointingHand,
+            isExpanded: isExpanded
         ))
 
         if t > 0.02 {
@@ -678,13 +697,14 @@ public enum ZeroKitComponents {
         let padX: CGFloat = 10
         let innerRect = CGRect(x: rectPt.minX + padX, y: rectPt.minY + 4, width: max(12, rectPt.width - padX * 2), height: max(12, rectPt.height - 8))
         let fontSize: CGFloat = 13
-        let lineH = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2, applyTextScale: false)
+        let scaledFontSize = CGFloat(ctx.scaledPt(Float(fontSize)))
+        let lineH = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2)
         let textY = Float(rectPt.midY) - lineH * 0.5 + 1
         let layout = TextEditorLayout.compute(
             text: editor.text,
             atlas: ctx.atlas,
             role: .regular,
-            fontSizePt: fontSize,
+            fontSizePt: scaledFontSize,
             lineHeightPt: lineH,
             maxWidthPt: Float(innerRect.width),
             multiline: false
@@ -694,7 +714,7 @@ public enum ZeroKitComponents {
         let scrollOffsetX = CGFloat(editor.scrollX.isFinite ? max(0, editor.scrollX) : 0)
         let textOriginX = innerRect.minX - scrollOffsetX
         if editor.text.isEmpty && !placeholder.isEmpty {
-            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer)
+            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
         } else {
             // Selection highlight
             if isFocused, !editor.selectionUTF16.isEmpty {
@@ -709,19 +729,26 @@ public enum ZeroKitComponents {
                 )
                 ctx.addRect(selRect, radiusPt: 2, fill: selFill, clipPt: textClip, layer: targetLayer)
             }
-            ctx.drawText(editor.text, xPt: Float(textOriginX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textPrimary, clipPt: textClip, layer: targetLayer)
+            ctx.drawText(editor.text, xPt: Float(textOriginX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
 
-            // IME marked text underline
+            // IME marked text multi-clause underlines
             if isFocused, let marked = editor.markedRangeUTF16, !marked.isEmpty {
-                let m0 = layout.caretPoint(forUTF16: marked.lowerBound, atlas: ctx.atlas)
-                let m1 = layout.caretPoint(forUTF16: marked.upperBound, atlas: ctx.atlas)
-                let ul = CGRect(
-                    x: textOriginX + CGFloat(min(m0.xPt, m1.xPt)),
-                    y: CGFloat(textY + m0.yPt + lineH - 1),
-                    width: max(2, CGFloat(abs(m1.xPt - m0.xPt))),
-                    height: 1.5
-                )
-                ctx.addRect(ul, radiusPt: 0.5, fill: pal.accent, clipPt: textClip, layer: targetLayer)
+                let clauses: [(range: Range<Int>, active: Bool)] = editor.markedClauses.isEmpty
+                    ? [(marked, true)]
+                    : editor.markedClauses.map { ((marked.lowerBound + $0.relativeUTF16Range.lowerBound)..<(marked.lowerBound + $0.relativeUTF16Range.upperBound), $0.isActive) }
+                for clause in clauses {
+                    let m0 = layout.caretPoint(forUTF16: clause.range.lowerBound, atlas: ctx.atlas)
+                    let m1 = layout.caretPoint(forUTF16: clause.range.upperBound, atlas: ctx.atlas)
+                    let thick: CGFloat = clause.active ? 2.0 : 1.0
+                    let col = clause.active ? pal.accent : SIMD4<Float>(pal.textSecondary.x, pal.textSecondary.y, pal.textSecondary.z, 0.6)
+                    let ul = CGRect(
+                        x: textOriginX + CGFloat(min(m0.xPt, m1.xPt)),
+                        y: CGFloat(textY + m0.yPt + lineH) - thick,
+                        width: max(2, CGFloat(abs(m1.xPt - m0.xPt))),
+                        height: thick
+                    )
+                    ctx.addRect(ul, radiusPt: 0.5, fill: col, clipPt: textClip, layer: targetLayer)
+                }
             }
         }
 

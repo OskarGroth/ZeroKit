@@ -732,8 +732,13 @@ public struct TextEditorState: Equatable, Sendable {
             let s = lineStartOffset(for: selectionUTF16.lowerBound, layout: layout)
             insertText("", replacementRangeUTF16: s..<selectionUTF16.upperBound, now: now)
         case .deleteToEndOfLine, .deleteToEndOfParagraph:
-            let e = lineEndOffset(for: selectionUTF16.upperBound, layout: layout)
-            let range = selectionUTF16.lowerBound..<max(selectionUTF16.upperBound, e)
+            let range: Range<Int>
+            if !selectionUTF16.isEmpty {
+                range = selectionUTF16
+            } else {
+                let e = lineEndOffset(for: selectionUTF16.lowerBound, layout: layout)
+                range = selectionUTF16.lowerBound..<max(selectionUTF16.lowerBound, e)
+            }
             if !range.isEmpty {
                 killBuffer = substring(inUTF16Range: range)
                 insertText("", replacementRangeUTF16: range, now: now)

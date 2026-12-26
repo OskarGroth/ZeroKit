@@ -1167,7 +1167,18 @@ public final class RenderContext {
 
     public var currentHitRegions: [HitRegion] { hitRegions }
 
+    private var suppressHitsDepth: Int = 0
+
+    /// Executes `body` while suppressing all `registerHit` emissions (e.g. during modal/popover exit fades
+    /// so dismissing overlays can animate visually at 120 Hz without intercepting pointer clicks or focus).
+    public func withHitsDisabled(_ body: () -> Void) {
+        suppressHitsDepth += 1
+        defer { suppressHitsDepth = max(0, suppressHitsDepth - 1) }
+        body()
+    }
+
     public func registerHit(_ region: HitRegion) {
+        guard suppressHitsDepth == 0 else { return }
         let effectiveClip: CGRect?
         if let activeClip = activeClipPt {
             if let regClip = region.clipRectPt {
@@ -1217,7 +1228,12 @@ public final class RenderContext {
             localClipRectPt: translatedLocalClip,
             focusRingCornerRadiusPt: region.focusRingCornerRadiusPt,
             suppressDefaultFocusRing: suppressRing,
-            focusRingLayer: capturedFocusLayer
+            focusRingLayer: capturedFocusLayer,
+            focusGroupID: region.focusGroupID.map { p.isEmpty ? $0 : (p + $0) },
+            numericValue: region.numericValue,
+            numericRange: region.numericRange,
+            isExpanded: region.isExpanded,
+            isInvalid: region.isInvalid
         ))
     }
 
@@ -1740,7 +1756,12 @@ public final class RenderContext {
                     localClipRectPt: finalLocalClipPt,
                     focusRingCornerRadiusPt: h.focusRingCornerRadiusPt,
                     suppressDefaultFocusRing: h.suppressDefaultFocusRing,
-                    focusRingLayer: h.focusRingLayer
+                    focusRingLayer: h.focusRingLayer,
+                    focusGroupID: h.focusGroupID,
+                    numericValue: h.numericValue,
+                    numericRange: h.numericRange,
+                    isExpanded: h.isExpanded,
+                    isInvalid: h.isInvalid
                 )
             }
         }

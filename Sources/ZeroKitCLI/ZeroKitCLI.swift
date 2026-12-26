@@ -29,6 +29,10 @@ struct ZeroKitCLI {
             printChecklist()
         case "docs":
             printDocs(topic: args.dropFirst().first)
+        case "verify":
+            exit(runVerify(Array(args.dropFirst())))
+        case "atoms":
+            exit(runAtoms(Array(args.dropFirst())))
         case "blueprints":
             exit(runBlueprints(Array(args.dropFirst())))
         default:
@@ -44,13 +48,119 @@ struct ZeroKitCLI {
 
         Commands:
           swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
-          swift run zerokit add <Name|Slug> [<Name|Slug> ...] [<DestDir>] [--force]   (omitting <DestDir> reads blueprintsDir from zerokit.json)
-          swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all blueprints in zerokit.json)
+          swift run zerokit add <Atom|Blueprint> [...] [<DestDir>] [--force] [--dry-run] [--json]
+          swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all tracked files in zerokit.json)
+          swift run zerokit atoms [list [--json]]
+          swift run zerokit verify [<ProjectDir>] [--json]                            (runs swift test + --agent-inspect --assert-invariants)
           swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
           swift run zerokit checklist
         """)
+    }
+
+    // MARK: - Executable Project Verification (`zerokit verify`)
+
+    static func runVerify(_ args: [String]) -> Int32 {
+        var asJSON = false
+        var projectDirArg: String? = nil
+        for a in args {
+            if a == "--json" {
+                asJSON = true
+            } else if a.hasPrefix("--") {
+                fputs("Unknown option '\(a)'.\n", stderr)
+                return 2
+            } else if projectDirArg == nil {
+                projectDirArg = a
+            } else {
+                fputs("Usage: swift run zerokit verify [<ProjectDir>] [--json]\n", stderr)
+                return 2
+            }
+        }
+        let targetDir = projectDirArg.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true).standardizedFileURL
+        let manifestURL = targetDir.appendingPathComponent(ZeroKitManifest.filename)
+        let manifest = ZeroKitManifest.load(from: manifestURL)
+
+        func runShell(_ executable: String, _ arguments: [String], cwd: URL) -> (exitCode: Int32, stdout: String, stderr: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: executable)
+            p.arguments = arguments
+            p.currentDirectoryURL = cwd
+            let outP = Pipe()
+            let errP = Pipe()
+            p.standardOutput = outP
+            p.standardError = errP
+            do {
+                try p.run()
+                let group = DispatchGroup()
+                var outD = Data()
+                var errD = Data()
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    outD = outP.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    errD = errP.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                p.waitUntilExit()
+                group.wait()
+                return (p.terminationStatus, String(data: outD, encoding: .utf8) ?? "", String(data: errD, encoding: .utf8) ?? "")
+            } catch {
+                return (1, "", error.localizedDescription)
+            }
+        }
+
+        var steps: [[String: Any]] = []
+        var allPassed = true
+
+        // 1. Run `swift test` in targetDir
+        let testRes = runShell("/usr/bin/env", ["swift", "test"], cwd: targetDir)
+        let testOK = (testRes.exitCode == 0)
+        if !testOK { allPassed = false }
+        steps.append([
+            "step": "swift_test",
+            "passed": testOK,
+            "exitCode": Int(testRes.exitCode),
+            "tail": String((testOK ? testRes.stdout : (testRes.stdout + "\n" + testRes.stderr)).suffix(600))
+        ])
+
+        // 2. If `zerokit.json` names a macOS app executable, run `--agent-inspect --assert-invariants`
+        if let m = manifest, m.platform != "ios" {
+            let inspectRes = runShell("/usr/bin/env", ["swift", "run", m.appName, "--agent-inspect", "--assert-invariants"], cwd: targetDir)
+            let inspectOK = (inspectRes.exitCode == 0)
+            if !inspectOK { allPassed = false }
+            steps.append([
+                "step": "agent_inspect",
+                "appName": m.appName,
+                "passed": inspectOK,
+                "exitCode": Int(inspectRes.exitCode),
+                "tail": String((inspectOK ? inspectRes.stdout : (inspectRes.stderr + "\n" + inspectRes.stdout)).suffix(600))
+            ])
+        }
+
+        if asJSON {
+            let payload: [String: Any] = [
+                "projectDir": targetDir.path,
+                "passed": allPassed,
+                "steps": steps
+            ]
+            if let d = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                print(s)
+            }
+        } else {
+            print("ZeroKit Verify (\(targetDir.lastPathComponent)): \(allPassed ? "PASS" : "FAIL")")
+            for s in steps {
+                let name = s["step"] as? String ?? "step"
+                let ok = (s["passed"] as? Bool) == true
+                print("  [\(ok ? "PASS" : "FAIL")] \(name)")
+            }
+        }
+        return allPassed ? 0 : 1
     }
 
     // MARK: - Repo Root Discovery (Works from Package Root, Subdirectory, ZEROKIT_ROOT, or Installed Binary)
@@ -251,7 +361,7 @@ struct ZeroKitCLI {
             print("""
             ZeroKit Quickstart (Kit, Not Framework)
             ---------------------------------------
-            Package.swift (`// swift-tools-version: 5.10`, macOS 14+ / iOS 17+):
+            Package.swift (`// swift-tools-version: 6.0`, macOS 14+ / iOS 17+):
               platforms: [.macOS(.v14), .iOS(.v17)]
               dependencies: [.package(path: "/path/to/ZeroKit")] // or Git URL
               targets: [

@@ -45,11 +45,23 @@ public final class VideoTextureProvider: @unchecked Sendable {
     }
 
     @MainActor
+    private final class WeakItemBox {
+        weak var item: AVPlayerItem?
+        init(_ item: AVPlayerItem) { self.item = item }
+    }
+
+    @MainActor
     private final class Slot {
         let id: String
-        let player: AVQueuePlayer
-        let looper: AVPlayerLooper
+        let player: AVPlayer
+        let looper: AVPlayerLooper?
+        let ownsPlayback: Bool
+        let isLooping: Bool
+        let isMuted: Bool
+        var suppressesPlayerRendering: Bool
+        private var externalItem: AVPlayerItem?
         private var outputsByItem: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
+        private var attachedItems: [ObjectIdentifier: WeakItemBox] = [:]
         var latestY: CVMetalTexture?
         var latestCbCr: CVMetalTexture?
         var latestWidth: Int = 0
@@ -59,11 +71,19 @@ public final class VideoTextureProvider: @unchecked Sendable {
         var isPausedByOffscreen: Bool = false
 
         var isFailed: Bool {
-            looper.status == .failed || player.currentItem?.status == .failed
+            if let looper, looper.status == .failed { return true }
+            if let current = player.currentItem {
+                return current.status == .failed
+            }
+            return externalItem?.status == .failed
         }
 
         var isActivelyPlaying: Bool {
-            !isPausedByVisibility && !isPausedByOffscreen && !isFailed
+            guard !isPausedByVisibility && !isPausedByOffscreen && !isFailed else { return false }
+            if !ownsPlayback || !isLooping {
+                return player.timeControlStatus != .paused
+            }
+            return true
         }
 
         private static let pixelBufferAttributes: [String: Any] = [
@@ -71,34 +91,70 @@ public final class VideoTextureProvider: @unchecked Sendable {
             kCVPixelBufferMetalCompatibilityKey as String: true
         ]
 
-        init(id: String, url: URL) {
+        init(id: String, url: URL, loop: Bool = true, isMuted: Bool = true) {
             self.id = id
+            self.ownsPlayback = true
+            self.isLooping = loop
+            self.isMuted = isMuted
+            self.suppressesPlayerRendering = true
             let templateItem = AVPlayerItem(url: url)
-            let queuePlayer = AVQueuePlayer()
-            queuePlayer.isMuted = true
-            queuePlayer.actionAtItemEnd = .advance
-            queuePlayer.automaticallyWaitsToMinimizeStalling = false
-            self.looper = AVPlayerLooper(player: queuePlayer, templateItem: templateItem)
-            self.player = queuePlayer
-
-            for loopItem in looper.loopingPlayerItems {
-                _ = ensureOutput(for: loopItem)
-            }
-            if let current = queuePlayer.currentItem {
-                _ = ensureOutput(for: current)
+            if loop {
+                let queuePlayer = AVQueuePlayer()
+                queuePlayer.isMuted = isMuted
+                queuePlayer.actionAtItemEnd = .advance
+                queuePlayer.automaticallyWaitsToMinimizeStalling = false
+                let looper = AVPlayerLooper(player: queuePlayer, templateItem: templateItem)
+                self.looper = looper
+                self.player = queuePlayer
+                for loopItem in looper.loopingPlayerItems {
+                    _ = ensureOutput(for: loopItem)
+                }
+                if let current = queuePlayer.currentItem {
+                    _ = ensureOutput(for: current)
+                }
+            } else {
+                let singlePlayer = AVPlayer(playerItem: templateItem)
+                singlePlayer.isMuted = isMuted
+                singlePlayer.actionAtItemEnd = .pause
+                singlePlayer.automaticallyWaitsToMinimizeStalling = false
+                self.looper = nil
+                self.player = singlePlayer
+                self.externalItem = templateItem
+                _ = ensureOutput(for: templateItem)
             }
         }
 
+        init(id: String, externalPlayer: AVPlayer, item: AVPlayerItem, suppressesPlayerRendering: Bool = true) {
+            self.id = id
+            self.ownsPlayback = false
+            self.isLooping = false
+            self.isMuted = externalPlayer.isMuted
+            self.suppressesPlayerRendering = suppressesPlayerRendering
+            self.player = externalPlayer
+            self.looper = nil
+            self.externalItem = item
+            _ = ensureOutput(for: item, suppressesPlayerRendering: suppressesPlayerRendering)
+        }
+
+        func updateExternalItem(_ item: AVPlayerItem, suppressesPlayerRendering: Bool) {
+            self.externalItem = item
+            self.suppressesPlayerRendering = suppressesPlayerRendering
+            _ = ensureOutput(for: item, suppressesPlayerRendering: suppressesPlayerRendering)
+        }
+
         @discardableResult
-        func ensureOutput(for item: AVPlayerItem) -> AVPlayerItemVideoOutput {
+        func ensureOutput(for item: AVPlayerItem, suppressesPlayerRendering: Bool? = nil) -> AVPlayerItemVideoOutput {
+            let suppress = suppressesPlayerRendering ?? self.suppressesPlayerRendering
             let key = ObjectIdentifier(item)
-            if let existing = outputsByItem[key] {
+            if let existing = outputsByItem[key], attachedItems[key]?.item === item {
+                existing.suppressesPlayerRendering = suppress
                 return existing
             }
             let output = AVPlayerItemVideoOutput(pixelBufferAttributes: Self.pixelBufferAttributes)
-            output.suppressesPlayerRendering = true
+            output.suppressesPlayerRendering = suppress
             item.add(output)
             outputsByItem[key] = output
+            attachedItems[key] = WeakItemBox(item)
             return output
         }
 
@@ -106,7 +162,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if let current = player.currentItem {
                 return ensureOutput(for: current)
             }
-            if let first = looper.loopingPlayerItems.first {
+            if let externalItem {
+                return ensureOutput(for: externalItem)
+            }
+            if let first = looper?.loopingPlayerItems.first {
                 return ensureOutput(for: first)
             }
             return nil
@@ -117,29 +176,49 @@ public final class VideoTextureProvider: @unchecked Sendable {
         }
 
         func play() {
-            guard isActivelyPlaying else { return }
+            guard ownsPlayback, !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
             player.play()
         }
 
         func pause() {
+            guard ownsPlayback else { return }
             player.pause()
         }
 
         func stop() {
-            player.pause()
-            // Remove outputs BEFORE disableLooping() clears looper.loopingPlayerItems!
-            for item in looper.loopingPlayerItems {
-                if let output = outputsByItem.removeValue(forKey: ObjectIdentifier(item)) {
+            if ownsPlayback {
+                player.pause()
+            }
+            // Remove outputs from EVERY item we ever attached to BEFORE disabling looper.
+            for (key, output) in outputsByItem {
+                if let item = attachedItems[key]?.item {
                     item.remove(output)
                 }
+            }
+            if let looper {
+                for item in looper.loopingPlayerItems {
+                    if let output = outputsByItem.removeValue(forKey: ObjectIdentifier(item)) {
+                        item.remove(output)
+                    }
+                }
+            }
+            if let ext = externalItem,
+               let output = outputsByItem.removeValue(forKey: ObjectIdentifier(ext)) {
+                ext.remove(output)
             }
             if let current = player.currentItem,
                let output = outputsByItem.removeValue(forKey: ObjectIdentifier(current)) {
                 current.remove(output)
             }
             outputsByItem.removeAll()
-            looper.disableLooping()
-            player.removeAllItems()
+            attachedItems.removeAll()
+            looper?.disableLooping()
+            if ownsPlayback, let q = player as? AVQueuePlayer {
+                q.removeAllItems()
+            } else if ownsPlayback {
+                player.replaceCurrentItem(with: nil)
+            }
+            externalItem = nil
             latestY = nil
             latestCbCr = nil
         }
@@ -213,7 +292,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
     public func setSlotOffscreenPaused(_ slotKey: String, paused: Bool) {
         guard let slot = slots[slotKey], slot.isPausedByOffscreen != paused else { return }
         slot.isPausedByOffscreen = paused
-        if slot.isActivelyPlaying { slot.play() } else { slot.pause() }
+        if !paused { slot.play() } else { slot.pause() }
     }
 
     /// Returns `true` only when at least one active video slot has a newly decoded frame ready
@@ -255,19 +334,49 @@ public final class VideoTextureProvider: @unchecked Sendable {
     }
 
     @MainActor
-    public func start(slotKey: String, mediaID: String, url: URL) {
-        if let existing = slots[slotKey], existing.id == mediaID {
+    public func player(for slotKey: String) -> AVPlayer? {
+        slots[slotKey]?.player
+    }
+
+    @MainActor
+    public func start(slotKey: String, mediaID: String, url: URL, loop: Bool = true, isMuted: Bool = true) {
+        if let existing = slots[slotKey],
+           existing.id == mediaID,
+           existing.ownsPlayback,
+           existing.isLooping == loop,
+           existing.isMuted == isMuted {
             existing.isPausedByVisibility = !isWindowVisible
             if isWindowVisible { existing.play() }
             return
         }
         stop(slotKey: slotKey)
-        let slot = Slot(id: mediaID, url: url)
+        let slot = Slot(id: mediaID, url: url, loop: loop, isMuted: isMuted)
         slot.isPausedByVisibility = !isWindowVisible
         slots[slotKey] = slot
         if isWindowVisible {
             slot.play()
         }
+    }
+
+    /// Attaches a zero-copy `420v` NV12 `AVPlayerItemVideoOutput` directly onto a caller-owned `AVPlayer` and
+    /// `AVPlayerItem` so interactive / seekable / audio-enabled video pages render straight into Metal with zero
+    /// `AVPlayerLayer` subviews and without fighting caller playback controls.
+    @MainActor
+    public func attachExternal(
+        slotKey: String,
+        mediaID: String,
+        player: AVPlayer,
+        item: AVPlayerItem,
+        suppressesPlayerRendering: Bool = true
+    ) {
+        if let existing = slots[slotKey], existing.id == mediaID, !existing.ownsPlayback, existing.player === player {
+            existing.updateExternalItem(item, suppressesPlayerRendering: suppressesPlayerRendering)
+            return
+        }
+        stop(slotKey: slotKey)
+        let slot = Slot(id: mediaID, externalPlayer: player, item: item, suppressesPlayerRendering: suppressesPlayerRendering)
+        slot.isPausedByVisibility = !isWindowVisible
+        slots[slotKey] = slot
     }
 
     @MainActor
@@ -307,36 +416,19 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if itemTime.isValid,
                output.hasNewPixelBuffer(forItemTime: itemTime),
                let pixelBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil),
-               CVPixelBufferGetPlaneCount(pixelBuffer) >= 2 {
-                let yW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
-                let yH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
-                let uvW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 1)
-                let uvH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 1)
-                if yW > 0, yH > 0, uvW > 0, uvH > 0 {
-                    var cvY: CVMetalTexture?
-                    var cvCbCr: CVMetalTexture?
-                    let s0 = CVMetalTextureCacheCreateTextureFromImage(
-                        kCFAllocatorDefault, cache, pixelBuffer, nil,
-                        .r8Unorm, yW, yH, 0, &cvY
-                    )
-                    let s1 = CVMetalTextureCacheCreateTextureFromImage(
-                        kCFAllocatorDefault, cache, pixelBuffer, nil,
-                        .rg8Unorm, uvW, uvH, 1, &cvCbCr
-                    )
-                    if s0 == kCVReturnSuccess, s1 == kCVReturnSuccess, let y = cvY, let uv = cvCbCr {
-                        slot.latestY = y
-                        slot.latestCbCr = uv
-                        slot.latestWidth = yW
-                        slot.latestHeight = yH
-                        if slot.firstFrameAt == nil {
-                            slot.firstFrameAt = CFAbsoluteTimeGetCurrent()
-                        }
-                        framesSinceFlush += 1
-                        if framesSinceFlush >= 60 {
-                            framesSinceFlush = 0
-                            CVMetalTextureCacheFlush(cache, 0)
-                        }
-                    }
+               let wrapped = textures(from: pixelBuffer),
+               wrapped.retainedRefs.count >= 2 {
+                slot.latestY = (wrapped.retainedRefs[0] as! CVMetalTexture)
+                slot.latestCbCr = (wrapped.retainedRefs[1] as! CVMetalTexture)
+                slot.latestWidth = wrapped.width
+                slot.latestHeight = wrapped.height
+                if slot.firstFrameAt == nil {
+                    slot.firstFrameAt = CFAbsoluteTimeGetCurrent()
+                }
+                framesSinceFlush += 1
+                if framesSinceFlush >= 60 {
+                    framesSinceFlush = 0
+                    CVMetalTextureCacheFlush(cache, 0)
                 }
             }
         }

@@ -28,8 +28,14 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     public private(set) var editorState: TextEditorState
     public private(set) var isEditing: Bool = false
     public private(set) var horizontalScrollPt: CGFloat = 0
+    public private(set) var verticalScrollPt: CGFloat = 0
+    public var lineHeightMultiplier: CGFloat = 1.35
+    public private(set) var lastLayout: TextEditorLayout?
     public private(set) var lastTextAreaRectPt: CGRect = .zero
     public private(set) var lastFieldRectPt: CGRect = .zero
+
+    /// Whether wrapped multiline CoreText layout is active (`allowsNewlines && !isSecure`).
+    public var isMultiline: Bool { allowsNewlines && !isSecure }
 
     public weak var canvasView: ZeroKitCanvasView?
     private weak var cachedAtlas: GlyphAtlas?
@@ -76,6 +82,10 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         if editorState.text != newText {
             editorState.setText(newText, selectAll: false)
             horizontalScrollPt = 0
+            verticalScrollPt = 0
+            editorState.scrollX = 0
+            editorState.scrollY = 0
+            lastLayout = nil
         }
     }
 
@@ -111,9 +121,43 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         editorState.perform(.selectAll)
         editorState.perform(.deleteBackward)
         horizontalScrollPt = 0
+        verticalScrollPt = 0
+        editorState.scrollX = 0
+        editorState.scrollY = 0
+        lastLayout = nil
         if editorState.text != prev {
             onTextChanged?(editorState.text)
         }
+        canvasView?.requestRender(immediateWake: true)
+    }
+
+    /// Computes wrapped CoreText layout height for `widthPt` (useful for auto-growing multiline composers).
+    public func contentHeightPt(forWidth widthPt: CGFloat, atlas: GlyphAtlas? = nil) -> CGFloat {
+        guard let resolvedAtlas = atlas ?? cachedAtlas ?? canvasView?.compositor.atlas else {
+            return ceil(fontSizePt * lineHeightMultiplier)
+        }
+        let lh = resolvedAtlas.lineHeight(role: fontRole, sizePt: fontSizePt, multiplier: lineHeightMultiplier)
+        let layout = TextEditorLayout.compute(
+            text: displayString,
+            atlas: resolvedAtlas,
+            role: fontRole,
+            fontSizePt: fontSizePt,
+            lineHeightPt: lh,
+            maxWidthPt: Float(max(24, widthPt)),
+            multiline: isMultiline
+        )
+        return CGFloat(max(lh, layout.totalHeightPt))
+    }
+
+    /// Scrolls a multiline field vertically by `deltaY` points (matching macOS natural scroll convention where
+    /// negative `deltaY` scrolls down toward later lines).
+    public func handleVerticalScroll(deltaY: Float) {
+        guard isMultiline, lastTextAreaRectPt.height > 4 else { return }
+        let layout = currentLayout(forWidth: lastTextAreaRectPt.width)
+        let totalH = layout?.totalHeightPt ?? Float(lastTextAreaRectPt.height)
+        let maxY = max(0, totalH - Float(lastTextAreaRectPt.height))
+        editorState.scrollY = max(0, min(maxY, editorState.scrollY - deltaY))
+        verticalScrollPt = CGFloat(editorState.scrollY)
         canvasView?.requestRender(immediateWake: true)
     }
 
@@ -176,12 +220,45 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         return CTLineCreateWithAttributedString(attr)
     }
 
+    private func resolvedAtlas() -> GlyphAtlas? {
+        cachedAtlas ?? canvasView?.compositor.atlas
+    }
+
+    private func currentLayout(forWidth widthPt: CGFloat? = nil) -> TextEditorLayout? {
+        guard let atlas = resolvedAtlas() else { return nil }
+        let w = max(24, Float(widthPt ?? (lastTextAreaRectPt.width > 12 ? lastTextAreaRectPt.width : 320)))
+        let shown = displayString
+        let lh = atlas.lineHeight(role: fontRole, sizePt: fontSizePt, multiplier: lineHeightMultiplier)
+        if let cached = lastLayout,
+           cached.sourceText.utf16.elementsEqual(shown.utf16),
+           abs(cached.maxWidthPt - w) < 0.5,
+           cached.role == fontRole,
+           abs(cached.fontSizePt - fontSizePt) < 0.01,
+           abs(cached.lineHeightPt - lh) < 0.01 {
+            return cached
+        }
+        let computed = TextEditorLayout.compute(
+            text: shown,
+            atlas: atlas,
+            role: fontRole,
+            fontSizePt: fontSizePt,
+            lineHeightPt: lh,
+            maxWidthPt: w,
+            multiline: isMultiline
+        )
+        lastLayout = computed
+        return computed
+    }
+
     public func xOffsetPt(forUTF16Index utf16Index: Int) -> CGFloat {
         let dispIdx = displayUTF16Index(forPlainUTF16: utf16Index)
         let disp = displayString
         let nsLen = (disp as NSString).length
         let clamped = max(0, min(nsLen, dispIdx))
-        if let atlas = cachedAtlas ?? canvasView?.compositor.atlas {
+        if let atlas = resolvedAtlas() {
+            if isMultiline, let layout = currentLayout() {
+                return CGFloat(layout.caretPoint(forUTF16: clamped, atlas: atlas).xPt)
+            }
             return atlas.xOffset(in: disp, utf16Index: clamped, role: fontRole, sizePt: fontSizePt)
         }
         let line = makeCTLine()
@@ -189,11 +266,18 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     private func utf16Index(atViewPoint pt: CGPoint) -> Int {
+        let nsLen = (editorState.text as NSString).length
+        if isMultiline, let atlas = resolvedAtlas(), let layout = currentLayout() {
+            let localX = max(0, pt.x - lastTextAreaRectPt.minX + horizontalScrollPt)
+            let localY = max(0, pt.y - lastTextAreaRectPt.minY + verticalScrollPt)
+            let rawDisp = layout.utf16Offset(atLocalPoint: CGPoint(x: localX, y: localY), atlas: atlas)
+            let plain = plainUTF16Index(forDisplayUTF16: rawDisp)
+            return max(0, min(nsLen, plain))
+        }
         let localX = max(0, pt.x - lastTextAreaRectPt.minX + horizontalScrollPt)
         let disp = displayString
-        let nsLen = (editorState.text as NSString).length
         let rawDisp: Int
-        if let atlas = cachedAtlas ?? canvasView?.compositor.atlas {
+        if let atlas = resolvedAtlas() {
             rawDisp = atlas.characterIndex(in: disp, atXPt: localX, role: fontRole, sizePt: fontSizePt)
         } else {
             let line = makeCTLine()
@@ -214,9 +298,18 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         }
         let idx = utf16Index(atViewPoint: pt)
         if clickCount >= 3 {
-            editorState.perform(.selectAll)
+            if isMultiline, let layout = currentLayout(), !layout.lines.isEmpty {
+                let localY = max(0, pt.y - lastTextAreaRectPt.minY + verticalScrollPt)
+                let lineIdx = max(0, min(layout.lines.count - 1, Int(floorf(Float(localY) / max(1, layout.lineHeightPt)))))
+                let lineRange = layout.lines[lineIdx].utf16Range
+                editorState.setSelection(utf16Range: lineRange, anchor: lineRange.lowerBound)
+                dragWordAnchorRange = editorState.selectionUTF16
+                dragAnchorUTF16 = editorState.selectionUTF16.lowerBound
+            } else {
+                editorState.perform(.selectAll)
+                dragAnchorUTF16 = 0
+            }
             dragSelectionGranularity = 3
-            dragAnchorUTF16 = 0
         } else if clickCount == 2 {
             editorState.selectWord(atUTF16: idx)
             dragSelectionGranularity = 2
@@ -242,7 +335,19 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     public func handleMouseDragged(to pt: CGPoint) {
         guard isDraggingSelection else { return }
         if dragSelectionGranularity >= 3 {
-            editorState.perform(.selectAll)
+            if isMultiline, let layout = currentLayout(), !layout.lines.isEmpty {
+                let localY = max(0, pt.y - lastTextAreaRectPt.minY + verticalScrollPt)
+                let lineIdx = max(0, min(layout.lines.count - 1, Int(floorf(Float(localY) / max(1, layout.lineHeightPt)))))
+                let curLine = layout.lines[lineIdx].utf16Range
+                let lo = min(dragWordAnchorRange.lowerBound, curLine.lowerBound)
+                let hi = max(dragWordAnchorRange.upperBound, curLine.upperBound)
+                let anchor = (curLine.lowerBound < dragWordAnchorRange.lowerBound) ? dragWordAnchorRange.upperBound : dragWordAnchorRange.lowerBound
+                editorState.setSelection(utf16Range: lo..<hi, anchor: anchor)
+                ensureCaretVisible()
+                canvasView?.requestRender(immediateWake: true)
+            } else {
+                editorState.perform(.selectAll)
+            }
             return
         }
         let idx = utf16Index(atViewPoint: pt)
@@ -269,6 +374,18 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     public func ensureCaretVisible() {
         guard lastTextAreaRectPt.width > 12 else { return }
+        if isMultiline, let atlas = resolvedAtlas(), let layout = currentLayout(forWidth: lastTextAreaRectPt.width) {
+            editorState.ensureCaretVisible(
+                viewportWidth: Float(lastTextAreaRectPt.width),
+                viewportHeight: Float(max(CGFloat(layout.lineHeightPt), lastTextAreaRectPt.height)),
+                layout: layout,
+                atlas: atlas,
+                multiline: true
+            )
+            horizontalScrollPt = CGFloat(editorState.scrollX)
+            verticalScrollPt = CGFloat(editorState.scrollY)
+            return
+        }
         let caretIdx = editorState.caretUTF16
         let caretX = xOffsetPt(forUTF16Index: caretIdx)
         let margin: CGFloat = 10
@@ -281,6 +398,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         let totalW = xOffsetPt(forUTF16Index: (editorState.text as NSString).length)
         let maxScroll = max(0, totalW - visibleW + margin)
         horizontalScrollPt = max(0, min(maxScroll, horizontalScrollPt))
+        verticalScrollPt = 0
+        editorState.scrollX = Float(horizontalScrollPt)
+        editorState.scrollY = 0
     }
 
     private func plainRange(forExternalNSRange range: NSRange) -> Range<Int> {
@@ -442,6 +562,24 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         }
         actualRange?.pointee = externalNSRange(forPlainRange: plainR)
         guard !lastTextAreaRectPt.isEmpty else { return .zero }
+        if isMultiline, let atlas = resolvedAtlas(), let layout = currentLayout(forWidth: lastTextAreaRectPt.width) {
+            let startIdx = plainR.lowerBound
+            let lineIdx = layout.lineIndex(forUTF16: startIdx)
+            let line = layout.lines[lineIdx]
+            let localStart = max(0, min((line.text as NSString).length, startIdx - line.utf16Range.lowerBound))
+            let endOnLine = max(startIdx, min(plainR.upperBound, line.utf16Range.upperBound))
+            actualRange?.pointee = externalNSRange(forPlainRange: startIdx..<endOnLine)
+            let localEnd = max(localStart, min((line.text as NSString).length, endOnLine - line.utf16Range.lowerBound))
+            let rawX0 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localStart, role: fontRole, sizePt: fontSizePt) - horizontalScrollPt
+            let rawX1 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localEnd, role: fontRole, sizePt: fontSizePt) - horizontalScrollPt
+            let minBoundX = lastTextAreaRectPt.minX
+            let maxBoundX = max(minBoundX, lastTextAreaRectPt.maxX)
+            let x0 = max(minBoundX, min(maxBoundX, rawX0))
+            let x1 = max(x0, min(maxBoundX, rawX1))
+            let lineY = lastTextAreaRectPt.minY + CGFloat(line.yPt) - verticalScrollPt
+            let clampedY = max(lastTextAreaRectPt.minY, min(lastTextAreaRectPt.maxY - CGFloat(line.heightPt), lineY))
+            return CGRect(x: x0, y: clampedY, width: max(2, x1 - x0), height: max(14, CGFloat(line.heightPt)))
+        }
         let rawX0 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: plainR.lowerBound) - horizontalScrollPt
         let rawX1 = lastTextAreaRectPt.minX + xOffsetPt(forUTF16Index: plainR.upperBound) - horizontalScrollPt
         let minBoundX = lastTextAreaRectPt.minX
@@ -473,6 +611,10 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         editorState.perform(.selectAll)
         editorState.insertText(sanitized)
         horizontalScrollPt = 0
+        verticalScrollPt = 0
+        editorState.scrollX = 0
+        editorState.scrollY = 0
+        lastLayout = nil
         ensureCaretVisible()
         onTextChanged?(editorState.text)
         canvasView?.requestRender(immediateWake: true)
@@ -488,49 +630,89 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             commitMarkedTextEnforcingMaxLength()
         }
         let prev = editorState.text
+        let atlas = resolvedAtlas()
+        let activeLayout = isMultiline ? currentLayout() : nil
         var handled = true
         switch selector {
         case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveBackward(_:)):
-            editorState.perform(.moveLeft)
+            editorState.perform(.moveLeft, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveForward(_:)):
-            editorState.perform(.moveRight)
+            editorState.perform(.moveRight, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveUp(_:)):
+            if isMultiline {
+                editorState.perform(.moveUp, layout: activeLayout, atlas: atlas)
+            } else {
+                editorState.perform(.moveToBeginningOfDocument)
+            }
+        case #selector(NSResponder.moveDown(_:)):
+            if isMultiline {
+                editorState.perform(.moveDown, layout: activeLayout, atlas: atlas)
+            } else {
+                editorState.perform(.moveToEndOfDocument)
+            }
+        case #selector(NSResponder.moveUpAndModifySelection(_:)):
+            if isMultiline {
+                editorState.perform(.moveUpAndModifySelection, layout: activeLayout, atlas: atlas)
+            } else {
+                editorState.perform(.moveToBeginningOfDocumentAndModifySelection)
+            }
+        case #selector(NSResponder.moveDownAndModifySelection(_:)):
+            if isMultiline {
+                editorState.perform(.moveDownAndModifySelection, layout: activeLayout, atlas: atlas)
+            } else {
+                editorState.perform(.moveToEndOfDocumentAndModifySelection)
+            }
+        case #selector(NSResponder.pageUp(_:)):
+            guard isMultiline else { handled = false; break }
+            editorState.perform(.pageUp, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.pageDown(_:)):
+            guard isMultiline else { handled = false; break }
+            editorState.perform(.pageDown, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveLeftAndModifySelection(_:)), #selector(NSResponder.moveBackwardAndModifySelection(_:)):
-            editorState.perform(.moveLeftAndModifySelection)
+            editorState.perform(.moveLeftAndModifySelection, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveRightAndModifySelection(_:)), #selector(NSResponder.moveForwardAndModifySelection(_:)):
-            editorState.perform(.moveRightAndModifySelection)
+            editorState.perform(.moveRightAndModifySelection, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveWordLeft(_:)), #selector(NSResponder.moveWordBackward(_:)):
-            editorState.perform(.moveWordLeft)
+            editorState.perform(.moveWordLeft, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveWordRight(_:)), #selector(NSResponder.moveWordForward(_:)):
-            editorState.perform(.moveWordRight)
+            editorState.perform(.moveWordRight, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveWordLeftAndModifySelection(_:)), #selector(NSResponder.moveWordBackwardAndModifySelection(_:)):
-            editorState.perform(.moveWordLeftAndModifySelection)
+            editorState.perform(.moveWordLeftAndModifySelection, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.moveWordRightAndModifySelection(_:)), #selector(NSResponder.moveWordForwardAndModifySelection(_:)):
-            editorState.perform(.moveWordRightAndModifySelection)
-        case #selector(NSResponder.moveToBeginningOfLine(_:)), #selector(NSResponder.moveToBeginningOfDocument(_:)), #selector(NSResponder.moveToLeftEndOfLine(_:)):
-            editorState.perform(.moveToBeginningOfLine)
-        case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToEndOfDocument(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)):
-            editorState.perform(.moveToEndOfLine)
-        case #selector(NSResponder.moveToBeginningOfLineAndModifySelection(_:)), #selector(NSResponder.moveToBeginningOfDocumentAndModifySelection(_:)), #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)):
-            editorState.perform(.moveToBeginningOfLineAndModifySelection)
-        case #selector(NSResponder.moveToEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)), #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)):
-            editorState.perform(.moveToEndOfLineAndModifySelection)
+            editorState.perform(.moveWordRightAndModifySelection, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToBeginningOfLine(_:)), #selector(NSResponder.moveToLeftEndOfLine(_:)), #selector(NSResponder.moveToBeginningOfParagraph(_:)):
+            editorState.perform(.moveToBeginningOfLine, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)), #selector(NSResponder.moveToEndOfParagraph(_:)):
+            editorState.perform(.moveToEndOfLine, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToBeginningOfDocument(_:)):
+            editorState.perform(.moveToBeginningOfDocument, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToEndOfDocument(_:)):
+            editorState.perform(.moveToEndOfDocument, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToBeginningOfLineAndModifySelection(_:)), #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToBeginningOfParagraphAndModifySelection(_:)):
+            editorState.perform(.moveToBeginningOfLineAndModifySelection, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)), #selector(NSResponder.moveToEndOfParagraphAndModifySelection(_:)):
+            editorState.perform(.moveToEndOfLineAndModifySelection, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToBeginningOfDocumentAndModifySelection(_:)):
+            editorState.perform(.moveToBeginningOfDocumentAndModifySelection, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.moveToEndOfDocumentAndModifySelection(_:)):
+            editorState.perform(.moveToEndOfDocumentAndModifySelection, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)):
-            editorState.perform(.deleteBackward)
+            editorState.perform(.deleteBackward, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.deleteForward(_:)):
-            editorState.perform(.deleteForward)
+            editorState.perform(.deleteForward, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.deleteWordBackward(_:)):
-            editorState.perform(.deleteWordBackward)
+            editorState.perform(.deleteWordBackward, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.deleteWordForward(_:)):
-            editorState.perform(.deleteWordForward)
+            editorState.perform(.deleteWordForward, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.deleteToBeginningOfLine(_:)):
-            editorState.perform(.deleteToBeginningOfLine)
-        case #selector(NSResponder.deleteToEndOfLine(_:)):
-            editorState.perform(.deleteToEndOfLine)
+            editorState.perform(.deleteToBeginningOfLine, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.deleteToEndOfLine(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:)):
+            editorState.perform(.deleteToEndOfLine, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.yank(_:)):
-            editorState.perform(.yank)
+            editorState.perform(.yank, layout: activeLayout, atlas: atlas)
         case #selector(NSResponder.transpose(_:)):
-            editorState.perform(.transpose)
-        case #selector(NSResponder.insertNewline(_:)):
+            editorState.perform(.transpose, layout: activeLayout, atlas: atlas)
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)):
             if allowsNewlines {
                 applySanitizedInsert("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
             } else {
@@ -632,13 +814,89 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         layer: RenderLayer = .glassChrome
     ) {
         cachedAtlas = ctx.atlas
-        let widthChanged = abs(textRect.width - lastTextAreaRectPt.width) > 0.5
+        let sizeChanged = abs(textRect.width - lastTextAreaRectPt.width) > 0.5 || abs(textRect.height - lastTextAreaRectPt.height) > 0.5
         lastFieldRectPt = fieldRect
         lastTextAreaRectPt = textRect
-        if widthChanged {
+        let clip = textRect
+
+        if isMultiline, let layout = currentLayout(forWidth: textRect.width) {
+            if sizeChanged {
+                ensureCaretVisible()
+            } else {
+                let maxY = max(0, layout.totalHeightPt - Float(textRect.height))
+                editorState.scrollY = max(0, min(maxY, editorState.scrollY))
+                verticalScrollPt = CGFloat(editorState.scrollY)
+            }
+
+            let shown = displayString
+            if shown.isEmpty {
+                if !placeholder.isEmpty {
+                    ctx.drawText(placeholder, xPt: Float(textRect.minX), yPt: Float(textRect.minY), role: fontRole, sizePt: fontSizePt, color: placeholderColor, maxWidthPt: textRect.width, clipPt: clip, layer: layer)
+                }
+            } else {
+                // Multi-rect selection highlight across wrapped visual lines
+                if isEditing && !editorState.selectionUTF16.isEmpty {
+                    for line in layout.lines {
+                        let lo = max(line.utf16Range.lowerBound, editorState.selectionUTF16.lowerBound)
+                        let hi = min(line.utf16Range.upperBound, editorState.selectionUTF16.upperBound)
+                        let crossesLineEnd = editorState.selectionUTF16.upperBound > line.utf16Range.upperBound
+                            && editorState.selectionUTF16.lowerBound <= line.utf16Range.upperBound
+                        guard hi > lo || crossesLineEnd else { continue }
+                        let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, lo - line.utf16Range.lowerBound), role: fontRole, sizePt: fontSizePt)
+                        let rawX1 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, hi - line.utf16Range.lowerBound), role: fontRole, sizePt: fontSizePt)
+                        let x1 = crossesLineEnd ? max(rawX1, x0 + 6) : rawX1
+                        let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt
+                        if y + CGFloat(line.heightPt) < textRect.minY - 4 || y > textRect.maxY + 4 { continue }
+                        let selR = CGRect(x: textRect.minX + x0, y: y, width: max(3, x1 - x0), height: CGFloat(line.heightPt))
+                        ctx.addRect(selR, radiusPt: 3, fill: selectionColor, clipPt: clip, layer: layer)
+                    }
+                }
+
+                // Multi-line IME clause underlines
+                if isEditing, let markedR = editorState.markedRangeUTF16, !markedR.isEmpty {
+                    let clauses: [(range: Range<Int>, active: Bool)] = editorState.markedClauses.isEmpty
+                        ? [(markedR, true)]
+                        : editorState.markedClauses.map { ((markedR.lowerBound + $0.relativeUTF16Range.lowerBound)..<(markedR.lowerBound + $0.relativeUTF16Range.upperBound), $0.isActive) }
+                    for clause in clauses {
+                        let h: CGFloat = clause.active ? 2.0 : 1.0
+                        let col = clause.active ? caretColor : SIMD4<Float>(textColor.x, textColor.y, textColor.z, 0.55)
+                        for line in layout.lines {
+                            let lo = max(line.utf16Range.lowerBound, clause.range.lowerBound)
+                            let hi = min(line.utf16Range.upperBound, clause.range.upperBound)
+                            guard hi > lo else { continue }
+                            let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: fontRole, sizePt: fontSizePt)
+                            let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: fontRole, sizePt: fontSizePt)
+                            let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt + CGFloat(line.heightPt) - h - 1
+                            if y + h < textRect.minY - 4 || y > textRect.maxY + 4 { continue }
+                            ctx.addRect(CGRect(x: textRect.minX + x0, y: y, width: max(2, x1 - x0), height: h), fill: col, clipPt: clip, layer: layer)
+                        }
+                    }
+                }
+
+                // Visible wrapped visual lines
+                for line in layout.lines {
+                    let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt
+                    if y + CGFloat(line.heightPt) < textRect.minY - 8 || y > textRect.maxY + 8 { continue }
+                    if !line.text.isEmpty {
+                        ctx.drawText(line.text, xPt: Float(textRect.minX), yPt: Float(y), role: fontRole, sizePt: fontSizePt, color: textColor, clipPt: clip, layer: layer)
+                    }
+                }
+            }
+
+            // Multiline caret
+            if isEditing && caretVisible && editorState.selectionUTF16.isEmpty {
+                let pt = layout.caretPoint(forUTF16: editorState.caretUTF16, atlas: ctx.atlas)
+                let cx = textRect.minX + CGFloat(pt.xPt)
+                let cy = textRect.minY + CGFloat(pt.yPt) - verticalScrollPt
+                let caretR = CGRect(x: round(cx), y: cy + 1, width: 1.5, height: max(12, CGFloat(layout.lineHeightPt) - 2))
+                ctx.addRect(caretR, radiusPt: 0.75, fill: caretColor, clipPt: clip, layer: layer)
+            }
+            return
+        }
+
+        if sizeChanged {
             ensureCaretVisible()
         }
-        let clip = textRect
         let textY = Float(textRect.midY - fontSizePt * 0.58)
         let originX = textRect.minX - horizontalScrollPt
 

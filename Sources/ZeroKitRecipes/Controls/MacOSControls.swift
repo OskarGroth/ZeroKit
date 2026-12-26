@@ -660,7 +660,7 @@ public extension RenderContext {
             rectPt: fullRect,
             clipRectPt: clipPt,
             zOrder: zOrder,
-            role: .toggle,
+            role: .radioButton,
             label: label,
             value: isSelected ? "selected" : nil,
             groupID: groupID,
