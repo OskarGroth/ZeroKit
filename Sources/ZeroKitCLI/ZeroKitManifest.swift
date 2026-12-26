@@ -18,7 +18,7 @@ struct ZeroKitManifest: Codable {
     static let supportedSchemaVersion = 1
 
     var schemaVersion: Int = supportedSchemaVersion
-    var zeroKitVersion: String = "1.2.0"
+    var zeroKitVersion: String = "1.2.1"
     var appName: String
     var platform: String
     var template: String

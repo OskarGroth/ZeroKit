@@ -1,7 +1,7 @@
 [![ZeroKit — Direct-to-Metal UI for macOS & iOS](Docs/Media/og-cover.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 [![ZeroKit CI](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml/badge.svg)](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml)
-[![Release v1.2.0](https://img.shields.io/badge/release-v1.2.0-blue)](CHANGELOG.md)
+[![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-blue)](CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)](Package.swift)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Release:** [`v1.2.0` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+> **Release:** [`v1.2.1` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
 
 **ZeroKit = Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`).**  
 Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.

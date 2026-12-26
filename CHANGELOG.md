@@ -2,6 +2,16 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [1.2.1] — 2026-12-26
+
+- **100k-Candle Real-Time Trading Chart (`SeriesDecimator` + `TradingChartBlueprint`, Blueprint #18):**
+  - Added pure-`ZeroKitCore` zero-allocation `SeriesDecimator` (`OHLCVSample`, `DecimatedBucket`, `decimateOHLCV`, `buildMipLevel`) preserving exact wick high/low extremes across arbitrarily dense series.
+  - Added copy-and-own `TradingChartBlueprint` (`swift run zerokit add trading-chart` / `zerokit init --blueprint trading-chart`, live in `Blueprints → Charts`): 100,000 OHLCV candles with 2-level (`16×` / `256×`) exact min/max mip decimation, Candles / Area / Line modes, EMA 20 & 50 analytical polylines, synchronized Volume histogram, drag-pan inertia, cursor-anchored pinch/scroll zoom, `100` / `1k` / `10k` / `100k` smooth zoom presets, optional live streaming ticks (`0 Hz` idle when paused), magnetic dashed crosshair, tabular `tnum` price pills, and floating Liquid Glass OHLCV tooltip (`0.8 ms` GPU inside `1 NSView`).
+- **Kanban 120 Hz Landing Choreography Polish:**
+  - Tuned landing & neighbor reflow springs (`stiffness: 240, damping: 23`), eliminated the 1-frame post-release target stall, added smooth `lift`-blended Liquid Glass → surface settle crossfade, and smooth drop-slot fade-out after release.
+- **Launch Polish & Notarized Release:**
+  - Reframed README around `Not a Black-Box Framework — A Copy-and-Own Metal Stack`, updated Honest Boundaries for `v1.2`, added real 3D Layer X-Ray agent verification clip, and shipped notarized `ZeroKitShowcase-macOS-arm64.zip` (`114 / 114` tests passing).
+
 ## [1.2.0] — 2026-12-26
 
 - **Programmable Optical Material System (`SurfaceMaterial` + `MaterialBlendMode` + Mode 12 Metal + `CABackdropLayer`):**
