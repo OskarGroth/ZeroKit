@@ -300,13 +300,19 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func hasNewVideoFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard isWindowVisible else { return false }
-        for slot in slots.values where slot.isActivelyPlaying {
+        for slot in slots.values where slot.isActivelyPlaying || (!slot.ownsPlayback && !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed) {
             guard let output = slot.activeOutput() else { continue }
             let itemTime = output.itemTime(forHostTime: hostTime)
-            if itemTime.isValid && output.hasNewPixelBuffer(forItemTime: itemTime) {
+            if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
                 return true
             }
-            if slot.latestY == nil {
+            if !slot.ownsPlayback {
+                let curTime = slot.player.currentTime()
+                if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
+                    return true
+                }
+            }
+            if slot.latestY == nil && slot.isActivelyPlaying {
                 return true
             }
         }
@@ -413,9 +419,18 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         if let output = slot.activeOutput() {
             let itemTime = output.itemTime(forHostTime: hostTime)
-            if itemTime.isValid,
-               output.hasNewPixelBuffer(forItemTime: itemTime),
-               let pixelBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil),
+            var fetchedBuffer: CVPixelBuffer? = nil
+            if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
+                fetchedBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
+            } else if !slot.ownsPlayback {
+                // Fallback for paused external players (exact seek, frame-step, initial preroll) where
+                // `itemTime(forHostTime:)` may lag or report no new buffer while `player.currentTime()` has one.
+                let curTime = slot.player.currentTime()
+                if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
+                    fetchedBuffer = output.copyPixelBuffer(forItemTime: curTime, itemTimeForDisplay: nil)
+                }
+            }
+            if let pixelBuffer = fetchedBuffer,
                let wrapped = textures(from: pixelBuffer),
                wrapped.retainedRefs.count >= 2 {
                 slot.latestY = (wrapped.retainedRefs[0] as! CVMetalTexture)

@@ -48,6 +48,8 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     private var dragAnchorUTF16: Int = 0
     private var dragWordAnchorRange: Range<Int> = 0..<0
     private var dragSelectionGranularity: Int = 1 // 1 = char, 2 = word, 3 = all
+    /// Full provisional UTF-16 span touched during an active (potentially multi-stage) IME composition.
+    private var provisionalSpanUTF16: Range<Int>?
 
     public var text: String { editorState.text }
     /// Accessibility / display text: returns masked bullets when `isSecure == true` so VoiceOver
@@ -85,6 +87,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             verticalScrollPt = 0
             editorState.scrollX = 0
             editorState.scrollY = 0
+            provisionalSpanUTF16 = nil
             lastLayout = nil
         }
     }
@@ -124,6 +127,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         verticalScrollPt = 0
         editorState.scrollX = 0
         editorState.scrollY = 0
+        provisionalSpanUTF16 = nil
         lastLayout = nil
         if editorState.text != prev {
             onTextChanged?(editorState.text)
@@ -428,7 +432,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     private func commitMarkedTextEnforcingMaxLength() {
-        guard let markedR = editorState.markedRangeUTF16 else {
+        let span = provisionalSpanUTF16 ?? editorState.markedRangeUTF16
+        provisionalSpanUTF16 = nil
+        guard let markedR = span else {
             editorState.unmarkText()
             return
         }
@@ -452,17 +458,80 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     }
 
     private func applySanitizedInsert(_ raw: String, replacementRange: NSRange) {
-        var str = allowsNewlines ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        let cleaned = allowsNewlines ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let prev = editorState.text
         let ns = prev as NSString
+        let activeProvisional = provisionalSpanUTF16 ?? editorState.markedRangeUTF16
+        provisionalSpanUTF16 = nil
+
         let effectiveRange: Range<Int>
         if replacementRange.location != NSNotFound {
             effectiveRange = plainRange(forExternalNSRange: replacementRange)
-        } else if let mr = editorState.markedRangeUTF16 {
+        } else if let mr = activeProvisional {
             effectiveRange = mr
         } else {
             effectiveRange = editorState.selectionUTF16
         }
+
+        // When committing with an explicit replacementRange during an active IME composition
+        // that exceeds maxLength, clamp ONLY the provisional region + replacement while preserving
+        // any untouched committed text (including intervening text in disjoint replacements).
+        if replacementRange.location != NSNotFound, let prov = activeProvisional, let maxLen = maxLength {
+            let pLo = max(0, min(ns.length, prov.lowerBound))
+            let pHi = max(pLo, min(ns.length, prov.upperBound))
+            let rLo = effectiveRange.lowerBound
+            let rHi = effectiveRange.upperBound
+            let proposedPrefix = ns.substring(with: NSRange(location: 0, length: rLo))
+            let proposedSuffix = ns.substring(with: NSRange(location: rHi, length: ns.length - rHi))
+            let proposedTotal = proposedPrefix.count + cleaned.count + proposedSuffix.count
+            if proposedTotal > maxLen {
+                let uLo = min(pLo, rLo)
+                let uHi = max(pHi, rHi)
+                let beforeUnion = ns.substring(with: NSRange(location: 0, length: uLo))
+                let afterUnion = ns.substring(with: NSRange(location: uHi, length: ns.length - uHi))
+                let budget = max(0, maxLen - (beforeUnion.count + afterUnion.count))
+                let merged: String
+                let caretOffsetInMergedUTF16: Int
+                if rHi <= pLo {
+                    // Replacement strictly before provisional span; preserve intervening committed text [rHi..<pLo]
+                    let between = ns.substring(with: NSRange(location: rHi, length: pLo - rHi))
+                    let replCap = max(0, budget - between.count)
+                    let clampedRepl = String(cleaned.prefix(replCap))
+                    let provStr = ns.substring(with: NSRange(location: pLo, length: pHi - pLo))
+                    let provCap = max(0, budget - clampedRepl.count - between.count)
+                    merged = clampedRepl + between + String(provStr.prefix(provCap))
+                    caretOffsetInMergedUTF16 = (clampedRepl as NSString).length
+                } else if rLo >= pHi {
+                    // Replacement strictly after provisional span; preserve intervening committed text [pHi..<rLo]
+                    let between = ns.substring(with: NSRange(location: pHi, length: rLo - pHi))
+                    let replCap = max(0, budget - between.count)
+                    let clampedRepl = String(cleaned.prefix(replCap))
+                    let provStr = ns.substring(with: NSRange(location: pLo, length: pHi - pLo))
+                    let provCap = max(0, budget - between.count - clampedRepl.count)
+                    let clampedProv = String(provStr.prefix(provCap))
+                    merged = clampedProv + between + clampedRepl
+                    caretOffsetInMergedUTF16 = (merged as NSString).length
+                } else {
+                    // Overlapping replacement inside/across provisional span: keep replacement up to budget, drop excess provisional tail
+                    let clampedRepl = String(cleaned.prefix(budget))
+                    let tailCap = max(0, budget - clampedRepl.count)
+                    let provTail = rHi < pHi ? ns.substring(with: NSRange(location: rHi, length: pHi - rHi)) : ""
+                    merged = clampedRepl + String(provTail.prefix(tailCap))
+                    caretOffsetInMergedUTF16 = (clampedRepl as NSString).length
+                }
+                editorState.insertText(merged, replacementRangeUTF16: uLo..<uHi)
+                let caretPos = min(editorState.utf16Length, uLo + caretOffsetInMergedUTF16)
+                editorState.setSelection(utf16Range: caretPos..<caretPos, anchor: caretPos)
+                ensureCaretVisible()
+                if editorState.text != prev {
+                    onTextChanged?(editorState.text)
+                }
+                canvasView?.requestRender(immediateWake: true)
+                return
+            }
+        }
+
+        var str = cleaned
         if let maxLen = maxLength {
             let replacedStr = ns.substring(with: NSRange(location: effectiveRange.lowerBound, length: effectiveRange.count))
             let remaining = max(0, maxLen - max(0, prev.count - replacedStr.count))
@@ -495,10 +564,26 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
     public func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan]) {
         let sanitized = allowsNewlines ? string : string.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let prev = editorState.text
+        let prevSpan = provisionalSpanUTF16 ?? editorState.markedRangeUTF16
         let repl: Range<Int>? = (replacementRange.location != NSNotFound) ? plainRange(forExternalNSRange: replacementRange) : nil
+        let targetRange = repl ?? editorState.markedRangeUTF16 ?? editorState.selectionUTF16
+        let deltaUTF16 = (sanitized as NSString).length - targetRange.count
         let selStart = selectedRange.location == NSNotFound ? (sanitized as NSString).length : max(0, selectedRange.location)
         let selEnd = selStart + max(0, selectedRange.length)
         editorState.setMarkedText(sanitized, selectedRangeRelative: selStart..<selEnd, replacementRangeUTF16: repl, clauses: isSecure ? [] : clauses)
+        if let mr = editorState.markedRangeUTF16 {
+            if let old = prevSpan {
+                let adjustedOldLo = targetRange.upperBound <= old.lowerBound ? old.lowerBound + deltaUTF16 : min(old.lowerBound, targetRange.lowerBound)
+                let adjustedOldHi = targetRange.lowerBound <= old.upperBound ? max(targetRange.lowerBound, old.upperBound + deltaUTF16) : old.upperBound
+                let newLo = max(0, min(editorState.utf16Length, min(mr.lowerBound, adjustedOldLo)))
+                let newHi = max(newLo, min(editorState.utf16Length, max(mr.upperBound, adjustedOldHi)))
+                provisionalSpanUTF16 = newLo..<newHi
+            } else {
+                provisionalSpanUTF16 = mr
+            }
+        } else {
+            provisionalSpanUTF16 = nil
+        }
         ensureCaretVisible()
         if editorState.text != prev {
             onTextChanged?(editorState.text)
@@ -513,6 +598,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     public func discardMarkedText() {
         let prev = editorState.text
+        provisionalSpanUTF16 = nil
         editorState.setMarkedText("", selectedRangeRelative: 0..<0)
         ensureCaretVisible()
         if editorState.text != prev {
@@ -784,6 +870,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             canvasView?.requestRender(immediateWake: true)
             return true
         case #selector(ZeroKitCanvasView.undo(_:)), #selector(UndoManager.undo):
+            if editorState.hasMarkedText {
+                commitMarkedTextEnforcingMaxLength()
+            }
             guard editorState.undo() else { return false }
         case #selector(ZeroKitCanvasView.redo(_:)), #selector(UndoManager.redo):
             guard editorState.redo() else { return false }
