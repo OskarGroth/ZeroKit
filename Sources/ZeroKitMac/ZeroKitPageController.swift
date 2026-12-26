@@ -396,9 +396,14 @@ public extension ZeroKitPageController {
 /// so `ZeroKitFontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
 /// Apple SF Mono, New York, and SF Pro Rounded while keeping `ZeroKitCore` 100% AppKit-free.
 public enum MacFontResolver {
+    private static func nearestNSFontWeight(_ weight: CGFloat) -> NSFont.Weight {
+        let candidates: [NSFont.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        return candidates.min(by: { abs($0.rawValue - weight) < abs($1.rawValue - weight) }) ?? .regular
+    }
+
     public static func installIfNeeded() {
         ZeroKitFontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
-            let nsWeight = NSFont.Weight(rawValue: weight)
+            let nsWeight = nearestNSFontWeight(weight)
             let base = NSFont.systemFont(ofSize: sizePt, weight: nsWeight)
             let nsDesign: NSFontDescriptor.SystemDesign
             switch design {
@@ -414,7 +419,7 @@ public enum MacFontResolver {
                let resolved = NSFont(descriptor: designed, size: sizePt) {
                 return resolved as CTFont
             }
-            return base as CTFont
+            return nil
         }
     }
 }

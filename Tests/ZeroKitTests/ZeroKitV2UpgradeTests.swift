@@ -4048,6 +4048,94 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         edgeRing.recordPresented(slot: staleSlot, time: 301.000, expectedVsyncMs: vsync60)
         XCTAssertEqual(edgeRing.summary().droppedFrames, 0, "Stale presentation callback after reset() must be ignored")
     }
+
+    @MainActor
+    func testWave22ComponentsGalleryBlueprintAndShowcaseIntegration() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available in headless environment")
+        }
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.activeTab = .blueprints
+        XCTAssertEqual(ctrl.lab15Blueprints.active, .components, "Blueprints gallery should open on Components & Type by default")
+
+        let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
+        let (darkImg, scene, _) = try harness.renderFrame()
+        let darkRep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+        XCTAssertTrue(darkRep.passed, "ComponentsGalleryBlueprint Dark Mode invariants failed: \(darkRep.violations)")
+        XCTAssertTrue(ZeroKitAgentInspect.verifyNonBlankFramebuffer(darkImg).passed)
+
+        // Verify all 8 composable controls + attributed links are hit-registered
+        let expectedIDs = [
+            "zk_cg_btn_primary", "zk_cg_btn_secondary", "zk_cg_btn_destructive", "zk_cg_btn_ghost", "zk_cg_btn_glass",
+            "zk_cg_sw_ticker", "zk_cg_sw_disabled", "zk_cg_slider_radius",
+            "zk_cg_seg_density_0", "zk_cg_seg_density_1", "zk_cg_seg_density_2",
+            "zk_cg_popup_backend", "zk_cg_textfield_specimen", "zk_cg_disclosure",
+            "zk_cg_link_core", "zk_cg_link_cli"
+        ]
+        for eid in expectedIDs {
+            XCTAssertNotNil(scene.hitRegions.first(where: { $0.id == eid || $0.actionID == eid }), "Missing HitRegion '\(eid)' in ComponentsGalleryBlueprint")
+        }
+
+        // Verify non-standard intermediate weights (e.g. 0.10) resolve genuine New York serif via MacFontResolver
+        let intermediateSerif = ZeroKitFontDescriptor.system(weight: 0.10, design: .serif).makeCTFont(sizePt: 15)
+        let intermediateSerifFamily = CTFontCopyFamilyName(intermediateSerif) as String
+        XCTAssertTrue(
+            intermediateSerifFamily.localizedCaseInsensitiveContains("New York")
+                || intermediateSerifFamily.localizedCaseInsensitiveContains("Serif"),
+            "Intermediate weight (0.10) serif descriptor must resolve New York / system serif (got '\(intermediateSerifFamily)')"
+        )
+
+        // Verify scrolled-off controls cannot capture ghost pointer-down clicks outside viewport
+        ctrl.lab15Blueprints.components.isSpecimenFocused = true
+        let outsideClick = ctrl.lab15Blueprints.components.handlePointerDown(at: CGPoint(x: 120, y: 12))
+        XCTAssertFalse(outsideClick, "Clicks above the scroll viewport must never be captured by scrolled-off controls")
+        XCTAssertFalse(ctrl.lab15Blueprints.components.isSpecimenFocused, "Clicking outside viewport must blur specimen text field")
+
+        // Verify Tab/AX focus transition clears stale isSpecimenFocused so keyboard input does not leak into specimen editor
+        ctrl.lab15Blueprints.components.isSpecimenFocused = true
+        XCTAssertNotNil(ctrl.readActiveTextEditor())
+        ctrl.handleAccessibilityFocusChanged(to: "zk_cg_btn_primary")
+        XCTAssertFalse(ctrl.lab15Blueprints.components.isSpecimenFocused, "Tab/AX focus move away from text field must clear isSpecimenFocused")
+        XCTAssertNil(ctrl.readActiveTextEditor(), "Unfocused specimen field must not remain active text editor")
+
+        // True 0 Hz idle at rest
+        XCTAssertFalse(ctrl.lab15Blueprints.components.step(dt: 1.0 / 120.0), "Components gallery must settle at 0 Hz idle by default")
+
+        // Interactive clicks: glass button, segmented, disclosure, clickable attributed link, slider VoiceOver step
+        XCTAssertTrue(try harness.click(id: "zk_cg_btn_glass").dispatched)
+        XCTAssertEqual(ctrl.lab15Blueprints.components.buttonClickCount, 1)
+        XCTAssertTrue(try harness.click(id: "zk_cg_seg_density_2").dispatched)
+        XCTAssertEqual(ctrl.lab15Blueprints.components.densityIndex, 2)
+        XCTAssertTrue(try harness.click(id: "zk_cg_link_core").dispatched)
+        XCTAssertEqual(ctrl.lab15Blueprints.components.statusMessage, "Link clicked: ZeroKitCore")
+        XCTAssertTrue(try harness.click(id: "zk_cg_link_cli").dispatched)
+        XCTAssertEqual(ctrl.lab15Blueprints.components.statusMessage, "Link clicked: zerokit add components")
+        XCTAssertTrue(ctrl.lab15Blueprints.handleSliderStep(actionID: "zk_cg_slider_radius", delta: 2))
+        XCTAssertEqual(ctrl.lab15Blueprints.components.radiusScalePreview, 1.2, accuracy: 0.001)
+
+        // Toggle disabled switch -> buttons refuse clicks until re-enabled
+        XCTAssertTrue(try harness.click(id: "zk_cg_sw_disabled").dispatched)
+        XCTAssertTrue(ctrl.lab15Blueprints.components.disableDemoControls)
+        _ = try harness.renderFrame()
+        let prevClicks = ctrl.lab15Blueprints.components.buttonClickCount
+        _ = ctrl.lab15Blueprints.components.handleAction(id: "zk_cg_btn_primary")
+        XCTAssertEqual(ctrl.lab15Blueprints.components.buttonClickCount, prevClicks)
+        XCTAssertTrue(try harness.click(id: "zk_cg_sw_disabled").dispatched)
+        XCTAssertFalse(ctrl.lab15Blueprints.components.disableDemoControls)
+
+        // Light Mode + compact 840pt responsive stacking pass all invariants
+        harness.canvasView.isLightMode = true
+        let (lightImg, _, _) = try harness.renderFrame()
+        let lightRep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+        XCTAssertTrue(lightRep.passed, "ComponentsGalleryBlueprint Light Mode invariants failed: \(lightRep.violations)")
+        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: lightImg), ZeroKitPixelOracle.averageLuminance(in: darkImg) + 0.35)
+
+        let narrowHarness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
+        _ = try narrowHarness.renderFrame()
+        let narrowRep = try narrowHarness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+        XCTAssertTrue(narrowRep.passed, "ComponentsGalleryBlueprint narrow 840pt invariants failed: \(narrowRep.violations)")
+    }
 }
 
 @MainActor

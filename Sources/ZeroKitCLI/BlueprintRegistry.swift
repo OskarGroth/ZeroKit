@@ -31,7 +31,8 @@ extension ZeroKitCLI {
         "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
         "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
         "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
-        "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"])
+        "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"]),
+        "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 ZeroKitComponents controls + ZeroKitTypography (SF Pro/Mono/New York/Rounded, tnum, ZeroKitAttributedText links, multi-tone SF Symbols).", ["ZeroKitComponents", "ZeroKitControlStateStore", "ZeroKitTypography", "ZeroKitAttributedText"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
@@ -284,10 +285,33 @@ extension ZeroKitCLI {
         return nil
     }
 
+    /// Companion `ZeroKitRecipes` source files required by blueprints that compose shared controls
+    /// so `zerokit add` and `zerokit init --blueprint` always produce standalone-compiling targets.
+    static func companionSources(forBlueprintName name: String) -> [URL] {
+        switch name {
+        case "ComponentsGalleryBlueprint":
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Controls/ZeroKitComponents.swift")]
+        default:
+            return []
+        }
+    }
+
     static func copyBlueprintFile(src: URL, toDir destDir: URL, force: Bool) -> Int32 {
         if let err = preflightBlueprintCopy(src: src, toDir: destDir, force: force) {
             fputs("\(err)\n", stderr)
             return 1
+        }
+        let blueprintName = src.deletingPathExtension().lastPathComponent
+        let companions = companionSources(forBlueprintName: blueprintName)
+        for comp in companions {
+            let compDst = destDir.appendingPathComponent(comp.lastPathComponent)
+            if FileManager.default.fileExists(atPath: compDst.path) && !force {
+                continue
+            }
+            if let err = preflightBlueprintCopy(src: comp, toDir: destDir, force: force) {
+                fputs("\(err)\n", stderr)
+                return 1
+            }
         }
         do {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
@@ -295,6 +319,15 @@ extension ZeroKitCLI {
             let payload = try Data(contentsOf: src)
             try writeFileNoFollow(payload, to: dst, force: force)
             print("Added \(src.lastPathComponent) -> \(dst.path)")
+            for comp in companions {
+                let compDst = destDir.appendingPathComponent(comp.lastPathComponent)
+                if FileManager.default.fileExists(atPath: compDst.path) && !force {
+                    continue
+                }
+                let compPayload = try Data(contentsOf: comp)
+                try writeFileNoFollow(compPayload, to: compDst, force: force)
+                print("Added companion \(comp.lastPathComponent) -> \(compDst.path)")
+            }
             return 0
         } catch {
             fputs("Copy failed: \(error.localizedDescription)\n", stderr)

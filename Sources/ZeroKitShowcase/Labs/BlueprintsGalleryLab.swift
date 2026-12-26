@@ -14,8 +14,9 @@ import simd
 @MainActor
 public final class BlueprintsGalleryLab {
     public enum ActiveBlueprint: String, CaseIterable, Sendable {
-        case dataTable = "data-table"
+        case components = "components"
         case settings = "settings"
+        case dataTable = "data-table"
         case kanban = "kanban"
         case editor = "editor"
         case nodeGraph = "node-graph"
@@ -24,6 +25,7 @@ public final class BlueprintsGalleryLab {
 
         public var title: String {
             switch self {
+            case .components: return "Components & Type"
             case .dataTable: return "Data Table 100k"
             case .settings: return "Settings & Themes"
             case .kanban: return "Kanban"
@@ -36,6 +38,7 @@ public final class BlueprintsGalleryLab {
 
         public var shortTitle: String {
             switch self {
+            case .components: return "Kit"
             case .dataTable: return "Table"
             case .settings: return "Settings"
             case .kanban: return "Kanban"
@@ -51,7 +54,8 @@ public final class BlueprintsGalleryLab {
         }
     }
 
-    public var active: ActiveBlueprint = .settings
+    public var active: ActiveBlueprint = .components
+    public let components = ComponentsGalleryBlueprint()
     public let dataTable = DataTableVirtualBlueprint(rowCount: 100_000)
     public let settings = SettingsWindowBlueprint(initialTheme: .apple)
     public let kanban = KanbanBoardBlueprint()
@@ -63,11 +67,38 @@ public final class BlueprintsGalleryLab {
 
     public var onToggleInspector: (() -> Void)? = nil
     public var onCopyCLI: ((String) -> Void)? = nil
+    public var onOpenAnchoredMenu: ((_ menu: NSMenu, _ anchorRectPt: CGRect) -> Void)? = nil
     public var isInspectorEnabled: Bool = false
 
     private var copiedFlashRemainingSec: Float = 0
+    private let popupMenuTarget = ComponentsPopUpMenuTarget()
 
-    public init() {}
+    public init() {
+        components.onOpenPopUpMenu = { [weak self] anchorRect in
+            guard let self else { return }
+            let menu = NSMenu(title: "Pipeline Mode")
+            let icons = ["bolt.fill", "sun.max.fill", "archivebox.fill", "function"]
+            self.popupMenuTarget.onSelect = { [weak self] idx in
+                self?.components.selectBackend(index: idx)
+            }
+            for (i, title) in ComponentsGalleryBlueprint.backendOptions.enumerated() {
+                let item = NSMenuItem(title: title, action: #selector(ComponentsPopUpMenuTarget.selectItem(_:)), keyEquivalent: "")
+                item.target = self.popupMenuTarget
+                item.tag = i
+                item.state = (i == self.components.selectedBackendIndex) ? .on : .off
+                if i < icons.count {
+                    item.image = NSImage(systemSymbolName: icons[i], accessibilityDescription: title)
+                }
+                menu.addItem(item)
+            }
+            if let openMenu = self.onOpenAnchoredMenu {
+                openMenu(menu, anchorRect)
+            } else {
+                let next = (self.components.selectedBackendIndex + 1) % ComponentsGalleryBlueprint.backendOptions.count
+                self.components.selectBackend(index: next)
+            }
+        }
+    }
 
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
         var anim = false
@@ -76,6 +107,8 @@ public final class BlueprintsGalleryLab {
             anim = copiedFlashRemainingSec > 0
         }
         switch active {
+        case .components:
+            if components.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .dataTable:
             if dataTable.step(dt: dt) { anim = true }
         case .settings:
@@ -157,7 +190,9 @@ public final class BlueprintsGalleryLab {
             } else if isHov {
                 ctx.addRect(pr, radiusPt: ctx.themeRadius(8), fill: pal.surfaceElevated, clipPt: barRect, layer: .glassChrome)
             }
-            let ink = isSel ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textPrimary
+            let ink = isSel
+                ? (ZeroKitTheme.relativeLuminance(pal.accent) > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, 1) : SIMD4<Float>(1, 1, 1, 1))
+                : pal.textPrimary
             let lbl = (useShort || pillW < 92) ? bp.shortTitle : bp.title
             let estTextW = CGFloat(lbl.count) * 6.4
             let textX = pr.minX + max(8, (pr.width - estTextW) * 0.5)
@@ -175,6 +210,8 @@ public final class BlueprintsGalleryLab {
         )
 
         switch active {
+        case .components:
+            components.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .dataTable:
             dataTable.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .settings:
@@ -219,12 +256,18 @@ public final class BlueprintsGalleryLab {
                 if active == .editor && bp != .editor {
                     editor.unmarkText()
                 }
+                if active == .components && bp != .components {
+                    components.specimenEditor.unmarkText()
+                    components.isSpecimenFocused = false
+                }
                 cancelActiveGestures()
                 active = bp
                 return true
             }
         }
         switch active {
+        case .components:
+            return components.handleAction(id: id)
         case .dataTable:
             return dataTable.handleAction(id: id, modifiers: modifiers)
         case .settings:
@@ -241,6 +284,8 @@ public final class BlueprintsGalleryLab {
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
         switch active {
+        case .components:
+            return components.handlePointerDown(at: pointPt)
         case .dataTable:
             return dataTable.handlePointerDown(at: pointPt, clickCount: clickCount)
         case .settings:
@@ -260,6 +305,7 @@ public final class BlueprintsGalleryLab {
 
     public func handlePointerDrag(to pointPt: CGPoint) {
         switch active {
+        case .components: components.handlePointerDrag(to: pointPt)
         case .dataTable: dataTable.handlePointerDrag(to: pointPt)
         case .settings: settings.handlePointerDrag(to: pointPt)
         case .kanban: kanban.handlePointerDrag(to: pointPt)
@@ -272,6 +318,7 @@ public final class BlueprintsGalleryLab {
 
     public func handlePointerUp() {
         switch active {
+        case .components: components.handlePointerUp()
         case .dataTable: dataTable.handlePointerUp()
         case .settings: settings.handlePointerUp()
         case .kanban: kanban.handlePointerUp()
@@ -283,6 +330,7 @@ public final class BlueprintsGalleryLab {
     }
 
     public func cancelActiveGestures() {
+        components.handlePointerUp()
         dataTable.handlePointerUp()
         settings.handlePointerUp()
         kanban.cancelDrag()
@@ -303,6 +351,8 @@ public final class BlueprintsGalleryLab {
         let effMom: NSEvent.Phase = isPrecise ? momentumPhase : []
         let ts = ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
         switch active {
+        case .components:
+            components.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .dataTable:
             dataTable.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .settings:
@@ -361,6 +411,9 @@ public final class BlueprintsGalleryLab {
 
     @discardableResult
     public func handleSliderStep(actionID: String, delta: Int) -> Bool {
+        if active == .components {
+            return components.handleSliderStep(id: actionID, delta: delta)
+        }
         if active == .formControls {
             return formControls.handleSliderStep(id: actionID, delta: delta)
         }
@@ -370,6 +423,7 @@ public final class BlueprintsGalleryLab {
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil) -> Bool {
         switch active {
+        case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .dataTable: return dataTable.handleKeyDown(event)
         case .kanban: return kanban.handleKeyDown(event)
         case .editor:
@@ -612,5 +666,14 @@ public final class LargeEditorTextInputBridge: ZeroKitTextInputDelegate {
         default:
             return false
         }
+    }
+}
+
+@MainActor
+private final class ComponentsPopUpMenuTarget: NSObject {
+    var onSelect: ((Int) -> Void)?
+
+    @objc func selectItem(_ sender: NSMenuItem) {
+        onSelect?(sender.tag)
     }
 }

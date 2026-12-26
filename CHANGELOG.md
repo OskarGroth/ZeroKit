@@ -2,6 +2,19 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [1.0.2] — 2026-12-26
+
+- **Interactive `ComponentsGalleryBlueprint` (Blueprint #16 — `Blueprints → Components & Type`):**
+  - Added pure-`ZeroKitCore` `ComponentsGalleryBlueprint` (`swift run zerokit add components` / `zerokit init --blueprint components`, auto-copying companion `ZeroKitComponents.swift` for standalone builds) and made it the featured default view of `ZeroKitShowcase`'s **Blueprints** tab — exposing all 8 composable `ZeroKitComponents` controls (`ZKCard`, all 5 `ZKButton` variants including refractive `.glass` over a vivid optical swatch, `ZKSwitch`, `ZKSlider` with live corner-radius preview, `ZKSegmented`, `ZKPopUp` wired to pure-Metal `openAnchoredGlassMenu`, live-editable `ZKTextField` wired to macOS `NSTextInputClient`, and spring-clipped `ZKDisclosure`) alongside `ZeroKitTypography` (live Apple SF Pro, SF Mono, New York, and SF Pro Rounded specimens, OpenType `tnum` tabular vs proportional figures, `ZeroKitAttributedText` mixed spans & clickable links, and all 4 multi-tone RGBA SF Symbol rendering modes).
+- **Platform Font Weight Snapping, HIG Button Contrast, & Synced `SKILL.md`:**
+  - Fixed `MacFontResolver` (`ZeroKitMac`) and `IOSFontResolver` (`ZeroKitIOS`) to snap non-standard intermediate weights (e.g. `0.10`) to the nearest standard `NSFont.Weight` / `UIFont.Weight` before calling `withDesign(...)`, preventing silent fallback from New York serif to SF Pro.
+  - Updated `ZeroKitComponents.drawButton` (`.primary` / `.destructive`) and `BlueprintsGalleryLab` active pills to use crisp Apple HIG white ink on saturated blue/red fills while preserving automatic dark ink on bright accents (`relativeLuminance > 0.50`).
+  - Synced `skills/zerokit/SKILL.md` with all `v0.3.0`–`v1.0.2` APIs (`ZeroKitAgentInspect`, `ZeroKitTypography`, `ZeroKitComponents`, `ZeroKitSceneController`, full iOS `UITextInput`/EDR, `zerokit.json`, and 16 blueprints) and added `testWave22ComponentsGalleryBlueprintAndShowcaseIntegration` (**100/100** tests passing).
+
+## [1.0.1] — 2026-12-26
+
+- **`ZeroKitAgentInspect` Custom Canvas & `actionID` Parity:** Added `makeCanvas` support (custom `ShaderLibraryOverride` / `CompositorRenderHooks`) and `actionID` hover/click parity in `ZeroKitAgentInspect`.
+
 ## [1.0.0] — 2026-12-25
 
 ZeroKit `v1.0.0` completes the 4-wave production architecture milestone (`v0.3.0` → `v0.4.0` → `v0.5.0` → `v1.0.0`): **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)** — verified across 99 automated tests, universal `arm64` + `x86_64` macOS builds, iOS Simulator, and an Apple-engineer-grade randomized multi-trial benchmark harness.

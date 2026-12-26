@@ -1,94 +1,93 @@
 ---
 name: zerokit
-description: Build native macOS & Apple Silicon Metal UIs directly on a 1-NSView Metal canvas (ZeroKitCore + ZeroKitMac) without AppKit/SwiftUI view hierarchies. Use when building GPU-rendered interfaces, Liquid Glass, virtualized 100k/100MB lists, 120Hz live resize, custom controls, or swipe/physics choreography.
+description: Build native macOS & iOS Metal UIs directly on a 1-NSView / 1-UIView Metal canvas (ZeroKitCore + ZeroKitMac / ZeroKitIOS) without AppKit/UIKit/SwiftUI view hierarchies. Use when building GPU-rendered interfaces, Liquid Glass, virtualized 100k/100MB lists, 120Hz live resize, composable shadcn-style Metal controls, rich typography, or swipe/physics choreography.
 ---
 
-# ZeroKit UI — Metal-First macOS UI Skill
+# ZeroKit UI — Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)
 
 ## Philosophy
-ZeroKit is a **Kit, not a UI framework** — structured as a **shared behavioral & GPU core + copy-and-own visual recipes** (Radix + shadcn/ui, for native Metal):
-- **Share the core (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`):** Import as a real SwiftPM dependency — **do not copy-paste or fork per app**. This headless substrate owns the invisible GPU & OS contracts (compositor, shaders, glyph atlas, one `TextEditorState`/IME engine, focus/Tab/Escape routing, lazy `NSAccessibility`/`UIAccessibility` projection, hit-testing, and scroll/spring physics) so behavioral fixes stay unified across apps.
-- **Copy-and-own the recipes (`ZeroKitRecipes`):** Starting UI patterns (controls, transcripts, Markdown, calendar) you can import or copy directly into your app and reshape freely — owning 100% of visual appearance, layout, transitions, and shaders without framework lock-in.
+ZeroKit = **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)**. Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing:
+- **Share the core (`ZeroKitCore` + `ZeroKitMac` / `ZeroKitIOS`):** Import as a real SwiftPM dependency — **do not copy-paste or fork per app**. This headless substrate owns the invisible GPU & OS contracts (compositor, modular shaders, specialized solid PSO, glyph/symbol atlas, typography, one `TextEditorState`/IME engine, focus/Tab/Escape routing, lazy `NSAccessibility`/`UIAccessibility` projection, hit-testing, universal `--agent-inspect`, and scroll/spring physics).
+- **Copy-and-own the controls & blueprints (`ZeroKitRecipes` + `zerokit` CLI):** Composable `ZeroKitComponents` (`ZKCard`, `ZKButton`, `ZKSwitch`, `ZKSlider`, `ZKSegmented`, `ZKPopUp`, `ZKDisclosure`, `ZKTextField`) and 16 pure-`ZeroKitCore` app blueprints you copy directly into your app via `zerokit add` (tracked in `zerokit.json`) and reshape freely.
 
 **Source of truth:** When ZeroKit is present in the workspace, **read the canonical source files directly** instead of relying on prose summaries:
-- macOS host view, resize lock, events, IME (`ZeroKitTextInputDelegate`), drag-and-drop, EDR (`enableEDR`), live system accent & glass opacity, overlay scrollbar, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`
+- macOS host view, resize lock, events, IME (`ZeroKitTextInputDelegate`), drag-and-drop, EDR (`enableEDR`), live system accent & glass opacity, overlay scrollbar, `performKeyEquivalent`: `Sources/ZeroKitMac/ZeroKitCanvasView.swift`, `Sources/ZeroKitMac/ZeroKitCanvasView+TextAndAX.swift`
+- Universal first-party headless inspector (`ZeroKitAgentInspect.runIfRequested` & programmatic `ZeroKitAgentInspect.inspect`, giving EVERY macOS ZeroKit app `--agent-inspect` out of the box): `Sources/ZeroKitMac/ZeroKitAgentInspect.swift`
 - Headless reusable macOS text field controller (`ZeroKitTextFieldController`): `Sources/ZeroKitMac/ZeroKitTextFieldController.swift`
 - Cross-canvas GPU Liquid Glass backdrop hub (`ZeroKitBackdropShare`): `Sources/ZeroKitMac/ZeroKitBackdropShare.swift`
-- Pure-Metal Liquid Glass context menus (`ZeroKitContextMenuOverlay`): `Sources/ZeroKitMac/ZeroKitContextMenu.swift`
+- Pure-Metal Liquid Glass context & anchored menus (`ZeroKitContextMenuOverlay`, `openAnchoredGlassMenu`): `Sources/ZeroKitMac/ZeroKitContextMenu.swift`
+- Unified cross-platform scene controller (`ZeroKitSceneController`, `ZeroKitFrameInput`, bridged across macOS & iOS via `setSceneController(_:)`): `Sources/ZeroKitCore/Input/ZeroKitController.swift`
 - Headless modal/sheet/popover/dialog stack manager (`ZeroKitOverlayManager`): `Sources/ZeroKitCore/Input/ZeroKitOverlayManager.swift`
 - Declarative keyboard shortcut router (`ZeroKitShortcutRouter` / `ZeroKitKeyChord`), multi-select & marquee lasso engine (`ZeroKitSelectionModel`), and coalesced undo/redo history (`ZeroKitUndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `ZeroKitSelectionModel.swift`, `ZeroKitUndoStack.swift`
-- Headless resizable/collapsible split pane (`ZeroKitSplitLayout`), infinite-canvas camera (`ZeroKitCanvasCamera`), & magnetic alignment/smart-guide solver (`ZeroKitSnapEngine`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`, `Sources/ZeroKitCore/Layout/ZeroKitCanvasCamera.swift`, `Sources/ZeroKitCore/Layout/ZeroKitSnapEngine.swift`
-- UTF-16 piece-table large editable text buffer (`ZeroKitTextBuffer`): `Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift`
-- iOS host view (1-`UIView` ProMotion, `UIKeyInput`, haptics, Dynamic Type, `UIAccessibilityElement` modal gating, custom actions & live announcements): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`
-- Controller protocol: `Sources/ZeroKitMac/ZeroKitPageController.swift`
+- Headless resizable/collapsible split pane (`ZeroKitSplitLayout`), infinite-canvas camera (`ZeroKitCanvasCamera`), & magnetic alignment/smart-guide solver (`ZeroKitSnapEngine`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`, `ZeroKitCanvasCamera.swift`, `ZeroKitSnapEngine.swift`
+- First-class typography (`ZeroKitFontDescriptor`, custom `.ttf`/`.otf` `ZeroKitFontRegistry`, real SF Mono / New York / SF Pro Rounded, `tnum` tabular digits, `ZeroKitAttributedText` rich spans & clickable links, `ZeroKitSymbolRenderingMode` multi-tone RGBA SF Symbols) & `O(log P)` indexed UTF-16 piece-table (`ZeroKitTextBuffer`): `Sources/ZeroKitCore/Typography/ZeroKitTypography.swift`, `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`, `Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift`
+- Production iOS host view (1-`UIView` ProMotion, full `UITextInput` CJK IME + `UIEditMenuInteraction`, `.rgba16Float` EDR, iPadOS hover & hardware keyboard, background GPU-submission halt + memory-warning reclaim, haptics, Dynamic Type, persistent container-ordered VoiceOver): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`, `Sources/ZeroKitIOS/ZeroKitIOSCanvasView+InputAndAX.swift`
+- macOS controller protocol & font/symbol resolvers (`MacFontResolver`, `MacSymbolRasterizer`): `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge (lazy AX tree, custom actions, `announce(_:)`, & macOS VoiceOver Custom Rotors `ZeroKitAXRotorKind`): `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
 - Behind-window glass, `ZeroKitPopoverViewController`, & `ZeroKitBackdropBlurView` (`CABackdropLayer.tracksLuma` cross-composition vibrancy): `Sources/ZeroKitMac/ZeroKitBehindWindowBackdrop.swift`, `ZeroKitPopoverViewController.swift`, `ZeroKitBackdropBlurView.swift`
-- Frame graph, draw calls, analytical GPU vector paths (`addLine`/`addPolyline`/`addCubicBezier`/`addArc` with dashes/`addAreaFill`/`addSparkline`), Liquid Glass EDR specular catch-lights (`edrSpecularBoost`), composable design tokens (`ZeroKitTheme`, `ctx.theme`, `ctx.themeRadius`, `ctx.withTheme`), `RenderStyleTransform`, `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`, `Sources/ZeroKitCore/Compositor/ZeroKitTheme.swift`
-- Multi-pass Metal compositor, `CompositorRenderHooks` (`background`/`preGlass`/`postGlass`/`overlay` + `CompositorHookPhase`), EDR `.rgba16Float` mode + `encodeOffscreenHalfFloat`, multi-field `LiquidGlassMorphField` batching, & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`
-- Explicit custom MSL fragment passes (`ZeroKitShaderEffect`) & GPU compute kernels (`ZeroKitComputeKernel` + `ZeroKitStorageBuffer<T>`): `Sources/ZeroKitCore/Compositor/ZeroKitShaderEffect.swift`, `Sources/ZeroKitCore/Compositor/ZeroKitComputeKernel.swift`
-- Pure core MSL shaders (Liquid Glass, SDF shapes, metaballs, analytical vector strokes/dashed arcs/area fills, shadows, 3D cards, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
-- CoreText Retina glyph & SF Symbol atlas: `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`
-- Springs, macOS/iOS scroll rubber-banding (`ScrollPhysicsProfile`), & 120 Hz shared-element / Liquid Glass SDF morphing (`ZeroKitMorphGroup`, `LiquidGlassMorphField`): `Sources/ZeroKitCore/Physics/SpringPhysics.swift`, `Sources/ZeroKitCore/Physics/ZeroKitMorph.swift`
-- Zero-collision `ZKEdgeInsets`, Flexbox + `computeAutoGrid` + `MasonryLayout` + `VirtualListLayout`: `Sources/ZeroKitCore/Layout/FlexLayout.swift`
-- Headless verification & Apple-parity test library (`ZeroKitTestHarness`, `ZeroKitPixelOracle` with golden PNG diffing & diff heatmaps, `.rgba32Float` `ZeroKitShaderProbe`): `Sources/ZeroKitTestKit/ZeroKitTestHarness.swift`, `Sources/ZeroKitTestKit/ZeroKitShaderProbe.swift`
-- Offline `shadcn`-style agent CLI bundled in SwiftPM (`swift run zerokit init [--template window|menubar] | add | diff | blueprints | docs | doctor | checklist`): `Sources/ZeroKitCLI/main.swift`
-- Copy-and-own recipes & 15 app blueprints (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Blueprints/` (`FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`, `InfiniteCanvasNodeGraphBlueprint`, `InfiniteCanvasWhiteboardBlueprint`, `LargeTextEditorBlueprint`, `DataTableVirtualBlueprint`, `SettingsWindowBlueprint`, `KanbanBoardBlueprint`, `FormControlsBlueprint`) + `Controls/`, `StreamingTranscript/`, `Markdown100MB/`, `Calendar36k/` + live Metal DevTools HUD (`ZeroKitInspectorOverlay`, `⌥⌘I`)
+- Frame graph, draw calls, scoped `withClip` / `withOpacity` / `withOrderedGroup` / `withRigidBody(scale:)`, analytical GPU vectors (`addLine`/`addPolyline`/`addCubicBezier`/`addArc` with dashes/`addProgressRing`/`addAreaFill`/`addSparkline`/`addTriangle`/`addConvexPolygon`), Liquid Glass EDR specular catch-lights, composable design tokens (`ZeroKitTheme`, `ZeroKitOKLab`, `concentricRadius`, `ctx.theme`), `HitRegion`, `GlyphVibrancy`, `diagnoseClick`: `Sources/ZeroKitCore/Compositor/RenderContext.swift`, `RenderContextTypes.swift`, `RenderContext+Vectors.swift`, `ZeroKitTheme.swift`
+- Multi-pass Metal compositor, `CompositorSharedResources` (`ZeroKitSharedPool`, specialized zero-texture `uiSolidFragment` PSO, hardened `FrameTimingRing`), `CompositorRenderHooks`, EDR `.rgba16Float`, `snapshotSceneTexture()`, & PSO binary archive: `Sources/ZeroKitCore/Compositor/Compositor.swift`, `CompositorSharedResources.swift`
+- Precompiled custom MSL fragment passes (`ZeroKitShaderEffect`) & GPU compute kernels (`ZeroKitComputeKernel` + `ZeroKitStorageBuffer<T: BitwiseCopyable>`): `Sources/ZeroKitCore/Compositor/ZeroKitShaderEffect.swift`, `Sources/ZeroKitCore/Compositor/ZeroKitComputeKernel.swift`
+- Modular core MSL shaders (`ZeroKitShaderSource`, IEEE-safe `-fno-fast-math`, `uiSolidFragment`, Liquid Glass, SDF shapes, metaballs, 2-seed cubic Bézier & Mode 11 vectors, shadows, 3D cards, glyphs): `Sources/ZeroKitCore/Shaders/ZeroKitShaders.swift`
+- Springs, macOS/iOS scroll rubber-banding (`ScrollPhysicsProfile`, `applyShelfScrollWithAlignedSnap`), & 120 Hz shared-element / bidirectional hero transitions (`ZeroKitMorphGroup`, `ZeroKitHeroTransition`, `LiquidGlassMorphField`): `Sources/ZeroKitCore/Physics/SpringPhysics.swift`, `Sources/ZeroKitCore/Physics/ZeroKitMorph.swift`
+- Zero-collision `ZKEdgeInsets`, Flexbox v2 (`flex-wrap`, intrinsic CoreText sizing, `isRTL`) + `computeAutoGrid` + `MasonryLayout` + `VirtualListLayout`: `Sources/ZeroKitCore/Layout/FlexLayout.swift`
+- Headless verification & Apple-parity test library (`ZeroKitTestHarness`, platform-pure `ZeroKitPixelOracle` with golden PNG diffing & diff heatmaps, `.rgba32Float` `ZeroKitShaderProbe`): `Sources/ZeroKitTestKit/ZeroKitTestHarness.swift`, `ZeroKitPixelOracle.swift`, `ZeroKitShaderProbe.swift`
+- Manifest-driven (`zerokit.json`) `shadcn`-style SwiftPM CLI (`swift run zerokit init [--template window|menubar] | add | diff | blueprints | docs | doctor | checklist`): `Sources/ZeroKitCLI/ZeroKitCLI.swift`, `BlueprintRegistry.swift`, `ProjectScaffolder.swift`, `ZeroKitManifest.swift`
+- Composable `shadcn` control kit & 16 copy-and-own app blueprints (zero AppKit/UIKit/SwiftUI): `Sources/ZeroKitRecipes/Controls/ZeroKitComponents.swift` + `Sources/ZeroKitRecipes/Blueprints/` (`ComponentsGalleryBlueprint`, `FloatingSidebarShellBlueprint`, `LiquidGlassTabBarBlueprint`, `MasonryHeroLightboxBlueprint`, `CommandPalettePopoverBlueprint`, `NativeInspectorFormBlueprint`, `StreamingList100kBlueprint`, `MarqueeSelectableGridBlueprint`, `SplitInspectorBlueprint`, `InfiniteCanvasNodeGraphBlueprint`, `InfiniteCanvasWhiteboardBlueprint`, `LargeTextEditorBlueprint`, `DataTableVirtualBlueprint`, `SettingsWindowBlueprint`, `KanbanBoardBlueprint`, `FormControlsBlueprint`) + `StreamingTranscript/`, `Markdown100MB/`, `Calendar36k/` + live Metal DevTools HUD (`ZeroKitInspectorOverlay`, `⌥⌘I`)
 - Forensic failure log & production gotchas: `Docs/BUILD_LOG.md`, `Docs/METAL_UI_GOTCHAS.md`
 
-**Autonomous verification loop (`swift run zerokit` + `ZeroKitTestKit` + `--agent-inspect` + universal MCP):** After editing any ZeroKit scene, shader, or control, verify deterministically without brittle pixel-only guesswork:
-- Offline CLI: `swift run zerokit init <App> <Dir> --blueprint <slug> --theme <preset>`, `swift run zerokit add <slug> <Dir>`, `swift run zerokit diff <slug> <LocalFile.swift>`, `swift run zerokit doctor`, `swift run zerokit checklist`.
+**Autonomous verification loop (`swift run zerokit` + `ZeroKitTestKit` + universal `ZeroKitAgentInspect` + MCP):** After editing any ZeroKit scene, shader, or control, verify deterministically without brittle pixel-only guesswork:
+- Offline CLI (`zerokit.json`-aware): `swift run zerokit init <App> <Dir> --blueprint <slug> --theme <preset>`, `swift run zerokit add <slug>`, `swift run zerokit diff`, `swift run zerokit doctor`, `swift run zerokit checklist`.
 - Shader math oracle (`ZeroKitShaderProbe`): render live `ZeroKitShaderSource.source` helpers or custom MSL into `.rgba32Float` and assert exact signed floats in XCTest.
-- Swift test harness (`import ZeroKitTestKit`): `ZeroKitTestHarness` drives headless Retina clicks, drags, phase-accurate trackpad scrolls, Tab focus cycling, IME text input, and built-in ghost-click / focus-ring / bounce-stutter / AX / 120 Hz encode invariant audits on ANY `ZeroKitPageController`.
-- Headless CLI: `./ZeroKitShowcase.app/Contents/MacOS/ZeroKitShowcase --agent-inspect --tab lists --submode stream --assert-invariants` (supports `--actions` JSON for `step`, `click`, `scroll`, `resize`, `type`, `key`, `diagnose_click`, plus `--screenshot`).
+- Swift test harness (`import ZeroKitTestKit`): `ZeroKitTestHarness` drives headless Retina clicks, drags, phase-accurate trackpad scrolls, Tab focus cycling, IME text input, and built-in ghost-click / focus-ring / bounce-stutter / AX / 120 Hz encode invariant audits on ANY `ZeroKitPageController` or `ZeroKitSceneController`.
+- Universal headless CLI (built into every app via `ZeroKitAgentInspect.runIfRequested` in `main`): `swift run MyApp --agent-inspect --assert-invariants --screenshot /tmp/out.png` (supports `--actions` JSON for `step`, `click`, `scroll`, `resize`, `type`, `key`, `diagnose_click`, `record`).
 - Universal MCP wrapper: `Scripts/zerokit-mcp.py` (`zerokit_inspect`, `zerokit_diagnose_click` — pass `binary` or set `ZEROKIT_APP_BINARY` to inspect any ZeroKit app, not just Showcase).
 
 If this skill is installed standalone without the ZeroKit repo cloned, read `references/metal-invariants.md` for the critical implementation formulas.
 
 ---
 
-## Minimal Compiling Controller
+## Minimal Cross-Platform Controller (`ZeroKitSceneController` + `ZeroKitComponents`)
 
 ```swift
 import CoreGraphics
 import ZeroKitCore
-import ZeroKitMac
 import ZeroKitRecipes
 import simd
 
 @MainActor
-final class MyController: ZeroKitPageController {
+final class MyScene: ZeroKitSceneController {
+    let controls = ZeroKitControlStateStore()
     var count = 0
-    var scroll = ScrollAxisState()
+    var enabled = true
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
-        scroll.step(dt: dt)
+        controls.step(dt: dt)
     }
 
-    func buildScene(
-        ctx: RenderContext,
-        viewportPt: CGSize,
-        scale: Float,
-        isLightMode: Bool,
-        hoveredID: String?,
-        focusedID: String?,
-        pointerPt: CGPoint?
-    ) {
+    func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
         ctx.backdrop.style = BackdropStyle.solid.rawValue
-        let card = CGRect(x: 40, y: 40, width: 320, height: 140)
-        ctx.addSoftShadow(card, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28))
-        ctx.addLiquidGlass(card, radiusPt: 18, layer: .glassChrome)
-
-        let labelStyle = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
-        ctx.drawText("Clicks: \(count)", xPt: 60, yPt: 64, role: .semibold, sizePt: 15, color: labelStyle.color, layer: .glassChrome, vibrancy: labelStyle.vibrancy)
-
-        let btn = CGRect(x: 60, y: 112, width: 140, height: 34)
-        _ = ctx.button(id: "inc", rect: btn, label: "Increment", style: .accent, isHovered: hoveredID == "inc", isFocused: focusedID == "inc", layer: .glassChrome)
+        ctx.drawsDefaultFocusRing = true
+        let root = LayoutBox(id: "root", axis: .vertical, gap: 12, padding: .all(24), width: 340, children: [
+            LayoutBox(id: "card", axis: .vertical, gap: 10, padding: .all(14), align: .stretch, children: [
+                LayoutBox(id: "sw", height: 34),
+                LayoutBox(id: "btn", height: 36)
+            ])
+        ])
+        let ui = ZeroKitLayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
+        ZeroKitComponents.drawCard(into: ctx, rectPt: ui.rect("card"), layer: .baseChrome)
+        ZeroKitComponents.drawSwitch(into: ctx, state: controls, id: "sw_en", label: "Enabled", isOn: enabled, rectPt: ui.rect("sw"), isFocused: input.focusedID == "sw_en", layer: .baseChrome)
+        ZeroKitComponents.drawButton(into: ctx, id: "btn_inc", title: "Clicks: \(count)", symbol: "bolt.fill", rectPt: ui.rect("btn"), variant: .primary, isHovered: input.hoveredID == "btn_inc", isFocused: input.focusedID == "btn_inc", isDisabled: !enabled, layer: .baseChrome)
     }
 
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
-        if id == "inc" { count += 1 }
+        if id == "sw_en" { enabled.toggle() }
+        if id == "btn_inc", enabled { count += 1 }
     }
 }
+// Host on macOS: canvasView.setSceneController(MyScene())
+// Host on iOS:   iosCanvasView.setSceneController(MyScene())
+// Enable universal --agent-inspect in main(): ZeroKitAgentInspect.runIfRequested(makeController: { ZeroKitMacSceneControllerAdapter(MyScene()) })
 ```
 
 ### Custom Metal Render Passes (`CompositorRenderHooks`)
@@ -113,12 +112,12 @@ canvasView.renderHooks = CompositorRenderHooks(
 
 Violating any of these causes frame drops, resize jitter, memory leaks, or broken macOS integration:
 
-1. **Zero AppKit/SwiftUI in your core module:** Keep layout, physics, text state, shaders, and rendering pure Swift + Metal + CoreText (`ZeroKitCore`). Isolate `NSWindow`/`NSView`/`NSEvent`/`NSTextInputClient`/`NSAccessibility`/`NSHapticFeedbackManager` in the thin host layer (`ZeroKitMac`).
+1. **Zero AppKit/UIKit/SwiftUI in your core module:** Keep layout, physics, text state, shaders, and rendering pure Swift + Metal + CoreText (`ZeroKitCore` / `ZeroKitRecipes`). Isolate `NSWindow`/`NSView`/`NSEvent`/`NSTextInputClient`/`NSAccessibility` in `ZeroKitMac` and `UIView`/`UITextInput`/`UIAccessibility` in `ZeroKitIOS`.
 2. **Synchronous live resize (`presentsWithTransaction`):** During `inLiveResize`, latch `metalLayer.presentsWithTransaction = true`, step animations at real wall-clock `dt`, and submit inside `CATransaction` (`ZeroKitCanvasView.presentAtomically`). Never swap to async presentation during drag-resize or edges will rubber-band/tear.
 3. **256 px bucketed offscreen targets:** Round `sceneTex` and `glassMipTex` up to 256 px buckets (`Compositor.swift`) so dragging a window edge allocates zero new Metal textures per frame.
 4. **True `0 Hz` idle, App Nap release & the ~193 MB AGX caret trap:** Pause `CADisplayLink` whenever `!isDirty && !ctrlAnimating && !scene.isAnimating`. Settle blinking text carets after ~10.6 s of inactivity, release the `.latencyCritical` App Nap exemption `1.5 s` into idle, and mark offscreen/atlas textures `MTLPurgeableState.volatile` (`Compositor.enterIdleMemoryReclaim`) so macOS reclaims GPU driver heap. Always call `compositor.atlas.beginFrame()` on both macOS and iOS hosts before each frame. Reset `lastPhysicsStepTime` on cold wake to avoid a 50 ms first-frame jump.
 5. **Never allocate per-frame glyph or symbol entries during animation:** Keep `pointSize` fixed for animated SF Symbols and animate size purely on the GPU via `drawSymbol(..., drawScale:)`. Retain every `CTFont` keyed by `ObjectIdentifier` in `GlyphAtlas` so freed fallback fonts cannot alias new addresses.
-6. **`.rgba16Float` NaN mip trap:** Sanitize RGB with `isfinite` before writing to `.rgba16Float` targets — a single NaN poisons the entire 6-mip 13-tap Gaussian blur pyramid into a permanent black box.
+6. **`.rgba16Float` NaN mip trap & `-fno-fast-math`:** Compile shaders with `-fno-fast-math` (`Scripts/compile-metallib.sh`) and sanitize RGB with bitwise `zkSanitize4` / `isfinite` before writing to `.rgba16Float` targets — a single NaN poisons the entire 6-mip 13-tap Gaussian blur pyramid into a permanent black box.
 7. **Shared `O(1)` Liquid Glass pyramid:** Build one shared `0.25×` 6-mip `.rgba16Float` pyramid per frame (4×4 box downsample + 13-tap Kawase/Gaussian chain) and draw all glass surfaces in one instanced pass rather than per-view blur passes.
 8. **Hardware vibrant text over glass:** Match Apple's `CAFilter(type: "vibrantColorMatrix")` with `MTLBlendOperation.add` in Dark mode (`+0.95 / +0.30`) and `reverseSubtract` in Light mode (`-1.00 / -0.40`) via `GlyphVibrancy.glassPrimary/glassSecondary`.
 9. **Porter-Duff straight-alpha borders:** When drawing border-only rects (`fill.a == 0`), composite border over fill with exact Porter-Duff straight alpha (`ZeroKitShaders.swift`), never `mix(rgb, border.rgb, bA)` with `max(alpha, bA)` (which squares border alpha).

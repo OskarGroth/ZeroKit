@@ -192,18 +192,22 @@ public enum ZeroKitComponents {
             )
         }
 
+        func filledButtonInk(for bg: SIMD4<Float>) -> SIMD4<Float> {
+            // Apple HIG uses crisp white labels on saturated blue/red/purple fills, switching to dark ink on bright yellow/gold fills.
+            let lum = ZeroKitTheme.relativeLuminance(bg)
+            return lum > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, alphaMul) : SIMD4<Float>(1.0, 1.0, 1.0, alphaMul)
+        }
+
         let textColor: SIMD4<Float>
         switch variant {
         case .primary:
             let fill = shift(pal.accent, by: delta)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
-            let fg = ZeroKitTheme.accessibleForeground(on: pal.accent)
-            textColor = SIMD4<Float>(fg.x, fg.y, fg.z, fg.w * alphaMul)
+            textColor = filledButtonInk(for: pal.accent)
         case .destructive:
             let fill = shift(pal.danger, by: delta)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
-            let fg = ZeroKitTheme.accessibleForeground(on: pal.danger)
-            textColor = SIMD4<Float>(fg.x, fg.y, fg.z, fg.w * alphaMul)
+            textColor = filledButtonInk(for: pal.danger)
         case .secondary:
             let fill = shift(isHovered ? pal.surfaceElevated : pal.surfaceSubtle, by: delta * 0.5)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, border: pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)

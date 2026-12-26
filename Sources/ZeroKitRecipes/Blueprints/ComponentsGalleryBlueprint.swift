@@ -1,0 +1,763 @@
+import CoreGraphics
+import Foundation
+import ZeroKitCore
+import simd
+
+/// Blueprint #16: Interactive `ZeroKitComponents` (`shadcn/ui` for Metal) & `ZeroKitTypography` Gallery.
+///
+/// Pure `ZeroKitCore` (zero AppKit / UIKit / SwiftUI):
+/// - Exercises all 8 composable controls (`ZKCard`, `ZKButton` across all 5 variants including `.glass`,
+///   `ZKSwitch`, `ZKSlider`, `ZKSegmented`, `ZKPopUp`, `ZKTextField`, `ZKDisclosure`) backed by
+///   `ZeroKitControlStateStore` (120 Hz critically-damped springs with guaranteed `0 Hz` idle settle).
+/// - Showcases `ZeroKitTypography` live: Apple system designs (SF Pro, SF Mono, New York, SF Pro Rounded),
+///   OpenType tabular numerals (`tnum`) vs proportional figures, rich `ZeroKitAttributedText` with mixed
+///   spans & clickable links, and multi-tone RGBA SF Symbols (Monochrome, Hierarchical, Palette, Multicolor).
+public final class ComponentsGalleryBlueprint {
+    public static let densityOptions = ["Compact", "Standard", "Relaxed"]
+    public static let backendOptions = [
+        "Metal 3 · 120 Hz",
+        "EDR · rgba16Float",
+        "Strict Binary Archive",
+        "Shader Probe · f32"
+    ]
+
+    public let controlState = ZeroKitControlStateStore()
+    public var scrollY = ScrollAxisState()
+
+    // Interactive control state (all default to 0 Hz idle at rest!)
+    public var liveTabularCounter: Bool = false
+    public var disableDemoControls: Bool = false
+    public var radiusScalePreview: Float = 1.0 // 0.25 ... 1.75
+    public var densityIndex: Int = 1           // 0 = Compact, 1 = Standard, 2 = Relaxed
+    public var selectedBackendIndex: Int = 0
+    public var isDisclosureExpanded: Bool = true
+    public var specimenEditor = TextEditorState(text: "ZeroKit Metal · 0123456789")
+    public var isSpecimenFocused: Bool = false
+    public var buttonClickCount: Int = 0
+    public var statusMessage: String = "Ready · Try any control or link"
+
+    private var elapsedTickerSec: Double = 42.189
+    private var draggingSlider: Bool = false
+    private var lastSliderTrackRect: CGRect = .zero
+    private var lastViewportRect: CGRect = .zero
+
+    /// Anchor rect (in canvas points) of the `ZKPopUp` button for native/pure-Metal anchored menus.
+    public private(set) var lastPopUpAnchorRectPt: CGRect = .zero
+    /// Text-field geometry & layout cached on draw for `NSTextInputClient` / `UITextInput` bridges.
+    public private(set) var lastTextFieldRectPt: CGRect = .zero
+    public private(set) var lastTextFieldLayout: TextEditorLayout? = nil
+    /// Optional host callback invoked when the `ZKPopUp` button is clicked (e.g. `canvasView.openAnchoredGlassMenu`).
+    public var onOpenPopUpMenu: ((_ anchorRectPt: CGRect) -> Void)? = nil
+
+    public init() {}
+
+    public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        var active = false
+        if scrollY.step(dt: dt) { active = true }
+        if controlState.step(dt: dt, reduceMotion: reduceMotion) { active = true }
+        if liveTabularCounter && !reduceMotion {
+            let safeDt = max(0, min(0.05, Double(dt.isFinite ? dt : 0)))
+            elapsedTickerSec += safeDt
+            active = true
+        }
+        return active
+    }
+
+    public func draw(
+        into ctx: RenderContext,
+        boundsPt: CGRect,
+        hoveredID: String? = nil,
+        focusedID: String? = nil
+    ) {
+        guard boundsPt.width > 40, boundsPt.height > 40 else { return }
+        lastViewportRect = boundsPt
+        let pal = ctx.palette
+        ctx.drawsDefaultFocusRing = true
+
+        // Outer glass-tinted surface container
+        let outerR = ctx.themeRadius(16)
+        ctx.addRect(
+            boundsPt,
+            radiusPt: outerR,
+            fill: SIMD4<Float>(pal.surface.x, pal.surface.y, pal.surface.z, pal.isLight ? 0.88 : 0.78),
+            border: pal.border,
+            borderWidthPt: 0.75,
+            layer: .baseChrome
+        )
+
+        let clipRect = boundsPt.insetBy(dx: 1, dy: 1)
+        let pad: CGFloat = densityIndex == 0 ? 12 : (densityIndex == 2 ? 18 : 14)
+        let gap: CGFloat = densityIndex == 0 ? 8 : (densityIndex == 2 ? 14 : 10)
+        let scrollOffset = CGFloat(scrollY.offset)
+        let contentX = boundsPt.minX + pad
+        let contentW = max(180, boundsPt.width - pad * 2)
+        let startY = boundsPt.minY + pad - scrollOffset
+
+        // --- Header Banner ---
+        let headerH: CGFloat = 50
+        let headerRect = CGRect(x: contentX, y: startY, width: contentW, height: headerH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: headerRect, cornerRadiusPt: 13, clipPt: clipRect, layer: .baseChrome)
+
+        let titleFont = ZeroKitFontDescriptor.system(weight: 0.35, design: .rounded)
+        ctx.drawText(
+            "ZeroKitComponents & Typography",
+            xPt: Float(headerRect.minX + 14),
+            yPt: Float(headerRect.minY + 7),
+            font: titleFont,
+            sizePt: 15,
+            color: pal.textPrimary,
+            clipPt: headerRect.intersection(clipRect),
+            layer: .baseChrome
+        )
+        ctx.drawText(
+            "Composable shadcn/ui controls + Apple system font designs, rich text & multi-tone SF Symbols",
+            xPt: Float(headerRect.minX + 14),
+            yPt: Float(headerRect.minY + 28),
+            role: .regular,
+            sizePt: 11,
+            color: pal.textSecondary,
+            maxWidthPt: max(80, headerRect.width - 260),
+            clipPt: headerRect.intersection(clipRect),
+            layer: .baseChrome
+        )
+
+        // Status feedback pill on right side of header (when wide enough)
+        if headerRect.width >= 620 {
+            let pillMaxW = min(300, headerRect.width * 0.38)
+            let pillTextW = min(pillMaxW - 22, ctx.measureWidth(statusMessage, role: .medium, sizePt: 11, applyTextScale: false))
+            let pillW = max(110, pillTextW + 22)
+            let pillRect = CGRect(x: headerRect.maxX - pillW - 12, y: headerRect.midY - 13, width: pillW, height: 26)
+            ctx.addRect(
+                pillRect,
+                radiusPt: 13,
+                fill: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, pal.isLight ? 0.13 : 0.20),
+                border: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.35),
+                borderWidthPt: 0.75,
+                clipPt: clipRect,
+                layer: .baseChrome
+            )
+            ctx.drawText(
+                statusMessage,
+                xPt: Float(pillRect.minX + 11),
+                yPt: Float(pillRect.minY + 6),
+                role: .medium,
+                sizePt: 11,
+                color: pal.textPrimary,
+                maxWidthPt: pillRect.width - 22,
+                clipPt: pillRect.intersection(clipRect),
+                layer: .baseChrome
+            )
+        }
+
+        // Responsive 2-column or stacked layout
+        let twoCol = contentW >= 780
+        let colGap: CGFloat = 14
+        let leftW = twoCol ? floor((contentW - colGap) * 0.49) : contentW
+        let rightW = twoCol ? (contentW - colGap - leftW) : contentW
+        let leftX = contentX
+        let rightX = twoCol ? (contentX + leftW + colGap) : contentX
+
+        let bodyTopY = headerRect.maxY + gap
+
+        // Apply live preview radiusScale only to the component demo cards so slider feedback is instant!
+        let baseTheme = ctx.theme
+        let previewTheme = ZeroKitTheme(
+            id: baseTheme.id,
+            displayName: baseTheme.displayName,
+            radiusScale: max(0.25, min(1.75, radiusScalePreview)),
+            glassStrength: baseTheme.glassStrength,
+            accentOverride: baseTheme.accentOverride,
+            darkPalette: baseTheme.darkPalette,
+            lightPalette: baseTheme.lightPalette
+        )
+
+        var leftY = bodyTopY
+        ctx.withTheme(previewTheme) {
+            leftY = drawLeftColumn(
+                into: ctx,
+                x: leftX,
+                startY: bodyTopY,
+                width: leftW,
+                gap: gap,
+                clipRect: clipRect,
+                hoveredID: hoveredID,
+                focusedID: focusedID
+            )
+        }
+
+        let rightStartY = twoCol ? bodyTopY : (leftY + gap)
+        let rightY = drawRightColumn(
+            into: ctx,
+            x: rightX,
+            startY: rightStartY,
+            width: rightW,
+            gap: gap,
+            clipRect: clipRect,
+            hoveredID: hoveredID,
+            focusedID: focusedID
+        )
+
+        let totalContentH = max(leftY, rightY) - startY + pad * 2
+        scrollY.viewportExtent = Float(boundsPt.height)
+        scrollY.contentExtent = Float(max(boundsPt.height, totalContentH))
+
+        // Subtle vertical scroll indicator when content overflows
+        if scrollY.maxOffset > 4 {
+            let trackH = max(40, boundsPt.height - 24)
+            let ratio = CGFloat(scrollY.viewportExtent / max(1, scrollY.contentExtent))
+            let thumbH = max(28, trackH * ratio)
+            let progress = CGFloat(scrollY.offset / max(1, scrollY.maxOffset))
+            let thumbY = boundsPt.minY + 12 + (trackH - thumbH) * progress
+            let thumbRect = CGRect(x: boundsPt.maxX - 7, y: thumbY, width: 3.5, height: thumbH)
+            ctx.addRect(
+                thumbRect,
+                radiusPt: 1.75,
+                fill: SIMD4<Float>(pal.textSecondary.x, pal.textSecondary.y, pal.textSecondary.z, 0.35),
+                clipPt: clipRect,
+                layer: .overlay
+            )
+        }
+    }
+
+    // MARK: - Left Column: Composable ZeroKitComponents
+
+    private func drawLeftColumn(
+        into ctx: RenderContext,
+        x: CGFloat,
+        startY: CGFloat,
+        width: CGFloat,
+        gap: CGFloat,
+        clipRect: CGRect,
+        hoveredID: String?,
+        focusedID: String?
+    ) -> CGFloat {
+        let pal = ctx.palette
+        var y = startY
+        let disabled = disableDemoControls
+
+        // Card 1: All 5 ZKButton Variants (Primary, Secondary, Destructive, Ghost, + Refractive Liquid Glass)
+        let btnCardH: CGFloat = 178
+        let btnCard = CGRect(x: x, y: y, width: width, height: btnCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: btnCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZKButton · 5 Variants", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("Theme-tokenized bezels + post-blur .glass", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 30), role: .regular, sizePt: 11, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
+
+        let rowLayout = LayoutBox(
+            id: "btn_row",
+            axis: .horizontal,
+            gap: 8,
+            padding: .zero,
+            align: .stretch,
+            children: [
+                LayoutBox(id: "b_pri", height: 34, flexGrow: 1),
+                LayoutBox(id: "b_sec", height: 34, flexGrow: 1),
+                LayoutBox(id: "b_des", height: 34, flexGrow: 1),
+                LayoutBox(id: "b_gho", height: 34, flexGrow: 0.9)
+            ]
+        )
+        let btnRowBounds = CGRect(x: btnCard.minX + 14, y: btnCard.minY + 52, width: max(120, btnCard.width - 28), height: 34)
+        let scope = ZeroKitLayoutScope(ctx: ctx, root: rowLayout, in: btnRowBounds)
+
+        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_primary", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("b_pri"), variant: .primary, isHovered: hoveredID == "zk_cg_btn_primary", isFocused: focusedID == "zk_cg_btn_primary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_secondary", title: "Copy", symbol: "doc.on.doc", rectPt: scope.rect("b_sec"), variant: .secondary, isHovered: hoveredID == "zk_cg_btn_secondary", isFocused: focusedID == "zk_cg_btn_secondary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_destructive", title: "Reset", symbol: "trash", rectPt: scope.rect("b_des"), variant: .destructive, isHovered: hoveredID == "zk_cg_btn_destructive", isFocused: focusedID == "zk_cg_btn_destructive", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_ghost", title: "Ghost", symbol: "sparkles", rectPt: scope.rect("b_gho"), variant: .ghost, isHovered: hoveredID == "zk_cg_btn_ghost", isFocused: focusedID == "zk_cg_btn_ghost", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+
+        // Vivid optical backdrop strip on `.baseChrome` so `.glass` ZKButton visibly refracts real color behind it!
+        let swatchRect = CGRect(x: btnCard.minX + 14, y: btnCard.minY + 98, width: max(120, btnCard.width - 28), height: 64)
+        let swatchR = ctx.themeRadius(11)
+        let swatchClip = clipRect.intersection(swatchRect)
+        ctx.addRect(
+            swatchRect,
+            radiusPt: swatchR,
+            fill: SIMD4<Float>(0.10, 0.22, 0.56, 1.0),
+            fillBottom: SIMD4<Float>(0.76, 0.24, 0.52, 1.0),
+            gradientAxis: 1.0,
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+        // Bright colored circles inside swatch so Liquid Glass rim lensing is unmistakable
+        ctx.addRect(
+            CGRect(x: swatchRect.minX + 18, y: swatchRect.minY - 12, width: 64, height: 64),
+            radiusPt: 32,
+            fill: SIMD4<Float>(0.18, 0.85, 0.78, 0.72),
+            clipPt: swatchClip,
+            layer: .baseChrome
+        )
+        ctx.addRect(
+            CGRect(x: swatchRect.midX + 26, y: swatchRect.minY + 10, width: 78, height: 78),
+            radiusPt: 39,
+            fill: SIMD4<Float>(0.98, 0.68, 0.22, 0.74),
+            clipPt: swatchClip,
+            layer: .baseChrome
+        )
+        ctx.addRect(
+            CGRect(x: swatchRect.maxX - 96, y: swatchRect.minY - 8, width: 54, height: 54),
+            radiusPt: 27,
+            fill: SIMD4<Float>(0.55, 0.42, 0.98, 0.78),
+            clipPt: swatchClip,
+            layer: .baseChrome
+        )
+
+        let glassBtnW = min(240, max(140, swatchRect.width - 36))
+        let glassBtnRect = CGRect(x: swatchRect.midX - glassBtnW * 0.5, y: swatchRect.midY - 18, width: glassBtnW, height: 36)
+        ZeroKitComponents.drawButton(
+            into: ctx,
+            id: "zk_cg_btn_glass",
+            title: "Liquid Glass · \(buttonClickCount)",
+            symbol: "drop.fill",
+            rectPt: glassBtnRect,
+            variant: .glass,
+            cornerRadiusPt: 18,
+            isHovered: hoveredID == "zk_cg_btn_glass",
+            isFocused: focusedID == "zk_cg_btn_glass",
+            isDisabled: disabled,
+            clipPt: clipRect,
+            layer: .glassChrome
+        )
+        y = btnCard.maxY + gap
+
+        // Card 2: ZKSwitch, ZKSlider, ZKSegmented
+        let ctrlCardH: CGFloat = 232
+        let ctrlCard = CGRect(x: x, y: y, width: width, height: ctrlCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: ctrlCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZKSwitch · ZKSlider · ZKSegmented", xPt: Float(ctrlCard.minX + 14), yPt: Float(ctrlCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+
+        let innerX = ctrlCard.minX + 14
+        let innerW = max(120, ctrlCard.width - 28)
+
+        ZeroKitComponents.drawSwitch(
+            into: ctx,
+            state: controlState,
+            id: "zk_cg_sw_ticker",
+            label: "Live Tabular Counter",
+            subtitle: liveTabularCounter ? "Running at 120 Hz · compare tnum vs proportional" : "Paused · true 0 Hz idle at rest",
+            isOn: liveTabularCounter,
+            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 38, width: innerW, height: 38),
+            isHovered: hoveredID == "zk_cg_sw_ticker",
+            isFocused: focusedID == "zk_cg_sw_ticker",
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+        ZeroKitComponents.drawSwitch(
+            into: ctx,
+            state: controlState,
+            id: "zk_cg_sw_disabled",
+            label: "Disable Demo Controls",
+            subtitle: "Verify accessible disabled alpha & hit gating",
+            isOn: disableDemoControls,
+            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 82, width: innerW, height: 38),
+            isHovered: hoveredID == "zk_cg_sw_disabled",
+            isFocused: focusedID == "zk_cg_sw_disabled",
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+
+        lastSliderTrackRect = ZeroKitComponents.drawSlider(
+            into: ctx,
+            id: "zk_cg_slider_radius",
+            label: "Live Corner Radius Scale",
+            value: radiusScalePreview,
+            range: 0.25...1.75,
+            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 130, width: innerW, height: 42),
+            valueText: String(format: "%.2fx", radiusScalePreview),
+            isHovered: hoveredID == "zk_cg_slider_radius",
+            isDragging: draggingSlider,
+            isFocused: focusedID == "zk_cg_slider_radius",
+            isDisabled: disabled,
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+
+        ZeroKitComponents.drawSegmented(
+            into: ctx,
+            state: controlState,
+            id: "zk_cg_seg_density",
+            options: Self.densityOptions,
+            selectedIndex: densityIndex,
+            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 184, width: innerW, height: 34),
+            hoveredID: hoveredID,
+            focusedID: focusedID,
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+        y = ctrlCard.maxY + gap
+
+        // Card 3: ZKPopUp & ZKTextField
+        let inputCardH: CGFloat = 148
+        let inputCard = CGRect(x: x, y: y, width: width, height: inputCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: inputCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZKPopUp & ZKTextField", xPt: Float(inputCard.minX + 14), yPt: Float(inputCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+
+        let popLabelW: CGFloat = 110
+        ctx.drawText("Pipeline Mode", xPt: Float(innerX), yPt: Float(inputCard.minY + 46), role: .medium, sizePt: 12.5, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
+        let popRect = CGRect(x: innerX + popLabelW, y: inputCard.minY + 38, width: max(120, innerW - popLabelW), height: 32)
+        lastPopUpAnchorRectPt = ZeroKitComponents.drawPopUp(
+            into: ctx,
+            id: "zk_cg_popup_backend",
+            title: "Pipeline Mode",
+            selectedValue: Self.backendOptions[max(0, min(Self.backendOptions.count - 1, selectedBackendIndex))],
+            rectPt: popRect,
+            isHovered: hoveredID == "zk_cg_popup_backend",
+            isFocused: focusedID == "zk_cg_popup_backend",
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+
+        ctx.drawText("Live Specimen Text (updates all 4 system font designs →)", xPt: Float(innerX), yPt: Float(inputCard.minY + 82), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+        let tfRect = CGRect(x: innerX, y: inputCard.minY + 100, width: innerW, height: 34)
+        lastTextFieldRectPt = tfRect
+        lastTextFieldLayout = ZeroKitComponents.drawTextField(
+            into: ctx,
+            id: "zk_cg_textfield_specimen",
+            editor: specimenEditor,
+            placeholder: "Type anything to test live Metal font shaping...",
+            label: "Specimen Text",
+            rectPt: tfRect,
+            isFocused: isSpecimenFocused || focusedID == "zk_cg_textfield_specimen",
+            isHovered: hoveredID == "zk_cg_textfield_specimen",
+            caretVisible: true,
+            clipPt: clipRect,
+            layer: .baseChrome
+        )
+        y = inputCard.maxY + gap
+
+        // Card 4: ZKDisclosure (120 Hz spring clip + opacity reveal)
+        let discH = ZeroKitComponents.drawDisclosure(
+            into: ctx,
+            state: controlState,
+            id: "zk_cg_disclosure",
+            title: "ZKDisclosure · Copy-and-Own Recipe",
+            subtitle: "120 Hz spring clip + opacity reveal · 0 Hz idle settle",
+            isExpanded: isDisclosureExpanded,
+            originPt: CGPoint(x: x, y: y),
+            widthPt: width,
+            headerHeightPt: 46,
+            expandedBodyHeightPt: 82,
+            isHovered: hoveredID == "zk_cg_disclosure",
+            isFocused: focusedID == "zk_cg_disclosure",
+            clipPt: clipRect,
+            layer: .baseChrome
+        ) { bodyRect in
+            let codeBox = CGRect(x: bodyRect.minX, y: bodyRect.minY + 2, width: bodyRect.width, height: max(48, bodyRect.height - 4))
+            ctx.addRect(codeBox, radiusPt: 8, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, layer: .baseChrome)
+            let mono = ZeroKitFontDescriptor.system(weight: 0.0, design: .monospaced)
+            ctx.drawText("ZeroKitComponents.drawButton(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, layer: .baseChrome)
+            ctx.drawText("ZeroKitComponents.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, layer: .baseChrome)
+            ctx.drawText("swift run zerokit add components ./Sources/MyApp/Blueprints", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 46), font: mono, sizePt: 10.5, color: pal.textSecondary, layer: .baseChrome)
+        }
+        y += discH
+        return y
+    }
+
+    // MARK: - Right Column: ZeroKitTypography & Multi-Tone SF Symbols
+
+    private func drawRightColumn(
+        into ctx: RenderContext,
+        x: CGFloat,
+        startY: CGFloat,
+        width: CGFloat,
+        gap: CGFloat,
+        clipRect: CGRect,
+        hoveredID: String?,
+        focusedID: String?
+    ) -> CGFloat {
+        let pal = ctx.palette
+        var y = startY
+        let innerX = x + 14
+        let innerW = max(120, width - 28)
+        let sampleSize: CGFloat = densityIndex == 0 ? 14 : (densityIndex == 2 ? 17.5 : 15.5)
+        let liveSample = specimenEditor.text.isEmpty ? "ZeroKit Metal · 0123456789" : specimenEditor.text
+
+        // Card 5: Real Apple System Font Designs + OpenType Tabular Figures (tnum)
+        let fontCardH: CGFloat = 264
+        let fontCard = CGRect(x: x, y: y, width: width, height: fontCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: fontCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZeroKitTypography · System Designs & Tabular Numerals", xPt: Float(innerX), yPt: Float(fontCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("Resolved via CoreText + platform NSFontDescriptor / UIFontDescriptor.withDesign", xPt: Float(innerX), yPt: Float(fontCard.minY + 27), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+
+        let specimens: [(badge: String, desc: ZeroKitFontDescriptor)] = [
+            ("SF Pro", .system(weight: 0.0, design: .default)),
+            ("SF Mono", .system(weight: 0.0, design: .monospaced)),
+            ("New York", .system(weight: 0.0, design: .serif)),
+            ("SF Rounded", .system(weight: 0.23, design: .rounded))
+        ]
+        var sy = fontCard.minY + 46
+        for spec in specimens {
+            let rowRect = CGRect(x: innerX, y: sy, width: innerW, height: 34)
+            ctx.addRect(rowRect, radiusPt: 8, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipRect, layer: .baseChrome)
+            let badgeW: CGFloat = 84
+            let badgeRect = CGRect(x: rowRect.minX + 6, y: rowRect.midY - 10, width: badgeW, height: 20)
+            ctx.addRect(badgeRect, radiusPt: 6, fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, pal.isLight ? 0.12 : 0.18), clipPt: clipRect, layer: .baseChrome)
+            ctx.drawText(spec.badge, xPt: Float(badgeRect.minX + 8), yPt: Float(badgeRect.minY + 3.5), role: .semibold, sizePt: 10, color: pal.accent, maxWidthPt: badgeW - 12, clipPt: clipRect, layer: .baseChrome)
+
+            let textClip = clipRect.intersection(CGRect(x: badgeRect.maxX + 8, y: rowRect.minY, width: max(20, rowRect.maxX - badgeRect.maxX - 16), height: rowRect.height))
+            ctx.drawText(
+                liveSample,
+                xPt: Float(badgeRect.maxX + 10),
+                yPt: Float(rowRect.midY - sampleSize * 0.62),
+                font: spec.desc,
+                sizePt: sampleSize,
+                color: pal.textPrimary,
+                clipPt: textClip,
+                layer: .baseChrome
+            )
+            sy += 39
+        }
+
+        // OpenType tnum (tabular) vs proportional figures comparison box
+        let mins = Int(elapsedTickerSec) / 60
+        let secs = elapsedTickerSec - Double(mins * 60)
+        let price = 1284.10 + (elapsedTickerSec.truncatingRemainder(dividingBy: 9.0)) * 11.11
+        let numSample = String(format: "%02d:%06.3f  ·  $%07.2f", mins, secs, price)
+
+        let numBox = CGRect(x: innerX, y: sy + 2, width: innerW, height: 48)
+        ctx.addRect(numBox, radiusPt: 9, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipRect, layer: .baseChrome)
+        let halfW = floor((numBox.width - 24) * 0.5)
+        let tabDesc = ZeroKitFontDescriptor.system(weight: 0.23, design: .default, tabularDigits: true)
+        let propDesc = ZeroKitFontDescriptor.system(weight: 0.23, design: .default, tabularDigits: false)
+
+        ctx.drawText("OPENTYPE TABULAR (tnum · 0 jitter)", xPt: Float(numBox.minX + 10), yPt: Float(numBox.minY + 6), role: .semibold, sizePt: 9.5, color: pal.good, maxWidthPt: halfW, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText(numSample, xPt: Float(numBox.minX + 10), yPt: Float(numBox.minY + 22), font: tabDesc, sizePt: 13.5, color: pal.textPrimary, clipPt: clipRect.intersection(CGRect(x: numBox.minX, y: numBox.minY, width: halfW + 10, height: numBox.height)), layer: .baseChrome)
+
+        let rightHalfX = numBox.minX + halfW + 16
+        ctx.drawText("PROPORTIONAL FIGURES", xPt: Float(rightHalfX), yPt: Float(numBox.minY + 6), role: .semibold, sizePt: 9.5, color: pal.textSecondary, maxWidthPt: halfW, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText(numSample, xPt: Float(rightHalfX), yPt: Float(numBox.minY + 22), font: propDesc, sizePt: 13.5, color: pal.textSecondary, clipPt: clipRect.intersection(CGRect(x: rightHalfX, y: numBox.minY, width: halfW, height: numBox.height)), layer: .baseChrome)
+
+        y = fontCard.maxY + gap
+
+        // Card 6: Rich ZeroKitAttributedText (Mixed Spans, Inline Code Pills, Decorations, & Clickable Links)
+        let richCardH: CGFloat = 114
+        let richCard = CGRect(x: x, y: y, width: width, height: richCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: richCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZeroKitAttributedText · Mixed Spans & Clickable Links", xPt: Float(innerX), yPt: Float(richCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+
+        let codePillBg = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, pal.isLight ? 0.12 : 0.22)
+        let linkCoreColor = (hoveredID?.hasPrefix("zk_cg_link_core") == true) ? pal.good : pal.accent
+        let linkCLIColor = (hoveredID?.hasPrefix("zk_cg_link_cli") == true) ? pal.good : pal.accent
+
+        let rich = ZeroKitAttributedText([
+            ZeroKitTextSpan("Own every pixel with ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            ZeroKitTextSpan("ZeroKitCore", font: .system(weight: 0.30, design: .monospaced), sizePt: 12, color: linkCoreColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_core"),
+            ZeroKitTextSpan(" — mixing ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            ZeroKitTextSpan("New York italic", font: .system(weight: 0.0, design: .serif, italic: true), sizePt: 14, color: pal.textPrimary),
+            ZeroKitTextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            ZeroKitTextSpan("SF Rounded bold", font: .system(weight: 0.35, design: .rounded), sizePt: 13, color: pal.good),
+            ZeroKitTextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            ZeroKitTextSpan("retained views", font: .system(weight: 0.0, design: .default), sizePt: 12.5, color: pal.textMuted, strikethrough: true),
+            ZeroKitTextSpan(" → 120 Hz Metal via ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            ZeroKitTextSpan("zerokit add components", font: .system(weight: 0.23, design: .monospaced), sizePt: 12, color: linkCLIColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_cli"),
+            ZeroKitTextSpan(".", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary)
+        ])
+
+        let richBox = CGRect(x: innerX, y: richCard.minY + 34, width: innerW, height: richCardH - 44)
+        ctx.addRect(richBox, radiusPt: 9, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipRect, layer: .baseChrome)
+        _ = ctx.drawAttributedText(
+            rich,
+            xPt: Float(richBox.minX + 12),
+            yPt: Float(richBox.minY + 10),
+            maxWidthPt: max(80, richBox.width - 24),
+            lineSpacingPt: 4.5,
+            clipPt: clipRect.intersection(richBox),
+            layer: .baseChrome,
+            registerLinkHitRegions: true,
+            linkZOrder: 30
+        )
+        y = richCard.maxY + gap
+
+        // Card 7: Multi-Tone RGBA SF Symbols (Monochrome, Hierarchical, Palette, Multicolor)
+        let symCardH: CGFloat = 166
+        let symCard = CGRect(x: x, y: y, width: width, height: symCardH)
+        ZeroKitComponents.drawCard(into: ctx, rectPt: symCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("Multi-Tone RGBA SF Symbols", xPt: Float(innerX), yPt: Float(symCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ZeroKitSymbolRenderingMode on .rgba8Unorm atlas pages", xPt: Float(innerX), yPt: Float(symCard.minY + 27), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+
+        let symModes: [(title: String, mode: ZeroKitSymbolRenderingMode, symbols: [String], monoColor: SIMD4<Float>)] = [
+            ("Monochrome", .monochrome, ["sparkles", "cpu.fill", "slider.horizontal.3"], pal.textPrimary),
+            ("Hierarchical", .hierarchical(pal.accent), ["cloud.sun.fill", "bell.badge.fill", "square.stack.3d.up.fill"], pal.accent),
+            ("Palette", .palette([pal.accent, pal.good, pal.warn]), ["paintbrush.pointed.fill", "bolt.heart.fill", "externaldrive.badge.checkmark"], pal.accent),
+            ("Multicolor", .multicolor, ["cloud.sun.rain.fill", "folder.badge.plus", "checkmark.seal.fill"], SIMD4(1, 1, 1, 1))
+        ]
+
+        let tileGap: CGFloat = 8
+        let tileW = floor((innerW - tileGap) * 0.5)
+        let tileH: CGFloat = 50
+        for (i, item) in symModes.enumerated() {
+            let col = i % 2
+            let row = i / 2
+            let tile = CGRect(
+                x: innerX + CGFloat(col) * (tileW + tileGap),
+                y: symCard.minY + 46 + CGFloat(row) * (tileH + tileGap),
+                width: tileW,
+                height: tileH
+            )
+            ctx.addRect(tile, radiusPt: 9, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipRect, layer: .baseChrome)
+            ctx.drawText(item.title, xPt: Float(tile.minX + 10), yPt: Float(tile.minY + 6), role: .semibold, sizePt: 10, color: pal.textSecondary, maxWidthPt: tile.width - 16, clipPt: clipRect, layer: .baseChrome)
+
+            let spacing = min(38, max(24, (tile.width - 20) / CGFloat(item.symbols.count)))
+            for (j, sName) in item.symbols.enumerated() {
+                ctx.drawSymbol(
+                    sName,
+                    centerXPt: Float(tile.minX + 20 + CGFloat(j) * spacing),
+                    centerYPt: Float(tile.minY + 33),
+                    pointSize: 17,
+                    role: .medium,
+                    color: item.monoColor,
+                    clipPt: clipRect.intersection(tile),
+                    layer: .baseChrome,
+                    renderingMode: item.mode
+                )
+            }
+        }
+        y = symCard.maxY
+        return y
+    }
+
+    // MARK: - Actions, Pointer Drag, Keyboard & Accessibility
+
+    @discardableResult
+    public func handleAction(id: String) -> Bool {
+        switch id {
+        case "zk_cg_btn_primary":
+            guard !disableDemoControls else { return true }
+            buttonClickCount += 1
+            statusMessage = "Primary clicked (\(buttonClickCount))"
+            return true
+        case "zk_cg_btn_secondary":
+            guard !disableDemoControls else { return true }
+            buttonClickCount += 1
+            statusMessage = "Secondary clicked (\(buttonClickCount))"
+            return true
+        case "zk_cg_btn_destructive":
+            guard !disableDemoControls else { return true }
+            buttonClickCount = 0
+            radiusScalePreview = 1.0
+            densityIndex = 1
+            liveTabularCounter = false
+            specimenEditor.setText("ZeroKit Metal · 0123456789")
+            statusMessage = "Reset controls to defaults"
+            return true
+        case "zk_cg_btn_ghost":
+            guard !disableDemoControls else { return true }
+            buttonClickCount += 1
+            statusMessage = "Ghost clicked (\(buttonClickCount))"
+            return true
+        case "zk_cg_btn_glass":
+            guard !disableDemoControls else { return true }
+            buttonClickCount += 1
+            statusMessage = "Liquid Glass clicked (\(buttonClickCount))"
+            return true
+        case "zk_cg_sw_ticker":
+            liveTabularCounter.toggle()
+            statusMessage = liveTabularCounter ? "Tabular ticker ON (120 Hz)" : "Tabular ticker OFF (0 Hz idle)"
+            return true
+        case "zk_cg_sw_disabled":
+            disableDemoControls.toggle()
+            statusMessage = disableDemoControls ? "Demo controls disabled" : "Demo controls enabled"
+            return true
+        case "zk_cg_popup_backend":
+            if let cb = onOpenPopUpMenu, !lastPopUpAnchorRectPt.isEmpty {
+                cb(lastPopUpAnchorRectPt)
+            } else {
+                selectedBackendIndex = (selectedBackendIndex + 1) % Self.backendOptions.count
+                statusMessage = "Backend: \(Self.backendOptions[selectedBackendIndex])"
+            }
+            return true
+        case "zk_cg_textfield_specimen":
+            isSpecimenFocused = true
+            statusMessage = "Editing live typography specimen"
+            return true
+        case "zk_cg_disclosure":
+            isDisclosureExpanded.toggle()
+            statusMessage = isDisclosureExpanded ? "Disclosure expanded" : "Disclosure collapsed"
+            return true
+        case "zk_cg_link_core":
+            statusMessage = "Link clicked: ZeroKitCore"
+            return true
+        case "zk_cg_link_cli":
+            statusMessage = "Link clicked: zerokit add components"
+            return true
+        default:
+            if id.hasPrefix("zk_cg_seg_density_"), let idx = Int(id.dropFirst("zk_cg_seg_density_".count)), idx >= 0 && idx < Self.densityOptions.count {
+                densityIndex = idx
+                statusMessage = "Density: \(Self.densityOptions[idx])"
+                return true
+            }
+            return false
+        }
+    }
+
+    public func selectBackend(index: Int) {
+        guard index >= 0 && index < Self.backendOptions.count else { return }
+        selectedBackendIndex = index
+        statusMessage = "Backend: \(Self.backendOptions[index])"
+    }
+
+    @discardableResult
+    public func handlePointerDown(at pointPt: CGPoint) -> Bool {
+        // Gate all pointer checks against the visible scroll viewport so scrolled-off controls
+        // can never intercept clicks over the blueprint switcher bar or outer chrome.
+        guard !lastViewportRect.isEmpty, lastViewportRect.contains(pointPt) else {
+            if isSpecimenFocused {
+                specimenEditor.unmarkText()
+                isSpecimenFocused = false
+            }
+            return false
+        }
+        let visibleTextRect = lastTextFieldRectPt.intersection(lastViewportRect)
+        if !visibleTextRect.isNull && !visibleTextRect.isEmpty && visibleTextRect.contains(pointPt) {
+            isSpecimenFocused = true
+            return false
+        } else if isSpecimenFocused {
+            specimenEditor.unmarkText()
+            isSpecimenFocused = false
+        }
+        guard !disableDemoControls, !lastSliderTrackRect.isEmpty else { return false }
+        let expanded = lastSliderTrackRect.insetBy(dx: -8, dy: -12).intersection(lastViewportRect)
+        if !expanded.isNull && !expanded.isEmpty && expanded.contains(pointPt) {
+            draggingSlider = true
+            updateSlider(at: pointPt)
+            return true
+        }
+        return false
+    }
+
+    public func handlePointerDrag(to pointPt: CGPoint) {
+        if draggingSlider {
+            updateSlider(at: pointPt)
+        }
+    }
+
+    public func handlePointerUp() {
+        draggingSlider = false
+    }
+
+    private func updateSlider(at pointPt: CGPoint) {
+        guard lastSliderTrackRect.width > 1 else { return }
+        let norm = Float(max(0.0, min(1.0, (pointPt.x - lastSliderTrackRect.minX) / lastSliderTrackRect.width)))
+        radiusScalePreview = 0.25 + norm * 1.5
+        statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
+    }
+
+    @discardableResult
+    public func handleSliderStep(id: String, delta: Int) -> Bool {
+        guard id == "zk_cg_slider_radius", !disableDemoControls else { return false }
+        radiusScalePreview = max(0.25, min(1.75, radiusScalePreview + Float(delta) * 0.1))
+        statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
+        return true
+    }
+
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
+        if event.keyCode == 53 && isSpecimenFocused {
+            specimenEditor.unmarkText()
+            isSpecimenFocused = false
+            return true
+        }
+        if focusedID == "zk_cg_slider_radius", !disableDemoControls {
+            if event.keyCode == 123 { return handleSliderStep(id: "zk_cg_slider_radius", delta: -1) }
+            if event.keyCode == 124 { return handleSliderStep(id: "zk_cg_slider_radius", delta: 1) }
+        }
+        return false
+    }
+}

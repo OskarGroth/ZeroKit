@@ -226,6 +226,9 @@ extension ZeroKitCLI {
         if includesIOS { plannedOutputs.append(iosHostFile) }
         if let bp = chosenBP {
             plannedOutputs.append(bpDir.appendingPathComponent(bp.url.lastPathComponent))
+            for comp in companionSources(forBlueprintName: bp.name) {
+                plannedOutputs.append(bpDir.appendingPathComponent(comp.lastPathComponent))
+            }
         }
 
         // Preflight every output file before touching disk
@@ -251,8 +254,9 @@ extension ZeroKitCLI {
             }
         }
 
-        // Stage blueprint payload in memory before touching disk
+        // Stage blueprint + companion source payloads in memory before touching disk
         var stagedBlueprintData: Data? = nil
+        var stagedCompanions: [(url: URL, data: Data)] = []
         if let bp = chosenBP {
             if let err = preflightBlueprintCopy(src: bp.url, toDir: bpDir, force: force) {
                 fputs("\(err)\n", stderr)
@@ -260,6 +264,13 @@ extension ZeroKitCLI {
             }
             do {
                 stagedBlueprintData = try Data(contentsOf: bp.url)
+                for comp in companionSources(forBlueprintName: bp.name) {
+                    if let err = preflightBlueprintCopy(src: comp, toDir: bpDir, force: force) {
+                        fputs("\(err)\n", stderr)
+                        return 1
+                    }
+                    stagedCompanions.append((comp, try Data(contentsOf: comp)))
+                }
             } catch {
                 fputs("Failed to read source blueprint: \(error.localizedDescription)\n", stderr)
                 return 1
@@ -275,6 +286,11 @@ extension ZeroKitCLI {
                 let dst = bpDir.appendingPathComponent(bp.url.lastPathComponent)
                 try writeFileNoFollow(bpData, to: dst, force: force)
                 print("Added \(bp.url.lastPathComponent) -> \(dst.path)")
+                for comp in stagedCompanions {
+                    let compDst = bpDir.appendingPathComponent(comp.url.lastPathComponent)
+                    try writeFileNoFollow(comp.data, to: compDst, force: force)
+                    print("Added companion \(comp.url.lastPathComponent) -> \(compDst.path)")
+                }
             }
 
             let platformsLine: String = {
@@ -599,6 +615,74 @@ extension ZeroKitCLI {
                         board.scrollX.applyScrollInput(delta: deltaX, phase: phase, momentumPhase: momentumPhase)
                     }
                     func handleKeyDown(_ event: KeyEvent) -> Bool { board.handleKeyDown(event) }
+                }
+                """
+            } else if let bp = chosenBP, bp.name == "ComponentsGalleryBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let gallery = ComponentsGalleryBlueprint()
+                    let inspector = ZeroKitInspectorOverlay()
+                    var activeTheme: ZeroKitTheme = \(themeExpr)
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    init() {
+                        inspector.onThemeCycle = { [weak self] next in self?.activeTheme = next }
+                    }
+
+                    var activeTextInputContext: ActiveTextInputContext? {
+                        guard gallery.isSpecimenFocused, let layout = gallery.lastTextFieldLayout else { return nil }
+                        return ActiveTextInputContext(id: "zk_cg_textfield_specimen", rectPt: gallery.lastTextFieldRectPt, layout: layout, multiline: false)
+                    }
+
+                    func readActiveTextEditor() -> TextEditorState? {
+                        gallery.isSpecimenFocused ? gallery.specimenEditor : nil
+                    }
+
+                    func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) {
+                        guard gallery.isSpecimenFocused else { return }
+                        mutate(&gallery.specimenEditor)
+                    }
+
+                    func handleAccessibilityFocusChanged(to elementID: String?) {
+                        let shouldFocus = (elementID == "zk_cg_textfield_specimen")
+                        if gallery.isSpecimenFocused && !shouldFocus {
+                            gallery.specimenEditor.unmarkText()
+                        }
+                        gallery.isSpecimenFocused = shouldFocus
+                    }
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        gallery.step(dt: dt, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        ctx.theme = activeTheme
+                        ctx.backdrop.style = BackdropStyle.solid.rawValue
+                        ctx.backdrop.baseColor = ctx.palette.canvasBg
+                        gallery.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 12, dy: 12), hoveredID: hoveredID, focusedID: focusedID)
+                        inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
+                        _ = gallery.handleAction(id: id)
+                    }
+
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+                        gallery.handlePointerDown(at: pointPt)
+                    }
+                    func handlePointerDrag(pointPt: CGPoint) { gallery.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { gallery.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        gallery.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
+                    }
+                    func handleAccessibilityIncrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: 1) }
+                    func handleAccessibilityDecrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: -1) }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool {
+                        if inspector.handleKeyDown(event) { return true }
+                        return gallery.handleKeyDown(event, focusedID: nil)
+                    }
                 }
                 """
             } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
@@ -1146,6 +1230,51 @@ extension ZeroKitCLI {
                         canvas.handlePinch(magnificationDelta: exp2f(delta) - 1.0, pointerPt: centerPt)
                         if ended { isPinching = false }
                     }
+                    """
+                } else if let bp = chosenBP, bp.name == "ComponentsGalleryBlueprint" {
+                    return """
+                    public let gallery = ComponentsGalleryBlueprint()
+                    private var lastTouchY: CGFloat? = nil
+
+                    public init() {
+                        gallery.scrollY.profile = .iOSTouch
+                    }
+
+                    public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
+                        gallery.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                    }
+
+                    public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                        ctx.theme = \(themeExpr)
+                        let safeRect = CGRect(x: safeArea.left + 8, y: safeArea.top + 8, width: max(220, viewportPt.width - safeArea.left - safeArea.right - 16), height: max(120, viewportPt.height - safeArea.top - safeArea.bottom - 16))
+                        gallery.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
+                    }
+
+                    public func handleTap(id: String, pointPt: CGPoint) { _ = gallery.handleAction(id: id) }
+                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                        if gallery.handlePointerDown(at: pointPt) { return true }
+                        lastTouchY = pointPt.y
+                        gallery.scrollY.applyScrollInput(delta: 0, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
+                        return false
+                    }
+                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) {
+                        if let prevY = lastTouchY {
+                            let dy = Float(prevY - pointPt.y)
+                            lastTouchY = pointPt.y
+                            gallery.scrollY.applyScrollInput(delta: dy, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
+                        } else {
+                            gallery.handlePointerDrag(to: pointPt)
+                        }
+                    }
+                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        if lastTouchY != nil {
+                            lastTouchY = nil
+                            gallery.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
+                        }
+                        gallery.handlePointerUp()
+                    }
+                    public func handleAccessibilityIncrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: 1) }
+                    public func handleAccessibilityDecrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: -1) }
                     """
                 } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
                     return """

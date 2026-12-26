@@ -369,6 +369,10 @@ public final class ShowcaseController: ZeroKitPageController {
             self.lab15Blueprints.isInspectorEnabled = self.inspectorOverlay.isEnabled
             self.canvasView?.requestRender()
         }
+        lab15Blueprints.onOpenAnchoredMenu = { [weak self] menu, anchorRect in
+            guard let self else { return }
+            _ = self.canvasView?.openAnchoredGlassMenu(menu, anchorRectPt: anchorRect)
+        }
         inspectorOverlay.onThemeCycle = { [weak self] nextTheme in
             guard let self else { return }
             self.activeTheme = nextTheme
@@ -2970,6 +2974,9 @@ public final class ShowcaseController: ZeroKitPageController {
             stopResizeTorture(restoreFrame: true)
         }
         lab7Motion.cancelActiveSwipeGesture()
+        if activeTab != tab {
+            unmarkOutgoingTextEditors()
+        }
         if activeTab == .virtualFeedPinch && tab != .virtualFeedPinch {
             lab3Markdown.releaseHeavyBufferIfNeeded()
         }
@@ -4174,6 +4181,10 @@ public final class ShowcaseController: ZeroKitPageController {
             )
             return ActiveTextInputContext(id: eid, rectPt: rect, layout: layout, multiline: true)
         }
+        if activeTab == .blueprints && lab15Blueprints.active == .components && lab15Blueprints.components.isSpecimenFocused,
+           let layout = lab15Blueprints.components.lastTextFieldLayout {
+            return ActiveTextInputContext(id: "zk_cg_textfield_specimen", rectPt: lab15Blueprints.components.lastTextFieldRectPt, layout: layout, multiline: false)
+        }
         guard activeTab == .textImeAccessibility, let fid = focusedEditorID else { return nil }
         return editorContexts[fid]
     }
@@ -4188,6 +4199,9 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if activeTab == .infiniteCanvas && lab14Canvas.editingShapeID != nil {
             return lab14Canvas.textEditor
+        }
+        if activeTab == .blueprints && lab15Blueprints.active == .components && lab15Blueprints.components.isSpecimenFocused {
+            return lab15Blueprints.components.specimenEditor
         }
         guard activeTab == .textImeAccessibility else { return nil }
         return focusedEditorID == "lab4_search_field" ? searchEditor : mainEditor
@@ -4228,6 +4242,10 @@ public final class ShowcaseController: ZeroKitPageController {
             lab14Canvas.syncInlineEditFromEditor()
             return
         }
+        if activeTab == .blueprints && lab15Blueprints.active == .components && lab15Blueprints.components.isSpecimenFocused {
+            mutate(&lab15Blueprints.components.specimenEditor)
+            return
+        }
         guard activeTab == .textImeAccessibility else { return }
         if focusedEditorID == "lab4_search_field" {
             mutate(&searchEditor)
@@ -4236,11 +4254,26 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
+    public func handleAccessibilityFocusChanged(to elementID: String?) {
+        if activeTab == .blueprints && lab15Blueprints.active == .components {
+            let shouldFocusSpecimen = (elementID == "zk_cg_textfield_specimen")
+            if lab15Blueprints.components.isSpecimenFocused && !shouldFocusSpecimen {
+                lab15Blueprints.components.specimenEditor.unmarkText()
+            }
+            lab15Blueprints.components.isSpecimenFocused = shouldFocusSpecimen
+        } else if lab15Blueprints.components.isSpecimenFocused {
+            lab15Blueprints.components.specimenEditor.unmarkText()
+            lab15Blueprints.components.isSpecimenFocused = false
+        }
+    }
+
     private func unmarkOutgoingTextEditors() {
         mainEditor.unmarkText()
         searchEditor.unmarkText()
         commandEditor.unmarkText()
         lab15Blueprints.editor.unmarkText()
+        lab15Blueprints.components.specimenEditor.unmarkText()
+        lab15Blueprints.components.isSpecimenFocused = false
     }
 
     public var textInputDelegate: ZeroKitTextInputDelegate? {
