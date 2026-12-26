@@ -571,6 +571,46 @@ extension ZeroKitCLI {
                     }
                 }
                 """
+            } else if let bp = chosenBP, bp.name == "TradingChartBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let chart = TradingChartBlueprint()
+                    weak var canvasView: ZeroKitCanvasView?
+                    var lastPointerPt: CGPoint?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        chart.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        lastPointerPt = pointerPt
+                        ctx.theme = \(themeExpr)
+                        chart.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = chart.handleAction(id: id)
+                    }
+
+                    func handleHover(id: String?, pointerPt: CGPoint?) { lastPointerPt = pointerPt }
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { chart.handlePointerDown(at: pointPt) }
+                    func handlePointerDrag(pointPt: CGPoint) { chart.handlePointerDrag(to: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { chart.handlePointerUp() }
+                    func cancelActiveGestures() { chart.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        chart.handleVerticalScroll(deltaY: deltaY, pointerPt: lastPointerPt)
+                    }
+                    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        chart.handleHorizontalScroll(deltaX: deltaX)
+                    }
+                    func handlePinch(magnificationDelta: Float, pointerPt: CGPoint?) {
+                        chart.handlePinch(magnificationDelta: magnificationDelta, pointerPt: pointerPt ?? lastPointerPt)
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool { chart.handleKeyDown(event) }
+                }
+                """
             } else if let bp = chosenBP, bp.name == "KanbanBoardBlueprint" {
                 controllerSnippet = """
                 @MainActor

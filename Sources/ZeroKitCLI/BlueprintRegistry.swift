@@ -116,7 +116,8 @@ extension ZeroKitCLI {
         "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
         "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"]),
         "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 Components controls + Typography (SF Pro/Mono/New York/Rounded, tnum, AttributedText links, multi-tone SF Symbols).", ["Components", "ControlStateStore", "FontRegistry", "AttributedText"]),
-        "MaterialStudioBlueprint": ("material-studio", "Interactive programmable optical material studio with Control Center nested dual-rim modules, live blur/saturation/refraction/grain sliders, blend modes, and 120 Hz spring morphing.", ["SurfaceMaterial", "MaterialBlendMode", "SliderBehavior", "Mode 12"])
+        "MaterialStudioBlueprint": ("material-studio", "Interactive programmable optical material studio with Control Center nested dual-rim modules, live blur/saturation/refraction/grain sliders, blend modes, and 120 Hz spring morphing.", ["SurfaceMaterial", "MaterialBlendMode", "SliderBehavior", "Mode 12"]),
+        "TradingChartBlueprint": ("trading-chart", "100,000-candle real-time Metal trading chart with 2-level exact min/max mip decimation, GPU-instanced candles & volume, Mode 11 analytical EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip.", ["SeriesDecimator", "Spring1D", "Mode 11", "FontRegistry"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {

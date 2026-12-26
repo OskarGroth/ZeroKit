@@ -16,6 +16,7 @@ public final class BlueprintsGalleryLab {
     public enum ActiveBlueprint: String, CaseIterable, Sendable {
         case components = "components"
         case materials = "material-studio"
+        case charts = "trading-chart"
         case settings = "settings"
         case dataTable = "data-table"
         case kanban = "kanban"
@@ -28,6 +29,7 @@ public final class BlueprintsGalleryLab {
             switch self {
             case .components: return "Components & Type"
             case .materials: return "Materials"
+            case .charts: return "Charts 100k"
             case .dataTable: return "Data Table 100k"
             case .settings: return "Settings & Themes"
             case .kanban: return "Kanban"
@@ -42,6 +44,7 @@ public final class BlueprintsGalleryLab {
             switch self {
             case .components: return "Kit"
             case .materials: return "Mat"
+            case .charts: return "Charts"
             case .dataTable: return "Table"
             case .settings: return "Settings"
             case .kanban: return "Kanban"
@@ -60,6 +63,7 @@ public final class BlueprintsGalleryLab {
     public var active: ActiveBlueprint = .components
     public let components = ComponentsGalleryBlueprint()
     public let materials = MaterialStudioBlueprint()
+    public let tradingChart = TradingChartBlueprint()
     public let dataTable = DataTableVirtualBlueprint(rowCount: 100_000)
     public let settings = SettingsWindowBlueprint(initialTheme: .apple)
     public let kanban = KanbanBoardBlueprint()
@@ -115,6 +119,8 @@ public final class BlueprintsGalleryLab {
             if components.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .materials:
             if materials.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .charts:
+            if tradingChart.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .dataTable:
             if dataTable.step(dt: dt) { anim = true }
         case .settings:
@@ -220,6 +226,8 @@ public final class BlueprintsGalleryLab {
             components.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .materials:
             materials.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .charts:
+            tradingChart.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
         case .dataTable:
             dataTable.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .settings:
@@ -278,6 +286,8 @@ public final class BlueprintsGalleryLab {
             return components.handleAction(id: id)
         case .materials:
             return materials.handleAction(id: id)
+        case .charts:
+            return tradingChart.handleAction(id: id)
         case .dataTable:
             return dataTable.handleAction(id: id, modifiers: modifiers)
         case .settings:
@@ -298,6 +308,8 @@ public final class BlueprintsGalleryLab {
             return components.handlePointerDown(at: pointPt)
         case .materials:
             return materials.handlePointerDown(at: pointPt)
+        case .charts:
+            return tradingChart.handlePointerDown(at: pointPt)
         case .dataTable:
             return dataTable.handlePointerDown(at: pointPt, clickCount: clickCount)
         case .settings:
@@ -319,6 +331,7 @@ public final class BlueprintsGalleryLab {
         switch active {
         case .components: components.handlePointerDrag(to: pointPt)
         case .materials: _ = materials.handlePointerDragged(to: pointPt)
+        case .charts: tradingChart.handlePointerDrag(to: pointPt)
         case .dataTable: dataTable.handlePointerDrag(to: pointPt)
         case .settings: settings.handlePointerDrag(to: pointPt)
         case .kanban: kanban.handlePointerDrag(to: pointPt)
@@ -333,6 +346,7 @@ public final class BlueprintsGalleryLab {
         switch active {
         case .components: components.handlePointerUp()
         case .materials: materials.handlePointerUp()
+        case .charts: tradingChart.handlePointerUp()
         case .dataTable: dataTable.handlePointerUp()
         case .settings: settings.handlePointerUp()
         case .kanban: kanban.handlePointerUp()
@@ -346,6 +360,7 @@ public final class BlueprintsGalleryLab {
     public func cancelActiveGestures() {
         components.handlePointerUp()
         materials.handlePointerUp()
+        tradingChart.handlePointerUp()
         dataTable.handlePointerUp()
         settings.handlePointerUp()
         kanban.cancelDrag()
@@ -370,6 +385,8 @@ public final class BlueprintsGalleryLab {
             components.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .materials:
             break
+        case .charts:
+            tradingChart.handleVerticalScroll(deltaY: deltaY, pointerPt: pointerPt)
         case .dataTable:
             dataTable.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .settings:
@@ -414,6 +431,8 @@ public final class BlueprintsGalleryLab {
         let effMom: NSEvent.Phase = isPrecise ? momentumPhase : []
         if active == .kanban && zoneID == "kanban_board_h" {
             kanban.scrollX.applyScrollInput(delta: deltaX, phase: effPhase, momentumPhase: effMom)
+        } else if active == .charts && zoneID == "trading_chart_h" {
+            tradingChart.handleHorizontalScroll(deltaX: deltaX)
         } else if active == .nodeGraph {
             nodeGraph.camera.pan(byScreenDelta: CGPoint(x: CGFloat(-deltaX), y: 0))
         }
@@ -423,6 +442,8 @@ public final class BlueprintsGalleryLab {
         if active == .nodeGraph {
             let factor = max(0.5, min(2.0, 1.0 + magnificationDelta))
             nodeGraph.camera.zoom(by: factor, aroundScreenPt: pointerPt ?? CGPoint(x: 560, y: 360))
+        } else if active == .charts {
+            tradingChart.handlePinch(magnificationDelta: magnificationDelta, pointerPt: pointerPt)
         }
     }
 
@@ -445,6 +466,7 @@ public final class BlueprintsGalleryLab {
         switch active {
         case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .materials: return materials.handleKeyDown(event, focusedID: focusedID)
+        case .charts: return tradingChart.handleKeyDown(event)
         case .dataTable: return dataTable.handleKeyDown(event)
         case .kanban: return kanban.handleKeyDown(event)
         case .editor:

@@ -7,7 +7,7 @@ Use it either way:
 1. **Import as a SwiftPM library** — add `"ZeroKitRecipes"` to your target's dependencies and `import ZeroKitRecipes`.
 2. **Copy-and-own a single file (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (or copy any file below) directly into your own app and let your coding agent tailor every pixel, transition, and shader to your product.
 
-## 15 Pure-`ZeroKitCore` Copy-and-Own Blueprints
+## 18 Pure-`ZeroKitCore` Copy-and-Own Blueprints
 
 | # | Blueprint | Path | What It Gives You |
 |---|---|---|---|
@@ -24,8 +24,11 @@ Use it either way:
 | 11 | **Large Text Editor** | `Blueprints/LargeTextEditorBlueprint.swift` | 100k-line piece-table text editor (`ZeroKitTextBuffer`) with grapheme-cluster editing, CJK IME support, `⌘F` find bar, right-click menu, and virtualized viewport rendering. |
 | 12 | **Virtual Data Table** | `Blueprints/DataTableVirtualBlueprint.swift` | 100,000-row sortable, filterable, multi-selectable virtualized table with sticky Liquid Glass header, column resizing, and keyboard navigation. |
 | 13 | **Settings Window & Themes** | `Blueprints/SettingsWindowBlueprint.swift` | macOS 27 System Settings layout with live 12-preset `ZeroKitTheme` switcher, Liquid Glass tint slider synced to macOS settings, and unified capsule controls. |
-| 14 | **Kanban Board** | `Blueprints/KanbanBoardBlueprint.swift` | Multi-column drag-and-drop Kanban workspace with floating Liquid Glass dragged card, undo/redo (`ZeroKitUndoStack`), and horizontal scroll zone. |
+| 14 | **Kanban Board** | `Blueprints/KanbanBoardBlueprint.swift` | Multi-column drag-and-drop Kanban workspace with 120 Hz spring choreography, floating Liquid Glass dragged card, undo/redo (`UndoStack`), and horizontal scroll zone. |
 | 15 | **Form Controls Gallery** | `Blueprints/FormControlsBlueprint.swift` | Unified macOS 27 capsule toggles, sliders with Liquid Glass `LiftLayer` lenses, push buttons, segmented controls, pop-up menus, and grouped form cards. |
+| 16 | **Components & Typography Gallery** | `Blueprints/ComponentsGalleryBlueprint.swift` | Full `Components` showcase (`Button`, `Switch`, `Slider`, `Segmented`, `PopUp`, `TextField`, `Disclosure`) + SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText` links, and multi-tone SF Symbols. |
+| 17 | **Programmable Material Studio** | `Blueprints/MaterialStudioBlueprint.swift` | Unboxed `NSVisualEffectView`, Control Center nested dual-rim modules, and refractive Liquid Glass driven by `SurfaceMaterial` (Mode 12 GPU + `CABackdropLayer`). |
+| 18 | **100k Real-Time Trading Chart** | `Blueprints/TradingChartBlueprint.swift` | 100,000 OHLCV candles with 2-level exact min/max mip decimation (`SeriesDecimator`), GPU-instanced candles/volume, Mode 11 EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip. |
 
 ## Full Reference Recipes & DevTools
 

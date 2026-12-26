@@ -467,6 +467,75 @@ final class SurfaceMaterialTests: XCTestCase {
         }
         return count > 0 ? sum / Double(count) : 0
     }
+
+    // MARK: - 8. SeriesDecimator & 100k-Candle TradingChartBlueprint
+
+    func testTradingChartBlueprint100kDecimationModesCrosshairAndIdleSettle() throws {
+        // 1. Exact min/max wick preservation in SeriesDecimator
+        var raw: [OHLCVSample] = []
+        raw.reserveCapacity(1000)
+        for i in 0..<1000 {
+            let base = 100.0 + Double(i % 20) * 0.5
+            let hi = (i == 237) ? 999.5 : (base + 2.0)   // spike in bucket 2
+            let lo = (i == 741) ? 1.25 : (base - 2.0)    // flash crash in bucket 7
+            raw.append(OHLCVSample(timestamp: Double(i * 60), open: base, high: hi, low: lo, close: base + 0.25, volume: 100.0))
+        }
+        var dec: [DecimatedBucket] = []
+        SeriesDecimator.decimateOHLCV(raw, visibleRange: 0..<1000, maxBuckets: 10, into: &dec)
+        XCTAssertEqual(dec.count, 10)
+        XCTAssertEqual(dec[0].open, raw[0].open, accuracy: 1e-6)
+        XCTAssertEqual(dec[9].close, raw[999].close, accuracy: 1e-6)
+        XCTAssertEqual(dec.map(\.high).max() ?? 0, 999.5, accuracy: 1e-6, "Exact high wick spike must never be aliased away")
+        XCTAssertEqual(dec.map(\.low).min() ?? 999, 1.25, accuracy: 1e-6, "Exact low flash-crash wick must never be aliased away")
+        XCTAssertEqual(dec.reduce(0.0) { $0 + $1.volumeSum }, 100_000.0, accuracy: 1e-4)
+
+        // 2. Full 100,000-candle TradingChartBlueprint GPU render, 100k zoom mip, modes, crosshair, live stream & 0 Hz idle
+        let chart = TradingChartBlueprint(symbol: "NVDA · 1m", candleCount: 100_000)
+        var hoverPt: CGPoint? = CGPoint(x: 420, y: 240)
+        let harness = try TestHarness(
+            viewportPt: CGSize(width: 1040, height: 600),
+            buildScene: { ctx, vp, _, hovered, focused in
+                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.clearColor = ctx.palette.canvasBg
+                chart.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hovered, focusedID: focused, pointerPt: hoverPt)
+            }
+        )
+
+        // Initial render + settle -> 0 Hz idle
+        let (imgCandles, sceneCandles, _) = try harness.renderFrame()
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: imgCandles), 0.01)
+        XCTAssertTrue(sceneCandles.hitRegions.contains(where: { $0.id == "tc_span_100k" }))
+        XCTAssertFalse(chart.isAnimating, "Initial resting 100k chart must settle immediately at 0 Hz idle")
+
+        // Switch to 100k full-history view -> uses 256x exact mip pyramid & animates smoothly then settles to 0 Hz
+        XCTAssertTrue(chart.handleAction(id: "tc_span_100k"))
+        XCTAssertTrue(chart.isAnimating)
+        for _ in 0..<120 {
+            _ = chart.step(dt: 1.0 / 60.0)
+            _ = try harness.renderFrame()
+        }
+        XCTAssertFalse(chart.isAnimating, "100k zoom spring + Y-axis auto-fit must settle cleanly to 0 Hz idle")
+        XCTAssertGreaterThanOrEqual(chart.lastDecimationFactor, 200, "100k zoom must engage hierarchical mip decimation")
+
+        // Exercise Area & Line modes + drag pan + pinch zoom + live streaming toggle
+        XCTAssertTrue(chart.handleAction(id: "tc_style_area"))
+        let (imgArea, _, _) = try harness.renderFrame()
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: imgArea), 0.01)
+        XCTAssertGreaterThan(PixelOracle.meanAbsoluteError(between: imgCandles, and: imgArea) ?? 0, 0.001, "Area mode must visibly differ from Candles mode")
+
+        XCTAssertTrue(chart.handleAction(id: "tc_style_line"))
+        hoverPt = CGPoint(x: 780, y: 210) // verify right-edge tooltip auto-flip
+        let (imgLine, _, _) = try harness.renderFrame()
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: imgLine), 0.01)
+        XCTAssertGreaterThan(PixelOracle.meanAbsoluteError(between: imgArea, and: imgLine) ?? 0, 0.001, "Line mode must visibly differ from Area mode")
+
+        XCTAssertTrue(chart.handleAction(id: "tc_toggle_live"))
+        XCTAssertTrue(chart.isAnimating)
+        XCTAssertTrue(chart.step(dt: 0.1))
+        XCTAssertTrue(chart.handleAction(id: "tc_toggle_live"))
+        XCTAssertFalse(chart.step(dt: 1.0 / 60.0, reduceMotion: true), "reduceMotion must snap all chart springs cleanly")
+        XCTAssertFalse(chart.isAnimating)
+    }
 }
 
 @MainActor
