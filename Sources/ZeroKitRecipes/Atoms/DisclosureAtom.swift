@@ -3,11 +3,11 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKDisclosureAtom` (`zerokit add disclosure`).
+/// Copy-and-own Atom: `DisclosureAtom` (`zerokit add disclosure`).
 ///
 /// Pure `ZeroKitCore` collapsible card backed directly by headless `DisclosureBehavior`.
 /// Uses scoped `withClip` + `withOpacity` for smooth 120 Hz reveal and exports `HitRegion.isExpanded`.
-public enum ZKDisclosureAtom {
+public enum DisclosureAtom {
     @discardableResult
     public static func draw(
         into ctx: RenderContext,

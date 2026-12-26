@@ -1,14 +1,14 @@
 import CoreGraphics
 import Foundation
 
-/// Platform-neutral safe-area edge insets in points (`NSEdgeInsets` / `UIEdgeInsets` independent).
-public struct ZeroKitEdgeInsets: Equatable, Sendable {
+/// Platform-neutral directional safe-area insets in points (`NSEdgeInsets` / `UIEdgeInsets` independent).
+public struct DirectionalInsets: Equatable, Sendable {
     public var top: CGFloat
     public var leading: CGFloat
     public var bottom: CGFloat
     public var trailing: CGFloat
 
-    public static let zero = ZeroKitEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+    public static let zero = DirectionalInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
 
     public init(top: CGFloat = 0, leading: CGFloat = 0, bottom: CGFloat = 0, trailing: CGFloat = 0) {
         self.top = top
@@ -26,6 +26,9 @@ public struct ZeroKitEdgeInsets: Equatable, Sendable {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 }
+
+/// Compatibility alias for `DirectionalInsets`.
+public typealias ZeroKitEdgeInsets = DirectionalInsets
 
 /// Platform-neutral per-frame input state passed to `ZeroKitSceneController.buildScene(ctx:input:)`.
 public struct ZeroKitFrameInput: Sendable {

@@ -4,7 +4,12 @@ import Metal
 import simd
 
 /// Live 120 Hz morphed geometry snapshot produced by `ZeroKitMorphGroup`.
-public struct ZeroKitMorphedFrame: Equatable, Sendable {
+/// Compatibility aliases for morph and hero transition types.
+public typealias ZeroKitMorphedFrame = MorphedFrame
+public typealias ZeroKitMorphGroup = MorphGroup
+public typealias ZeroKitHeroTransition = HeroTransition
+
+public struct MorphedFrame: Equatable, Sendable {
     public let rect: CGRect
     public let radiusPt: Float
     public let opacity: Float
@@ -21,7 +26,7 @@ public struct ZeroKitMorphedFrame: Equatable, Sendable {
 /// Tracks named visual identities (`id: String`) across layout/route transitions with independent
 /// critically-damped `Spring1D` channels for `(x, y, width, height, radius, opacity)` — delivering
 /// silky 120 Hz card-to-lightbox, tab-pill, and inspector-drawer morphs with zero view-tree identity bugs.
-public final class ZeroKitMorphGroup {
+public final class MorphGroup {
     private struct Track {
         var x: Spring1D
         var y: Spring1D
@@ -210,7 +215,7 @@ public final class ZeroKitMorphGroup {
 ///     }
 /// }
 /// ```
-public final class ZeroKitHeroTransition {
+public final class HeroTransition {
     public enum Phase: Equatable, Sendable {
         case presenting
         case presented

@@ -9,7 +9,12 @@ import Metal
 import simd
 
 /// Structured result of a headless invariant audit performed by `ZeroKitTestHarness`.
-public struct ZeroKitInvariantReport: Sendable {
+/// Compatibility aliases for test harness types.
+public typealias ZeroKitInvariantReport = InvariantReport
+public typealias ZeroKitSyntheticClickResult = SyntheticClickResult
+public typealias ZeroKitTestHarness = TestHarness
+
+public struct InvariantReport: Sendable {
     public var passed: Bool { violations.isEmpty }
     public let violations: [String]
     public let ghostClickDiagnostics: [RenderScene.GhostClickDiagnostic]
@@ -33,7 +38,7 @@ public struct ZeroKitInvariantReport: Sendable {
 }
 
 /// Result of a synthetic semantic click inside `ZeroKitTestHarness`.
-public struct ZeroKitSyntheticClickResult: Sendable {
+public struct SyntheticClickResult: Sendable {
     public let targetID: String
     public let pointPt: CGPoint
     public let diagnostic: RenderScene.GhostClickDiagnostic
@@ -48,7 +53,7 @@ public struct ZeroKitSyntheticClickResult: Sendable {
 /// text/IME input, and live viewport resize — with built-in ghost-click, focus-ring discipline,
 /// scroll-bounce monotonicity, VoiceOver AX tree, and 120 Hz encode budget invariant checks.
 @MainActor
-public final class ZeroKitTestHarness {
+public final class TestHarness {
     public let canvasView: ZeroKitCanvasView
     /// Strongly retains the active controller so inline `try ZeroKitTestHarness(controller: MyController())`
     /// never loses its controller on the canvas's `weak var controller` reference.
@@ -305,7 +310,7 @@ public final class ZeroKitTestHarness {
         return trace
     }
 
-    /// Advances keyboard focus via synthetic Tab / Shift+Tab using the exact shared `ZeroKitFocusCoordinator`
+    /// Advances keyboard focus via synthetic Tab / Shift+Tab using the exact shared `FocusCoordinator`
     /// consumed by `ZeroKitCanvasView` and `ZeroKitIOSCanvasView`.
     @discardableResult
     public func pressTab(backward: Bool = false) throws -> String? {
@@ -315,7 +320,7 @@ public final class ZeroKitTestHarness {
         } else {
             scene = try renderFrame().scene
         }
-        guard let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+        guard let nextID = FocusCoordinator.nextTabFocus(
             in: scene,
             currentID: canvasView.focusedElementID,
             backward: backward,

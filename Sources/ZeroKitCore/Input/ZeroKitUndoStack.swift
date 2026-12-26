@@ -1,7 +1,11 @@
 import Foundation
 
 /// Single snapshot entry in a `ZeroKitUndoStack`.
-public struct ZeroKitUndoEntry<State: Equatable & Sendable>: Equatable, Sendable {
+/// Compatibility aliases for undo stack types.
+public typealias ZeroKitUndoEntry<State: Equatable & Sendable> = UndoEntry<State>
+public typealias ZeroKitUndoStack<State: Equatable & Sendable> = UndoStack<State>
+
+public struct UndoEntry<State: Equatable & Sendable>: Equatable, Sendable {
     public var state: State
     public var label: String
     public var timestamp: Double?
@@ -16,7 +20,7 @@ public struct ZeroKitUndoEntry<State: Equatable & Sendable>: Equatable, Sendable
 }
 
 /// Platform-pure bounded undo/redo history stack with time-window coalescing for continuous drags/sliders.
-public struct ZeroKitUndoStack<State: Equatable & Sendable>: Sendable {
+public struct UndoStack<State: Equatable & Sendable>: Sendable {
     public private(set) var current: State
     public private(set) var undoStack: [ZeroKitUndoEntry<State>] = []
     public private(set) var redoStack: [ZeroKitUndoEntry<State>] = []

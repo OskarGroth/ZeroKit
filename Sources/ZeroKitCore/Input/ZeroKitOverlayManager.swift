@@ -2,7 +2,15 @@ import CoreGraphics
 import Foundation
 
 /// Preferred anchor edge for `ZeroKitOverlayManager.anchoredPopoverRect(...)`.
-public enum ZeroKitPopoverEdge: Equatable, Sendable {
+/// Compatibility aliases for overlay types.
+public typealias ZeroKitPopoverEdge = PopoverEdge
+public typealias ZeroKitPopoverAlignment = PopoverAlignment
+public typealias ZeroKitOverlayKind = OverlayKind
+public typealias ZeroKitPopoverPlacement = PopoverPlacement
+public typealias ZeroKitOverlayEntry = OverlayEntry
+public typealias ZeroKitOverlayManager = OverlayManager
+
+public enum PopoverEdge: Equatable, Sendable {
     case bottom
     case top
     case trailing
@@ -10,14 +18,14 @@ public enum ZeroKitPopoverEdge: Equatable, Sendable {
 }
 
 /// Preferred alignment along the cross-axis for `ZeroKitOverlayManager.anchoredPopoverRect(...)`.
-public enum ZeroKitPopoverAlignment: Equatable, Sendable {
+public enum PopoverAlignment: Equatable, Sendable {
     case start
     case center
     case end
 }
 
 /// Kind of overlay managed by `ZeroKitOverlayManager`.
-public enum ZeroKitOverlayKind: Equatable, Sendable {
+public enum OverlayKind: Equatable, Sendable {
     case modal
     case sheet
     case popover
@@ -27,7 +35,7 @@ public enum ZeroKitOverlayKind: Equatable, Sendable {
 
 /// Resolved geometry for an anchored popover including the final edge after auto-flipping,
 /// available space for scrolling oversized popovers, and the arrow tip point along the popover edge.
-public struct ZeroKitPopoverPlacement: Equatable, Sendable {
+public struct PopoverPlacement: Equatable, Sendable {
     public var rectPt: CGRect
     public var resolvedEdge: ZeroKitPopoverEdge
     public var arrowTipPt: CGPoint
@@ -47,7 +55,7 @@ public struct ZeroKitPopoverPlacement: Equatable, Sendable {
 }
 
 /// Individual entry on a `ZeroKitOverlayManager` stack.
-public struct ZeroKitOverlayEntry: Sendable {
+public struct OverlayEntry: Sendable {
     public let id: String
     public let kind: ZeroKitOverlayKind
     /// Base Z-order reserved for this overlay (content should render at `>= baseZOrder`).
@@ -105,7 +113,7 @@ public struct ZeroKitOverlayEntry: Sendable {
 /// - Escape key dismissal + automatic keyboard/VoiceOver focus save & restore
 /// - Viewport-clamped auto-flipping anchored popover placement
 /// - 120 Hz spring presentation/dismissal settling cleanly to 0 Hz idle
-public struct ZeroKitOverlayManager: Sendable {
+public struct OverlayManager: Sendable {
     public static let baseModalZOrder: Int = 2000
     public static let zOrderStride: Int = 200
 
@@ -307,7 +315,7 @@ public struct ZeroKitOverlayManager: Sendable {
         size: CGSize,
         viewport: CGSize,
         preferredEdge: ZeroKitPopoverEdge = .bottom,
-        alignment: ZeroKitPopoverAlignment = .center,
+        alignment: PopoverAlignment = .center,
         gapPt: CGFloat = 8,
         edgeInsetPt: CGFloat = 12,
         shrinkToFit: Bool = true

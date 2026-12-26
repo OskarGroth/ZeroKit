@@ -61,7 +61,7 @@ public extension RenderContext {
         rect: CGRect,
         label: String,
         symbol: String? = nil,
-        style: ButtonStyle = .subtle,
+        style: ControlButtonStyle = .subtle,
         isSelected: Bool = false,
         isHovered: Bool = false,
         isFocused: Bool = false,

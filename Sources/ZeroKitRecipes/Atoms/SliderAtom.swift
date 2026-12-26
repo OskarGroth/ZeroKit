@@ -3,12 +3,12 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKSliderAtom` (`zerokit add slider`).
+/// Copy-and-own Atom: `SliderAtom` (`zerokit add slider`).
 ///
 /// Pure `ZeroKitCore` skin backed directly by headless `SliderBehavior`.
 /// Uses `behavior.knobRect(in:)` so visual knob geometry and pointer hit-testing are mathematically identical,
 /// and exports structured `numericValue` + `numericRange` to VoiceOver & `--agent-inspect`.
-public enum ZKSliderAtom {
+public enum SliderAtom {
     @discardableResult
     public static func draw(
         into ctx: RenderContext,

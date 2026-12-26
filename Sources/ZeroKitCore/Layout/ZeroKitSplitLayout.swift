@@ -2,13 +2,18 @@ import CoreGraphics
 import Foundation
 
 /// Orientation of a `ZeroKitSplitLayout`.
-public enum ZeroKitSplitAxis: Equatable, Sendable {
+/// Compatibility aliases for split layout types.
+public typealias ZeroKitSplitAxis = SplitAxis
+public typealias ZeroKitSplitFrames = SplitFrames
+public typealias ZeroKitSplitLayout = SplitLayout
+
+public enum SplitAxis: Equatable, Sendable {
     case horizontal // leading (left) | trailing (right)
     case vertical   // leading (top)  | trailing (bottom)
 }
 
 /// Resolved geometry produced by `ZeroKitSplitLayout.resolve(in:)`.
-public struct ZeroKitSplitFrames: Equatable, Sendable {
+public struct SplitFrames: Equatable, Sendable {
     public let leadingRect: CGRect
     public let trailingRect: CGRect
     public let dividerLineRect: CGRect
@@ -32,7 +37,7 @@ public struct ZeroKitSplitFrames: Equatable, Sendable {
 
 /// Headless, pure-`ZeroKitCore` resizable split-pane controller with 120 Hz collapsible spring,
 /// clamped drag resizing, and double-click snap-to-default — zero AppKit/UIKit/SwiftUI required.
-public struct ZeroKitSplitLayout: Sendable {
+public struct SplitLayout: Sendable {
     public var axis: ZeroKitSplitAxis
     public var defaultLeadingPt: CGFloat
     public var minLeadingPt: CGFloat

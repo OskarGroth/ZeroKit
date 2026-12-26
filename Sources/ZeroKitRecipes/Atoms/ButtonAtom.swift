@@ -3,12 +3,12 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKButtonAtom` (`zerokit add button`).
+/// Copy-and-own Atom: `ButtonAtom` (`zerokit add button`).
 ///
 /// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI). Supports 5 variants (`.primary`, `.secondary`,
 /// `.destructive`, `.ghost`, `.glass`), Dynamic Type auto-scaling, Apple HIG ink contrast, SF Symbols,
 /// and keyboard focus rings.
-public enum ZKButtonAtom {
+public enum ButtonAtom {
     public enum Variant: String, CaseIterable, Sendable {
         case primary, secondary, destructive, ghost, glass
     }
@@ -41,7 +41,7 @@ public enum ZKButtonAtom {
         let delta: Float = isDisabled ? 0 : (isPressed ? -0.07 : (isHovered ? 0.05 : 0))
 
         func shift(_ col: SIMD4<Float>, by d: Float) -> SIMD4<Float> {
-            let shifted = d == 0 ? col : ZeroKitOKLab.shiftLightness(col, deltaL: d)
+            let shifted = d == 0 ? col : OKLab.shiftLightness(col, deltaL: d)
             return SIMD4<Float>(shifted.x, shifted.y, shifted.z, shifted.w * alphaMul)
         }
 

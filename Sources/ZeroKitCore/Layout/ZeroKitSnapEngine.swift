@@ -6,7 +6,10 @@ import Foundation
 /// Given a moving or resizing target rectangle and a list of candidate sibling rectangles,
 /// computes the nearest horizontal and vertical alignment snaps (left/center/right, top/middle/bottom)
 /// within `thresholdWorldPt` and emits exact line segments for rendering crisp GPU alignment guides.
-public enum ZeroKitSnapEngine {
+/// Compatibility alias for `SnapEngine`.
+public typealias ZeroKitSnapEngine = SnapEngine
+
+public enum SnapEngine {
     public enum Axis: Sendable, Equatable {
         case vertical   // constant X (snaps left/centerX/right)
         case horizontal // constant Y (snaps top/centerY/bottom)

@@ -5,7 +5,11 @@ import ZeroKitCore
 import simd
 
 /// Errors thrown by `ZeroKitShaderProbe`.
-public enum ZeroKitShaderProbeError: Error, CustomStringConvertible {
+/// Compatibility aliases for shader probe types.
+public typealias ZeroKitShaderProbeError = ShaderProbeError
+public typealias ZeroKitShaderProbe = ShaderProbe
+
+public enum ShaderProbeError: Error, CustomStringConvertible {
     case noMetalDevice
     case commandQueueCreationFailed
     case libraryCompilationFailed(String)
@@ -38,7 +42,7 @@ public enum ZeroKitShaderProbeError: Error, CustomStringConvertible {
 /// Set `includeZeroKitCoreHelpers: true` to invoke ZeroKit's live canonical `ZeroKitShaderSource.source`
 /// helpers (`appleSupercircleSDF`, `appleRefractionOffset`, `appleApplyGlassMatrix`, `appleVibrantRimColor`,
 /// `evalLiquidFieldSDF`, etc.) directly on the Apple Silicon GPU.
-public final class ZeroKitShaderProbe {
+public final class ShaderProbe {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
 

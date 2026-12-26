@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import QuartzCore
+import ZeroKitCore
 
 /// Behind-window desktop blending mode for `ZeroKitCanvasView`.
 public enum ZeroKitBehindWindowMode: Equatable, Sendable {
@@ -17,6 +18,12 @@ public enum ZeroKitBehindWindowMode: Equatable, Sendable {
     /// custom live blur radius & saturation, 0 TCC permissions, with automatic fallback to
     /// `.systemDesktopGlass` if private selectors are unavailable.
     case caBackdropLayer(blurRadius: CGFloat = 24, saturation: CGFloat = 1.65)
+
+    /// Programmable `SurfaceMaterial` applied directly behind the window via `CABackdropLayer` +
+    /// `CAFilter` (`gaussianBlur`, `colorSaturate`, `colorBrightness`) + two-stage CoreUI
+    /// `compositingFilter` luminosity/tint layers, keeping strictly `1 NSView` total and piggybacking
+    /// live `tracksLuma` luminance reporting.
+    case material(SurfaceMaterial)
 
     /// Transparent borderless Metal overlay over the live macOS desktop (used by Full-Window Live Shatter).
     /// Keeps `metalLayer.isOpaque = false` and `window.backgroundColor = .clear` regardless of `reduceTransparency`.
@@ -60,6 +67,10 @@ public enum ZeroKitCABackdropFactory {
     }
 
     public static func makeBackdropLayer(blurRadius: CGFloat, saturation: CGFloat) -> CALayer? {
+        makeBackdropLayer(blurRadius: blurRadius, saturation: saturation, brightness: 0)
+    }
+
+    public static func makeBackdropLayer(blurRadius: CGFloat, saturation: CGFloat, brightness: CGFloat) -> CALayer? {
         guard let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return nil }
         let layer = cls.init()
         guard setBoolSelector("setWindowServerAware:", true, on: layer) else { return nil }
@@ -68,10 +79,13 @@ public enum ZeroKitCABackdropFactory {
         if layer.responds(to: NSSelectorFromString("setScale:")) {
             layer.setValue(0.5, forKey: "scale")
         }
+        if layer.responds(to: NSSelectorFromString("setAllowsInPlaceFiltering:")) {
+            layer.setValue(true, forKey: "allowsInPlaceFiltering")
+        }
         layer.masksToBounds = true
         layer.actions = ZeroKitCanvasView.disabledLayerActions
 
-        updateFilters(on: layer, blurRadius: blurRadius, saturation: saturation)
+        updateFilters(on: layer, blurRadius: blurRadius, saturation: saturation, brightness: brightness)
         return layer
     }
 
@@ -110,6 +124,10 @@ public enum ZeroKitCABackdropFactory {
     }
 
     public static func updateFilters(on layer: CALayer, blurRadius: CGFloat, saturation: CGFloat) {
+        updateFilters(on: layer, blurRadius: blurRadius, saturation: saturation, brightness: 0)
+    }
+
+    public static func updateFilters(on layer: CALayer, blurRadius: CGFloat, saturation: CGFloat, brightness: CGFloat) {
         guard let fCls = NSClassFromString("CAFilter") as? NSObject.Type else { return }
         let sel = NSSelectorFromString("filterWithType:")
         guard fCls.responds(to: sel) else { return }
@@ -127,6 +145,10 @@ public enum ZeroKitCABackdropFactory {
         if let sat = makeFilter(fCls, sel, "colorSaturate" as NSString) as? NSObject {
             sat.setValue(max(0, saturation), forKey: "inputAmount")
             filters.append(sat)
+        }
+        if abs(brightness) > 0.001, let bright = makeFilter(fCls, sel, "colorBrightness" as NSString) as? NSObject {
+            bright.setValue(max(-1, min(1, brightness)), forKey: "inputAmount")
+            filters.append(bright)
         }
         layer.filters = filters
     }

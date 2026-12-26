@@ -14,7 +14,10 @@ import simd
 /// ```swift
 /// inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
 /// ```
-public final class ZeroKitInspectorOverlay {
+/// Compatibility alias for `InspectorOverlay`.
+public typealias ZeroKitInspectorOverlay = InspectorOverlay
+
+public final class InspectorOverlay {
     public var isEnabled: Bool
     public var showWireframes: Bool
     public var showGhostClickAlerts: Bool

@@ -2,7 +2,12 @@ import Foundation
 import Metal
 
 /// Errors thrown when compiling or executing a `ZeroKitComputeKernel` or allocating a `ZeroKitStorageBuffer`.
-public enum ZeroKitComputeError: Error, CustomStringConvertible {
+/// Compatibility aliases for `ComputeError`, `StorageBuffer`, and `ComputeKernel`.
+public typealias ZeroKitComputeError = ComputeError
+public typealias ZeroKitStorageBuffer<Element: BitwiseCopyable> = StorageBuffer<Element>
+public typealias ZeroKitComputeKernel = ComputeKernel
+
+public enum ComputeError: Error, CustomStringConvertible {
     case allocationFailed(String)
     case libraryCompilationFailed(String)
     case missingKernelFunction(String)
@@ -25,7 +30,7 @@ public enum ZeroKitComputeError: Error, CustomStringConvertible {
 ///
 /// `Element` must be `BitwiseCopyable` (plain GPU data such as `Float`, `SIMD4<Float>`, or POD structs)
 /// to prevent ARC-managed Swift references from being written into raw GPU memory.
-public final class ZeroKitStorageBuffer<Element: BitwiseCopyable> {
+public final class StorageBuffer<Element: BitwiseCopyable> {
     public let buffer: MTLBuffer
     public let count: Int
 
@@ -117,7 +122,7 @@ public final class ZeroKitStorageBuffer<Element: BitwiseCopyable> {
 /// - `buffers[0 ..< buffers.count]` bind at `[[buffer(0)]] ... [[buffer(N-1)]]`
 /// - Optional `uniforms` binds at `[[buffer(uniformBufferIndex ?? buffers.count)]]`
 /// - `textures[0 ..< textures.count]` bind at `[[texture(0)]] ... [[texture(M-1)]]`
-public final class ZeroKitComputeKernel {
+public final class ComputeKernel {
     public let device: MTLDevice
     public let kernelFunctionName: String
     public let pipelineState: MTLComputePipelineState

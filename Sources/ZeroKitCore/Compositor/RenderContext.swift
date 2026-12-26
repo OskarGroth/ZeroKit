@@ -1522,7 +1522,7 @@ public final class RenderContext {
                     layerUI[l][i].rect.x += composed.dx
                     layerUI[l][i].rect.y += composed.dy
                     let modeVal = layerUI[l][i].params0.z
-                    if modeVal > 10.5 {
+                    if modeVal > 10.5 && modeVal < 11.5 {
                         let subMode = layerUI[l][i].params4.x
                         layerUI[l][i].params2.x += composed.dx
                         layerUI[l][i].params2.y += composed.dy
@@ -1920,6 +1920,79 @@ public final class RenderContext {
         case underWindowBackground = 2.0
         /// Authentic macOS 26/27 borderless top menu bar progressive blur & tonal scrim fading seamlessly into the wallpaper (zero bottom edge!).
         case menuBarProgressiveScrim = 3.0
+    }
+
+    /// Mode 12: Programmable Optical `SurfaceMaterial` (continuous blur, saturation, brightness, optional
+    /// Liquid Glass edge refraction, two-stage CoreUI luminosity & tint blend modes, frosted micro-grain,
+    /// and dual inner/outer Control Center rims for crisp nested separation).
+    ///
+    /// Automatically honors `reduceTransparency`, `!isWindowKey` inactive window dimming (when
+    /// `respectsInactiveWindow == true`), and `increaseContrast` border boosts. Runs identically on
+    /// macOS 14+ and iOS 17+ using the shared 6-mip Gaussian blur pyramid with zero extra render passes.
+    public func addMaterial(
+        _ rectPt: CGRect,
+        radiusPt: Float = 14,
+        material: SurfaceMaterial,
+        opacity: Float = 1.0,
+        respectsInactiveWindow: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
+        let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
+        let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
+
+        if reduceTransparency {
+            let borderCol = increaseContrast ? palette.borderStrong : (material.innerRim.w > 0.01 ? material.innerRim : palette.border)
+            let rt = material.reduceTransparencyFill
+            let opaqueRT = SIMD4<Float>(rt.x, rt.y, rt.z, 1.0)
+            addRect(
+                rectPt,
+                radiusPt: effRadius,
+                fill: opaqueRT,
+                border: borderCol,
+                borderWidthPt: max(increaseContrast ? 1.25 : 0.75, material.innerRimWidthPt),
+                opacity: opacity,
+                continuous: material.continuousCorners,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+            return
+        }
+
+        if respectsInactiveWindow && !isWindowKey {
+            let borderCol = increaseContrast ? palette.borderStrong : (material.outerRim.w > 0.01 ? material.outerRim : palette.border)
+            addRect(
+                rectPt,
+                radiusPt: effRadius,
+                fill: material.inactiveFill,
+                border: borderCol,
+                borderWidthPt: max(0.75, material.outerRimWidthPt),
+                opacity: opacity,
+                continuous: material.continuousCorners,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+            return
+        }
+
+        let rectPx = toPx(rectPt)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
+
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: clipPx,
+            fillColor: material.tintFill,
+            fillColorBottom: material.luminosityFill,
+            borderColor: material.innerRim,
+            params0: SIMD4<Float>(effRadius * scale, material.innerRimWidthPt * scale, 12.0, opacity),
+            params1: SIMD4<Float>(material.blurRadiusPt, material.saturation, material.brightness, scale),
+            params2: SIMD4<Float>(material.refraction, material.noiseGrain, material.luminosityBlend.shaderValue, material.tintBlend.shaderValue),
+            params3: material.outerRim,
+            params4: SIMD4<Float>(material.outerRimWidthPt, material.continuousCorners ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0, isLightMode ? 1.0 : 0.0)
+        )
+        appendUI(inst, layer: targetLayer)
     }
 
     /// Mode 8: Live-reversed macOS 27.2 window/sidebar material sampling the shared blur pyramid.

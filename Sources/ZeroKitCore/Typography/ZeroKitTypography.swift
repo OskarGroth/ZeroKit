@@ -4,7 +4,17 @@ import Foundation
 import simd
 
 /// Apple system font design families resolved natively via CoreText (zero AppKit / UIKit imports).
-public enum ZeroKitFontDesign: Int, Hashable, Sendable, CaseIterable {
+/// Compatibility aliases for typography and attributed text types.
+public typealias ZeroKitFontDesign = FontDesign
+public typealias ZeroKitFontDescriptor = FontDescriptor
+public typealias ZeroKitFontRegistry = FontRegistry
+public typealias ZeroKitSymbolRenderingMode = CanvasSymbolRenderingMode
+public typealias ZeroKitTextSpan = TextSpan
+public typealias ZeroKitAttributedText = AttributedText
+public typealias ZeroKitAttributedLinkRect = AttributedLinkRect
+public typealias ZeroKitAttributedLayout = AttributedLayout
+
+public enum FontDesign: Int, Hashable, Sendable, CaseIterable {
     case `default` = 0      // SF Pro
     case monospaced = 1     // SF Mono
     case serif = 2          // New York
@@ -14,7 +24,7 @@ public enum ZeroKitFontDesign: Int, Hashable, Sendable, CaseIterable {
 /// First-class font descriptor supporting Apple system designs (SF Pro, real SF Mono, real New York,
 /// SF Pro Rounded), custom bundled `.ttf`/`.otf` font families, variable-font axes, italic/oblique,
 /// and OpenType typographic features (`tnum` tabular figures, ligatures).
-public struct ZeroKitFontDescriptor: Hashable, Sendable {
+public struct FontDescriptor: Hashable, Sendable {
     public var familyName: String?
     public var design: ZeroKitFontDesign
     public var weight: CGFloat
@@ -260,7 +270,7 @@ public struct ZeroKitFontDescriptor: Hashable, Sendable {
 }
 
 /// Process-scoped custom `.ttf` / `.otf` font registration powered purely by CoreText (`CTFontManager`).
-public enum ZeroKitFontRegistry {
+public enum FontRegistry {
     public enum FontError: Error, CustomStringConvertible {
         case invalidFontData
         case registrationFailed(String)
@@ -381,7 +391,7 @@ public enum ZeroKitFontRegistry {
 }
 
 /// Multi-tone SF Symbol rendering modes supported natively by `ZeroKitMac` & `ZeroKitIOS`.
-public enum ZeroKitSymbolRenderingMode: Hashable, Sendable {
+public enum CanvasSymbolRenderingMode: Hashable, Sendable {
     case monochrome
     case hierarchical(SIMD4<Float>)
     case palette([SIMD4<Float>])
@@ -407,7 +417,7 @@ public typealias StyledSymbolRasterizer = @Sendable (
 // MARK: - Rich Attributed Text (Mixed Fonts, Colors, Underlines, Inline Pills & Links)
 
 /// A styled text run inside a `ZeroKitAttributedText` paragraph.
-public struct ZeroKitTextSpan: Sendable, Equatable {
+public struct TextSpan: Sendable, Equatable {
     public var text: String
     public var font: ZeroKitFontDescriptor
     public var sizePt: CGFloat
@@ -467,7 +477,7 @@ public struct ZeroKitTextSpan: Sendable, Equatable {
 }
 
 /// Platform-pure multi-style rich-text document modeled as ordered `ZeroKitTextSpan` runs.
-public struct ZeroKitAttributedText: Sendable, Equatable {
+public struct AttributedText: Sendable, Equatable {
     public var spans: [ZeroKitTextSpan]
 
     public init(_ spans: [ZeroKitTextSpan] = []) {
@@ -488,7 +498,7 @@ public struct ZeroKitAttributedText: Sendable, Equatable {
 }
 
 /// A positioned hit-testable link box or inline decoration produced by `ZeroKitAttributedLayout`.
-public struct ZeroKitAttributedLinkRect: Sendable, Equatable {
+public struct AttributedLinkRect: Sendable, Equatable {
     public let linkID: String
     public let text: String
     public let rectPt: CGRect
@@ -503,7 +513,7 @@ public struct ZeroKitAttributedLinkRect: Sendable, Equatable {
 }
 
 /// Pre-laid-out CoreText multi-style paragraph ready for zero-allocation GPU emission and link hit-testing.
-public struct ZeroKitAttributedLayout: Sendable {
+public struct AttributedLayout: Sendable {
     public struct RunDraw: Sendable {
         public let glyphs: [PositionedGlyph]
         public let color: SIMD4<Float>

@@ -8,7 +8,10 @@ import simd
 /// Coordinate convention (top-left origin):
 /// `screenPt = (worldPt - originWorldPt) * zoom`
 /// `worldPt  = originWorldPt + screenPt / zoom`
-public struct ZeroKitCanvasCamera: Sendable {
+/// Compatibility alias for `CanvasCamera`.
+public typealias ZeroKitCanvasCamera = CanvasCamera
+
+public struct CanvasCamera: Sendable {
     public var originWorldPt: CGPoint
     public var zoom: Float
     public var minZoom: Float

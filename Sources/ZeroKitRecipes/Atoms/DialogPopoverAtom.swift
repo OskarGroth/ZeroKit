@@ -3,15 +3,15 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKDialogPopoverAtom` (`zerokit add dialog` / `popover` / `tooltip` / `toast`).
+/// Copy-and-own Atom: `DialogPopoverAtom` (`zerokit add dialog` / `popover` / `tooltip` / `toast`).
 ///
-/// Pure `ZeroKitCore` Liquid Glass overlay primitives backed directly by `ZeroKitOverlayManager`.
-public enum ZKDialogPopoverAtom {
+/// Pure `ZeroKitCore` Liquid Glass overlay primitives backed directly by `OverlayManager`.
+public enum DialogPopoverAtom {
     /// Renders a centered modal dialog/sheet over a dim scrim with automatic `contentRectPt` registration.
     @discardableResult
     public static func drawDialog(
         into ctx: RenderContext,
-        overlays: inout ZeroKitOverlayManager,
+        overlays: inout OverlayManager,
         id: String,
         title: String,
         subtitle: String? = nil,
@@ -59,18 +59,18 @@ public enum ZKDialogPopoverAtom {
     @discardableResult
     public static func drawPopover(
         into ctx: RenderContext,
-        overlays: inout ZeroKitOverlayManager,
+        overlays: inout OverlayManager,
         id: String,
         anchorRectPt: CGRect,
         preferredSizePt: CGSize,
         viewportPt: CGSize,
-        preferredEdge: ZeroKitPopoverEdge = .bottom,
-        alignment: ZeroKitPopoverAlignment = .center,
-        body: (_ placement: ZeroKitPopoverPlacement, _ baseZOrder: Int) -> Void
-    ) -> ZeroKitPopoverPlacement? {
+        preferredEdge: PopoverEdge = .bottom,
+        alignment: PopoverAlignment = .center,
+        body: (_ placement: PopoverPlacement, _ baseZOrder: Int) -> Void
+    ) -> PopoverPlacement? {
         guard let entry = overlays.entry(id: id) else { return nil }
         let p = entry.progress
-        let placement = ZeroKitOverlayManager.anchoredPopoverRect(
+        let placement = OverlayManager.anchoredPopoverRect(
             anchor: anchorRectPt,
             size: preferredSizePt,
             viewport: viewportPt,
@@ -99,13 +99,13 @@ public enum ZKDialogPopoverAtom {
         text: String,
         anchorRectPt: CGRect,
         viewportPt: CGSize,
-        preferredEdge: ZeroKitPopoverEdge = .top
+        preferredEdge: PopoverEdge = .top
     ) -> CGRect {
         let fontSize: CGFloat = 11.5
         let tw = min(260, ctx.measureWidth(text, role: .medium, sizePt: fontSize))
         let lh = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.25))
         let size = CGSize(width: tw + 18, height: lh + 10)
-        let placement = ZeroKitOverlayManager.anchoredPopoverRect(
+        let placement = OverlayManager.anchoredPopoverRect(
             anchor: anchorRectPt,
             size: size,
             viewport: viewportPt,

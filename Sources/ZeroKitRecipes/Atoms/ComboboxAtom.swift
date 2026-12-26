@@ -3,12 +3,12 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKComboboxAtom` (`zerokit add combobox` / `zerokit add select`).
+/// Copy-and-own Atom: `ComboboxAtom` (`zerokit add combobox` / `zerokit add select`).
 ///
 /// Pure `ZeroKitCore` searchable dropdown / command palette skin backed directly by headless
-/// `ComboboxBehavior` + `TextEditorState` + `ZeroKitOverlayManager` (full IME composition, scored
+/// `ComboboxBehavior` + `TextEditorState` + `OverlayManager` (full IME composition, scored
 /// fuzzy+substring matching, scrollable results beyond `maxVisibleRows`, and focus restoration).
-public enum ZKComboboxAtom {
+public enum ComboboxAtom {
     public struct Option: Identifiable, Equatable, Sendable {
         public let id: String
         public let title: String
@@ -27,7 +27,7 @@ public enum ZKComboboxAtom {
     public static func draw(
         into ctx: RenderContext,
         behavior: ComboboxBehavior<Option>,
-        overlays: inout ZeroKitOverlayManager,
+        overlays: inout OverlayManager,
         overlayID: String,
         placeholder: String = "Type to filter...",
         viewportPt: CGSize,

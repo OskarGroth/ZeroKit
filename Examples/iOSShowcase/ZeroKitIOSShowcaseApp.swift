@@ -1326,7 +1326,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         isHovered: Bool = false,
         fontSizePt: CGFloat = 11.5,
         radiusPt: Float = 14,
-        modernStyle: ButtonStyle? = nil,
+        modernStyle: ControlButtonStyle? = nil,
         accessibilityLabel: String? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .glassChrome,
@@ -1380,7 +1380,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         if chrome == .liquidGlass2026 {
-            let st: ButtonStyle = modernStyle ?? (isActive ? .accent : .glass)
+            let st: ControlButtonStyle = modernStyle ?? (isActive ? .accent : .glass)
             if isActive || st == .accent || st == .primary {
                 // Calibrated accessible Liquid Glass primary/accent pill (>= 6.2:1 white text contrast in both Dark & Light!)
                 let topFill = isHovered ? SIMD4<Float>(0.02, 0.42, 0.88, 1.0) : SIMD4<Float>(0.0, 0.36, 0.80, 1.0)
@@ -1437,7 +1437,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             ctx.registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: accessibilityLabel ?? (label.isEmpty ? (symbol ?? id) : label), isSelected: true))
             return
         }
-        let st: ButtonStyle = isActive ? .primary : .subtle
+        let st: ControlButtonStyle = isActive ? .primary : .subtle
         ctx.eraButton(id: id, rect: rect, label: label, symbol: symbol, style: st, isSelected: isActive, isHovered: isHovered, accessibilityLabel: accessibilityLabel, fontSizePt: fontSizePt, radiusPt: radiusPt, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 

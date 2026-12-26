@@ -3,12 +3,12 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKChoiceGroupAtom` (`zerokit add segmented` / `zerokit add tabs`).
+/// Copy-and-own Atom: `ChoiceGroupAtom` (`zerokit add segmented` / `zerokit add tabs`).
 ///
 /// Pure `ZeroKitCore` skin backed directly by headless `ChoiceGroupBehavior`.
 /// Registers a single roving `focusGroupID` so Tab enters the group once and Arrow/Home/End/Typeahead
 /// navigate across enabled items cleanly on macOS, iOS, and headless verification.
-public enum ZKChoiceGroupAtom {
+public enum ChoiceGroupAtom {
     public enum Style: String, Sendable {
         case segmented
         case tabs
@@ -35,7 +35,7 @@ public enum ZKChoiceGroupAtom {
 
         let outerR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(style == .tabs ? 12 : 10))
         let pad: CGFloat = 2.5
-        let innerR = ZeroKitTheme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
+        let innerR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
 
         if style == .tabs {
             ctx.addLiquidGlass(rectPt, radiusPt: outerR, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)

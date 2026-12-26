@@ -904,6 +904,53 @@ vertex UIVertexOut uiSurfaceVertex(
     return out;
 }
 
+// Exact circular-arc rounded rect SDF returning float3(dist, normal.x, normal.y) for continuousCorners == false.
+inline float3 sdCircularRoundedRectWithNormal(float2 p, float2 halfSize, float radius) {
+    float r = clamp(radius, 0.0, max(min(halfSize.x, halfSize.y), 0.5));
+    float2 sgn = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+    float2 q = abs(p) - (halfSize - float2(r));
+    float2 qPos = max(q, float2(0.0));
+    float qLen = length(qPos);
+    float d = qLen + min(max(q.x, q.y), 0.0) - r;
+    float2 n = (qLen > 1e-6)
+        ? (qPos / qLen) * sgn
+        : ((q.x > q.y) ? float2(sgn.x, 0.0) : float2(0.0, sgn.y));
+    return float3(d, n.x, n.y);
+}
+
+// Programmable CoreUI / QuartzCore compositing blend stage matching MaterialBlendMode (0..8).
+inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
+    float a = saturate(src.a);
+    if (a <= 0.0005) return dst;
+    float3 s = saturate(src.rgb);
+    int bm = int(modeF + 0.5);
+    if (bm == 1) {
+        return saturate(dst + s * a);
+    } else if (bm == 2) {
+        return saturate(dst - (float3(1.0) - s) * a);
+    } else if (bm == 3) {
+        float3 dodged = select(min(float3(1.0), dst / max(float3(1.0) - s, float3(1e-4))), float3(1.0), s >= float3(0.9999));
+        return saturate(mix(dst, dodged, a));
+    } else if (bm == 4) {
+        float3 burned = select(float3(1.0) - min(float3(1.0), (float3(1.0) - dst) / max(s, float3(1e-4))), float3(0.0), s <= float3(0.0001));
+        return saturate(mix(dst, burned, a));
+    } else if (bm == 5) {
+        float3 dLow = ((16.0 * dst - 12.0) * dst + 4.0) * dst;
+        float3 dFunc = select(sqrt(max(dst, float3(0.0))), dLow, dst <= float3(0.25));
+        float3 darkBranch = dst - (1.0 - 2.0 * s) * dst * (1.0 - dst);
+        float3 lightBranch = dst + (2.0 * s - 1.0) * (dFunc - dst);
+        return saturate(mix(dst, select(lightBranch, darkBranch, s <= float3(0.5)), a));
+    } else if (bm == 6) {
+        float3 ov = select(float3(1.0) - 2.0 * (float3(1.0) - dst) * (float3(1.0) - s), 2.0 * dst * s, dst < float3(0.5));
+        return saturate(mix(dst, ov, a));
+    } else if (bm == 7) {
+        return saturate(mix(dst, dst * s, a));
+    } else if (bm == 8) {
+        return saturate(mix(dst, float3(1.0) - (float3(1.0) - dst) * (float3(1.0) - s), a));
+    }
+    return saturate(mix(dst, s, a));
+}
+
 // ============================================================================
 // Calibrated Liquid Glass Optical Helpers (macOS 26/27 Visual Parity)
 // ============================================================================
@@ -928,6 +975,110 @@ fragment float4 uiSurfaceFragment(
     float opacity = in.params0.w;
     float lightMode = in.params1.x;
     float glassStrength = in.params1.y;
+
+    // Mode 12: Programmable Optical SurfaceMaterial (synced 1:1 with ZeroKitShaders.swift)
+    if (mode > 11.5) {
+        float backing = max(in.params1.w, 1.0);
+        float2 pPt = in.localPos / backing;
+        float2 halfPt = max(halfSize / backing, float2(1.0));
+        float rPt = clamp(radius / backing, 0.0, min(halfPt.x, halfPt.y));
+
+        float3 sdf = (in.params4.y > 0.5 && rPt > 0.5)
+            ? appleSupercircleSDF(pPt, halfPt, rPt)
+            : sdCircularRoundedRectWithNormal(pPt, halfPt, rPt);
+        float dPt = sdf.x;
+        float2 nrm = sdf.yz;
+        float negD = max(0.0, -dPt);
+        float aaPt = max(fwidth(dPt), 1.0 / backing);
+        float innerCov = saturate(0.5 - dPt / aaPt);
+
+        float outerW = min(max(0.0, in.params4.x), 1.25);
+        float outerMask = (outerW > 0.01 && in.params3.a > 0.001)
+            ? (saturate((dPt + aaPt * 0.5) / aaPt) * saturate((outerW - dPt) / aaPt + 0.5))
+            : 0.0;
+        if (innerCov <= 0.002 && outerMask <= 0.002) {
+            discard_fragment();
+        }
+
+        float2 minUV = float2(0.0005);
+        float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
+        float blurRadiusPt = max(0.0, in.params1.x);
+        float saturation = max(0.0, in.params1.y);
+        float brightness = clamp(in.params1.z, -1.0, 1.0);
+        float refraction = max(0.0, in.params2.x);
+        float noiseGrain = max(0.0, in.params2.y);
+        float increaseContrastF = in.params4.z;
+
+        float2 sampleUV = in.sampleUV;
+        if (refraction > 0.001) {
+            float dispPt = appleRefractionOffset(negD, 1.0 / 20.0, -28.0 * refraction);
+            float2 dispDir = nrm * (backing * in.invRes);
+            sampleUV = clamp(in.sampleUV + dispPt * dispDir, minUV, maxUV);
+        } else {
+            sampleUV = clamp(sampleUV, minUV, maxUV);
+        }
+
+        float3 col;
+        float bgAlpha;
+        if (blurRadiusPt < 0.05) {
+            float4 sharpRaw = zkSanitize4(sceneTex.sample(s, sampleUV), float4(0.0));
+            bgAlpha = saturate(sharpRaw.a);
+            col = (bgAlpha > 1e-4) ? saturate(sharpRaw.rgb / bgAlpha) : float3(0.0);
+        } else if (blurRadiusPt < 2.0) {
+            float4 sharpRaw = zkSanitize4(sceneTex.sample(s, sampleUV), float4(0.0));
+            float4 bRaw = zkSanitize4(glassMipTex.sample(sMip, sampleUV, level(0.0)), float4(0.0));
+            float tBlur = saturate(blurRadiusPt * 0.5);
+            float sharpA = saturate(sharpRaw.a);
+            float blurA = saturate(bRaw.a);
+            float3 sharp = (sharpA > 1e-4) ? saturate(sharpRaw.rgb / sharpA) : float3(0.0);
+            float3 blurred = (blurA > 1e-4) ? saturate(bRaw.rgb / blurA) : float3(0.0);
+            col = mix(sharp, blurred, tBlur);
+            bgAlpha = mix(sharpA, blurA, tBlur);
+        } else {
+            float lod = appleBlurRadiusToLod(blurRadiusPt);
+            float4 bRaw = zkSanitize4(glassMipTex.sample(sMip, sampleUV, level(lod)), float4(0.0));
+            bgAlpha = saturate(bRaw.a);
+            col = (bgAlpha > 1e-4) ? saturate(bRaw.rgb / bgAlpha) : float3(0.0);
+        }
+
+        float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
+        col = saturate(mix(float3(luma), col, saturation) + float3(brightness));
+
+        col = applyMaterialBlend(col, in.fillColorBottom, in.params2.z);
+        col = applyMaterialBlend(col, in.fillColor, in.params2.w);
+
+        float gn = interleavedGradientNoise(in.position.xy) - 0.5;
+        col = saturate(col + float3(gn * (noiseGrain + 1.0 / 255.0)));
+
+        float specAmt = 0.0;
+        if (refraction > 0.05) {
+            float edgeT = saturate(1.0 - negD / 2.2);
+            float specDir = pow(saturate(abs(nrm.y)), 1.4);
+            specAmt = edgeT * specDir * min(refraction, 1.2) * (in.params4.w > 0.5 ? 0.24 : 0.16);
+            col = saturate(col + float3(specAmt));
+        }
+
+        float contrastBoost = (increaseContrastF > 0.5) ? 1.45 : 1.0;
+        float innerW = max(0.0, borderW / backing);
+        float innerRimAlpha = 0.0;
+        if (innerW > 0.01 && in.borderColor.a > 0.001) {
+            float innerBand = saturate((innerW - negD) / aaPt + 0.5);
+            innerRimAlpha = saturate(innerBand * in.borderColor.a * contrastBoost);
+            col = mix(col, in.borderColor.rgb, innerRimAlpha);
+        }
+
+        float fillAlpha = 1.0 - (1.0 - saturate(in.fillColorBottom.a)) * (1.0 - saturate(in.fillColor.a));
+        float surfaceAlpha = saturate(max(bgAlpha, max(fillAlpha, max(innerRimAlpha, specAmt))));
+        float effInnerA = innerCov * surfaceAlpha;
+
+        float outRimA = saturate(outerMask * in.params3.a * contrastBoost) * (1.0 - innerCov);
+        float totalA = saturate(effInnerA + outRimA);
+        if (totalA <= 0.002) {
+            discard_fragment();
+        }
+        float3 finalRGB = (col * effInnerA + in.params3.rgb * outRimA) / max(totalA, 1e-4);
+        return float4(saturate(finalRGB), totalA * opacity);
+    }
 
     // Mode 11: Analytical GPU Vector Capsule Stroke, Circular Arc (solid/dashed), Area Fill & Filled Triangle SDF
     if (mode > 10.5) {

@@ -3,7 +3,7 @@ import Foundation
 
 /// Zero-collision edge insets for `ZeroKitCore` layouts (avoids colliding with `SwiftUI.EdgeInsets`
 /// in hybrid repos that import both `SwiftUI` and `ZeroKitCore`).
-public struct ZKEdgeInsets: Equatable, Sendable {
+public struct LayoutInsets: Equatable, Sendable {
     public var top: Float
     public var right: Float
     public var bottom: Float
@@ -16,13 +16,16 @@ public struct ZKEdgeInsets: Equatable, Sendable {
         self.left = left
     }
 
-    public static let zero = ZKEdgeInsets()
-    public static func all(_ v: Float) -> ZKEdgeInsets { ZKEdgeInsets(top: v, right: v, bottom: v, left: v) }
-    public static func xy(_ h: Float, _ v: Float) -> ZKEdgeInsets { ZKEdgeInsets(top: v, right: h, bottom: v, left: h) }
+    public static let zero = LayoutInsets()
+    public static func all(_ v: Float) -> LayoutInsets { LayoutInsets(top: v, right: v, bottom: v, left: v) }
+    public static func xy(_ h: Float, _ v: Float) -> LayoutInsets { LayoutInsets(top: v, right: h, bottom: v, left: h) }
 
     public var horizontal: Float { left + right }
     public var vertical: Float { top + bottom }
 }
+
+/// Compatibility alias for `LayoutInsets`.
+public typealias ZKEdgeInsets = LayoutInsets
 
 public struct SafeAreaInsets: Equatable, Sendable {
     public var top: Float

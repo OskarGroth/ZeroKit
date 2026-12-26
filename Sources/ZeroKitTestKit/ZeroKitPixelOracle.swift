@@ -6,7 +6,10 @@ import simd
 
 /// Pixel-level visual regression, WCAG contrast, and Apple parity oracle utilities for headless `CGImage` renders.
 /// Platform-pure (compiles on both macOS and iOS).
-public enum ZeroKitPixelOracle {
+/// Compatibility alias for `PixelOracle`.
+public typealias ZeroKitPixelOracle = PixelOracle
+
+public enum PixelOracle {
     /// Exact WCAG 2.1 relative luminance for an sRGB color in `[0...1]`.
     public static func relativeLuminance(_ rgba: SIMD4<Float>) -> Float {
         func lin(_ c: Float) -> Float {

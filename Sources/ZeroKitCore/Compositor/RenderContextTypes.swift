@@ -570,7 +570,10 @@ public struct GlyphInstanceGPU {
 
 // MARK: - OKLab Perceptual Palette
 
-public struct ZeroKitPalette: Sendable, Equatable {
+/// Compatibility alias for `ColorPalette`.
+public typealias ZeroKitPalette = ColorPalette
+
+public struct ColorPalette: Sendable, Equatable {
     public let isLight: Bool
     public let light: Float
     public let canvasBg: SIMD4<Float>

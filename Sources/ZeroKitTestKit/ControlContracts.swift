@@ -11,8 +11,11 @@ import ZeroKitMac
 /// or layout can run these contracts inside `swift test` to prove keyboard navigation, roving focus,
 /// VoiceOver adjustment, Dynamic Type scaling, overlay focus restoration, and multiline wrapping
 /// remain intact.
+/// Compatibility alias for `ControlContracts`.
+public typealias ZeroKitControlContracts = ControlContracts
+
 @MainActor
-public enum ZeroKitControlContracts {
+public enum ControlContracts {
     public struct ContractReport: Sendable {
         public let contractName: String
         public let passed: Bool
@@ -105,7 +108,7 @@ public enum ZeroKitControlContracts {
 
     /// Verifies WAI-ARIA / Base UI roving focus group contract:
     /// - Multiple enabled items share `focusGroupID`
-    /// - `ZeroKitFocusCoordinator.tabStops` collapses the entire group to exactly ONE Tab stop
+    /// - `FocusCoordinator.tabStops` collapses the entire group to exactly ONE Tab stop
     /// - `moveWithinFocusGroup` moves to a distinct sibling inside the group
     public static func verifyFocusGroupContract(
         harness: ZeroKitTestHarness,
@@ -113,7 +116,7 @@ public enum ZeroKitControlContracts {
     ) throws -> ContractReport {
         var failures: [String] = []
         let (_, scene, _) = try harness.renderFrame()
-        let members = ZeroKitFocusCoordinator.focusableRegions(
+        let members = FocusCoordinator.focusableRegions(
             in: scene,
             minZOrder: harness.canvasView.activeModalMinZOrder
         ).filter { $0.focusGroupID == focusGroupID }
@@ -123,7 +126,7 @@ public enum ZeroKitControlContracts {
                 failures: ["Expected at least 2 focusable regions with focusGroupID='\(focusGroupID)', found \(members.count)."]
             )
         }
-        let stops = ZeroKitFocusCoordinator.tabStops(
+        let stops = FocusCoordinator.tabStops(
             in: scene,
             minZOrder: harness.canvasView.activeModalMinZOrder
         ).filter { $0.focusGroupID == focusGroupID }
@@ -131,7 +134,7 @@ public enum ZeroKitControlContracts {
             failures.append("Roving focus group '\(focusGroupID)' must collapse to 1 Tab stop, got \(stops.count).")
         }
         if let first = stops.first {
-            let moved = ZeroKitFocusCoordinator.moveWithinFocusGroup(
+            let moved = FocusCoordinator.moveWithinFocusGroup(
                 in: scene,
                 currentID: first.id,
                 delta: 1,

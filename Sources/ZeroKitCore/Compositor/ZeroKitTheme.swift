@@ -3,7 +3,7 @@ import simd
 
 /// Björn Ottosson's OKLab perceptual color space conversion & interpolation (pure `ZeroKitCore`).
 /// Eliminates muddy sRGB midpoints in ambient crossfades, aurora gradients, and interactive hover shifts.
-public enum ZeroKitOKLab {
+public enum OKLab {
     @inline(__always)
     private static func sRGBToLinear(_ c: Float) -> Float {
         let clamped = c.isFinite ? max(0, min(1, c)) : 0
@@ -85,12 +85,17 @@ public enum ZeroKitOKLab {
     }
 }
 
+/// Compatibility alias for `OKLab`.
+public typealias ZeroKitOKLab = OKLab
+/// Compatibility alias for `Theme`.
+public typealias ZeroKitTheme = Theme
+
 /// Composable, pure-`ZeroKitCore` design token theme (`shadcn/ui` CSS-variables equivalent for Native Metal).
 ///
 /// Set `ctx.theme = .graphite` (or `.editorial`, `.midnightOLED`, `.highContrast`, or your own custom
-/// `ZeroKitTheme`) to restyle every copied blueprint and primitive consistently across Dark & Light Mode,
+/// `Theme`) to restyle every copied blueprint and primitive consistently across Dark & Light Mode,
 /// live macOS/iOS System Accent, Increase Contrast, and Reduce Transparency — without modifying shader code.
-public struct ZeroKitTheme: Sendable, Equatable {
+public struct Theme: Sendable, Equatable {
     public let id: String
     public let displayName: String
     /// Multiplier applied to nominal corner radii (`1.0` = Apple standard, `0.65` = crisp pro, `0.0` = sharp).

@@ -369,13 +369,16 @@ public struct CompositorRenderHooks {
 public typealias ZeroKitSharedPool = CompositorSharedResources
 
 /// Live snapshot of multi-window GPU resource sharing health across a `ZeroKitSharedPool`.
-public struct ZeroKitPoolStats: Sendable, Equatable {
+public struct CompositorPoolStats: Sendable, Equatable {
     public let registeredCanvases: Int
     public let activeCanvases: Int
     public let cachedGlyphs: Int
     public let texturePoolBytes: Int
     public let isAtlasVolatile: Bool
 }
+
+/// Compatibility alias for `CompositorPoolStats`.
+public typealias ZeroKitPoolStats = CompositorPoolStats
 
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
 /// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.

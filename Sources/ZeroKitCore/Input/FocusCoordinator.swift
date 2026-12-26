@@ -12,7 +12,10 @@ import Foundation
 ///   and leaves to the next control; Arrow keys rove inside the group while skipping disabled items
 /// - Case-insensitive prefix typeahead inside focus groups and menus
 /// - Modal Z-order trapping (`minZOrder`)
-public enum ZeroKitFocusCoordinator {
+/// Compatibility alias for `FocusCoordinator`.
+public typealias ZeroKitFocusCoordinator = FocusCoordinator
+
+public enum FocusCoordinator {
     /// Canonical interactive roles eligible for keyboard Tab focus.
     public static func isFocusableRole(_ role: AXRole) -> Bool {
         switch role {

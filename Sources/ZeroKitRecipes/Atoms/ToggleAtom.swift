@@ -3,10 +3,10 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKToggleAtom` (`zerokit add switch` / `zerokit add checkbox`).
+/// Copy-and-own Atom: `ToggleAtom` (`zerokit add switch` / `zerokit add checkbox`).
 ///
 /// Pure `ZeroKitCore` skin backed directly by headless `ToggleBehavior` (supporting `.off`, `.on`, `.mixed`).
-public enum ZKToggleAtom {
+public enum ToggleAtom {
     /// Draws a macOS Liquid Glass capsule toggle switch backed by `ToggleBehavior`.
     @discardableResult
     public static func drawSwitch(
@@ -47,7 +47,7 @@ public enum ZKToggleAtom {
             ? SIMD4<Float>(0.78, 0.79, 0.82, 0.92 * alphaMul)
             : SIMD4<Float>(0.26, 0.27, 0.30, 0.92 * alphaMul)
         let onTrack = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, alphaMul)
-        let trackColor = ZeroKitOKLab.lerpRGBA(offTrack, onTrack, t: t)
+        let trackColor = OKLab.lerpRGBA(offTrack, onTrack, t: t)
         let trackBorder = isHovered && !behavior.isDisabled ? pal.borderStrong : pal.border
         ctx.addRect(trackRect, radiusPt: Float(switchH * 0.5), fill: trackColor, border: trackBorder, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)
 

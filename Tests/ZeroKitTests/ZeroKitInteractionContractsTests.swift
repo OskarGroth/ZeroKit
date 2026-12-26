@@ -119,7 +119,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let atlas = GlyphAtlas(device: device)
         let tf = ZeroKitTextFieldController(regionID: "notes", allowsNewlines: true)
-        let report = ZeroKitControlContracts.verifyMultilineTextContract(controller: tf, atlas: atlas, widthPt: 160)
+        let report = ControlContracts.verifyMultilineTextContract(controller: tf, atlas: atlas, widthPt: 160)
         XCTAssertTrue(report.passed, "Multiline text contract failed: \(report.failures)")
 
         // Verify contentHeightPt grows with wrapped lines and vertical scroll clamps cleanly
@@ -157,17 +157,17 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         let harness = try ZeroKitTestHarness(controller: controller, viewportPt: CGSize(width: 960, height: 640))
 
         // 1. Slider contract (VoiceOver increment/decrement + keyboard arrows + pointer drag)
-        let sliderReport = try ZeroKitControlContracts.verifySliderContract(harness: harness, id: "atom_slider") {
+        let sliderReport = try ControlContracts.verifySliderContract(harness: harness, id: "atom_slider") {
             controller.slider.value
         }
         XCTAssertTrue(sliderReport.passed, "Slider contract failed: \(sliderReport.failures)")
 
         // 2. Roving focus group contract (3 segments collapse to 1 Tab stop; arrows rove inside)
-        let fgReport = try ZeroKitControlContracts.verifyFocusGroupContract(harness: harness, focusGroupID: "atom_tabs")
+        let fgReport = try ControlContracts.verifyFocusGroupContract(harness: harness, focusGroupID: "atom_tabs")
         XCTAssertTrue(fgReport.passed, "Focus group contract failed: \(fgReport.failures)")
 
         // 3. Dynamic Type contract across 1.0x and 1.65x text scales
-        let dtReport = try ZeroKitControlContracts.verifyDynamicTypeContract(harness: harness, scales: [1.0, 1.65])
+        let dtReport = try ControlContracts.verifyDynamicTypeContract(harness: harness, scales: [1.0, 1.65])
         XCTAssertTrue(dtReport.passed, "Dynamic Type contract failed: \(dtReport.failures)")
 
         // 4. Multi-scene ZeroKitAgentInspect.inspectScenes (--scene all + --scene atoms --hover atom_btn + numeric AX export)
@@ -235,16 +235,16 @@ private final class CanonicalAtomsContractController: ZeroKitPageController {
         ctx.backdrop.baseColor = ctx.palette.canvasBg
         ctx.drawsDefaultFocusRing = true
 
-        ZKButtonAtom.draw(into: ctx, id: "atom_btn", title: "Primary Action", symbol: "bolt.fill", variant: .primary, rectPt: CGRect(x: 24, y: 24, width: 160, height: 36), isHovered: hoveredID == "atom_btn", isFocused: focusedID == "atom_btn")
-        ZKToggleAtom.drawSwitch(into: ctx, behavior: toggle, label: "120 Hz Metal", rectPt: CGRect(x: 24, y: 76, width: 260, height: 32), isHovered: hoveredID == toggle.id, isFocused: focusedID == toggle.id)
-        ZKToggleAtom.drawCheckbox(into: ctx, behavior: checkbox, label: "Mixed Checkbox", rectPt: CGRect(x: 24, y: 120, width: 220, height: 24), isHovered: hoveredID == checkbox.id, isFocused: focusedID == checkbox.id)
-        lastSliderTrack = ZKSliderAtom.draw(into: ctx, behavior: slider, label: "Blur Strength", rectPt: CGRect(x: 24, y: 160, width: 280, height: 42), isHovered: hoveredID == slider.id, isFocused: focusedID == slider.id)
-        ZKChoiceGroupAtom.draw(into: ctx, behavior: tabs, rectPt: CGRect(x: 24, y: 220, width: 280, height: 32), style: .tabs, hoveredID: hoveredID, focusedID: focusedID)
-        _ = ZKTextInputAtom.draw(into: ctx, id: "atom_textarea", editor: editor, placeholder: "Multiline notes...", rectPt: CGRect(x: 24, y: 270, width: 280, height: 76), multiline: true, isFocused: focusedID == "atom_textarea")
-        _ = ZKDisclosureAtom.draw(into: ctx, behavior: disclosure, title: "Advanced", originPt: CGPoint(x: 340, y: 24), widthPt: 260, expandedBodyHeightPt: 52, isHovered: hoveredID == disclosure.id, isFocused: focusedID == disclosure.id) { bodyR in
+        ButtonAtom.draw(into: ctx, id: "atom_btn", title: "Primary Action", symbol: "bolt.fill", variant: .primary, rectPt: CGRect(x: 24, y: 24, width: 160, height: 36), isHovered: hoveredID == "atom_btn", isFocused: focusedID == "atom_btn")
+        ToggleAtom.drawSwitch(into: ctx, behavior: toggle, label: "120 Hz Metal", rectPt: CGRect(x: 24, y: 76, width: 260, height: 32), isHovered: hoveredID == toggle.id, isFocused: focusedID == toggle.id)
+        ToggleAtom.drawCheckbox(into: ctx, behavior: checkbox, label: "Mixed Checkbox", rectPt: CGRect(x: 24, y: 120, width: 220, height: 24), isHovered: hoveredID == checkbox.id, isFocused: focusedID == checkbox.id)
+        lastSliderTrack = SliderAtom.draw(into: ctx, behavior: slider, label: "Blur Strength", rectPt: CGRect(x: 24, y: 160, width: 280, height: 42), isHovered: hoveredID == slider.id, isFocused: focusedID == slider.id)
+        ChoiceGroupAtom.draw(into: ctx, behavior: tabs, rectPt: CGRect(x: 24, y: 220, width: 280, height: 32), style: .tabs, hoveredID: hoveredID, focusedID: focusedID)
+        _ = TextInputAtom.draw(into: ctx, id: "atom_textarea", editor: editor, placeholder: "Multiline notes...", rectPt: CGRect(x: 24, y: 270, width: 280, height: 76), multiline: true, isFocused: focusedID == "atom_textarea")
+        _ = DisclosureAtom.draw(into: ctx, behavior: disclosure, title: "Advanced", originPt: CGPoint(x: 340, y: 24), widthPt: 260, expandedBodyHeightPt: 52, isHovered: hoveredID == disclosure.id, isFocused: focusedID == disclosure.id) { bodyR in
             ctx.drawText("Disclosure body content", xPt: Float(bodyR.minX), yPt: Float(bodyR.minY + 8), role: .regular, sizePt: 12, color: ctx.palette.textSecondary)
         }
-        _ = ZKDialogPopoverAtom.drawToast(into: ctx, title: "Saved to Metal", viewportPt: viewportPt, progress: 1.0)
+        _ = DialogPopoverAtom.drawToast(into: ctx, title: "Saved to Metal", viewportPt: viewportPt, progress: 1.0)
     }
 
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {

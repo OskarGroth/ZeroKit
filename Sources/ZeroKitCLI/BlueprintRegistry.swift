@@ -16,14 +16,15 @@ extension ZeroKitCLI {
     }
 
     static let atomCatalog: [String: (slugs: [String], summary: String, behavior: String)] = [
-        "ZKButtonAtom": (["button"], "5-variant Metal button (.primary/.secondary/.destructive/.ghost/.glass) with Dynamic Type & HIG ink contrast.", "HitRegion(.button)"),
-        "ZKToggleAtom": (["switch", "checkbox", "toggle"], "Liquid Glass capsule switch & tri-state (.off/.on/.mixed) checkbox.", "ToggleBehavior"),
-        "ZKSliderAtom": (["slider"], "Continuous/stepped Metal slider with unified knob/pointer geometry and VoiceOver range export.", "SliderBehavior"),
-        "ZKChoiceGroupAtom": (["segmented", "tabs", "choice-group"], "Spring-gliding segmented control & glass tab bar with roving focusGroupID and typeahead.", "ChoiceGroupBehavior"),
-        "ZKTextInputAtom": (["textfield", "textarea", "text-input"], "Single-line input and wrapped multiline textarea with multi-rect selection, multi-clause IME, and error state.", "TextEditorState + TextEditorLayout"),
-        "ZKDisclosureAtom": (["disclosure"], "120 Hz spring-animated collapsible disclosure card with scoped clip/opacity and AX expanded state.", "DisclosureBehavior"),
-        "ZKDialogPopoverAtom": (["dialog", "popover", "tooltip", "toast"], "Modal dialog scrim, auto-flipping/shrinking Liquid Glass popover, tooltip, and toast banner.", "ZeroKitOverlayManager"),
-        "ZKComboboxAtom": (["combobox", "select"], "Searchable Liquid Glass combobox & command palette with fuzzy search, scrollable results, and IME.", "ComboboxBehavior + TextEditorState")
+        "ButtonAtom": (["button"], "5-variant Metal button (.primary/.secondary/.destructive/.ghost/.glass) with Dynamic Type & HIG ink contrast.", "HitRegion(.button)"),
+        "ToggleAtom": (["switch", "checkbox", "toggle"], "Liquid Glass capsule switch & tri-state (.off/.on/.mixed) checkbox.", "ToggleBehavior"),
+        "SliderAtom": (["slider"], "Continuous/stepped Metal slider with unified knob/pointer geometry and VoiceOver range export.", "SliderBehavior"),
+        "ChoiceGroupAtom": (["segmented", "tabs", "choice-group"], "Spring-gliding segmented control & glass tab bar with roving focusGroupID and typeahead.", "ChoiceGroupBehavior"),
+        "TextInputAtom": (["textfield", "textarea", "text-input"], "Single-line input and wrapped multiline textarea with multi-rect selection, multi-clause IME, and error state.", "TextEditorState + TextEditorLayout"),
+        "DisclosureAtom": (["disclosure"], "120 Hz spring-animated collapsible disclosure card with scoped clip/opacity and AX expanded state.", "DisclosureBehavior"),
+        "DialogPopoverAtom": (["dialog", "popover", "tooltip", "toast"], "Modal dialog scrim, auto-flipping/shrinking Liquid Glass popover, tooltip, and toast banner.", "OverlayManager"),
+        "ComboboxAtom": (["combobox", "select"], "Searchable Liquid Glass combobox & command palette with fuzzy search, scrollable results, and IME.", "ComboboxBehavior + TextEditorState"),
+        "MaterialAtom": (["material", "materials", "vibrancy"], "Programmable optical SurfaceMaterial recipes (NSVisualEffectView, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing.", "SurfaceMaterial + Mode 12")
     ]
 
     static func discoverAtoms() -> [(name: String, url: URL, meta: AtomMeta)] {
@@ -38,7 +39,6 @@ extension ZeroKitCLI {
                 let name = url.deletingPathExtension().lastPathComponent
                 let info = atomCatalog[name]
                 let defaultSlug = name
-                    .replacingOccurrences(of: "ZK", with: "")
                     .replacingOccurrences(of: "Atom", with: "")
                     .lowercased()
                 let lineCount = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
@@ -115,7 +115,8 @@ extension ZeroKitCLI {
         "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
         "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
         "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"]),
-        "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 ZeroKitComponents controls + ZeroKitTypography (SF Pro/Mono/New York/Rounded, tnum, ZeroKitAttributedText links, multi-tone SF Symbols).", ["ZeroKitComponents", "ZeroKitControlStateStore", "ZeroKitTypography", "ZeroKitAttributedText"])
+        "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 Components controls + Typography (SF Pro/Mono/New York/Rounded, tnum, AttributedText links, multi-tone SF Symbols).", ["Components", "ControlStateStore", "FontRegistry", "AttributedText"]),
+        "MaterialStudioBlueprint": ("material-studio", "Interactive programmable optical material studio with Control Center nested dual-rim modules, live blur/saturation/refraction/grain sliders, blend modes, and 120 Hz spring morphing.", ["SurfaceMaterial", "MaterialBlendMode", "SliderBehavior", "Mode 12"])
     ]
 
     static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
@@ -719,7 +720,7 @@ extension ZeroKitCLI {
 
         guard args.count == 2, !args[0].hasPrefix("--"), !args[1].hasPrefix("--") else {
             fputs("Usage: swift run zerokit diff <Name|Slug> <LocalFile.swift>\n", stderr)
-            fputs("Example: swift run zerokit diff slider ./Sources/MyApp/Blueprints/ZKSliderAtom.swift\n", stderr)
+            fputs("Example: swift run zerokit diff slider ./Sources/MyApp/Blueprints/SliderAtom.swift\n", stderr)
             return 2
         }
         let atomList = discoverAtoms()

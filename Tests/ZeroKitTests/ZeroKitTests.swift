@@ -137,7 +137,7 @@ final class ZeroKitTests: XCTestCase {
             "ctx.scrollbar(",
             "ctx.badge(",
             "ctx.textEditor(",
-            ": ButtonStyle"
+            ": ControlButtonStyle"
         ]
         let enumerator = FileManager.default.enumerator(at: recipesDir, includingPropertiesForKeys: nil)!
         var checked = 0

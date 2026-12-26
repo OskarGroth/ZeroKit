@@ -420,7 +420,7 @@ public extension ZeroKitIOSCanvasView {
                 handledAny = true
             } else if keyCode == 48, let scene = lastScene {
                 let backward = mods.contains(.shift)
-                if let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+                if let nextID = FocusCoordinator.nextTabFocus(
                     in: scene,
                     currentID: focusedElementID,
                     backward: backward,
@@ -436,12 +436,12 @@ public extension ZeroKitIOSCanvasView {
                       (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 || keyCode == 115 || keyCode == 119) {
                 let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
                 let target: HitRegion? = switch keyCode {
-                case 123: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: controller?.modalMinZOrder)
-                case 124: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: controller?.modalMinZOrder)
-                case 126: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: controller?.modalMinZOrder)
-                case 125: ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: controller?.modalMinZOrder)
-                case 115: ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: controller?.modalMinZOrder)
-                case 119: ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: controller?.modalMinZOrder)
+                case 123: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: controller?.modalMinZOrder)
+                case 124: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: controller?.modalMinZOrder)
+                case 126: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: controller?.modalMinZOrder)
+                case 125: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: controller?.modalMinZOrder)
+                case 115: FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: controller?.modalMinZOrder)
+                case 119: FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: controller?.modalMinZOrder)
                 default: nil
                 }
                 if let nextRegion = target {

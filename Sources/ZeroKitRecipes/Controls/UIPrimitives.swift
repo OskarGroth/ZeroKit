@@ -7,7 +7,7 @@ import simd
 ///
 /// Every primitive emits **GPU geometry + hit region + focus ring + Accessibility node** in one call,
 /// guaranteeing visuals, clicks, keyboard focus, and VoiceOver can never drift out of sync.
-public enum ButtonStyle: Sendable {
+public enum ControlButtonStyle: Sendable {
     case primary
     case subtle
     case glass
@@ -23,7 +23,7 @@ public extension RenderContext {
         rect: CGRect,
         label: String,
         symbol: String? = nil,
-        style: ButtonStyle = .subtle,
+        style: ControlButtonStyle = .subtle,
         isSelected: Bool = false,
         isHovered: Bool = false,
         isFocused: Bool = false,

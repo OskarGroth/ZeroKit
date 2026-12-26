@@ -1,7 +1,13 @@
 import Foundation
 
 /// Identifies the physical or character key trigger for a `ZeroKitKeyChord`.
-public enum ZeroKitKeyTrigger: Hashable, Sendable {
+/// Compatibility aliases for shortcut router types.
+public typealias ZeroKitKeyTrigger = KeyTrigger
+public typealias ZeroKitKeyChord = KeyChord
+public typealias ZeroKitShortcutDescriptor = ShortcutDescriptor
+public typealias ZeroKitShortcutRouter = ShortcutRouter
+
+public enum KeyTrigger: Hashable, Sendable {
     /// Lowercased `charactersIgnoringModifiers` match (e.g. `"k"`, `"z"`, `"1"`, `","`).
     case character(String)
     /// Exact macOS hardware keyCode (e.g. `53` = Escape, `36` = Return, `48` = Tab, `49` = Space).
@@ -9,7 +15,7 @@ public enum ZeroKitKeyTrigger: Hashable, Sendable {
 }
 
 /// Canonical keyboard shortcut chord with exact modifier matching and macOS badge formatting.
-public struct ZeroKitKeyChord: Hashable, Sendable {
+public struct KeyChord: Hashable, Sendable {
     public let trigger: ZeroKitKeyTrigger
     public let modifiers: KeyModifiers
 
@@ -110,7 +116,7 @@ public struct ZeroKitKeyChord: Hashable, Sendable {
 }
 
 /// Metadata describing a registered keyboard shortcut (suitable for Command Palettes & shortcut cheatsheets).
-public struct ZeroKitShortcutDescriptor: Identifiable, Equatable, Sendable {
+public struct ShortcutDescriptor: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let category: String
@@ -145,7 +151,7 @@ public struct ZeroKitShortcutDescriptor: Identifiable, Equatable, Sendable {
 
 /// Platform-pure declarative keyboard shortcut router with layered scopes, text-input gating,
 /// dynamic enablement predicates, conflict detection, and Command Palette introspection.
-public final class ZeroKitShortcutRouter {
+public final class ShortcutRouter {
     private struct Binding {
         var descriptor: ZeroKitShortcutDescriptor
         var isEnabled: (() -> Bool)?

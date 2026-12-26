@@ -2,6 +2,8 @@
 import AppKit
 import Foundation
 import QuartzCore
+import ZeroKitCore
+import simd
 
 /// Pure-AppKit WindowServer Gaussian blur backdrop view (`CABackdropLayer` + `CAFilter` `gaussianBlur` /
 /// `inputNormalizeEdges` / `colorSaturate` at `scale = 0.5`), with optional top-to-bottom feathered
@@ -33,6 +35,33 @@ public final class ZeroKitBackdropBlurView: NSView {
     public var saturation: CGFloat {
         didSet { rebuildFilters() }
     }
+
+    /// Additive backdrop brightness adjustment in `[-1, 1]` (default `0`; maps to `CAFilter` `colorBrightness`).
+    public var brightness: CGFloat = 0 {
+        didSet { rebuildFilters() }
+    }
+
+    /// Corner radius in points for the backdrop view and dual `RimLayer` strokes (default `0`).
+    public var cornerRadius: CGFloat = 0 {
+        didSet { updateLayerTree() }
+    }
+
+    /// Whether corners use Apple G2 continuous supercircle curves (`true`) or circular arcs (`false`).
+    public var continuousCorners: Bool = true {
+        didSet { updateLayerTree() }
+    }
+
+    /// Whether the host window is currently active (`false` displays `appliedMaterial?.inactiveFill` when set).
+    public var isWindowActive: Bool = true {
+        didSet {
+            if isWindowActive != oldValue {
+                updateLayerTree()
+            }
+        }
+    }
+
+    /// Most recently applied `SurfaceMaterial`, if configured via `apply(_:cornerRadius:isWindowActive:)`.
+    public private(set) var appliedMaterial: SurfaceMaterial?
 
     /// WindowServer backdrop downsampling scale in `(0.1, 1.0]` (default `0.5`).
     public var backdropScale: CGFloat {
@@ -92,9 +121,11 @@ public final class ZeroKitBackdropBlurView: NSView {
         }
     }
 
-    /// Returns `true` if `CABackdropLayer` + `CAFilter` live blur is currently active (and Reduce Transparency is off).
+    /// Returns `true` if `CABackdropLayer` + `CAFilter` live blur is currently active and visible
+    /// (neither Reduce Transparency nor inactive-window fallback is hiding the blur).
     public var isLiveBlurActive: Bool {
-        backdropLayer != nil && !effectiveReduceTransparency
+        let inactiveFallback = !isWindowActive && appliedMaterial != nil
+        return backdropLayer != nil && !effectiveReduceTransparency && !inactiveFallback
     }
 
     /// When `true`, enables WindowServer `CABackdropLayer.tracksLuma` luminance reporting across the composition gap
@@ -131,12 +162,17 @@ public final class ZeroKitBackdropBlurView: NSView {
 
     private let blurContainer = CALayer()
     private let backdropLayer: CALayer?
+    private let luminosityLayer = CALayer()
     private let tintLayer = CALayer()
     private let darkeningGradient = CAGradientLayer()
+    private let innerRimLayer = CALayer()
+    private let outerRimLayer = CALayer()
     private let solidFallbackLayer = CALayer()
     private let maskGradient = CAGradientLayer()
     private let lumaObserver = ZeroKitBackdropLumaObserver()
     private var ownedObserverToken: ObserverToken?
+    private var windowObserverTokens: [ObserverToken] = []
+    private var hasExplicitWindowActiveOverride: Bool = false
     private var liveResizeMaskRefSize: CGSize?
     /// `true` while `ZeroKitBackdropBlurView` is stretching its pre-rasterized feathered `CAGradientLayer`
     /// mask on the GPU via `CATransform3D` during `inLiveResize` to sustain 120 Hz window resize.
@@ -182,8 +218,13 @@ public final class ZeroKitBackdropBlurView: NSView {
         blurContainer.masksToBounds = true
         if let backdropLayer {
             applyBackdropScale()
+            if backdropLayer.responds(to: NSSelectorFromString("setAllowsInPlaceFiltering:")) {
+                backdropLayer.setValue(true, forKey: "allowsInPlaceFiltering")
+            }
             blurContainer.addSublayer(backdropLayer)
         }
+        luminosityLayer.isHidden = true
+        blurContainer.addSublayer(luminosityLayer)
         tintLayer.backgroundColor = tintColor?.cgColor
         blurContainer.addSublayer(tintLayer)
 
@@ -191,6 +232,11 @@ public final class ZeroKitBackdropBlurView: NSView {
         darkeningGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
         updateDarkeningColors()
         blurContainer.addSublayer(darkeningGradient)
+
+        innerRimLayer.backgroundColor = NSColor.clear.cgColor
+        innerRimLayer.isHidden = true
+        outerRimLayer.backgroundColor = NSColor.clear.cgColor
+        outerRimLayer.isHidden = true
 
         maskGradient.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
         maskGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
@@ -204,6 +250,8 @@ public final class ZeroKitBackdropBlurView: NSView {
         // Place solidFallbackLayer as a sibling OUTSIDE blurContainer so Reduce Transparency is 100% opaque
         // without being partially transparent through the feather mask.
         layer?.addSublayer(solidFallbackLayer)
+        layer?.addSublayer(innerRimLayer)
+        layer?.addSublayer(outerRimLayer)
 
         let center = NSWorkspace.shared.notificationCenter
         let rawToken = center.addObserver(
@@ -248,6 +296,34 @@ public final class ZeroKitBackdropBlurView: NSView {
     /// Pure visual backdrop — never intercepts mouse clicks or hover events.
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowObserverTokens.removeAll()
+        guard let win = window else { return }
+        if !hasExplicitWindowActiveOverride {
+            isWindowActive = win.isKeyWindow
+        }
+        let nc = NotificationCenter.default
+        let becomeToken = nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: win, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.hasExplicitWindowActiveOverride = false
+                self.isWindowActive = true
+            }
+        }
+        let resignToken = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: win, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.hasExplicitWindowActiveOverride = false
+                self.isWindowActive = false
+            }
+        }
+        windowObserverTokens = [
+            ObserverToken(center: nc, token: becomeToken),
+            ObserverToken(center: nc, token: resignToken)
+        ]
+    }
+
     public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updateLayerTree()
@@ -288,13 +364,67 @@ public final class ZeroKitBackdropBlurView: NSView {
         }
     }
 
+    /// Applies a pure-`ZeroKitCore` `SurfaceMaterial` recipe onto this `CABackdropLayer` view,
+    /// configuring `CAFilter` (`gaussianBlur`, `colorSaturate`, `colorBrightness`), two-stage CoreUI
+    /// `luminosityLayer` + `tintLayer` (`compositingFilter`), dual Control Center `RimLayer` strokes,
+    /// and automatic inactive-window / Reduce Transparency fallbacks.
+    public func apply(
+        _ material: SurfaceMaterial,
+        cornerRadius: CGFloat? = nil,
+        isWindowActive: Bool? = nil
+    ) {
+        self.appliedMaterial = material
+        if let r = cornerRadius, r.isFinite {
+            self.cornerRadius = max(0, r)
+        }
+        self.continuousCorners = material.continuousCorners
+        if let active = isWindowActive {
+            self.hasExplicitWindowActiveOverride = true
+            self.isWindowActive = active
+        } else if let win = window {
+            self.hasExplicitWindowActiveOverride = false
+            self.isWindowActive = win.isKeyWindow
+        }
+        self.blurRadius = CGFloat(material.blurRadiusPt)
+        self.saturation = CGFloat(material.saturation)
+        self.brightness = CGFloat(material.brightness)
+        self.tintColor = Self.nsColor(material.tintFill)
+        let rt = material.reduceTransparencyFill
+        self.reduceTransparencyFallbackColor = Self.nsColor(SIMD4<Float>(rt.x, rt.y, rt.z, 1.0))
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        luminosityLayer.backgroundColor = Self.nsColor(material.luminosityFill).cgColor
+        luminosityLayer.compositingFilter = material.luminosityBlend.caCompositingFilterName
+        tintLayer.backgroundColor = Self.nsColor(material.tintFill).cgColor
+        tintLayer.compositingFilter = material.tintBlend.caCompositingFilterName
+
+        innerRimLayer.borderColor = Self.nsColor(material.innerRim).cgColor
+        innerRimLayer.borderWidth = CGFloat(material.innerRimWidthPt)
+        outerRimLayer.borderColor = Self.nsColor(material.outerRim).cgColor
+        outerRimLayer.borderWidth = CGFloat(material.outerRimWidthPt)
+        CATransaction.commit()
+
+        updateLayerTree()
+    }
+
+    private static func nsColor(_ rgba: SIMD4<Float>) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(max(0, min(1, rgba.x.isFinite ? rgba.x : 0))),
+            green: CGFloat(max(0, min(1, rgba.y.isFinite ? rgba.y : 0))),
+            blue: CGFloat(max(0, min(1, rgba.z.isFinite ? rgba.z : 0))),
+            alpha: CGFloat(max(0, min(1, rgba.w.isFinite ? rgba.w : 0)))
+        )
+    }
+
     private func rebuildFilters() {
         guard let backdropLayer else { return }
         let safeR = blurRadius.isFinite ? max(0, blurRadius) : 30
         let safeS = saturation.isFinite ? max(0, saturation) : 1.4
+        let safeB = brightness.isFinite ? max(-1, min(1, brightness)) : 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdropLayer.filters = Self.makeFilters(radius: safeR, saturation: safeS)
+        backdropLayer.filters = Self.makeFilters(radius: safeR, saturation: safeS, brightness: safeB)
         CATransaction.commit()
     }
 
@@ -312,7 +442,8 @@ public final class ZeroKitBackdropBlurView: NSView {
 
     private func updateLayerTree() {
         let reduceTrans = effectiveReduceTransparency
-        let useFallback = reduceTrans || backdropLayer == nil
+        let useInactiveFallback = !isWindowActive && appliedMaterial != nil
+        let useFallback = reduceTrans || backdropLayer == nil || useInactiveFallback
 
         let validStart: CGFloat? = featherStartPt.flatMap { $0.isFinite ? max(0, $0) : nil }
         let validFull: CGFloat? = featherFullPt.flatMap { $0.isFinite ? max(0, $0) : nil }
@@ -322,24 +453,59 @@ public final class ZeroKitBackdropBlurView: NSView {
         let w = bounds.width.isFinite ? max(0, bounds.width) : 0
         let h = bounds.height.isFinite ? max(0, bounds.height - startY) : 0
         let rect = CGRect(x: 0, y: startY, width: w, height: h)
+        let effCornerRadius = cornerRadius.isFinite ? max(0, min(cornerRadius, min(w, h) * 0.5)) : 0
+        let curve: CALayerCornerCurve = continuousCorners ? .continuous : .circular
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
+        layer?.cornerRadius = effCornerRadius
+        layer?.cornerCurve = curve
         blurContainer.frame = rect
+        blurContainer.cornerRadius = effCornerRadius
+        blurContainer.cornerCurve = curve
         backdropLayer?.frame = blurContainer.bounds
+        luminosityLayer.frame = blurContainer.bounds
         tintLayer.frame = blurContainer.bounds
         darkeningGradient.frame = blurContainer.bounds
         solidFallbackLayer.frame = rect
+        solidFallbackLayer.cornerRadius = effCornerRadius
+        solidFallbackLayer.cornerCurve = curve
+        if useFallback {
+            if !reduceTrans, useInactiveFallback, let mat = appliedMaterial {
+                solidFallbackLayer.backgroundColor = Self.nsColor(mat.inactiveFill).cgColor
+            } else {
+                solidFallbackLayer.backgroundColor = reduceTransparencyFallbackColor.cgColor
+            }
+        }
 
         let showDarkening = !useFallback && darkeningScrimAlpha > 0.001
+        let showLuminosity = !useFallback && (appliedMaterial?.luminosityFill.w ?? 0) > 0.001
         let showTint = !useFallback && tintColor != nil
 
         blurContainer.isHidden = useFallback
         backdropLayer?.isHidden = useFallback
+        luminosityLayer.isHidden = !showLuminosity
         tintLayer.isHidden = !showTint
         darkeningGradient.isHidden = !showDarkening
         solidFallbackLayer.isHidden = !useFallback
+
+        if let mat = appliedMaterial {
+            let showInner = mat.innerRimWidthPt > 0.01 && mat.innerRim.w > 0.001
+            let showOuter = mat.outerRimWidthPt > 0.01 && mat.outerRim.w > 0.001
+            innerRimLayer.isHidden = !showInner
+            outerRimLayer.isHidden = !showOuter
+            let outerInset = showOuter ? CGFloat(mat.outerRimWidthPt) : 0
+            innerRimLayer.frame = rect.insetBy(dx: outerInset, dy: outerInset)
+            innerRimLayer.cornerRadius = max(0, effCornerRadius - outerInset)
+            innerRimLayer.cornerCurve = curve
+            outerRimLayer.frame = rect
+            outerRimLayer.cornerRadius = effCornerRadius
+            outerRimLayer.cornerCurve = curve
+        } else {
+            innerRimLayer.isHidden = true
+            outerRimLayer.isHidden = true
+        }
 
         if !useFallback, hasFeather, let fStart = validStart, let fFull = validFull, h > 0.5 {
             let stopFrac = min(1.0, max(0.01, (fFull - fStart) / h))
@@ -385,6 +551,12 @@ public final class ZeroKitBackdropBlurView: NSView {
 
     /// Creates WindowServer `CAFilter` Gaussian blur (`inputNormalizeEdges = true`) + optional `colorSaturate`.
     public static func makeFilters(radius: CGFloat = 30, saturation: CGFloat = 1.4) -> [NSObject]? {
+        makeFilters(radius: radius, saturation: saturation, brightness: 0)
+    }
+
+    /// Creates WindowServer `CAFilter` Gaussian blur (`inputNormalizeEdges = true`) + optional `colorSaturate`
+    /// + optional `colorBrightness`.
+    public static func makeFilters(radius: CGFloat, saturation: CGFloat, brightness: CGFloat) -> [NSObject]? {
         let make = NSSelectorFromString("filterWithType:")
         guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type,
               filterClass.responds(to: make) else { return nil }
@@ -398,6 +570,10 @@ public final class ZeroKitBackdropBlurView: NSView {
         if abs(saturation - 1.0) > 0.001, let sat = filter("colorSaturate") {
             sat.setValue(max(0, saturation), forKey: "inputAmount")
             out.append(sat)
+        }
+        if abs(brightness) > 0.001, let bright = filter("colorBrightness") {
+            bright.setValue(max(-1, min(1, brightness)), forKey: "inputAmount")
+            out.append(bright)
         }
         return out
     }

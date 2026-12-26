@@ -3,12 +3,12 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Atom: `ZKTextInputAtom` (`zerokit add textfield` / `zerokit add textarea`).
+/// Copy-and-own Atom: `TextInputAtom` (`zerokit add textfield` / `zerokit add textarea`).
 ///
 /// Pure `ZeroKitCore` single-line `<input>` and wrapped multiline `<textarea>` backed directly by
 /// `TextEditorState` + `TextEditorLayout` (Dynamic Type, multi-rect selection, multi-clause IME underlines,
 /// invalid border + error text, and `AXRole.textField` / `.textArea`).
-public enum ZKTextInputAtom {
+public enum TextInputAtom {
     @discardableResult
     public static func draw(
         into ctx: RenderContext,

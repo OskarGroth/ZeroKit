@@ -7,7 +7,7 @@ import simd
 ///
 /// Keeps spring animations (`ZKSwitch`, `ZKSegmented`, `ZKDisclosure`, custom micro-interactions)
 /// decoupled from draw calls while guaranteeing true `0 Hz` idle settle once all springs rest.
-public final class ZeroKitControlStateStore {
+public final class ControlStateStore {
     private var springs: [String: Spring1D] = [:]
 
     public init() {}
@@ -90,8 +90,11 @@ public final class ZeroKitControlStateStore {
     }
 }
 
-/// Visual variant for `ZKButton`.
-public enum ZKButtonVariant: Sendable, Equatable {
+/// Compatibility alias for `ControlStateStore`.
+public typealias ZeroKitControlStateStore = ControlStateStore
+
+/// Visual variant for `Components.drawButton`.
+public enum ButtonVariant: Sendable, Equatable {
     case primary
     case secondary
     case destructive
@@ -99,8 +102,11 @@ public enum ZKButtonVariant: Sendable, Equatable {
     case glass
 }
 
+/// Compatibility alias for `ButtonVariant`.
+public typealias ZKButtonVariant = ButtonVariant
+
 /// Ergonomic `FlexLayout` draw scope resolving named layout rects against `RenderContext` once per frame.
-public struct ZeroKitLayoutScope {
+public struct LayoutScope {
     public let resolved: ResolvedRect
 
     public init(ctx: RenderContext, root: LayoutBox, in boundsPt: CGRect, isRTL: Bool? = nil) {
@@ -113,13 +119,19 @@ public struct ZeroKitLayoutScope {
     }
 }
 
+/// Compatibility alias for `LayoutScope`.
+public typealias ZeroKitLayoutScope = LayoutScope
+
 /// Canonical, theme-tokenized, macOS 27 / iOS 27 Liquid Glass composable control kit (`shadcn/ui` for Metal).
 ///
 /// Pure `ZeroKitCore` (zero AppKit / UIKit / SwiftUI):
 /// - Every control reads directly from `ctx.theme` / `ctx.palette` and scales corners via `ctx.themeRadius(...)`.
 /// - Every control registers proper `HitRegion` + VoiceOver `AXRole` + labels + values + cursor hints.
 /// - Compatible with `ctx.drawsDefaultFocusRing = true` for automatic keyboard-only Tab focus rings.
-public enum ZeroKitComponents {
+/// Compatibility alias for `Components`.
+public typealias ZeroKitComponents = Components
+
+public enum Components {
 
     // MARK: - ZKCard
 

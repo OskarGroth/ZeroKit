@@ -1,8 +1,12 @@
 import CoreGraphics
 import Foundation
 
+/// Compatibility aliases for control behavior enums.
+public typealias ZeroKitCheckState = CheckState
+public typealias ZeroKitOrientation = ControlOrientation
+
 /// Canonical tri-state toggle/checkbox value (headless Base UI contract).
-public enum ZeroKitCheckState: Int, Equatable, Hashable, Codable, Sendable {
+public enum CheckState: Int, Equatable, Hashable, Codable, Sendable {
     case off = 0
     case on = 1
     case mixed = 2
@@ -14,7 +18,7 @@ public enum ZeroKitCheckState: Int, Equatable, Hashable, Codable, Sendable {
 }
 
 /// Orientation for roving keyboard controls (`SliderBehavior`, `ChoiceGroupBehavior`).
-public enum ZeroKitOrientation: Equatable, Hashable, Codable, Sendable {
+public enum ControlOrientation: Equatable, Hashable, Codable, Sendable {
     case horizontal
     case vertical
 }
@@ -208,7 +212,7 @@ public struct SliderBehavior: Equatable, Sendable {
 /// Pure-`ZeroKitCore` headless toggle/checkbox behavior supporting `.off`, `.on`, and `.mixed`.
 public struct ToggleBehavior: Equatable, Sendable {
     public let id: String
-    public var state: ZeroKitCheckState
+    public var state: CheckState
     public var isDisabled: Bool
     public var isPressed: Bool = false
 
@@ -217,7 +221,7 @@ public struct ToggleBehavior: Equatable, Sendable {
         set { state = newValue ? .on : .off }
     }
 
-    public init(id: String, state: ZeroKitCheckState = .off, isDisabled: Bool = false) {
+    public init(id: String, state: CheckState = .off, isDisabled: Bool = false) {
         self.id = id
         self.state = state
         self.isDisabled = isDisabled
@@ -263,7 +267,7 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
     public let groupID: String
     public var items: [Item]
     public var selectedID: String
-    public var orientation: ZeroKitOrientation
+    public var orientation: ControlOrientation
     public var loop: Bool
     public var activateOnFocus: Bool
 
@@ -271,7 +275,7 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
         groupID: String,
         items: [Item],
         selectedID: String? = nil,
-        orientation: ZeroKitOrientation = .horizontal,
+        orientation: ControlOrientation = .horizontal,
         loop: Bool = true,
         activateOnFocus: Bool = true
     ) {

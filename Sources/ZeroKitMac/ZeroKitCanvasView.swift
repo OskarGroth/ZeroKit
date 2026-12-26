@@ -32,6 +32,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     private let rootLayer: CALayer
     private var caBackdropLayer: CALayer?
+    private var materialLuminosityLayer: CALayer?
+    private var materialTintLayer: CALayer?
     private var lumaProbeLayer: CALayer?
     private lazy var behindWindowLumaObserver = ZeroKitBackdropLumaObserver(initialIsLight: isLightMode) { [weak self] luma, isLight in
         guard let self else { return }
@@ -246,6 +248,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public private(set) var reduceMotion: Bool = false
     public private(set) var reduceTransparency: Bool = false
+    /// Optional test/preview override for `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency`.
+    public var reduceTransparencyOverride: Bool? = nil {
+        didSet {
+            if reduceTransparencyOverride != oldValue {
+                refreshSystemAccessibilityPreferences(notifyController: false)
+                applyBehindWindowMode()
+                requestRender()
+            }
+        }
+    }
     public private(set) var increaseContrast: Bool = false
     /// Live macOS global Liquid Glass opacity/tint setting (`NSGlobalDomain.NSGlassTintAmount`: `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
     public private(set) var glassTintAmount: Float = 0.5
@@ -817,7 +829,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func refreshSystemAccessibilityPreferences(notifyController: Bool) {
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        reduceTransparency = reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         glassTintAmount = Self.readSystemGlassTintAmount()
         if notifyController {
@@ -852,6 +864,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         rootLayer
     }
 
+    private func removeMaterialOverlayLayers() {
+        materialLuminosityLayer?.removeFromSuperlayer()
+        materialLuminosityLayer = nil
+        materialTintLayer?.removeFromSuperlayer()
+        materialTintLayer = nil
+    }
+
     private func applyBehindWindowMode() {
         let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
             ? .transparentOverlay
@@ -866,11 +885,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 bd.removeFromSuperlayer()
                 caBackdropLayer = nil
             }
+            removeMaterialOverlayLayers()
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = true
             window?.isOpaque = true
-            window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+            if case .material(let mat) = behindWindowMode {
+                let c = mat.reduceTransparencyFill
+                window?.backgroundColor = NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1.0)
+            } else {
+                window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+            }
 
         case .transparentOverlay:
             if let bd = caBackdropLayer {
@@ -878,6 +903,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 bd.removeFromSuperlayer()
                 caBackdropLayer = nil
             }
+            removeMaterialOverlayLayers()
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = false
@@ -890,17 +916,20 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 bd.removeFromSuperlayer()
                 caBackdropLayer = nil
             }
+            removeMaterialOverlayLayers()
             mountSystemDesktopGlassIfNeeded()
             metalLayer.isOpaque = false
             window?.isOpaque = false
             window?.backgroundColor = .clear
 
         case .caBackdropLayer(let blurRadius, let saturation):
+            removeMaterialOverlayLayers()
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             if let existing = caBackdropLayer {
                 ZeroKitCABackdropFactory.updateFilters(on: existing, blurRadius: blurRadius, saturation: saturation)
                 existing.frame = bounds
+                existing.isHidden = false
             } else if let created = ZeroKitCABackdropFactory.makeBackdropLayer(blurRadius: blurRadius, saturation: saturation) {
                 created.frame = bounds
                 created.zPosition = 0
@@ -910,6 +939,78 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 // Graceful fallback to public macOS Desktop Glass if private SPI is unavailable
                 mountSystemDesktopGlassIfNeeded()
             }
+            metalLayer.isOpaque = false
+            window?.isOpaque = false
+            window?.backgroundColor = .clear
+
+        case .material(let mat):
+            systemBackdropView?.removeFromSuperview()
+            systemBackdropView = nil
+            let windowActive = window?.isKeyWindow ?? true
+            if let existing = caBackdropLayer {
+                ZeroKitCABackdropFactory.updateFilters(
+                    on: existing,
+                    blurRadius: CGFloat(mat.blurRadiusPt),
+                    saturation: CGFloat(mat.saturation),
+                    brightness: CGFloat(mat.brightness)
+                )
+                existing.frame = bounds
+                existing.isHidden = !windowActive
+            } else if let created = ZeroKitCABackdropFactory.makeBackdropLayer(
+                blurRadius: CGFloat(mat.blurRadiusPt),
+                saturation: CGFloat(mat.saturation),
+                brightness: CGFloat(mat.brightness)
+            ) {
+                created.frame = bounds
+                created.zPosition = 0
+                created.isHidden = !windowActive
+                rootLayer.insertSublayer(created, below: metalLayer)
+                caBackdropLayer = created
+            } else {
+                mountSystemDesktopGlassIfNeeded()
+            }
+
+            let lumLayer: CALayer
+            if let existingLum = materialLuminosityLayer {
+                lumLayer = existingLum
+            } else {
+                let created = CALayer()
+                created.actions = Self.disabledLayerActions
+                created.zPosition = 0.2
+                rootLayer.insertSublayer(created, below: metalLayer)
+                materialLuminosityLayer = created
+                lumLayer = created
+            }
+            lumLayer.frame = bounds
+            let lumCol = mat.luminosityFill
+            lumLayer.backgroundColor = NSColor(srgbRed: CGFloat(lumCol.x), green: CGFloat(lumCol.y), blue: CGFloat(lumCol.z), alpha: CGFloat(lumCol.w)).cgColor
+            lumLayer.compositingFilter = mat.luminosityBlend.caCompositingFilterName
+            lumLayer.isHidden = !windowActive || lumCol.w <= 0.001
+
+            let tintLayer: CALayer
+            if let existingTint = materialTintLayer {
+                tintLayer = existingTint
+            } else {
+                let created = CALayer()
+                created.actions = Self.disabledLayerActions
+                created.zPosition = 0.4
+                rootLayer.insertSublayer(created, below: metalLayer)
+                materialTintLayer = created
+                tintLayer = created
+            }
+            tintLayer.frame = bounds
+            if windowActive {
+                let tc = mat.tintFill
+                tintLayer.backgroundColor = NSColor(srgbRed: CGFloat(tc.x), green: CGFloat(tc.y), blue: CGFloat(tc.z), alpha: CGFloat(tc.w)).cgColor
+                tintLayer.compositingFilter = mat.tintBlend.caCompositingFilterName
+                tintLayer.isHidden = tc.w <= 0.001
+            } else {
+                let ic = mat.inactiveFill
+                tintLayer.backgroundColor = NSColor(srgbRed: CGFloat(ic.x), green: CGFloat(ic.y), blue: CGFloat(ic.z), alpha: CGFloat(ic.w)).cgColor
+                tintLayer.compositingFilter = nil
+                tintLayer.isHidden = false
+            }
+
             metalLayer.isOpaque = false
             window?.isOpaque = false
             window?.backgroundColor = .clear
@@ -1166,6 +1267,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         } else {
             glassTintAmount = Self.readSystemGlassTintAmount()
         }
+        if case .material = behindWindowMode {
+            applyBehindWindowMode()
+        }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
         syncCaretBlinkTimer()
@@ -1220,6 +1324,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         if let bd = caBackdropLayer, bd.frame != targetBounds {
             bd.frame = targetBounds
+        }
+        if let lum = materialLuminosityLayer, lum.frame != targetBounds {
+            lum.frame = targetBounds
+        }
+        if let tint = materialTintLayer, tint.frame != targetBounds {
+            tint.frame = targetBounds
         }
         if let probe = lumaProbeLayer, probe.frame != targetBounds {
             probe.frame = targetBounds
@@ -1376,7 +1486,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 caretBlinkTimer = nil
             }
             if !isCaretBlinkVisible {
-                isCaretBlinkVisible = true
+                if case .material = behindWindowMode {
+            applyBehindWindowMode()
+        }
+        isCaretBlinkVisible = true
             }
             return
         }
@@ -2550,6 +2663,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let pt = convert(event.locationInWindow, from: nil)
         pointerPt = pt
+        if case .material = behindWindowMode {
+            applyBehindWindowMode()
+        }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
         if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu, !menu.isDismissing {
@@ -3081,7 +3197,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func cycleKeyboardFocus(backward: Bool) -> Bool {
         guard let scene = lastScene else { return false }
-        guard let nextID = ZeroKitFocusCoordinator.nextTabFocus(
+        guard let nextID = FocusCoordinator.nextTabFocus(
             in: scene,
             currentID: focusedElementID,
             backward: backward,
@@ -3133,7 +3249,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 inputContext?.discardMarkedText()
             }
             window?.makeFirstResponder(self)
-            isCaretBlinkVisible = true
+            if case .material = behindWindowMode {
+            applyBehindWindowMode()
+        }
+        isCaretBlinkVisible = true
             caretBlinkStartTime = CACurrentMediaTime()
             if let activeID = nextEditorID {
                 focusedElementID = activeID
@@ -3153,6 +3272,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 applyContextMenuResult(menu.handleKeyDown(event))
             }
             return
+        }
+        if case .material = behindWindowMode {
+            applyBehindWindowMode()
         }
         isCaretBlinkVisible = true
         caretBlinkStartTime = CACurrentMediaTime()
@@ -3222,17 +3344,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             let target: HitRegion?
             switch event.keyCode {
             case 123: // Left
-                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: activeModalMinZOrder)
             case 124: // Right
-                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: activeModalMinZOrder)
             case 126: // Up
-                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: activeModalMinZOrder)
             case 125: // Down
-                target = ZeroKitFocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: activeModalMinZOrder)
             case 115: // Home
-                target = ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: activeModalMinZOrder)
             case 119: // End
-                target = ZeroKitFocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: activeModalMinZOrder)
+                target = FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: activeModalMinZOrder)
             default:
                 target = nil
             }

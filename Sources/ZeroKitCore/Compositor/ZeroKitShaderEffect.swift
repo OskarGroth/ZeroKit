@@ -4,7 +4,11 @@ import Metal
 import simd
 
 /// Errors thrown when compiling or running a `ZeroKitShaderEffect`.
-public enum ZeroKitShaderEffectError: Error, CustomStringConvertible {
+/// Compatibility aliases for `ShaderEffectError` and `ShaderEffect`.
+public typealias ZeroKitShaderEffectError = ShaderEffectError
+public typealias ZeroKitShaderEffect = ShaderEffect
+
+public enum ShaderEffectError: Error, CustomStringConvertible {
     case libraryCompilationFailed(String)
     case missingFragmentFunction(String)
     case pipelineCreationFailed(String)
@@ -37,7 +41,7 @@ public enum ZeroKitShaderEffectError: Error, CustomStringConvertible {
 ///     return float4(in.uv.x, in.uv.y, params.intensity, 1.0);
 /// }
 /// ```
-public final class ZeroKitShaderEffect {
+public final class ShaderEffect {
     public enum BlendMode: Sendable {
         case opaque
         case alpha

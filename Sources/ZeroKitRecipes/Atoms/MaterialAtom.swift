@@ -1,0 +1,161 @@
+import CoreGraphics
+import Foundation
+import ZeroKitCore
+import simd
+
+/// Copy-and-own Atom: `MaterialAtom` (`zerokit add material`).
+///
+/// Pure `ZeroKitCore` programmable optical surface recipes (zero AppKit / UIKit / SwiftUI).
+/// Unboxes `NSVisualEffectView`, macOS Control Center dual-rim nested panels, and Liquid Glass
+/// into editable `SurfaceMaterial` values rendered at 120 Hz via `ctx.addMaterial(...)` (Mode 12)
+/// and mirrored 1:1 on behind-window `CABackdropLayer`s via `ZeroKitBackdropBlurView.apply(_:)`.
+public enum MaterialAtom {
+    public enum Preset: String, CaseIterable, Sendable {
+        case ultraThin = "Ultra Thin"
+        case thin = "Thin"
+        case regular = "Regular"
+        case thick = "Thick"
+        case sidebar = "Sidebar"
+        case popover = "Popover"
+        case menu = "Menu"
+        case hudWindow = "HUD Window"
+        case controlCenter = "Control Center"
+        case controlCenterNested = "Nested Module"
+        case liquidGlass = "Liquid Glass"
+    }
+
+    /// Resolves a calibrated Light/Dark `SurfaceMaterial` recipe — edit any parameter here to
+    /// customize blur, saturation, brightness, blend modes, frosted grain, or dual rims directly.
+    public static func resolve(_ preset: Preset, isLight: Bool) -> SurfaceMaterial {
+        switch preset {
+        case .ultraThin: return .ultraThin(isLight: isLight)
+        case .thin: return .thin(isLight: isLight)
+        case .regular: return .regular(isLight: isLight)
+        case .thick: return .thick(isLight: isLight)
+        case .sidebar: return .sidebar(isLight: isLight)
+        case .popover: return .popover(isLight: isLight)
+        case .menu: return .menu(isLight: isLight)
+        case .hudWindow: return .hudWindow(isLight: isLight)
+        case .controlCenter: return .controlCenter(isLight: isLight)
+        case .controlCenterNested: return .controlCenterNested(isLight: isLight)
+        case .liquidGlass: return .liquidGlass(isLight: isLight)
+        }
+    }
+
+    /// Draws an elevated `SurfaceMaterial` panel with grounded soft shadow and automatic
+    /// Reduce Transparency / inactive-window fallbacks.
+    @discardableResult
+    public static func drawPanel(
+        into ctx: RenderContext,
+        rectPt: CGRect,
+        radiusPt: Float = 16,
+        material: SurfaceMaterial,
+        shadowSigmaPt: Float = 18,
+        shadowOffsetYPt: Float = 8,
+        opacity: Float = 1.0,
+        respectsInactiveWindow: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) -> CGRect {
+        let targetLayer = layer ?? (ctx.activeLayer == .baseChrome ? .glassChrome : ctx.activeLayer)
+        let r = ctx.themeRadius(radiusPt)
+        if shadowSigmaPt > 0.1 {
+            ctx.addSoftShadow(
+                rectPt,
+                radiusPt: r,
+                sigmaPt: shadowSigmaPt,
+                offsetYPt: shadowOffsetYPt,
+                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.34),
+                opacity: opacity,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+        }
+        ctx.addMaterial(
+            rectPt,
+            radiusPt: r,
+            material: material,
+            opacity: opacity,
+            respectsInactiveWindow: respectsInactiveWindow,
+            clipPt: clipPt,
+            layer: targetLayer
+        )
+        return rectPt
+    }
+
+    /// Draws a nested macOS Control Center module tile inside a parent material container using
+    /// concentric corner geometry (`Theme.concentricRadius`) and dual inner/outer rim separation.
+    @discardableResult
+    public static func drawNestedModule(
+        into ctx: RenderContext,
+        id: String? = nil,
+        rectPt: CGRect,
+        outerRadiusPt: Float,
+        insetPt: Float,
+        title: String,
+        subtitle: String? = nil,
+        symbol: String? = nil,
+        isActive: Bool = false,
+        isHovered: Bool = false,
+        isFocused: Bool = false,
+        material: SurfaceMaterial? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        zOrder: Int = 35
+    ) -> CGRect {
+        let targetLayer = layer ?? (ctx.activeLayer == .baseChrome ? .glassChrome : ctx.activeLayer)
+        let pal = ctx.palette
+        let innerR = Theme.concentricRadius(outerPt: ctx.themeRadius(outerRadiusPt), insetPt: insetPt)
+        var resolved = material ?? SurfaceMaterial.controlCenterNested(isLight: ctx.isLightMode)
+        if isHovered {
+            resolved = resolved.withBrightness(resolved.brightness + (ctx.isLightMode ? -0.02 : 0.04))
+        }
+        ctx.addMaterial(
+            rectPt,
+            radiusPt: innerR,
+            material: resolved,
+            clipPt: clipPt,
+            layer: targetLayer
+        )
+
+        let pad: CGFloat = 10
+        let contentClip = clipPt.map { $0.intersection(rectPt) } ?? rectPt
+        var textX = rectPt.minX + pad
+        if let sym = symbol {
+            let badgeSize: CGFloat = 28
+            let badgeRect = CGRect(x: rectPt.minX + pad, y: rectPt.midY - badgeSize * 0.5, width: badgeSize, height: badgeSize)
+            let badgeFill = isActive ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
+            let luma = 0.2126 * pal.accent.x + 0.7152 * pal.accent.y + 0.0722 * pal.accent.z
+            let accentInk = luma > 0.56 ? SIMD4<Float>(0.06, 0.07, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+            let symCol = isActive ? accentInk : pal.textPrimary
+            ctx.addRect(badgeRect, radiusPt: Float(badgeSize * 0.5), fill: badgeFill, clipPt: contentClip, layer: targetLayer)
+            ctx.drawSymbol(sym, centerXPt: Float(badgeRect.midX), centerYPt: Float(badgeRect.midY), pointSize: 13, role: .semibold, color: symCol, clipPt: contentClip, layer: targetLayer)
+            textX = badgeRect.maxX + 9
+        }
+
+        let maxW = max(20, rectPt.maxX - textX - pad)
+        if let sub = subtitle, !sub.isEmpty {
+            ctx.drawText(title, xPt: Float(textX), yPt: Float(rectPt.midY - 13), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(sub, xPt: Float(textX), yPt: Float(rectPt.midY + 2), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+        } else {
+            let lh = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 12.5, multiplier: 1.15))
+            ctx.drawText(title, xPt: Float(textX), yPt: Float(rectPt.midY - lh * 0.5 + 1), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+        }
+
+        if let id {
+            ctx.registerHit(HitRegion(
+                id: id,
+                rectPt: rectPt,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: .toggle,
+                label: title,
+                value: isActive ? "1" : "0",
+                isSelected: isActive,
+                isFocused: isFocused,
+                cursor: .pointingHand
+            ))
+        }
+        return rectPt
+    }
+}
