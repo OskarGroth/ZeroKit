@@ -472,8 +472,10 @@ public final class TradingChartBlueprint {
         ctx.addRect(boundsPt, radiusPt: radius, fill: pal.canvasBg, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
         ctx.registerScrollZone(id: "trading_chart_h", rectPt: boundsPt, isHorizontal: true)
 
-        // --- 1. Top Toolbar (Symbol + Live Price + Style/Indicator/Zoom Controls) ---
-        let tbRect = CGRect(x: boundsPt.minX + 12, y: boundsPt.minY + 10, width: max(120, boundsPt.width - 24), height: Self.toolbarHeightPt)
+        // --- 1. Top Toolbar (Responsive: 1-row desktop / 2-row compact mobile) ---
+        let isCompact = boundsPt.width < 560
+        let tbH: CGFloat = isCompact ? 76 : Self.toolbarHeightPt
+        let tbRect = CGRect(x: boundsPt.minX + (isCompact ? 8 : 12), y: boundsPt.minY + (isCompact ? 8 : 10), width: max(120, boundsPt.width - (isCompact ? 16 : 24)), height: tbH)
         ctx.addRect(tbRect, radiusPt: ctx.themeRadius(10), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: boundsPt, layer: .baseChrome)
 
         let lastSample = samples.last ?? OHLCVSample(timestamp: 0, open: 100, high: 100, low: 100, close: 100, volume: 0)
@@ -485,76 +487,125 @@ public final class TradingChartBlueprint {
         let bearCol = pal.danger
         let deltaCol = diff >= 0 ? bullCol : bearCol
 
-        var lx = tbRect.minX + 12
-        ctx.drawText(symbol, xPt: Float(lx), yPt: Float(tbRect.minY + 13), role: .semibold, sizePt: 13.5, color: pal.textPrimary, clipPt: tbRect, layer: .baseChrome)
-        lx += 88
+        var lx = tbRect.minX + 10
+        ctx.drawText(symbol, xPt: Float(lx), yPt: Float(tbRect.minY + (isCompact ? 10 : 13)), role: .semibold, sizePt: isCompact ? 12.5 : 13.5, color: pal.textPrimary, clipPt: tbRect, layer: .baseChrome)
+        lx += isCompact ? 78 : 88
 
         let priceStr = String(format: "$%.2f", lastSample.close)
-        ctx.drawText(priceStr, xPt: Float(lx), yPt: Float(tbRect.minY + 13), font: monoBoldTnum, sizePt: 13.5, color: pal.textPrimary, clipPt: tbRect, layer: .baseChrome)
-        lx += 74
+        ctx.drawText(priceStr, xPt: Float(lx), yPt: Float(tbRect.minY + (isCompact ? 10 : 13)), font: monoBoldTnum, sizePt: isCompact ? 12.5 : 13.5, color: pal.textPrimary, clipPt: tbRect, layer: .baseChrome)
+        lx += isCompact ? 66 : 74
 
         let sign = diff >= 0 ? "+" : ""
         let pctStr = String(format: "%@%.2f%%", sign, diffPct)
-        let pctPillW: CGFloat = 68
-        let pctPillR = CGRect(x: lx, y: tbRect.minY + 10, width: pctPillW, height: 24)
+        let pctPillW: CGFloat = isCompact ? 62 : 68
+        let pctPillR = CGRect(x: lx, y: tbRect.minY + (isCompact ? 7 : 10), width: pctPillW, height: isCompact ? 22 : 24)
         ctx.addRect(pctPillR, radiusPt: ctx.themeRadius(6), fill: SIMD4(deltaCol.x, deltaCol.y, deltaCol.z, pal.isLight ? 0.16 : 0.22), clipPt: tbRect, layer: .baseChrome)
-        ctx.drawText(pctStr, xPt: Float(pctPillR.minX + 7), yPt: Float(pctPillR.minY + 5), font: monoBoldTnum, sizePt: 11, color: deltaCol, clipPt: pctPillR, layer: .baseChrome)
-        lx = pctPillR.maxX + 12
+        ctx.drawText(pctStr, xPt: Float(pctPillR.minX + 6), yPt: Float(pctPillR.minY + 4), font: monoBoldTnum, sizePt: isCompact ? 10.5 : 11, color: deltaCol, clipPt: pctPillR, layer: .baseChrome)
+        lx = pctPillR.maxX + 8
 
-        // Right-aligned interactive control pills
-        var rx = tbRect.maxX - 8
-        func drawPill(id: String, label: String, active: Bool, accentColor: SIMD4<Float>? = nil, minW: CGFloat = 46) {
-            let w = max(minW, CGFloat(label.count) * 6.8 + 18)
-            let pr = CGRect(x: rx - w, y: tbRect.minY + 9, width: w, height: 26)
-            guard pr.minX > lx + 4 else { return }
-            let fillCol: SIMD4<Float>
-            let inkCol: SIMD4<Float>
-            let tint = accentColor ?? pal.accent
-            if active {
-                fillCol = tint
-                inkCol = Theme.accessibleForeground(on: tint)
-            } else if hoveredID == id {
-                fillCol = pal.surfaceElevated
-                inkCol = pal.textPrimary
-            } else {
-                fillCol = pal.surface
-                inkCol = pal.textSecondary
+        let curSpan = Double(visibleSpanSpring.target)
+        if isCompact {
+            // Row 1 right: Live + Reset
+            var rx1 = tbRect.maxX - 8
+            func drawRow1Pill(id: String, label: String, active: Bool, accentColor: SIMD4<Float>? = nil, minW: CGFloat = 44) {
+                let w = max(minW, CGFloat(label.count) * 6.5 + 14)
+                let pr = CGRect(x: rx1 - w, y: tbRect.minY + 7, width: w, height: 24)
+                guard pr.minX > lx + 2 else { return }
+                let tint = accentColor ?? pal.accent
+                let fillCol = active ? tint : (hoveredID == id ? pal.surfaceElevated : pal.surface)
+                let inkCol = active ? Theme.accessibleForeground(on: tint) : pal.textSecondary
+                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
+                let tx = pr.minX + max(5, (pr.width - CGFloat(label.count) * 6.0) * 0.5)
+                ctx.drawText(label, xPt: Float(tx), yPt: Float(pr.minY + 5), role: active ? .semibold : .medium, sizePt: 10.5, color: inkCol, clipPt: pr, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: active, isFocused: focusedID == id, cursor: .pointingHand))
+                rx1 = pr.minX - 5
             }
-            ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
-            let tx = pr.minX + max(6, (pr.width - CGFloat(label.count) * 6.3) * 0.5)
-            ctx.drawText(label, xPt: Float(tx), yPt: Float(pr.minY + 6), role: active ? .semibold : .medium, sizePt: 11, color: inkCol, clipPt: pr, layer: .baseChrome)
-            ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: active, isFocused: focusedID == id, cursor: .pointingHand))
-            rx = pr.minX - 5
+            drawRow1Pill(id: "tc_reset", label: "Reset", active: false, minW: 44)
+            drawRow1Pill(id: "tc_toggle_live", label: isLiveStreaming ? "Live" : "Live", active: isLiveStreaming, accentColor: pal.good, minW: 42)
+
+            // Row 2: Styles + Zoom Spans + Indicators cleanly across full width
+            let row2Specs: [(String, String, Bool)] = [
+                ("tc_style_candles", "Candles", chartStyle == .candles),
+                ("tc_style_area", "Area", chartStyle == .area),
+                ("tc_style_line", "Line", chartStyle == .line),
+                ("tc_span_100", "100", curSpan < 600),
+                ("tc_span_1k", "1k", curSpan >= 600 && curSpan < 7_500),
+                ("tc_span_100k", "100k", curSpan >= Double(samples.count) * 0.9),
+                ("tc_toggle_ema", "EMA", showEMA),
+                ("tc_toggle_vol", "Vol", showVolume)
+            ]
+            let gap2: CGFloat = 4
+            let innerW2 = max(100, tbRect.width - 16)
+            let pillW2 = (innerW2 - gap2 * CGFloat(row2Specs.count - 1)) / CGFloat(row2Specs.count)
+            var px2 = tbRect.minX + 8
+            for (pid, lbl, isAct) in row2Specs {
+                let pr = CGRect(x: px2, y: tbRect.minY + 41, width: pillW2, height: 27)
+                let fillCol = isAct ? pal.accent : (hoveredID == pid ? pal.surfaceElevated : pal.surface)
+                let inkCol = isAct ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
+                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: isAct ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
+                let shortLbl = (pillW2 < 46 && lbl == "Candles") ? "OHLC" : lbl
+                let tx = pr.minX + max(3, (pr.width - CGFloat(shortLbl.count) * 5.8) * 0.5)
+                ctx.drawText(shortLbl, xPt: Float(tx), yPt: Float(pr.minY + 7), role: isAct ? .semibold : .medium, sizePt: 10.0, color: inkCol, clipPt: pr, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: pid, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: lbl, isSelected: isAct, isFocused: focusedID == pid, cursor: .pointingHand))
+                px2 += pillW2 + gap2
+            }
+        } else {
+            // Right-aligned interactive control pills (single desktop row)
+            var rx = tbRect.maxX - 8
+            func drawPill(id: String, label: String, active: Bool, accentColor: SIMD4<Float>? = nil, minW: CGFloat = 46) {
+                let w = max(minW, CGFloat(label.count) * 6.8 + 18)
+                let pr = CGRect(x: rx - w, y: tbRect.minY + 9, width: w, height: 26)
+                guard pr.minX > lx + 4 else { return }
+                let fillCol: SIMD4<Float>
+                let inkCol: SIMD4<Float>
+                let tint = accentColor ?? pal.accent
+                if active {
+                    fillCol = tint
+                    inkCol = Theme.accessibleForeground(on: tint)
+                } else if hoveredID == id {
+                    fillCol = pal.surfaceElevated
+                    inkCol = pal.textPrimary
+                } else {
+                    fillCol = pal.surface
+                    inkCol = pal.textSecondary
+                }
+                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
+                let tx = pr.minX + max(6, (pr.width - CGFloat(label.count) * 6.3) * 0.5)
+                ctx.drawText(label, xPt: Float(tx), yPt: Float(pr.minY + 6), role: active ? .semibold : .medium, sizePt: 11, color: inkCol, clipPt: pr, layer: .baseChrome)
+                ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: active, isFocused: focusedID == id, cursor: .pointingHand))
+                rx = pr.minX - 5
+            }
+
+            drawPill(id: "tc_reset", label: "Reset", active: false, minW: 48)
+            drawPill(id: "tc_toggle_live", label: isLiveStreaming ? "Live ON" : "Live", active: isLiveStreaming, accentColor: pal.good, minW: 54)
+            rx -= 4
+            drawPill(id: "tc_toggle_vol", label: "Vol", active: showVolume, minW: 40)
+            drawPill(id: "tc_toggle_ema", label: "EMA", active: showEMA, minW: 44)
+            rx -= 4
+            drawPill(id: "tc_span_100k", label: "100k", active: curSpan >= Double(samples.count) * 0.9, minW: 46)
+            drawPill(id: "tc_span_10k", label: "10k", active: curSpan >= 7_500 && curSpan < Double(samples.count) * 0.9, minW: 40)
+            drawPill(id: "tc_span_1k", label: "1k", active: curSpan >= 600 && curSpan < 7_500, minW: 34)
+            drawPill(id: "tc_span_100", label: "100", active: curSpan < 600, minW: 38)
+            rx -= 4
+            drawPill(id: "tc_style_line", label: "Line", active: chartStyle == .line, minW: 44)
+            drawPill(id: "tc_style_area", label: "Area", active: chartStyle == .area, minW: 44)
+            drawPill(id: "tc_style_candles", label: "Candles", active: chartStyle == .candles, minW: 62)
         }
 
-        drawPill(id: "tc_reset", label: "Reset", active: false, minW: 48)
-        drawPill(id: "tc_toggle_live", label: isLiveStreaming ? "Live ON" : "Live", active: isLiveStreaming, accentColor: pal.good, minW: 54)
-        rx -= 4
-        drawPill(id: "tc_toggle_vol", label: "Vol", active: showVolume, minW: 40)
-        drawPill(id: "tc_toggle_ema", label: "EMA", active: showEMA, minW: 44)
-        rx -= 4
-        let curSpan = Double(visibleSpanSpring.target)
-        drawPill(id: "tc_span_100k", label: "100k", active: curSpan >= Double(samples.count) * 0.9, minW: 46)
-        drawPill(id: "tc_span_10k", label: "10k", active: curSpan >= 7_500 && curSpan < Double(samples.count) * 0.9, minW: 40)
-        drawPill(id: "tc_span_1k", label: "1k", active: curSpan >= 600 && curSpan < 7_500, minW: 34)
-        drawPill(id: "tc_span_100", label: "100", active: curSpan < 600, minW: 38)
-        rx -= 4
-        drawPill(id: "tc_style_line", label: "Line", active: chartStyle == .line, minW: 44)
-        drawPill(id: "tc_style_area", label: "Area", active: chartStyle == .area, minW: 44)
-        drawPill(id: "tc_style_candles", label: "Candles", active: chartStyle == .candles, minW: 62)
-
         // --- 2. Plot Geometry ---
-        let plotLeft = boundsPt.minX + 12
-        let plotTop = tbRect.maxY + 10
-        let plotW = max(120, boundsPt.width - 24 - Self.priceAxisWidthPt)
-        let totalPlotH = max(100, boundsPt.maxY - plotTop - Self.timeAxisHeightPt - 10)
-        let volH: CGFloat = showVolume ? max(48, (totalPlotH * 0.22).rounded()) : 0
+        let padSide: CGFloat = isCompact ? 8 : 12
+        let axisW: CGFloat = isCompact ? 56 : Self.priceAxisWidthPt
+        let plotLeft = boundsPt.minX + padSide
+        let plotTop = tbRect.maxY + (isCompact ? 8 : 10)
+        let plotW = max(120, boundsPt.width - padSide * 2 - axisW)
+        let totalPlotH = max(100, boundsPt.maxY - plotTop - Self.timeAxisHeightPt - (isCompact ? 6 : 10))
+        let volH: CGFloat = showVolume ? max(42, (totalPlotH * 0.21).rounded()) : 0
         let pricePlotH = max(60, totalPlotH - volH - (showVolume ? 8 : 0))
 
         let priceRect = CGRect(x: plotLeft, y: plotTop, width: plotW, height: pricePlotH)
         let volRect = CGRect(x: plotLeft, y: priceRect.maxY + 8, width: plotW, height: volH)
         let fullPlotRect = CGRect(x: plotLeft, y: plotTop, width: plotW, height: totalPlotH)
-        let priceAxisRect = CGRect(x: priceRect.maxX, y: priceRect.minY, width: Self.priceAxisWidthPt, height: totalPlotH)
+        let priceAxisRect = CGRect(x: priceRect.maxX, y: priceRect.minY, width: axisW, height: totalPlotH)
         let timeAxisRect = CGRect(x: plotLeft, y: fullPlotRect.maxY + 2, width: plotW, height: Self.timeAxisHeightPt)
         lastPlotRectPt = fullPlotRect
 
@@ -778,9 +829,9 @@ public final class TradingChartBlueprint {
                     )
                 }
             }
-            let pillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, lastY - 10)), width: Self.priceAxisWidthPt - 6, height: 20)
+            let pillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, lastY - 10)), width: axisW - 6, height: 20)
             ctx.addRect(pillR, radiusPt: ctx.themeRadius(5), fill: lastCol, clipPt: priceAxisRect, layer: .baseChrome)
-            ctx.drawText(String(format: "%.2f", lastSample.close), xPt: Float(pillR.minX + 6), yPt: Float(pillR.minY + 3), font: monoBoldTnum, sizePt: 10.5, color: Theme.accessibleForeground(on: lastCol), clipPt: pillR, layer: .baseChrome)
+            ctx.drawText(String(format: "%.2f", lastSample.close), xPt: Float(pillR.minX + (isCompact ? 4 : 6)), yPt: Float(pillR.minY + 3), font: monoBoldTnum, sizePt: isCompact ? 9.5 : 10.5, color: Theme.accessibleForeground(on: lastCol), clipPt: pillR, layer: .baseChrome)
         }
 
         // --- 10. Top-Left Legend Overlay (EMA values + Decimation Telemetry) ---
@@ -819,9 +870,9 @@ public final class TradingChartBlueprint {
 
             // Crosshair price pill on right Y-axis
             let hoveredPrice = yMax - Double((clampedPointerY - priceRect.minY) / max(1, priceRect.height)) * (yMax - yMin)
-            let chPillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, clampedPointerY - 10)), width: Self.priceAxisWidthPt - 6, height: 20)
+            let chPillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, clampedPointerY - 10)), width: axisW - 6, height: 20)
             ctx.addRect(chPillR, radiusPt: ctx.themeRadius(5), fill: pal.accent, clipPt: priceAxisRect, layer: .overlay)
-            ctx.drawText(String(format: "%.2f", hoveredPrice), xPt: Float(chPillR.minX + 6), yPt: Float(chPillR.minY + 3), font: monoBoldTnum, sizePt: 10.5, color: Theme.accessibleForeground(on: pal.accent), clipPt: chPillR, layer: .overlay)
+            ctx.drawText(String(format: "%.2f", hoveredPrice), xPt: Float(chPillR.minX + (isCompact ? 4 : 6)), yPt: Float(chPillR.minY + 3), font: monoBoldTnum, sizePt: isCompact ? 9.5 : 10.5, color: Theme.accessibleForeground(on: pal.accent), clipPt: chPillR, layer: .overlay)
 
             // Floating Liquid Glass OHLCV Tooltip (auto-flips left/right so it never clips)
             let tipW: CGFloat = 196

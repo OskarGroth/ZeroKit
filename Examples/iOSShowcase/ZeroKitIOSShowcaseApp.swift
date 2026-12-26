@@ -106,6 +106,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     enum GridSubmode: Int {
         case calendar = 0
         case gallery = 1
+        case charts = 2
     }
 
     enum GlassSubmode: Int {
@@ -182,6 +183,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case frostSlider
         case vectorBezier(Int)
         case canvasInteract
+        case chartPan
     }
 
     weak var canvasView: ZeroKitIOSCanvasView?
@@ -292,6 +294,10 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var calFilterScroll = ScrollAxisState()
     private var calFilterStripRect: CGRect = .zero
     private var isCalendarPinching: Bool = false
+
+    // Tab 2C: 100k-Candle Real-Time Trading Chart (Exact Min/Max Mip Decimation + Liquid Glass OHLCV)
+    let iosTradingChart = TradingChartBlueprint(symbol: "NVDA · 1m", candleCount: 100_000)
+    private var iosChartPointerPt: CGPoint? = nil
 
     // Tab 2B: 2,000-Item Masonry Photo Grid + Interruptible Hero Lightbox
     private var gridItems: [MasonryItem] = []
@@ -1160,6 +1166,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                         notifyStatusBarStyleIfNeeded()
                     }
                 }
+            case .charts:
+                if iosTradingChart.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled) { active = true }
             }
         case .glass:
             switch glassSubmode {
@@ -1653,6 +1661,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 buildCalendarTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             case .gallery:
                 buildGridTab(ctx: ctx, rect: contentRect, viewport: viewportPt, topSafe: topSafe, pressedID: pressedID)
+            case .charts:
+                buildChartsTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             }
         case .glass:
             buildGlassTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
@@ -2645,14 +2655,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let presetsTotalW = presetW * 3 + presetGap * 2
         let todayW: CGFloat = isUltraNarrow ? 44 : 52
         let rightControlsW = presetsTotalW + 6 + todayW
-        let segW: CGFloat = max(108, min(158, usableW - rightControlsW - 8))
+        let segW: CGFloat = max(138, min(194, usableW - rightControlsW - 6))
         let segR = CGRect(x: padX, y: row1Y, width: segW, height: 30)
         drawEraSegmentedControl(
             ctx: ctx,
             rect: segR,
             segments: [
-                ("ios_grid_sub_calendar", isUltraNarrow ? "Cal" : "Cal 36.5k"),
-                ("ios_grid_sub_gallery", "Gallery")
+                ("ios_grid_sub_calendar", "Cal"),
+                ("ios_grid_sub_gallery", "Grid"),
+                ("ios_grid_sub_charts", "Charts")
             ],
             selectedIndex: 0,
             pressedID: pressedID
@@ -2840,13 +2851,14 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         }
 
         // Top submode switcher + column selector pills (strictly above gridClip so scrolled cards NEVER overlap!)
-        let segW: CGFloat = viewport.width < 385 ? 148 : 158
+        let segW: CGFloat = viewport.width < 385 ? 184 : 196
         drawEraSegmentedControl(
             ctx: ctx,
             rect: CGRect(x: 14, y: rect.minY + 2, width: segW, height: 28),
             segments: [
-                ("ios_grid_sub_calendar", "Cal 36.5k"),
-                ("ios_grid_sub_gallery", "Gallery")
+                ("ios_grid_sub_calendar", "Cal"),
+                ("ios_grid_sub_gallery", "Grid"),
+                ("ios_grid_sub_charts", "Charts")
             ],
             selectedIndex: 1,
             pressedID: pressedID
@@ -2906,6 +2918,28 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
             ctx.registerHit(HitRegion(id: "ios_hero_dismiss", rectPt: CGRect(origin: .zero, size: viewport), zOrder: 200, role: .button, label: "Close Photo"))
         }
+    }
+
+    private func buildChartsTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let padL: CGFloat = max(12, lastSafeArea.left + 8)
+        let padR: CGFloat = max(12, lastSafeArea.right + 8)
+        let row1Y = rect.minY + 2
+        let row1H: CGFloat = 28
+        let segW: CGFloat = min(210, max(168, viewport.width - padL - padR))
+        drawEraSegmentedControl(
+            ctx: ctx,
+            rect: CGRect(x: padL, y: row1Y, width: segW, height: row1H),
+            segments: [
+                ("ios_grid_sub_calendar", "Cal"),
+                ("ios_grid_sub_gallery", "Grid"),
+                ("ios_grid_sub_charts", "Charts")
+            ],
+            selectedIndex: 2,
+            pressedID: pressedID
+        )
+        let stageTop = row1Y + row1H + 6
+        let stageR = CGRect(x: padL, y: stageTop, width: max(120, viewport.width - padL - padR), height: max(120, rect.maxY - stageTop - 2))
+        iosTradingChart.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID, pointerPt: iosChartPointerPt)
     }
 
     // MARK: - Tab 3: iOS Liquid Glass + 144-Shard Rigid-Body Shatter
@@ -4140,6 +4174,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if activeTab == .glass && glassSubmode == .canvas {
             return !iosCanvas.isPointInHUD(pointPt)
         }
+        if activeTab == .grid && gridSubmode == .charts {
+            return true
+        }
         guard activeTab == .grid && gridSubmode == .calendar else {
             return false
         }
@@ -4165,6 +4202,20 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 // ZeroKitIOSCanvasView sends clean log2(scaleRatio) pinch deltas; convert to linear magnificationDelta
                 let magDelta = exp2f(delta) - 1.0
                 iosCanvas.handlePinch(magnificationDelta: magDelta, pointerPt: centerPt)
+            }
+            return
+        }
+        if activeTab == .grid && gridSubmode == .charts && eraTouchID == nil {
+            if began {
+                if case .chartPan = touchAxis {
+                    iosTradingChart.handlePointerUp()
+                    touchAxis = .undecided
+                }
+                return
+            }
+            if !ended && delta.isFinite {
+                let magDelta = exp2f(delta) - 1.0
+                iosTradingChart.handlePinch(magnificationDelta: magDelta, pointerPt: centerPt)
             }
             return
         }
@@ -4277,6 +4328,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     touchAxis = .vertical
                     gridScroll.velocity = 0
                     gridScroll.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: true, isGestureEnded: false)
+                    return true
+                }
+                return false
+            case .charts:
+                if iosTradingChart.handlePointerDown(at: pointPt) {
+                    touchAxis = .chartPan
+                    iosChartPointerPt = pointPt
                     return true
                 }
                 return false
@@ -4458,6 +4516,11 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 if case .vertical = touchAxis {
                     gridScroll.applyDelta(-dy, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: false)
                 }
+            case .charts:
+                if case .chartPan = touchAxis {
+                    iosChartPointerPt = pointPt
+                    iosTradingChart.handlePointerDrag(to: pointPt)
+                }
             }
         case .glass:
             if case .frostSlider = touchAxis {
@@ -4550,6 +4613,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             } else {
                 iosCanvas.handlePointerUp()
             }
+        case .chartPan:
+            iosTradingChart.handlePointerUp()
+            iosChartPointerPt = nil
         case .reflowOrbit:
             break
         case .calFilterScroll:
@@ -4711,6 +4777,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if id == "ios_grid_sub_gallery" {
             gridSubmode = .gallery
             hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_grid_sub_charts" {
+            gridSubmode = .charts
+            hapticSelection.selectionChanged()
+            return
+        }
+        if activeTab == .grid && gridSubmode == .charts && iosTradingChart.handleAction(id: id) {
+            hapticLight.impactOccurred()
             return
         }
         if id.hasPrefix("stream_") {

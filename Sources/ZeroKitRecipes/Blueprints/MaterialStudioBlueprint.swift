@@ -173,7 +173,7 @@ public final class MaterialStudioBlueprint {
 
         // Nested Module D: Live Optical Parameter Summary bar
         ctx.addMaterial(wideRect, radiusPt: nestedR, material: nestedMat, clipPt: shellRect, layer: .overlay)
-        ctx.drawText("SurfaceMaterial · Mode 12 GPU + CABackdropLayer", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + 12), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
+        ctx.drawText("SurfaceMaterial · Mode 12 Metal Optics", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + 12), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
         let metrics = String(format: "blur %.0fpt · sat %.2fx · refr %.2f · grain %.3f", mat.blurRadiusPt, mat.saturation, mat.refraction, mat.noiseGrain)
         ctx.drawText(metrics, xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + 32), role: .mono, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
         ctx.drawText("Dual RimLayer (inner + outer) separates nested tiles cleanly", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.maxY - 22), role: .regular, sizePt: 10.5, color: pal.textMuted, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
@@ -187,7 +187,7 @@ public final class MaterialStudioBlueprint {
 
         ctx.drawText("Programmable Optical Material", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 14, color: pal.textPrimary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
         cy += 22
-        ctx.drawText("120 Hz spring morph · Mode 12 Metal + CABackdropLayer", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
+        ctx.drawText("120 Hz spring morph · Mode 12 Metal", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
         cy += 24
 
         // Preset pills (2x3 grid)

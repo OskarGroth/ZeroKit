@@ -2,6 +2,8 @@
 .swiftpm/
 .DS_Store
 *.xcodeproj
+!Examples/iOSShowcase/ZeroKitIOSShowcase.xcodeproj/
+!Examples/iOSShowcase/ZeroKitIOSShowcase.xcodeproj/**
 DerivedData/
 captures/
 benchmark.json

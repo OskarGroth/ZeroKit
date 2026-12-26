@@ -1,0 +1,321 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* ZeroKitIOSShowcaseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* ZeroKitIOSShowcaseApp.swift */; };
+		AA0000020000000000000001 /* AppleUIEra.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* AppleUIEra.swift */; };
+		AA0000030000000000000001 /* ShowcaseUIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* ShowcaseUIHelpers.swift */; };
+		AA0000040000000000000001 /* ShowcaseShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* ShowcaseShaders.swift */; };
+		AA0000050000000000000001 /* ShowcaseCompiledShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* ShowcaseCompiledShaders.swift */; };
+		AA0000060000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Assets.xcassets */; };
+		AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* PrivacyInfo.xcprivacy */; };
+		AA0000100000000000000001 /* ZeroKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* ZeroKitCore */; };
+		AA0000110000000000000001 /* ZeroKitIOS in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* ZeroKitIOS */; };
+		AA0000120000000000000001 /* ZeroKitRecipes in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000030000000000000001 /* ZeroKitRecipes */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000000000000000000001 /* ZeroKitIOSShowcase.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZeroKitIOSShowcase.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000010000000000000001 /* ZeroKitIOSShowcaseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeroKitIOSShowcaseApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* AppleUIEra.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleUIEra.swift; path = ../../Sources/ZeroKitShowcase/TimeMachine/AppleUIEra.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* ShowcaseUIHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShowcaseUIHelpers.swift; path = ../../Sources/ZeroKitShowcase/ShowcaseUIHelpers.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* ShowcaseShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShowcaseShaders.swift; path = ../../Sources/ZeroKitShowcase/Shaders/ShowcaseShaders.swift; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* ShowcaseCompiledShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShowcaseCompiledShaders.swift; path = ../../Sources/ZeroKitShowcase/Shaders/ShowcaseCompiledShaders.swift; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = ../../Sources/ZeroKitCore/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000100000000000000001 /* ZeroKitCore in Frameworks */,
+				AA0000110000000000000001 /* ZeroKitIOS in Frameworks */,
+				AA0000120000000000000001 /* ZeroKitRecipes in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EE0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* ZeroKitIOSShowcaseApp.swift */,
+				BB0000020000000000000001 /* AppleUIEra.swift */,
+				BB0000030000000000000001 /* ShowcaseUIHelpers.swift */,
+				BB0000040000000000000001 /* ShowcaseShaders.swift */,
+				BB0000050000000000000001 /* ShowcaseCompiledShaders.swift */,
+				BB0000060000000000000001 /* Assets.xcassets */,
+				BB0000070000000000000001 /* PrivacyInfo.xcprivacy */,
+				BB0000080000000000000001 /* Info.plist */,
+				EE0000010000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EE0000010000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000000000000000000001 /* ZeroKitIOSShowcase.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FF0000010000000000000001 /* ZeroKitIOSShowcase */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000100000000000000001 /* Build configuration list for PBXNativeTarget "ZeroKitIOSShowcase" */;
+			buildPhases = (
+				CC0000020000000000000001 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+				CC0000030000000000000001 /* Resources */,
+				CC0000040000000000000001 /* Copy MIT Showcase Media */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZeroKitIOSShowcase;
+			packageProductDependencies = (
+				DD0000010000000000000001 /* ZeroKitCore */,
+				DD0000020000000000000001 /* ZeroKitIOS */,
+				DD0000030000000000000001 /* ZeroKitRecipes */,
+			);
+			productName = ZeroKitIOSShowcase;
+			productReference = BB0000000000000000000001 /* ZeroKitIOSShowcase.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FF0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					FF0000010000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = FF0000200000000000000001 /* Build configuration list for PBXProject "ZeroKitIOSShowcase" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = EE0000000000000000000001;
+			packageReferences = (
+				DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */,
+			);
+			productRefGroup = EE0000010000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FF0000010000000000000001 /* ZeroKitIOSShowcase */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC0000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000060000000000000001 /* Assets.xcassets in Resources */,
+				AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		CC0000040000000000000001 /* Copy MIT Showcase Media */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy MIT Showcase Media";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nSRC=\"${PROJECT_DIR}/../../Sources/ZeroKitShowcase/Resources\"\nmkdir -p \"$DEST/Photos\" \"$DEST/EraIcons\"\nfor f in \"$SRC\"/Photos/*.jpg; do\n  base=\"$(basename \"$f\")\"\n  case \"$base\" in\n    era_*) continue ;;\n  esac\n  cp \"$f\" \"$DEST/Photos/$base\"\ndone\nfor yr in 1984 1997 2001 2007 2014 2026; do\n  cp \"$SRC/EraIcons/era_${yr}_zerokit.png\" \"$DEST/EraIcons/\"\ndone\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CC0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* ZeroKitIOSShowcaseApp.swift in Sources */,
+				AA0000020000000000000001 /* AppleUIEra.swift in Sources */,
+				AA0000030000000000000001 /* ShowcaseUIHelpers.swift in Sources */,
+				AA0000040000000000000001 /* ShowcaseShaders.swift in Sources */,
+				AA0000050000000000000001 /* ShowcaseCompiledShaders.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000110000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZQK6SX26CE;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cindori.zerokit.showcase;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FF0000120000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = ZQK6SX26CE;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cindori.zerokit.showcase;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FF0000210000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		FF0000220000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000100000000000000001 /* Build configuration list for PBXNativeTarget "ZeroKitIOSShowcase" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000110000000000000001 /* Debug */,
+				FF0000120000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000200000000000000001 /* Build configuration list for PBXProject "ZeroKitIOSShowcase" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000210000000000000001 /* Debug */,
+				FF0000220000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DD0000010000000000000001 /* ZeroKitCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */;
+			productName = ZeroKitCore;
+		};
+		DD0000020000000000000001 /* ZeroKitIOS */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */;
+			productName = ZeroKitIOS;
+		};
+		DD0000030000000000000001 /* ZeroKitRecipes */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */;
+			productName = ZeroKitRecipes;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = FF0000000000000000000001 /* Project object */;
+}
