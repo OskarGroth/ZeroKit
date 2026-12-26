@@ -139,6 +139,7 @@ public enum ZeroKitAgentInspect {
         defaultSize: CGSize = CGSize(width: 1120, height: 740),
         defaultScale: Float = 2.0,
         device: MTLDevice? = nil,
+        makeCanvas: ((NSRect, MTLDevice) throws -> ZeroKitCanvasView)? = nil,
         makeController: () throws -> ZeroKitPageController,
         configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)? = nil,
         customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
@@ -172,7 +173,16 @@ public enum ZeroKitAgentInspect {
         guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
             throw InspectError.metalUnavailable
         }
-        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: vpW, height: vpH), device: resolvedDevice)
+        let canvasFrame = NSRect(x: 0, y: 0, width: vpW, height: vpH)
+        let canvas: ZeroKitCanvasView
+        if let makeCanvas {
+            canvas = try makeCanvas(canvasFrame, resolvedDevice)
+            if canvas.frame != canvasFrame {
+                canvas.frame = canvasFrame
+            }
+        } else {
+            canvas = try ZeroKitCanvasView(frame: canvasFrame, device: resolvedDevice)
+        }
         // Warm common Metal PSOs before the initial measured snapshot so cold binary-archive misses
         // on clean CI machines never trip the 120 Hz steady-state CPU encode budget invariant.
         let res = canvas.compositor.resources
@@ -246,8 +256,8 @@ public enum ZeroKitAgentInspect {
                         if let fx = fromX, let fy = fromY, let tx = toX, let ty = toY {
                             let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
                             let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
-                            canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
-                            controller.handleHover(id: hit?.id, pointerPt: pt)
+                            canvas.setSyntheticPointer(pt, hoveredID: hit?.actionID)
+                            controller.handleHover(id: hit?.actionID, pointerPt: pt)
                         }
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
@@ -263,13 +273,14 @@ public enum ZeroKitAgentInspect {
                     } else if let x = finiteDouble(act["x"]), let y = finiteDouble(act["y"]) {
                         let pt = CGPoint(x: x, y: y)
                         let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt)
-                        canvas.setSyntheticPointer(pt, hoveredID: hit?.id)
-                        controller.handleHover(id: hit?.id, pointerPt: pt)
+                        canvas.setSyntheticPointer(pt, hoveredID: hit?.actionID)
+                        controller.handleHover(id: hit?.actionID, pointerPt: pt)
                     } else if let targetID = act["id"] as? String,
-                              let hit = actionCtx.snapshot.scene.hitRegions.last(where: { $0.id == targetID }) {
+                              let hit = actionCtx.snapshot.scene.hitRegions.last(where: { $0.id == targetID })
+                                ?? actionCtx.snapshot.scene.hitRegions.last(where: { $0.actionID == targetID }) {
                         let pt = hit.screenCenterPt
-                        canvas.setSyntheticPointer(pt, hoveredID: targetID)
-                        controller.handleHover(id: targetID, pointerPt: pt)
+                        canvas.setSyntheticPointer(pt, hoveredID: hit.actionID)
+                        controller.handleHover(id: hit.actionID, pointerPt: pt)
                     } else {
                         let rec: [String: Any] = ["op": "hover", "ok": false, "reason": "invalidHoverTarget"]
                         actionLog.append(rec)
@@ -408,14 +419,17 @@ public enum ZeroKitAgentInspect {
 
                 case "click", "diagnose_click":
                     let targetID = act["id"] as? String
+                    var resolvedRegionID: String? = targetID
                     var clickPt: CGPoint? = nil
                     if let tid = targetID {
-                        guard let region = actionCtx.snapshot.scene.hitRegions.first(where: { $0.id == tid }) else {
+                        guard let region = actionCtx.snapshot.scene.hitRegions.first(where: { $0.id == tid })
+                            ?? actionCtx.snapshot.scene.hitRegions.first(where: { $0.actionID == tid }) else {
                             let rec: [String: Any] = ["op": op, "target": tid, "ok": false, "reason": "targetNotInScene"]
                             actionLog.append(rec)
                             failedDiagnoses.append(rec)
                             continue
                         }
+                        resolvedRegionID = region.id
                         if abs(region.bodyAngleRad) > 1e-5 {
                             clickPt = region.screenCenterPt
                         } else {
@@ -441,7 +455,7 @@ public enum ZeroKitAgentInspect {
                     let eligibleRegions = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
                     var diagDict: [String: Any] = [:]
                     var reachable = true
-                    if let tid = targetID {
+                    if let tid = resolvedRegionID {
                         let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetID: tid)
                         reachable = diag.reachable
                         diagDict = [
@@ -529,6 +543,7 @@ public enum ZeroKitAgentInspect {
         let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
             [
                 "id": r.id,
+                "actionID": r.actionID,
                 "role": r.role.rawValue,
                 "axRole": ZeroKitAXElement.exportedRoleName(for: r.role),
                 "label": r.label,
@@ -621,6 +636,7 @@ public enum ZeroKitAgentInspect {
         arguments: [String] = CommandLine.arguments,
         defaultSize: CGSize = CGSize(width: 1120, height: 740),
         defaultScale: Float = 2.0,
+        makeCanvas: ((NSRect, MTLDevice) throws -> ZeroKitCanvasView)? = nil,
         makeController: () throws -> ZeroKitPageController,
         configure: ((ZeroKitCanvasView, ZeroKitPageController, [String]) throws -> Void)? = nil,
         customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
@@ -633,6 +649,7 @@ public enum ZeroKitAgentInspect {
                 arguments: arguments,
                 defaultSize: defaultSize,
                 defaultScale: defaultScale,
+                makeCanvas: makeCanvas,
                 makeController: makeController,
                 configure: configure,
                 customAction: customAction,
