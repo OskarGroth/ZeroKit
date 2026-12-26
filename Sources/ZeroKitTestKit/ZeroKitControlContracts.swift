@@ -154,10 +154,26 @@ public enum ZeroKitControlContracts {
         let originalOverride = harness.canvasView.textScaleOverride
         defer { harness.canvasView.textScaleOverride = originalOverride }
         var glyphQuadsByScale: [Int] = []
+        var avgGlyphHeightByScale: [Float] = []
         var imagesByScale: [CGImage] = []
+        func averageTextGlyphHeightPx(in scene: RenderScene) -> Float {
+            var sum: Double = 0
+            var count = 0
+            for buckets in [scene.layerGlyphs, scene.layerVibrantLighterGlyphs, scene.layerVibrantDarkerGlyphs] {
+                for layerList in buckets {
+                    for group in layerList {
+                        for g in group where g.flags.x < 0.5 && g.rect.w > 1 {
+                            sum += Double(g.rect.w)
+                            count += 1
+                        }
+                    }
+                }
+            }
+            return count > 0 ? Float(sum / Double(count)) : 0
+        }
         for s in scales {
             harness.canvasView.textScaleOverride = s
-            let (img, _, metrics) = try harness.renderFrame()
+            let (img, scene, metrics) = try harness.renderFrame()
             let audit = try harness.auditInvariants()
             if !audit.passed {
                 failures.append("Invariants failed at textScale=\(s): \(audit.violations.joined(separator: "; "))")
@@ -166,14 +182,24 @@ public enum ZeroKitControlContracts {
                 failures.append("Blank framebuffer at textScale=\(s).")
             }
             glyphQuadsByScale.append(metrics.glyphQuads)
+            avgGlyphHeightByScale.append(averageTextGlyphHeightPx(in: scene))
             imagesByScale.append(img)
         }
         if glyphQuadsByScale.allSatisfy({ $0 == 0 }) {
             failures.append("Zero glyphs rendered across all Dynamic Type scales.")
-        } else if imagesByScale.count >= 2 && scales.first != scales.last {
+        } else if imagesByScale.count >= 2, let firstScale = scales.first, let lastScale = scales.last, firstScale != lastScale {
             let mae = ZeroKitPixelOracle.meanAbsoluteError(between: imagesByScale[0], and: imagesByScale[imagesByScale.count - 1]) ?? 0
             if mae < 1e-4 {
-                failures.append("Rendered pixels were identical across Dynamic Type scales \(scales.first!) and \(scales.last!) — textScale was ignored.")
+                failures.append("Rendered pixels were identical across Dynamic Type scales \(firstScale) and \(lastScale) — textScale was ignored.")
+            }
+            let h0 = avgGlyphHeightByScale[0]
+            let h1 = avgGlyphHeightByScale[avgGlyphHeightByScale.count - 1]
+            let scaleRatio = max(firstScale, lastScale) / max(0.01, min(firstScale, lastScale))
+            if scaleRatio >= 1.25 && h0 > 0 && h1 > 0 {
+                let glyphRatio = max(h0, h1) / min(h0, h1)
+                if glyphRatio < 1.10 {
+                    failures.append(String(format: "Emitted text glyph heights did not scale across Dynamic Type %.2fx -> %.2fx (avg %.1fpx -> %.1fpx; check drawText applyTextScale: true).", firstScale, lastScale, h0, h1))
+                }
             }
         }
         return ContractReport(contractName: "dynamicType", failures: failures)

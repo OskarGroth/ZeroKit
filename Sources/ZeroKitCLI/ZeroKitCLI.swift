@@ -117,29 +117,46 @@ struct ZeroKitCLI {
         var steps: [[String: Any]] = []
         var allPassed = true
 
+        func extractFailureLines(stdout: String, stderr: String) -> [String] {
+            let combined = (stdout + "\n" + stderr).split(separator: "\n", omittingEmptySubsequences: true)
+            let matches = combined.map(String.init).filter { line in
+                let lower = line.lowercased()
+                return lower.contains("error:") || lower.contains("xctest") || lower.contains("xctassert") || lower.contains("failed") || lower.contains("violation")
+            }
+            return Array(matches.prefix(24))
+        }
+
         // 1. Run `swift test` in targetDir
         let testRes = runShell("/usr/bin/env", ["swift", "test"], cwd: targetDir)
         let testOK = (testRes.exitCode == 0)
         if !testOK { allPassed = false }
-        steps.append([
+        var testStep: [String: Any] = [
             "step": "swift_test",
             "passed": testOK,
             "exitCode": Int(testRes.exitCode),
-            "tail": String((testOK ? testRes.stdout : (testRes.stdout + "\n" + testRes.stderr)).suffix(600))
-        ])
+            "tail": String((testOK ? testRes.stdout : (testRes.stdout + "\n" + testRes.stderr)).suffix(1200))
+        ]
+        if !testOK {
+            testStep["failures"] = extractFailureLines(stdout: testRes.stdout, stderr: testRes.stderr)
+        }
+        steps.append(testStep)
 
         // 2. If `zerokit.json` names a macOS app executable, run `--agent-inspect --assert-invariants`
         if let m = manifest, m.platform != "ios" {
             let inspectRes = runShell("/usr/bin/env", ["swift", "run", m.appName, "--agent-inspect", "--assert-invariants"], cwd: targetDir)
             let inspectOK = (inspectRes.exitCode == 0)
             if !inspectOK { allPassed = false }
-            steps.append([
+            var inspectStep: [String: Any] = [
                 "step": "agent_inspect",
                 "appName": m.appName,
                 "passed": inspectOK,
                 "exitCode": Int(inspectRes.exitCode),
-                "tail": String((inspectOK ? inspectRes.stdout : (inspectRes.stderr + "\n" + inspectRes.stdout)).suffix(600))
-            ])
+                "tail": String((inspectOK ? inspectRes.stdout : (inspectRes.stderr + "\n" + inspectRes.stdout)).suffix(1200))
+            ]
+            if !inspectOK {
+                inspectStep["failures"] = extractFailureLines(stdout: inspectRes.stdout, stderr: inspectRes.stderr)
+            }
+            steps.append(inspectStep)
         }
 
         if asJSON {
