@@ -102,10 +102,12 @@ public final class KanbanBoardBlueprint {
 
     // 120 Hz spring motion state per card + drop-slot indicator
     private var cardMotions: [String: CardMotion] = [:]
-    private var dropSlotX = Spring1D(value: 0, target: 0, stiffness: 520, damping: 38)
-    private var dropSlotY = Spring1D(value: 0, target: 0, stiffness: 520, damping: 38)
-    private var dropSlotOpacity = Spring1D(value: 0, target: 0, stiffness: 420, damping: 34)
+    private var dropSlotX = Spring1D(value: 0, target: 0, stiffness: 320, damping: 28)
+    private var dropSlotY = Spring1D(value: 0, target: 0, stiffness: 320, damping: 28)
+    private var dropSlotOpacity = Spring1D(value: 0, target: 0, stiffness: 300, damping: 26)
     private var dropSlotInitialized: Bool = false
+    private var lastDropSlotColumnID: String? = nil
+    private var lastDropSlotWidth: CGFloat = 0
     private var pendingPopInCardIDs: Set<String> = []
     private var lastBoundsPt: CGRect = .zero
     private var lastScrollXOffset: Float = 0
@@ -113,12 +115,12 @@ public final class KanbanBoardBlueprint {
 
     private static let cardHeightPt: CGFloat = 84
     private static let cardGapPt: CGFloat = 10
-    private static let posStiffness: Float = 440
-    private static let posDamping: Float = 36
-    private static let liftStiffness: Float = 480
-    private static let liftDamping: Float = 34
-    private static let tiltStiffness: Float = 260
-    private static let tiltDamping: Float = 24
+    private static let posStiffness: Float = 240
+    private static let posDamping: Float = 23
+    private static let liftStiffness: Float = 260
+    private static let liftDamping: Float = 24
+    private static let tiltStiffness: Float = 210
+    private static let tiltDamping: Float = 20
 
     public var state: BoardState { history.current }
 
@@ -277,10 +279,10 @@ public final class KanbanBoardBlueprint {
             guard var m = cardMotions[id] else { continue }
             let isDragged = (id == draggingCardID)
             if isDragged {
-                let targetTilt: Float = reduceMotion ? 0 : max(-0.055, min(0.055, Float(dragVelocityPtPerSec.x) * 0.00011))
+                let targetTilt: Float = reduceMotion ? 0 : max(-0.075, min(0.075, Float(dragVelocityPtPerSec.x) * 0.00014))
                 m.tiltRad.target = targetTilt
                 m.lift.target = 1.0
-                m.scale.target = reduceMotion ? 1.0 : 1.035
+                m.scale.target = reduceMotion ? 1.0 : 1.045
                 m.opacity.target = 1.0
             } else {
                 m.tiltRad.target = 0
@@ -366,7 +368,7 @@ public final class KanbanBoardBlueprint {
                 m.x.snap(to: Float(info.rect.minX))
                 m.y.snap(to: Float(info.rect.minY))
                 m.lift.target = 1.0
-                m.scale.target = 1.035
+                m.scale.target = 1.045
                 m.isOverlayFlight = true
                 cardMotions[cardID] = m
             } else {
@@ -375,7 +377,7 @@ public final class KanbanBoardBlueprint {
                     y: Spring1D(value: Float(info.rect.minY), target: Float(info.rect.minY), stiffness: Self.posStiffness, damping: Self.posDamping),
                     lift: Spring1D(value: 0, target: 1, stiffness: Self.liftStiffness, damping: Self.liftDamping),
                     tiltRad: Spring1D(value: 0, target: 0, stiffness: Self.tiltStiffness, damping: Self.tiltDamping),
-                    scale: Spring1D(value: 1, target: 1.035, stiffness: Self.liftStiffness, damping: Self.liftDamping),
+                    scale: Spring1D(value: 1, target: 1.045, stiffness: Self.liftStiffness, damping: Self.liftDamping),
                     opacity: Spring1D(value: 1, target: 1, stiffness: 360, damping: 32),
                     lastColumnID: info.colID,
                     isOverlayFlight: true
@@ -413,6 +415,13 @@ public final class KanbanBoardBlueprint {
         updateDropTarget(for: pointPt)
     }
 
+    private func slotOriginPt(columnID colID: String, slotIndex: Int) -> CGPoint? {
+        guard let body = columnBodyRects[colID] else { return nil }
+        let scrollOffset = CGFloat(columnScrollY[colID]?.offset ?? 0)
+        let pitch = Self.cardHeightPt + Self.cardGapPt
+        return CGPoint(x: body.minX, y: body.minY - scrollOffset + CGFloat(slotIndex) * pitch)
+    }
+
     public func handlePointerUp() {
         guard let cid = draggingCardID else { return }
         updateDropTarget(for: dragPointerPt)
@@ -420,8 +429,8 @@ public final class KanbanBoardBlueprint {
         // Preserve floating position + hand off cursor release velocity into the landing spring!
         let releaseX = Float(dragPointerPt.x - dragGrabOffsetPt.x)
         let releaseY = Float(dragPointerPt.y - dragGrabOffsetPt.y)
-        let releaseVx = Float(max(-1600, min(1600, dragVelocityPtPerSec.x))) * 0.42
-        let releaseVy = Float(max(-1600, min(1600, dragVelocityPtPerSec.y))) * 0.42
+        let releaseVx = Float(max(-1600, min(1600, dragVelocityPtPerSec.x))) * 0.45
+        let releaseVy = Float(max(-1600, min(1600, dragVelocityPtPerSec.y))) * 0.45
 
         if let targetCol = dropTargetColumnID {
             let rawIndex: Int
@@ -435,11 +444,34 @@ public final class KanbanBoardBlueprint {
             _ = moveCard(id: cid, toColumnID: targetCol, atIndex: rawIndex)
         }
 
+        // Resolve the card's committed slot origin immediately so the very first post-release
+        // step() accelerates straight toward the destination (zero 1-frame stall or backward pull).
+        var destColID: String? = nil
+        var destOrigin: CGPoint? = nil
+        for col in state.columns {
+            if let idx = col.cards.firstIndex(where: { $0.id == cid }) {
+                destColID = col.id
+                destOrigin = slotOriginPt(columnID: col.id, slotIndex: idx)
+                break
+            }
+        }
+
         if var m = cardMotions[cid] {
             m.x.value = releaseX
             m.x.velocity = releaseVx
             m.y.value = releaseY
             m.y.velocity = releaseVy
+            if let dst = destOrigin {
+                m.x.target = Float(dst.x)
+                m.y.target = Float(dst.y)
+            }
+            if let dc = destColID {
+                m.lastColumnID = dc
+            }
+            // Subtle tactile settle cushion even when dropped directly on top of the open slot
+            if let dst = destOrigin, hypot(CGFloat(releaseX) - dst.x, CGFloat(releaseY) - dst.y) < 10 {
+                m.scale.velocity = min(m.scale.velocity, -0.30)
+            }
             m.lift.target = 0
             m.scale.target = 1.0
             m.tiltRad.target = 0
@@ -671,7 +703,7 @@ public final class KanbanBoardBlueprint {
             let deltaScrollY = axis.offset - prevColScroll
             lastColumnScrollOffsets[col.id] = axis.offset
 
-            // Smoothly animated full-card drop-slot ghost in target column
+            // Smoothly animated full-card drop-slot ghost in target column (also fades out cleanly after release)
             if isDropCol && colVisible {
                 let targetSlotX = Float(bodyRect.minX)
                 let targetSlotY = Float(bodyRect.minY - CGFloat(axis.offset) + CGFloat(dropTargetIndex) * pitch)
@@ -685,15 +717,22 @@ public final class KanbanBoardBlueprint {
                     dropSlotX.target = targetSlotX
                     dropSlotY.target = targetSlotY
                 }
+                lastDropSlotColumnID = col.id
+                lastDropSlotWidth = bodyRect.width
                 dropSlotOpacity.target = 1.0
+            }
+            if colVisible && lastDropSlotColumnID == col.id {
                 let slotAlpha = max(0, min(1, dropSlotOpacity.value))
                 if slotAlpha > 0.01 {
-                    let slotRect = CGRect(x: CGFloat(dropSlotX.value), y: CGFloat(dropSlotY.value), width: bodyRect.width, height: cardH)
+                    let slotW = lastDropSlotWidth > 10 ? lastDropSlotWidth : bodyRect.width
+                    let slotRect = CGRect(x: CGFloat(dropSlotX.value), y: CGFloat(dropSlotY.value), width: slotW, height: cardH)
                     if slotRect.maxY > bodyClip.minY && slotRect.minY < bodyClip.maxY {
                         let fillCol = SIMD4<Float>(pal.accentSoft.x, pal.accentSoft.y, pal.accentSoft.z, pal.accentSoft.w * 0.85 * slotAlpha)
                         let borderCol = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.72 * slotAlpha)
                         ctx.addRect(slotRect, radiusPt: ctx.themeRadius(11), fill: fillCol, border: borderCol, borderWidthPt: 1.25, clipPt: bodyClip, layer: .baseChrome)
                     }
+                } else if draggingCardID == nil {
+                    lastDropSlotColumnID = nil
                 }
             }
 
@@ -810,14 +849,29 @@ public final class KanbanBoardBlueprint {
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: m.tiltRad.value, scale: cardScale) {
                     if lift > 0.02 {
-                        let shadAlpha = (pal.isLight ? 0.22 : 0.46) * lift
-                        ctx.addSoftShadow(cr, radiusPt: r, sigmaPt: 4 + 16 * lift, offsetYPt: 2 + 9 * lift, color: SIMD4(0, 0, 0, shadAlpha), clipPt: boundsPt, layer: .overlay)
+                        let shadAlpha = (pal.isLight ? 0.24 : 0.48) * lift
+                        ctx.addSoftShadow(cr, radiusPt: r, sigmaPt: 4 + 18 * lift, offsetYPt: 2 + 10 * lift, color: SIMD4(0, 0, 0, shadAlpha), clipPt: boundsPt, layer: .overlay)
                     } else {
                         ctx.addSoftShadow(cr, radiusPt: r, sigmaPt: 8, offsetYPt: 3, color: SIMD4(0, 0, 0, pal.isLight ? 0.10 : 0.26), clipPt: boundsPt, layer: .overlay)
                     }
                     let fill = item.isHovered ? pal.surfaceElevated : pal.surface
                     let border = (item.isFocused || item.isSelected || lift > 0.15) ? pal.accent : pal.border
-                    ctx.addRect(cr, radiusPt: r, fill: fill, border: border, borderWidthPt: 1.0 + 0.35 * lift, clipPt: boundsPt, layer: .overlay)
+                    // Smoothly crossfade lifted Liquid Glass into the resting solid surface (zero hard pop on release)
+                    let solidAlpha = max(0, min(1, 1.0 - lift * 0.72))
+                    ctx.addRect(
+                        cr,
+                        radiusPt: r,
+                        fill: SIMD4(fill.x, fill.y, fill.z, fill.w * solidAlpha),
+                        border: border,
+                        borderWidthPt: 0.75 + 0.55 * lift,
+                        clipPt: boundsPt,
+                        layer: .overlay
+                    )
+                    if lift > 0.03 {
+                        ctx.withOpacity(lift) {
+                            ctx.addLiquidGlass(cr, radiusPt: r, border: pal.accent, borderWidthPt: 1.25 * lift, strength: ctx.themeGlassStrength(0.95 * lift), layer: .overlay)
+                        }
+                    }
                     self.drawCardContents(item.card, in: cr, clipPt: boundsPt, ctx: ctx, layer: .overlay)
                 }
             }
