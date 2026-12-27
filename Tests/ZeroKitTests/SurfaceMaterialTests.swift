@@ -550,7 +550,7 @@ final class SurfaceMaterialTests: XCTestCase {
         XCTAssertEqual(msgForced, "Showing candles 99,951 to 100,000 of 100,000")
     }
 
-    // MARK: - 9. Showcase Glass Tab Live `tracksLuma` Demo & Adaptive Polarity
+    // MARK: - 9. Showcase Glass Tab 3-Mode UX & Exaggerated Live `tracksLuma` Vibrancy Pill Demo
 
     func testShowcaseGlassTabTracksBehindWindowLumaDemoAndAdaptivePolarity() throws {
         let controller = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
@@ -558,31 +558,68 @@ final class SurfaceMaterialTests: XCTestCase {
         let harness = try ZeroKitTestHarness(controller: controller, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false)
         controller.canvasView = harness.canvasView
 
-        // Cycle Desktop Glass on -> turns on tracksBehindWindowLuma and exposes live HUD + toggle
-        controller.handleAction(id: "btn_cycle_desktop_glass", pointPt: .zero, modifiers: [], clickCount: 1)
-        XCTAssertEqual(controller.desktopBackdropPreset, 1)
-        XCTAssertTrue(harness.canvasView.tracksBehindWindowLuma)
+        // 1. Default Photo Glass mode is opaque with clean 3-mode segmented tabs
+        let photoFrame = try harness.renderFrame()
+        XCTAssertEqual(controller.glassLabMode, .photo)
+        XCTAssertEqual(harness.canvasView.behindWindowMode, .opaque)
+        XCTAssertNotNil(photoFrame.scene.hitRegions.first(where: { $0.id == "btn_glass_mode_photo" }))
+        XCTAssertNotNil(photoFrame.scene.hitRegions.first(where: { $0.id == "btn_glass_mode_desktop" }))
+        XCTAssertNotNil(photoFrame.scene.hitRegions.first(where: { $0.id == "btn_glass_mode_luma" }))
 
-        // Bright behind-window luma (0.88) flips adaptiveGlassIsLight -> true in Dark Mode
+        // 2. Switch directly to Luma Vibrancy tab -> mounts behind-window SurfaceMaterial + enables tracksBehindWindowLuma
+        let lumaTabClick = try harness.click(id: "btn_glass_mode_luma")
+        XCTAssertTrue(lumaTabClick.dispatched)
+        XCTAssertEqual(controller.glassLabMode, .lumaVibrancy)
+        XCTAssertTrue(harness.canvasView.tracksBehindWindowLuma)
+        if case .material(let mat) = harness.canvasView.behindWindowMode {
+            XCTAssertEqual(mat.luminosityBlend, .plusLighter, "Dark backdrop starts with plusLighter behind-window vibrancy")
+        } else {
+            XCTFail("Expected .material behind-window mode in Luma Vibrancy tab, got \(harness.canvasView.behindWindowMode)")
+        }
+
+        // 3. Bright behind-window luma (0.88) flips adaptiveGlassIsLight -> true and dramatically adapts Hero Pill + HUD
         harness.canvasView.setExternalBehindWindowLuma(0.88)
         let brightFrame = try harness.renderFrame()
         XCTAssertTrue(harness.canvasView.renderContext.adaptiveGlassIsLight)
         XCTAssertNotNil(brightFrame.scene.namedRectsPt["lab2_tracks_luma_hud"])
+        XCTAssertNotNil(brightFrame.scene.namedRectsPt["lab2_luma_hero_pill"])
+        XCTAssertNotNil(brightFrame.scene.namedRectsPt["lab2_luma_static_pill"])
+
+        let heroClick = try harness.click(id: "luma_hero_pill")
+        XCTAssertTrue(heroClick.dispatched)
+        XCTAssertEqual(controller.lumaHeroPillClicks, 1)
+
         let toggleRegion = try XCTUnwrap(brightFrame.scene.hitRegions.first(where: { $0.id == "btn_toggle_tracks_luma" }))
         let toggleDiag = brightFrame.scene.diagnoseClick(at: CGPoint(x: toggleRegion.rectPt.midX, y: toggleRegion.rectPt.midY), intendedTargetID: "btn_toggle_tracks_luma")
         XCTAssertTrue(toggleDiag.reachable, "Luma toggle pill must be directly clickable (got \(toggleDiag))")
         let imgBright = brightFrame.image
 
-        // Dark behind-window luma (0.12) flips adaptiveGlassIsLight -> false and visibly adapts cutout card ink
+        // 4. Dark behind-window luma (0.12) flips adaptiveGlassIsLight -> false with unmistakable visual contrast shift
         harness.canvasView.setExternalBehindWindowLuma(0.12)
         let imgDark = try harness.renderFrame().image
         XCTAssertFalse(harness.canvasView.renderContext.adaptiveGlassIsLight)
-        XCTAssertGreaterThan(PixelOracle.meanAbsoluteError(between: imgBright, and: imgDark) ?? 0, 0.001, "Adaptive cutout card & luma HUD must visibly respond to bright vs dark behind-window luma")
+        let mae = PixelOracle.meanAbsoluteError(between: imgBright, and: imgDark) ?? 0
+        XCTAssertGreaterThan(mae, 0.01, "Exaggerated Adaptive Vibrancy Pill & HUD must produce an unmistakable visual shift between bright and dark luma (got MAE=\(mae))")
 
-        // Real synthetic click on `btn_toggle_tracks_luma` disables tracksBehindWindowLuma cleanly
+        // 5. Auto Sweep mode renders in-window luminance sweep & steps smoothly
+        let sweepClick = try harness.click(id: "btn_luma_demo_source")
+        XCTAssertTrue(sweepClick.dispatched)
+        XCTAssertTrue(controller.lumaDemoAutoSweep)
+        XCTAssertTrue(controller.step(dt: 1.0 / 60.0, viewportPt: CGSize(width: 1280, height: 820), now: 1.0))
+        let sweepFrame = try harness.renderFrame()
+        XCTAssertNotNil(sweepFrame.scene.namedRectsPt["lab2_luma_hero_pill"])
+
+        // 6. Toggle back to Live Desktop + disable tracksLuma cleanly via synthetic click
+        _ = try harness.click(id: "btn_luma_demo_source")
+        XCTAssertFalse(controller.lumaDemoAutoSweep)
         let clickRes = try harness.click(id: "btn_toggle_tracks_luma")
         XCTAssertTrue(clickRes.dispatched)
         XCTAssertFalse(controller.tracksBehindWindowLumaEnabled)
+        XCTAssertFalse(harness.canvasView.tracksBehindWindowLuma)
+
+        // 7. Switching away from Glass tab restores opaque behind-window mode cleanly
+        controller.switchTab(.resizeDuel)
+        XCTAssertEqual(harness.canvasView.behindWindowMode, .opaque)
         XCTAssertFalse(harness.canvasView.tracksBehindWindowLuma)
     }
 }

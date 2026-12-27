@@ -168,6 +168,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 )
             }
             canvasView?.renderHooks = hooks
+            canvasView?.onBehindWindowLumaChanged = { [weak self] luma, isLight in
+                guard let self else { return }
+                self.handleLiveBehindWindowLumaUpdate(luma: luma, isLight: isLight)
+            }
             if let dev = canvasView?.compositor.device, lab14Canvas.gpuBackdropEnabled {
                 _ = canvasGPUWave.warmUp(device: dev)
             }
@@ -285,8 +289,27 @@ public final class ShowcaseController: ZeroKitPageController {
     /// Optional live override from Settings → Appearance → Liquid Glass Tint (`nil` follows macOS System Settings).
     public var glassTintOverride: Float? = nil
     public var isVideoPlaying: Bool = true
-    public var desktopBackdropPreset: Int = 0 // 0 = Opaque, 1 = Public Desktop Glass, 2 = Private CABackdropLayer
+    public enum GlassLabMode: String, CaseIterable, Sendable {
+        case photo = "Photo Glass"
+        case desktop = "Desktop Glass"
+        case lumaVibrancy = "Luma Vibrancy"
+    }
+    public var glassLabMode: GlassLabMode = .photo
+    public var desktopBackdropPreset: Int = 0 // 0 = Opaque/Photo, 1 = Public NSGlassEffectView, 2 = Private CABackdropLayer, 3 = Luma-Driven SurfaceMaterial
+    public var desktopGlassUsesCABackdrop: Bool = true
     public var tracksBehindWindowLumaEnabled: Bool = true
+    public var lumaDemoExaggerated: Bool = true
+    public var lumaDemoAutoSweep: Bool = false
+    public var lumaSweepPhase: Float = 0.0
+    public var lumaHeroPillClicks: Int = 0
+    private var lumaAnimCurrent: Float = 0.15
+    private var lumaAnimTarget: Float = 0.15
+    private var polarityAnimCurrent: Float = 0.0
+    private var polarityAnimTarget: Float = 0.0
+    private var lumaAnimInitialized: Bool = false
+    private var lastAppliedLumaMaterialPolarity: Bool? = nil
+    private var lastAppliedLumaMaterialBucket: Int? = nil
+    private var lastAppliedLumaMaterialExaggerated: Bool? = nil
     public var caBackdropBlurRadius: CGFloat = 26.0
     public var caBackdropSaturation: CGFloat = 1.75
 
@@ -459,10 +482,40 @@ public final class ShowcaseController: ZeroKitPageController {
             if duelHover.step(dt: dt) { active = true }
         case .liquidGlassMedia:
             if glassHover.step(dt: dt) { active = true }
-            if isVideoPlaying && glassSceneIndex == 4 && (now - lastVideoUpdate) >= (1.0 / 32.0) {
+            if glassLabMode == .photo && isVideoPlaying && glassSceneIndex == 4 && (now - lastVideoUpdate) >= (1.0 / 32.0) {
                 lastVideoUpdate = now
                 videoPhase += 0.055
                 updateProceduralVideoFrame()
+            }
+            if glassLabMode == .lumaVibrancy {
+                if lumaDemoAutoSweep {
+                    lumaSweepPhase += dt * 0.92
+                    if lumaSweepPhase > Float.pi * 2.0 {
+                        lumaSweepPhase -= Float.pi * 2.0
+                    }
+                    let sweepLuma = 0.5 - 0.48 * cos(lumaSweepPhase)
+                    if tracksBehindWindowLumaEnabled {
+                        canvasView?.setExternalBehindWindowLuma(sweepLuma)
+                    }
+                    active = true
+                }
+                if lumaAnimInitialized {
+                    let k = 1.0 - exp(-min(0.05, max(0.001, dt)) * 13.5)
+                    let dLuma = lumaAnimTarget - lumaAnimCurrent
+                    if abs(dLuma) > 0.0015 {
+                        lumaAnimCurrent += dLuma * k
+                        active = true
+                    } else {
+                        lumaAnimCurrent = lumaAnimTarget
+                    }
+                    let dPol = polarityAnimTarget - polarityAnimCurrent
+                    if abs(dPol) > 0.0015 {
+                        polarityAnimCurrent += dPol * k
+                        active = true
+                    } else {
+                        polarityAnimCurrent = polarityAnimTarget
+                    }
+                }
             }
         case .virtualFeedPinch:
             if isListsScrollTestRunning {
@@ -1551,17 +1604,57 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
-    // MARK: - Tab 4: Liquid Glass — Full-Bleed Photography + Side-by-Side macOS Glass Parity & True Randomized Blind Test
+    // MARK: - Tab 4: Liquid Glass — Photo Glass, Desktop Glass & Live Luma Vibrancy Showcase
 
     private func buildLiquidGlassLab(ctx: RenderContext, rect: CGRect, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
-        if glassSceneIndex == 4 && cachedVideoFrame == nil {
+        if glassLabMode == .photo && glassSceneIndex == 4 && cachedVideoFrame == nil {
             updateProceduralVideoFrame()
         }
 
         let pad: CGFloat = 18
         let topControls = CGRect(x: rect.minX + pad, y: rect.minY + 4, width: rect.width - pad * 2, height: 34)
 
-        // Left: Curated high-frequency photography scenes + Live Motion
+        // Left: Clean 3-mode segmented switcher (zero mystery cycling!)
+        let modeSpecs: [(mode: GlassLabMode, id: String, label: String, symbol: String, width: CGFloat)] = [
+            (.photo, "btn_glass_mode_photo", "Photo Glass", "photo.on.rectangle.angled", 116),
+            (.desktop, "btn_glass_mode_desktop", "Desktop Glass", "macwindow.on.rectangle", 128),
+            (.lumaVibrancy, "btn_glass_mode_luma", "Luma Vibrancy", "sun.max.fill", 128)
+        ]
+        let segGap: CGFloat = 4
+        let segPad: CGFloat = 3
+        let segTotalW = modeSpecs.reduce(CGFloat(0)) { $0 + $1.width } + segGap * CGFloat(modeSpecs.count - 1) + segPad * 2
+        let segContainer = CGRect(x: topControls.minX, y: topControls.minY + 1, width: segTotalW, height: 32)
+        ctx.addRect(
+            segContainer,
+            radiusPt: 16,
+            fill: ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.06) : SIMD4<Float>(1, 1, 1, 0.07),
+            border: ctx.palette.border,
+            borderWidthPt: 0.75,
+            layer: .glassChrome
+        )
+        var sx = segContainer.minX + segPad
+        for spec in modeSpecs {
+            let isSel = (glassLabMode == spec.mode)
+            let btnRect = CGRect(x: sx, y: segContainer.minY + 2, width: spec.width, height: 28)
+            ctx.eraButton(
+                id: spec.id,
+                rect: btnRect,
+                label: spec.label,
+                symbol: spec.symbol,
+                style: isSel ? .accent : .subtle,
+                isSelected: isSel,
+                isHovered: hoveredID == spec.id,
+                role: .tab,
+                groupID: "glass_mode_tabs",
+                fontSizePt: 11.5,
+                radiusPt: 14,
+                layer: .glassChrome,
+                zOrder: 62
+            )
+            sx += spec.width + segGap
+        }
+
+        // Right: Mode-specific controls ONLY (no dead buttons from other modes!)
         let sceneSpec: [(title: String, file: String?)] = [
             ("Reinefjord Twilight", "02_alpine_dusk.jpg"),
             ("Optical Caustics", "07_color_prism.jpg"),
@@ -1570,34 +1663,107 @@ public final class ShowcaseController: ZeroKitPageController {
             ("Live Motion", nil)
         ]
         let curScene = sceneSpec[glassSceneIndex % sceneSpec.count]
-        let sceneBtnW: CGFloat = 152
-        ctx.eraButton(id: "glass_cycle_scene", rect: CGRect(x: topControls.minX, y: topControls.minY + 2, width: sceneBtnW, height: 30), label: curScene.title, symbol: "photo.on.rectangle.angled", style: .glass, isHovered: hoveredID == "glass_cycle_scene", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        let hasNativeLiquidGlass: Bool = {
+            if #available(macOS 26.0, *) { return true }
+            return false
+        }()
 
-        var cx = topControls.minX + sceneBtnW + 8
-        if glassSceneIndex == 4 {
-            let playW: CGFloat = 86
-            ctx.eraButton(id: "btn_toggle_video", rect: CGRect(x: cx, y: topControls.minY + 2, width: playW, height: 30), label: isVideoPlaying ? "Pause" : "Play", symbol: isVideoPlaying ? "pause.fill" : "play.fill", style: .glass, isSelected: isVideoPlaying, isHovered: hoveredID == "btn_toggle_video", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
-            cx += playW + 8
-        }
+        var rightX = topControls.maxX
+        switch glassLabMode {
+        case .photo:
+            if hasNativeLiquidGlass {
+                let blindW: CGFloat = 122
+                let blindRect = CGRect(x: rightX - blindW, y: topControls.minY + 2, width: blindW, height: 30)
+                ctx.eraButton(
+                    id: "btn_toggle_glass_blind",
+                    rect: blindRect,
+                    label: glassBlindTest ? (glassBlindRevealed ? "New Blind Test" : "Reveal Labels") : "Blind Test",
+                    symbol: glassBlindTest ? "eye" : "eye.slash",
+                    style: glassBlindTest ? .accent : .glass,
+                    isSelected: glassBlindTest,
+                    isHovered: hoveredID == "btn_toggle_glass_blind",
+                    role: .toggle,
+                    fontSizePt: 11.5,
+                    radiusPt: 15,
+                    layer: .glassChrome,
+                    zOrder: 60
+                )
+                rightX = blindRect.minX - 8
+            }
+            if glassSceneIndex == 4 {
+                let playW: CGFloat = 84
+                let playRect = CGRect(x: rightX - playW, y: topControls.minY + 2, width: playW, height: 30)
+                ctx.eraButton(
+                    id: "btn_toggle_video",
+                    rect: playRect,
+                    label: isVideoPlaying ? "Pause" : "Play",
+                    symbol: isVideoPlaying ? "pause.fill" : "play.fill",
+                    style: .glass,
+                    isSelected: isVideoPlaying,
+                    isHovered: hoveredID == "btn_toggle_video",
+                    fontSizePt: 11.5,
+                    radiusPt: 15,
+                    layer: .glassChrome,
+                    zOrder: 60
+                )
+                rightX = playRect.minX - 8
+            }
+            let sceneBtnW: CGFloat = 152
+            let sceneRect = CGRect(x: rightX - sceneBtnW, y: topControls.minY + 2, width: sceneBtnW, height: 30)
+            ctx.eraButton(
+                id: "glass_cycle_scene",
+                rect: sceneRect,
+                label: curScene.title,
+                symbol: "photo",
+                style: .glass,
+                isHovered: hoveredID == "glass_cycle_scene",
+                fontSizePt: 11.5,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+            rightX = sceneRect.minX - 10
 
-        // Right: Desktop Glass (+ optional CA blur) + True Randomized Blind Test (when native glass is available & Desktop Glass off)
-        let desktopLabel: String = switch desktopBackdropPreset {
-        case 1: "Desktop: Public"
-        case 2: "CABackdrop (\(Int(caBackdropBlurRadius))pt)"
-        default: "Desktop Glass"
-        }
-        let deskW: CGFloat = desktopBackdropPreset == 2 ? 156 : 128
-        let deskRect = CGRect(x: topControls.maxX - deskW, y: topControls.minY + 2, width: deskW, height: 30)
-        ctx.eraButton(id: "btn_cycle_desktop_glass", rect: deskRect, label: desktopLabel, symbol: desktopBackdropPreset == 0 ? "macwindow" : "macwindow.on.rectangle", style: desktopBackdropPreset == 0 ? .glass : .accent, isSelected: desktopBackdropPreset != 0, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        case .desktop:
+            let backendW: CGFloat = 148
+            let backendRect = CGRect(x: rightX - backendW, y: topControls.minY + 2, width: backendW, height: 30)
+            ctx.eraButton(
+                id: "btn_toggle_desktop_backend",
+                rect: backendRect,
+                label: desktopGlassUsesCABackdrop ? "Engine: CABackdrop" : "Engine: Public API",
+                symbol: "macwindow",
+                style: .glass,
+                isHovered: hoveredID == "btn_toggle_desktop_backend",
+                fontSizePt: 11,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+            rightX = backendRect.minX - 8
+            if desktopGlassUsesCABackdrop {
+                let blurW: CGFloat = 88
+                let blurRect = CGRect(x: rightX - blurW, y: topControls.minY + 2, width: blurW, height: 30)
+                ctx.eraButton(
+                    id: "btn_cycle_ca_blur",
+                    rect: blurRect,
+                    label: "Blur \(Int(caBackdropBlurRadius))pt",
+                    style: .glass,
+                    isHovered: hoveredID == "btn_cycle_ca_blur",
+                    fontSizePt: 11,
+                    radiusPt: 15,
+                    layer: .glassChrome,
+                    zOrder: 60
+                )
+                rightX = blurRect.minX - 8
+            }
 
-        var rightX = deskRect.minX - 8
-        if desktopBackdropPreset != 0 {
-            let lumaW: CGFloat = 108
+        case .lumaVibrancy:
+            let lumaW: CGFloat = 104
             let lumaRect = CGRect(x: rightX - lumaW, y: topControls.minY + 2, width: lumaW, height: 30)
             ctx.eraButton(
                 id: "btn_toggle_tracks_luma",
                 rect: lumaRect,
-                label: tracksBehindWindowLumaEnabled ? "Luma: Live" : "Luma: Off",
+                label: tracksBehindWindowLumaEnabled ? "Luma: On" : "Luma: Off",
                 symbol: tracksBehindWindowLumaEnabled ? "sun.max.fill" : "sun.min",
                 style: tracksBehindWindowLumaEnabled ? .accent : .glass,
                 isSelected: tracksBehindWindowLumaEnabled,
@@ -1609,48 +1775,76 @@ public final class ShowcaseController: ZeroKitPageController {
                 zOrder: 60
             )
             rightX = lumaRect.minX - 8
-        }
-        if desktopBackdropPreset == 2 {
-            let blurW: CGFloat = 86
-            let blurRect = CGRect(x: rightX - blurW, y: topControls.minY + 2, width: blurW, height: 30)
-            ctx.eraButton(id: "btn_cycle_ca_blur", rect: blurRect, label: "Blur \(Int(caBackdropBlurRadius))pt", style: .glass, isHovered: hoveredID == "btn_cycle_ca_blur", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
-            rightX = blurRect.minX - 8
+
+            let intW: CGFloat = 122
+            let intRect = CGRect(x: rightX - intW, y: topControls.minY + 2, width: intW, height: 30)
+            ctx.eraButton(
+                id: "btn_luma_demo_intensity",
+                rect: intRect,
+                label: lumaDemoExaggerated ? "Exaggerated" : "Subtle",
+                symbol: lumaDemoExaggerated ? "dial.high.fill" : "dial.low",
+                style: lumaDemoExaggerated ? .accent : .glass,
+                isSelected: lumaDemoExaggerated,
+                isHovered: hoveredID == "btn_luma_demo_intensity",
+                role: .toggle,
+                fontSizePt: 11,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+            rightX = intRect.minX - 8
+
+            let srcW: CGFloat = 126
+            let srcRect = CGRect(x: rightX - srcW, y: topControls.minY + 2, width: srcW, height: 30)
+            ctx.eraButton(
+                id: "btn_luma_demo_source",
+                rect: srcRect,
+                label: lumaDemoAutoSweep ? "Auto Sweep" : "Live Desktop",
+                symbol: lumaDemoAutoSweep ? "waveform.path.ecg" : "macwindow.on.rectangle",
+                style: lumaDemoAutoSweep ? .accent : .glass,
+                isSelected: lumaDemoAutoSweep,
+                isHovered: hoveredID == "btn_luma_demo_source",
+                role: .toggle,
+                fontSizePt: 11,
+                radiusPt: 15,
+                layer: .glassChrome,
+                zOrder: 60
+            )
+            rightX = srcRect.minX - 10
         }
 
-        let hasNativeLiquidGlass: Bool = {
-            if #available(macOS 26.0, *) { return true }
-            return false
-        }()
-        let canRunBlindTest = (desktopBackdropPreset == 0) && hasNativeLiquidGlass
-        if canRunBlindTest {
-            let blindW: CGFloat = 122
-            let blindRect = CGRect(x: rightX - blindW, y: topControls.minY + 2, width: blindW, height: 30)
-            ctx.eraButton(id: "btn_toggle_glass_blind", rect: blindRect, label: glassBlindTest ? (glassBlindRevealed ? "New Blind Test" : "Reveal Labels") : "Blind Test", symbol: glassBlindTest ? "eye" : "eye.slash", style: glassBlindTest ? .accent : .glass, isSelected: glassBlindTest, isHovered: hoveredID == "btn_toggle_glass_blind", role: .toggle, fontSizePt: 11.5, radiusPt: 15, layer: .glassChrome, zOrder: 60)
-            rightX = blindRect.minX - 10
-        }
-
-        // Concise 1-line instruction in the toolbar (zero buried headlines, zero shader jargon!)
-        let instAvail = rightX - cx - 8
-        if instAvail > 160 {
+        // Concise 1-line instruction in the toolbar if room permits
+        let instAvail = rightX - segContainer.maxX - 14
+        if instAvail > 170 {
             let inst: String
-            if desktopBackdropPreset != 0 {
-                inst = "Drag the cutout card or move the window over other apps to look through to live macOS desktop glass."
-            } else if glassBlindTest {
-                inst = glassBlindOutcomeText ?? "Which card is Apple's native Liquid Glass? Pick Surface A or B."
-            } else {
-                inst = "Drag the ZeroKit glass card across the photograph."
+            switch glassLabMode {
+            case .photo:
+                inst = glassBlindTest
+                    ? (glassBlindOutcomeText ?? "Which card is Apple's native Liquid Glass? Pick Surface A or B.")
+                    : "Drag the ZeroKit glass card across the photograph."
+            case .desktop:
+                inst = "Drag the card to punch a live window straight through to macOS desktop glass."
+            case .lumaVibrancy:
+                inst = lumaDemoAutoSweep
+                    ? "Sweeping backdrop luma 0.00 → 1.00 to showcase live vibrancy polarity."
+                    : "Move this window over bright vs. dark apps to watch the pill adapt live."
             }
-            let instCol = (glassBlindTest && glassBlindRevealed) ? ctx.palette.good : ctx.palette.textSecondary
-            ctx.drawText(inst, xPt: Float(cx + 4), yPt: Float(topControls.minY + 11), role: (glassBlindTest && glassBlindRevealed) ? .semibold : .regular, sizePt: 11.5, color: instCol, maxWidthPt: instAvail, layer: .glassChrome)
+            let instCol = (glassLabMode == .photo && glassBlindTest && glassBlindRevealed) ? ctx.palette.good : ctx.palette.textSecondary
+            ctx.drawText(inst, xPt: Float(segContainer.maxX + 12), yPt: Float(topControls.minY + 11), role: (glassLabMode == .photo && glassBlindTest && glassBlindRevealed) ? .semibold : .regular, sizePt: 11.5, color: instCol, maxWidthPt: instAvail, layer: .glassChrome)
         }
 
-        // Full-bleed edge-to-edge high-frequency real photography stage!
+        // Full-bleed stage
         let stage = CGRect(x: rect.minX + pad, y: topControls.maxY + 10, width: rect.width - pad * 2, height: max(260, rect.maxY - topControls.maxY - 12))
         lastGlassStageRect = stage
         ctx.recordNamedRect("lab2_glass_stage", rectPt: stage)
 
+        if glassLabMode == .lumaVibrancy {
+            buildLumaVibrancyStage(ctx: ctx, stage: stage, hoveredID: hoveredID)
+            return
+        }
+
         let dev = canvasView?.compositor.device
-        if desktopBackdropPreset == 0 {
+        if glassLabMode == .photo {
             let photoTex = curScene.file.flatMap { ShowcasePhotoLibrary.shared.texture(named: $0, device: dev) }
             ctx.addCard(
                 stage,
@@ -1665,8 +1859,8 @@ public final class ShowcaseController: ZeroKitPageController {
                 layer: .cards
             )
         } else {
-            // Solid opaque Metal surface with subtle architectural dot grid so the punched SDF cutout
-            // starkly reveals real behind-window macOS desktop glass strictly inside the draggable card!
+            // Desktop Glass mode: clean solid Metal canvas with subtle architectural dot grid so the
+            // punched SDF cutout card starkly reveals live macOS behind-window desktop glass.
             let stageFill = ctx.palette.isLight
                 ? SIMD4<Float>(0.915, 0.922, 0.940, 1.0)
                 : SIMD4<Float>(0.082, 0.088, 0.102, 1.0)
@@ -1684,71 +1878,18 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 gy += stepPt
             }
-            let hint = tracksBehindWindowLumaEnabled
-                ? "Drag this window over bright vs. dark apps — CABackdropLayer.tracksLuma adapts Metal ink & scrim live (0 TCC)"
-                : "Opaque Metal canvas · drag the card below to punch a live window into your macOS desktop"
+            let hint = desktopGlassUsesCABackdrop
+                ? "Opaque Metal canvas · drag the card below to punch a 1-NSView CABackdropLayer window to your desktop"
+                : "Opaque Metal canvas · drag the card below to punch through to Apple's public NSGlassEffectView"
             let hw = Float(ctx.atlas.measureWidth(text: hint, role: .medium, sizePt: 12))
             ctx.drawText(hint, xPt: Float(stage.midX) - hw * 0.5, yPt: Float(stage.minY + 22), role: .medium, sizePt: 12, color: ctx.palette.textSecondary, maxWidthPt: max(200, stage.width - 36), layer: .baseChrome)
-
-            // Live WindowServer `tracksLuma` telemetry bar pinned cleanly at bottom of the stage
-            let hudW = min(690, max(300, stage.width - 36))
-            let hudH: CGFloat = 40
-            let hudRect = CGRect(x: round(stage.midX - hudW * 0.5), y: round(stage.maxY - hudH - 14), width: hudW, height: hudH)
-            ctx.recordNamedRect("lab2_tracks_luma_hud", rectPt: hudRect)
-            ctx.addRect(hudRect, radiusPt: 12, fill: ctx.palette.surfaceElevated, border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: stage, layer: .baseChrome)
-
-            let liveLuma = ctx.behindWindowLuma
-            let lumaActive = tracksBehindWindowLumaEnabled
-            let lumaDotCol: SIMD4<Float> = !lumaActive
-                ? ctx.palette.textMuted
-                : (liveLuma != nil ? ctx.palette.good : ctx.palette.accent)
-            ctx.addRect(CGRect(x: hudRect.minX + 12, y: hudRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: lumaDotCol, clipPt: hudRect, layer: .baseChrome)
-
-            let lumaValStr = liveLuma.map { String(format: "Luma %.2f", $0) } ?? (lumaActive ? "Luma --" : "Luma Off")
-            ctx.drawText(lumaValStr, xPt: Float(hudRect.minX + 26), yPt: Float(hudRect.midY - 7), role: .monoMedium, sizePt: 11.5, color: ctx.palette.textPrimary, clipPt: hudRect, layer: .baseChrome)
-
-            // Visual 0.0 -> 1.0 luminance bar with 0.46 / 0.58 hysteresis thresholds
-            let meterX = hudRect.minX + 106
-            let meterW = max(72, min(190, hudRect.width - 430))
-            if hudRect.width >= 480 {
-                let meterRect = CGRect(x: meterX, y: hudRect.midY - 4, width: meterW, height: 8)
-                ctx.addRect(meterRect, radiusPt: 4, fill: SIMD4<Float>(0.10, 0.11, 0.14, 1.0), border: ctx.palette.border, borderWidthPt: 0.5, clipPt: hudRect, layer: .baseChrome)
-                // Smooth luminance ramp inside the meter track (dark -> midtone -> bright)
-                let segs = 12
-                let segW = meterRect.width / CGFloat(segs)
-                for s in 0..<segs {
-                    let t = Float(s) / Float(segs - 1)
-                    let g = 0.08 + t * 0.86
-                    let sr = CGRect(x: meterRect.minX + CGFloat(s) * segW, y: meterRect.minY, width: segW + 0.5, height: meterRect.height)
-                    ctx.addRect(sr, radiusPt: (s == 0 || s == segs - 1) ? 4 : 0, fill: SIMD4<Float>(g, g, g + 0.02 * (1 - t), 0.95), clipPt: meterRect, layer: .baseChrome)
-                }
-                // Hysteresis threshold ticks (0.46 light->dark, 0.58 dark->light)
-                let tick46X = meterRect.minX + meterRect.width * 0.46
-                let tick58X = meterRect.minX + meterRect.width * 0.58
-                ctx.addRect(CGRect(x: tick46X, y: meterRect.minY - 2, width: 1.5, height: 12), radiusPt: 0.75, fill: SIMD4<Float>(1, 1, 1, 0.65), clipPt: hudRect, layer: .baseChrome)
-                ctx.addRect(CGRect(x: tick58X, y: meterRect.minY - 2, width: 1.5, height: 12), radiusPt: 0.75, fill: SIMD4<Float>(0, 0, 0, 0.65), clipPt: hudRect, layer: .baseChrome)
-                if let lv = liveLuma {
-                    let kx = meterRect.minX + meterRect.width * CGFloat(max(0, min(1, lv)))
-                    let knobR = CGRect(x: kx - 5, y: meterRect.midY - 5, width: 10, height: 10)
-                    ctx.addRect(knobR, radiusPt: 5, fill: ctx.palette.accent, border: SIMD4<Float>(1, 1, 1, 0.92), borderWidthPt: 1.5, clipPt: hudRect, layer: .baseChrome)
-                }
-            }
-
-            let isLightAdaptive = lumaActive ? ctx.adaptiveGlassIsLight : ctx.isLightMode
-            let polLabel = isLightAdaptive ? "Light Backdrop" : "Dark Backdrop"
-            let vibLabel = ctx.adaptiveGlassVibrancy().vibrancy == .plusDarker ? "plusDarker" : "plusLighter"
-            let boostPct = Int((ctx.adaptiveMidtoneContrastBoost * 100.0).rounded())
-            let summary = "\(polLabel) · \(vibLabel) · Midtone +\(boostPct)%"
-            let sumW = Float(ctx.atlas.measureWidth(text: summary, role: .mono, sizePt: 10.5))
-            let sumX = max(Float(meterX + meterW + 12), Float(hudRect.maxX) - sumW - 14)
-            ctx.drawText(summary, xPt: sumX, yPt: Float(hudRect.midY - 6.5), role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: max(80, hudRect.maxX - CGFloat(sumX) - 10), clipPt: hudRect, layer: .baseChrome)
         }
 
         // Side-by-side Liquid Glass comparison floating cleanly over the photograph!
         // Exact unrounded formula matches SwiftUI Auto Layout (0.48*W - 44.16 capped at 440, centerY + 34).
-        let isLiveAB = showNativeGlassAB && hostWindow != nil && desktopBackdropPreset == 0
+        let isLiveAB = showNativeGlassAB && hostWindow != nil && glassLabMode == .photo
         lastGlassCardIsLiveAB = isLiveAB
-        let isBlindActive = glassBlindTest && !glassBlindRevealed && desktopBackdropPreset == 0 && hasNativeLiquidGlass
+        let isBlindActive = glassBlindTest && !glassBlindRevealed && glassLabMode == .photo && hasNativeLiquidGlass
         let cardW = min(440, (stage.width - 56) * 0.48)
         let cardH: CGFloat = 196
         let baseY = stage.midY - cardH * 0.5
@@ -1762,9 +1903,8 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let baseLeftX: CGFloat
         if isLiveAB {
-            // In randomized Blind Test, ZeroKit can sit on LEFT (!glassBlindSwapped) OR RIGHT (glassBlindSwapped)!
             baseLeftX = (glassBlindTest && glassBlindSwapped) ? (stage.midX + 14) : (stage.midX - cardW - 14)
-        } else if hostWindow == nil && desktopBackdropPreset == 0 {
+        } else if hostWindow == nil && glassLabMode == .photo {
             baseLeftX = stage.midX - cardW - 14
         } else {
             baseLeftX = stage.midX - cardW * 0.5
@@ -1772,14 +1912,14 @@ public final class ShowcaseController: ZeroKitPageController {
         let baseCardRect = CGRect(x: baseLeftX, y: baseY, width: cardW, height: cardH)
         lastGlassBaseCardRect = baseCardRect
 
-        // Clamp drag strictly inside the card's valid bounds (never leaves stage, never overlaps Apple's card!)
+        // Clamp drag strictly inside the card's valid bounds
         let dragAllowed = !isBlindActive
         let effectiveOff: CGPoint
         if dragAllowed {
             let minXBound: CGFloat = (isLiveAB && glassBlindTest && glassBlindSwapped) ? (stage.midX + 10) : (stage.minX + 14)
             let maxXBound: CGFloat = (isLiveAB && !(glassBlindTest && glassBlindSwapped)) ? (stage.midX - cardW - 10) : (stage.maxX - cardW - 14)
             let minYBound = stage.minY + 14
-            let maxYBound = stage.maxY - cardH - (desktopBackdropPreset != 0 ? 64 : 14)
+            let maxYBound = stage.maxY - cardH - 14
             let clampedX = min(maxXBound, max(minXBound, baseCardRect.minX + glassCardOffset.x))
             let clampedY = min(maxYBound, max(minYBound, baseCardRect.minY + glassCardOffset.y))
             effectiveOff = CGPoint(x: clampedX - baseCardRect.minX, y: clampedY - baseCardRect.minY)
@@ -1793,21 +1933,10 @@ public final class ShowcaseController: ZeroKitPageController {
         lastGlassCardRect = deckRect
         ctx.recordNamedRect("lab2_liquid_glass_deck", rectPt: deckRect)
 
-        ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.22), layer: desktopBackdropPreset != 0 ? .cardOverlays : .glassChrome)
-        if desktopBackdropPreset != 0 {
+        ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.22), layer: glassLabMode == .desktop ? .cardOverlays : .glassChrome)
+        if glassLabMode == .desktop {
             ctx.addBehindWindowCutout(deckRect, radiusPt: 24, opacity: 1.0)
-            let cutoutIsLight = tracksBehindWindowLumaEnabled ? ctx.adaptiveGlassIsLight : ctx.isLightMode
-            // When `tracksLuma` detects a mid-tone backdrop (~0.50) or polarity inversion, apply a subtle
-            // adaptive veil so Metal typography stays crisp over any desktop window beneath.
-            if tracksBehindWindowLumaEnabled {
-                let boost = ctx.adaptiveMidtoneContrastBoost
-                let veilAlpha: Float = 0.06 + boost * 0.22
-                let veilCol = cutoutIsLight
-                    ? SIMD4<Float>(1.0, 1.0, 1.0, veilAlpha)
-                    : SIMD4<Float>(0.04, 0.05, 0.08, veilAlpha)
-                ctx.addRect(deckRect, radiusPt: 24, fill: veilCol, layer: .glassChrome)
-            }
-            // Outer subtle bevel + crisp luminous glass rim adapting to live behind-window polarity
+            let cutoutIsLight = ctx.isLightMode
             ctx.addRect(
                 deckRect.insetBy(dx: -0.5, dy: -0.5),
                 radiusPt: 24.5,
@@ -1830,10 +1959,10 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let surfaceLetter = (glassBlindTest && glassBlindSwapped) ? "B" : "A"
         let deckTitle: String
-        if desktopBackdropPreset == 1 {
-            deckTitle = "Desktop Glass (Public API)"
-        } else if desktopBackdropPreset == 2 {
-            deckTitle = "Desktop CABackdrop (\(Int(caBackdropBlurRadius))pt)"
+        if glassLabMode == .desktop {
+            deckTitle = desktopGlassUsesCABackdrop
+                ? "Desktop CABackdrop (\(Int(caBackdropBlurRadius))pt)"
+                : "Desktop Glass (Public API)"
         } else if isBlindActive {
             deckTitle = "Surface \(surfaceLetter)"
         } else {
@@ -1841,10 +1970,8 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         let badgeTxt: String
-        if desktopBackdropPreset == 1 {
-            badgeTxt = "PUBLIC API"
-        } else if desktopBackdropPreset == 2 {
-            badgeTxt = "1 NSVIEW · CA"
+        if glassLabMode == .desktop {
+            badgeTxt = desktopGlassUsesCABackdrop ? "1 NSVIEW · CA" : "PUBLIC API"
         } else if isBlindActive {
             badgeTxt = "BLIND TEST"
         } else {
@@ -1854,26 +1981,21 @@ public final class ShowcaseController: ZeroKitPageController {
         let deckDesc: String
         if isBlindActive {
             deckDesc = "Compare refraction, edge catchlights, and blur clarity over the photograph beneath. Pick which card you think is Apple's native system glass."
-        } else if desktopBackdropPreset == 1 {
-            deckDesc = "GPU SDF cutout punches a transparent hole through this opaque Metal canvas directly to Apple's behind-window NSGlassEffectView."
-        } else if desktopBackdropPreset == 2 {
-            deckDesc = "GPU SDF cutout punches through to a private QuartzCore CABackdropLayer — live behind-window blur while keeping strictly 1 NSView."
+        } else if glassLabMode == .desktop {
+            deckDesc = desktopGlassUsesCABackdrop
+                ? "GPU SDF cutout punches through to a private QuartzCore CABackdropLayer — live behind-window blur while keeping strictly 1 NSView."
+                : "GPU SDF cutout punches a transparent hole through this opaque Metal canvas directly to Apple's behind-window NSGlassEffectView."
         } else {
             deckDesc = "Custom Metal Liquid Glass shader — zero AppKit or SwiftUI views. Drag this card across the photograph to inspect lens refraction."
         }
 
-        // When live Blind Test is active, the shared SwiftUI foreground overlay draws IDENTICAL typography,
-        // badge, and Pick button over BOTH glass substrates so ZERO foreground tells exist!
         if !(isBlindActive && isLiveAB) {
-            let isCutout = (desktopBackdropPreset != 0)
-            let cutoutIsLight = (isCutout && tracksBehindWindowLumaEnabled) ? ctx.adaptiveGlassIsLight : ctx.isLightMode
-            let glassPrimary = GlyphVibrancy.glassPrimary(isLightMode: cutoutIsLight)
-            let glassSecondary = GlyphVibrancy.glassSecondary(isLightMode: cutoutIsLight)
-            let adaptedCutoutPrimary = cutoutIsLight ? SIMD4<Float>(0.07, 0.08, 0.11, 0.95) : SIMD4<Float>(0.97, 0.98, 1.00, 0.96)
-            let adaptedCutoutSecondary = cutoutIsLight ? SIMD4<Float>(0.18, 0.20, 0.25, 0.86) : SIMD4<Float>(0.84, 0.87, 0.92, 0.88)
-            let primaryCol = isCutout ? (tracksBehindWindowLumaEnabled ? adaptedCutoutPrimary : ctx.palette.textPrimary) : glassPrimary.color
+            let isCutout = (glassLabMode == .desktop)
+            let glassPrimary = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+            let glassSecondary = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let primaryCol = isCutout ? ctx.palette.textPrimary : glassPrimary.color
             let primaryVib: GlyphVibrancy = isCutout ? .none : glassPrimary.vibrancy
-            let secondaryCol = isCutout ? (tracksBehindWindowLumaEnabled ? adaptedCutoutSecondary : ctx.palette.textSecondary) : glassSecondary.color
+            let secondaryCol = isCutout ? ctx.palette.textSecondary : glassSecondary.color
             let secondaryVib: GlyphVibrancy = isCutout ? .none : glassSecondary.vibrancy
 
             ctx.drawSymbol("sparkles", centerXPt: Float(deckRect.minX + 26), centerYPt: Float(deckRect.minY + 29), pointSize: 15, role: .semibold, color: primaryCol, layer: .glassChrome, vibrancy: primaryVib)
@@ -1886,16 +2008,14 @@ public final class ShowcaseController: ZeroKitPageController {
                 ctx.drawText(wline.text, xPt: Float(deckRect.minX + 20), yPt: Float(deckRect.minY + 52) + Float(li) * 18.0, role: .regular, sizePt: 12, color: secondaryCol, layer: .glassChrome, vibrancy: secondaryVib)
             }
 
-            // Integer-point-snap pill coordinates so the 1pt specular rim lands crisply on 2x pixel boundaries
             let pY = round(deckRect.maxY - 54)
             let pX1 = round(deckRect.minX + 20)
             let pX2 = round(deckRect.minX + 162)
             if isBlindActive {
                 ctx.eraButton(id: "glass_blind_pick_zerokit", rect: CGRect(x: pX1, y: pY, width: 146, height: 34), label: "Pick Surface \(surfaceLetter)", symbol: "checkmark.circle", style: .glass, isHovered: hoveredID == "glass_blind_pick_zerokit", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
             } else if isCutout {
-                let switchLbl = desktopBackdropPreset == 1 ? "Use CABackdrop" : "Back to Photo"
-                ctx.eraButton(id: "btn_cycle_desktop_glass", rect: CGRect(x: pX1, y: pY, width: 144, height: 34), label: switchLbl, symbol: "macwindow.on.rectangle", style: .subtle, isHovered: hoveredID == "btn_cycle_desktop_glass", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
-                ctx.eraButton(id: "glass_pill_reset", rect: CGRect(x: pX1 + 154, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .subtle, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "btn_glass_mode_luma", rect: CGRect(x: pX1, y: pY, width: 158, height: 34), label: "Try Luma Vibrancy", symbol: "sun.max.fill", style: .accent, isHovered: hoveredID == "btn_glass_mode_luma", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
+                ctx.eraButton(id: "glass_pill_reset", rect: CGRect(x: pX1 + 168, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .subtle, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
             } else {
                 ctx.eraButton(id: "glass_pill_strength", rect: CGRect(x: pX1, y: pY, width: 132, height: 34), label: glassStrength > 0.5 ? "Lens: Full" : "Lens: Subtle", symbol: "sparkles", style: .glass, isHovered: hoveredID == "glass_pill_strength", fontSizePt: 12, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
                 ctx.eraButton(id: "glass_pill_reset", rect: CGRect(x: pX2, y: pY, width: 118, height: 34), label: "Center Card", symbol: "cube.transparent", style: .glass, isHovered: hoveredID == "glass_pill_reset", fontSizePt: 11.5, radiusPt: 17, isNestedGlass: true, layer: .glassChrome, zOrder: 65)
@@ -1903,7 +2023,7 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         // In headless capture (where NSHostingView isn't composited), show a Frosted Sheet card on the right
-        if hostWindow == nil && desktopBackdropPreset == 0 {
+        if hostWindow == nil && glassLabMode == .photo {
             let pY = deckRect.maxY - 54
             let rightRect = CGRect(x: stage.midX + 14, y: baseY, width: cardW, height: cardH)
             let frostTint = ctx.palette.isLight
@@ -1925,6 +2045,363 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             ctx.eraButton(id: "glass_pill_badge", rect: CGRect(x: rightRect.minX + 20, y: pY, width: 132, height: 34), label: "Next Photo", symbol: "photo.on.rectangle.angled", style: ctx.palette.isLight ? .subtle : .glass, isHovered: hoveredID == "glass_pill_badge", fontSizePt: 11.5, radiusPt: 17, layer: .glassChrome, zOrder: 65)
         }
+    }
+
+    /// Dedicated full-bleed Luma Vibrancy stage: showcases an oversized interactive Glass Pill Button
+    /// whose surface material, behind-window `plusL` / `plusD` vibrancy, rim glow, mid-tone shield,
+    /// and ink contrast morph dramatically from live WindowServer `CABackdropLayer.tracksLuma` (or Auto Sweep).
+    private func buildLumaVibrancyStage(ctx: RenderContext, stage: CGRect, hoveredID: String?) {
+        lastGlassCardIsLiveAB = false
+        lastGlassCardRect = .zero
+
+        let lumaActive = tracksBehindWindowLumaEnabled
+        let rawLuma = lumaActive ? ctx.behindWindowLuma : nil
+        let isLightAdaptive = lumaActive ? ctx.adaptiveGlassIsLight : ctx.isLightMode
+        let targetLuma: Float = rawLuma ?? (isLightAdaptive ? 0.85 : 0.15)
+        let targetPolarity: Float = isLightAdaptive ? 1.0 : 0.0
+        lumaAnimTarget = targetLuma
+        polarityAnimTarget = targetPolarity
+        if !lumaAnimInitialized || hostWindow == nil || lumaDemoAutoSweep {
+            lumaAnimCurrent = targetLuma
+            polarityAnimCurrent = targetPolarity
+            lumaAnimInitialized = true
+        }
+        let smoothLuma = lumaAnimCurrent
+        let polT = max(0, min(1, polarityAnimCurrent)) // 0 = dark backdrop, 1 = light backdrop
+        let midBoost: Float = {
+            guard lumaActive, rawLuma != nil else { return 0 }
+            let d = (smoothLuma - 0.5) * 2.0
+            return max(0, 1.0 - d * d)
+        }()
+        let exag = lumaDemoExaggerated
+
+        @inline(__always)
+        func mix4(_ a: SIMD4<Float>, _ b: SIMD4<Float>, _ t: Float) -> SIMD4<Float> {
+            a + (b - a) * t
+        }
+        @inline(__always)
+        func mixF(_ a: Float, _ b: Float, _ t: Float) -> Float {
+            a + (b - a) * t
+        }
+
+        if lumaDemoAutoSweep {
+            // In-window calibrated luminance backdrop (0.02 black -> vibrant emerald/cobalt midtone -> 0.98 bright white)
+            let bgVal = max(0.02, min(0.98, smoothLuma))
+            let midColorTint = SIMD4<Float>(0.24, 0.56, 0.34, 1.0)
+            let baseGrey = SIMD4<Float>(bgVal, bgVal, min(1.0, bgVal + 0.02 * (1.0 - bgVal)), 1.0)
+            let sweepFill = ZeroKitOKLab.lerpRGBA(baseGrey, midColorTint, t: midBoost * 0.55)
+            ctx.addRect(stage, radiusPt: 22, fill: sweepFill, border: ctx.palette.borderStrong, borderWidthPt: 0.9, clipPt: stage, layer: .cards)
+
+            let barCount = 7
+            let barW = stage.width / CGFloat(barCount)
+            for b in 0..<barCount {
+                let frac = Float(b) / Float(barCount - 1)
+                let delta = (b % 2 == 0) ? Float(0.09) : Float(-0.07)
+                let r = max(0, min(1, sweepFill.x + delta + (frac - 0.5) * 0.14 * (0.4 + midBoost)))
+                let g = max(0, min(1, sweepFill.y + delta * 0.7))
+                let bl = max(0, min(1, sweepFill.z + delta + (0.5 - frac) * 0.20 * (0.4 + midBoost)))
+                let barRect = CGRect(x: stage.minX + CGFloat(b) * barW, y: stage.minY, width: barW + 0.5, height: stage.height)
+                ctx.addRect(barRect, radiusPt: 0, fill: SIMD4<Float>(r, g, bl, 0.42), clipPt: stage, layer: .cards)
+            }
+        } else {
+            // Full-bleed live macOS desktop glass window! Behind-window CABackdropLayer + live
+            // SurfaceMaterial (`plusL` over dark desktop / `plusD` over bright desktop) shines straight through!
+            ctx.addBehindWindowCutout(stage, radiusPt: 22, opacity: 1.0)
+            ctx.addRect(
+                stage,
+                radiusPt: 22,
+                fill: .zero,
+                border: mix4(SIMD4<Float>(1, 1, 1, 0.28), SIMD4<Float>(0, 0, 0, 0.22), polT),
+                borderWidthPt: 1.0,
+                layer: .glassChrome
+            )
+        }
+
+        // Top floating status caption pill (translucent glass, auto-adapts smoothly along polT)
+        let captionText = lumaDemoAutoSweep
+            ? (exag ? "EXAGGERATED VIBRANCY SWEEP · LIVE METAL plusLighter ↔ plusDarker" : "SUBTLE VIBRANCY SWEEP · LIVE METAL plusLighter ↔ plusDarker")
+            : (lumaActive
+                ? (exag ? "LIVE WINDOWSERVER tracksLuma (PILL-LOCKED) · DRAG OVER BRIGHT & DARK APPS" : "LIVE WINDOWSERVER tracksLuma (SUBTLE)")
+                : "tracksLuma PAUSED · PILL FROZEN TO SYSTEM APPEARANCE")
+        let capW = min(stage.width - 36, CGFloat(ctx.atlas.measureWidth(text: captionText, role: .semibold, sizePt: 10.5)) + 28)
+        let capRect = CGRect(x: round(stage.midX - capW * 0.5), y: round(stage.minY + 18), width: round(capW), height: 26)
+        let capFill = mix4(
+            SIMD4<Float>(0.04, 0.05, 0.08, 0.36),
+            SIMD4<Float>(1.00, 1.00, 1.00, 0.42),
+            polT
+        )
+        let capTextCol = mix4(
+            SIMD4<Float>(0.97, 0.98, 1.00, 0.94),
+            SIMD4<Float>(0.05, 0.06, 0.09, 0.92),
+            polT
+        )
+        ctx.addRect(capRect, radiusPt: 13, fill: capFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.24), SIMD4<Float>(0, 0, 0, 0.14), polT), borderWidthPt: 0.75, clipPt: stage, layer: .glassChrome)
+        let capMeasuredW = Float(ctx.atlas.measureWidth(text: captionText, role: .semibold, sizePt: 10.5))
+        ctx.drawText(captionText, xPt: Float(capRect.midX) - capMeasuredW * 0.5, yPt: Float(capRect.midY - 6.5), role: .semibold, sizePt: 10.5, color: capTextCol, clipPt: capRect, layer: .glassChrome)
+
+        // CENTERPIECE: Oversized Interactive Adaptive Vibrancy Pill Button!
+        let pillW = min(468, max(320, stage.width - 72))
+        let heroH: CGFloat = 86
+        let staticH: CGFloat = 54
+        let gapH: CGFloat = 20
+        let totalStackH = heroH + gapH + staticH
+        let stackTopY = round(stage.minY + max(56, (stage.height - 62 - totalStackH) * 0.5))
+
+        let heroHovered = (hoveredID == "luma_hero_pill")
+        let heroPressed = (ctx.pressedElementID == "luma_hero_pill")
+        let heroLiftY: CGFloat = heroPressed ? 1.5 : (heroHovered ? -2.0 : 0.0)
+        let heroRect = CGRect(x: round(stage.midX - pillW * 0.5), y: stackTopY + heroLiftY, width: round(pillW), height: heroH)
+        ctx.recordNamedRect("lab2_luma_hero_pill", rectPt: heroRect)
+
+        // Lock CABackdropLayer's lumaSubrect right onto the Hero Pill so dragging the pill over an edge responds immediately!
+        if !lumaDemoAutoSweep && lumaActive {
+            let probeRect = CGRect(x: heroRect.minX, y: stackTopY, width: heroRect.width, height: heroH)
+            canvasView?.behindWindowLumaSubrectPt = probeRect
+        } else {
+            canvasView?.behindWindowLumaSubrectPt = nil
+        }
+
+        // Genuinely translucent vibrant glass fill: pure dark obsidian OR pure crisp frost (NEVER 95%-opaque muddy 50% gray!)
+        // Mid-tone boost adds at most +0.08 subtle frost so colorful wallpapers always shine vibrantly right through the glass.
+        let midAlphaLift: Float = (exag ? 0.09 : 0.04) * midBoost
+        let darkGlassTint = SIMD4<Float>(0.03, 0.04, 0.09, (exag ? 0.28 : 0.16) + midAlphaLift)
+        let lightGlassTint = SIMD4<Float>(1.00, 1.00, 1.00, (exag ? 0.34 : 0.20) + midAlphaLift)
+        let adaptedPillTint: SIMD4<Float> = lumaActive
+            ? mix4(darkGlassTint, lightGlassTint, polT)
+            : (ctx.isLightMode ? lightGlassTint : darkGlassTint)
+
+        // Grounding drop shadow + luminous outer halo over dark backdrops (smoothly interpolated along polT)
+        let heroShadowCol = mix4(
+            SIMD4<Float>(0.00, 0.00, 0.02, exag ? 0.44 : 0.26),
+            SIMD4<Float>(0.02, 0.03, 0.06, exag ? 0.22 : 0.12),
+            polT
+        )
+        ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: exag ? 28 : 20, offsetYPt: heroPressed ? 4 : 11, color: heroShadowCol, layer: .glassChrome)
+
+        let darkGlowStrength = (1.0 - polT) * (exag ? (heroHovered ? 0.42 : 0.26) : 0.0)
+        if darkGlowStrength > 0.01 {
+            ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: 18, offsetYPt: 0, color: SIMD4<Float>(0.55, 0.82, 1.0, darkGlowStrength), layer: .glassChrome)
+        }
+
+        if lumaDemoAutoSweep {
+            // Real GPU Mode 12 two-stage SurfaceMaterial over in-window sweep backdrop!
+            let sweepPillMat = SurfaceMaterial(
+                blurRadiusPt: exag ? 24 : 18,
+                saturation: exag ? mixF(2.45, 1.85, polT) : 1.55,
+                brightness: exag ? mixF(-0.04, 0.06, polT) : 0.0,
+                refraction: 1.25,
+                noiseGrain: 0.014,
+                luminosityFill: mix4(
+                    SIMD4<Float>(0.52, 0.72, 1.00, exag ? 0.30 : 0.14),
+                    SIMD4<Float>(0.88, 0.90, 0.95, exag ? 0.28 : 0.14),
+                    polT
+                ),
+                luminosityBlend: isLightAdaptive ? .plusDarker : .plusLighter,
+                tintFill: adaptedPillTint,
+                tintBlend: .normal,
+                innerRim: mix4(
+                    SIMD4<Float>(0.84, 0.94, 1.0, exag ? 0.88 : 0.48),
+                    SIMD4<Float>(1, 1, 1, 0.96),
+                    polT
+                ),
+                innerRimWidthPt: exag ? 1.5 : 1.0,
+                outerRim: mix4(
+                    SIMD4<Float>(0, 0, 0, 0.44),
+                    SIMD4<Float>(0.04, 0.05, 0.09, exag ? 0.34 : 0.18),
+                    polT
+                ),
+                outerRimWidthPt: exag ? 1.25 : 0.75
+            )
+            ctx.addMaterial(heroRect, radiusPt: Float(heroH * 0.5), material: sweepPillMat, layer: .glassChrome)
+        } else {
+            // Translucent glass capsule over live desktop cutout + crisp luminous dual specular rims
+            ctx.addRect(heroRect, radiusPt: Float(heroH * 0.5), fill: adaptedPillTint, layer: .glassChrome)
+            // Subtle upper frosted sheen inside the pill so it reads unmistakably as curved Liquid Glass
+            let sheenRect = CGRect(x: heroRect.minX + 10, y: heroRect.minY + 3, width: heroRect.width - 20, height: heroRect.height * 0.44)
+            let sheenCol = mix4(
+                SIMD4<Float>(1, 1, 1, exag ? 0.13 : 0.07),
+                SIMD4<Float>(1, 1, 1, exag ? 0.22 : 0.12),
+                polT
+            )
+            ctx.addRect(sheenRect, radiusPt: Float(sheenRect.height * 0.5), fill: sheenCol, clipPt: heroRect, layer: .glassChrome)
+
+            // Outer grounding bevel + bright specular inner catchlight rim (smoothly interpolated along polT)
+            ctx.addRect(
+                heroRect.insetBy(dx: -0.75, dy: -0.75),
+                radiusPt: Float(heroH * 0.5 + 0.75),
+                fill: .zero,
+                border: mix4(
+                    SIMD4<Float>(0, 0, 0, 0.45),
+                    SIMD4<Float>(0.04, 0.05, 0.08, exag ? 0.34 : 0.18),
+                    polT
+                ),
+                borderWidthPt: exag ? 1.35 : 0.9,
+                layer: .glassChrome
+            )
+            ctx.addRect(
+                heroRect,
+                radiusPt: Float(heroH * 0.5),
+                fill: .zero,
+                border: mix4(
+                    SIMD4<Float>(0.84, 0.94, 1.0, exag ? 0.88 : 0.45),
+                    SIMD4<Float>(1, 1, 1, 0.96),
+                    polT
+                ),
+                borderWidthPt: exag ? 1.5 : 1.0,
+                layer: .glassChrome
+            )
+        }
+
+        // Hero Pill Icon Medallion (smoothly morphs between luminous frosted white & deep translucent obsidian)
+        let iconOrbSize: CGFloat = 52
+        let iconOrb = CGRect(x: heroRect.minX + 18, y: heroRect.midY - iconOrbSize * 0.5, width: iconOrbSize, height: iconOrbSize)
+        let iconOrbFill = mix4(
+            exag ? SIMD4<Float>(0.94, 0.97, 1.00, 0.92) : SIMD4<Float>(1.0, 1.0, 1.0, 0.18),
+            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.84) : SIMD4<Float>(0.08, 0.10, 0.16, 0.14),
+            polT
+        )
+        let iconGlyphCol = mix4(
+            exag ? SIMD4<Float>(0.04, 0.12, 0.24, 1.0) : SIMD4<Float>(0.98, 0.99, 1.0, 0.96),
+            exag ? SIMD4<Float>(1.0, 0.92, 0.52, 1.0) : SIMD4<Float>(0.06, 0.08, 0.12, 0.95),
+            polT
+        )
+        ctx.addRect(iconOrb, radiusPt: Float(iconOrbSize * 0.5), fill: iconOrbFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.50), SIMD4<Float>(0, 0, 0, 0.16), polT), borderWidthPt: 1.0, layer: .glassChrome)
+        let heroSymbol = (midBoost > 0.65 && lumaActive) ? "shield.lefthalf.filled" : (isLightAdaptive ? "sun.max.fill" : "moon.stars.fill")
+        ctx.drawSymbol(heroSymbol, centerXPt: Float(iconOrb.midX), centerYPt: Float(iconOrb.midY), pointSize: 21, role: .semibold, color: iconGlyphCol, layer: .glassChrome)
+
+        // Hero Pill Title & Vibrancy Subtitle (smoothly interpolated ink + crisp legibility over translucent glass)
+        let useMetalGlyphVibrancy = lumaDemoAutoSweep && !exag
+        let adaptiveVib = ctx.adaptiveGlassVibrancy(primary: true)
+        let adaptiveSubVib = ctx.adaptiveGlassVibrancy(primary: false)
+        let heroTitleCol: SIMD4<Float> = useMetalGlyphVibrancy
+            ? adaptiveVib.color
+            : mix4(SIMD4<Float>(0.99, 0.995, 1.0, 0.99), SIMD4<Float>(0.03, 0.04, 0.07, 0.98), polT)
+        let heroTitleVib: GlyphVibrancy = useMetalGlyphVibrancy ? adaptiveVib.vibrancy : .none
+        let heroSubCol: SIMD4<Float> = useMetalGlyphVibrancy
+            ? adaptiveSubVib.color
+            : mix4(SIMD4<Float>(0.84, 0.91, 1.00, 0.92), SIMD4<Float>(0.12, 0.15, 0.22, 0.88), polT)
+        let heroSubVib: GlyphVibrancy = useMetalGlyphVibrancy ? adaptiveSubVib.vibrancy : .none
+
+        let textX = Float(iconOrb.maxX + 16)
+        let tapBadgeText = lumaHeroPillClicks == 0 ? "Try Tap" : "Tapped \(lumaHeroPillClicks)×"
+        let tapBadgeW = CGFloat(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 11.5)) + 22
+        let tapBadgeRect = CGRect(x: heroRect.maxX - tapBadgeW - 18, y: heroRect.midY - 15, width: tapBadgeW, height: 30)
+        let labelMaxW = max(140, tapBadgeRect.minX - CGFloat(textX) - 10)
+
+        ctx.drawText("Adaptive Vibrancy Pill", xPt: textX, yPt: Float(heroRect.minY + 21), role: .bold, sizePt: 17.5, color: heroTitleCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroTitleVib)
+        let modeDesc: String = {
+            if !lumaActive { return "Luma Off · System \(ctx.isLightMode ? "Light" : "Dark")" }
+            let vibTag = isLightAdaptive ? "plusDarker" : "plusLighter"
+            if midBoost > 0.60 {
+                return String(format: "MIDTONE +%d%% · %@ · %.2f", Int((midBoost * 100).rounded()), vibTag, smoothLuma)
+            }
+            return String(format: "%@ · %@ · %.2f", isLightAdaptive ? "LIGHT" : "DARK", vibTag, smoothLuma)
+        }()
+        ctx.drawText(modeDesc, xPt: textX, yPt: Float(heroRect.minY + 46), role: .monoMedium, sizePt: 11.5, color: heroSubCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroSubVib)
+
+        // Trailing Tap Counter Chip inside Hero Pill (smoothly interpolated along polT)
+        let chipFill = mix4(
+            exag ? SIMD4<Float>(0.94, 0.97, 1.00, 0.90) : SIMD4<Float>(1, 1, 1, 0.18),
+            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.86) : SIMD4<Float>(0, 0, 0, 0.10),
+            polT
+        )
+        let chipTextCol = mix4(
+            exag ? SIMD4<Float>(0.04, 0.08, 0.16, 0.98) : SIMD4<Float>(1, 1, 1, 0.96),
+            exag ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.06, 0.08, 0.12, 0.92),
+            polT
+        )
+        ctx.addRect(tapBadgeRect, radiusPt: 15, fill: chipFill, layer: .glassChrome)
+        let tapTextW = Float(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 11.5))
+        ctx.drawText(tapBadgeText, xPt: Float(tapBadgeRect.midX) - tapTextW * 0.5, yPt: Float(tapBadgeRect.midY - 7), role: .semibold, sizePt: 11.5, color: chipTextCol, layer: .glassChrome)
+
+        ctx.registerHit(HitRegion(
+            id: "luma_hero_pill",
+            rectPt: heroRect,
+            zOrder: 68,
+            role: .button,
+            label: "Adaptive Vibrancy Pill",
+            value: modeDesc,
+            groupID: "glass_luma_pills"
+        ))
+
+        // REFERENCE CONTROL: Static Pill (No Luma) directly below — frozen to system appearance so the contrast win is instant!
+        let staticRect = CGRect(x: heroRect.minX, y: heroRect.maxY + gapH, width: heroRect.width, height: staticH)
+        ctx.recordNamedRect("lab2_luma_static_pill", rectPt: staticRect)
+        let staticFill = ctx.isLightMode
+            ? SIMD4<Float>(0.96, 0.97, 0.99, 0.22)
+            : SIMD4<Float>(0.08, 0.09, 0.12, 0.24)
+        let staticInk = ctx.isLightMode
+            ? SIMD4<Float>(0.10, 0.11, 0.14, 0.85)
+            : SIMD4<Float>(0.95, 0.96, 0.99, 0.85)
+        let staticSub = ctx.isLightMode
+            ? SIMD4<Float>(0.24, 0.26, 0.30, 0.74)
+            : SIMD4<Float>(0.72, 0.75, 0.80, 0.74)
+        ctx.addRect(
+            staticRect,
+            radiusPt: Float(staticH * 0.5),
+            fill: staticFill,
+            border: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.22),
+            borderWidthPt: 0.9,
+            layer: .glassChrome
+        )
+        ctx.drawSymbol("lock.fill", centerXPt: Float(staticRect.minX + 32), centerYPt: Float(staticRect.midY), pointSize: 14, role: .medium, color: staticSub, layer: .glassChrome)
+        ctx.drawText("Static Pill (No Luma Tracking)", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 11), role: .semibold, sizePt: 13.5, color: staticInk, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
+        ctx.drawText("Frozen to System \(ctx.isLightMode ? "Light" : "Dark") Mode — no luma adaptation", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 30), role: .regular, sizePt: 11, color: staticSub, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
+
+        // Bottom Live WindowServer `tracksLuma` Telemetry Bar
+        let hudW = min(690, max(300, stage.width - 36))
+        let hudH: CGFloat = 40
+        let hudRect = CGRect(x: round(stage.midX - hudW * 0.5), y: round(stage.maxY - hudH - 14), width: hudW, height: hudH)
+        ctx.recordNamedRect("lab2_tracks_luma_hud", rectPt: hudRect)
+        let hudFill = mix4(
+            SIMD4<Float>(0.07, 0.08, 0.11, 0.62),
+            SIMD4<Float>(0.97, 0.98, 0.995, 0.68),
+            polT
+        )
+        let hudPrimary = mix4(SIMD4<Float>(0.96, 0.97, 1.0, 0.95), SIMD4<Float>(0.05, 0.06, 0.09, 0.95), polT)
+        let hudSecondary = mix4(SIMD4<Float>(0.76, 0.80, 0.86, 0.88), SIMD4<Float>(0.22, 0.24, 0.30, 0.86), polT)
+        ctx.addRect(hudRect, radiusPt: 14, fill: hudFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.22), SIMD4<Float>(0, 0, 0, 0.14), polT), borderWidthPt: 0.75, clipPt: stage, layer: .glassChrome)
+
+        let lumaDotCol: SIMD4<Float> = !lumaActive
+            ? ctx.palette.textMuted
+            : (rawLuma != nil ? ctx.palette.good : ctx.palette.accent)
+        ctx.addRect(CGRect(x: hudRect.minX + 12, y: hudRect.midY - 4, width: 8, height: 8), radiusPt: 4, fill: lumaDotCol, clipPt: hudRect, layer: .glassChrome)
+
+        let lumaValStr = rawLuma != nil ? String(format: "Luma %.2f", smoothLuma) : (lumaActive ? "Luma --" : "Luma Off")
+        ctx.drawText(lumaValStr, xPt: Float(hudRect.minX + 26), yPt: Float(hudRect.midY - 7), role: .monoMedium, sizePt: 11.5, color: hudPrimary, clipPt: hudRect, layer: .glassChrome)
+
+        // Visual 0.0 -> 1.0 luminance ramp with 0.46 / 0.58 hysteresis thresholds + smoothly animated 120 Hz needle
+        let meterX = hudRect.minX + 106
+        let meterW = max(72, min(190, hudRect.width - 430))
+        if hudRect.width >= 480 {
+            let meterRect = CGRect(x: meterX, y: hudRect.midY - 4, width: meterW, height: 8)
+            ctx.addRect(meterRect, radiusPt: 4, fill: SIMD4<Float>(0.10, 0.11, 0.14, 1.0), border: ctx.palette.border, borderWidthPt: 0.5, clipPt: hudRect, layer: .glassChrome)
+            let segs = 12
+            let segW = meterRect.width / CGFloat(segs)
+            for s in 0..<segs {
+                let t = Float(s) / Float(segs - 1)
+                let g = 0.08 + t * 0.86
+                let sr = CGRect(x: meterRect.minX + CGFloat(s) * segW, y: meterRect.minY, width: segW + 0.5, height: meterRect.height)
+                ctx.addRect(sr, radiusPt: (s == 0 || s == segs - 1) ? 4 : 0, fill: SIMD4<Float>(g, g, g + 0.02 * (1 - t), 0.95), clipPt: meterRect, layer: .glassChrome)
+            }
+            let tick46X = meterRect.minX + meterRect.width * 0.46
+            let tick58X = meterRect.minX + meterRect.width * 0.58
+            ctx.addRect(CGRect(x: tick46X, y: meterRect.minY - 2, width: 1.5, height: 12), radiusPt: 0.75, fill: SIMD4<Float>(1, 1, 1, 0.72), clipPt: hudRect, layer: .glassChrome)
+            ctx.addRect(CGRect(x: tick58X, y: meterRect.minY - 2, width: 1.5, height: 12), radiusPt: 0.75, fill: SIMD4<Float>(0, 0, 0, 0.72), clipPt: hudRect, layer: .glassChrome)
+            if rawLuma != nil {
+                let kx = meterRect.minX + meterRect.width * CGFloat(max(0, min(1, smoothLuma)))
+                let knobR = CGRect(x: kx - 5, y: meterRect.midY - 5, width: 10, height: 10)
+                ctx.addRect(knobR, radiusPt: 5, fill: ctx.palette.accent, border: SIMD4<Float>(1, 1, 1, 0.95), borderWidthPt: 1.5, clipPt: hudRect, layer: .glassChrome)
+            }
+        }
+
+        let polLabel = isLightAdaptive ? "Light Backdrop" : "Dark Backdrop"
+        let vibLabel = isLightAdaptive ? "plusDarker" : "plusLighter"
+        let boostPct = Int((midBoost * 100.0).rounded())
+        let summary = "\(polLabel) · \(vibLabel) · Boost +\(boostPct)%"
+        let sumW = Float(ctx.atlas.measureWidth(text: summary, role: .mono, sizePt: 10.5))
+        let sumX = max(Float(meterX + meterW + 12), Float(hudRect.maxX) - sumW - 14)
+        ctx.drawText(summary, xPt: sumX, yPt: Float(hudRect.midY - 6.5), role: .mono, sizePt: 10.5, color: hudSecondary, maxWidthPt: max(80, hudRect.maxX - CGFloat(sumX) - 10), clipPt: hudRect, layer: .glassChrome)
     }
 
     // MARK: - Tab 6: Native Text Engine (Multilingual IME, RTL, Right-Click Menus & VoiceOver)
@@ -3079,18 +3556,126 @@ public final class ShowcaseController: ZeroKitPageController {
 
     // MARK: - Interactions
 
+    private func lumaDrivenBehindWindowMaterial(luma: Float?, isLight: Bool, exaggerated: Bool) -> SurfaceMaterial {
+        let t = luma ?? (isLight ? 0.85 : 0.15)
+        if isLight {
+            let lumAlpha: Float = exaggerated ? (0.18 + 0.10 * max(0, t - 0.5)) : 0.10
+            let tintAlpha: Float = exaggerated ? 0.14 : 0.08
+            return SurfaceMaterial(
+                blurRadiusPt: Float(caBackdropBlurRadius),
+                saturation: exaggerated ? 2.10 : 1.55,
+                brightness: exaggerated ? 0.04 : 0.01,
+                refraction: 0.9,
+                noiseGrain: 0.012,
+                luminosityFill: SIMD4<Float>(0.90, 0.92, 0.96, lumAlpha),
+                luminosityBlend: .plusDarker,
+                tintFill: SIMD4<Float>(0.98, 0.99, 1.00, tintAlpha),
+                tintBlend: .normal,
+                innerRim: SIMD4<Float>(1, 1, 1, 0.90),
+                innerRimWidthPt: 1.0,
+                outerRim: SIMD4<Float>(0, 0, 0, 0.28),
+                outerRimWidthPt: 0.75,
+                inactiveFill: SIMD4<Float>(0.92, 0.93, 0.95, 0.96),
+                reduceTransparencyFill: SIMD4<Float>(0.94, 0.945, 0.96, 1.0)
+            )
+        } else {
+            let lumAlpha: Float = exaggerated ? (0.20 + 0.10 * max(0, 0.5 - t)) : 0.10
+            let tintAlpha: Float = exaggerated ? 0.18 : 0.10
+            return SurfaceMaterial(
+                blurRadiusPt: Float(caBackdropBlurRadius),
+                saturation: exaggerated ? 2.25 : 1.70,
+                brightness: exaggerated ? -0.04 : 0.0,
+                refraction: 0.9,
+                noiseGrain: 0.012,
+                luminosityFill: SIMD4<Float>(0.44, 0.58, 0.80, lumAlpha),
+                luminosityBlend: .plusLighter,
+                tintFill: SIMD4<Float>(0.04, 0.05, 0.10, tintAlpha),
+                tintBlend: .normal,
+                innerRim: SIMD4<Float>(1, 1, 1, 0.45),
+                innerRimWidthPt: 1.0,
+                outerRim: SIMD4<Float>(0, 0, 0, 0.50),
+                outerRimWidthPt: 0.75,
+                inactiveFill: SIMD4<Float>(0.12, 0.13, 0.16, 0.96),
+                reduceTransparencyFill: SIMD4<Float>(0.10, 0.11, 0.13, 1.0)
+            )
+        }
+    }
+
+    private func handleLiveBehindWindowLumaUpdate(luma: Float, isLight: Bool) {
+        guard !windowShatter.isActive,
+              activeTab == .liquidGlassMedia,
+              glassLabMode == .lumaVibrancy,
+              !lumaDemoAutoSweep,
+              tracksBehindWindowLumaEnabled else { return }
+        lumaAnimTarget = luma
+        polarityAnimTarget = isLight ? 1.0 : 0.0
+        canvasView?.requestRender(immediateWake: true)
+        if lastAppliedLumaMaterialPolarity == isLight &&
+            lastAppliedLumaMaterialExaggerated == lumaDemoExaggerated {
+            return
+        }
+        lastAppliedLumaMaterialPolarity = isLight
+        lastAppliedLumaMaterialBucket = Int((luma * 10.0).rounded())
+        lastAppliedLumaMaterialExaggerated = lumaDemoExaggerated
+        canvasView?.behindWindowMode = .material(
+            lumaDrivenBehindWindowMaterial(luma: luma, isLight: isLight, exaggerated: lumaDemoExaggerated)
+        )
+    }
+
     private func applyDesktopBackdropPreset() {
         // Preserve transparent full-screen desktop overlay while Window Shatter is active!
         guard !windowShatter.isActive else { return }
-        switch desktopBackdropPreset {
-        case 1:
-            canvasView?.behindWindowMode = .systemDesktopGlass
-        case 2:
-            canvasView?.behindWindowMode = .caBackdropLayer(blurRadius: caBackdropBlurRadius, saturation: caBackdropSaturation)
-        default:
+        guard activeTab == .liquidGlassMedia else {
             canvasView?.behindWindowMode = .opaque
+            canvasView?.tracksBehindWindowLuma = false
+            canvasView?.behindWindowLumaSubrectPt = nil
+            canvasView?.setExternalBehindWindowLuma(nil)
+            return
         }
-        canvasView?.tracksBehindWindowLuma = (desktopBackdropPreset != 0) && tracksBehindWindowLumaEnabled
+        switch glassLabMode {
+        case .photo:
+            desktopBackdropPreset = 0
+            canvasView?.behindWindowMode = .opaque
+            canvasView?.tracksBehindWindowLuma = false
+            canvasView?.behindWindowLumaSubrectPt = nil
+            canvasView?.setExternalBehindWindowLuma(nil)
+        case .desktop:
+            desktopBackdropPreset = desktopGlassUsesCABackdrop ? 2 : 1
+            if desktopGlassUsesCABackdrop {
+                canvasView?.behindWindowMode = .caBackdropLayer(blurRadius: caBackdropBlurRadius, saturation: caBackdropSaturation)
+            } else {
+                canvasView?.behindWindowMode = .systemDesktopGlass
+            }
+            canvasView?.tracksBehindWindowLuma = false
+            canvasView?.behindWindowLumaSubrectPt = nil
+            canvasView?.setExternalBehindWindowLuma(nil)
+        case .lumaVibrancy:
+            desktopBackdropPreset = 3
+            if lumaDemoAutoSweep {
+                canvasView?.behindWindowMode = .opaque
+                canvasView?.tracksBehindWindowLuma = false
+                canvasView?.behindWindowLumaSubrectPt = nil
+                if tracksBehindWindowLumaEnabled {
+                    let sweepLuma = 0.5 - 0.48 * cos(lumaSweepPhase)
+                    canvasView?.setExternalBehindWindowLuma(sweepLuma)
+                } else {
+                    canvasView?.setExternalBehindWindowLuma(nil)
+                }
+            } else {
+                canvasView?.setExternalBehindWindowLuma(nil)
+                let curLuma = tracksBehindWindowLumaEnabled ? canvasView?.liveBehindWindowLuma : nil
+                let curLight = tracksBehindWindowLumaEnabled
+                    ? (canvasView?.liveAdaptiveGlassIsLight ?? (canvasView?.isLightMode ?? false))
+                    : (canvasView?.isLightMode ?? false)
+                lastAppliedLumaMaterialPolarity = curLight
+                lastAppliedLumaMaterialBucket = curLuma.map { Int(($0 * 10.0).rounded()) }
+                lastAppliedLumaMaterialExaggerated = lumaDemoExaggerated
+                canvasView?.behindWindowMode = .material(
+                    lumaDrivenBehindWindowMaterial(luma: curLuma, isLight: curLight, exaggerated: lumaDemoExaggerated)
+                )
+                canvasView?.tracksBehindWindowLuma = tracksBehindWindowLumaEnabled
+            }
+        }
     }
 
     public func syncSwiftUITwin() {
@@ -3168,6 +3753,7 @@ public final class ShowcaseController: ZeroKitPageController {
         } else if tab == .livingTextXRay || (tab == .idleAndAgent && agentSubMode == .clickXRay) {
             lab10Living.subMode = .ghostClickXRay
         }
+        applyDesktopBackdropPreset()
         syncSwiftUITwin()
         canvasView?.requestRender()
     }
@@ -3310,10 +3896,39 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
             }
         case "glass_cycle_scene", "glass_pill_badge":
-            desktopBackdropPreset = 0
+            glassLabMode = .photo
             applyDesktopBackdropPreset()
             glassSceneIndex = (glassSceneIndex + 1) % 5
             syncSwiftUITwin()
+        case "btn_glass_mode_photo":
+            glassLabMode = .photo
+            applyDesktopBackdropPreset()
+            syncSwiftUITwin()
+        case "btn_glass_mode_desktop":
+            glassLabMode = .desktop
+            glassBlindTest = false
+            glassBlindRevealed = false
+            glassBlindOutcomeText = nil
+            applyDesktopBackdropPreset()
+            syncSwiftUITwin()
+        case "btn_glass_mode_luma":
+            glassLabMode = .lumaVibrancy
+            glassBlindTest = false
+            glassBlindRevealed = false
+            glassBlindOutcomeText = nil
+            applyDesktopBackdropPreset()
+            syncSwiftUITwin()
+        case "btn_toggle_desktop_backend":
+            desktopGlassUsesCABackdrop.toggle()
+            applyDesktopBackdropPreset()
+        case "btn_luma_demo_source":
+            lumaDemoAutoSweep.toggle()
+            applyDesktopBackdropPreset()
+        case "btn_luma_demo_intensity":
+            lumaDemoExaggerated.toggle()
+            applyDesktopBackdropPreset()
+        case "luma_hero_pill":
+            lumaHeroPillClicks += 1
         case "btn_toggle_glass_blind":
             guard #available(macOS 26.0, *) else { break }
             if !glassBlindTest || glassBlindRevealed {
@@ -3333,8 +3948,16 @@ public final class ShowcaseController: ZeroKitPageController {
         case "glass_pill_reset":
             glassCardOffset = .zero
         case "btn_cycle_desktop_glass":
-            desktopBackdropPreset = (desktopBackdropPreset + 1) % 3
-            if desktopBackdropPreset != 0 {
+            switch glassLabMode {
+            case .photo:
+                glassLabMode = .desktop
+                desktopGlassUsesCABackdrop = false
+            case .desktop:
+                glassLabMode = .lumaVibrancy
+            case .lumaVibrancy:
+                glassLabMode = .photo
+            }
+            if glassLabMode != .photo {
                 glassBlindTest = false
                 glassBlindRevealed = false
                 glassBlindOutcomeText = nil

@@ -123,6 +123,24 @@ public enum ZeroKitCABackdropFactory {
         return true
     }
 
+    /// Restricts `CABackdropLayer.tracksLuma` sampling strictly to `rectPt` (in `layer.bounds` points),
+    /// or resets to full-layer sampling when `rectPt == nil` or empty.
+    @discardableResult
+    public static func setLumaSubrect(_ rectPt: CGRect?, on layer: CALayer) -> Bool {
+        let sel = NSSelectorFromString("setLumaSubrect:")
+        guard layer.responds(to: sel) else { return false }
+        let target: CGRect
+        if let r = rectPt,
+           r.origin.x.isFinite, r.origin.y.isFinite, r.size.width.isFinite, r.size.height.isFinite,
+           r.size.width > 1, r.size.height > 1 {
+            target = r
+        } else {
+            target = .zero
+        }
+        layer.setValue(NSValue(rect: target), forKey: "lumaSubrect")
+        return true
+    }
+
     public static func updateFilters(on layer: CALayer, blurRadius: CGFloat, saturation: CGFloat) {
         updateFilters(on: layer, blurRadius: blurRadius, saturation: saturation, brightness: 0)
     }
