@@ -489,13 +489,17 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             if glassLabMode == .lumaVibrancy {
                 if lumaDemoAutoSweep {
-                    lumaSweepPhase += dt * 0.92
+                    lumaSweepPhase += dt * 0.68
                     if lumaSweepPhase > Float.pi * 2.0 {
                         lumaSweepPhase -= Float.pi * 2.0
                     }
-                    let sweepLuma = 0.5 - 0.48 * cos(lumaSweepPhase)
+                    let sweepLuma = cinemaSweepLuma(forPhase: lumaSweepPhase)
                     if tracksBehindWindowLumaEnabled {
                         canvasView?.setExternalBehindWindowLuma(sweepLuma)
+                        lumaAnimTarget = sweepLuma
+                        let curIsLight = polarityAnimTarget >= 0.5
+                        let nextIsLight = curIsLight ? (sweepLuma > 0.46) : (sweepLuma >= 0.58)
+                        polarityAnimTarget = nextIsLight ? 1.0 : 0.0
                     }
                     active = true
                 }
@@ -1794,13 +1798,13 @@ public final class ShowcaseController: ZeroKitPageController {
             )
             rightX = intRect.minX - 8
 
-            let srcW: CGFloat = 126
+            let srcW: CGFloat = 132
             let srcRect = CGRect(x: rightX - srcW, y: topControls.minY + 2, width: srcW, height: 30)
             ctx.eraButton(
                 id: "btn_luma_demo_source",
                 rect: srcRect,
-                label: lumaDemoAutoSweep ? "Auto Sweep" : "Live Desktop",
-                symbol: lumaDemoAutoSweep ? "waveform.path.ecg" : "macwindow.on.rectangle",
+                label: lumaDemoAutoSweep ? "Cinema Sweep" : "Live Desktop",
+                symbol: lumaDemoAutoSweep ? "film.stack" : "macwindow.on.rectangle",
                 style: lumaDemoAutoSweep ? .accent : .glass,
                 isSelected: lumaDemoAutoSweep,
                 isHovered: hoveredID == "btn_luma_demo_source",
@@ -2061,7 +2065,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let targetPolarity: Float = isLightAdaptive ? 1.0 : 0.0
         lumaAnimTarget = targetLuma
         polarityAnimTarget = targetPolarity
-        if !lumaAnimInitialized || hostWindow == nil || lumaDemoAutoSweep {
+        if !lumaAnimInitialized || (hostWindow == nil && !lumaDemoAutoSweep) {
             lumaAnimCurrent = targetLuma
             polarityAnimCurrent = targetPolarity
             lumaAnimInitialized = true
@@ -2085,24 +2089,68 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         if lumaDemoAutoSweep {
-            // In-window calibrated luminance backdrop (0.02 black -> vibrant emerald/cobalt midtone -> 0.98 bright white)
-            let bgVal = max(0.02, min(0.98, smoothLuma))
-            let midColorTint = SIMD4<Float>(0.24, 0.56, 0.34, 1.0)
-            let baseGrey = SIMD4<Float>(bgVal, bgVal, min(1.0, bgVal + 0.02 * (1.0 - bgVal)), 1.0)
-            let sweepFill = ZeroKitOKLab.lerpRGBA(baseGrey, midColorTint, t: midBoost * 0.55)
-            ctx.addRect(stage, radiusPt: 22, fill: sweepFill, border: ctx.palette.borderStrong, borderWidthPt: 0.9, clipPt: stage, layer: .cards)
+            // Panoramic 3-zone real-world macOS backdrop gliding seamlessly behind the floating Liquid Glass HUD:
+            //   Zone 0 (0.0): Midnight Dark Studio + Swift Code Window (luma ~0.08)
+            //   Zone 1 (0.5): Lush Botanical Macro Photography (luma ~0.50, rich optical refraction!)
+            //   Zone 2 (1.0): Pure-White Editorial Webpage / Safari Reader (luma ~0.94, brutal contrast test!)
+            let sweepPos = CGFloat(0.5 - 0.5 * cos(lumaSweepPhase)) // 0.0 .. 1.0
+            let panelW = stage.width
+            let scrollOffsetX = sweepPos * panelW * 2.0
+            let dev = canvasView?.compositor.device
 
-            let barCount = 7
-            let barW = stage.width / CGFloat(barCount)
-            for b in 0..<barCount {
-                let frac = Float(b) / Float(barCount - 1)
-                let delta = (b % 2 == 0) ? Float(0.09) : Float(-0.07)
-                let r = max(0, min(1, sweepFill.x + delta + (frac - 0.5) * 0.14 * (0.4 + midBoost)))
-                let g = max(0, min(1, sweepFill.y + delta * 0.7))
-                let bl = max(0, min(1, sweepFill.z + delta + (0.5 - frac) * 0.20 * (0.4 + midBoost)))
-                let barRect = CGRect(x: stage.minX + CGFloat(b) * barW, y: stage.minY, width: barW + 0.5, height: stage.height)
-                ctx.addRect(barRect, radiusPt: 0, fill: SIMD4<Float>(r, g, bl, 0.42), clipPt: stage, layer: .cards)
+            // Clip everything cleanly to the rounded stage frame
+            ctx.addRect(stage, radiusPt: 22, fill: SIMD4<Float>(0.04, 0.05, 0.08, 1.0), clipPt: stage, layer: .cards)
+
+            // --- ZONE 0: Midnight Northern Lights / Deep Night Sky (luma ~0.08) ---
+            let p0 = CGRect(x: stage.minX - scrollOffsetX, y: stage.minY, width: panelW, height: stage.height)
+            if p0.intersects(stage) {
+                let nightTex = ShowcasePhotoLibrary.shared.texture(named: "06_northern_lights.jpg", device: dev)
+                    ?? ShowcasePhotoLibrary.shared.texture(named: "01_tokyo_rain.jpg", device: dev)
+                ctx.addCard(p0, radiusPt: 0, rgbaTexture: nightTex, proceduralSeed: nightTex == nil ? 0.12 : nil, clipPt: stage, layer: .cards)
             }
+
+            // --- ZONE 1: Lush High-Frequency Botanical Macro Photography (Mid-Tone Refraction!) ---
+            let p1 = CGRect(x: stage.minX + panelW - scrollOffsetX, y: stage.minY, width: panelW, height: stage.height)
+            if p1.intersects(stage) {
+                let botTex = ShowcasePhotoLibrary.shared.texture(named: "04_botanical_macro.jpg", device: dev)
+                ctx.addCard(p1, radiusPt: 0, rgbaTexture: botTex, proceduralSeed: botTex == nil ? 0.42 : nil, clipPt: stage, layer: .cards)
+            }
+
+            // --- ZONE 2: Pure-White Editorial Document / Safari Reader Page (Brutal Contrast Test!) ---
+            let p2 = CGRect(x: stage.minX + panelW * 2.0 - scrollOffsetX, y: stage.minY, width: panelW, height: stage.height)
+            if p2.intersects(stage) {
+                ctx.addRect(p2, radiusPt: 0, fill: SIMD4<Float>(0.965, 0.972, 0.985, 1.0), clipPt: stage, layer: .cards)
+                let docW = min(880, panelW - 84)
+                let docX = p2.midX - docW * 0.5
+                let docTop = p2.minY + 52
+                let docH = stage.height - 108
+                ctx.addRect(CGRect(x: docX, y: docTop, width: docW, height: docH), radiusPt: 18, fill: SIMD4<Float>(1.0, 1.0, 1.0, 1.0), border: SIMD4<Float>(0, 0, 0, 0.08), borderWidthPt: 1.0, clipPt: stage, layer: .cards)
+
+                ctx.drawText("OPTICAL DESIGN JOURNAL · MACOS 27", xPt: Float(docX + 40), yPt: Float(docTop + 30), role: .semibold, sizePt: 11, color: SIMD4<Float>(0.16, 0.44, 0.96, 0.92), clipPt: stage, layer: .cardOverlays)
+                ctx.drawText("Legible Liquid Glass Over Any Backdrop", xPt: Float(docX + 40), yPt: Float(docTop + 52), role: .bold, sizePt: 28, color: SIMD4<Float>(0.08, 0.09, 0.12, 0.95), clipPt: stage, layer: .cardOverlays)
+                let paraLines = [
+                    "Static dark-mode translucent pills wash out the moment a user drags a window over",
+                    "a bright white Safari page, Notes document, or Finder window. By streaming live",
+                    "WindowServer luminance directly into Metal shaders, ZeroKit adapts glass polarity,",
+                    "specular rim catchlights, and foreground vibrancy at 120 Hz with zero permissions.",
+                    "",
+                    "Notice the Static Glass HUD below: locked to System Dark Mode, its white labels",
+                    "nearly vanish against this pure white document — while the Adaptive Glass HUD",
+                    "above stays effortlessly crisp in frosted light glass with plusDarker contrast."
+                ]
+                for (pi, line) in paraLines.enumerated() where !line.isEmpty {
+                    ctx.drawText(line, xPt: Float(docX + 40), yPt: Float(docTop + 104 + CGFloat(pi) * 28), role: .regular, sizePt: 15, color: SIMD4<Float>(0.24, 0.27, 0.34, 0.86), clipPt: stage, layer: .cardOverlays)
+                }
+                // Subtle cool-white editorial callout strip at bottom of document (keeps pill zone pure crisp white!)
+                let calloutY = docTop + docH - 92
+                if calloutY > docTop + 330 {
+                    ctx.addRect(CGRect(x: docX + 40, y: calloutY, width: docW - 80, height: 64), radiusPt: 12, fill: SIMD4<Float>(0.945, 0.962, 0.992, 1.0), border: SIMD4<Float>(0.16, 0.44, 0.96, 0.16), borderWidthPt: 1.0, clipPt: stage, layer: .cards)
+                    ctx.drawText("CABackdropLayer.tracksLuma · Pill-Locked lumaSubrect · 0 TCC Permissions · 1 NSView", xPt: Float(docX + 58), yPt: Float(calloutY + 23), role: .monoMedium, sizePt: 12, color: SIMD4<Float>(0.14, 0.32, 0.68, 0.90), clipPt: stage, layer: .cardOverlays)
+                }
+            }
+
+            // Crisp outer rounded frame stroke on the panoramic stage
+            ctx.addRect(stage, radiusPt: 22, fill: .zero, border: ctx.palette.borderStrong, borderWidthPt: 0.9, layer: .glassChrome)
         } else {
             // Full-bleed live macOS desktop glass window! Behind-window CABackdropLayer + live
             // SurfaceMaterial (`plusL` over dark desktop / `plusD` over bright desktop) shines straight through!
@@ -2119,31 +2167,31 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Top floating status caption pill (translucent glass, auto-adapts smoothly along polT)
         let captionText = lumaDemoAutoSweep
-            ? (exag ? "EXAGGERATED VIBRANCY SWEEP · LIVE METAL plusLighter ↔ plusDarker" : "SUBTLE VIBRANCY SWEEP · LIVE METAL plusLighter ↔ plusDarker")
+            ? (exag ? "CINEMA SWEEP · NIGHT SKY → BOTANICAL MACRO → PURE WHITE PAGE" : "CINEMA SWEEP (SUBTLE) · LIVE METAL plusLighter ↔ plusDarker")
             : (lumaActive
                 ? (exag ? "LIVE WINDOWSERVER tracksLuma (PILL-LOCKED) · DRAG OVER BRIGHT & DARK APPS" : "LIVE WINDOWSERVER tracksLuma (SUBTLE)")
                 : "tracksLuma PAUSED · PILL FROZEN TO SYSTEM APPEARANCE")
         let capW = min(stage.width - 36, CGFloat(ctx.atlas.measureWidth(text: captionText, role: .semibold, sizePt: 10.5)) + 28)
         let capRect = CGRect(x: round(stage.midX - capW * 0.5), y: round(stage.minY + 18), width: round(capW), height: 26)
         let capFill = mix4(
-            SIMD4<Float>(0.04, 0.05, 0.08, 0.36),
-            SIMD4<Float>(1.00, 1.00, 1.00, 0.42),
+            SIMD4<Float>(0.04, 0.05, 0.08, 0.42),
+            SIMD4<Float>(1.00, 1.00, 1.00, 0.58),
             polT
         )
         let capTextCol = mix4(
-            SIMD4<Float>(0.97, 0.98, 1.00, 0.94),
-            SIMD4<Float>(0.05, 0.06, 0.09, 0.92),
+            SIMD4<Float>(0.97, 0.98, 1.00, 0.95),
+            SIMD4<Float>(0.05, 0.06, 0.09, 0.94),
             polT
         )
-        ctx.addRect(capRect, radiusPt: 13, fill: capFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.24), SIMD4<Float>(0, 0, 0, 0.14), polT), borderWidthPt: 0.75, clipPt: stage, layer: .glassChrome)
+        ctx.addRect(capRect, radiusPt: 13, fill: capFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.26), SIMD4<Float>(0, 0, 0, 0.14), polT), borderWidthPt: 0.75, clipPt: stage, layer: .glassChrome)
         let capMeasuredW = Float(ctx.atlas.measureWidth(text: captionText, role: .semibold, sizePt: 10.5))
         ctx.drawText(captionText, xPt: Float(capRect.midX) - capMeasuredW * 0.5, yPt: Float(capRect.midY - 6.5), role: .semibold, sizePt: 10.5, color: capTextCol, clipPt: capRect, layer: .glassChrome)
 
-        // CENTERPIECE: Oversized Interactive Adaptive Vibrancy Pill Button!
-        let pillW = min(468, max(320, stage.width - 72))
-        let heroH: CGFloat = 86
-        let staticH: CGFloat = 54
-        let gapH: CGFloat = 20
+        // CENTERPIECE: Flagship Floating Liquid Glass HUD Pill!
+        let pillW = min(520, max(340, stage.width - 72))
+        let heroH: CGFloat = 84
+        let staticH: CGFloat = 52
+        let gapH: CGFloat = 18
         let totalStackH = heroH + gapH + staticH
         let stackTopY = round(stage.minY + max(56, (stage.height - 62 - totalStackH) * 0.5))
 
@@ -2162,51 +2210,50 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         // Genuinely translucent vibrant glass fill: pure dark obsidian OR pure crisp frost (NEVER 95%-opaque muddy 50% gray!)
-        // Mid-tone boost adds at most +0.08 subtle frost so colorful wallpapers always shine vibrantly right through the glass.
         let midAlphaLift: Float = (exag ? 0.09 : 0.04) * midBoost
-        let darkGlassTint = SIMD4<Float>(0.03, 0.04, 0.09, (exag ? 0.28 : 0.16) + midAlphaLift)
-        let lightGlassTint = SIMD4<Float>(1.00, 1.00, 1.00, (exag ? 0.34 : 0.20) + midAlphaLift)
+        let darkGlassTint = SIMD4<Float>(0.03, 0.04, 0.09, (exag ? 0.30 : 0.16) + midAlphaLift)
+        let lightGlassTint = SIMD4<Float>(1.00, 1.00, 1.00, (exag ? 0.42 : 0.24) + midAlphaLift)
         let adaptedPillTint: SIMD4<Float> = lumaActive
             ? mix4(darkGlassTint, lightGlassTint, polT)
             : (ctx.isLightMode ? lightGlassTint : darkGlassTint)
 
         // Grounding drop shadow + luminous outer halo over dark backdrops (smoothly interpolated along polT)
         let heroShadowCol = mix4(
-            SIMD4<Float>(0.00, 0.00, 0.02, exag ? 0.44 : 0.26),
-            SIMD4<Float>(0.02, 0.03, 0.06, exag ? 0.22 : 0.12),
+            SIMD4<Float>(0.00, 0.00, 0.02, exag ? 0.48 : 0.28),
+            SIMD4<Float>(0.02, 0.03, 0.06, exag ? 0.24 : 0.12),
             polT
         )
-        ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: exag ? 28 : 20, offsetYPt: heroPressed ? 4 : 11, color: heroShadowCol, layer: .glassChrome)
+        ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: exag ? 30 : 20, offsetYPt: heroPressed ? 4 : 12, color: heroShadowCol, layer: .glassChrome)
 
-        let darkGlowStrength = (1.0 - polT) * (exag ? (heroHovered ? 0.42 : 0.26) : 0.0)
+        let darkGlowStrength = (1.0 - polT) * (exag ? (heroHovered ? 0.44 : 0.28) : 0.0)
         if darkGlowStrength > 0.01 {
-            ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: 18, offsetYPt: 0, color: SIMD4<Float>(0.55, 0.82, 1.0, darkGlowStrength), layer: .glassChrome)
+            ctx.addSoftShadow(heroRect, radiusPt: Float(heroH * 0.5), sigmaPt: 18, offsetYPt: 0, color: SIMD4<Float>(0.50, 0.80, 1.0, darkGlowStrength), layer: .glassChrome)
         }
 
         if lumaDemoAutoSweep {
-            // Real GPU Mode 12 two-stage SurfaceMaterial over in-window sweep backdrop!
+            // Real GPU Mode 12 two-stage SurfaceMaterial with Liquid Glass optical refraction over live photography & white page!
             let sweepPillMat = SurfaceMaterial(
-                blurRadiusPt: exag ? 24 : 18,
-                saturation: exag ? mixF(2.45, 1.85, polT) : 1.55,
+                blurRadiusPt: exag ? 22 : 16,
+                saturation: exag ? mixF(2.25, 1.75, polT) : 1.55,
                 brightness: exag ? mixF(-0.04, 0.06, polT) : 0.0,
-                refraction: 1.25,
-                noiseGrain: 0.014,
+                refraction: 1.35,
+                noiseGrain: 0.012,
                 luminosityFill: mix4(
-                    SIMD4<Float>(0.52, 0.72, 1.00, exag ? 0.30 : 0.14),
-                    SIMD4<Float>(0.88, 0.90, 0.95, exag ? 0.28 : 0.14),
+                    SIMD4<Float>(0.50, 0.72, 1.00, exag ? 0.28 : 0.14),
+                    SIMD4<Float>(0.90, 0.92, 0.96, exag ? 0.26 : 0.12),
                     polT
                 ),
                 luminosityBlend: isLightAdaptive ? .plusDarker : .plusLighter,
                 tintFill: adaptedPillTint,
                 tintBlend: .normal,
                 innerRim: mix4(
-                    SIMD4<Float>(0.84, 0.94, 1.0, exag ? 0.88 : 0.48),
-                    SIMD4<Float>(1, 1, 1, 0.96),
+                    SIMD4<Float>(0.84, 0.94, 1.0, exag ? 0.90 : 0.50),
+                    SIMD4<Float>(1, 1, 1, 0.98),
                     polT
                 ),
                 innerRimWidthPt: exag ? 1.5 : 1.0,
                 outerRim: mix4(
-                    SIMD4<Float>(0, 0, 0, 0.44),
+                    SIMD4<Float>(0, 0, 0, 0.48),
                     SIMD4<Float>(0.04, 0.05, 0.09, exag ? 0.34 : 0.18),
                     polT
                 ),
@@ -2216,16 +2263,6 @@ public final class ShowcaseController: ZeroKitPageController {
         } else {
             // Translucent glass capsule over live desktop cutout + crisp luminous dual specular rims
             ctx.addRect(heroRect, radiusPt: Float(heroH * 0.5), fill: adaptedPillTint, layer: .glassChrome)
-            // Subtle upper frosted sheen inside the pill so it reads unmistakably as curved Liquid Glass
-            let sheenRect = CGRect(x: heroRect.minX + 10, y: heroRect.minY + 3, width: heroRect.width - 20, height: heroRect.height * 0.44)
-            let sheenCol = mix4(
-                SIMD4<Float>(1, 1, 1, exag ? 0.13 : 0.07),
-                SIMD4<Float>(1, 1, 1, exag ? 0.22 : 0.12),
-                polT
-            )
-            ctx.addRect(sheenRect, radiusPt: Float(sheenRect.height * 0.5), fill: sheenCol, clipPt: heroRect, layer: .glassChrome)
-
-            // Outer grounding bevel + bright specular inner catchlight rim (smoothly interpolated along polT)
             ctx.addRect(
                 heroRect.insetBy(dx: -0.75, dy: -0.75),
                 radiusPt: Float(heroH * 0.5 + 0.75),
@@ -2252,24 +2289,59 @@ public final class ShowcaseController: ZeroKitPageController {
             )
         }
 
-        // Hero Pill Icon Medallion (smoothly morphs between luminous frosted white & deep translucent obsidian)
-        let iconOrbSize: CGFloat = 52
+        // Subtle curved-glass upper specular sheen inside the pill (both Live Desktop & Cinema Sweep)
+        let sheenRect = CGRect(x: heroRect.minX + 12, y: heroRect.minY + 3, width: heroRect.width - 24, height: heroRect.height * 0.40)
+        let sheenCol = mix4(
+            SIMD4<Float>(1, 1, 1, exag ? 0.11 : 0.06),
+            SIMD4<Float>(1, 1, 1, exag ? 0.20 : 0.10),
+            polT
+        )
+        ctx.addRect(sheenRect, radiusPt: Float(sheenRect.height * 0.5), fill: sheenCol, clipPt: heroRect, layer: .glassChrome)
+
+        // Hero Pill Icon Medallion (smoothly morphs between luminous frosted white & deep obsidian)
+        let iconOrbSize: CGFloat = 50
         let iconOrb = CGRect(x: heroRect.minX + 18, y: heroRect.midY - iconOrbSize * 0.5, width: iconOrbSize, height: iconOrbSize)
         let iconOrbFill = mix4(
             exag ? SIMD4<Float>(0.94, 0.97, 1.00, 0.92) : SIMD4<Float>(1.0, 1.0, 1.0, 0.18),
-            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.84) : SIMD4<Float>(0.08, 0.10, 0.16, 0.14),
+            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.88) : SIMD4<Float>(0.08, 0.10, 0.16, 0.14),
             polT
         )
         let iconGlyphCol = mix4(
             exag ? SIMD4<Float>(0.04, 0.12, 0.24, 1.0) : SIMD4<Float>(0.98, 0.99, 1.0, 0.96),
-            exag ? SIMD4<Float>(1.0, 0.92, 0.52, 1.0) : SIMD4<Float>(0.06, 0.08, 0.12, 0.95),
+            exag ? SIMD4<Float>(1.0, 0.90, 0.46, 1.0) : SIMD4<Float>(0.06, 0.08, 0.12, 0.95),
             polT
         )
         ctx.addRect(iconOrb, radiusPt: Float(iconOrbSize * 0.5), fill: iconOrbFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.50), SIMD4<Float>(0, 0, 0, 0.16), polT), borderWidthPt: 1.0, layer: .glassChrome)
-        let heroSymbol = (midBoost > 0.65 && lumaActive) ? "shield.lefthalf.filled" : (isLightAdaptive ? "sun.max.fill" : "moon.stars.fill")
-        ctx.drawSymbol(heroSymbol, centerXPt: Float(iconOrb.midX), centerYPt: Float(iconOrb.midY), pointSize: 21, role: .semibold, color: iconGlyphCol, layer: .glassChrome)
+        let heroSymbol = (midBoost > 0.65 && lumaActive) ? "sparkles" : (isLightAdaptive ? "sun.max.fill" : "moon.stars.fill")
+        ctx.drawSymbol(heroSymbol, centerXPt: Float(iconOrb.midX), centerYPt: Float(iconOrb.midY), pointSize: 20, role: .semibold, color: iconGlyphCol, layer: .glassChrome)
 
-        // Hero Pill Title & Vibrancy Subtitle (smoothly interpolated ink + crisp legibility over translucent glass)
+        // Nested Trailing Action Controls inside the Floating HUD (circular audio/fx orb + adaptive CTA pill!)
+        let tapBadgeText = lumaHeroPillClicks == 0 ? "Action" : "Tapped \(lumaHeroPillClicks)×"
+        let tapBadgeW = CGFloat(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 12)) + 26
+        let tapBadgeRect = CGRect(x: heroRect.maxX - tapBadgeW - 18, y: heroRect.midY - 17, width: tapBadgeW, height: 34)
+        let auxBtnSize: CGFloat = 34
+        let auxBtnRect = CGRect(x: tapBadgeRect.minX - auxBtnSize - 8, y: heroRect.midY - auxBtnSize * 0.5, width: auxBtnSize, height: auxBtnSize)
+
+        let auxFill = mix4(SIMD4<Float>(1, 1, 1, 0.16), SIMD4<Float>(0.06, 0.08, 0.14, 0.11), polT)
+        let auxGlyph = mix4(SIMD4<Float>(0.96, 0.98, 1.0, 0.94), SIMD4<Float>(0.08, 0.10, 0.16, 0.90), polT)
+        ctx.addRect(auxBtnRect, radiusPt: Float(auxBtnSize * 0.5), fill: auxFill, border: mix4(SIMD4<Float>(1, 1, 1, 0.24), SIMD4<Float>(0, 0, 0, 0.12), polT), borderWidthPt: 0.75, layer: .glassChrome)
+        ctx.drawSymbol("waveform", centerXPt: Float(auxBtnRect.midX), centerYPt: Float(auxBtnRect.midY), pointSize: 13.5, role: .semibold, color: auxGlyph, layer: .glassChrome)
+
+        let chipFill = mix4(
+            exag ? SIMD4<Float>(0.95, 0.98, 1.00, 0.92) : SIMD4<Float>(1, 1, 1, 0.18),
+            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.88) : SIMD4<Float>(0, 0, 0, 0.10),
+            polT
+        )
+        let chipTextCol = mix4(
+            exag ? SIMD4<Float>(0.04, 0.08, 0.16, 0.98) : SIMD4<Float>(1, 1, 1, 0.96),
+            exag ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.06, 0.08, 0.12, 0.92),
+            polT
+        )
+        ctx.addRect(tapBadgeRect, radiusPt: 17, fill: chipFill, layer: .glassChrome)
+        let tapTextW = Float(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 12))
+        ctx.drawText(tapBadgeText, xPt: Float(tapBadgeRect.midX) - tapTextW * 0.5, yPt: Float(tapBadgeRect.midY - 7), role: .semibold, sizePt: 12, color: chipTextCol, layer: .glassChrome)
+
+        // Hero Pill Title & Vibrancy Subtitle
         let useMetalGlyphVibrancy = lumaDemoAutoSweep && !exag
         let adaptiveVib = ctx.adaptiveGlassVibrancy(primary: true)
         let adaptiveSubVib = ctx.adaptiveGlassVibrancy(primary: false)
@@ -2279,16 +2351,12 @@ public final class ShowcaseController: ZeroKitPageController {
         let heroTitleVib: GlyphVibrancy = useMetalGlyphVibrancy ? adaptiveVib.vibrancy : .none
         let heroSubCol: SIMD4<Float> = useMetalGlyphVibrancy
             ? adaptiveSubVib.color
-            : mix4(SIMD4<Float>(0.84, 0.91, 1.00, 0.92), SIMD4<Float>(0.12, 0.15, 0.22, 0.88), polT)
+            : mix4(SIMD4<Float>(0.84, 0.92, 1.00, 0.92), SIMD4<Float>(0.12, 0.15, 0.22, 0.88), polT)
         let heroSubVib: GlyphVibrancy = useMetalGlyphVibrancy ? adaptiveSubVib.vibrancy : .none
 
         let textX = Float(iconOrb.maxX + 16)
-        let tapBadgeText = lumaHeroPillClicks == 0 ? "Try Tap" : "Tapped \(lumaHeroPillClicks)×"
-        let tapBadgeW = CGFloat(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 11.5)) + 22
-        let tapBadgeRect = CGRect(x: heroRect.maxX - tapBadgeW - 18, y: heroRect.midY - 15, width: tapBadgeW, height: 30)
-        let labelMaxW = max(140, tapBadgeRect.minX - CGFloat(textX) - 10)
-
-        ctx.drawText("Adaptive Vibrancy Pill", xPt: textX, yPt: Float(heroRect.minY + 21), role: .bold, sizePt: 17.5, color: heroTitleCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroTitleVib)
+        let labelMaxW = max(140, auxBtnRect.minX - CGFloat(textX) - 10)
+        ctx.drawText("Adaptive Glass HUD", xPt: textX, yPt: Float(heroRect.minY + 20), role: .bold, sizePt: 17.5, color: heroTitleCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroTitleVib)
         let modeDesc: String = {
             if !lumaActive { return "Luma Off · System \(ctx.isLightMode ? "Light" : "Dark")" }
             let vibTag = isLightAdaptive ? "plusDarker" : "plusLighter"
@@ -2297,56 +2365,56 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             return String(format: "%@ · %@ · %.2f", isLightAdaptive ? "LIGHT" : "DARK", vibTag, smoothLuma)
         }()
-        ctx.drawText(modeDesc, xPt: textX, yPt: Float(heroRect.minY + 46), role: .monoMedium, sizePt: 11.5, color: heroSubCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroSubVib)
-
-        // Trailing Tap Counter Chip inside Hero Pill (smoothly interpolated along polT)
-        let chipFill = mix4(
-            exag ? SIMD4<Float>(0.94, 0.97, 1.00, 0.90) : SIMD4<Float>(1, 1, 1, 0.18),
-            exag ? SIMD4<Float>(0.08, 0.10, 0.16, 0.86) : SIMD4<Float>(0, 0, 0, 0.10),
-            polT
-        )
-        let chipTextCol = mix4(
-            exag ? SIMD4<Float>(0.04, 0.08, 0.16, 0.98) : SIMD4<Float>(1, 1, 1, 0.96),
-            exag ? SIMD4<Float>(1, 1, 1, 0.98) : SIMD4<Float>(0.06, 0.08, 0.12, 0.92),
-            polT
-        )
-        ctx.addRect(tapBadgeRect, radiusPt: 15, fill: chipFill, layer: .glassChrome)
-        let tapTextW = Float(ctx.atlas.measureWidth(text: tapBadgeText, role: .semibold, sizePt: 11.5))
-        ctx.drawText(tapBadgeText, xPt: Float(tapBadgeRect.midX) - tapTextW * 0.5, yPt: Float(tapBadgeRect.midY - 7), role: .semibold, sizePt: 11.5, color: chipTextCol, layer: .glassChrome)
+        ctx.drawText(modeDesc, xPt: textX, yPt: Float(heroRect.minY + 45), role: .monoMedium, sizePt: 11.5, color: heroSubCol, maxWidthPt: labelMaxW, layer: .glassChrome, vibrancy: heroSubVib)
 
         ctx.registerHit(HitRegion(
             id: "luma_hero_pill",
             rectPt: heroRect,
             zOrder: 68,
             role: .button,
-            label: "Adaptive Vibrancy Pill",
+            label: "Adaptive Glass HUD",
             value: modeDesc,
             groupID: "glass_luma_pills"
         ))
 
-        // REFERENCE CONTROL: Static Pill (No Luma) directly below — frozen to system appearance so the contrast win is instant!
+        // REFERENCE CONTROL: Static Glass HUD (No Luma) directly below — frozen to system appearance
         let staticRect = CGRect(x: heroRect.minX, y: heroRect.maxY + gapH, width: heroRect.width, height: staticH)
         ctx.recordNamedRect("lab2_luma_static_pill", rectPt: staticRect)
         let staticFill = ctx.isLightMode
-            ? SIMD4<Float>(0.96, 0.97, 0.99, 0.22)
-            : SIMD4<Float>(0.08, 0.09, 0.12, 0.24)
+            ? SIMD4<Float>(0.96, 0.97, 0.99, 0.20)
+            : SIMD4<Float>(0.06, 0.07, 0.11, 0.16)
         let staticInk = ctx.isLightMode
-            ? SIMD4<Float>(0.10, 0.11, 0.14, 0.85)
-            : SIMD4<Float>(0.95, 0.96, 0.99, 0.85)
+            ? SIMD4<Float>(0.10, 0.11, 0.14, 0.86)
+            : SIMD4<Float>(0.96, 0.97, 1.00, 0.86)
         let staticSub = ctx.isLightMode
-            ? SIMD4<Float>(0.24, 0.26, 0.30, 0.74)
-            : SIMD4<Float>(0.72, 0.75, 0.80, 0.74)
-        ctx.addRect(
-            staticRect,
-            radiusPt: Float(staticH * 0.5),
-            fill: staticFill,
-            border: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.22),
-            borderWidthPt: 0.9,
-            layer: .glassChrome
-        )
-        ctx.drawSymbol("lock.fill", centerXPt: Float(staticRect.minX + 32), centerYPt: Float(staticRect.midY), pointSize: 14, role: .medium, color: staticSub, layer: .glassChrome)
-        ctx.drawText("Static Pill (No Luma Tracking)", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 11), role: .semibold, sizePt: 13.5, color: staticInk, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
-        ctx.drawText("Frozen to System \(ctx.isLightMode ? "Light" : "Dark") Mode — no luma adaptation", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 30), role: .regular, sizePt: 11, color: staticSub, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
+            ? SIMD4<Float>(0.24, 0.26, 0.30, 0.72)
+            : SIMD4<Float>(0.80, 0.84, 0.90, 0.74)
+        if lumaDemoAutoSweep {
+            let staticMat = SurfaceMaterial(
+                blurRadiusPt: 16,
+                saturation: 1.4,
+                refraction: 0.75,
+                luminosityFill: SIMD4<Float>(0.5, 0.5, 0.5, 0.0),
+                tintFill: staticFill,
+                innerRim: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.24),
+                innerRimWidthPt: 0.9,
+                outerRim: SIMD4<Float>(0, 0, 0, 0.0),
+                outerRimWidthPt: 0
+            )
+            ctx.addMaterial(staticRect, radiusPt: Float(staticH * 0.5), material: staticMat, layer: .glassChrome)
+        } else {
+            ctx.addRect(
+                staticRect,
+                radiusPt: Float(staticH * 0.5),
+                fill: staticFill,
+                border: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.22),
+                borderWidthPt: 0.9,
+                layer: .glassChrome
+            )
+        }
+        ctx.drawSymbol("lock.fill", centerXPt: Float(staticRect.minX + 32), centerYPt: Float(staticRect.midY), pointSize: 13.5, role: .medium, color: staticSub, layer: .glassChrome)
+        ctx.drawText("Static Glass HUD (No Luma Tracking)", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 10), role: .semibold, sizePt: 13.5, color: staticInk, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
+        ctx.drawText("Frozen to System \(ctx.isLightMode ? "Light" : "Dark") Mode — washes out over opposite backdrops", xPt: Float(staticRect.minX + 52), yPt: Float(staticRect.minY + 29), role: .regular, sizePt: 11, color: staticSub, maxWidthPt: staticRect.width - 70, layer: .glassChrome)
 
         // Bottom Live WindowServer `tracksLuma` Telemetry Bar
         let hudW = min(690, max(300, stage.width - 36))
@@ -3556,6 +3624,23 @@ public final class ShowcaseController: ZeroKitPageController {
 
     // MARK: - Interactions
 
+    /// Exact area-weighted luminance directly behind the centered Hero Pill (`width ≈ 42%` of stage)
+    /// as the 3 panoramic zones (`[0, 1]` Night Sky = `0.10`, `[1, 2]` Botanical Macro = `0.36`,
+    /// `[2, 3]` Pure White Editorial Page = `0.95`) glide past it.
+    public func cinemaSweepLuma(forPhase phase: Float) -> Float {
+        let sweepPos = 0.5 - 0.5 * cos(phase)
+        let centerU = 0.5 + sweepPos * 2.0
+        let halfPillU: Float = 0.21
+        let lo = centerU - halfPillU
+        let hi = centerU + halfPillU
+        let span = max(1e-4, hi - lo)
+        @inline(__always)
+        func overlap(_ a: Float, _ b: Float) -> Float {
+            max(0, min(hi, b) - max(lo, a)) / span
+        }
+        return overlap(0.0, 1.0) * 0.10 + overlap(1.0, 2.0) * 0.36 + overlap(2.0, 3.0) * 0.95
+    }
+
     private func lumaDrivenBehindWindowMaterial(luma: Float?, isLight: Bool, exaggerated: Bool) -> SurfaceMaterial {
         let t = luma ?? (isLight ? 0.85 : 0.15)
         if isLight {
@@ -3656,7 +3741,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 canvasView?.tracksBehindWindowLuma = false
                 canvasView?.behindWindowLumaSubrectPt = nil
                 if tracksBehindWindowLumaEnabled {
-                    let sweepLuma = 0.5 - 0.48 * cos(lumaSweepPhase)
+                    let sweepLuma = cinemaSweepLuma(forPhase: lumaSweepPhase)
                     canvasView?.setExternalBehindWindowLuma(sweepLuma)
                 } else {
                     canvasView?.setExternalBehindWindowLuma(nil)
