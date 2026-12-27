@@ -880,86 +880,287 @@ public enum FlexLayout {
     }
 }
 
-/// O(log N) prefix-sum virtualizer for 10,000+ variable-height rows with zero per-frame allocations.
-public struct VirtualListLayout: Sendable {
-    /// `offsets[i]` is the top Y of item `i`; `offsets[count]` is total content height.
-    public private(set) var offsets: [Float] = [0]
-    public private(set) var itemSpacing: Float = 0
+/// Scroll anchor snapshot captured before mutating variable row heights in `VirtualListLayout`.
+/// Preserves exact viewport position even when the user scrolls concurrently during an async measurement pass.
+public struct VirtualListScrollAnchor: Equatable, Sendable {
+    public let index: Int
+    public let offsetWithinItemPt: Float
+    public let capturedScrollOffsetY: Float
+    public let capturedTotalHeight: Float
+    public let isPinnedToBottom: Bool
 
-    public var count: Int { max(0, offsets.count - 1) }
-    public var totalHeight: Float { offsets.last ?? 0 }
+    public init(
+        index: Int,
+        offsetWithinItemPt: Float,
+        capturedScrollOffsetY: Float,
+        capturedTotalHeight: Float,
+        isPinnedToBottom: Bool
+    ) {
+        self.index = index
+        self.offsetWithinItemPt = offsetWithinItemPt
+        self.capturedScrollOffsetY = capturedScrollOffsetY
+        self.capturedTotalHeight = capturedTotalHeight
+        self.isPinnedToBottom = isPinnedToBottom
+    }
+}
+
+/// O(log N) Fenwick Binary Indexed Tree (BIT) virtualizer for 100,000+ variable-height rows
+/// with O(log N) mid-list height mutations, O(log N) visibility culling, zero per-frame allocations,
+/// and concurrent-scroll-safe anchor compensation.
+public struct VirtualListLayout: Sendable {
+    /// Clamped per-row heights (`>= 1`).
+    private var heights: [Float] = []
+    /// 1-indexed Fenwick Tree storing `Double(heights[i] + itemSpacing)` for drift-free cumulative prefix sums.
+    private var bit: [Double] = [0]
+    public private(set) var itemSpacing: Float = 0
+    public private(set) var totalHeight: Float = 0
+
+    public var count: Int { heights.count }
+
+    /// Full prefix-offset snapshot (`offsets[i]` = top Y of item `i`, `offsets[count]` = `totalHeight`).
+    /// Prefer O(log N) `topY(for:)`, `height(for:)`, `index(atY:)`, and `visibleRange(...)` on hot paths.
+    public var offsets: [Float] {
+        var out: [Float] = []
+        out.reserveCapacity(heights.count + 1)
+        var y: Double = 0
+        out.append(0)
+        let sp = Double(itemSpacing)
+        for (i, h) in heights.enumerated() {
+            y += Double(h)
+            if i + 1 < heights.count {
+                y += sp
+            }
+            out.append(Float(y))
+        }
+        return out
+    }
 
     public init() {}
 
-    public mutating func rebuild(heights: [Float], spacing: Float = 0) {
-        self.itemSpacing = spacing
-        offsets.removeAll(keepingCapacity: true)
-        offsets.reserveCapacity(heights.count + 1)
-        var y: Float = 0
-        offsets.append(0)
-        for (i, h) in heights.enumerated() {
-            y += max(1, h)
-            if i + 1 < heights.count {
-                y += spacing
-            }
-            offsets.append(y)
+    public mutating func rebuild(heights newHeights: [Float], spacing: Float = 0) {
+        self.itemSpacing = max(0, spacing)
+        let n = newHeights.count
+        heights.removeAll(keepingCapacity: true)
+        heights.reserveCapacity(n)
+        if bit.count != n + 1 {
+            bit = [Double](repeating: 0, count: n + 1)
+        } else {
+            for i in 0...n { bit[i] = 0 }
         }
-    }
-
-    /// Appends a single row height in O(1) time without rebuilding the entire prefix-sum table.
-    public mutating func append(height: Float) {
-        let clampedH = max(1, height)
-        if count == 0 {
-            offsets = [0, clampedH]
+        guard n > 0 else {
+            totalHeight = 0
             return
         }
-        let prevEnd = offsets[offsets.count - 1]
-        offsets[offsets.count - 1] = prevEnd + itemSpacing
-        offsets.append(prevEnd + itemSpacing + clampedH)
+        let sp = Double(self.itemSpacing)
+        var sumAll: Double = 0
+        for i in 1...n {
+            let h = max(1, newHeights[i - 1])
+            heights.append(h)
+            let slot = Double(h) + sp
+            sumAll += slot
+            bit[i] += slot
+            let parent = i + (i & -i)
+            if parent <= n {
+                bit[parent] += bit[i]
+            }
+        }
+        totalHeight = Float(max(0, sumAll - sp))
+    }
+
+    /// Appends a single row height in O(log N) worst-case (O(1) amortized) time without rebuilding.
+    public mutating func append(height: Float) {
+        let clampedH = max(1, height)
+        heights.append(clampedH)
+        let n = heights.count
+        let slot = Double(clampedH) + Double(itemSpacing)
+        // Compute 1-indexed Fenwick node value for `n`: sum of `(n - lowbit(n) + 1) ... n`.
+        let lowerBound = n - (n & -n)
+        var nodeSum = slot
+        var j = n - 1
+        while j > lowerBound {
+            nodeSum += bit[j]
+            j -= j & -j
+        }
+        bit.append(nodeSum)
+        totalHeight = Float(max(0, bitPrefixSum(count: n) - Double(itemSpacing)))
+    }
+
+    /// Updates the height of an existing row in O(log N) time without rebuilding the list.
+    /// Returns the exact height delta (`clampedNewHeight - previousHeight`).
+    @discardableResult
+    public mutating func updateHeight(at index: Int, to newHeight: Float) -> Float {
+        guard index >= 0 && index < heights.count else { return 0 }
+        let clampedNew = max(1, newHeight)
+        let old = heights[index]
+        let delta = clampedNew - old
+        if abs(delta) < 1e-6 { return 0 }
+        heights[index] = clampedNew
+        bitAdd(index0: index, delta: Double(delta))
+        totalHeight = Float(max(0, bitPrefixSum(count: heights.count) - Double(itemSpacing)))
+        return delta
+    }
+
+    /// Updates row height at `index` in O(log N) time while preserving the current scroll anchor
+    /// (including bottom pinning when near the bottom and zero drift when rows above mutate).
+    @discardableResult
+    public mutating func updateHeightPreservingAnchor(
+        at index: Int,
+        to newHeight: Float,
+        scrollOffsetY: inout Float,
+        viewportHeight: Float,
+        pinBottomThresholdPt: Float = 24
+    ) -> Float {
+        let anchor = captureAnchor(
+            scrollOffsetY: scrollOffsetY,
+            viewportHeight: viewportHeight,
+            pinBottomThresholdPt: pinBottomThresholdPt
+        )
+        let delta = updateHeight(at: index, to: newHeight)
+        scrollOffsetY = restoredScrollOffset(
+            from: anchor,
+            currentScrollOffsetY: scrollOffsetY,
+            viewportHeight: viewportHeight
+        )
+        return delta
     }
 
     public func topY(for index: Int) -> Float {
-        guard index >= 0 && index < count else { return 0 }
-        return offsets[index]
+        guard index >= 0 && index < heights.count else { return 0 }
+        return Float(bitPrefixSum(count: index))
+    }
+
+    public func bottomY(for index: Int) -> Float {
+        guard index >= 0 && index < heights.count else { return 0 }
+        return topY(for: index) + heights[index]
     }
 
     public func height(for index: Int) -> Float {
-        guard index >= 0 && index < count else { return 0 }
-        let span = offsets[index + 1] - offsets[index]
-        return index + 1 < count ? max(1, span - itemSpacing) : max(1, span)
+        guard index >= 0 && index < heights.count else { return 0 }
+        return heights[index]
     }
 
-    /// Binary searches the exact visible index range in O(log N) time.
+    /// Returns the item index at vertical offset `y` in O(log N) time via Fenwick binary lifting.
+    public func index(atY y: Float) -> Int {
+        let n = heights.count
+        guard n > 0 else { return 0 }
+        if y <= 0 { return 0 }
+        let target = Double(y)
+        var idx = 0
+        var acc: Double = 0
+        var step = 1
+        while (step << 1) <= n {
+            step <<= 1
+        }
+        while step > 0 {
+            let next = idx + step
+            if next <= n && acc + bit[next] <= target {
+                acc += bit[next]
+                idx = next
+            }
+            step >>= 1
+        }
+        return min(idx, n - 1)
+    }
+
+    /// Captures a scroll anchor before one or more mid-list height updates or appends.
+    public func captureAnchor(
+        scrollOffsetY: Float,
+        viewportHeight: Float,
+        pinBottomThresholdPt: Float = 24
+    ) -> VirtualListScrollAnchor {
+        let maxScroll = max(0, totalHeight - viewportHeight)
+        let pinned = (maxScroll - scrollOffsetY) <= max(0, pinBottomThresholdPt)
+        let idx = index(atY: max(0, scrollOffsetY))
+        let offsetWithin = heights.isEmpty ? 0 : (scrollOffsetY - topY(for: idx))
+        return VirtualListScrollAnchor(
+            index: idx,
+            offsetWithinItemPt: offsetWithin,
+            capturedScrollOffsetY: scrollOffsetY,
+            capturedTotalHeight: totalHeight,
+            isPinnedToBottom: pinned
+        )
+    }
+
+    /// Computes the compensated scroll offset after layout mutations while preserving any
+    /// concurrent user scroll delta (`currentScrollOffsetY - anchor.capturedScrollOffsetY`).
+    public func restoredScrollOffset(
+        from anchor: VirtualListScrollAnchor,
+        currentScrollOffsetY: Float,
+        viewportHeight: Float
+    ) -> Float {
+        let newMaxScroll = max(0, totalHeight - viewportHeight)
+        let concurrentUserDelta = currentScrollOffsetY - anchor.capturedScrollOffsetY
+
+        // Bottom-pinned streams stay locked to bottom unless the user actively scrolled upward.
+        if anchor.isPinnedToBottom && concurrentUserDelta >= -0.5 {
+            return newMaxScroll
+        }
+        guard !heights.isEmpty else { return 0 }
+        let clampedIdx = min(max(0, anchor.index), heights.count - 1)
+        let anchoredY = topY(for: clampedIdx) + anchor.offsetWithinItemPt + concurrentUserDelta
+        return min(max(0, anchoredY), newMaxScroll)
+    }
+
+    /// Finds the exact visible index range in O(log N) time via Fenwick binary lifting.
     public func visibleRange(scrollOffsetY: Float, viewportHeight: Float, overscan: Float = 120) -> Range<Int> {
-        let n = count
+        let n = heights.count
         guard n > 0 else { return 0..<0 }
         let minY = max(0, scrollOffsetY - overscan)
         let maxY = scrollOffsetY + viewportHeight + overscan
+        if maxY <= 0 { return 0..<0 }
 
-        // Lower bound: first index whose bottom > minY
-        var lo = 0, hi = n
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if offsets[mid + 1] <= minY {
-                lo = mid + 1
+        // Lower bound: first index whose bottomY > minY
+        var first: Int
+        if minY <= 0 {
+            first = 0
+        } else {
+            let candidate = index(atY: minY)
+            if bottomY(for: candidate) <= minY {
+                first = min(n, candidate + 1)
             } else {
-                hi = mid
+                first = candidate
             }
         }
-        let first = min(lo, n)
+        guard first < n else { return n..<n }
 
-        // Upper bound: first index whose top > maxY
-        lo = first
-        hi = n
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if offsets[mid] < maxY {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
+        // Upper bound: first index whose topY >= maxY (binary lift strictly `< maxY`).
+        let upperTarget = Double(maxY)
+        var upper = 0
+        var acc: Double = 0
+        var step = 1
+        while (step << 1) <= n {
+            step <<= 1
         }
-        return first..<min(lo, n)
+        while step > 0 {
+            let next = upper + step
+            if next <= n && acc + bit[next] < upperTarget {
+                acc += bit[next]
+                upper = next
+            }
+            step >>= 1
+        }
+        // `upper` is the largest k with topY(k) < maxY; item `upper` itself has topY(upper) < maxY if upper < n.
+        let endIdx = min(n, max(first, upper + 1))
+        return first..<endIdx
+    }
+
+    private mutating func bitAdd(index0: Int, delta: Double) {
+        let n = heights.count
+        var i = index0 + 1
+        while i <= n {
+            bit[i] += delta
+            i += i & -i
+        }
+    }
+
+    private func bitPrefixSum(count: Int) -> Double {
+        var i = min(max(0, count), heights.count)
+        var sum: Double = 0
+        while i > 0 {
+            sum += bit[i]
+            i -= i & -i
+        }
+        return sum
     }
 }
 

@@ -611,6 +611,79 @@ extension ZeroKitCLI {
                     func handleKeyDown(_ event: KeyEvent) -> Bool { chart.handleKeyDown(event) }
                 }
                 """
+            } else if let bp = chosenBP, bp.name == "DiffViewerBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let diff = DiffViewerBlueprint()
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        diff.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        ctx.theme = \(themeExpr)
+                        diff.draw(into: ctx, rect: CGRect(origin: .zero, size: viewportPt), hoveredID: hoveredID, focusedID: focusedID)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = diff.handleAction(id: id)
+                    }
+
+                    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { diff.handlePointerDown(pointPt: pointPt) }
+                    func handlePointerDrag(pointPt: CGPoint) { _ = diff.handlePointerDrag(pointPt: pointPt) }
+                    func handlePointerUp(pointPt: CGPoint) { _ = diff.handlePointerUp() }
+                    func cancelActiveGestures() { _ = diff.handlePointerUp() }
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        diff.scroll.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool {
+                        diff.handleKeyDown(
+                            keyCode: event.keyCode,
+                            characters: event.charactersIgnoringModifiers,
+                            command: event.modifiers.contains(.command),
+                            shift: event.modifiers.contains(.shift)
+                        )
+                    }
+                }
+                """
+            } else if let bp = chosenBP, bp.name == "TerminalBlueprint" {
+                controllerSnippet = """
+                @MainActor
+                final class AppController: ZeroKitPageController {
+                    let terminal = TerminalBlueprint()
+                    weak var canvasView: ZeroKitCanvasView?
+
+                    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
+                        terminal.step(dt: dt)
+                    }
+
+                    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
+                                    hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                        ctx.theme = \(themeExpr)
+                        terminal.draw(into: ctx, rect: CGRect(origin: .zero, size: viewportPt), hoveredID: hoveredID, focusedID: focusedID)
+                    }
+
+                    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+                        _ = terminal.handleAction(id: id)
+                    }
+
+                    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
+                        terminal.scroll.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
+                        let maxOff = max(0, terminal.scroll.contentExtent - terminal.scroll.viewportExtent)
+                        terminal.isAutoFollow = (maxOff - terminal.scroll.offset) <= 12
+                    }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool {
+                        terminal.handleKeyDown(
+                            keyCode: event.keyCode,
+                            characters: event.characters,
+                            command: event.modifiers.contains(.command)
+                        )
+                    }
+                }
+                """
             } else if let bp = chosenBP, bp.name == "KanbanBoardBlueprint" {
                 controllerSnippet = """
                 @MainActor

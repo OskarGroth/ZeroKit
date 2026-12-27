@@ -17,6 +17,8 @@ public final class BlueprintsGalleryLab {
         case components = "components"
         case materials = "material-studio"
         case charts = "trading-chart"
+        case diffViewer = "diff-viewer"
+        case terminal = "terminal"
         case settings = "settings"
         case dataTable = "data-table"
         case kanban = "kanban"
@@ -30,6 +32,8 @@ public final class BlueprintsGalleryLab {
             case .components: return "Components & Type"
             case .materials: return "Materials"
             case .charts: return "Charts 100k"
+            case .diffViewer: return "Diff Viewer"
+            case .terminal: return "Terminal"
             case .dataTable: return "Data Table 100k"
             case .settings: return "Settings & Themes"
             case .kanban: return "Kanban"
@@ -45,6 +49,8 @@ public final class BlueprintsGalleryLab {
             case .components: return "Kit"
             case .materials: return "Mat"
             case .charts: return "Charts"
+            case .diffViewer: return "Diff"
+            case .terminal: return "Term"
             case .dataTable: return "Table"
             case .settings: return "Settings"
             case .kanban: return "Kanban"
@@ -64,6 +70,8 @@ public final class BlueprintsGalleryLab {
     public let components = ComponentsGalleryBlueprint()
     public let materials = MaterialStudioBlueprint()
     public let tradingChart = TradingChartBlueprint()
+    public let diffViewer = DiffViewerBlueprint()
+    public let terminal = TerminalBlueprint()
     public let dataTable = DataTableVirtualBlueprint(rowCount: 100_000)
     public let settings = SettingsWindowBlueprint(initialTheme: .apple)
     public let kanban = KanbanBoardBlueprint()
@@ -121,6 +129,10 @@ public final class BlueprintsGalleryLab {
             if materials.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .charts:
             if tradingChart.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .diffViewer:
+            if diffViewer.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .terminal:
+            if terminal.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .dataTable:
             if dataTable.step(dt: dt) { anim = true }
         case .settings:
@@ -228,6 +240,10 @@ public final class BlueprintsGalleryLab {
             materials.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .charts:
             tradingChart.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
+        case .diffViewer:
+            diffViewer.draw(into: ctx, rect: stageRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .terminal:
+            terminal.draw(into: ctx, rect: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .dataTable:
             dataTable.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .settings:
@@ -288,6 +304,10 @@ public final class BlueprintsGalleryLab {
             return materials.handleAction(id: id)
         case .charts:
             return tradingChart.handleAction(id: id)
+        case .diffViewer:
+            return diffViewer.handleAction(id: id)
+        case .terminal:
+            return terminal.handleAction(id: id)
         case .dataTable:
             return dataTable.handleAction(id: id, modifiers: modifiers)
         case .settings:
@@ -310,6 +330,10 @@ public final class BlueprintsGalleryLab {
             return materials.handlePointerDown(at: pointPt)
         case .charts:
             return tradingChart.handlePointerDown(at: pointPt)
+        case .diffViewer:
+            return diffViewer.handlePointerDown(pointPt: pointPt)
+        case .terminal:
+            return false
         case .dataTable:
             return dataTable.handlePointerDown(at: pointPt, clickCount: clickCount)
         case .settings:
@@ -332,6 +356,8 @@ public final class BlueprintsGalleryLab {
         case .components: components.handlePointerDrag(to: pointPt)
         case .materials: _ = materials.handlePointerDragged(to: pointPt)
         case .charts: tradingChart.handlePointerDrag(to: pointPt)
+        case .diffViewer: _ = diffViewer.handlePointerDrag(pointPt: pointPt)
+        case .terminal: break
         case .dataTable: dataTable.handlePointerDrag(to: pointPt)
         case .settings: settings.handlePointerDrag(to: pointPt)
         case .kanban: kanban.handlePointerDrag(to: pointPt)
@@ -347,6 +373,8 @@ public final class BlueprintsGalleryLab {
         case .components: components.handlePointerUp()
         case .materials: materials.handlePointerUp()
         case .charts: tradingChart.handlePointerUp()
+        case .diffViewer: _ = diffViewer.handlePointerUp()
+        case .terminal: break
         case .dataTable: dataTable.handlePointerUp()
         case .settings: settings.handlePointerUp()
         case .kanban: kanban.handlePointerUp()
@@ -361,6 +389,7 @@ public final class BlueprintsGalleryLab {
         components.handlePointerUp()
         materials.handlePointerUp()
         tradingChart.handlePointerUp()
+        _ = diffViewer.handlePointerUp()
         dataTable.handlePointerUp()
         settings.handlePointerUp()
         kanban.cancelDrag()
@@ -387,6 +416,12 @@ public final class BlueprintsGalleryLab {
             break
         case .charts:
             tradingChart.handleVerticalScroll(deltaY: deltaY, pointerPt: pointerPt)
+        case .diffViewer:
+            diffViewer.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .terminal:
+            terminal.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+            let maxOff = max(0, terminal.scroll.contentExtent - terminal.scroll.viewportExtent)
+            terminal.isAutoFollow = (maxOff - terminal.scroll.offset) <= 12
         case .dataTable:
             dataTable.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .settings:
@@ -467,6 +502,19 @@ public final class BlueprintsGalleryLab {
         case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .materials: return materials.handleKeyDown(event, focusedID: focusedID)
         case .charts: return tradingChart.handleKeyDown(event)
+        case .diffViewer:
+            return diffViewer.handleKeyDown(
+                keyCode: event.keyCode,
+                characters: event.charactersIgnoringModifiers,
+                command: event.modifiers.contains(.command),
+                shift: event.modifiers.contains(.shift)
+            )
+        case .terminal:
+            return terminal.handleKeyDown(
+                keyCode: event.keyCode,
+                characters: event.characters,
+                command: event.modifiers.contains(.command)
+            )
         case .dataTable: return dataTable.handleKeyDown(event)
         case .kanban: return kanban.handleKeyDown(event)
         case .editor:

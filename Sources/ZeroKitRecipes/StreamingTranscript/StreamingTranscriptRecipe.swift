@@ -107,6 +107,13 @@ public final class StreamingTranscriptLab {
     private var anchoredEntryID: String?
     private var anchoredEntryOffsetInViewport: Float = 0
     private var dynamicTurnIndex: Int = 0
+    private struct StableMarkdownCache {
+        var stableUTF8Offset: Int = 0
+        var stableSegments: [StreamSegment] = []
+        var lastFullUTF8Count: Int = 0
+        var lastStablePrefixChecksum: UInt64 = 0
+    }
+    private var stableMarkdownCaches: [String: StableMarkdownCache] = [:]
 
     public init() {
         reset()
@@ -126,6 +133,7 @@ public final class StreamingTranscriptLab {
         lastLayoutWidth = -1
         lastViewportH = -1
         dynamicTurnIndex = 0
+        stableMarkdownCaches.removeAll(keepingCapacity: true)
 
         entries = [
             Entry(
@@ -954,7 +962,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         case .assistantMarkdown:
             let full = effectiveAssistantText(for: e)
             let vis = String(full.prefix(min(e.revealedChars, full.count)))
-            let segs = splitMarkdownSegments(vis)
+            let segs = splitMarkdownSegmentsIncremental(entryID: e.id, text: vis)
             return segs.map { seg in
                 seg.isCode ? seg.text : stripInlineMarkdown(seg.text)
             }.joined(separator: "\n")
@@ -1267,7 +1275,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 let full = effectiveAssistantText(for: e)
                 let vis = String(full.prefix(min(e.revealedChars, full.count)))
                 if vis.isEmpty { return 0 }
-                let blocks = splitMarkdownSegments(vis)
+                let blocks = splitMarkdownSegmentsIncremental(entryID: e.id, text: vis)
                 var h: Float = 26
                 let codeW = max(120, cardWidthPt - 36)
                 for b in blocks {
@@ -1308,7 +1316,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             let full = effectiveAssistantText(for: e)
             let vis = String(full.prefix(min(e.revealedChars, full.count)))
             if vis.isEmpty { return 0 }
-            let blocks = splitMarkdownSegments(vis)
+            let blocks = splitMarkdownSegmentsIncremental(entryID: e.id, text: vis)
             var h: Float = 26
             for b in blocks {
                 if b.isCode {
@@ -1326,9 +1334,75 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         }
     }
 
-    private struct StreamSegment {
+    private struct StreamSegment: Equatable {
         let isCode: Bool
         let text: String
+    }
+
+    private func fnv1aPrefix(_ s: String, utf8Length: Int) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        var remaining = utf8Length
+        for b in s.utf8 {
+            if remaining <= 0 { break }
+            h ^= UInt64(b)
+            h &*= 0x100000001b3
+            remaining -= 1
+        }
+        return h
+    }
+
+    private func appendMergedSegments(_ incoming: [StreamSegment], into out: inout [StreamSegment]) {
+        for seg in incoming {
+            if !seg.isCode, let last = out.last, !last.isCode {
+                out[out.count - 1] = StreamSegment(isCode: false, text: last.text + "\n" + seg.text)
+            } else {
+                out.append(seg)
+            }
+        }
+    }
+
+    /// Incremental O(tail) Markdown segment splitter powered by `MarkdownStreamingSplitter`.
+    /// Caches completed top-level blocks before the latest safe blank-line boundary and only
+    /// re-splits the active streaming tail as new tokens arrive.
+    private func splitMarkdownSegmentsIncremental(entryID: String, text: String) -> [StreamSegment] {
+        let utf8Count = text.utf8.count
+        var cache = stableMarkdownCaches[entryID] ?? StableMarkdownCache()
+
+        // Reset cache if text shrank or prefix mutated (e.g. diff decision replaced text).
+        if cache.stableUTF8Offset > utf8Count || utf8Count < cache.lastFullUTF8Count
+            || (cache.stableUTF8Offset > 0 && fnv1aPrefix(text, utf8Length: cache.stableUTF8Offset) != cache.lastStablePrefixChecksum) {
+            cache = StableMarkdownCache()
+        }
+
+        let scanStart = cache.stableUTF8Offset
+        guard case .split(let newStableOffset) = MarkdownStreamingSplitter.findStableStreamingSplitUTF8Offset(
+            text,
+            fromUTF8Offset: scanStart
+        ) else {
+            stableMarkdownCaches[entryID] = StableMarkdownCache()
+            return splitMarkdownSegments(text)
+        }
+
+        if newStableOffset > cache.stableUTF8Offset {
+            let oldIdx = text.utf8.index(text.utf8.startIndex, offsetBy: cache.stableUTF8Offset)
+            let newIdx = text.utf8.index(text.utf8.startIndex, offsetBy: newStableOffset)
+            let newlyCommitted = String(text[oldIdx..<newIdx])
+            let committedSegs = splitMarkdownSegments(newlyCommitted)
+            appendMergedSegments(committedSegs, into: &cache.stableSegments)
+            cache.stableUTF8Offset = newStableOffset
+            cache.lastStablePrefixChecksum = fnv1aPrefix(text, utf8Length: newStableOffset)
+        }
+        cache.lastFullUTF8Count = utf8Count
+        stableMarkdownCaches[entryID] = cache
+
+        let tailIdx = text.utf8.index(text.utf8.startIndex, offsetBy: cache.stableUTF8Offset)
+        let tailStr = String(text[tailIdx...])
+        if tailStr.isEmpty {
+            return cache.stableSegments
+        }
+        var combined = cache.stableSegments
+        appendMergedSegments(splitMarkdownSegments(tailStr), into: &combined)
+        return combined
     }
 
     private func splitMarkdownSegments(_ s: String) -> [StreamSegment] {
@@ -1786,7 +1860,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 var lineOrd = 0
                 var lastCursorX: CGFloat = cardR.minX + 14
                 var lastCursorY: CGFloat = ly
-                let segs = splitMarkdownSegments(vis)
+                let segs = splitMarkdownSegmentsIncremental(entryID: e.id, text: vis)
                 for seg in segs {
                     if seg.isCode {
                         let cLines = seg.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -2202,7 +2276,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
                 var ly = cardR.minY + 26
                 var lastCursorX: CGFloat = cardR.minX + 12
                 var lastCursorY: CGFloat = ly
-                let segs = splitMarkdownSegments(vis)
+                let segs = splitMarkdownSegmentsIncremental(entryID: e.id, text: vis)
                 for seg in segs {
                     if seg.isCode {
                         let rawCodeLines = seg.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

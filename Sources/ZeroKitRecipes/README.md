@@ -7,7 +7,7 @@ Use it either way:
 1. **Import as a SwiftPM library** — add `"ZeroKitRecipes"` to your target's dependencies and `import ZeroKitRecipes`.
 2. **Copy-and-own a single file (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (or copy any file below) directly into your own app and let your coding agent tailor every pixel, transition, and shader to your product.
 
-## 18 Pure-`ZeroKitCore` Copy-and-Own Blueprints
+## 20 Pure-`ZeroKitCore` Copy-and-Own Blueprints
 
 | # | Blueprint | Path | What It Gives You |
 |---|---|---|---|
@@ -29,6 +29,8 @@ Use it either way:
 | 16 | **Components & Typography Gallery** | `Blueprints/ComponentsGalleryBlueprint.swift` | Full `Components` showcase (`Button`, `Switch`, `Slider`, `Segmented`, `PopUp`, `TextField`, `Disclosure`) + SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText` links, and multi-tone SF Symbols. |
 | 17 | **Programmable Material Studio** | `Blueprints/MaterialStudioBlueprint.swift` | Unboxed `NSVisualEffectView`, Control Center nested dual-rim modules, and refractive Liquid Glass driven by `SurfaceMaterial` (Mode 12 GPU + `CABackdropLayer`). |
 | 18 | **100k Real-Time Trading Chart** | `Blueprints/TradingChartBlueprint.swift` | 100,000 OHLCV candles with 2-level exact min/max mip decimation (`SeriesDecimator`), GPU-instanced candles/volume, Mode 11 EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip. |
+| 19 | **Living Diff Viewer** | `Blueprints/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
+| 20 | **Pure-Metal VT100 Terminal** | `Blueprints/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 
 ## Full Reference Recipes & DevTools
 
