@@ -242,11 +242,11 @@ Run the standalone benchmark suite yourself with `./Benchmarks/run.sh` (or try t
 | AppKit (`NSTableView`, Tuned) | **72.5 ms** | **59.9** (2.97 / 4.31 ms) | **0** | 0 / 180 | **59.7** (**2.40 ms**) | **0** | — | **53.7 MiB** |
 | SwiftUI (`LazyVStack`) | 82.9 ms | 32.6 (7.70 / 99.53 ms) | 84 | — | 59.0 (10.12 ms) | 2 | — | 148.9 MiB |
 
-*Honest trade-off note: Measured at 60 Hz on an external display (not a sustained 120 Hz ProMotion claim), a hand-tuned, zero-Auto-Layout `NSTableView` holds 59.3–59.9 FPS with lower settled RAM (`72.9 MiB` vs `91.0 MiB` for ZeroKit's GPU glyph atlas and ring buffers) and slightly lower resize CPU (`2.44 ms` vs `2.65 ms`). Against that best-case AppKit baseline, ZeroKit still uses **2.4× less median scrub CPU (`1.26 ms` vs `3.07 ms`) and `1.00 ms` GPU** inside **1 `NSView`** with zero cell recycling, while unlocking custom Liquid Glass optics, physics, compute shaders, and AI-verifiable testing that AppKit cannot express. SwiftUI (`ScrollView + LazyVStack`, used because `SwiftUI.List` over 497k rows crosses 3 GB RAM before Frame 1) drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.29 GiB` RAM.*
+*Trade-offs: Measured at 60 Hz on an external display (not a sustained 120 Hz ProMotion claim), a hand-tuned, zero-Auto-Layout `NSTableView` holds 59.3–59.9 FPS with lower settled RAM (`72.9 MiB` vs `91.0 MiB` for ZeroKit's GPU glyph atlas and ring buffers) and slightly lower resize CPU (`2.44 ms` vs `2.65 ms`). Against that best-case AppKit baseline, ZeroKit still uses **2.4× less median scrub CPU (`1.26 ms` vs `3.07 ms`) and `1.00 ms` GPU** inside **1 `NSView`** with zero cell recycling, while unlocking custom Liquid Glass optics, physics, compute shaders, and AI-verifiable testing that AppKit cannot express. SwiftUI (`ScrollView + LazyVStack`, used because `SwiftUI.List` over 497k rows crosses 3 GB RAM before Frame 1) drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.29 GiB` RAM.*
 
 ---
 
-## Where Native Still Wins (Honest Boundaries)
+## Where Native Still Wins
 
 ZeroKit was built to prove out the hard primitives, not to check every AppKit and UIKit box. If you take this architecture into a shipping app, here is what's solid today vs. where to hand off to native views or extend next:
 
