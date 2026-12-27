@@ -4,6 +4,21 @@ import Foundation
 import UIKit
 import ZeroKitCore
 
+/// Annotated per-line or per-run selection geometry fragment supporting multiline & RTL text.
+public struct ZeroKitIOSTextSelectionFragment: Equatable, Sendable {
+    public let rect: CGRect
+    public let isRTL: Bool
+    public let containsStart: Bool
+    public let containsEnd: Bool
+
+    public init(rect: CGRect, isRTL: Bool = false, containsStart: Bool, containsEnd: Bool) {
+        self.rect = rect
+        self.isRTL = isRTL
+        self.containsStart = containsStart
+        self.containsEnd = containsEnd
+    }
+}
+
 /// Optional full `UITextInput` marked-text / CJK IME / selection delegate extending `ZeroKitIOSTextInputDelegate`.
 /// Conform your controller's text delegate to this protocol for native iOS CJK IME, dead keys,
 /// Dictation, caret geometry, tap-to-position, and `UIEditMenuInteraction` Cut/Copy/Paste/Select All.
@@ -16,6 +31,8 @@ public protocol ZeroKitIOSMarkedTextInputDelegate: ZeroKitIOSTextInputDelegate {
     func unmarkText()
     func replaceUTF16Range(_ range: NSRange, withText text: String)
     func caretRectInViewPt(forUTF16Offset offset: Int) -> CGRect
+    func selectionRectsInViewPt(forUTF16Range range: NSRange) -> [CGRect]
+    func selectionFragmentsInViewPt(forUTF16Range range: NSRange) -> [ZeroKitIOSTextSelectionFragment]
     func closestUTF16Offset(toViewPt pointPt: CGPoint) -> Int
     func handleCopy() -> String?
     func handleCut() -> String?
@@ -61,12 +78,32 @@ private func zkSafeScalarRange(_ range: NSRange, in text: String) -> NSRange {
 }
 
 public extension ZeroKitIOSMarkedTextInputDelegate {
+    func selectionRectsInViewPt(forUTF16Range range: NSRange) -> [CGRect] {
+        let safe = zkSafeScalarRange(range, in: currentText)
+        guard safe.length > 0 else { return [] }
+        let startR = caretRectInViewPt(forUTF16Offset: safe.location)
+        let endR = caretRectInViewPt(forUTF16Offset: safe.location + safe.length)
+        // Guard against narrow vertical strips when multiline carets share X on different lines.
+        if abs(startR.minY - endR.minY) > max(startR.height, endR.height) * 0.5 {
+            return [startR, endR].filter { !$0.isNull && !$0.isEmpty }
+        }
+        let union = startR.union(endR)
+        return union.isNull || union.isEmpty ? [] : [union]
+    }
+    func selectionFragmentsInViewPt(forUTF16Range range: NSRange) -> [ZeroKitIOSTextSelectionFragment] {
+        let rects = selectionRectsInViewPt(forUTF16Range: range).filter { !$0.isNull && !$0.isEmpty }
+        return rects.enumerated().map { idx, r in
+            ZeroKitIOSTextSelectionFragment(rect: r, isRTL: false, containsStart: idx == 0, containsEnd: idx == rects.count - 1)
+        }
+    }
     func handleCopy() -> String? {
+        guard !isSecureTextEntry else { return nil }
         let ns = currentText as NSString
         let safe = zkSafeScalarRange(selectedRangeUTF16, in: currentText)
         return safe.length > 0 ? ns.substring(with: safe) : nil
     }
     func handleCut() -> String? {
+        guard !isSecureTextEntry else { return nil }
         let ns = currentText as NSString
         let safe = zkSafeScalarRange(selectedRangeUTF16, in: currentText)
         guard safe.length > 0 else { return nil }
@@ -124,6 +161,36 @@ public final class ZeroKitIOSTextRange: UITextRange {
     public var nsRange: NSRange { NSRange(location: startPos.offset, length: max(0, endPos.offset - startPos.offset)) }
 }
 
+/// Concrete `UITextSelectionRect` backing `ZeroKitIOSCanvasView.selectionRects(for:)`.
+public final class ZeroKitIOSTextSelectionRect: UITextSelectionRect {
+    private let _rect: CGRect
+    private let _writingDirection: NSWritingDirection
+    private let _containsStart: Bool
+    private let _containsEnd: Bool
+    private let _isVertical: Bool
+
+    public init(
+        rect: CGRect,
+        writingDirection: NSWritingDirection = .leftToRight,
+        containsStart: Bool,
+        containsEnd: Bool,
+        isVertical: Bool = false
+    ) {
+        self._rect = rect
+        self._writingDirection = writingDirection
+        self._containsStart = containsStart
+        self._containsEnd = containsEnd
+        self._isVertical = isVertical
+        super.init()
+    }
+
+    public override var rect: CGRect { _rect }
+    public override var writingDirection: NSWritingDirection { _writingDirection }
+    public override var containsStart: Bool { _containsStart }
+    public override var containsEnd: Bool { _containsEnd }
+    public override var isVertical: Bool { _isVertical }
+}
+
 // MARK: - Full UITextInput (CJK IME, Marked Text, Selection, Caret Geometry & Edit Menu)
 
 public extension ZeroKitIOSCanvasView {
@@ -142,20 +209,31 @@ public extension ZeroKitIOSCanvasView {
         editMenuInteraction?.presentEditMenu(with: config)
     }
 
+    /// Wraps a non-UIKit programmatic text/selection mutation so UIKit's `inputDelegate` stays synchronized.
+    func notifyProgrammaticTextChange(textChanged: Bool = true, selectionChanged: Bool = true, _ mutation: () -> Void) {
+        if textChanged { _inputDelegate?.textWillChange(self) }
+        if selectionChanged { _inputDelegate?.selectionWillChange(self) }
+        mutation()
+        if selectionChanged { _inputDelegate?.selectionDidChange(self) }
+        if textChanged { _inputDelegate?.textDidChange(self) }
+        requestRender(immediateWake: true)
+    }
+
     func text(in range: UITextRange) -> String? {
         guard let md = markedDelegate, let r = range as? ZeroKitIOSTextRange else { return nil }
         let safe = zkSafeScalarRange(r.nsRange, in: md.currentText)
+        if effectiveSecureTextEntry {
+            // Preserve exact UTF-16 length parity with UITextPosition offsets while never exposing plaintext.
+            return String(repeating: "•", count: safe.length)
+        }
         return (md.currentText as NSString).substring(with: safe)
     }
 
     func replace(_ range: UITextRange, withText text: String) {
         guard let md = markedDelegate, let r = range as? ZeroKitIOSTextRange else { return }
         let safe = zkSafeScalarRange(r.nsRange, in: md.currentText)
-        _inputDelegate?.textWillChange(self)
-        _inputDelegate?.selectionWillChange(self)
+        // Per Apple UITextInput docs, do NOT echo inputDelegate text/selection notifications on UIKit-originated edits.
         md.replaceUTF16Range(safe, withText: text)
-        _inputDelegate?.selectionDidChange(self)
-        _inputDelegate?.textDidChange(self)
         requestRender(immediateWake: true)
     }
 
@@ -168,9 +246,7 @@ public extension ZeroKitIOSCanvasView {
         set {
             guard let md = markedDelegate, let r = newValue as? ZeroKitIOSTextRange else { return }
             let safe = zkSafeScalarRange(r.nsRange, in: md.currentText)
-            _inputDelegate?.selectionWillChange(self)
             md.selectedRangeUTF16 = safe
-            _inputDelegate?.selectionDidChange(self)
             requestRender(immediateWake: true)
         }
     }
@@ -190,27 +266,21 @@ public extension ZeroKitIOSCanvasView {
     }
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        // Never commit provisional IME text into a non-marked delegate (prevents duplicate CJK output).
-        guard let md = markedDelegate else { return }
+        // Never commit provisional IME text into a non-marked or secure delegate.
+        guard let md = markedDelegate, !effectiveSecureTextEntry else { return }
         let markedLen = ((markedText ?? "") as NSString).length
         let clampedSel = zkSafeScalarRange(selectedRange, in: markedText ?? "")
         let boundedSel = NSRange(
             location: min(markedLen, clampedSel.location),
             length: min(max(0, markedLen - clampedSel.location), clampedSel.length)
         )
-        _inputDelegate?.textWillChange(self)
-        _inputDelegate?.selectionWillChange(self)
         md.setMarkedText(markedText, selectedRange: boundedSel)
-        _inputDelegate?.selectionDidChange(self)
-        _inputDelegate?.textDidChange(self)
         requestRender(immediateWake: true)
     }
 
     func unmarkText() {
         guard let md = markedDelegate else { return }
-        _inputDelegate?.textWillChange(self)
         md.unmarkText()
-        _inputDelegate?.textDidChange(self)
         requestRender(immediateWake: true)
     }
 
@@ -222,17 +292,37 @@ public extension ZeroKitIOSCanvasView {
             return nil
         }
         let len = currentTextLengthUTF16
+        let clampedA: Int
+        let clampedB: Int
+        if let md = markedDelegate {
+            let ns = md.currentText as NSString
+            clampedA = zkClampScalarBoundaryUTF16(a.offset, in: ns)
+            clampedB = zkClampScalarBoundaryUTF16(b.offset, in: ns)
+        } else {
+            clampedA = max(0, min(len, a.offset))
+            clampedB = max(0, min(len, b.offset))
+        }
         return ZeroKitIOSTextRange(
-            start: ZeroKitIOSTextPosition(offset: max(0, min(len, a.offset))),
-            end: ZeroKitIOSTextPosition(offset: max(0, min(len, b.offset)))
+            start: ZeroKitIOSTextPosition(offset: clampedA),
+            end: ZeroKitIOSTextPosition(offset: clampedB)
         )
     }
 
     func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
         guard let p = position as? ZeroKitIOSTextPosition else { return nil }
-        let (target, overflow) = p.offset.addingReportingOverflow(offset)
-        guard !overflow, target >= 0, target <= currentTextLengthUTF16 else { return nil }
-        return ZeroKitIOSTextPosition(offset: target)
+        let (rawTarget, overflow) = p.offset.addingReportingOverflow(offset)
+        let len = currentTextLengthUTF16
+        guard !overflow, rawTarget >= 0, rawTarget <= len else { return nil }
+        guard let md = markedDelegate else {
+            return ZeroKitIOSTextPosition(offset: rawTarget)
+        }
+        let ns = md.currentText as NSString
+        var snapped = zkClampScalarBoundaryUTF16(rawTarget, in: ns)
+        if offset > 0 && snapped < rawTarget {
+            // Forward stepping landed inside a surrogate pair: advance cleanly past the trailing low surrogate.
+            snapped = min(len, rawTarget + 1)
+        }
+        return ZeroKitIOSTextPosition(offset: snapped)
     }
 
     func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
@@ -303,9 +393,13 @@ public extension ZeroKitIOSCanvasView {
     func firstRect(for range: UITextRange) -> CGRect {
         guard let md = markedDelegate, let r = range as? ZeroKitIOSTextRange else { return .zero }
         let safe = zkSafeScalarRange(r.nsRange, in: md.currentText)
-        let startR = md.caretRectInViewPt(forUTF16Offset: safe.location)
-        let endR = md.caretRectInViewPt(forUTF16Offset: safe.location + safe.length)
-        return startR.union(endR)
+        if safe.length > 0 {
+            let validFrags = md.selectionFragmentsInViewPt(forUTF16Range: safe).filter { !$0.rect.isNull && !$0.rect.isEmpty }
+            if let startFrag = validFrags.first(where: { $0.containsStart }) ?? validFrags.first {
+                return startFrag.rect
+            }
+        }
+        return md.caretRectInViewPt(forUTF16Offset: safe.location)
     }
 
     func caretRect(for position: UITextPosition) -> CGRect {
@@ -315,7 +409,20 @@ public extension ZeroKitIOSCanvasView {
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        []
+        guard let md = markedDelegate, let r = range as? ZeroKitIOSTextRange else { return [] }
+        let safe = zkSafeScalarRange(r.nsRange, in: md.currentText)
+        guard safe.length > 0 else { return [] }
+        let frags = md.selectionFragmentsInViewPt(forUTF16Range: safe).filter { !$0.rect.isNull && !$0.rect.isEmpty }
+        guard !frags.isEmpty else { return [] }
+        return frags.map { frag in
+            ZeroKitIOSTextSelectionRect(
+                rect: frag.rect,
+                writingDirection: frag.isRTL ? .rightToLeft : .leftToRight,
+                containsStart: frag.containsStart,
+                containsEnd: frag.containsEnd,
+                isVertical: false
+            )
+        }
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
@@ -346,7 +453,7 @@ public extension ZeroKitIOSCanvasView {
         if let md = markedDelegate {
             let safeSel = zkSafeScalarRange(md.selectedRangeUTF16, in: md.currentText)
             if action == #selector(copy(_:)) || action == #selector(cut(_:)) {
-                return safeSel.length > 0
+                return !effectiveSecureTextEntry && safeSel.length > 0
             }
             if action == #selector(paste(_:)) {
                 return UIPasteboard.general.hasStrings
@@ -359,13 +466,14 @@ public extension ZeroKitIOSCanvasView {
     }
 
     override func copy(_ sender: Any?) {
-        if let s = markedDelegate?.handleCopy() {
+        guard let md = markedDelegate, !effectiveSecureTextEntry else { return }
+        if let s = md.handleCopy() {
             UIPasteboard.general.string = s
         }
     }
 
     override func cut(_ sender: Any?) {
-        guard let md = markedDelegate else { return }
+        guard let md = markedDelegate, !effectiveSecureTextEntry else { return }
         _inputDelegate?.textWillChange(self)
         _inputDelegate?.selectionWillChange(self)
         if let s = md.handleCut() {
@@ -597,17 +705,15 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
         let pageX = Float(max(120, vp.width * 0.7))
         switch direction {
         case .down:
-            sceneController.handleScroll(deltaX: 0, deltaY: pageY, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: true, viewportPt: vp)
-            return true
+            return sceneController.handleAccessibilityScroll(deltaX: 0, deltaY: pageY, viewportPt: vp)
         case .up:
-            sceneController.handleScroll(deltaX: 0, deltaY: -pageY, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: true, viewportPt: vp)
-            return true
-        case .right:
-            sceneController.handleScroll(deltaX: pageX, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: true, viewportPt: vp)
-            return true
+            return sceneController.handleAccessibilityScroll(deltaX: 0, deltaY: -pageY, viewportPt: vp)
         case .left:
-            sceneController.handleScroll(deltaX: -pageX, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: true, viewportPt: vp)
-            return true
+            // On iOS VoiceOver (LTR UIScrollView convention), 3-finger swipe left advances to next page (+X).
+            return sceneController.handleAccessibilityScroll(deltaX: pageX, deltaY: 0, viewportPt: vp)
+        case .right:
+            // On iOS VoiceOver (LTR UIScrollView convention), 3-finger swipe right reveals previous page (-X).
+            return sceneController.handleAccessibilityScroll(deltaX: -pageX, deltaY: 0, viewportPt: vp)
         default:
             return false
         }

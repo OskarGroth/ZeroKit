@@ -759,18 +759,23 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         setAccessibilityLabel(region.label)
         setAccessibilityEnabled(region.isEnabled)
         setAccessibilityRole(Self.mapRole(region.role))
-        switch region.role {
-        case .toggle, .toggleChip:
-            setAccessibilitySubrole(.switch)
-        case .searchField:
-            setAccessibilitySubrole(.searchField)
-        case .pageDot, .tab:
-            setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXTabButton"))
-        default:
-            setAccessibilitySubrole(nil)
+        if region.isSecure {
+            setAccessibilitySubrole(.secureTextField)
+        } else {
+            switch region.role {
+            case .toggle, .toggleChip:
+                setAccessibilitySubrole(.switch)
+            case .searchField:
+                setAccessibilitySubrole(.searchField)
+            case .pageDot, .tab:
+                setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXTabButton"))
+            default:
+                setAccessibilitySubrole(nil)
+            }
         }
         if let val = region.value {
-            super.setAccessibilityValue(val)
+            let safeVal = region.isSecure ? (val.isEmpty ? "" : String(repeating: "•", count: val.count)) : val
+            super.setAccessibilityValue(safeVal)
         } else if region.role == .staticText || region.role == .heading {
             super.setAccessibilityValue(region.label)
         } else if region.role == .toggle || region.role == .toggleChip || region.role == .pageDot || region.role == .radioButton || region.role == .tab || region.role == .disclosure {
@@ -958,9 +963,10 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func setAccessibilityValue(_ value: Any?) {
-        super.setAccessibilityValue(value)
         guard isValid, let str = value as? String, let host = hostView,
-              bridge?.validateElement(self, requireEnabled: true) != nil else { return }
+              let r = bridge?.validateElement(self, requireEnabled: true) else { return }
+        let safeStored = r.isSecure ? (str.isEmpty ? "" : String(repeating: "•", count: str.count)) : str
+        super.setAccessibilityValue(safeStored)
         if host.controller?.activeTextInputContext?.id == regionID {
             host.controller?.mutateActiveTextEditor { editor in
                 editor.setText(str)
@@ -1031,13 +1037,21 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func accessibilitySelectedText() -> String? {
-        if let tc = textContext() { return tc.state.selectedText }
+        guard let liveRegion = bridge?.validateElement(self, requireEnabled: false) else { return nil }
+        let isSec = liveRegion.isSecure
+        if let tc = textContext() {
+            let sel = tc.state.selectedText
+            return isSec ? String(repeating: "•", count: sel.count) : sel
+        }
         guard let textInput = activeTextDelegate() else { return nil }
         let ns = textInput.currentText as NSString
         let sel = textInput.selectedRange()
         guard sel.location != NSNotFound, sel.location >= 0, sel.length >= 0 else { return "" }
         let lo = min(sel.location, ns.length)
         let len = min(sel.length, ns.length - lo)
+        if isSec {
+            return String(repeating: "•", count: len)
+        }
         return ns.substring(with: NSRange(location: lo, length: len))
     }
 
@@ -1071,23 +1085,34 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func accessibilityString(for range: NSRange) -> String? {
-        guard range.location != NSNotFound, range.location >= 0 else { return nil }
+        guard range.location != NSNotFound, range.location >= 0,
+              let liveRegion = bridge?.validateElement(self, requireEnabled: false) else { return nil }
+        let isSec = liveRegion.isSecure
         if let tc = textContext() {
             let len = tc.state.utf16Length
             let lo = max(0, min(len, range.location))
             let add = max(0, min(len - lo, range.length))
+            if isSec {
+                return String(repeating: "•", count: add)
+            }
             return tc.state.substring(inUTF16Range: lo..<(lo + add))
         }
         if let textInput = activeTextDelegate() {
             let ns = textInput.currentText as NSString
             let lo = max(0, min(ns.length, range.location))
             let add = max(0, min(ns.length - lo, range.length))
+            if isSec {
+                return String(repeating: "•", count: add)
+            }
             return ns.substring(with: NSRange(location: lo, length: add))
         }
-        let fallback = region?.value ?? ((region?.role == .staticText || region?.role == .heading) ? region?.label : nil)
+        let fallback = liveRegion.value ?? ((liveRegion.role == .staticText || liveRegion.role == .heading) ? liveRegion.label : nil)
         guard let val = fallback as NSString? else { return nil }
         let lo = max(0, min(val.length, range.location))
         let add = max(0, min(val.length - lo, range.length))
+        if isSec {
+            return String(repeating: "•", count: add)
+        }
         return val.substring(with: NSRange(location: lo, length: add))
     }
 

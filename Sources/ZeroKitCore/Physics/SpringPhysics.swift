@@ -241,6 +241,23 @@ public struct ScrollAxisState: Equatable, Sendable {
 
     public var maxOffset: Float { max(0, contentExtent - viewportExtent) }
 
+    /// Current semantic scroll destination (`targetOffset` while animating discrete/accessibility scrolls, else `offset`).
+    public var semanticTargetOffset: Float { targetOffset ?? offset }
+
+    /// Applies a discrete VoiceOver / accessibility page scroll along this axis and returns `true`
+    /// strictly when the clamped semantic destination moves in the requested direction (`> 0.01 pt`).
+    @discardableResult
+    public mutating func applyAccessibilityPageScroll(deltaPt: Float) -> Bool {
+        guard deltaPt.isFinite, abs(deltaPt) > 0.01 else { return false }
+        let before = max(0, min(maxOffset, semanticTargetOffset))
+        let next = max(0, min(maxOffset, before + deltaPt))
+        let moved = next - before
+        let movedInRequestedDir = (deltaPt > 0) ? (moved > 0.01) : (moved < -0.01)
+        guard movedInRequestedDir else { return false }
+        animateTo(next)
+        return true
+    }
+
     public var isOutOfBounds: Bool {
         offset < -0.25 || offset > maxOffset + 0.25
     }

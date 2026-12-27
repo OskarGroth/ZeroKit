@@ -1083,6 +1083,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         CATransaction.setDisableActions(true)
 
         if !shouldTrack {
+            behindWindowLumaObserver.isEnabled = false
             behindWindowLumaObserver.activeLayer = nil
             if let bd = caBackdropLayer {
                 _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: false, delegate: nil)
@@ -1102,6 +1103,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 probe.removeFromSuperlayer()
                 lumaProbeLayer = nil
             }
+            behindWindowLumaObserver.isEnabled = true
             behindWindowLumaObserver.activeLayer = bd
             _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: true, delegate: behindWindowLumaObserver)
         } else {
@@ -1114,6 +1116,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
             if let probe = lumaProbeLayer {
                 probe.frame = bounds
+                behindWindowLumaObserver.isEnabled = true
                 behindWindowLumaObserver.activeLayer = probe
                 _ = ZeroKitCABackdropFactory.configureLumaTracking(on: probe, enabled: true, delegate: behindWindowLumaObserver)
             }

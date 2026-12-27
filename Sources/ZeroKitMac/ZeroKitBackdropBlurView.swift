@@ -156,9 +156,15 @@ public final class ZeroKitBackdropBlurView: NSView {
     /// Invoked whenever `tracksLuma` reports a significant luminance or polarity change.
     public var onLumaChanged: ((_ luma: Float, _ isLightBackdrop: Bool) -> Void)?
 
+    /// Invoked whenever live luminance tracking is cleared (e.g., `tracksLuma = false` or Reduce Transparency enabled).
+    public var onLumaCleared: (() -> Void)?
+
     private var effectiveReduceTransparency: Bool {
         reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     }
+
+    private var lastSyncedTracksLumaEnabled: Bool?
+    private var lastSyncedWindowServerAware: Bool?
 
     private let blurContainer = CALayer()
     private let backdropLayer: CALayer?
@@ -272,18 +278,54 @@ public final class ZeroKitBackdropBlurView: NSView {
         updateLayerTree()
     }
 
-    private func syncLumaTracking() {
-        guard let backdropLayer else { return }
-        lumaObserver.activeLayer = tracksLuma ? backdropLayer : nil
-        _ = ZeroKitCABackdropFactory.configureLumaTracking(
-            on: backdropLayer,
-            enabled: tracksLuma,
-            delegate: tracksLuma ? lumaObserver : nil,
-            windowServerAware: windowServerAware
-        )
-        if !tracksLuma {
-            lumaObserver.reset()
+    /// Synchronizes observer + `CABackdropLayer` luma tracking state with `tracksLuma && isLiveBlurActive`.
+    /// Returns `true` when previously cached luminance state was cleared (callers must fire `onLumaCleared`
+    /// only after closing any active `CATransaction` to prevent re-entrant layer-tree corruption).
+    @discardableResult
+    private func syncLumaTrackingState(force: Bool = false) -> Bool {
+        let shouldTrack = tracksLuma && isLiveBlurActive
+        if !force,
+           lastSyncedTracksLumaEnabled == shouldTrack,
+           lastSyncedWindowServerAware == windowServerAware {
+            return false
         }
+        lastSyncedTracksLumaEnabled = shouldTrack
+        lastSyncedWindowServerAware = windowServerAware
+
+        let hadLuma = (lumaObserver.currentLuma != nil)
+        lumaObserver.isEnabled = shouldTrack
+        lumaObserver.activeLayer = shouldTrack ? backdropLayer : nil
+        if let backdropLayer {
+            _ = ZeroKitCABackdropFactory.configureLumaTracking(
+                on: backdropLayer,
+                enabled: shouldTrack,
+                delegate: shouldTrack ? lumaObserver : nil,
+                windowServerAware: windowServerAware
+            )
+        }
+        if !shouldTrack {
+            lumaObserver.reset()
+            return hadLuma
+        }
+        return false
+    }
+
+    private func syncLumaTracking(force: Bool = false) {
+        if syncLumaTrackingState(force: force) {
+            onLumaCleared?()
+        }
+    }
+
+    /// Feeds a synthetic luminance sample `[0...1]` into the internal observer (for deterministic unit tests).
+    /// Ignored whenever tracking is disabled, Reduce Transparency is active, or the live blur backdrop is hidden.
+    public func ingestLumaSampleForTesting(_ rawLuma: CGFloat) {
+        guard tracksLuma && isLiveBlurActive else { return }
+        lumaObserver.ingestLuma(rawLuma)
+    }
+
+    /// Invokes the observer's `backdropLayer(_:didChangeLuma:)` delegate method directly (for testing late-callback rejection).
+    public func simulateLateBackdropCallbackForTesting(_ rawLuma: CGFloat) {
+        lumaObserver.backdropLayer(backdropLayer ?? CALayer(), didChangeLuma: rawLuma)
     }
 
     @available(*, unavailable)
@@ -489,6 +531,7 @@ public final class ZeroKitBackdropBlurView: NSView {
         tintLayer.isHidden = !showTint
         darkeningGradient.isHidden = !showDarkening
         solidFallbackLayer.isHidden = !useFallback
+        let didClearLuma = syncLumaTrackingState()
 
         if let mat = appliedMaterial {
             let showInner = mat.innerRimWidthPt > 0.01 && mat.innerRim.w > 0.001
@@ -547,6 +590,9 @@ public final class ZeroKitBackdropBlurView: NSView {
         }
 
         CATransaction.commit()
+        if didClearLuma {
+            onLumaCleared?()
+        }
     }
 
     /// Creates WindowServer `CAFilter` Gaussian blur (`inputNormalizeEdges = true`) + optional `colorSaturate`.
