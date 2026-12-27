@@ -9,23 +9,97 @@ on:
       - 'CHANGELOG.md'
       - 'LICENSE'
       - 'Docs/**'
+      - 'Sources/ZeroKitRecipes/README.md'
+      - 'Benchmarks/RESULTS.md'
+      - 'skills/**/*.md'
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-verify:
-    name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
-    runs-on: macos-26
+  detect-changes:
+    name: Detect docs-only PR
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.check.outputs.docs_only }}
+      runner: ${{ steps.check.outputs.runner }}
 
     steps:
+      - name: Classify changed files
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$PR_NUMBER" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "runner=macos-26" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! FILES=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename'); then
+            echo "Failed to fetch PR files; defaulting to full macOS CI"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "runner=macos-26" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$FILES" ]; then
+            echo "Empty PR file list; defaulting to full macOS CI"
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "runner=macos-26" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DOCS_ONLY=true
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              AGENTS.md|README.md|CHANGELOG.md|LICENSE|Sources/ZeroKitRecipes/README.md|Benchmarks/RESULTS.md|Docs/*)
+                ;;
+              skills/*.md|skills/*/*.md|skills/*/*/*.md)
+                ;;
+              *)
+                echo "Code/config file changed: $file"
+                DOCS_ONLY=false
+                break
+                ;;
+            esac
+          done <<< "$FILES"
+
+          if [ "$DOCS_ONLY" = "true" ]; then
+            echo "All changed files are docs-only; using fast ubuntu-latest pass"
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "runner=ubuntu-latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "runner=macos-26" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-verify:
+    name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
+    needs: detect-changes
+    runs-on: ${{ needs.detect-changes.outputs.runner }}
+
+    steps:
+      - name: Docs-only fast-path
+        if: needs.detect-changes.outputs.docs_only == 'true'
+        run: echo "Docs-only PR detected — skipping macOS/iOS build & tests."
+
       - name: Checkout ZeroKit
+        if: needs.detect-changes.outputs.docs_only != 'true'
         uses: actions/checkout@v5
 
       - name: Select Xcode 26+ SDK (required for macOS 26 NSGlassEffectView)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$XCODE_26" ]; then
@@ -35,6 +109,7 @@ jobs:
           fi
 
       - name: Show Xcode & Swift toolchain and ensure Metal toolchain
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           xcodebuild -version
           swift --version
@@ -44,9 +119,11 @@ jobs:
           xcrun -sdk macosx metal --version
 
       - name: Build all macOS arm64 targets
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: swift build
 
       - name: Verify ZeroKit CLI doctor, atom registry & blueprint catalog (tolerant of GPU-less VM runners)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           swift run zerokit atoms list --json > /dev/null
           swift run zerokit blueprints list --json > /dev/null
@@ -64,11 +141,13 @@ jobs:
           PY
 
       - name: Verify macOS x86_64 universal archive slice (ZeroKitCore + ZeroKitMac)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           swift build --arch x86_64 --target ZeroKitCore
           swift build --arch x86_64 --target ZeroKitMac
 
       - name: Run SwiftPM tests (full GPU suite when Metal GPU present; CPU/AppKit suite on GPU-less VMs)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           HAS_GPU=$(python3 -c 'import json; r=json.load(open("/tmp/zerokit-doctor.json")); cs=r if isinstance(r,list) else r.get("checks",[]); print("1" if any(c.get("name")=="metal_gpu" and c.get("status")=="PASS" for c in cs) else "0")')
           if [ "$HAS_GPU" = "1" ]; then
@@ -78,9 +157,11 @@ jobs:
           fi
 
       - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitRecipes + Showcase)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: ./Scripts/build-ios-sim.sh --no-launch
 
       - name: Smoke-test zerokit init + universal --agent-inspect (macOS + iOS local scaffold)
+        if: needs.detect-changes.outputs.docs_only != 'true'
         run: |
           HAS_GPU=$(python3 -c 'import json; r=json.load(open("/tmp/zerokit-doctor.json")); cs=r if isinstance(r,list) else r.get("checks",[]); print("1" if any(c.get("name")=="metal_gpu" and c.get("status")=="PASS" for c in cs) else "0")')
           SMOKE_DIR="$(mktemp -d)"
