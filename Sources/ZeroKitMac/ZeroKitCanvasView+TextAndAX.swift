@@ -92,6 +92,16 @@ extension ZeroKitCanvasView {
         return controller?.textInputDelegate?.hasMarkedText() ?? false
     }
 
+    private var isActiveTextEditorSecure: Bool {
+        guard let activeID = controller?.activeTextInputContext?.id,
+              let regions = lastScene?.hitRegions else { return false }
+        if let exact = regions.first(where: { $0.id == activeID }) {
+            return exact.isSecure
+        }
+        // Fail closed if multiple regions share `actionID`: any secure match enforces protection.
+        return regions.contains(where: { $0.actionID == activeID && $0.isSecure })
+    }
+
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         if let ed = controller?.readActiveTextEditor() {
             guard range.location != NSNotFound else { return nil }
@@ -99,6 +109,9 @@ extension ZeroKitCanvasView {
             let lo = max(0, min(len, range.location))
             let hi = max(lo, min(len, range.location + range.length))
             actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+            if isActiveTextEditorSecure {
+                return NSAttributedString(string: String(repeating: "•", count: hi - lo))
+            }
             return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
         }
         return controller?.textInputDelegate?.attributedSubstring(forProposedRange: range, actualRange: actualRange)
@@ -234,6 +247,7 @@ extension ZeroKitCanvasView {
 
     @objc public func copy(_ sender: Any?) {
         if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+            guard !isActiveTextEditorSecure else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(ed.selectedText, forType: .string)
             return
@@ -247,6 +261,7 @@ extension ZeroKitCanvasView {
 
     @objc public func cut(_ sender: Any?) {
         if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+            guard !isActiveTextEditorSecure else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(ed.selectedText, forType: .string)
             controller?.mutateActiveTextEditor { $0.perform(.deleteBackward) }
@@ -319,14 +334,16 @@ extension ZeroKitCanvasView {
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let action = menuItem.action else { return false }
         if action == #selector(copy(_:)) {
-            if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty { return true }
+            if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
+                return !isActiveTextEditorSecure
+            }
             if let ti = controller?.textInputDelegate, ti.canPerformEditMenuAction(#selector(NSText.copy(_:))) { return true }
             return controller?.canCopyReadOnlySelection() ?? false
         }
         if controller?.activeTextInputContext != nil, let ed = controller?.readActiveTextEditor() {
             switch action {
             case #selector(cut(_:)):
-                return !ed.selectedText.isEmpty
+                return !isActiveTextEditorSecure && !ed.selectedText.isEmpty
             case #selector(paste(_:)):
                 return NSPasteboard.general.string(forType: .string) != nil
             case #selector(undo(_:)):

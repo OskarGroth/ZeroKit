@@ -1233,7 +1233,8 @@ public final class RenderContext {
             numericValue: region.numericValue,
             numericRange: region.numericRange,
             isExpanded: region.isExpanded,
-            isInvalid: region.isInvalid
+            isInvalid: region.isInvalid,
+            isSecure: region.isSecure
         ))
     }
 
@@ -1761,7 +1762,8 @@ public final class RenderContext {
                     numericValue: h.numericValue,
                     numericRange: h.numericRange,
                     isExpanded: h.isExpanded,
-                    isInvalid: h.isInvalid
+                    isInvalid: h.isInvalid,
+                    isSecure: h.isSecure
                 )
             }
         }

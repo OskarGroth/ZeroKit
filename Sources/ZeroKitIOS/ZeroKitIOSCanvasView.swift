@@ -15,12 +15,16 @@ public protocol ZeroKitIOSTextInputDelegate: AnyObject {
     func deleteBackward()
     var keyboardType: UIKeyboardType { get }
     var returnKeyType: UIReturnKeyType { get }
+    /// When `true`, requests secure text entry (`UITextInputTraits.isSecureTextEntry`),
+    /// masks `UITextInput.text(in:)` output, and blocks `copy(_:)` / `cut(_:)` edit menu actions.
+    var isSecureTextEntry: Bool { get }
     func handleReturnKey()
 }
 
 public extension ZeroKitIOSTextInputDelegate {
     var keyboardType: UIKeyboardType { .default }
     var returnKeyType: UIReturnKeyType { .default }
+    var isSecureTextEntry: Bool { false }
     func handleReturnKey() {}
 }
 
@@ -247,6 +251,10 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 if let adapter = retainedSceneAdapter, controller !== adapter {
                     retainedSceneAdapter = nil
                 }
+                pendingAccessibilityPageScrolled = false
+                pendingAccessibilityPageScrolledDeadline = 0
+                explicitSecureTextEntryOverride = nil
+                explicitSecureTextEntryDelegateID = nil
                 lastScene = nil
                 sceneGeneration &+= 1
                 controllerEpoch &+= 1
@@ -338,6 +346,57 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
     public var returnKeyType: UIReturnKeyType {
         get { controller?.textInputDelegate?.returnKeyType ?? .default }
+        set { _ = newValue }
+    }
+    internal var explicitSecureTextEntryOverride: Bool? = nil
+    internal var explicitSecureTextEntryDelegateID: ObjectIdentifier? = nil
+    private var pendingAccessibilityPageScrolled: Bool = false
+    private var pendingAccessibilityPageScrolledDeadline: CFTimeInterval = 0
+
+    internal var effectiveSecureTextEntry: Bool {
+        let delegate = controller?.textInputDelegate
+        if delegate?.isSecureTextEntry == true {
+            // A delegate declaring itself secure can never be weakened by a prior `false` override.
+            return true
+        }
+        let currentID = delegate.map { ObjectIdentifier($0) }
+        if explicitSecureTextEntryDelegateID == currentID, let ov = explicitSecureTextEntryOverride {
+            return ov
+        }
+        return false
+    }
+
+    public var isSecureTextEntry: Bool {
+        get { effectiveSecureTextEntry }
+        set {
+            let prev = effectiveSecureTextEntry
+            explicitSecureTextEntryDelegateID = controller?.textInputDelegate.map { ObjectIdentifier($0) }
+            explicitSecureTextEntryOverride = newValue
+            if isFirstResponder && prev != effectiveSecureTextEntry {
+                reloadInputViews()
+            }
+        }
+    }
+
+    /// Call after switching between normal and secure `textInputDelegate`s while retaining first responder
+    /// so UIKit re-queries `UITextInputTraits` (`isSecureTextEntry`, `keyboardType`, `autocorrectionType`).
+    public func refreshTextInputTraits() {
+        let currentID = controller?.textInputDelegate.map { ObjectIdentifier($0) }
+        if explicitSecureTextEntryDelegateID != currentID {
+            explicitSecureTextEntryOverride = nil
+            explicitSecureTextEntryDelegateID = nil
+        }
+        if isFirstResponder {
+            reloadInputViews()
+        }
+    }
+
+    public var autocorrectionType: UITextAutocorrectionType {
+        get { effectiveSecureTextEntry ? .no : .default }
+        set { _ = newValue }
+    }
+    public var spellCheckingType: UITextSpellCheckingType {
+        get { effectiveSecureTextEntry ? .no : .default }
         set { _ = newValue }
     }
 
@@ -622,7 +681,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let physDt = ZeroKitDebug.scaledPhysicsDelta(rawPhysDt, viewScale: debugTimeScale)
 
         let ctrlAnimating = controller?.step(dt: physDt, viewportPt: bounds.size, safeArea: safeAreaInsets, now: now) ?? false
-        let needsFrame = isDirty || ctrlAnimating || (lastScene?.isAnimating ?? false)
+        let needsFrame = isDirty || ctrlAnimating || (lastScene?.isAnimating ?? false) || pendingAccessibilityPageScrolled
 
         if !needsFrame {
             if (now - lastActivityTime) >= 0.45 {
@@ -642,8 +701,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
         let geom = syncLayerGeometry()
         isDirty = false
-        if !renderSingleFrame(dt: physDt, scale: geom.scale) {
+        let published = renderSingleFrame(dt: physDt, scale: geom.scale)
+        if !published {
             isDirty = true
+        } else if pendingAccessibilityPageScrolled && (!ctrlAnimating || now >= pendingAccessibilityPageScrolledDeadline) {
+            pendingAccessibilityPageScrolled = false
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
         }
         if ctrlAnimating || (lastScene?.isAnimating ?? false) {
             lastActivityTime = now
@@ -952,8 +1015,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         guard let ctrl = controller else { return false }
         let handled = ctrl.handleAccessibilityScroll(direction)
         if handled {
+            pendingAccessibilityPageScrolled = true
+            pendingAccessibilityPageScrolledDeadline = CACurrentMediaTime() + 0.35
             requestRender(immediateWake: true)
-            UIAccessibility.post(notification: .pageScrolled, argument: nil)
         }
         return handled
     }
@@ -1070,7 +1134,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 }
                 el.accessibilityIdentifier = region.id
                 el.accessibilityLabel = region.label
-                el.accessibilityValue = region.value
+                if region.isSecure {
+                    el.accessibilityValue = region.value.map { $0.isEmpty ? "" : String(repeating: "•", count: $0.count) }
+                } else {
+                    el.accessibilityValue = region.value
+                }
                 el.accessibilityHint = region.help
                 el.accessibilityFrameInContainerSpace = visibleFrame
                 if let actions = controller?.accessibilityCustomActions(for: region.actionID), !actions.isEmpty {

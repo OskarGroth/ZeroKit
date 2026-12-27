@@ -116,12 +116,17 @@ open class ZeroKitPopoverViewController: NSViewController {
             container.addSubview(blurView)
             container.addSubview(cv)
 
-            // Forward live behind-window luminance readings from blurView into canvasView
-            // while preserving any caller-supplied `onLumaChanged` callback.
+            // Forward live behind-window luminance readings and clear events from blurView into canvasView
+            // while preserving any caller-supplied `onLumaChanged` / `onLumaCleared` callbacks.
             let existingHandler = blurView.onLumaChanged
             blurView.onLumaChanged = { [weak cv] luma, isLight in
                 cv?.setExternalBehindWindowLuma(luma, isLightBackdrop: isLight)
                 existingHandler?(luma, isLight)
+            }
+            let existingCleared = blurView.onLumaCleared
+            blurView.onLumaCleared = { [weak cv] in
+                cv?.setExternalBehindWindowLuma(nil)
+                existingCleared?()
             }
             if let existingLuma = blurView.currentLuma, let existingLight = blurView.isLightBackdrop {
                 cv.setExternalBehindWindowLuma(existingLuma, isLightBackdrop: existingLight)

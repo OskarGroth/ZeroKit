@@ -695,6 +695,7 @@ public enum Components {
         isFocused: Bool = false,
         isHovered: Bool = false,
         caretVisible: Bool = true,
+        isSecure: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
@@ -712,8 +713,9 @@ public enum Components {
         let scaledFontSize = CGFloat(ctx.scaledPt(Float(fontSize)))
         let lineH = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2)
         let textY = Float(rectPt.midY) - lineH * 0.5 + 1
+        let displayText = isSecure ? String(repeating: "•", count: editor.text.utf16.count) : editor.text
         let layout = TextEditorLayout.compute(
-            text: editor.text,
+            text: displayText,
             atlas: ctx.atlas,
             role: .regular,
             fontSizePt: scaledFontSize,
@@ -725,7 +727,7 @@ public enum Components {
         let textClip = clipPt.map { $0.intersection(innerRect) } ?? innerRect
         let scrollOffsetX = CGFloat(editor.scrollX.isFinite ? max(0, editor.scrollX) : 0)
         let textOriginX = innerRect.minX - scrollOffsetX
-        if editor.text.isEmpty && !placeholder.isEmpty {
+        if displayText.isEmpty && !placeholder.isEmpty {
             ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
         } else {
             // Selection highlight
@@ -741,10 +743,10 @@ public enum Components {
                 )
                 ctx.addRect(selRect, radiusPt: 2, fill: selFill, clipPt: textClip, layer: targetLayer)
             }
-            ctx.drawText(editor.text, xPt: Float(textOriginX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(displayText, xPt: Float(textOriginX), yPt: textY, role: .regular, sizePt: fontSize, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
 
-            // IME marked text multi-clause underlines
-            if isFocused, let marked = editor.markedRangeUTF16, !marked.isEmpty {
+            // IME marked text multi-clause underlines (never shown on secure fields)
+            if !isSecure, isFocused, let marked = editor.markedRangeUTF16, !marked.isEmpty {
                 let clauses: [(range: Range<Int>, active: Bool)] = editor.markedClauses.isEmpty
                     ? [(marked, true)]
                     : editor.markedClauses.map { ((marked.lowerBound + $0.relativeUTF16Range.lowerBound)..<(marked.lowerBound + $0.relativeUTF16Range.upperBound), $0.isActive) }
@@ -783,9 +785,10 @@ public enum Components {
             zOrder: zOrder,
             role: .textField,
             label: label ?? (placeholder.isEmpty ? id : placeholder),
-            value: editor.text,
+            value: displayText,
             isFocused: isFocused,
-            cursor: .iBeam
+            cursor: .iBeam,
+            isSecure: isSecure
         ))
         return layout
     }

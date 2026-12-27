@@ -166,6 +166,10 @@ public final class ZeroKitBackdropLumaObserver: NSObject, CALayerDelegate {
     /// Luminance threshold to switch polarity from light (`true`) to dark (`false`).
     public var lightToDarkThreshold: Float = 0.46
 
+    /// When `false`, all incoming `backdropLayer(_:didChangeLuma:)` and `ingestLuma(_:)` samples are rejected
+    /// so late in-flight WindowServer callbacks can never repopulate state after tracking is disabled.
+    public var isEnabled: Bool = true
+
     /// Optional active layer filter: when non-nil, ignores late callbacks from any previously detached `CALayer`.
     public weak var activeLayer: CALayer?
 
@@ -182,7 +186,7 @@ public final class ZeroKitBackdropLumaObserver: NSObject, CALayerDelegate {
 
     /// Processes a luminance sample `[0...1]` directly (called by `CABackdropLayer` or unit tests).
     public func ingestLuma(_ rawLuma: CGFloat) {
-        guard rawLuma.isFinite else { return }
+        guard isEnabled, rawLuma.isFinite else { return }
         let clamped = Float(max(0, min(1, rawLuma)))
         let nextLight: Bool
         if isLightBackdrop {
@@ -205,6 +209,7 @@ public final class ZeroKitBackdropLumaObserver: NSObject, CALayerDelegate {
 
     @objc(backdropLayer:didChangeLuma:)
     public func backdropLayer(_ layer: CALayer, didChangeLuma luma: CGFloat) {
+        guard isEnabled else { return }
         if let active = activeLayer, active !== layer { return }
         ingestLuma(luma)
     }

@@ -864,6 +864,8 @@ public struct HitRegion: Sendable {
     public let isExpanded: Bool?
     /// Marks a form control as currently invalid for accessibility and automated contract checks.
     public let isInvalid: Bool
+    /// Marks a text input as secure (password/PIN/token) so accessibility projections never expose plaintext.
+    public let isSecure: Bool
 
     public var clipPt: CGRect? { clipRectPt }
     public var parentGroupID: String? { groupID }
@@ -899,7 +901,8 @@ public struct HitRegion: Sendable {
         numericValue: Double? = nil,
         numericRange: ClosedRange<Double>? = nil,
         isExpanded: Bool? = nil,
-        isInvalid: Bool = false
+        isInvalid: Bool = false,
+        isSecure: Bool = false
     ) {
         self.id = id
         self.actionID = actionID ?? id
@@ -932,6 +935,7 @@ public struct HitRegion: Sendable {
         self.numericRange = numericRange
         self.isExpanded = isExpanded
         self.isInvalid = isInvalid
+        self.isSecure = isSecure
     }
 
     /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.

@@ -93,6 +93,15 @@ public protocol ZeroKitSceneController: AnyObject {
     /// Optional platform-neutral scroll delta (trackpad, wheel, or touch scroll).
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize)
 
+    /// Optional semantic scroll-offset query (`CGPoint(x: scrollX.semanticTargetOffset, y: scrollY.semanticTargetOffset)`)
+    /// used by VoiceOver `accessibilityScroll` to detect clamped boundaries and return `false` at limits.
+    /// Return `nil` if the controller does not report semantic offsets (legacy dispatch fallback).
+    func currentScrollOffsetPt() -> CGPoint?
+
+    /// Optional accessibility page-scroll handler. Return `true` only when the scroll destination actually
+    /// moved in the requested direction so VoiceOver plays native boundary feedback at clamped limits.
+    func handleAccessibilityScroll(deltaX: Float, deltaY: Float, viewportPt: CGSize) -> Bool
+
     /// Optional pinch zoom (`magnificationDelta` = relative scale delta, `0` = no change).
     func handlePinch(magnificationDelta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
 
@@ -111,6 +120,32 @@ public extension ZeroKitSceneController {
     func handleHover(id: String?, pointerPt: CGPoint?) {}
     func handleKeyDown(_ event: KeyEvent) -> Bool { false }
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {}
+    func currentScrollOffsetPt() -> CGPoint? { nil }
+    func handleAccessibilityScroll(deltaX: Float, deltaY: Float, viewportPt: CGSize) -> Bool {
+        let before = currentScrollOffsetPt()
+        handleScroll(
+            deltaX: deltaX,
+            deltaY: deltaY,
+            isGestureActive: false,
+            isGestureEnded: true,
+            isMomentum: false,
+            isDiscrete: true,
+            viewportPt: viewportPt
+        )
+        guard let before, let after = currentScrollOffsetPt() else {
+            // Preserve backwards compatibility for controllers that only implement `handleScroll`.
+            return true
+        }
+        if abs(deltaY) > 0.01 {
+            let movedY = Float(after.y - before.y)
+            return deltaY > 0 ? (movedY > 0.01) : (movedY < -0.01)
+        }
+        if abs(deltaX) > 0.01 {
+            let movedX = Float(after.x - before.x)
+            return deltaX > 0 ? (movedX > 0.01) : (movedX < -0.01)
+        }
+        return false
+    }
     func handlePinch(magnificationDelta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
     var modalMinZOrder: Int? { nil }
     func handleAccessibilityIncrement(id: String) {}
