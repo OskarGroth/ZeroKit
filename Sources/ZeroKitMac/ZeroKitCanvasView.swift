@@ -100,6 +100,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    /// Optional subrect in ZeroKit top-left canvas points restricting `CABackdropLayer.tracksLuma` sampling
+    /// to a specific floating control (e.g. a pill or toolbar) instead of averaging the entire window.
+    /// Pass `nil` to sample the full canvas bounds.
+    public var behindWindowLumaSubrectPt: CGRect? = nil {
+        didSet {
+            if behindWindowLumaSubrectPt != oldValue {
+                applyBehindWindowLumaSubrect()
+            }
+        }
+    }
+
     /// Optional externally supplied behind-window luminance `[0.0...1.0]` (e.g. forwarded from a sibling
     /// `ZeroKitBackdropBlurView.onLumaChanged`) overriding `liveBehindWindowLuma`. Non-finite values are ignored.
     public var externalBehindWindowLuma: Float? = nil {
@@ -924,6 +935,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     private func applyBehindWindowMode() {
+        let wasOpaque = metalLayer.isOpaque
         let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
             ? .transparentOverlay
             : (reduceTransparency ? .opaque : behindWindowMode)
@@ -1070,7 +1082,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         CATransaction.commit()
         syncBehindWindowLumaTracking()
-        window?.invalidateShadow()
+        if wasOpaque != metalLayer.isOpaque {
+            window?.invalidateShadow()
+        }
+    }
+
+    private func applyBehindWindowLumaSubrect() {
+        guard tracksBehindWindowLuma else { return }
+        if let bd = caBackdropLayer {
+            _ = ZeroKitCABackdropFactory.setLumaSubrect(behindWindowLumaSubrectPt, on: bd)
+        } else if let probe = lumaProbeLayer {
+            _ = ZeroKitCABackdropFactory.setLumaSubrect(behindWindowLumaSubrectPt, on: probe)
+        }
     }
 
     private func syncBehindWindowLumaTracking() {
@@ -1106,6 +1129,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLumaObserver.isEnabled = true
             behindWindowLumaObserver.activeLayer = bd
             _ = ZeroKitCABackdropFactory.configureLumaTracking(on: bd, enabled: true, delegate: behindWindowLumaObserver)
+            _ = ZeroKitCABackdropFactory.setLumaSubrect(behindWindowLumaSubrectPt, on: bd)
         } else {
             // Lightweight invisible `captureOnly` probe for `.transparentOverlay` / `.systemDesktopGlass`
             if lumaProbeLayer == nil, let created = ZeroKitCABackdropFactory.makeLumaProbeLayer(windowServerAware: true) {
@@ -1119,6 +1143,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 behindWindowLumaObserver.isEnabled = true
                 behindWindowLumaObserver.activeLayer = probe
                 _ = ZeroKitCABackdropFactory.configureLumaTracking(on: probe, enabled: true, delegate: behindWindowLumaObserver)
+                _ = ZeroKitCABackdropFactory.setLumaSubrect(behindWindowLumaSubrectPt, on: probe)
             }
         }
 
