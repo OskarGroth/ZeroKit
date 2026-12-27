@@ -2,6 +2,27 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [1.3.0] — 2026-12-27
+
+- **Live Luminance-Driven Liquid Glass Vibrancy (`tracksLuma` + `lumaSubrect` + Redesigned 3-Mode Glass Tab):**
+  - Added `ZeroKitCABackdropFactory.setLumaSubrect(_:on:)` and `ZeroKitCanvasView.behindWindowLumaSubrectPt` so WindowServer `CABackdropLayer.tracksLuma` can sample luminance strictly behind a specific floating pill/toolbar instead of averaging the entire window (0 Screen Recording permissions).
+  - Eliminated synchronous `window.invalidateShadow()` stalls on translucent `.material` → `.material` polarity flips and wired live `onBehindWindowLumaChanged` polarity transitions between `plusL` (`.plusLighter`) and `plusD` (`.plusDarker`) behind-window `SurfaceMaterial` layers.
+  - Redesigned `ZeroKitShowcase`'s **Glass** tab into a clean 3-mode switcher (**`Photo Glass`** | **`Desktop Glass`** | **`Luma Vibrancy`**), featuring a native Apple-calibrated `addLiquidGlass` HUD pill over both live macOS desktop glass and a trackpad-scrollable vertical **Photo Feed** with 120 Hz smoothing and a static reference pill.
+- **20 Copy-and-Own Blueprints — Added `DiffViewerBlueprint` & `TerminalBlueprint`:**
+  - Added `DiffViewerBlueprint` (`swift run zerokit add diff-viewer`, `Blueprints → Diff`): Mode 5 Bezier zipper diff ribbons, pure-Swift zero-regex `DiffSyntaxHighlighter`, hunk accept/reject with `UndoStack`, and side-by-side / unified modes.
+  - Added `TerminalBlueprint` (`swift run zerokit add terminal`, `Blueprints → Term`): AppKit-free VT100/ANSI 256-color & TrueColor cell-grid `ZeroKitTerminalEmulator` with `OSC 133` prompt/command block markers.
+- **Production Substrate Upgrades (`ZeroKitCore` + `ZeroKitRecipes` + `ZeroKitTestKit`):**
+  - Upgraded `VirtualListLayout` to an `O(log N)` Double Fenwick BIT (`updateHeight(at:to:)`) + `VirtualListScrollAnchor` concurrent-scroll-safe anchor compensation.
+  - Added AppKit-free macOS navigation gesture recognizers: `TrackpadSwipeBackRecognizer` (origin-gated two-finger horizontal swipe-back honoring `isDirectionInvertedFromDevice` and yielding to horizontal scroll regions) and `ForceTouchStageLatch`.
+  - Added pure-UTF-8 `MarkdownStreamingSplitter` wired into `StreamingTranscriptRecipe` so streaming markdown only re-parses the active tail block.
+  - Added live-PID `ZeroKitAXProcessProbe` (`AXUIElementCreateApplication(getpid())` IPC verification) in `ZeroKitTestKit`.
+- **Cross-Platform Security, Input & Accessibility Hardening (4 Blind Codex Astra Audit Passes):**
+  - **Reduce Transparency `tracksLuma` Hygiene (`ZeroKitBackdropBlurView` + `ZeroKitPopoverViewController`):** Disables `tracksLuma`, rejects late in-flight WindowServer callbacks (`isEnabled`), clears stale polarity under Reduce Transparency and inactive-window material fallbacks, fires `onLumaCleared` strictly post-`CATransaction.commit()`, and propagates clearing into popover canvases.
+  - **End-to-End Secure Text Entry (`isSecureTextEntry` / `HitRegion.isSecure`):** Bullet masking, clipboard `copy`/`cut` blocking, IME marked-text suppression, and `AXSecureTextField` / VoiceOver value redaction across `ZeroKitCore`, `ZeroKitMac`, `ZeroKitIOS`, and `ZeroKitComponents.drawTextField`.
+  - **iOS `UITextInput` & VoiceOver Correctness (`ZeroKitIOS`):** Removed UIKit-originated `_inputDelegate` echo loops (added `notifyProgrammaticTextChange`), snapped cursor arithmetic to Unicode scalar boundaries, added multiline/RTL `selectionRects(for:)` + `firstRect(for:)`, and fixed `accessibilityScroll` boundary clamping + deferred `.pageScrolled` posting.
+- **Native Parity, CI Stability & Multi-Agent Repo Hygiene:**
+  - Added outbound macOS drag & drop (`NSDraggingSource`), debounced virtualized AX range announcements, iOS swipe row `accessibilityCustomActions`, `AGENTS.md` multi-agent worktree/PR rules, and cold-start GPU warmup in `TestHarness.auditInvariants` (**123 / 123** tests passing on macOS `arm64`, `x86_64`, and iOS 17+ Simulator).
+
 ## [1.2.1] — 2026-12-26
 
 - **100k-Candle Real-Time Trading Chart (`SeriesDecimator` + `TradingChartBlueprint`, Blueprint #18):**
