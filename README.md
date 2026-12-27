@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Release:** [`v1.2.1` Changelog →](CHANGELOG.md) · **Try it on Apple Silicon (no Xcode required):** [Download notarized `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases)
+> **Try it now (no Xcode required):** [Download notarized macOS `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases) · [Join iOS TestFlight Beta →](https://testflight.apple.com/join/KbfQB9hA) · [`v1.2.1` Changelog →](CHANGELOG.md)
 
 **ZeroKit = Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`).**  
 Own every pixel of your app — from full-window chrome to 120 Hz canvases — while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.
@@ -188,7 +188,7 @@ A pure-Metal, tldraw-style infinite canvas built from ZeroKit's headless primiti
 
 <img src="Docs/Media/readme-ios.jpg" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
 
-`ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a 1-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection.
+`ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a 1-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection — [try it on your iPhone via TestFlight →](https://testflight.apple.com/join/KbfQB9hA) or build locally:
 
 ```bash
 ./Scripts/build-ios-sim.sh
