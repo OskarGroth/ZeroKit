@@ -109,37 +109,49 @@ public final class MaterialStudioBlueprint {
         lastIsLight = ctx.isLightMode
         sliderTracks.removeAll(keepingCapacity: true)
         let pal = ctx.palette
-        let splitX = boundsPt.minX + max(280, min(boundsPt.width * 0.58, boundsPt.width - 280))
-        let stageRect = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: max(220, splitX - boundsPt.minX - 12), height: max(240, boundsPt.height))
-        let inspectorRect = CGRect(x: stageRect.maxX + 12, y: boundsPt.minY, width: max(220, boundsPt.maxX - stageRect.maxX - 12), height: max(240, boundsPt.height))
+        let isCompact = boundsPt.width < 600
+        let stageRect: CGRect
+        let inspectorRect: CGRect
+        if isCompact {
+            let gapY: CGFloat = 10
+            let stageH = max(175, min(260, (boundsPt.height - gapY) * 0.44))
+            stageRect = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: max(220, boundsPt.width), height: stageH)
+            inspectorRect = CGRect(x: boundsPt.minX, y: stageRect.maxY + gapY, width: max(220, boundsPt.width), height: max(180, boundsPt.maxY - stageRect.maxY - gapY))
+        } else {
+            let splitX = boundsPt.minX + max(280, min(boundsPt.width * 0.58, boundsPt.width - 280))
+            stageRect = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: max(220, splitX - boundsPt.minX - 12), height: max(240, boundsPt.height))
+            inspectorRect = CGRect(x: stageRect.maxX + 12, y: boundsPt.minY, width: max(220, boundsPt.maxX - stageRect.maxX - 12), height: max(240, boundsPt.height))
+        }
 
         // 1. Vibrant multi-hue optical test stage behind the material shell (Pass 0/Layer .cards so blur pyramid captures it!)
         drawOpticalTestBackdrop(into: ctx, rectPt: stageRect)
 
         // 2. Outer Control Center / Programmable SurfaceMaterial shell + Nested Dual-Rim Modules
         let mat = activeMaterial(isLight: ctx.isLightMode)
-        let shellW = min(380, max(240, stageRect.width - 48))
-        let shellH = min(304, max(220, stageRect.height - 48))
+        let shellW = min(380, max(220, stageRect.width - (isCompact ? 24 : 48)))
+        let shellH = min(isCompact ? 220 : 304, max(154, stageRect.height - (isCompact ? 20 : 48)))
         let shellRect = CGRect(
             x: round(stageRect.midX - shellW * 0.5),
             y: round(stageRect.midY - shellH * 0.5),
             width: shellW,
             height: shellH
         )
-        let outerR = ctx.themeRadius(24)
+        let outerR = ctx.themeRadius(isCompact ? 20 : 24)
         ctx.addSoftShadow(shellRect, radiusPt: outerR, sigmaPt: 24, offsetYPt: 12, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.16 : 0.42), clipPt: stageRect, layer: .glassChrome)
         ctx.addMaterial(shellRect, radiusPt: outerR, material: mat, clipPt: stageRect, layer: .glassChrome)
 
-        let inset: CGFloat = 12
-        let gap: CGFloat = 10
+        let inset: CGFloat = isCompact ? 9 : 12
+        let gap: CGFloat = isCompact ? 8 : 10
         let nestedR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(inset))
         let nestedMat = SurfaceMaterial.controlCenterNested(isLight: ctx.isLightMode)
         let colW = (shellRect.width - inset * 2 - gap) * 0.5
-        let topH: CGFloat = 136
+        let showWideBar = !isCompact || shellRect.height >= 198
+        let topH: CGFloat = showWideBar ? min(136, shellRect.height - inset * 2 - gap - 48) : (shellRect.height - inset * 2)
+        let rightTileH = max(44, (topH - gap) * 0.5)
         let leftStackRect = CGRect(x: shellRect.minX + inset, y: shellRect.minY + inset, width: colW, height: topH)
-        let rightTopRect = CGRect(x: leftStackRect.maxX + gap, y: shellRect.minY + inset, width: colW, height: 63)
-        let rightBotRect = CGRect(x: leftStackRect.maxX + gap, y: rightTopRect.maxY + gap, width: colW, height: 63)
-        let wideRect = CGRect(x: shellRect.minX + inset, y: leftStackRect.maxY + gap, width: shellRect.width - inset * 2, height: max(56, shellRect.maxY - leftStackRect.maxY - gap - inset))
+        let rightTopRect = CGRect(x: leftStackRect.maxX + gap, y: shellRect.minY + inset, width: colW, height: rightTileH)
+        let rightBotRect = CGRect(x: leftStackRect.maxX + gap, y: rightTopRect.maxY + gap, width: colW, height: rightTileH)
+        let wideRect = CGRect(x: shellRect.minX + inset, y: leftStackRect.maxY + gap, width: shellRect.width - inset * 2, height: max(42, shellRect.maxY - leftStackRect.maxY - gap - inset))
 
         // Nested Module A: Connectivity stack (3 toggles inside one nested Control Center tile)
         ctx.addMaterial(leftStackRect, radiusPt: nestedR, material: nestedMat, clipPt: shellRect, layer: .overlay)
@@ -172,29 +184,35 @@ public final class MaterialStudioBlueprint {
         drawNestedTile(into: ctx, id: "mat_mod_blend", rectPt: rightBotRect, radiusPt: nestedR, material: nestedMat, symbol: "sparkles", title: "Blend Pass", subtitle: "\(modeName)", active: true, hovered: hoveredID == "mat_mod_blend", focused: focusedID == "mat_mod_blend", clipPt: shellRect)
 
         // Nested Module D: Live Optical Parameter Summary bar
-        ctx.addMaterial(wideRect, radiusPt: nestedR, material: nestedMat, clipPt: shellRect, layer: .overlay)
-        ctx.drawText("SurfaceMaterial · Mode 12 Metal Optics", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + 12), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
-        let metrics = String(format: "blur %.0fpt · sat %.2fx · refr %.2f · grain %.3f", mat.blurRadiusPt, mat.saturation, mat.refraction, mat.noiseGrain)
-        ctx.drawText(metrics, xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + 32), role: .mono, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
-        ctx.drawText("Dual RimLayer (inner + outer) separates nested tiles cleanly", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.maxY - 22), role: .regular, sizePt: 10.5, color: pal.textMuted, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
+        if showWideBar {
+            ctx.addMaterial(wideRect, radiusPt: nestedR, material: nestedMat, clipPt: shellRect, layer: .overlay)
+            ctx.drawText("SurfaceMaterial · Mode 12 Metal Optics", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + (isCompact ? 8 : 12)), role: .semibold, sizePt: isCompact ? 10.5 : 11.5, color: pal.textPrimary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
+            let metrics = String(format: "blur %.0fpt · sat %.2fx · refr %.2f · grain %.3f", mat.blurRadiusPt, mat.saturation, mat.refraction, mat.noiseGrain)
+            ctx.drawText(metrics, xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.minY + (isCompact ? 24 : 32)), role: .mono, sizePt: isCompact ? 9.5 : 10.5, color: pal.textSecondary, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
+            if !isCompact {
+                ctx.drawText("Dual RimLayer (inner + outer) separates nested tiles cleanly", xPt: Float(wideRect.minX + 12), yPt: Float(wideRect.maxY - 22), role: .regular, sizePt: 10.5, color: pal.textMuted, maxWidthPt: wideRect.width - 24, clipPt: wideRect, layer: .overlay, applyTextScale: true)
+            }
+        }
 
-        // 3. Right Inspector Panel: Presets + Sliders + Blend Mode Selector
+        // 3. Inspector Panel: Presets + Sliders + Blend Mode Selector
         let cardR = ctx.themeRadius(16)
         ctx.addRect(inspectorRect, radiusPt: cardR, fill: pal.surface, border: pal.border, borderWidthPt: 0.75, layer: .cards)
-        var cy = inspectorRect.minY + 14
-        let ix = inspectorRect.minX + 14
-        let iw = max(120, inspectorRect.width - 28)
+        var cy = inspectorRect.minY + (isCompact ? 10 : 14)
+        let ix = inspectorRect.minX + (isCompact ? 12 : 14)
+        let iw = max(120, inspectorRect.width - (isCompact ? 24 : 28))
 
-        ctx.drawText("Programmable Optical Material", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 14, color: pal.textPrimary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
-        cy += 22
-        ctx.drawText("120 Hz spring morph · Mode 12 Metal", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
-        cy += 24
+        if !isCompact {
+            ctx.drawText("Programmable Optical Material", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 14, color: pal.textPrimary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
+            cy += 22
+            ctx.drawText("120 Hz spring morph · Mode 12 Metal", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: iw, clipPt: inspectorRect, layer: .cards, applyTextScale: true)
+            cy += 24
+        }
 
-        // Preset pills (2x3 grid)
-        let cols = 2
+        // Preset pills (3x2 on compact mobile, 2x3 on desktop)
+        let cols = isCompact ? 3 : 2
         let pGap: CGFloat = 6
-        let pW = (iw - pGap) / CGFloat(cols)
-        let pH: CGFloat = 28
+        let pW = (iw - pGap * CGFloat(cols - 1)) / CGFloat(cols)
+        let pH: CGFloat = isCompact ? 26 : 28
         for (idx, preset) in Preset.allCases.enumerated() {
             let col = idx % cols
             let row = idx / cols
@@ -205,11 +223,11 @@ public final class MaterialStudioBlueprint {
             let fill = isSel ? pal.accent : (isHov ? pal.surfaceElevated : pal.surfaceSubtle)
             let ink = isSel ? Self.accentInk(for: pal.accent) : pal.textPrimary
             ctx.addRect(pr, radiusPt: ctx.themeRadius(8), fill: fill, border: isSel ? .zero : pal.border, borderWidthPt: 0.6, clipPt: inspectorRect, layer: .cards)
-            let tw = min(pr.width - 12, ctx.measureWidth(preset.title, role: isSel ? .semibold : .medium, sizePt: 11.5))
-            ctx.drawText(preset.title, xPt: Float(max(pr.minX + 6, pr.midX - tw * 0.5)), yPt: Float(pr.minY + 7), role: isSel ? .semibold : .medium, sizePt: 11.5, color: ink, maxWidthPt: pr.width - 12, clipPt: pr, layer: .cards, applyTextScale: true)
+            let tw = min(pr.width - 10, ctx.measureWidth(preset.title, role: isSel ? .semibold : .medium, sizePt: isCompact ? 10.5 : 11.5))
+            ctx.drawText(preset.title, xPt: Float(max(pr.minX + 5, pr.midX - tw * 0.5)), yPt: Float(pr.minY + (isCompact ? 6 : 7)), role: isSel ? .semibold : .medium, sizePt: isCompact ? 10.5 : 11.5, color: ink, maxWidthPt: pr.width - 10, clipPt: pr, layer: .cards, applyTextScale: true)
             ctx.registerHit(HitRegion(id: pid, rectPt: pr, clipRectPt: inspectorRect, zOrder: 40, role: .radioButton, label: preset.title, groupID: "mat_presets", isSelected: isSel, isFocused: focusedID == pid, cursor: .pointingHand, focusGroupID: "mat_presets"))
         }
-        cy += CGFloat((Preset.allCases.count + 1) / cols) * (pH + pGap) + 12
+        cy += CGFloat((Preset.allCases.count + cols - 1) / cols) * (pH + pGap) + (isCompact ? 8 : 12)
 
         // Live optical sliders
         let sliderSpecs: [(behavior: SliderBehavior, label: String, fmt: String)] = [
@@ -218,11 +236,13 @@ public final class MaterialStudioBlueprint {
             (refractionSlider, "Edge Refraction", String(format: "%.2f", refractionSlider.value)),
             (grainSlider, "Frosted Grain", String(format: "%.3f", grainSlider.value))
         ]
+        let sliderStep: CGFloat = isCompact ? max(34, min(42, (inspectorRect.maxY - cy - 10) / CGFloat(sliderSpecs.count))) : 48
         for spec in sliderSpecs {
-            let sr = CGRect(x: ix, y: cy, width: iw, height: 42)
+            guard cy + 30 <= inspectorRect.maxY - 4 else { break }
+            let sr = CGRect(x: ix, y: cy, width: iw, height: min(42, sliderStep - 2))
             let trackR = drawSlider(into: ctx, behavior: spec.behavior, label: spec.label, valueText: spec.fmt, rectPt: sr, hovered: hoveredID == spec.behavior.id, focused: focusedID == spec.behavior.id, clipPt: inspectorRect)
             sliderTracks[spec.behavior.id] = trackR
-            cy += 48
+            cy += sliderStep
         }
 
         // Cycle luminosity blend mode button

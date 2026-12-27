@@ -101,6 +101,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case stream = 0
         case markdown100MB = 1
         case swipe = 2
+        case kanban = 3
     }
 
     enum GridSubmode: Int {
@@ -111,9 +112,10 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
 
     enum GlassSubmode: Int {
         case liquid = 0
-        case shatter = 1
-        case vector = 2
-        case canvas = 3
+        case materials = 1
+        case shatter = 2
+        case vector = 3
+        case canvas = 4
     }
 
     enum ReflowMode: Int {
@@ -184,6 +186,9 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case vectorBezier(Int)
         case canvasInteract
         case chartPan
+        case materialSlider
+        case kanbanCard
+        case kanbanBoardScroll
     }
 
     weak var canvasView: ZeroKitIOSCanvasView?
@@ -192,6 +197,9 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     var gridSubmode: GridSubmode = .calendar
     var glassSubmode: GlassSubmode = .liquid
     let iosCanvas = InfiniteCanvasWhiteboardBlueprint()
+    let iosMaterials = MaterialStudioBlueprint()
+    let iosKanban = KanbanBoardBlueprint()
+    private var iosKanbanStageRect: CGRect = .zero
     var reflowMode: ReflowMode = .flat2D
     private var tabIndicatorSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.82, initial: 0)
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
@@ -1151,6 +1159,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     swipeToastAlpha = min(1.0, swipeToastAlpha + dt * 6.0)
                     active = true
                 }
+            case .kanban:
+                if iosKanban.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled) { active = true }
             }
         case .grid:
             switch gridSubmode {
@@ -1204,6 +1214,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 if iosVectorCardMorph.step(dt: dt, reduceMotion: rm) { active = true }
             case .canvas:
                 if iosCanvas.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
+            case .materials:
+                if iosMaterials.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
             }
         case .reflow:
             if reflow3DSpring.step(dt: dt) { active = true }
@@ -1654,6 +1666,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 buildMarkdown100MBTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             case .swipe:
                 buildSwipeTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
+            case .kanban:
+                buildKanbanTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
             }
         case .grid:
             switch gridSubmode {
@@ -2075,7 +2089,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         // Row 1: [ Stream | 100 MB | Swipe ] 3-way submode switcher + compact 0.0 pt drift status pill
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 30
-        let segW: CGFloat = min(192, max(156, usableW * 0.52))
+        let segW: CGFloat = min(232, max(196, usableW * 0.64))
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
@@ -2083,7 +2097,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             segments: [
                 ("ios_lists_sub_stream", "Stream"),
                 ("ios_lists_sub_md", "100 MB"),
-                ("ios_lists_sub_swipe", "Swipe")
+                ("ios_lists_sub_swipe", "Swipe"),
+                ("ios_lists_sub_kanban", "Kanban")
             ],
             selectedIndex: 0,
             pressedID: pressedID
@@ -2217,7 +2232,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let isCompactH = rect.height < 230
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 30
-        let segW: CGFloat = min(192, max(156, mdUsableW * 0.52))
+        let segW: CGFloat = min(232, max(196, mdUsableW * 0.64))
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
@@ -2225,7 +2240,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             segments: [
                 ("ios_lists_sub_stream", "Stream"),
                 ("ios_lists_sub_md", "100 MB"),
-                ("ios_lists_sub_swipe", "Swipe")
+                ("ios_lists_sub_swipe", "Swipe"),
+                ("ios_lists_sub_kanban", "Kanban")
             ],
             selectedIndex: 1,
             pressedID: pressedID
@@ -2341,7 +2357,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 28
 
-        let segW: CGFloat = min(192, max(156, colW * 0.52))
+        let segW: CGFloat = min(232, max(196, colW * 0.64))
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
@@ -2349,7 +2365,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             segments: [
                 ("ios_lists_sub_stream", "Stream"),
                 ("ios_lists_sub_md", "100 MB"),
-                ("ios_lists_sub_swipe", "Swipe")
+                ("ios_lists_sub_swipe", "Swipe"),
+                ("ios_lists_sub_kanban", "Kanban")
             ],
             selectedIndex: 2,
             pressedID: pressedID
@@ -2950,16 +2967,17 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let isCompactH = rect.height < 230
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 28
-        let segW: CGFloat = 204
+        let segW: CGFloat = min(256, max(216, viewport.width - padL - padR))
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
             rect: segR,
             segments: [
                 ("ios_glass_sub_liquid", "Liquid"),
+                ("ios_glass_sub_materials", "Mat"),
                 ("ios_glass_sub_shatter", "Shatter"),
-                ("ios_glass_sub_vector", "Vector"),
-                ("ios_glass_sub_canvas", "Canvas")
+                ("ios_glass_sub_vector", "Vec"),
+                ("ios_glass_sub_canvas", "Draw")
             ],
             selectedIndex: glassSubmode.rawValue,
             pressedID: pressedID
@@ -3034,7 +3052,40 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         case .canvas:
             iosCanvas.showMinimap = viewport.width >= 760
             iosCanvas.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
+        case .materials:
+            iosMaterials.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
         }
+    }
+
+    private func buildKanbanTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let padL: CGFloat = max(12, lastSafeArea.left + 8)
+        let padR: CGFloat = max(12, lastSafeArea.right + 8)
+        let row1Y = rect.minY + 2
+        let row1H: CGFloat = 28
+        let usableW = max(180, viewport.width - padL - padR)
+        let segW: CGFloat = min(232, max(196, usableW * 0.64))
+        let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
+        drawEraSegmentedControl(
+            ctx: ctx,
+            rect: segR,
+            segments: [
+                ("ios_lists_sub_stream", "Stream"),
+                ("ios_lists_sub_md", "100 MB"),
+                ("ios_lists_sub_swipe", "Swipe"),
+                ("ios_lists_sub_kanban", "Kanban")
+            ],
+            selectedIndex: 3,
+            pressedID: pressedID
+        )
+        let undoW: CGFloat = 62
+        let undoR = CGRect(x: viewport.width - padR - undoW, y: row1Y, width: undoW, height: row1H)
+        if undoR.minX >= segR.maxX + 6 {
+            drawEraButton(ctx: ctx, id: "ios_kanban_undo", rect: undoR, label: "Undo", symbol: "arrow.uturn.backward", isActive: iosKanban.history.canUndo, isHovered: pressedID == "ios_kanban_undo", fontSizePt: 10.5, radiusPt: 14, modernStyle: iosKanban.history.canUndo ? .accent : .glass, layer: .glassChrome, zOrder: 95)
+        }
+        let stageTop = row1Y + row1H + 6
+        let stageR = CGRect(x: padL, y: stageTop, width: usableW, height: max(120, rect.maxY - stageTop - 2))
+        iosKanbanStageRect = stageR
+        iosKanban.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
     }
 
     private func buildVectorMorphSubmode(ctx: RenderContext, stage: CGRect) {
@@ -4303,6 +4354,19 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     return true
                 }
                 return false
+            case .kanban:
+                if iosKanban.handlePointerDown(at: pointPt) {
+                    touchAxis = .kanbanCard
+                    hapticLight.impactOccurred()
+                    return true
+                }
+                if iosKanbanStageRect.contains(pointPt) {
+                    touchAxis = .kanbanBoardScroll
+                    iosKanban.scrollX.velocity = 0
+                    iosKanban.scrollX.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: true, isGestureEnded: false)
+                    return true
+                }
+                return false
             }
         case .grid:
             switch gridSubmode {
@@ -4388,6 +4452,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             case .canvas:
                 if iosCanvas.handlePointerDown(at: pointPt, clickCount: 1, modifiers: [], timestamp: time) {
                     touchAxis = .canvasInteract
+                    return true
+                }
+                return false
+            case .materials:
+                if iosMaterials.handlePointerDown(at: pointPt) {
+                    touchAxis = .materialSlider
                     return true
                 }
                 return false
@@ -4502,6 +4572,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     swipeScroll.applyDelta(-dy, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: false)
                 default: break
                 }
+            case .kanban:
+                if case .kanbanCard = touchAxis {
+                    iosKanban.handlePointerDrag(to: pointPt)
+                } else if case .kanbanBoardScroll = touchAxis {
+                    iosKanban.scrollX.applyDelta(-dx, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: false)
+                }
             }
         case .grid:
             switch gridSubmode {
@@ -4540,6 +4616,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 if handle == 1 { iosVectorBezierP1 = SIMD2(nx, ny) } else { iosVectorBezierP2 = SIMD2(nx, ny) }
             } else if case .canvasInteract = touchAxis {
                 iosCanvas.handlePointerDrag(to: pointPt, timestamp: time)
+            } else if case .materialSlider = touchAxis {
+                _ = iosMaterials.handlePointerDragged(to: pointPt)
             }
         case .reflow:
             if case .orbDrag = touchAxis {
@@ -4616,6 +4694,20 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         case .chartPan:
             iosTradingChart.handlePointerUp()
             iosChartPointerPt = nil
+        case .materialSlider:
+            iosMaterials.handlePointerUp()
+        case .kanbanCard:
+            if cancelled {
+                iosKanban.cancelDrag()
+            } else {
+                iosKanban.handlePointerUp()
+                hapticLight.impactOccurred()
+            }
+        case .kanbanBoardScroll:
+            let allowBounce = iosKanban.scrollX.maxOffset > 0
+            iosKanban.scrollX.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
+            if !allowBounce { iosKanban.scrollX.velocity = 0 }
+            else if !cancelled && abs(relVelX) > 60 { iosKanban.scrollX.velocity = max(-12_000, min(12_000, -relVelX)) }
         case .reflowOrbit:
             break
         case .calFilterScroll:
@@ -4688,6 +4780,19 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             hapticSelection.selectionChanged()
             return
         }
+        if id == "ios_lists_sub_kanban" {
+            setListsSubmode(.kanban)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_kanban_undo" {
+            if iosKanban.undo() { hapticLight.impactOccurred() }
+            return
+        }
+        if activeTab == .lists && listsSubmode == .kanban && iosKanban.handleAction(id: id) {
+            hapticLight.impactOccurred()
+            return
+        }
         if id.hasPrefix("ios_md_") {
             if markdownLab.handleAction(id: id) {
                 hapticLight.impactOccurred()
@@ -4698,6 +4803,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if id == "ios_glass_sub_liquid" {
             setGlassSubmode(.liquid)
             hapticSelection.selectionChanged()
+            return
+        }
+        if id == "ios_glass_sub_materials" {
+            setGlassSubmode(.materials)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if activeTab == .glass && glassSubmode == .materials && iosMaterials.handleAction(id: id) {
+            hapticLight.impactOccurred()
             return
         }
         if id == "ios_glass_sub_shatter" {
@@ -4879,6 +4993,40 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
     }
+
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] {
+        guard actionID.hasPrefix("ios_swipe_row_"),
+              let idx = Int(actionID.dropFirst("ios_swipe_row_".count)),
+              idx >= 0, idx < swipeRows.count,
+              !swipeRows[idx].isDismissed else {
+            return []
+        }
+        let row = swipeRows[idx]
+        return [
+            (row.isPinned ? "Unpin" : "Pin", { [weak self] in
+                guard let self, idx < self.swipeRows.count else { return false }
+                self.togglePinRow(idx)
+                return true
+            }),
+            (row.isUnread ? "Mark as Read" : "Mark as Unread", { [weak self] in
+                guard let self, idx < self.swipeRows.count else { return false }
+                self.swipeRows[idx].isUnread.toggle()
+                self.hapticSelection.selectionChanged()
+                return true
+            }),
+            ("Snooze", { [weak self] in
+                guard let self, idx < self.swipeRows.count else { return false }
+                self.dismissRow(idx, kind: "Snoozed")
+                return true
+            }),
+            ("Delete", { [weak self] in
+                guard let self, idx < self.swipeRows.count else { return false }
+                self.dismissRow(idx, kind: "Deleted")
+                return true
+            })
+        ]
+    }
+
     func enableDemoShatterActive() {
         pendingDemoShatter = true
     }

@@ -875,7 +875,7 @@ public final class TradingChartBlueprint {
             ctx.drawText(String(format: "%.2f", hoveredPrice), xPt: Float(chPillR.minX + (isCompact ? 4 : 6)), yPt: Float(chPillR.minY + 3), font: monoBoldTnum, sizePt: isCompact ? 9.5 : 10.5, color: Theme.accessibleForeground(on: pal.accent), clipPt: chPillR, layer: .overlay)
 
             // Floating Liquid Glass OHLCV Tooltip (auto-flips left/right so it never clips)
-            let tipW: CGFloat = 196
+            let tipW: CGFloat = 216
             let tipH: CGFloat = 104
             let placeLeft = (snapX + 16 + tipW > priceRect.maxX - 8)
             let tipX = placeLeft ? max(priceRect.minX + 8, snapX - tipW - 14) : min(priceRect.maxX - tipW - 8, snapX + 14)
@@ -888,16 +888,16 @@ public final class TradingChartBlueprint {
                 ctx.addLiquidGlass(tipR, radiusPt: tipRadius, border: pal.glassBorder, borderWidthPt: 0.75, strength: ctx.themeGlassStrength(0.95), layer: .overlay)
                 let bChg = b.open > 0.001 ? ((b.close - b.open) / b.open) * 100.0 : 0
                 let hdr = b.sampleCount > 1
-                    ? "Bars #\(b.startIndex + 1)–\(b.endIndex) (\(b.sampleCount)x)"
+                    ? "\(b.sampleCount)x Bars · #\(b.startIndex + 1)"
                     : "Bar #\(b.startIndex + 1)"
-                ctx.drawText(hdr, xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 8), role: .semibold, sizePt: 11, color: pal.textPrimary, clipPt: tipR, layer: .overlay)
+                ctx.drawText(hdr, xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 8), role: .semibold, sizePt: 11, color: pal.textPrimary, maxWidthPt: tipW - 76, clipPt: tipR, layer: .overlay)
                 let chgTxt = String(format: "%@%.2f%%", bChg >= 0 ? "+" : "", bChg)
-                ctx.drawText(chgTxt, xPt: Float(tipR.maxX - 58), yPt: Float(tipR.minY + 8), font: monoBoldTnum, sizePt: 10.5, color: bCol, clipPt: tipR, layer: .overlay)
+                ctx.drawText(chgTxt, xPt: Float(tipR.maxX - 60), yPt: Float(tipR.minY + 8), font: monoBoldTnum, sizePt: 10.5, color: bCol, clipPt: tipR, layer: .overlay)
 
                 ctx.drawText(String(format: "O  %.2f", b.open), xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, color: pal.textSecondary, clipPt: tipR, layer: .overlay)
-                ctx.drawText(String(format: "H  %.2f", b.high), xPt: Float(tipR.minX + 104), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, color: bullCol, clipPt: tipR, layer: .overlay)
+                ctx.drawText(String(format: "H  %.2f", b.high), xPt: Float(tipR.minX + 114), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, color: bullCol, clipPt: tipR, layer: .overlay)
                 ctx.drawText(String(format: "L  %.2f", b.low), xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 50), font: monoTnum, sizePt: 11, color: bearCol, clipPt: tipR, layer: .overlay)
-                ctx.drawText(String(format: "C  %.2f", b.close), xPt: Float(tipR.minX + 104), yPt: Float(tipR.minY + 50), font: monoBoldTnum, sizePt: 11, color: pal.textPrimary, clipPt: tipR, layer: .overlay)
+                ctx.drawText(String(format: "C  %.2f", b.close), xPt: Float(tipR.minX + 114), yPt: Float(tipR.minY + 50), font: monoBoldTnum, sizePt: 11, color: pal.textPrimary, clipPt: tipR, layer: .overlay)
                 ctx.drawText("Vol  \(Self.formatCompactNumber(b.volumeSum))", xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 74), font: monoTnum, sizePt: 10.5, color: pal.textMuted, clipPt: tipR, layer: .overlay)
             }
         }

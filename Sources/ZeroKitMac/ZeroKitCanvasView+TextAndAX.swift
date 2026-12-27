@@ -448,6 +448,123 @@ extension ZeroKitCanvasView {
         axBridge.postAnnouncement(message, priority: priority)
     }
 
+    /// Announces the currently visible range of a virtualized list/table/document to VoiceOver
+    /// (e.g. `"Showing rows 420 to 465 of 100,000"`), debounced so 120 Hz scrolling never floods speech.
+    @discardableResult
+    public func announceVirtualizedListRange(
+        visibleRange: Range<Int>,
+        totalCount: Int,
+        itemNoun: String = "rows",
+        debounceInterval: TimeInterval = 0.45,
+        forceForTesting: Bool = false
+    ) -> String? {
+        guard totalCount > 0, !visibleRange.isEmpty else { return nil }
+        let clampedLo = max(0, min(totalCount - 1, visibleRange.lowerBound))
+        let clampedHi = max(clampedLo + 1, min(totalCount, visibleRange.upperBound))
+        let clamped = clampedLo..<clampedHi
+        let now = CACurrentMediaTime()
+        if !forceForTesting {
+            if lastVirtualizedAXRange == clamped { return nil }
+            if (now - lastVirtualizedAXAnnouncementTime) < debounceInterval { return nil }
+        }
+        lastVirtualizedAXRange = clamped
+        lastVirtualizedAXAnnouncementTime = now
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .decimal
+        let loStr = fmt.string(from: NSNumber(value: clamped.lowerBound + 1)) ?? "\(clamped.lowerBound + 1)"
+        let hiStr = fmt.string(from: NSNumber(value: clamped.upperBound)) ?? "\(clamped.upperBound)"
+        let totStr = fmt.string(from: NSNumber(value: totalCount)) ?? "\(totalCount)"
+        let message = "Showing \(itemNoun) \(loStr) to \(hiStr) of \(totStr)"
+        lastVirtualizedAXAnnouncementText = message
+        axBridge.postAnnouncement(message, priority: .medium)
+        return message
+    }
+
+    // MARK: - Outbound Cross-App Drag & Drop (NSDraggingSource)
+
+    /// Starts a native macOS outbound cross-app drag session (`beginDraggingSession(with:event:source:)`)
+    /// from ZeroKit's top-left point space, converting `draggingFramePt` and `endedAt` automatically.
+    @discardableResult
+    public func beginOutboundDrag(
+        items: [NSPasteboardWriting],
+        previewImage: NSImage? = nil,
+        draggingFramePt: CGRect,
+        event: NSEvent? = nil,
+        sourceOperationMask: NSDragOperation = [.copy],
+        onEnded: ((NSDragOperation, CGPoint) -> Void)? = nil
+    ) -> NSDraggingSession? {
+        guard !items.isEmpty else { return nil }
+        let dragEvent = event ?? NSApp.currentEvent
+        guard let dragEvent else { return nil }
+
+        let fallbackImg: NSImage = previewImage ?? {
+            let sz = NSSize(width: max(24, min(220, draggingFramePt.width)), height: max(20, min(140, draggingFramePt.height)))
+            let img = NSImage(size: sz)
+            img.lockFocus()
+            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+            NSBezierPath(roundedRect: NSRect(origin: .zero, size: sz), xRadius: 8, yRadius: 8).fill()
+            NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
+            let strokePath = NSBezierPath(roundedRect: NSRect(origin: .zero, size: sz).insetBy(dx: 0.75, dy: 0.75), xRadius: 8, yRadius: 8)
+            strokePath.lineWidth = 1.5
+            strokePath.stroke()
+            img.unlockFocus()
+            return img
+        }()
+
+        let draggingItems: [NSDraggingItem] = items.enumerated().map { idx, writer in
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            let offset = CGFloat(min(idx, 4)) * 4.0
+            let frame = draggingFramePt.offsetBy(dx: offset, dy: offset)
+            item.setDraggingFrame(frame, contents: fallbackImg)
+            return item
+        }
+        activeOutboundDragMask = sourceOperationMask
+        activeOutboundDragEnded = onEnded
+        return beginDraggingSession(with: draggingItems, event: dragEvent, source: self)
+    }
+
+    /// Convenience helper for dragging one or more file URLs out of a ZeroKit canvas into Finder or other macOS apps.
+    @discardableResult
+    public func beginFileDrag(
+        urls: [URL],
+        previewImage: NSImage? = nil,
+        draggingFramePt: CGRect,
+        event: NSEvent? = nil,
+        sourceOperationMask: NSDragOperation = [.copy, .move],
+        onEnded: ((NSDragOperation, CGPoint) -> Void)? = nil
+    ) -> NSDraggingSession? {
+        let writers: [NSPasteboardWriting] = urls.map { $0 as NSURL }
+        return beginOutboundDrag(
+            items: writers,
+            previewImage: previewImage,
+            draggingFramePt: draggingFramePt,
+            event: event,
+            sourceOperationMask: sourceOperationMask,
+            onEnded: onEnded
+        )
+    }
+
+    /// Convenience helper for dragging plain text out of a ZeroKit canvas into other macOS apps.
+    @discardableResult
+    public func beginTextDrag(
+        _ text: String,
+        previewImage: NSImage? = nil,
+        draggingFramePt: CGRect,
+        event: NSEvent? = nil,
+        sourceOperationMask: NSDragOperation = [.copy],
+        onEnded: ((NSDragOperation, CGPoint) -> Void)? = nil
+    ) -> NSDraggingSession? {
+        guard !text.isEmpty else { return nil }
+        return beginOutboundDrag(
+            items: [text as NSString],
+            previewImage: previewImage,
+            draggingFramePt: draggingFramePt,
+            event: event,
+            sourceOperationMask: sourceOperationMask,
+            onEnded: onEnded
+        )
+    }
+
     // MARK: - NSDraggingDestination
 
     private func extractDragPayload(from info: NSDraggingInfo) -> (urls: [URL], strings: [String], pointPt: CGPoint) {
@@ -508,6 +625,20 @@ extension ZeroKitCanvasView {
         let ok = controller.handlePerformDrop(urls: payload.urls, strings: payload.strings, pointPt: payload.pointPt)
         requestRender(immediateWake: true)
         return ok
+    }
+}
+
+extension ZeroKitCanvasView: NSDraggingSource {
+    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        activeOutboundDragMask
+    }
+
+    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        let canvasPt = screenPointToCanvasPt(screenPoint) ?? .zero
+        let cb = activeOutboundDragEnded
+        activeOutboundDragEnded = nil
+        cb?(operation, canvasPt)
+        requestRender()
     }
 }
 #endif

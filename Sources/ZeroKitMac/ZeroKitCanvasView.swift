@@ -717,6 +717,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         didSet { refreshDraggedTypes() }
     }
 
+    // Outbound cross-app drag session state (`NSDraggingSource`)
+    internal var activeOutboundDragMask: NSDragOperation = [.copy]
+    internal var activeOutboundDragEnded: ((NSDragOperation, CGPoint) -> Void)?
+
+    // Throttled off-screen virtualized list VoiceOver announcement state
+    internal var lastVirtualizedAXRange: Range<Int>?
+    internal var lastVirtualizedAXAnnouncementTime: CFTimeInterval = 0
+    public internal(set) var lastVirtualizedAXAnnouncementText: String?
+
     /// Re-registers accepted drag-and-drop pasteboard types from `controller.acceptedDragTypes` and `acceptedDropTypes`.
     public func refreshDraggedTypes() {
         unregisterDraggedTypes()

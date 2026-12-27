@@ -535,6 +535,18 @@ final class SurfaceMaterialTests: XCTestCase {
         XCTAssertTrue(chart.handleAction(id: "tc_toggle_live"))
         XCTAssertFalse(chart.step(dt: 1.0 / 60.0, reduceMotion: true), "reduceMotion must snap all chart springs cleanly")
         XCTAssertFalse(chart.isAnimating)
+
+        // 3. Outbound Drag & Drop (NSDraggingSource) & Off-Screen Virtualized List VoiceOver announcements
+        let dragSource: any NSDraggingSource = harness.canvasView
+        XCTAssertNotNil(dragSource)
+        let msg1 = harness.canvasView.announceVirtualizedListRange(visibleRange: 419..<465, totalCount: 100_000, itemNoun: "rows", debounceInterval: 10.0)
+        XCTAssertEqual(msg1, "Showing rows 420 to 465 of 100,000")
+        XCTAssertEqual(harness.canvasView.lastVirtualizedAXAnnouncementText, msg1)
+        // Debounced immediately after
+        let msgDebounced = harness.canvasView.announceVirtualizedListRange(visibleRange: 500..<540, totalCount: 100_000, itemNoun: "rows", debounceInterval: 10.0)
+        XCTAssertNil(msgDebounced, "Rapid 120 Hz scroll frames must debounce VoiceOver range announcements")
+        let msgForced = harness.canvasView.announceVirtualizedListRange(visibleRange: 99_950..<100_050, totalCount: 100_000, itemNoun: "candles", forceForTesting: true)
+        XCTAssertEqual(msgForced, "Showing candles 99,951 to 100,000 of 100,000")
     }
 }
 

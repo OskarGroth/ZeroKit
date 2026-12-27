@@ -3,6 +3,11 @@ name: ZeroKit CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'LICENSE'
+      - 'Docs/**'
   pull_request:
     branches: [main]
 
@@ -17,7 +22,7 @@ jobs:
 
     steps:
       - name: Checkout ZeroKit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Select Xcode 26+ SDK (required for macOS 26 NSGlassEffectView)
         run: |

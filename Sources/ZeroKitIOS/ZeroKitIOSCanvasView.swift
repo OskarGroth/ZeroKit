@@ -1141,6 +1141,43 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         }
         set {}
     }
+
+    private var lastVirtualizedAXRange: Range<Int>?
+    private var lastVirtualizedAXAnnouncementTime: CFTimeInterval = 0
+    public private(set) var lastVirtualizedAXAnnouncementText: String?
+
+    /// Announces the currently visible range of a virtualized list/table/document to iOS VoiceOver
+    /// (e.g. `"Showing rows 420 to 465 of 100,000"`), debounced so 120 Hz ProMotion scrolling never floods speech.
+    @discardableResult
+    public func announceVirtualizedListRange(
+        visibleRange: Range<Int>,
+        totalCount: Int,
+        itemNoun: String = "rows",
+        debounceInterval: TimeInterval = 0.45,
+        forceForTesting: Bool = false
+    ) -> String? {
+        guard totalCount > 0, !visibleRange.isEmpty else { return nil }
+        guard forceForTesting || UIAccessibility.isVoiceOverRunning else { return nil }
+        let clampedLo = max(0, min(totalCount - 1, visibleRange.lowerBound))
+        let clampedHi = max(clampedLo + 1, min(totalCount, visibleRange.upperBound))
+        let clamped = clampedLo..<clampedHi
+        let now = CACurrentMediaTime()
+        if !forceForTesting {
+            if lastVirtualizedAXRange == clamped { return nil }
+            if (now - lastVirtualizedAXAnnouncementTime) < debounceInterval { return nil }
+        }
+        lastVirtualizedAXRange = clamped
+        lastVirtualizedAXAnnouncementTime = now
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .decimal
+        let loStr = fmt.string(from: NSNumber(value: clamped.lowerBound + 1)) ?? "\(clamped.lowerBound + 1)"
+        let hiStr = fmt.string(from: NSNumber(value: clamped.upperBound)) ?? "\(clamped.upperBound)"
+        let totStr = fmt.string(from: NSNumber(value: totalCount)) ?? "\(totalCount)"
+        let message = "Showing \(itemNoun) \(loStr) to \(hiStr) of \(totStr)"
+        lastVirtualizedAXAnnouncementText = message
+        UIAccessibility.post(notification: .announcement, argument: message)
+        return message
+    }
 }
 
 /// Drop-in SwiftUI bridge for embedding a `ZeroKitIOSCanvasView` selectively inside an existing iOS app.
