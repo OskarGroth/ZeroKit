@@ -36,11 +36,12 @@ Run these inside your worktree before pushing:
 
 ## 3. Pull Requests & Landing on `main`
 
-- **All changes land via Pull Request** (`gh pr create --base main --head wt/<topic>`), never by pushing unverified commits directly to `main`.
+- **All changes land via Pull Request** (`gh pr create --base main --head wt/<topic>`). Direct pushes to `main` are blocked by GitHub branch protection.
+- **Hard CI gate (no broken merges):** `main` enforces the required status check `macOS arm64 + x86_64 + iOS Simulator + CLI Smoke` (`enforce_admins: true`). **Never merge a PR while CI is failing or pending, and never bypass branch protection.**
 - **Standard / additive PRs (bug fixes, tests, internal perf, new recipes/blueprints, docs):**
-  - Open the PR with a brief summary + verification results (`swift test`, iOS build, doctor).
-  - Enable squash auto-merge (`gh pr merge --squash --auto --delete-branch`) so it lands automatically once GitHub Actions CI passes (or squash-merge directly on pure docs-only PRs skipped by CI).
-- **Human-gated PRs (do NOT auto-merge — wait for explicit user approval):**
+  - Open the PR with a brief summary + local verification results (`swift test`, iOS build, doctor).
+  - Enable GitHub auto-merge (`gh pr merge --squash --auto --delete-branch`) so GitHub itself merges the PR automatically **only after CI turns green** and deletes the remote branch.
+- **Human-gated PRs (do NOT enable `--auto` — wait for explicit user approval):**
   - Breaking public API changes in `ZeroKitCore`, `ZeroKitMac`, or `ZeroKitIOS`
   - Major architectural changes or dependency additions
   - Release / version-bump / `CHANGELOG.md` PRs
