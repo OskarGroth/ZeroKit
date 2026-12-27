@@ -493,8 +493,7 @@ public final class ShowcaseController: ZeroKitPageController {
                     if lumaSweepPhase > Float.pi * 2.0 {
                         lumaSweepPhase -= Float.pi * 2.0
                     }
-                    let sweepPos = 0.5 - 0.5 * cos(lumaSweepPhase) // 0 (dark) -> 0.5 (botanical midtone) -> 1 (bright white)
-                    let sweepLuma = 0.08 + sweepPos * 0.86
+                    let sweepLuma = cinemaSweepLuma(forPhase: lumaSweepPhase)
                     if tracksBehindWindowLumaEnabled {
                         canvasView?.setExternalBehindWindowLuma(sweepLuma)
                         lumaAnimTarget = sweepLuma
@@ -3625,6 +3624,23 @@ public final class ShowcaseController: ZeroKitPageController {
 
     // MARK: - Interactions
 
+    /// Exact area-weighted luminance directly behind the centered Hero Pill (`width ≈ 42%` of stage)
+    /// as the 3 panoramic zones (`[0, 1]` Night Sky = `0.10`, `[1, 2]` Botanical Macro = `0.36`,
+    /// `[2, 3]` Pure White Editorial Page = `0.95`) glide past it.
+    public func cinemaSweepLuma(forPhase phase: Float) -> Float {
+        let sweepPos = 0.5 - 0.5 * cos(phase)
+        let centerU = 0.5 + sweepPos * 2.0
+        let halfPillU: Float = 0.21
+        let lo = centerU - halfPillU
+        let hi = centerU + halfPillU
+        let span = max(1e-4, hi - lo)
+        @inline(__always)
+        func overlap(_ a: Float, _ b: Float) -> Float {
+            max(0, min(hi, b) - max(lo, a)) / span
+        }
+        return overlap(0.0, 1.0) * 0.10 + overlap(1.0, 2.0) * 0.36 + overlap(2.0, 3.0) * 0.95
+    }
+
     private func lumaDrivenBehindWindowMaterial(luma: Float?, isLight: Bool, exaggerated: Bool) -> SurfaceMaterial {
         let t = luma ?? (isLight ? 0.85 : 0.15)
         if isLight {
@@ -3725,8 +3741,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 canvasView?.tracksBehindWindowLuma = false
                 canvasView?.behindWindowLumaSubrectPt = nil
                 if tracksBehindWindowLumaEnabled {
-                    let sweepPos = 0.5 - 0.5 * cos(lumaSweepPhase)
-                    let sweepLuma = 0.08 + sweepPos * 0.86
+                    let sweepLuma = cinemaSweepLuma(forPhase: lumaSweepPhase)
                     canvasView?.setExternalBehindWindowLuma(sweepLuma)
                 } else {
                     canvasView?.setExternalBehindWindowLuma(nil)
