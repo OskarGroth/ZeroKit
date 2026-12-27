@@ -5,6 +5,7 @@ import XCTest
 import ZeroKitCore
 import ZeroKitMac
 import ZeroKitRecipes
+import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd
 
@@ -547,6 +548,42 @@ final class SurfaceMaterialTests: XCTestCase {
         XCTAssertNil(msgDebounced, "Rapid 120 Hz scroll frames must debounce VoiceOver range announcements")
         let msgForced = harness.canvasView.announceVirtualizedListRange(visibleRange: 99_950..<100_050, totalCount: 100_000, itemNoun: "candles", forceForTesting: true)
         XCTAssertEqual(msgForced, "Showing candles 99,951 to 100,000 of 100,000")
+    }
+
+    // MARK: - 9. Showcase Glass Tab Live `tracksLuma` Demo & Adaptive Polarity
+
+    func testShowcaseGlassTabTracksBehindWindowLumaDemoAndAdaptivePolarity() throws {
+        let controller = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        controller.activeTab = .liquidGlassMedia
+        let harness = try ZeroKitTestHarness(controller: controller, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false)
+        controller.canvasView = harness.canvasView
+
+        // Cycle Desktop Glass on -> turns on tracksBehindWindowLuma and exposes live HUD + toggle
+        controller.handleAction(id: "btn_cycle_desktop_glass", pointPt: .zero, modifiers: [], clickCount: 1)
+        XCTAssertEqual(controller.desktopBackdropPreset, 1)
+        XCTAssertTrue(harness.canvasView.tracksBehindWindowLuma)
+
+        // Bright behind-window luma (0.88) flips adaptiveGlassIsLight -> true in Dark Mode
+        harness.canvasView.setExternalBehindWindowLuma(0.88)
+        let brightFrame = try harness.renderFrame()
+        XCTAssertTrue(harness.canvasView.renderContext.adaptiveGlassIsLight)
+        XCTAssertNotNil(brightFrame.scene.namedRectsPt["lab2_tracks_luma_hud"])
+        let toggleRegion = try XCTUnwrap(brightFrame.scene.hitRegions.first(where: { $0.id == "btn_toggle_tracks_luma" }))
+        let toggleDiag = brightFrame.scene.diagnoseClick(at: CGPoint(x: toggleRegion.rectPt.midX, y: toggleRegion.rectPt.midY), intendedTargetID: "btn_toggle_tracks_luma")
+        XCTAssertTrue(toggleDiag.reachable, "Luma toggle pill must be directly clickable (got \(toggleDiag))")
+        let imgBright = brightFrame.image
+
+        // Dark behind-window luma (0.12) flips adaptiveGlassIsLight -> false and visibly adapts cutout card ink
+        harness.canvasView.setExternalBehindWindowLuma(0.12)
+        let imgDark = try harness.renderFrame().image
+        XCTAssertFalse(harness.canvasView.renderContext.adaptiveGlassIsLight)
+        XCTAssertGreaterThan(PixelOracle.meanAbsoluteError(between: imgBright, and: imgDark) ?? 0, 0.001, "Adaptive cutout card & luma HUD must visibly respond to bright vs dark behind-window luma")
+
+        // Real synthetic click on `btn_toggle_tracks_luma` disables tracksBehindWindowLuma cleanly
+        let clickRes = try harness.click(id: "btn_toggle_tracks_luma")
+        XCTAssertTrue(clickRes.dispatched)
+        XCTAssertFalse(controller.tracksBehindWindowLumaEnabled)
+        XCTAssertFalse(harness.canvasView.tracksBehindWindowLuma)
     }
 }
 
