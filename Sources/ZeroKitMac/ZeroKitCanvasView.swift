@@ -85,8 +85,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
-    /// True if private `CABackdropLayer` is currently active as the behind-window backdrop.
-    public var isUsingPrivateCABackdropLayer: Bool { caBackdropLayer != nil }
+    /// True if any private `CABackdropLayer` (behind-window backdrop or invisible luma probe) is currently active.
+    public var isUsingPrivateCABackdropLayer: Bool { caBackdropLayer != nil || lumaProbeLayer != nil }
 
     /// When `true` and `behindWindowMode.isTranslucent`, enables QuartzCore `CABackdropLayer.tracksLuma`
     /// to stream live WindowServer behind-window luminance `[0.0...1.0]` directly into `RenderContext.behindWindowLuma`
@@ -1100,7 +1100,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
             ? .transparentOverlay
             : (reduceTransparency ? .opaque : behindWindowMode)
-        let shouldTrack = tracksBehindWindowLuma && effectiveMode.isTranslucent
+        // App Store safety: `.systemDesktopGlass` is the documented public-API-only desktop glass mode;
+        // never silently instantiate a private `CABackdropLayer` luma probe under `.systemDesktopGlass`.
+        let allowsPrivateLumaProbe = (effectiveMode != .systemDesktopGlass)
+        let shouldTrack = tracksBehindWindowLuma && effectiveMode.isTranslucent && allowsPrivateLumaProbe
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -2505,10 +2508,58 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return max(marginPt, min(maxY, belowY))
     }
 
+    /// Returns `true` when `menu` should fall back to native AppKit `NSMenu` (window-escaping) because
+    /// submenu nesting exceeds 2 levels or the menu exceeds the current viewport height.
+    public func shouldUseNativeMenuFallback(for menu: NSMenu) -> Bool {
+        let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
+        guard fit.hasRows else { return false }
+        var visited = Set<ObjectIdentifier>()
+        let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
+        return tooDeep || !fit.fitsAllCommands
+    }
+
+    private func prepareForNativeMenuPresentation() {
+        dismissContextMenu(animated: false)
+        if hoveredElementID != nil {
+            hoveredElementID = nil
+            controller?.handleHover(id: nil, pointerPt: nil)
+        }
+        cancelActivePointerAndScrollTracking()
+        NSCursor.arrow.set()
+        updateLayer()
+    }
+
+    /// Unified context-menu presentation helper across right-click, Control-click, and AX invocation:
+    /// renders in pure Metal when preferred and within viewport/depth limits, or falls back cleanly to
+    /// window-escaping native AppKit `NSMenu` otherwise.
+    @discardableResult
+    internal func presentContextMenuOrNative(
+        _ menu: NSMenu,
+        at pt: CGPoint,
+        event: NSEvent? = nil,
+        openedViaControlClick: Bool = false
+    ) -> Bool {
+        let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
+        guard fit.hasRows else { return false }
+        let useMetal = (controller?.prefersPureMetalContextMenu != false) && !shouldUseNativeMenuFallback(for: menu)
+        if useMetal, openPureMetalContextMenu(menu: menu, at: pt, openedViaControlClick: openedViaControlClick) {
+            return true
+        }
+        prepareForNativeMenuPresentation()
+        if let event {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        } else {
+            _ = menu.popUp(positioning: nil, at: NSPoint(x: pt.x, y: pt.y), in: self)
+        }
+        requestRender()
+        return true
+    }
+
     /// Opens an RTL-aware, auto-flipping and viewport-clamped pure-Metal Liquid Glass menu anchored to `anchorRectPt`.
     /// Automatically flips above the anchor (or clamps within `[12, bounds.height - rootHeightPt - 12]`) when
-    /// opening below would clip off the bottom edge, and falls back to native AppKit `NSMenu.popUp` when submenu
-    /// nesting exceeds 2 levels OR when the menu exceeds the viewport height.
+    /// opening below would clip off the bottom edge, and falls back to native AppKit `NSMenu.popUp` (at the
+    /// unclamped anchor edge so AppKit can position it across window bounds) when submenu nesting exceeds 2 levels
+    /// OR when the menu exceeds the viewport height.
     @discardableResult
     public func openAnchoredGlassMenu(
         _ menu: NSMenu,
@@ -2519,18 +2570,21 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         guard fit.hasRows else { return false }
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let x = isRTL ? anchorRectPt.maxX : anchorRectPt.minX
+
+        if (controller?.prefersPureMetalContextMenu == false) || shouldUseNativeMenuFallback(for: menu) {
+            menu.update()
+            let nativeAnchorY = openAbove ? (anchorRectPt.minY - menu.size.height) : anchorRectPt.maxY
+            prepareForNativeMenuPresentation()
+            _ = menu.popUp(positioning: nil, at: NSPoint(x: x, y: nativeAnchorY), in: self)
+            requestRender()
+            return true
+        }
         let y = Self.computeAnchoredMenuY(
             anchorRectPt: anchorRectPt,
             menuHeightPt: fit.rootHeightPt,
             viewportHeightPt: bounds.height,
             openAbove: openAbove
         )
-
-        var visited = Set<ObjectIdentifier>()
-        let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
-        if tooDeep || !fit.fitsAllCommands {
-            return menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: self)
-        }
         return openPureMetalContextMenu(menu: menu, at: CGPoint(x: x, y: y))
     }
 
@@ -2799,11 +2853,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
            hit.supportsContextMenu,
            let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil),
            !menu.items.isEmpty {
-            if controller?.prefersPureMetalContextMenu != false {
-                if openPureMetalContextMenu(menu: menu, at: pt, openedViaControlClick: true) { return }
-            } else {
-                NSMenu.popUpContextMenu(menu, with: event, for: self)
-                requestRender()
+            if !refusesFirstResponderOnMouseDown {
+                window?.makeFirstResponder(self)
+            }
+            if presentContextMenuOrNative(menu, at: pt, event: event, openedViaControlClick: true) {
                 return
             }
         }
@@ -2929,13 +2982,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             defaultMenu = nil
         }
 
-        if let finalMenu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: defaultMenu), !finalMenu.items.isEmpty {
-            if controller?.prefersPureMetalContextMenu != false {
-                if openPureMetalContextMenu(menu: finalMenu, at: pt) { return }
-            }
-            updateLayer()
-            NSMenu.popUpContextMenu(finalMenu, with: event, for: self)
-            requestRender()
+        if let finalMenu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: defaultMenu),
+           !finalMenu.items.isEmpty,
+           presentContextMenuOrNative(finalMenu, at: pt, event: event) {
+            return
         } else if activeContextMenu != nil {
             dismissContextMenu()
         } else {

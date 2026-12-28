@@ -1797,7 +1797,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         // Register high-zOrder chrome blockers strictly intersected with eraBarRect (ZERO bleed above or below compact timeline!)
         let eraTrackHitR = trackR.insetBy(dx: -14, dy: -14).intersection(eraBarRect)
         ctx.registerHit(HitRegion(id: "ios_era_bar_bg", rectPt: eraBarRect, zOrder: 129, role: .group, label: "Era Timeline Bar"))
-        ctx.registerHit(HitRegion(id: "ios_era_track", rectPt: eraTrackHitR, clipRectPt: eraBarRect, zOrder: 130, role: .slider, label: "Apple UI Era Scrubber"))
+        ctx.registerHit(HitRegion(id: "ios_era_track", rectPt: eraTrackHitR, clipRectPt: eraBarRect, zOrder: 130, role: .slider, label: "Apple UI Era Scrubber", value: "\(eraInfo.yearLabel) \(eraInfo.shortName)"))
         ctx.registerHit(HitRegion(id: "ios_tab_bar_bg", rectPt: tabBarRect, zOrder: 129, role: .group, label: "Tab Bar"))
 
         if isIOS1 || isIOS6 {
@@ -4739,6 +4739,22 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         default: break
         }
         touchAxis = .undecided
+    }
+
+    func handleAccessibilityIncrement(id: String) {
+        if id == "ios_era_track" {
+            eraTour.isRunning = false
+            let nextIdx = min(AppleUIEra.allCases.count - 1, Int(eraProgress.rounded()) + 1)
+            eraProgress = AppleUIEra.allCases[nextIdx].progress
+        }
+    }
+
+    func handleAccessibilityDecrement(id: String) {
+        if id == "ios_era_track" {
+            eraTour.isRunning = false
+            let prevIdx = max(0, Int(eraProgress.rounded()) - 1)
+            eraProgress = AppleUIEra.allCases[prevIdx].progress
+        }
     }
 
     func handleTap(id: String, pointPt: CGPoint) {

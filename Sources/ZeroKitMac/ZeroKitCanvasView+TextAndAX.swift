@@ -406,7 +406,7 @@ extension ZeroKitCanvasView {
         guard let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil), !menu.items.isEmpty else {
             return false
         }
-        return openPureMetalContextMenu(menu: menu, at: pt)
+        return presentContextMenuOrNative(menu, at: pt)
     }
 
     public func performCarouselStep(sectionID: String, delta: Int) {
