@@ -62,7 +62,8 @@ public final class BlueprintsGalleryLab {
         }
 
         public var cliCommand: String {
-            "swift run zerokit add \(rawValue) ./Sources/MyApp/Blueprints"
+            let folder = (self == .splitInspector) ? "Components" : "Blocks"
+            return "swift run zerokit add \(rawValue) ./Sources/MyApp/\(folder)"
         }
     }
 
@@ -161,9 +162,16 @@ public final class BlueprintsGalleryLab {
         let pal = ctx.palette
         let barH: CGFloat = 46
         let barRect = CGRect(x: rect.minX + 16, y: rect.minY + 6, width: max(200, rect.width - 32), height: barH)
-        let r = ctx.themeRadius(13)
-        ctx.addSoftShadow(barRect, radiusPt: r, sigmaPt: 12, offsetYPt: 4, color: SIMD4(0, 0, 0, pal.isLight ? 0.10 : 0.26), layer: .glassChrome)
-        ctx.addLiquidGlass(barRect, radiusPt: r, border: pal.glassBorder, borderWidthPt: 0.75, strength: ctx.themeGlassStrength(0.95), layer: .glassChrome)
+        let r = ctx.themeRadius(18)
+        let isFlatChrome = !ctx.isWindowKey || ctx.reduceTransparency
+        if isFlatChrome {
+            let flatFill = pal.isLight ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
+            let flatBord = ctx.increaseContrast ? pal.borderStrong : (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
+            ctx.addRect(barRect, radiusPt: r, fill: flatFill, border: flatBord, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
+        } else {
+            ctx.addSoftShadow(barRect, radiusPt: r, sigmaPt: 8, offsetYPt: 3, color: SIMD4(0, 0, 0, pal.isLight ? 0.032 : 0.08), layer: .glassChrome)
+            ctx.addLiquidGlass(barRect, radiusPt: r, border: ctx.increaseContrast ? pal.borderStrong : .zero, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
+        }
 
         let compact = barRect.width < 940
 

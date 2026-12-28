@@ -52,7 +52,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .livingTextXRay: return "X-Ray"
         case .timeMachine: return "Time Machine"
         case .infiniteCanvas: return "Canvas"
-        case .blueprints: return "Blueprints"
+        case .blueprints: return "Blocks"
         }
     }
 
@@ -1536,9 +1536,16 @@ public final class ShowcaseController: ZeroKitPageController {
         let panelRect = CGRect(x: rect.minX, y: rect.minY, width: metalHalfW, height: rect.height)
         ctx.recordNamedRect("lab1_metal_panel", rectPt: panelRect)
 
-        // Matched frosted capsule header mirroring SwiftUI's right header for symmetrical split-screen visual craft!
+        // Matched macOS 27 calibrated glass header strip
         let stripRect = CGRect(x: panelRect.minX + 16, y: panelRect.minY + 6, width: panelRect.width - 32, height: 36)
-        ctx.addLiquidGlass(stripRect, radiusPt: 18, layer: .glassChrome)
+        if !ctx.isWindowKey || ctx.reduceTransparency {
+            let flatFill = ctx.isLightMode ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
+            let flatBord = ctx.increaseContrast ? ctx.palette.borderStrong : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
+            ctx.addRect(stripRect, radiusPt: 18, fill: flatFill, border: flatBord, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
+        } else {
+            ctx.addSoftShadow(stripRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.032 : 0.08), layer: .glassChrome)
+            ctx.addLiquidGlass(stripRect, radiusPt: 18, border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0, layer: .glassChrome)
+        }
 
         let gridClip = CGRect(x: panelRect.minX + 12, y: 0, width: panelRect.width - 24, height: max(120, panelRect.maxY - 6))
         let cols = max(2, Int((gridClip.width) / 168))
