@@ -104,9 +104,11 @@ public struct Spring1D: Equatable, Sendable {
         initial: Float = 0,
         epsilon: Float = 0.0005
     ) -> Spring1D {
-        let omega = (2.0 * Double.pi) / max(Double(response), 0.05)
+        let safeResponse = response.isFinite ? max(0.05, min(10.0, Double(response))) : 0.34
+        let safeDamping = dampingFraction.isFinite ? max(0.2, min(2.0, Double(dampingFraction))) : 0.86
+        let omega = (2.0 * Double.pi) / safeResponse
         let k = omega * omega
-        let c = 2.0 * Double(dampingFraction) * omega
+        let c = 2.0 * safeDamping * omega
         return Spring1D(position: initial, target: initial, stiffness: Float(k), damping: Float(c), epsilon: epsilon)
     }
 
@@ -114,6 +116,16 @@ public struct Spring1D: Equatable, Sendable {
     public static func cardTilt(initial: Float = 0) -> Spring1D { .apple(response: 0.16, dampingFraction: 0.88, initial: initial) }
     public static func snappy(initial: Float = 0) -> Spring1D { .apple(response: 0.28, dampingFraction: 0.84, initial: initial) }
     public static func smooth(initial: Float = 0) -> Spring1D { .apple(response: 0.42, dampingFraction: 0.90, initial: initial) }
+
+    /// Retunes spring stiffness and damping in-place from SwiftUI-style `(response, dampingFraction)`
+    /// while preserving live `positionD`, `targetD`, `velocityD`, and `epsilon`.
+    public mutating func retune(response: Float, dampingFraction: Float) {
+        let safeResponse = response.isFinite ? max(0.05, min(10.0, Double(response))) : 0.34
+        let safeDamping = dampingFraction.isFinite ? max(0.2, min(2.0, Double(dampingFraction))) : 0.86
+        let omega = (2.0 * Double.pi) / safeResponse
+        stiffnessD = omega * omega
+        dampingD = 2.0 * safeDamping * omega
+    }
 
     public mutating func animate(to newTarget: Float, impulseVelocity: Float? = nil) {
         isGestureDriven = false
@@ -173,8 +185,8 @@ public struct Spring1D: Equatable, Sendable {
         }
         guard rawDT.isFinite && rawDT > 0 else { return true }
         let dt = min(0.25, Double(rawDT))
-        let maxSubstep: Double = 0.002
-        let substeps = max(1, Int(ceil(dt / maxSubstep)))
+        let maxSubstep: Double = min(0.002, 0.5 / max(dampingD, 1.0))
+        let substeps = max(1, min(1024, Int(ceil(dt / max(1e-5, maxSubstep)))))
         let h = dt / Double(substeps)
         for _ in 0..<substeps {
             let force = -stiffnessD * (positionD - targetD) - dampingD * velocityD
