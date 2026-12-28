@@ -384,6 +384,22 @@ public final class RenderContext {
     public private(set) var systemAccentColor: SIMD4<Float>? = nil
     public var followSystemAccent: Bool = true
 
+    /// Live display linear EDR headroom (`1.0` on SDR/headless, `> 1.0` on XDR MacBook Pro / Pro Display XDR / ProMotion iPhones).
+    /// When `> 1.02`, `addLiquidGlass` automatically derives calibrated macOS 27 EDR rim specular glints unless overridden.
+    public var edrHeadroom: Float = 1.0
+
+    /// Automatic macOS 27 XDR Liquid Glass specular rim boost derived from `edrHeadroom` (`0.0` on SDR / headless).
+    public func automaticGlassEDRSpecularBoost(isLight: Bool? = nil) -> Float {
+        guard edrHeadroom.isFinite, edrHeadroom > 1.02 else { return 0.0 }
+        let maxEncoded = powf(min(edrHeadroom, 3.0), 1.0 / 2.2)
+        let light = isLight ?? isLightMode
+        // Light Mode sits near 0.98 base so +0.48 hits ~1.46 encoded; Dark Mode rim base sits near 0.43
+        // so curved-shoulder catchlights need ~0.78 headroom lift to genuinely gleam > 1.15 on XDR.
+        let desiredBoost: Float = light ? 0.48 : 0.78
+        let maxBoost: Float = max(0.0, (maxEncoded - 1.0) * (light ? 1.0 : 1.65))
+        return min(desiredBoost, maxBoost)
+    }
+
     public func beginFrame(
         viewportPt: CGSize,
         scale: Float,
@@ -403,6 +419,7 @@ public final class RenderContext {
         adaptiveGlassIsLight: Bool? = nil,
         systemAccentColor: SIMD4<Float>? = nil,
         pressedElementID: String? = nil,
+        edrHeadroom: Float = 1.0,
         styleTransform: (any RenderStyleTransform)? = nil
     ) {
         self.viewportPt = viewportPt
@@ -417,6 +434,7 @@ public final class RenderContext {
         self.reduceTransparency = reduceTransparency
         self.increaseContrast = increaseContrast
         self.reduceMotion = reduceMotion
+        self.edrHeadroom = edrHeadroom.isFinite ? max(1.0, edrHeadroom) : 1.0
         let clampedLuma: Float? = behindWindowLuma.flatMap { $0.isFinite ? max(0, min(1, $0)) : nil }
         self.behindWindowLuma = clampedLuma
         if let explicitPolarity = adaptiveGlassIsLight {
@@ -1854,7 +1872,7 @@ public final class RenderContext {
         isNested: Bool = false,
         frostedOnly: Bool = false,
         isFloatingSidebar: Bool = false,
-        edrSpecularBoost: Float = 0.0,
+        edrSpecularBoost: Float? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
@@ -1894,6 +1912,8 @@ public final class RenderContext {
         let rectPx = toPx(rectPt)
         let clipPx = toClipPx(clipPt)
         guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
+        let rawEDRBoost = edrSpecularBoost ?? automaticGlassEDRSpecularBoost(isLight: effectiveLight)
+        let safeEDRBoost = rawEDRBoost.isFinite ? max(0.0, rawEDRBoost) : 0.0
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: clipPx,
@@ -1903,7 +1923,7 @@ public final class RenderContext {
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, backdrop.time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
-            params3: SIMD4<Float>(glassTintAmount, 1.0, max(0, edrSpecularBoost), 0.0)
+            params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }

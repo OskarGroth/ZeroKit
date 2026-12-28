@@ -2434,13 +2434,16 @@ fragment float4 uiSurfaceFragment(
         float ovalAmt = mix(0.0, 0.50, cardT);
         nrm = normalize(mix(nrm, ovalNrm, ovalAmt));
 
-        // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (Schlick bias p = 0.5)
+        // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (Schlick bias p = 0.5).
+        // Live macOS 27.2 NSToolbar calibration: lighter top/bottom bevel on Light Mode pills (`cos(1.62)`)
+        // while preserving full Card edge separation (`cos(1.850)`).
         float dOff = dPt - 0.5;
         float negDOff = -dOff;
         float kfhBg = 0.0;
         if (dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBg = mix(cos(1.309), cos(1.850), lightMode);
+            float spBgLight = mix(cos(1.62), cos(1.850), cardT);
+            float spBg = mix(cos(1.309), spBgLight, lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
             float l1 = saturate(( nrm.x - spBg) * invSpBg) * bmBg;
             float l2 = saturate((-nrm.x - spBg) * invSpBg) * bmBg;
@@ -2565,11 +2568,14 @@ fragment float4 uiSurfaceFragment(
             }
 
             // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
+            // Live macOS 27.2 calibration: Light Mode lifts MaxLuma from 0.94 (SDR) to 1.0 (XDR/EDR) when EDR is active.
+            float edrActive1 = (in.styleAux.x >= 4.999) ? saturate(max(0.0, in.params3.z) * 2.5) : 0.0;
             float darkMaxLuma = mix(0.60, cardDarkMaxLuma, cardT);
             float3 darkPre = appleApplyMaxLuma(faceRGB, 1.0 - darkMaxLuma);
             float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, 0.125, 1.3, darkGlassFill);
 
-            float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - 0.94);
+            float lightMaxLuma = mix(0.94, 1.0, edrActive1);
+            float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - lightMaxLuma);
             float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, lightGlassFill);
 
             faceRGB = mix(darkFace, lightFace, lightMode);
@@ -2656,18 +2662,36 @@ fragment float4 uiSurfaceFragment(
         float dk = lkD / max(1.0 + 11.3333 * (1.0 - lkD), 1e-6);
         float df = lfD / max(1.0 + 11.3333 * (1.0 - lfD), 1e-6);
 
-        float isNestedPill = (1.0 - cardT) * step(0.5, in.params2.x);
-        float rimA = (sk + sf + dk + df) * mix(0.65, 1.0, gs) * mix(1.0, 1.42, isNestedPill);
+        // Apple CASDFKeyFillHighlightEffect curvature (0.75): concentrates crisp specular catchlights
+        // specifically along curved pill end-caps & diagonal corners (`abs(nrm.x) > 0`, zero on flat straight edges).
+        float hasFocusRing = step(1.75 * backing, borderW) * step(0.001, in.borderColor.a);
+        float cornerZone = smoothstep(0.08, 0.55, abs(nrm.x));
+        float2 diagKeyDir = float2(-0.7808688, -0.6246950);
+        float2 diagSubDir = float2( 0.7808688, -0.6246950);
+        float dDiag1 = dot(nrm, diagKeyDir);
+        float dDiag2 = dot(nrm, diagSubDir);
+        float cKey1 = pow(saturate(( dDiag1 - 0.15) / 0.85), 1.55);
+        float cFil1 = pow(saturate((-dDiag1 - 0.15) / 0.85), 1.55);
+        float cSub = (pow(saturate(( dDiag2 - 0.32) / 0.68), 2.1) + pow(saturate((-dDiag2 - 0.32) / 0.68), 2.1)) * 0.34;
+        float curvWeight = mix(0.75, 0.48, cardT) * cornerZone;
+        float curvRim = (cKey1 + cFil1 * 0.92 + cSub) * fS * aaS * curvWeight;
 
-        // Step 8: Composite glass face + outer 0.5pt dark bevel, then apply vibrant rim catch-light + optional EDR glint
+        float isNestedPill = (1.0 - cardT) * step(0.5, in.params2.x);
+        float rimA = (sk + sf + dk + df + curvRim * 0.55) * mix(0.65, 1.0, gs) * mix(1.0, 1.42, isNestedPill) * (1.0 - hasFocusRing);
+
+        // Step 8: Composite glass face + outer 0.5pt dark bevel (exact -0.1875 pill bias / -0.25 card bias),
+        // then apply vibrant rim catch-light + optional EDR glint
         float edrBoost1 = (in.styleAux.x >= 4.999) ? max(0.0, in.params3.z) : 0.0;
-        float3 edrGlint1 = (edrBoost1 > 0.001) ? float3((sk + sf) * gs * edrBoost1) : float3(0.0);
+        float straightEdrW = mix(0.45, 0.56, lightMode);
+        float edrRimMask = saturate((sk + sf) * straightEdrW + curvRim * 1.65 + (dk + df) * 0.15);
+        float3 edrGlint1 = (edrBoost1 > 0.001) ? float3(edrRimMask * gs * (1.0 - hasFocusRing) * edrBoost1) : float3(0.0);
+        float bevelBias = mix(-0.1875, -0.25, cardT);
         if (in.styleAux.x >= 3.999 && kfhBg > 1e-5 && coverage < 0.999) {
             if (in.params2.x > 0.5) {
                 // Nested pill: darken parent card beneath outer 0.5pt bevel, then apply rim
                 float3 bgS = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0)).rgb;
                 float bgLum = dot(bgS, float3(0.2126, 0.7152, 0.0722));
-                float bevelDarkA = saturate(0.25 * kfhBg * (3.0 - 2.0 * bgLum));
+                float bevelDarkA = saturate((-bevelBias) * kfhBg * (3.0 - 2.0 * bgLum));
                 float outA = saturate(coverage + bevelDarkA * (1.0 - coverage));
                 if (outA <= 0.001) discard_fragment();
                 float3 outRGB = (faceRGB * coverage) / max(outA, 1e-5);
@@ -2688,7 +2712,7 @@ fragment float4 uiSurfaceFragment(
                 float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
                 float3 ext = mix(bgM0, bgCm, kfhBg);
                 float3 combined = faceRGB * coverage + ext * (1.0 - coverage);
-                float3 darkened = saturate(combined * (1.0 + (-0.25 * kfhBg) * (3.0 - 2.0 * combined)));
+                float3 darkened = saturate(combined * (1.0 + (bevelBias * kfhBg) * (3.0 - 2.0 * combined)));
                 if (rimA > 1e-4) {
                     float3 vDst = appleVibrantRimColor(darkened);
                     darkened = saturate(darkened * (1.0 - rimA) + vDst * rimA);

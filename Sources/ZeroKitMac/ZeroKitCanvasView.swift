@@ -243,20 +243,65 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if followSystemAccent != oldValue { requestRender() }
         }
     }
+    /// When `true` (default), automatically switches to `.rgba16Float` Extended Dynamic Range (EDR)
+    /// when attached to an XDR display (`maximumPotentialExtendedDynamicRangeColorComponentValue > 1.05`)
+    /// so macOS 27 Liquid Glass specular rim catchlights gleam above 1.0 SDR white while remaining
+    /// `.bgra8Unorm` on standard SDR displays. Explicitly assigning `enableEDR` overrides auto-detection.
+    public var autoEnableEDROnXDRDisplays: Bool = true {
+        didSet {
+            if autoEnableEDROnXDRDisplays != oldValue {
+                syncDisplayEDRHeadroom(requestRedraw: true)
+            }
+        }
+    }
+    private var isSyncingAutoEDR: Bool = false
+    private var hasExplicitEDROverride: Bool = false
+
     /// Enables 16-bit half-float Extended Dynamic Range (EDR / HDR) rendering on XDR MacBook Pro
     /// and Pro Display XDR panels (`pixelFormat = .rgba16Float`, `wantsExtendedDynamicRangeContent = true`).
     /// SDR colors remain 100% identical while HDR values (`RGB > 1.0`) glow above SDR white.
     public var enableEDR: Bool = false {
         didSet {
+            if !isSyncingAutoEDR {
+                hasExplicitEDROverride = true
+            }
             guard enableEDR != oldValue else { return }
-            compositor.enableEDR = enableEDR
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            metalLayer.pixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
-            metalLayer.wantsExtendedDynamicRangeContent = enableEDR
-            metalLayer.colorspace = CGColorSpace(name: enableEDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
-            CATransaction.commit()
+            applyEDRMetalLayerConfiguration()
             requestRender(immediateWake: true)
+        }
+    }
+
+    private func applyEDRMetalLayerConfiguration() {
+        compositor.enableEDR = enableEDR
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.pixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
+        metalLayer.wantsExtendedDynamicRangeContent = enableEDR
+        metalLayer.colorspace = CGColorSpace(name: enableEDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
+        CATransaction.commit()
+    }
+
+    private func resolvedDisplayEDRHeadroom() -> Float {
+        guard enableEDR else { return 1.0 }
+        let scr = window?.screen ?? NSScreen.main
+        let curEDR = Float(scr?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
+        return curEDR.isFinite ? max(1.0, curEDR) : 1.0
+    }
+
+    private func syncDisplayEDRHeadroom(requestRedraw: Bool) {
+        if autoEnableEDROnXDRDisplays && !hasExplicitEDROverride {
+            let scr = window?.screen ?? NSScreen.main
+            let potEDR = Float(scr?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0)
+            let shouldEnable = potEDR.isFinite && potEDR > 1.05
+            if shouldEnable != enableEDR {
+                isSyncingAutoEDR = true
+                enableEDR = shouldEnable
+                isSyncingAutoEDR = false
+                return
+            }
+        }
+        if requestRedraw {
+            requestRender()
         }
     }
     public var isLightMode: Bool = false {
@@ -886,6 +931,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @objc private func handleWorkspaceAccessibilityChange() {
         refreshSystemAccessibilityPreferences(notifyController: true)
+        syncDisplayEDRHeadroom(requestRedraw: false)
         applyBehindWindowMode()
         requestRender()
     }
@@ -1183,6 +1229,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         NotificationCenter.default.addObserver(self, selector: #selector(handleBackingChange), name: NSWindow.didChangeBackingPropertiesNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleScreenChange), name: NSWindow.didChangeScreenNotification, object: win)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleScreenParametersChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWindowMove), name: NSWindow.didMoveNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleKeyWindowChange), name: NSWindow.didBecomeKeyNotification, object: win)
         NotificationCenter.default.addObserver(self, selector: #selector(handleKeyWindowChange), name: NSWindow.didResignKeyNotification, object: win)
@@ -1226,6 +1273,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             isLightMode = (match == .aqua)
         }
         refreshSystemAccessibilityPreferences(notifyController: true)
+        syncDisplayEDRHeadroom(requestRedraw: false)
         applyBehindWindowMode()
         beginAppNapOptOutIfNeeded()
         setupDisplayLinkIfNeeded()
@@ -1331,12 +1379,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @objc private func handleScreenChange() {
         // Rebind CADisplayLink to the new display's refresh rate (e.g. 60Hz <-> 120Hz ProMotion)
+        // and adapt EDR pixel format when moving between XDR and SDR displays.
+        syncDisplayEDRHeadroom(requestRedraw: false)
         let wasPaused = displayLink?.isPaused ?? true
         stopDisplayLink()
         setupDisplayLinkIfNeeded()
         displayLink?.isPaused = wasPaused
         presentAtomically(reason: .backingChange)
         inputContext?.invalidateCharacterCoordinates()
+    }
+
+    @objc private func handleScreenParametersChanged() {
+        syncDisplayEDRHeadroom(requestRedraw: true)
     }
 
     @objc private func handleWindowMove() {
@@ -1831,7 +1885,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             behindWindowLuma: resolvedBehindWindowLumaState().luma,
             adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
             systemAccentColor: sysAccent,
-            pressedElementID: pressedElementID
+            pressedElementID: pressedElementID,
+            edrHeadroom: resolvedDisplayEDRHeadroom()
         )
         renderContext.activeModalMinZOrder = activeModalMinZOrder
         if sharedBackdropPublisher != nil {
