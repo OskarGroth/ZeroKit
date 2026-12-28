@@ -464,7 +464,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
         metalLayer.device = dev
         applyColorFormatConfiguration()
-        metalLayer.framebufferOnly = false
+        metalLayer.framebufferOnly = true
         metalLayer.maximumDrawableCount = 3
         metalLayer.isOpaque = true
 
@@ -1084,19 +1084,20 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 }
             }
 
-            // Order elements by semantic AXContainer landmarks first (matching macOS VoiceOver grouping), then standalone regions
+            // Order elements by semantic AXContainer landmarks first (matching macOS VoiceOver grouping), then standalone regions.
+            // Preserve disabled elements so VoiceOver announces `.notEnabled` controls instead of silently dropping them.
             var orderedRegions: [HitRegion] = []
             orderedRegions.reserveCapacity(scene.hitRegions.count)
             var seenIDs = Set<String>()
             for container in scene.axContainers {
-                for region in scene.hitRegions where region.isEnabled && region.groupID == container.id {
+                for region in scene.hitRegions where region.groupID == container.id {
                     if let minZ, region.zOrder < minZ { continue }
                     if seenIDs.insert(region.id).inserted {
                         orderedRegions.append(region)
                     }
                 }
             }
-            for region in scene.hitRegions where region.isEnabled {
+            for region in scene.hitRegions {
                 if let minZ, region.zOrder < minZ { continue }
                 if seenIDs.insert(region.id).inserted {
                     orderedRegions.append(region)

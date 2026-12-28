@@ -356,6 +356,43 @@ final class SurfaceMaterialTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clampedY, 12)
         XCTAssertLessThanOrEqual(clampedY + 460, 520 - 12 + 0.01)
 
+        // 1b. Unified native NSMenu fallback policy (deep submenu > 2 levels or taller than viewport)
+        // and MAS-safe .systemDesktopGlass never creates a private CABackdropLayer luma probe
+        let menuHost = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 220))
+        let shallowMenu = NSMenu(title: "Shallow")
+        shallowMenu.addItem(NSMenuItem(title: "One", action: nil, keyEquivalent: ""))
+        shallowMenu.addItem(NSMenuItem(title: "Two", action: nil, keyEquivalent: ""))
+        XCTAssertFalse(menuHost.shouldUseNativeMenuFallback(for: shallowMenu), "Short shallow menu should render in pure Metal")
+
+        let deepMenu = NSMenu(title: "Deep")
+        let lvl1 = NSMenuItem(title: "L1", action: nil, keyEquivalent: "")
+        let sub1 = NSMenu(title: "Sub1")
+        let lvl2 = NSMenuItem(title: "L2", action: nil, keyEquivalent: "")
+        let sub2 = NSMenu(title: "Sub2")
+        sub2.addItem(NSMenuItem(title: "Leaf", action: nil, keyEquivalent: ""))
+        lvl2.submenu = sub2
+        sub1.addItem(lvl2)
+        lvl1.submenu = sub1
+        deepMenu.addItem(lvl1)
+        XCTAssertTrue(menuHost.shouldUseNativeMenuFallback(for: deepMenu), "Submenu depth > 2 must fall back to native NSMenu")
+
+        let tallMenu = NSMenu(title: "Tall")
+        for i in 0..<20 {
+            tallMenu.addItem(NSMenuItem(title: "Item \(i)", action: nil, keyEquivalent: ""))
+        }
+        XCTAssertTrue(menuHost.shouldUseNativeMenuFallback(for: tallMenu), "Tall menu exceeding viewport height must fall back to native NSMenu")
+
+        menuHost.reduceTransparencyOverride = false
+        menuHost.behindWindowMode = .caBackdropLayer(blurRadius: 20, saturation: 1.5)
+        menuHost.tracksBehindWindowLuma = true
+        if ZeroKitCABackdropFactory.isAvailable {
+            XCTAssertTrue(menuHost.isUsingPrivateCABackdropLayer, "Private CABackdropLayer should be active in .caBackdropLayer mode")
+        }
+        menuHost.behindWindowMode = .systemDesktopGlass
+        XCTAssertFalse(menuHost.isUsingPrivateCABackdropLayer, ".systemDesktopGlass must remain App Store–safe with no private CABackdropLayer or luma probe")
+        XCTAssertNil(menuHost.liveBehindWindowLuma, "Switching to .systemDesktopGlass must clear stale behind-window luma")
+        XCTAssertNil(menuHost.liveAdaptiveGlassIsLight, "Switching to .systemDesktopGlass must clear stale adaptive glass polarity")
+
         // 2. Bucket-safe validMaxUV on CompositorPassContext (non-256-aligned viewport inside 256px bucketed sceneTex)
         var capturedValidMaxUV: SIMD2<Float>?
         var capturedSceneSize: SIMD2<Int>?
