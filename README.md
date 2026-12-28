@@ -79,7 +79,7 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 |---|---|---|
 | **[`ZeroKitCore`](Sources/ZeroKitCore/)** | Pure Swift + Metal engine (zero AppKit/UIKit/SwiftUI; macOS 14+ & iOS 17+) | 120 Hz Metal compositor (`0 Hz` at idle), programmable glass & blur materials, GPU vector curves, compute shaders, HDR/EDR output, Flex layout, virtualized lists & time-series decimation, CoreText text & rich spans, theming, focus, selection, undo, overlays, gestures, and zero-copy video textures |
 | **[`ZeroKitMac`](Sources/ZeroKitMac/) & [`ZeroKitIOS`](Sources/ZeroKitIOS/)** | Thin 1-`NSView` / 1-`UIView` platform hosts | ProMotion & synchronous live resize, behind-window macOS blur & live desktop luminance tracking, single & multiline CJK IME, drag-and-drop, popovers & glass context menus, lazy VoiceOver projection, SwiftUI/AppKit embedding, and built-in `--agent-inspect` support |
-| **[`ZeroKitRecipes`](Sources/ZeroKitRecipes/)** | Copy-and-own UI kit (zero AppKit/UIKit/SwiftUI) | **9 standalone control atoms** (button, toggle, slider, choice group, text input, disclosure, popover, combobox, material), composable form controls, **20 copy-and-own screen blueprints** (Material Studio, 100k Trading Chart, Diff Viewer, VT100 Terminal, Kanban, Whiteboard, 100k Table & Editor, Settings, etc.), streaming Markdown splitter, and live `⌥⌘I` Metal DevTools |
+| **[`ZeroKitRecipes`](Sources/ZeroKitRecipes/)** | Copy-and-own UI kit (zero AppKit/UIKit/SwiftUI) | **14 reusable components** (9 controls: button, toggle, slider, choice group, text input, disclosure, popover, combobox, material + 5 window chrome: `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`), **16 full-screen blocks** (Material Studio, 100k Trading Chart, Diff Viewer, VT100 Terminal, Kanban, Whiteboard, 100k Table & Editor, Settings, etc.), and streaming Markdown splitter |
 | **[`ZeroKitTestKit`](Sources/ZeroKitTestKit/) & [`ZeroKitCLI`](Sources/ZeroKitCLI/)** | Headless verification & `shadcn`-style CLI | Headless test harness, reusable control interaction contracts, live macOS Accessibility IPC checks, Retina pixel diffing with heatmaps, floating-point GPU shader unit tests, and the `zerokit` CLI (`init`, `add`, `diff`, `verify`, `doctor`, `docs`, `checklist`) |
 
 <details>
@@ -87,28 +87,30 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 
 - **`ZeroKitCore`:** `Compositor` (`0 Hz` idle, specialized solid PSO, EDR `.rgba16Float`, `CompositorRenderHooks` with bucket-safe `validMaxUV`), `RenderContext`, `SurfaceMaterial` & `MaterialBlendMode`, analytical GPU vectors, `ShaderEffect`, `ComputeKernel`, `StorageBuffer`, `SeriesDecimator`, `VirtualListLayout` (`O(log N)` Fenwick BIT + concurrent-scroll-safe anchor), `TrackpadSwipeBackRecognizer`, `ForceTouchStageLatch`, `Theme` & `OKLab`, `FontRegistry` & `AttributedText`, `FocusCoordinator` + headless `*Behavior` state machines, `OverlayManager`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `TextBuffer`, `MorphGroup` & `HeroTransition`, `FlexLayout` v2, `TexturePool`, zero-copy 420v `VideoTextureProvider`.
 - **`ZeroKitMac` & `ZeroKitIOS`:** `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, `ZeroKitBackdropBlurView` (`CABackdropLayer` + `tracksLuma` + `lumaSubrect`), `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes`), `ZeroKitTextFieldController` & `UITextInput`, `ZeroKitContextMenuOverlay` & `openAnchoredGlassMenu`, `ZeroKitFileDropDelegate`, `ZeroKitPopoverViewController`, `NSAccessibility` / `UIAccessibility` projection + VoiceOver rotors, `ZeroKitCanvasRepresentable` & `ZeroKitIOSCanvasRepresentable`.
-- **`ZeroKitRecipes`:** `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `Components`, 20 blueprints in [`Sources/ZeroKitRecipes/README.md`](Sources/ZeroKitRecipes/README.md), `MarkdownStreamingSplitter`, and `ZeroKitInspectorOverlay`.
-- **`ZeroKitTestKit` & `ZeroKitCLI`:** `ZeroKitTestHarness`, `ZeroKitControlContracts`, `ZeroKitAXProcessProbe`, `ZeroKitPixelOracle.verifyGoldenPNG`, `ZeroKitShaderProbe`, and `zerokit.json`-driven CLI (`init | add | diff | atoms | blueprints | verify | docs | doctor | checklist`).
+- **`ZeroKitRecipes`:** 14 reusable components (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`) plus shared `Components` helpers, 16 full-screen blocks in [`Sources/ZeroKitRecipes/README.md`](Sources/ZeroKitRecipes/README.md), `MarkdownStreamingSplitter`, and `ZeroKitInspectorOverlay`.
+- **`ZeroKitTestKit` & `ZeroKitCLI`:** `ZeroKitTestHarness`, `ZeroKitControlContracts`, `ZeroKitAXProcessProbe`, `ZeroKitPixelOracle.verifyGoldenPNG`, `ZeroKitShaderProbe`, and `zerokit.json`-driven CLI (`init | add | diff | components | blocks | verify | docs | doctor | checklist`).
 
 </details>
 
 ```bash
 # Scaffold a standalone compiling 1-NSView macOS (or --platform ios / both) Metal app in 1 command:
-swift run zerokit init MyStudio ../MyStudio --blueprint material-studio --theme apple --platform both
+swift run zerokit init MyStudio ../MyStudio --block material-studio --theme apple --platform both
 # Scaffold a 120 Hz Metal Menu Bar + Popover utility:
 swift run zerokit init MyBar ../MyBar --template menubar --theme graphite
 # External GitHub dependency (no local checkout needed):
-swift run zerokit init MyStudio ../MyStudio --blueprint settings --remote --ref main
+swift run zerokit init MyStudio ../MyStudio --block settings --remote --ref main
 
-# Copy individual atomic components or full blueprints into your app to own 100% of pixels, layout & shaders:
-swift run zerokit add button slider material dialog combobox ../MyStudio/Sources/MyStudioCore/Blueprints --dry-run --json
-swift run zerokit add button slider material dialog combobox ../MyStudio/Sources/MyStudioCore/Blueprints
+# Copy individual components or full-screen blocks into your app to own 100% of pixels, layout & shaders:
+swift run zerokit components list
+swift run zerokit blocks list
+swift run zerokit add button window-toolbar sidebar material ../MyStudio/Sources/MyStudioCore/Components --dry-run --json
+swift run zerokit add button window-toolbar sidebar material ../MyStudio/Sources/MyStudioCore/Components
 
 # Verify your project's tests + headless GPU/AX invariants in one command:
 swift run zerokit verify ../MyStudio --json
 
-# Inspect upstream atom/blueprint improvements against your customized local copy:
-swift run zerokit diff slider ../MyStudio/Sources/MyStudioCore/Blueprints/SliderAtom.swift
+# Inspect upstream component/block improvements against your customized local copy:
+swift run zerokit diff window-toolbar ../MyStudio/Sources/MyStudioCore/Components/WindowToolbar.swift
 ```
 
 - **`Sources/ZeroKitShowcase/` & `Examples/iOSShowcase/`:** Standalone 9-tab macOS and iOS showcase apps demonstrating how custom shaders and 3D render passes plug into `ZeroKitCore`.

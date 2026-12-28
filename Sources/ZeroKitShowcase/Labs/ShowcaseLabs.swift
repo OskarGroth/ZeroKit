@@ -856,8 +856,8 @@ public final class ShowcaseController: ZeroKitPageController {
     // MARK: - macOS 26/27 Grouped Floating Liquid Glass Toolbar (0 NSToolbar!)
 
     private func buildTopGlassBar(ctx: RenderContext, winBounds: CGRect, hoveredID: String?, focusedID: String?) {
-        let barY: CGFloat = winBounds.minY + 11
-        let barH: CGFloat = 38
+        let barY: CGFloat = winBounds.minY + 10
+        let barH: CGFloat = 36
         let gap: CGFloat = 10
         let isHistoricalTop = !ctx.lockModernChrome && ctx.eraProgress < AppleUIEra.identityThreshold
         let topSW = isHistoricalTop ? AppleUIEra.semanticWeights(for: ctx.eraProgress, timeline: .macOS) : (w84: Float(0), w97: Float(0), w01: Float(0), w07: Float(0), w12: Float(0), w14: Float(0), w26: Float(1))
@@ -1003,7 +1003,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let snowBarH: CGFloat = 24.0
         let effBarY = barY * glassT + snowBarY * unifiedT
         let effBarH = barH * glassT + snowBarH * unifiedT
-        let effCornerR: Float = 19.0 * glassF + (4.0 * yosFrac + 3.5 * snowFrac) * unifiedF
+        let effCornerR: Float = 18.0 * glassF + (4.0 * yosFrac + 3.5 * snowFrac) * unifiedF
 
         // 1. Left Brand Capsule (smoothly dissolves from 2026 Liquid Glass capsule into borderless unified titlebar title)
         let compactTop = winBounds.width < 680
@@ -1025,16 +1025,54 @@ public final class ShowcaseController: ZeroKitPageController {
         let classicTopW = max(0, min(1, topSW.w84 + topSW.w97 + topSW.w01))
         let classicBarW = max(0, min(1, topSW.w84 + topSW.w97))
         let modernGlassW = max(0, glassF - classicTopW)
+        let modernInactiveW: Float = ctx.isWindowKey ? 0.0 : modernGlassW
+        let modernFlatW: Float = (!ctx.isWindowKey || ctx.reduceTransparency) ? modernGlassW : 0.0
+        let isModernInactive = !ctx.isWindowKey && !isHistoricalTop
+        let isModernFlatChrome = (!ctx.isWindowKey || ctx.reduceTransparency) && !isHistoricalTop
+
+        func drawModernTopCapsule(_ rect: CGRect, radiusPt: Float, opacity: Float) {
+            let activeGlassOp = max(0, opacity - modernFlatW)
+            if activeGlassOp > 0.01 {
+                // Calibrated 1:1 macOS 27 toolbar glass shadow (Light -3/255 whisper shadow; Dark subtle contact lift)
+                // and borderWidthPt: 0 so Mode 1's calibrated specular rim + 0.5pt outer bevel render without double-stroking.
+                ctx.addSoftShadow(
+                    rect,
+                    radiusPt: radiusPt,
+                    sigmaPt: 8.0,
+                    offsetYPt: 3.0,
+                    color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.032 : 0.08) * activeGlassOp),
+                    layer: .glassChrome
+                )
+                ctx.addLiquidGlass(
+                    rect,
+                    radiusPt: radiusPt,
+                    border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero,
+                    borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0,
+                    opacity: activeGlassOp,
+                    layer: .glassChrome
+                )
+            }
+            if modernFlatW > 0.01 {
+                let flatFill = glassIsLight
+                    ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0)
+                    : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
+                let flatBorder = ctx.increaseContrast
+                    ? ctx.palette.borderStrong
+                    : (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
+                ctx.addRect(rect, radiusPt: radiusPt, fill: flatFill, border: flatBorder, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, opacity: modernFlatW, layer: .glassChrome)
+            }
+        }
+
         windowShatter.wrap(ctx: ctx, id: "brand_capsule", homeRectPt: brandRect) {
             if glassF > 0.01 {
-                ctx.addSoftShadow(brandRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
-                ctx.addLiquidGlass(brandRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+                drawModernTopCapsule(brandRect, radiusPt: effCornerR, opacity: glassF)
             }
             ctx.registerHit(HitRegion(id: "top_glass_bar_bg", rectPt: brandRect, zOrder: 90, role: .group, label: "ZeroKit Toolbar Brand"))
             let iconInsetX: CGFloat = 9.0 * glassT + 5.0 * unifiedT
+            let brandInactiveAlpha: Float = 1.0 - 0.55 * modernInactiveW
             if let iconTex = brandIconTex {
                 let isz: CGFloat = 20.0 * glassT + 17.0 * unifiedT
-                ctx.addIconSprite(CGRect(x: brandRect.minX + iconInsetX, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: 1.0, nearestSampling: brandIconIsPixel, layer: .glassChrome)
+                ctx.addIconSprite(CGRect(x: brandRect.minX + iconInsetX, y: brandRect.midY - isz * 0.5, width: isz, height: isz), texture: iconTex, opacity: brandInactiveAlpha, nearestSampling: brandIconIsPixel, layer: .glassChrome)
             } else {
                 let symX = Float(brandRect.minX + 19.0 * glassT + 14.0 * unifiedT)
                 if snowW > 0.02 {
@@ -1042,7 +1080,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 let yosSymCol = ctx.isLightMode ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.16, 0.58, 1.0, 1.0)
                 let snowSymCol = SIMD4<Float>(0.18, 0.19, 0.22, 0.96)
-                let symCol = ctx.palette.accent * glassF + yosSymCol * yosW + snowSymCol * snowW
+                let activeSymCol = isModernInactive
+                    ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.36) : SIMD4<Float>(1, 1, 1, 0.38))
+                    : ctx.palette.accent
+                let symCol = activeSymCol * glassF + yosSymCol * yosW + snowSymCol * snowW
                 ctx.drawSymbol("bolt.fill", centerXPt: symX, centerYPt: Float(brandRect.midY), pointSize: 12.5 * glassT + 12.0 * unifiedT, role: .bold, color: symCol, layer: .glassChrome)
             }
             if !compactTop {
@@ -1053,7 +1094,10 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 let yosBrandCol = ctx.isLightMode ? SIMD4<Float>(0.11, 0.11, 0.12, 0.94) : SIMD4<Float>(0.95, 0.96, 0.98, 0.95)
                 let snowBrandCol = SIMD4<Float>(0.14, 0.14, 0.16, 0.98)
-                let brandCol = ctx.palette.textPrimary * glassF + yosBrandCol * yosW + snowBrandCol * snowW
+                let modernBrandCol = isModernInactive
+                    ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.36) : SIMD4<Float>(1, 1, 1, 0.38))
+                    : (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.90) : SIMD4<Float>(1, 1, 1, 0.94))
+                let brandCol = modernBrandCol * glassF + yosBrandCol * yosW + snowBrandCol * snowW
                 ctx.drawText("ZeroKit", xPt: txtX, yPt: txtY, role: .bold, sizePt: 13, color: brandCol, layer: .glassChrome)
             }
         }
@@ -1074,8 +1118,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
             // Glass backdrop (fades continuously with glassF)
             if glassF > 0.01 {
-                ctx.addSoftShadow(utilRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
-                ctx.addLiquidGlass(utilRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+                drawModernTopCapsule(utilRect, radiusPt: effCornerR, opacity: glassF)
             }
 
             // Unified Snow Leopard / Yosemite joined 4-segment backdrop (fades continuously with unifiedF)
@@ -1154,37 +1197,57 @@ public final class ShowcaseController: ZeroKitPageController {
                     }
                     if modernGlassW > 0.01 || !item.sel {
                         let fillCol: SIMD4<Float>
-                        if item.sel {
+                        if isModernFlatChrome && item.sel {
+                            if ctx.isWindowKey && isPrs {
+                                fillCol = glassIsLight
+                                    ? SIMD4<Float>(0.81, 0.81, 0.81, 1.0)
+                                    : SIMD4<Float>(0.33, 0.33, 0.33, 1.0)
+                            } else {
+                                fillCol = glassIsLight
+                                    ? SIMD4<Float>(0.863, 0.863, 0.863, 1.0)
+                                    : SIMD4<Float>(0.275, 0.275, 0.275, 1.0)
+                            }
+                        } else if item.sel {
                             fillCol = glassIsLight
-                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.14 : 0.10)
-                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.24 : 0.18)
-                        } else {
+                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.125 : 0.082)
+                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.155 : 0.105)
+                        } else if !isModernInactive {
                             fillCol = (glassIsLight || classicTopW > 0.35)
-                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.12 : 0.065)
-                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.15 : 0.09)
+                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.085 : 0.042)
+                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.105 : 0.055)
+                        } else {
+                            fillCol = .zero
                         }
-                        let rimCol: SIMD4<Float> = isFoc
-                            ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92)
-                            : (item.sel ? (glassIsLight ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18)) : .zero)
                         let pillOp = item.sel ? modernGlassW : glassF
                         let hovRad = Float(ir.height * 0.5) * (1.0 - classicBarW) + 2.0 * topSW.w97
-                        if pillOp > 0.01 {
-                            ctx.addRect(ir, radiusPt: hovRad, fill: fillCol, border: rimCol, borderWidthPt: isFoc ? 2.0 : (item.sel ? 0.75 : 0), opacity: pillOp, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                        if pillOp > 0.01 && fillCol.w > 0.001 {
+                            ctx.addRect(ir, radiusPt: hovRad, fill: fillCol, opacity: pillOp, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                        }
+                        if isFoc && !isModernInactive {
+                            let a = ctx.palette.accent
+                            ctx.addRect(ir.insetBy(dx: -1.5, dy: -1.5), radiusPt: hovRad + 1.5, fill: .zero, border: SIMD4<Float>(a.x, a.y, a.z, glassIsLight ? 0.50 : 0.46), borderWidthPt: 3.0, layer: .glassChrome)
                         }
                     }
-                } else if isFoc {
-                    ctx.addRect(ir, radiusPt: Float(ir.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
+                } else if isFoc && !isModernInactive {
+                    let a = ctx.palette.accent
+                    let fRad = Float(ir.height * 0.5)
+                    ctx.addRect(ir.insetBy(dx: -1.5, dy: -1.5), radiusPt: fRad + 1.5, fill: .zero, border: SIMD4<Float>(a.x, a.y, a.z, glassIsLight ? 0.50 : 0.46), borderWidthPt: 3.0, layer: .glassChrome)
                 }
                 if snowW > 0.02 {
                     let shadowCol = item.sel ? SIMD4<Float>(0, 0, 0, 0.46 * snowW) : SIMD4<Float>(1, 1, 1, 0.65 * snowW)
                     let shadowDY: Float = item.sel ? -0.8 : 0.9
                     ctx.drawSymbol(item.sym, centerXPt: Float(ir.midX), centerYPt: Float(ir.midY) + shadowDY, pointSize: 11.5, role: .medium, color: shadowCol, layer: .glassChrome)
                 }
-                let modernIconCol: SIMD4<Float> = item.sel
-                    ? (glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98))
-                    : (glassIsLight
-                        ? SIMD4<Float>(0.10, 0.11, 0.13, isHov ? 0.92 : 0.78)
-                        : SIMD4<Float>(1, 1, 1, isHov ? 0.95 : 0.78))
+                let modernIconCol: SIMD4<Float>
+                if isModernInactive {
+                    modernIconCol = glassIsLight ? SIMD4<Float>(0, 0, 0, 0.36) : SIMD4<Float>(1, 1, 1, 0.38)
+                } else if item.sel {
+                    modernIconCol = glassIsLight ? SIMD4<Float>(0, 0, 0, 0.90) : SIMD4<Float>(1, 1, 1, 0.94)
+                } else {
+                    modernIconCol = glassIsLight
+                        ? SIMD4<Float>(0, 0, 0, isHov ? 0.90 : 0.84)
+                        : SIMD4<Float>(1, 1, 1, isHov ? 0.92 : 0.84)
+                }
                 let classicIconCol: SIMD4<Float> = item.sel
                     ? SIMD4<Float>(1, 1, 1, 0.99)
                     : SIMD4<Float>(0.06, 0.06, 0.08, isHov ? 0.98 : 0.88)
@@ -1201,12 +1264,13 @@ public final class ShowcaseController: ZeroKitPageController {
         // 3. Center Navigation Tabs Capsule — continuous morph between 2026 Liquid Glass capsule & 2009/2014 joined segmented bar!
         let tabs = ShowcaseTab.primaryTabs
         let maxCenterW = max(120, utilRect.minX - brandRect.maxX - gap * 2)
-            let tabGap: CGFloat = 4.0 * glassT * (1.0 - CGFloat(classicBarW))
-            let innerPad: CGFloat = 5.0 * glassT * (1.0 - CGFloat(classicBarW)) + 1.5 * CGFloat(classicBarW)
-        let minTabW: CGFloat = 66.0 * glassT + 58.0 * unifiedT
-        let tabPadW: CGFloat = 24.0 * glassT + 22.0 * unifiedT
-        let tabFontSize: CGFloat = 12.5 * glassT + 11.5 * unifiedT
-        let naturalWidths: [CGFloat] = tabs.map { max(minTabW, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: .medium, sizePt: tabFontSize))) + tabPadW) }
+            let tabGap: CGFloat = 2.0 * glassT * (1.0 - CGFloat(classicBarW))
+            let innerPad: CGFloat = 4.0 * glassT * (1.0 - CGFloat(classicBarW)) + 1.5 * CGFloat(classicBarW)
+        let minTabW: CGFloat = 62.0 * glassT + 58.0 * unifiedT
+        let tabPadW: CGFloat = 26.0 * glassT + 22.0 * unifiedT
+        let tabFontSize: CGFloat = 13.0 * glassT + 11.5 * unifiedT
+        let measureRole: FontRole = isHistoricalTop ? .medium : .regular
+        let naturalWidths: [CGFloat] = tabs.map { max(minTabW, ceil(CGFloat(ctx.atlas.measureWidth(text: $0.title, role: measureRole, sizePt: tabFontSize))) + tabPadW) }
         let rawSum = naturalWidths.reduce(0, +) + CGFloat(tabs.count - 1) * tabGap + innerPad * 2
         let scaleDown = rawSum > maxCenterW ? max(0.35, (maxCenterW - innerPad * 2 - CGFloat(tabs.count - 1) * tabGap) / max(1, naturalWidths.reduce(0, +))) : 1.0
         let tabWidths = naturalWidths.map { floor($0 * scaleDown) }
@@ -1242,17 +1306,16 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
             }
 
-            // A) Modern 2026 Liquid Glass outer capsule + sliding translucent glass selection pill (fades smoothly with glassF)
+            // A) Modern 2026 Liquid Glass outer capsule + sliding borderless macOS 27 selection pill (fades smoothly with glassF)
             if glassF > 0.01 {
-                ctx.addSoftShadow(navRect, radiusPt: effCornerR, sigmaPt: 12, offsetYPt: 5, color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.12 : 0.34) * glassF), layer: .glassChrome)
-                ctx.addLiquidGlass(navRect, radiusPt: effCornerR, opacity: glassF, layer: .glassChrome)
+                drawModernTopCapsule(navRect, radiusPt: effCornerR, opacity: glassF)
 
                 let selTarget = tabRects[selectedIdx]
                 let relX = Float(selTarget.minX - navRect.minX)
                 let relW = Float(selTarget.width)
                 let resized = abs(navRect.width - lastTabBarLayoutWidth) > 0.5
                 lastTabBarLayoutWidth = navRect.width
-                let reduceMotionActive = (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                let reduceMotionActive = ctx.reduceMotion || (canvasView?.reduceMotion == true) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 if !tabPillInitialized || resized || reduceMotionActive || unifiedF > 0.01 {
                     tabPillX.snap(to: relX)
                     tabPillW.snap(to: relW)
@@ -1262,14 +1325,16 @@ public final class ShowcaseController: ZeroKitPageController {
                     tabPillW.animate(to: relW)
                 }
 
-                for (i, tab) in tabs.enumerated() where i != selectedIdx {
-                    if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
-                        let isPrs = ctx.pressedElementID == tab.shortID
-                        let hovFill: SIMD4<Float> = (glassIsLight || classicTopW > 0.35)
-                            ? SIMD4<Float>(0, 0, 0, isPrs ? 0.12 : 0.065)
-                            : SIMD4<Float>(1, 1, 1, isPrs ? 0.13 : 0.075)
-                        let hovRad = Float(innerTabH * 0.5) * (1.0 - classicBarW) + 2.0 * topSW.w97
-                        ctx.addRect(tabRects[i], radiusPt: hovRad, fill: hovFill, opacity: glassF, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                if !isModernInactive {
+                    for (i, tab) in tabs.enumerated() where i != selectedIdx {
+                        if hoveredID == tab.shortID || ctx.pressedElementID == tab.shortID {
+                            let isPrs = ctx.pressedElementID == tab.shortID
+                            let hovFill: SIMD4<Float> = (glassIsLight || classicTopW > 0.35)
+                                ? SIMD4<Float>(0, 0, 0, isPrs ? 0.085 : 0.042)
+                                : SIMD4<Float>(1, 1, 1, isPrs ? 0.105 : 0.055)
+                            let hovRad = Float(innerTabH * 0.5) * (1.0 - classicBarW) + 2.0 * topSW.w97
+                            ctx.addRect(tabRects[i], radiusPt: hovRad, fill: hovFill, opacity: glassF, layer: .glassChrome, bypassStyleTransform: classicTopW > 0.05)
+                        }
                     }
                 }
 
@@ -1289,24 +1354,29 @@ public final class ShowcaseController: ZeroKitPageController {
                     width: max(28, CGFloat(tabPillW.position)),
                     height: innerTabH
                 )
-                let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID
+                let selPressed = ctx.pressedElementID == tabs[selectedIdx].shortID && !isModernInactive
                 if modernGlassW > 0.01 {
-                    let pillTop: SIMD4<Float> = glassIsLight
-                        ? SIMD4<Float>(0, 0, 0, selPressed ? 0.135 : 0.095)
-                        : SIMD4<Float>(1, 1, 1, selPressed ? 0.23 : 0.175)
-                    let pillBot: SIMD4<Float> = glassIsLight
-                        ? SIMD4<Float>(0, 0, 0, selPressed ? 0.110 : 0.072)
-                        : SIMD4<Float>(1, 1, 1, selPressed ? 0.18 : 0.125)
-                    let pillRim: SIMD4<Float> = glassIsLight
-                        ? SIMD4<Float>(0, 0, 0, 0.14)
-                        : SIMD4<Float>(1, 1, 1, 0.18)
+                    // Exact calibrated macOS 27 borderless selected pill (0pt stroke, Light L=230 / Dark L=80 active; Light L=220 / Dark L=70 inactive).
+                    let pillFill: SIMD4<Float>
+                    if isModernFlatChrome {
+                        if ctx.isWindowKey && selPressed {
+                            pillFill = glassIsLight
+                                ? SIMD4<Float>(0.81, 0.81, 0.81, 1.0)
+                                : SIMD4<Float>(0.33, 0.33, 0.33, 1.0)
+                        } else {
+                            pillFill = glassIsLight
+                                ? SIMD4<Float>(0.863, 0.863, 0.863, 1.0)
+                                : SIMD4<Float>(0.275, 0.275, 0.275, 1.0)
+                        }
+                    } else if glassIsLight {
+                        pillFill = SIMD4<Float>(0, 0, 0, selPressed ? 0.125 : 0.082)
+                    } else {
+                        pillFill = SIMD4<Float>(1, 1, 1, selPressed ? 0.155 : 0.105)
+                    }
                     ctx.addRect(
                         pillRect,
                         radiusPt: Float(innerTabH * 0.5),
-                        fill: pillTop,
-                        fillBottom: pillBot,
-                        border: pillRim,
-                        borderWidthPt: 0.75,
+                        fill: pillFill,
                         opacity: modernGlassW,
                         layer: .glassChrome
                     )
@@ -1396,11 +1466,13 @@ public final class ShowcaseController: ZeroKitPageController {
                 let r = tabRects[i]
                 let isSelected = (i == selectedIdx)
                 let isHov = hoveredID == tab.shortID
-                let isFoc = focusedID == tab.shortID
+                let isFoc = focusedID == tab.shortID && !isModernInactive
                 if isFoc {
-                    ctx.addRect(r, radiusPt: Float(r.height * 0.5), fill: .zero, border: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.92), borderWidthPt: 2.0, layer: .glassChrome)
+                    let a = ctx.palette.accent
+                    let fRad = Float(r.height * 0.5)
+                    ctx.addRect(r.insetBy(dx: -1.5, dy: -1.5), radiusPt: fRad + 1.5, fill: .zero, border: SIMD4<Float>(a.x, a.y, a.z, glassIsLight ? 0.50 : 0.46), borderWidthPt: 3.0, layer: .glassChrome)
                 }
-                let role: FontRole = isSelected ? .semibold : .medium
+                let role: FontRole = !isHistoricalTop ? .regular : (isSelected ? .semibold : .medium)
                 let textW = Float(ctx.atlas.measureWidth(text: tab.title, role: role, sizePt: tabFontSize))
                 let tx = Float(r.midX) - textW * 0.5
                 let ty = Float(r.midY) - Float(7.5 * glassT + 7.0 * unifiedT)
@@ -1414,12 +1486,14 @@ public final class ShowcaseController: ZeroKitPageController {
                     ctx.drawText(tab.title, xPt: tx, yPt: ty - 0.8, role: role, sizePt: tabFontSize, color: cShad, clipPt: r, layer: .glassChrome)
                 }
                 let modernTxt: SIMD4<Float>
-                if isSelected {
-                    modernTxt = glassIsLight ? SIMD4<Float>(0.04, 0.05, 0.07, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+                if isModernInactive {
+                    modernTxt = glassIsLight ? SIMD4<Float>(0, 0, 0, 0.36) : SIMD4<Float>(1, 1, 1, 0.38)
+                } else if isSelected {
+                    modernTxt = glassIsLight ? SIMD4<Float>(0, 0, 0, 0.90) : SIMD4<Float>(1, 1, 1, 0.94)
                 } else {
                     modernTxt = glassIsLight
-                        ? SIMD4<Float>(0.08, 0.09, 0.11, isHov ? 0.92 : 0.74)
-                        : SIMD4<Float>(1, 1, 1, isHov ? 0.94 : 0.76)
+                        ? SIMD4<Float>(0, 0, 0, isHov ? 0.90 : 0.86)
+                        : SIMD4<Float>(1, 1, 1, isHov ? 0.92 : 0.86)
                 }
                 let classicTxt: SIMD4<Float> = isSelected
                     ? SIMD4<Float>(1, 1, 1, 1.0)

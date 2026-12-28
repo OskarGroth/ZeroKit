@@ -3,13 +3,13 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own pure-`ZeroKitCore` Blueprint #8: Split-Pane Inspector with Shortcut Router & Coalesced Undo/Redo.
+/// Copy-and-own Chrome Component: Split-Pane View with Shortcut Router & Coalesced Undo/Redo.
 ///
-/// Combines three headless `ZeroKitCore` primitives into a clean native macOS inspector workspace:
+/// Combines three headless `ZeroKitCore` primitives into a clean native macOS split workspace (`zerokit add split-view`):
 /// - `ZeroKitSplitLayout`: draggable, double-click-to-reset, 120 Hz collapsible divider
 /// - `ZeroKitUndoStack<InspectorState>`: bounded undo/redo history with continuous-drag coalescing
 /// - `ZeroKitShortcutRouter`: declarative `⌘Z`, `⇧⌘Z`, `⌥⌘S` (collapse sidebar), `⌘0` (reset) with auto-generated badges
-public final class SplitInspectorBlueprint {
+public final class SplitView {
     public struct InspectorState: Equatable, Sendable {
         public var exposure: Float
         public var contrast: Float
@@ -207,3 +207,6 @@ public final class SplitInspectorBlueprint {
         ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: Float(pill.midY - 7), role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
     }
 }
+
+/// Compatibility alias for `SplitView`.
+public typealias SplitInspectorBlueprint = SplitView

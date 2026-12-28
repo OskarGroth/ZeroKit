@@ -36,8 +36,8 @@ extension ZeroKitCLI {
                 guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --template.\n", stderr); return 2 }
                 templateArg = args[i + 1]
                 i += 2
-            } else if a == "--blueprint" {
-                guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for --blueprint.\n", stderr); return 2 }
+            } else if a == "--block" || a == "--blueprint" {
+                guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fputs("Missing value for \(a).\n", stderr); return 2 }
                 blueprintArg = args[i + 1]
                 i += 2
             } else if a == "--theme" {
@@ -58,7 +58,7 @@ extension ZeroKitCLI {
         }
 
         guard positional.count == 2 else {
-            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
+            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--block <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
             return 2
         }
 
@@ -257,11 +257,29 @@ extension ZeroKitCLI {
         // Stage blueprint + companion source payloads in memory before touching disk
         var stagedBlueprintData: Data? = nil
         var stagedCompanions: [(url: URL, data: Data)] = []
+        var stagedLegacyFilesToRemove: [URL] = []
         if let bp = chosenBP {
             if let err = preflightBlueprintCopy(src: bp.url, toDir: bpDir, force: force) {
                 fputs("\(err)\n", stderr)
                 return 1
             }
+            let existingManifest = ZeroKitManifest.load(from: manifestFile)
+            let legacyCheck = inspectLegacyConflicts(
+                forComponentName: bp.name,
+                in: bpDir,
+                manifestURL: existingManifest != nil ? manifestFile : nil,
+                manifest: existingManifest
+            )
+            if let unsupportedErr = legacyCheck.unsupportedError {
+                fputs("\(unsupportedErr)\n", stderr)
+                return 1
+            }
+            if !legacyCheck.regularFiles.isEmpty && !force {
+                let names = legacyCheck.regularFiles.map(\.path).joined(separator: ", ")
+                fputs("Legacy file conflict: \(names) would duplicate typealias in \(bp.meta.filename). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
+                return 1
+            }
+            stagedLegacyFilesToRemove = legacyCheck.regularFiles
             do {
                 stagedBlueprintData = try Data(contentsOf: bp.url)
                 for comp in companionSources(forBlueprintName: bp.name) {
@@ -285,6 +303,12 @@ extension ZeroKitCLI {
             if let bp = chosenBP, let bpData = stagedBlueprintData {
                 let dst = bpDir.appendingPathComponent(bp.url.lastPathComponent)
                 try writeFileNoFollow(bpData, to: dst, force: force)
+                if !stagedLegacyFilesToRemove.isEmpty {
+                    try removeVerifiedLegacyFiles(stagedLegacyFilesToRemove)
+                    for legacy in stagedLegacyFilesToRemove {
+                        print("Migrated legacy \(legacy.lastPathComponent) -> \(bp.url.lastPathComponent)")
+                    }
+                }
                 print("Added \(bp.url.lastPathComponent) -> \(dst.path)")
                 for comp in stagedCompanions {
                     let compDst = bpDir.appendingPathComponent(comp.url.lastPathComponent)
@@ -1542,6 +1566,10 @@ extension ZeroKitCLI {
             )
             if let bp = chosenBP, let bpData = stagedBlueprintData {
                 manifest.upsertBlueprint(name: bp.name, slug: bp.meta.slug, filename: bp.meta.filename, payload: bpData)
+                for comp in stagedCompanions {
+                    let compName = comp.url.deletingPathExtension().lastPathComponent
+                    manifest.upsertBlueprint(name: compName, slug: compName.lowercased(), filename: comp.url.lastPathComponent, payload: comp.data)
+                }
             }
             let manifestJSON = try manifest.encodedJSON()
             let agentsMD = """

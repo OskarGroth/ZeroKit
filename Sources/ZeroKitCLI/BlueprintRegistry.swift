@@ -6,8 +6,9 @@ import ZeroKitCore
 extension ZeroKitCLI {
     // MARK: - Copy-and-Own Blueprints Registry (`shadcn` Metadata + Copy/Add/Init)
 
-    struct AtomMeta: Codable {
+    struct ComponentMeta: Codable {
         let name: String
+        let category: String // "control" | "chrome"
         let slugs: [String]
         let summary: String
         let behavior: String
@@ -15,7 +16,7 @@ extension ZeroKitCLI {
         let lines: Int
     }
 
-    static let atomCatalog: [String: (slugs: [String], summary: String, behavior: String)] = [
+    static let controlCatalog: [String: (slugs: [String], summary: String, behavior: String)] = [
         "ButtonAtom": (["button"], "5-variant Metal button (.primary/.secondary/.destructive/.ghost/.glass) with Dynamic Type & HIG ink contrast.", "HitRegion(.button)"),
         "ToggleAtom": (["switch", "checkbox", "toggle"], "Liquid Glass capsule switch & tri-state (.off/.on/.mixed) checkbox.", "ToggleBehavior"),
         "SliderAtom": (["slider"], "Continuous/stepped Metal slider with unified knob/pointer geometry and VoiceOver range export.", "SliderBehavior"),
@@ -27,43 +28,167 @@ extension ZeroKitCLI {
         "MaterialAtom": (["material", "materials", "vibrancy"], "Programmable optical SurfaceMaterial recipes (NSVisualEffectView, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing.", "SurfaceMaterial + Mode 12")
     ]
 
-    static func discoverAtoms() -> [(name: String, url: URL, meta: AtomMeta)] {
-        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Atoms")
-        guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            return []
+    static let chromeCatalog: [String: (slugs: [String], legacyNames: [String], summary: String, primitives: [String])] = [
+        "WindowToolbar": (["window-toolbar", "toolbar"], ["WindowToolbarBlueprint"], "Native macOS 26/27 3-zone Liquid Glass window toolbar with traffic-light clearance, grouped glass buttons, 120 Hz gliding tab bar, inactive-window flattening, drag-region check, and scroll-edge pocket.", ["ZeroKitMorphGroup", "AXContainer", "RenderContext"]),
+        "LiquidGlassTabBar": (["tab-bar", "glass-tab-bar"], ["LiquidGlassTabBarBlueprint"], "1:1 macOS 27 Liquid Glass floating tab bar with 120 Hz gliding borderless selection pill, keyboard focus halo, and inactive-window flattening.", ["ZeroKitMorphGroup", "RenderContext"]),
+        "FloatingSidebar": (["sidebar", "floating-sidebar"], ["FloatingSidebarShellBlueprint", "FloatingSidebarShell"], "Floating Liquid Glass translucent macOS sidebar shell with 120 Hz collapsible spring rail and gliding active row.", ["FlexLayout", "Spring1D", "ZeroKitMorphGroup"]),
+        "CommandPalette": (["command-palette"], ["CommandPalettePopoverBlueprint", "CommandPalettePopover"], "Fuzzy-searchable Cmd+K modal command palette with keyboard navigation, anchored popover, and focus restoration.", ["ZeroKitOverlayManager", "ComboboxBehavior", "ZeroKitShortcutRouter"]),
+        "SplitView": (["split-view", "split-inspector"], ["SplitInspectorBlueprint", "SplitInspector"], "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring and coalesced undo/redo.", ["ZeroKitSplitLayout", "ZeroKitUndoStack", "ZeroKitShortcutRouter"])
+    ]
+
+    /// Right-pads a string without ever truncating long slug lists.
+    static func padRight(_ raw: String, minWidth: Int) -> String {
+        if raw.count >= minWidth { return raw + "  " }
+        return raw + String(repeating: " ", count: minWidth - raw.count)
+    }
+
+    /// Inspects `destDir` and (optionally) any project manifest locations for legacy `<LegacyName>.swift`
+    /// files that would conflict with a renamed Chrome component's compatibility `typealias`.
+    /// Returns regular-file conflicts and an error string if any conflicting path is a directory/symlink.
+    static func inspectLegacyConflicts(
+        forComponentName name: String,
+        in destDir: URL,
+        manifestURL: URL? = nil,
+        manifest: ZeroKitManifest? = nil
+    ) -> (regularFiles: [URL], unsupportedError: String?) {
+        guard let legacyNames = chromeCatalog[name]?.legacyNames else { return ([], nil) }
+        var candidates: [URL] = []
+        var seenPaths = Set<String>()
+
+        func appendCandidate(_ url: URL) {
+            let std = url.standardizedFileURL.path
+            guard seenPaths.insert(std).inserted else { return }
+            candidates.append(url)
         }
-        return entries
-            .filter { $0.pathExtension == "swift" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .map { url in
-                let name = url.deletingPathExtension().lastPathComponent
-                let info = atomCatalog[name]
-                let defaultSlug = name
-                    .replacingOccurrences(of: "Atom", with: "")
-                    .lowercased()
-                let lineCount = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
-                let meta = AtomMeta(
-                    name: name,
-                    slugs: info?.slugs ?? [defaultSlug],
-                    summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own atomic component.",
-                    behavior: info?.behavior ?? "ZeroKitCore",
-                    filename: url.lastPathComponent,
-                    lines: lineCount
-                )
-                return (name: name, url: url, meta: meta)
+
+        for legacy in legacyNames where legacy.hasSuffix("Blueprint") {
+            appendCandidate(destDir.appendingPathComponent("\(legacy).swift"))
+        }
+
+        // Also detect legacy files tracked elsewhere inside the same project manifest (e.g. `Blueprints/FloatingSidebarShellBlueprint.swift`
+        // when adding `Components/FloatingSidebar.swift`) so duplicate declarations never break compilation.
+        if let mURL = manifestURL, let mf = manifest {
+            let projectRoot = mURL.deletingLastPathComponent().standardizedFileURL
+            let legacySet = Set(legacyNames.map { $0.lowercased() })
+            for entry in mf.blueprints where legacySet.contains(entry.name.lowercased()) {
+                if let rel = entry.relativePath {
+                    guard let resolved = ZeroKitManifest.validatedRelativeSubpath(rel, under: projectRoot) else {
+                        return ([], "Refusing to migrate legacy manifest entry '\(entry.name)' with invalid or symlinked path '\(rel)'.")
+                    }
+                    appendCandidate(resolved)
+                } else {
+                    guard let bpRoot = ZeroKitManifest.validatedRelativeSubpath(mf.blueprintsDir, under: projectRoot),
+                          let safeName = ZeroKitManifest.validatedSingleFilename(entry.filename) else {
+                        return ([], "Refusing to migrate legacy manifest entry '\(entry.name)' with invalid blueprintsDir/filename.")
+                    }
+                    appendCandidate(bpRoot.appendingPathComponent(safeName))
+                }
             }
+        }
+
+        var regularFiles: [URL] = []
+        for candidate in candidates {
+            var st = stat()
+            guard lstat(candidate.path, &st) == 0 else { continue }
+            let kind = st.st_mode & S_IFMT
+            if kind == S_IFREG {
+                regularFiles.append(candidate)
+            } else {
+                return ([], "Refusing to migrate non-regular legacy path '\(candidate.path)' (directory or symlink). Remove or resolve it manually before adding \(name).swift.")
+            }
+        }
+        return (regularFiles, nil)
     }
 
-    static func resolveAtom(query rawQuery: String, in list: [(name: String, url: URL, meta: AtomMeta)]) -> (name: String, url: URL, meta: AtomMeta)? {
-        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return list.first {
-            $0.name.lowercased() == q
-                || $0.meta.slugs.contains(where: { $0.lowercased() == q })
+    /// Safely removes verified regular legacy files *after* their replacement has been written cleanly.
+    static func removeVerifiedLegacyFiles(_ files: [URL]) throws {
+        for legacy in files {
+            var st = stat()
+            guard lstat(legacy.path, &st) == 0 else { continue }
+            guard (st.st_mode & S_IFMT) == S_IFREG else {
+                throw NSError(domain: "ZeroKitCLI", code: Int(EPERM), userInfo: [
+                    NSLocalizedDescriptionKey: "Refusing to delete non-regular legacy path: \(legacy.path)"
+                ])
+            }
+            if Darwin.unlink(legacy.path) != 0 && errno != ENOENT {
+                throw NSError(domain: "ZeroKitCLI", code: Int(errno), userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to remove legacy file \(legacy.path): \(String(cString: strerror(errno)))"
+                ])
+            }
         }
     }
 
-    static func runAtoms(_ args: [String]) -> Int32 {
-        let list = discoverAtoms()
+    static func discoverComponents() -> [(name: String, url: URL, meta: ComponentMeta)] {
+        let base = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components")
+        var out: [(name: String, url: URL, meta: ComponentMeta)] = []
+
+        let controlsDir = base.appendingPathComponent("Controls")
+        if let entries = try? FileManager.default.contentsOfDirectory(at: controlsDir, includingPropertiesForKeys: nil) {
+            let controls = entries
+                .filter { $0.lastPathComponent.hasSuffix("Atom.swift") }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .map { url -> (name: String, url: URL, meta: ComponentMeta) in
+                    let name = url.deletingPathExtension().lastPathComponent
+                    let info = controlCatalog[name]
+                    let defaultSlug = name.replacingOccurrences(of: "Atom", with: "").lowercased()
+                    let lineCount = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
+                    let meta = ComponentMeta(
+                        name: name,
+                        category: "control",
+                        slugs: info?.slugs ?? [defaultSlug],
+                        summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own UI control.",
+                        behavior: info?.behavior ?? "ZeroKitCore",
+                        filename: url.lastPathComponent,
+                        lines: lineCount
+                    )
+                    return (name: name, url: url, meta: meta)
+                }
+            out.append(contentsOf: controls)
+        }
+
+        let chromeDir = base.appendingPathComponent("Chrome")
+        if let entries = try? FileManager.default.contentsOfDirectory(at: chromeDir, includingPropertiesForKeys: nil) {
+            let chrome = entries
+                .filter { $0.pathExtension == "swift" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .map { url -> (name: String, url: URL, meta: ComponentMeta) in
+                    let name = url.deletingPathExtension().lastPathComponent
+                    let info = chromeCatalog[name]
+                    let defaultSlug = name.lowercased()
+                    let lineCount = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
+                    let meta = ComponentMeta(
+                        name: name,
+                        category: "chrome",
+                        slugs: info?.slugs ?? [defaultSlug],
+                        summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own window chrome component.",
+                        behavior: info?.primitives.joined(separator: " + ") ?? "ZeroKitCore",
+                        filename: url.lastPathComponent,
+                        lines: lineCount
+                    )
+                    return (name: name, url: url, meta: meta)
+                }
+            out.append(contentsOf: chrome)
+        }
+
+        return out
+    }
+
+    static func resolveComponent(query rawQuery: String, in list: [(name: String, url: URL, meta: ComponentMeta)]) -> (name: String, url: URL, meta: ComponentMeta)? {
+        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return list.first { item in
+            if item.name.lowercased() == q || item.meta.slugs.contains(where: { $0.lowercased() == q }) {
+                return true
+            }
+            if let chrome = chromeCatalog[item.name],
+               chrome.legacyNames.contains(where: { $0.lowercased() == q }) {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func runComponents(_ args: [String]) -> Int32 {
+        let list = discoverComponents()
         let sub = args.first ?? "list"
         switch sub {
         case "list":
@@ -76,17 +201,29 @@ extension ZeroKitCLI {
                 }
                 return 1
             }
-            print("Copy-and-own ZeroKit Atomic Components (\(list.count) standalone pure-ZeroKitCore files):")
-            for atom in list {
-                let slugsStr = atom.meta.slugs.joined(separator: ", ").padding(toLength: 26, withPad: " ", startingAt: 0)
-                print("  - \(slugsStr)  \(atom.name) (\(atom.meta.lines) lines)  [\(atom.meta.behavior)]")
+            let controls = list.filter { $0.meta.category == "control" }
+            let chrome = list.filter { $0.meta.category == "chrome" }
+            print("Copy-and-own ZeroKit Components (\(list.count) pure-ZeroKitCore files):")
+            print("\n  Controls (\(controls.count)):")
+            for c in controls {
+                let slugsStr = padRight(c.meta.slugs.joined(separator: ", "), minWidth: 32)
+                print("    - \(slugsStr)\(c.name) (\(c.meta.lines) lines)  [\(c.meta.behavior)]")
             }
-            print("\nAdd:  swift run zerokit add button slider dialog combobox <DestDir> [--dry-run] [--json]")
+            print("\n  Window & Navigation Chrome (\(chrome.count)):")
+            for c in chrome {
+                let slugsStr = padRight(c.meta.slugs.joined(separator: ", "), minWidth: 32)
+                print("    - \(slugsStr)\(c.name) (\(c.meta.lines) lines)  [\(c.meta.behavior)]")
+            }
+            print("\nAdd:  swift run zerokit add button window-toolbar sidebar <DestDir> [--dry-run] [--json]")
             return 0
         default:
-            fputs("Unknown atoms subcommand '\(sub)'. Use: list [--json]\n", stderr)
+            fputs("Unknown components subcommand '\(sub)'. Use: list [--json]\n", stderr)
             return 2
         }
+    }
+
+    static func runAtoms(_ args: [String]) -> Int32 {
+        runComponents(args)
     }
 
     struct BlueprintMeta: Codable {
@@ -99,17 +236,13 @@ extension ZeroKitCLI {
         let filename: String
     }
 
-    static let blueprintCatalog: [String: (slug: String, summary: String, primitives: [String])] = [
-        "CommandPalettePopoverBlueprint": ("command-palette", "Fuzzy-searchable Cmd+K modal command palette with keyboard selection and backdrop dismissal.", ["ZeroKitOverlayManager", "TextEditorState", "ZeroKitShortcutRouter"]),
-        "FloatingSidebarShellBlueprint": ("sidebar", "Floating Liquid Glass translucent macOS sidebar shell with collapsible spring rail.", ["FlexLayout", "Spring1D", "RenderContext"]),
+    static let blockCatalog: [String: (slug: String, summary: String, primitives: [String])] = [
         "InfiniteCanvasNodeGraphBlueprint": ("node-graph", "Infinite-canvas shader/workflow node graph with Bezier wires, marquee selection, and undo.", ["ZeroKitCanvasCamera", "ZeroKitSelectionModel", "ZeroKitUndoStack", "Mode 11 Bezier"]),
         "InfiniteCanvasWhiteboardBlueprint": ("whiteboard", "tldraw-style infinite canvas with shapes, sticky notes, bound Bezier arrows, freehand ink, smart snap guides, minimap & JSON.", ["ZeroKitCanvasCamera", "ZeroKitSnapEngine", "ZeroKitSelectionModel", "ZeroKitUndoStack", "ZeroKitShortcutRouter"]),
         "LargeTextEditorBlueprint": ("editor", "Virtualized 100k-line editable code/prose editor on an O(log L) UTF-16 piece-table with gutter, find & undo.", ["ZeroKitTextBuffer", "ScrollAxisState", "ZeroKitShortcutRouter"]),
-        "LiquidGlassTabBarBlueprint": ("tab-bar", "Elastic Liquid Glass pill tab bar with smooth selection indicator spring and keyboard focus.", ["Spring1D", "LiquidGlassMorphField", "RenderContext"]),
         "MarqueeSelectableGridBlueprint": ("marquee-grid", "Responsive auto-grid with 2D keyboard navigation, Cmd/Shift multi-select, and marquee lasso.", ["ZeroKitSelectionModel", "FlexLayout", "ScrollAxisState"]),
         "MasonryHeroLightboxBlueprint": ("masonry", "Variable-aspect masonry photo gallery with 120 Hz shared-element hero lightbox zoom.", ["MasonryLayout", "ZeroKitMorphGroup", "TexturePool"]),
         "NativeInspectorFormBlueprint": ("inspector", "Native macOS inspector panel with grouped sections, sliders, toggles, and segmented controls.", ["FlexLayout", "RenderContext", "ZeroKitPalette"]),
-        "SplitInspectorBlueprint": ("split-inspector", "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring.", ["ZeroKitSplitLayout", "Spring1D", "RenderContext"]),
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
         "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
         "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
@@ -122,8 +255,8 @@ extension ZeroKitCLI {
         "TerminalBlueprint": ("terminal", "Pure-Metal VT100 / xterm-256color / 24-bit TrueColor terminal emulator with bounded ring scrollback, coalesced GPU cell runs, OSC 133 command blocks, and interactive command prompt.", ["ZeroKitTerminalEmulator", "ScrollAxisState", "RenderContext"])
     ]
 
-    static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
-        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Blueprints")
+    static func discoverBlocks() -> [(name: String, url: URL, meta: BlueprintMeta)] {
+        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Blocks")
         guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
             return []
         }
@@ -132,7 +265,7 @@ extension ZeroKitCLI {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .map { url in
                 let name = url.deletingPathExtension().lastPathComponent
-                let info = blueprintCatalog[name]
+                let info = blockCatalog[name]
                 let defaultSlug = name
                     .replacingOccurrences(of: "Blueprint", with: "")
                     .lowercased()
@@ -140,7 +273,7 @@ extension ZeroKitCLI {
                 let meta = BlueprintMeta(
                     name: name,
                     slug: info?.slug ?? defaultSlug,
-                    summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own UI blueprint.",
+                    summary: info?.summary ?? "Pure-ZeroKitCore copy-and-own UI block.",
                     primitives: info?.primitives ?? ["ZeroKitCore"],
                     platforms: ["macOS 14+", "iOS 17+"],
                     lines: lineCount,
@@ -150,16 +283,38 @@ extension ZeroKitCLI {
             }
     }
 
+    /// Backwards-compatible alias returning all Blocks (used by scaffolder & legacy callers).
+    static func discoverBlueprints() -> [(name: String, url: URL, meta: BlueprintMeta)] {
+        discoverBlocks()
+    }
+
     static func resolveBlueprint(query rawQuery: String, in list: [(name: String, url: URL, meta: BlueprintMeta)]) -> (name: String, url: URL, meta: BlueprintMeta)? {
         let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q == "canvas" {
             if let wb = list.first(where: { $0.name == "InfiniteCanvasWhiteboardBlueprint" }) { return wb }
         }
-        return list.first {
+        if let match = list.first(where: {
             $0.name.lowercased() == q
                 || $0.meta.slug.lowercased() == q
                 || $0.name.replacingOccurrences(of: "Blueprint", with: "").lowercased() == q
+        }) {
+            return match
         }
+        // Fallback: allow chrome components (e.g. `window-toolbar`, `tab-bar`, `sidebar`) to resolve through `init --block` / `blocks show`.
+        let chromeComponents = discoverComponents().filter { $0.meta.category == "chrome" }
+        if let comp = resolveComponent(query: q, in: chromeComponents) {
+            let meta = BlueprintMeta(
+                name: comp.name,
+                slug: comp.meta.slugs.first ?? q,
+                summary: comp.meta.summary,
+                primitives: chromeCatalog[comp.name]?.primitives ?? ["ZeroKitCore"],
+                platforms: ["macOS 14+", "iOS 17+"],
+                lines: comp.meta.lines,
+                filename: comp.meta.filename
+            )
+            return (name: comp.name, url: comp.url, meta: meta)
+        }
+        return nil
     }
 
     static func containsControlCharacters(_ raw: String) -> Bool {
@@ -377,7 +532,7 @@ extension ZeroKitCLI {
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Controls/ZeroKitComponents.swift")]
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components/Controls/ZeroKitComponents.swift")]
         default:
             return []
         }
@@ -389,6 +544,18 @@ extension ZeroKitCLI {
             return 1
         }
         let blueprintName = src.deletingPathExtension().lastPathComponent
+        let owningManifestURL = ZeroKitManifest.findManifestURL(startingAt: destDir)
+        let owningManifest = owningManifestURL.flatMap { ZeroKitManifest.load(from: $0) }
+        let legacyCheck = inspectLegacyConflicts(forComponentName: blueprintName, in: destDir, manifestURL: owningManifestURL, manifest: owningManifest)
+        if let unsupportedErr = legacyCheck.unsupportedError {
+            fputs("\(unsupportedErr)\n", stderr)
+            return 1
+        }
+        if !legacyCheck.regularFiles.isEmpty && !force {
+            let names = legacyCheck.regularFiles.map(\.path).joined(separator: ", ")
+            fputs("Legacy file conflict: \(names) would duplicate typealias in \(src.lastPathComponent). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
+            return 1
+        }
         let companions = companionSources(forBlueprintName: blueprintName)
         for comp in companions {
             let compDst = destDir.appendingPathComponent(comp.lastPathComponent)
@@ -404,7 +571,14 @@ extension ZeroKitCLI {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
             let dst = destDir.appendingPathComponent(src.lastPathComponent)
             let payload = try Data(contentsOf: src)
+            // Write replacement FIRST so a failed write never deletes the user's original legacy file.
             try writeFileNoFollow(payload, to: dst, force: force)
+            if !legacyCheck.regularFiles.isEmpty {
+                try removeVerifiedLegacyFiles(legacyCheck.regularFiles)
+                for legacy in legacyCheck.regularFiles {
+                    print("Migrated legacy \(legacy.lastPathComponent) -> \(src.lastPathComponent)")
+                }
+            }
             print("Added \(src.lastPathComponent) -> \(dst.path)")
             for comp in companions {
                 let compDst = destDir.appendingPathComponent(comp.lastPathComponent)
@@ -446,13 +620,13 @@ extension ZeroKitCLI {
             fputs("Example: swift run zerokit add button slider dialog combobox ./Sources/MyApp/Components\n", stderr)
             return 2
         }
-        let bpList = discoverBlueprints()
-        let atomList = discoverAtoms()
+        let bpList = discoverBlocks()
+        let compList = discoverComponents()
         let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         let manifestInCWD = ZeroKitManifest.findManifestURL(startingAt: cwdURL)
 
         func matchesAnyRegistryItem(_ q: String) -> Bool {
-            resolveAtom(query: q, in: atomList) != nil || resolveBlueprint(query: q, in: bpList) != nil
+            resolveComponent(query: q, in: compList) != nil || resolveBlueprint(query: q, in: bpList) != nil
         }
 
         let queries: [String]
@@ -496,34 +670,51 @@ extension ZeroKitCLI {
         struct PlannedFile {
             let name: String
             let slug: String
-            let kind: String // "atom" | "blueprint" | "companion"
+            let kind: String // "atom" | "component" | "block" | "companion"
             let summary: String
             let primitives: [String]
             let srcURL: URL
             let payload: Data
+            let legacyFilesToRemove: [URL]
+            let legacyNames: [String]
         }
+
+        let owningManifestURL = ZeroKitManifest.findManifestURL(startingAt: destDir)
+        let owningManifest = owningManifestURL.flatMap { ZeroKitManifest.load(from: $0) }
 
         var planned: [PlannedFile] = []
         var seenFilenames = Set<String>()
         for q in queries {
-            if let atom = resolveAtom(query: q, in: atomList) {
-                guard seenFilenames.insert(atom.meta.filename).inserted else { continue }
-                if let err = preflightBlueprintCopy(src: atom.url, toDir: destDir, force: force) {
+            if let comp = resolveComponent(query: q, in: compList) {
+                guard seenFilenames.insert(comp.meta.filename).inserted else { continue }
+                if let err = preflightBlueprintCopy(src: comp.url, toDir: destDir, force: force) {
                     fputs("\(err)\n", stderr)
                     return 1
                 }
-                guard let data = try? Data(contentsOf: atom.url) else {
-                    fputs("Failed to read source atom \(atom.meta.filename)\n", stderr)
+                let legacyCheck = inspectLegacyConflicts(forComponentName: comp.name, in: destDir, manifestURL: owningManifestURL, manifest: owningManifest)
+                if let unsupportedErr = legacyCheck.unsupportedError {
+                    fputs("\(unsupportedErr)\n", stderr)
+                    return 1
+                }
+                if !legacyCheck.regularFiles.isEmpty && !force {
+                    let names = legacyCheck.regularFiles.map(\.path).joined(separator: ", ")
+                    fputs("Legacy file conflict: \(names) would duplicate typealias in \(comp.meta.filename). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
+                    return 1
+                }
+                guard let data = try? Data(contentsOf: comp.url) else {
+                    fputs("Failed to read source component \(comp.meta.filename)\n", stderr)
                     return 1
                 }
                 planned.append(PlannedFile(
-                    name: atom.name,
-                    slug: atom.meta.slugs.first ?? q.lowercased(),
-                    kind: "atom",
-                    summary: atom.meta.summary,
-                    primitives: [atom.meta.behavior],
-                    srcURL: atom.url,
-                    payload: data
+                    name: comp.name,
+                    slug: comp.meta.slugs.first ?? q.lowercased(),
+                    kind: comp.meta.category == "chrome" ? "component" : "atom",
+                    summary: comp.meta.summary,
+                    primitives: [comp.meta.behavior],
+                    srcURL: comp.url,
+                    payload: data,
+                    legacyFilesToRemove: legacyCheck.regularFiles,
+                    legacyNames: chromeCatalog[comp.name]?.legacyNames ?? []
                 ))
             } else if let bp = resolveBlueprint(query: q, in: bpList) {
                 guard seenFilenames.insert(bp.meta.filename).inserted else { continue }
@@ -532,17 +723,19 @@ extension ZeroKitCLI {
                     return 1
                 }
                 guard let data = try? Data(contentsOf: bp.url) else {
-                    fputs("Failed to read source blueprint \(bp.meta.filename)\n", stderr)
+                    fputs("Failed to read source block \(bp.meta.filename)\n", stderr)
                     return 1
                 }
                 planned.append(PlannedFile(
                     name: bp.name,
                     slug: bp.meta.slug,
-                    kind: "blueprint",
+                    kind: "block",
                     summary: bp.meta.summary,
                     primitives: bp.meta.primitives,
                     srcURL: bp.url,
-                    payload: data
+                    payload: data,
+                    legacyFilesToRemove: [],
+                    legacyNames: []
                 ))
                 for comp in companionSources(forBlueprintName: bp.name) {
                     guard seenFilenames.insert(comp.lastPathComponent).inserted else { continue }
@@ -564,17 +757,16 @@ extension ZeroKitCLI {
                         summary: "Companion control dependency for \(bp.name)",
                         primitives: ["ZeroKitCore"],
                         srcURL: comp,
-                        payload: compData
+                        payload: compData,
+                        legacyFilesToRemove: [],
+                        legacyNames: []
                     ))
                 }
             } else {
-                fputs("Component or blueprint '\(q)' not found. Run `swift run zerokit atoms list` or `swift run zerokit blueprints list`.\n", stderr)
+                fputs("Component or block '\(q)' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
                 return 1
             }
         }
-
-        let owningManifestURL = ZeroKitManifest.findManifestURL(startingAt: destDir)
-        let owningManifest = owningManifestURL.flatMap { ZeroKitManifest.load(from: $0) }
 
         if dryRun {
             if asJSON {
@@ -607,7 +799,16 @@ extension ZeroKitCLI {
             try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
             for item in planned {
                 let dst = destDir.appendingPathComponent(item.srcURL.lastPathComponent)
+                // Write replacement FIRST so a failed write never removes the user's legacy file.
                 try writeFileNoFollow(item.payload, to: dst, force: force)
+                if !item.legacyFilesToRemove.isEmpty {
+                    try removeVerifiedLegacyFiles(item.legacyFilesToRemove)
+                    if !asJSON {
+                        for legacy in item.legacyFilesToRemove {
+                            print("Migrated legacy \(legacy.lastPathComponent) -> \(item.srcURL.lastPathComponent)")
+                        }
+                    }
+                }
                 if !asJSON {
                     print("Added \(item.srcURL.lastPathComponent) -> \(dst.path)")
                     if item.kind != "companion" {
@@ -629,7 +830,8 @@ extension ZeroKitCLI {
                         slug: item.slug,
                         filename: filename,
                         relativePath: relPath,
-                        payload: item.payload
+                        payload: item.payload,
+                        replacingLegacyNames: item.legacyNames
                     )
                 }
                 let encoded = try manifest.encodedJSON()
@@ -684,11 +886,22 @@ extension ZeroKitCLI {
             let targets: [ZeroKitManifest.BlueprintEntry]
             if let singleQuery = args.first {
                 let q = singleQuery.lowercased()
+                let compList = discoverComponents()
+                var matchNames = Set<String>([q])
+                var matchSlugs = Set<String>([q])
+                if let comp = resolveComponent(query: singleQuery, in: compList) {
+                    matchNames.insert(comp.name.lowercased())
+                    for s in comp.meta.slugs { matchSlugs.insert(s.lowercased()) }
+                    for leg in chromeCatalog[comp.name]?.legacyNames ?? [] { matchNames.insert(leg.lowercased()) }
+                } else if let bp = resolveBlueprint(query: singleQuery, in: list) {
+                    matchNames.insert(bp.name.lowercased())
+                    matchSlugs.insert(bp.meta.slug.lowercased())
+                }
                 targets = manifest.blueprints.filter {
-                    $0.name.lowercased() == q || $0.slug.lowercased() == q
+                    matchNames.contains($0.name.lowercased()) || matchSlugs.contains($0.slug.lowercased())
                 }
                 if targets.isEmpty {
-                    fputs("Blueprint '\(singleQuery)' is not tracked in \(mURL.path).\n", stderr)
+                    fputs("Component or block '\(singleQuery)' is not tracked in \(mURL.path).\n", stderr)
                     return 2
                 }
             } else {
@@ -726,20 +939,20 @@ extension ZeroKitCLI {
             fputs("Example: swift run zerokit diff slider ./Sources/MyApp/Blueprints/SliderAtom.swift\n", stderr)
             return 2
         }
-        let atomList = discoverAtoms()
+        let compList = discoverComponents()
         let upstreamURL: URL
         let upstreamFilename: String
-        if let bp = resolveBlueprint(query: args[0], in: list) {
+        if let comp = resolveComponent(query: args[0], in: compList) {
+            upstreamURL = comp.url
+            upstreamFilename = comp.meta.filename
+        } else if let bp = resolveBlueprint(query: args[0], in: list) {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
-        } else if let atom = resolveAtom(query: args[0], in: atomList) {
-            upstreamURL = atom.url
-            upstreamFilename = atom.meta.filename
         } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Controls/ZeroKitComponents.swift")
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components/Controls/ZeroKitComponents.swift")
             upstreamFilename = "ZeroKitComponents.swift"
         } else {
-            fputs("Atom or blueprint '\(args[0])' not found. Run `swift run zerokit atoms list` or `swift run zerokit blueprints list`.\n", stderr)
+            fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2
         }
         let localPath = args[1]
@@ -832,8 +1045,8 @@ extension ZeroKitCLI {
         return (maj, min, pat, trimmed)
     }
 
-    static func runBlueprints(_ args: [String]) -> Int32 {
-        let list = discoverBlueprints()
+    static func runBlocks(_ args: [String]) -> Int32 {
+        let list = discoverBlocks()
         let sub = args.first ?? "list"
         switch sub {
         case "list":
@@ -846,22 +1059,22 @@ extension ZeroKitCLI {
                 }
                 return 1
             }
-            print("Copy-and-own ZeroKit Blueprints (\(list.count) pure ZeroKitCore files):")
+            print("Copy-and-own ZeroKit Blocks (\(list.count) full-screen pure-ZeroKitCore modules):")
             for bp in list {
-                let paddedSlug = bp.meta.slug.padding(toLength: 18, withPad: " ", startingAt: 0)
-                print("  - \(paddedSlug)  \(bp.name) (\(bp.meta.lines) lines)")
+                let paddedSlug = padRight(bp.meta.slug, minWidth: 20)
+                print("  - \(paddedSlug)\(bp.name) (\(bp.meta.lines) lines)")
             }
             print("\nAdd:     swift run zerokit add <Slug|Name> <DestDir>")
-            print("Info:    swift run zerokit blueprints info <Slug|Name>")
-            print("JSON:    swift run zerokit blueprints list --json")
+            print("Info:    swift run zerokit blocks info <Slug|Name>")
+            print("JSON:    swift run zerokit blocks list --json")
             return 0
         case "info":
             guard let query = args.dropFirst().first else {
-                fputs("Usage: swift run zerokit blueprints info <Name|Slug>\n", stderr)
+                fputs("Usage: swift run zerokit blocks info <Name|Slug>\n", stderr)
                 return 2
             }
             guard let match = resolveBlueprint(query: query, in: list) else {
-                fputs("Blueprint '\(query)' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+                fputs("Block '\(query)' not found. Run `swift run zerokit blocks list`.\n", stderr)
                 return 1
             }
             let enc = JSONEncoder()
@@ -873,11 +1086,11 @@ extension ZeroKitCLI {
             return 1
         case "show":
             guard let query = args.dropFirst().first else {
-                fputs("Usage: swift run zerokit blueprints show <Name|Slug>\n", stderr)
+                fputs("Usage: swift run zerokit blocks show <Name|Slug>\n", stderr)
                 return 2
             }
             guard let match = resolveBlueprint(query: query, in: list) else {
-                fputs("Blueprint '\(query)' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+                fputs("Block '\(query)' not found. Run `swift run zerokit blocks list`.\n", stderr)
                 return 1
             }
             if let text = try? String(contentsOf: match.url, encoding: .utf8) {
@@ -900,19 +1113,23 @@ extension ZeroKitCLI {
                 }
             }
             guard positional.count == 2 else {
-                fputs("Usage: swift run zerokit blueprints copy <Name|Slug> <DestDir> [--force]\n", stderr)
+                fputs("Usage: swift run zerokit blocks copy <Name|Slug> <DestDir> [--force]\n", stderr)
                 return 2
             }
             let query = positional[0]
             let destDir = URL(fileURLWithPath: positional[1], isDirectory: true)
             guard let match = resolveBlueprint(query: query, in: list) else {
-                fputs("Blueprint '\(query)' not found. Run `swift run zerokit blueprints list`.\n", stderr)
+                fputs("Block '\(query)' not found. Run `swift run zerokit blocks list`.\n", stderr)
                 return 1
             }
             return copyBlueprintFile(src: match.url, toDir: destDir, force: force)
         default:
-            fputs("Unknown blueprints subcommand '\(sub)'. Use: list [--json] | info <Name> | show <Name> | copy <Name> <DestDir>\n", stderr)
+            fputs("Unknown blocks subcommand '\(sub)'. Use: list [--json] | info <Name> | show <Name> | copy <Name> <DestDir>\n", stderr)
             return 2
         }
+    }
+
+    static func runBlueprints(_ args: [String]) -> Int32 {
+        runBlocks(args)
     }
 }
