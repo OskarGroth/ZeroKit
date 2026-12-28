@@ -1256,7 +1256,17 @@ public struct RenderScene {
     public let userPayload: AnyObject?
     public let retainedFrameRefs: [AnyObject]
 
-    public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty }
+    public var hasActiveScrollEdgePocket: Bool {
+        guard let pocket = scrollEdgePocket, pocket.intensity > 0.002 else { return false }
+        let s = max(1.0, scale)
+        let pxW = max(1, Int((Float(viewportPt.width) * s).rounded()))
+        let pxH = max(1, Int((Float(viewportPt.height) * s).rounded()))
+        let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
+        let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(viewportPt.width) - pocket.trailingInsetPt) * s))))
+        let bandHPx = max(0, min(pxH, Int(ceilf(pocket.pocketExtentPt * s))))
+        return maxXPx > minXPx && bandHPx > 0
+    }
+    public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty || hasActiveScrollEdgePocket }
     public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
     public var hasActiveAnimations: Bool { isAnimating }
     /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).

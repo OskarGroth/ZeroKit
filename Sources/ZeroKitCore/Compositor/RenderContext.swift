@@ -347,10 +347,6 @@ public final class RenderContext {
             tintColor: tintColor ?? defaultTint,
             isLightModeOverride: isLightModeOverride
         )
-        // Ensure the 6-mip variable-blur pyramid covers the top scroll pocket band
-        let minXPx = leadingInsetPt * scale
-        let maxXPx = max(minXPx + 2, (Float(viewportPt.width) - trailingInsetPt) * scale)
-        rawGlassRectsPx.append(SIMD4<Float>(minXPx, 0, maxXPx - minXPx, pocketExtentPt * scale))
     }
     /// Punches an anti-aliased rounded-rect alpha cutout through layers `0..2` so a behind-window
     /// desktop vibrancy/glass layer (or live host layer) shines through while upper layers render borders, rims, and text on top.

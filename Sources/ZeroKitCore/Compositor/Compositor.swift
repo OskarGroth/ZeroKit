@@ -57,6 +57,7 @@ public final class Compositor {
     private let shrinkHysteresisFrames = 16
     private var offscreenTargetsVolatile: Bool = false
     private var sceneTexPopulatedInLastFrame: Bool = false
+    private var lastObservedAtlasUploadCount: Int = 0
 
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
@@ -82,6 +83,15 @@ public final class Compositor {
             + glyphBuffers.reduce(0) { $0 + ($1?.length ?? 0) }
     }
 
+    /// Exact Metal `allocatedSize` sum of all live compositor-owned offscreen targets
+    /// (`sceneTex`, `depthTex`, `glassMipTex`, `cachedOffscreenDstTex`). Drops to `0` after `releaseOffscreenTargets()`.
+    public var offscreenTargetAllocatedBytes: Int {
+        (sceneTex?.allocatedSize ?? 0)
+            + (depthTex?.allocatedSize ?? 0)
+            + (glassMipTex?.allocatedSize ?? 0)
+            + (cachedOffscreenDstTex?.allocatedSize ?? 0)
+    }
+
     public init(
         device: MTLDevice,
         symbolRasterizer: SymbolRasterizer? = nil,
@@ -93,6 +103,7 @@ public final class Compositor {
             shaderOverride: shaderOverride
         )
         self.resources = sharedRes
+        self.lastObservedAtlasUploadCount = sharedRes.atlas.uploadCount
         for i in 0..<3 {
             guard let ub = sharedRes.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared),
                   let cb = sharedRes.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared),
@@ -113,6 +124,7 @@ public final class Compositor {
             resources.atlas.installSymbolRasterizerIfAbsent(r)
         }
         self.resources = resources
+        self.lastObservedAtlasUploadCount = resources.atlas.uploadCount
         for i in 0..<3 {
             uiBuffers[i] = resources.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)
             cardBuffers[i] = resources.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)
@@ -508,6 +520,9 @@ public final class Compositor {
         }
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
+        let currentUploads = atlas.uploadCount
+        let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
+        lastObservedAtlasUploadCount = currentUploads
         metricsLock.lock()
         var m = _lastMetrics
         m.cpuEncodeMs = cpuMs
@@ -520,6 +535,9 @@ public final class Compositor {
         m.ringBufferBytes = totalRingBufferBytes
         m.cachedGlyphs = atlas.cachedGlyphCount
         m.atlasResets = atlas.resetCount
+        m.atlasUploads = frameAtlasUploads
+        m.blurPyramidPasses = graph.blurPyramidPasses
+        m.offscreenAllocatedBytes = offscreenTargetAllocatedBytes
         m.wasSubmitted = true
         m.psoArchiveLoaded = resources.psoArchiveLoadedFromDisk
         m.idlePurgeCount = idlePurgeCount
@@ -563,6 +581,7 @@ public final class Compositor {
 
         let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
+        lastObservedAtlasUploadCount = atlas.uploadCount
         return (dstTex, gpuMs)
     }
 
@@ -646,6 +665,9 @@ public final class Compositor {
             throw CompositorError.failedToCreateOffscreenTarget
         }
 
+        let currentUploads = atlas.uploadCount
+        let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
+        lastObservedAtlasUploadCount = currentUploads
         let metrics = PerfMetrics(
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
@@ -658,6 +680,9 @@ public final class Compositor {
             ringBufferBytes: totalRingBufferBytes,
             cachedGlyphs: atlas.cachedGlyphCount,
             atlasResets: atlas.resetCount,
+            atlasUploads: frameAtlasUploads,
+            blurPyramidPasses: graph.blurPyramidPasses,
+            offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
             wasSubmitted: true
         )
         metricsLock.lock()
@@ -737,6 +762,9 @@ public final class Compositor {
         }
         #endif
 
+        let currentUploads = atlas.uploadCount
+        let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
+        lastObservedAtlasUploadCount = currentUploads
         let metrics = PerfMetrics(
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
@@ -749,8 +777,14 @@ public final class Compositor {
             ringBufferBytes: totalRingBufferBytes,
             cachedGlyphs: atlas.cachedGlyphCount,
             atlasResets: atlas.resetCount,
+            atlasUploads: frameAtlasUploads,
+            blurPyramidPasses: graph.blurPyramidPasses,
+            offscreenAllocatedBytes: offscreenTargetAllocatedBytes + dstTex.allocatedSize,
             wasSubmitted: true
         )
+        metricsLock.lock()
+        _lastMetrics = metrics
+        metricsLock.unlock()
         return (out, pxW, pxH, metrics)
     }
 
@@ -904,18 +938,19 @@ public final class Compositor {
         dstTex: MTLTexture,
         cmdBuf: MTLCommandBuffer,
         slot: Int
-    ) -> (drawCalls: Int, populatedSceneTex: Bool, succeeded: Bool) {
+    ) -> (drawCalls: Int, blurPyramidPasses: Int, populatedSceneTex: Bool, succeeded: Bool) {
         let pxW = dstTex.width
         let pxH = dstTex.height
         let dstFmt = dstTex.pixelFormat
         let sceneFmt: MTLPixelFormat = (enableEDR || dstFmt == .rgba16Float) ? .rgba16Float : .bgra8Unorm
         let res = SIMD2<Float>(Float(pxW), Float(pxH))
         guard let staging = uploadBuffers(scene: scene, slot: slot) else {
-            return (0, false, false)
+            return (0, 0, false, false)
         }
         activeStaging = staging
         defer { activeStaging = nil }
         var drawCalls = 0
+        var blurPyramidPasses = 0
         let hooks = renderHooks
 
         if !scene.needsOffscreenSceneTexture {
@@ -948,7 +983,7 @@ public final class Compositor {
                 ? makeLoadRenderPass(texture: dstTex)
                 : makeRenderPass(texture: dstTex, clear: scene.aurora.enabled ? nil : scene.clearColor)
             guard var currentEnc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) else {
-                return (drawCalls, false, false)
+                return (drawCalls, blurPyramidPasses, false, false)
             }
             var encActive = true
             currentEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
@@ -956,13 +991,13 @@ public final class Compositor {
                 if scene.aurora.enabled {
                     guard resources.auroraPipeline(for: dstFmt) != nil else {
                         currentEnc.endEncoding()
-                        return (drawCalls, false, false)
+                        return (drawCalls, blurPyramidPasses, false, false)
                     }
                     drawCalls += encodeAurora(enc: currentEnc, scene: scene, res: res, pixelFormat: dstFmt)
                 } else if !scene.skipDefaultBackdrop {
                     guard resources.backdropPipeline(for: dstFmt) != nil else {
                         currentEnc.endEncoding()
-                        return (drawCalls, false, false)
+                        return (drawCalls, blurPyramidPasses, false, false)
                     }
                     drawCalls += encodeBackdrop(enc: currentEnc, backdrop: scene.backdrop, res: res, pixelFormat: dstFmt)
                 }
@@ -986,7 +1021,7 @@ public final class Compositor {
                 drawCalls += preGlass(singlePassCtx(.preGlass))
                 let passMid = makeLoadRenderPass(texture: dstTex)
                 guard let reopened = cmdBuf.makeRenderCommandEncoder(descriptor: passMid) else {
-                    return (drawCalls, false, false)
+                    return (drawCalls, blurPyramidPasses, false, false)
                 }
                 currentEnc = reopened
                 encActive = true
@@ -1014,7 +1049,7 @@ public final class Compositor {
                 drawCalls += postGlass(singlePassCtx(.postGlass))
                 let passOverlay = makeLoadRenderPass(texture: dstTex)
                 guard let reopened = cmdBuf.makeRenderCommandEncoder(descriptor: passOverlay) else {
-                    return (drawCalls, false, false)
+                    return (drawCalls, blurPyramidPasses, false, false)
                 }
                 currentEnc = reopened
                 encActive = true
@@ -1039,7 +1074,7 @@ public final class Compositor {
             if let overlay = hooks.overlay {
                 drawCalls += overlay(singlePassCtx(.overlay))
             }
-            return (drawCalls, false, true)
+            return (drawCalls, blurPyramidPasses, false, true)
         }
 
         // Multi-pass optical Liquid Glass path with 256px-bucketed offscreen targets
@@ -1047,7 +1082,7 @@ public final class Compositor {
         guard let sTex = sceneTex,
               let gMip = glassMipTex,
               glassMipViews.count == gMip.mipmapLevelCount else {
-            return (drawCalls, false, false)
+            return (drawCalls, blurPyramidPasses, false, false)
         }
 
         let uvScale = SIMD2<Float>(Float(pxW) / Float(sTex.width), Float(pxH) / Float(sTex.height))
@@ -1076,7 +1111,7 @@ public final class Compositor {
             ? makeLoadRenderPass(texture: sTex)
             : makeRenderPass(texture: sTex, clear: scene.aurora.enabled ? nil : scene.clearColor)
         guard let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) else {
-            return (drawCalls, false, false)
+            return (drawCalls, blurPyramidPasses, false, false)
         }
         enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
         if !didCustomBg {
@@ -1156,6 +1191,7 @@ public final class Compositor {
                 opaqueBgRGB: scene.externalGlassBackdropOpaqueFallbackRGB
             )
             drawCalls += pyramid.draws
+            if pyramid.valid { blurPyramidPasses += 1 }
             activeGlassMip = pyramid.valid ? gMip : resources.fallbackTexture
         } else {
             activeGlassMip = resources.fallbackTexture
@@ -1203,7 +1239,17 @@ public final class Compositor {
                         appliedScrollPocketToSceneTex = true
                     }
                     pEnc.endEncoding()
-                    if appliedScrollPocketToSceneTex {
+                    // Account for full pixel-space mip-5 Gaussian support (~486px + bilinear) and active Stage-3D projection
+                    // so nearby or 3D-projected glass never samples stale pre-pocket texels.
+                    let blurHaloPx: Float = 512.0
+                    let hasActiveStage3D = scene.stage3D.amount > 0.0001
+                    let hasGlassOverlappingPocket = hasActiveStage3D
+                        || scene.glassBandsPx.contains { band in
+                            band.y < (Float(bandHPx) + blurHaloPx)
+                                && band.x < (Float(maxXPx) + blurHaloPx)
+                                && (band.x + band.z) > (Float(minXPx) - blurHaloPx)
+                        }
+                    if appliedScrollPocketToSceneTex && hasGlassOverlappingPocket {
                         let refreshed = encodeAppleBlurPyramid(
                             cmdBuf: cmdBuf,
                             sceneTex: sTex,
@@ -1216,6 +1262,7 @@ public final class Compositor {
                             opaqueBgRGB: .zero
                         )
                         drawCalls += refreshed.draws
+                        if refreshed.valid { blurPyramidPasses += 1 }
                         activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
                     }
                 }
@@ -1226,7 +1273,7 @@ public final class Compositor {
         let pass2 = makeRenderPass(texture: dstTex, clear: nil)
         guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2),
               let blitPSO = resources.blitPipeline(for: dstFmt) else {
-            return (drawCalls, false, false)
+            return (drawCalls, blurPyramidPasses, false, false)
         }
         do {
             enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
@@ -1304,7 +1351,7 @@ public final class Compositor {
                 ))
                 let pass2b = makeLoadRenderPass(texture: dstTex)
                 guard let encB = cmdBuf.makeRenderCommandEncoder(descriptor: pass2b) else {
-                    return (drawCalls, false, false)
+                    return (drawCalls, blurPyramidPasses, false, false)
                 }
                 encB.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
                 for layerIdx in 5..<RenderLayer.allCases.count {
@@ -1354,7 +1401,7 @@ public final class Compositor {
             ))
         }
 
-        return (drawCalls, true, true)
+        return (drawCalls, blurPyramidPasses, true, true)
     }
 
     private func encodeBackdrop(enc: MTLRenderCommandEncoder, backdrop: BackdropUniformsGPU, res: SIMD2<Float>, pixelFormat: MTLPixelFormat = .bgra8Unorm) -> Int {
