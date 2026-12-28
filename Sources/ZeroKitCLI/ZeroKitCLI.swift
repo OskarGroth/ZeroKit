@@ -191,8 +191,8 @@ struct ZeroKitCLI {
     private static func isZeroKitRepoRoot(_ url: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: url.appendingPathComponent("Package.swift").path)
-            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Blocks").path)
-            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Components").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitUI/Blocks").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitUI/Components").path)
     }
 
     static func repoRootURL() -> URL {
@@ -329,7 +329,7 @@ struct ZeroKitCLI {
             detail: "\(comps.count) pure-ZeroKitCore components available (\(controlCount) controls, \(chromeCount) chrome)"
         ))
 
-        let blockDir = root.appendingPathComponent("Sources/ZeroKitRecipes/Blocks")
+        let blockDir = root.appendingPathComponent("Sources/ZeroKitUI/Blocks")
         let blockFiles = (try? FileManager.default.contentsOfDirectory(atPath: blockDir.path))?.filter { $0.hasSuffix(".swift") }.sorted() ?? []
         checks.append(DoctorCheck(
             name: "blocks_registry",
@@ -372,7 +372,7 @@ struct ZeroKitCLI {
         print("""
         ZeroKit Pre-Ship Verification Checklist
         =======================================
-        1. Purity: Zero `import AppKit`, `UIKit`, or `SwiftUI` in `ZeroKitCore` or `ZeroKitRecipes`.
+        1. Purity: Zero `import AppKit`, `UIKit`, or `SwiftUI` in `ZeroKitCore` or `ZeroKitUI`.
         2. Shaders: If any `.swift` MSL changed, run `./Scripts/compile-metallib.sh` and verify `swift run zerokit doctor`.
         3. GPU Math: Test non-trivial MSL helpers directly in `.rgba32Float` via `ZeroKitShaderProbe`.
         4. Headless UI Invariants: Run `ZeroKitTestHarness.auditInvariants()` (0 ghost clicks, valid VoiceOver AX, <= 8.33 ms CPU encode).

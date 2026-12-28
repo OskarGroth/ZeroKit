@@ -4,7 +4,7 @@ import Metal
 import QuartzCore
 import simd
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 
 extension Lab12TimeMachineDesktop {
     // MARK: - Shared Era-Authentic Window Frame & Titlebar (100% Continuous Weight-Driven Morphing)

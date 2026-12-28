@@ -5,7 +5,7 @@ import Foundation
 import XCTest
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitTestKit
 
 @MainActor

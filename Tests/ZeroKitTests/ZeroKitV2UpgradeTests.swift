@@ -4,7 +4,7 @@ import Metal
 import XCTest
 import ZeroKitCore
 @testable import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd

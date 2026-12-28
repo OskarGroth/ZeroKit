@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import ZeroKitCore
 @testable import ZeroKitMac
-@testable import ZeroKitRecipes
+@testable import ZeroKitUI
 @testable import ZeroKitShowcaseKit
 
 final class WindowToolbarTests: XCTestCase {

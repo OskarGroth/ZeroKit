@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
-/// Showcase-only benchmark & historical UI helper extensions (kept out of `ZeroKitCore` and `ZeroKitRecipes`).
+/// Showcase-only benchmark & historical UI helper extensions (kept out of `ZeroKitCore` and `ZeroKitUI`).
 public extension RenderContext {
     /// Renders a live frame-time sparkline bar chart directly on GPU (for Metal vs SwiftUI benchmarks).
     func sparkline(
@@ -53,7 +53,7 @@ public extension RenderContext {
     /// Era-aware showcase button preserving authentic historical styling across 1984 System 1,
     /// 1997 Mac OS 8 Platinum, 2001 Aqua, 2007 iPhone OS 1, 2009 Snow Leopard (depressed dark-slate
     /// active buttons & satin-silver `NSTexturedRoundedBezelStyle` idle buttons), 2012 iOS 6,
-    /// and 2014 Yosemite — delegating directly to the pure `ZeroKitRecipes` modern Liquid Glass
+    /// and 2014 Yosemite — delegating directly to the pure `ZeroKitUI` modern Liquid Glass
     /// button when `lockModernChrome` is active or `eraProgress >= AppleUIEra.identityThreshold`.
     @discardableResult
     func eraButton(

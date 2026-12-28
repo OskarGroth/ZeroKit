@@ -4,7 +4,7 @@ import Foundation
 import Metal
 import MetalKit
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 
 /// Shared curated photography library loaded from `Bundle.module` (or `.app` bundle `Resources/Photos`).
 /// Both **ZeroKit Metal** (`MTLTexture` with mipmaps) AND **SwiftUI** (`NSImage`) consume the exact same

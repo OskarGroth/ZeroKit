@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitMac
 import simd
 

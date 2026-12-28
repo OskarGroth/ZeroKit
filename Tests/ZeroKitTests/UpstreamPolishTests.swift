@@ -4,7 +4,7 @@ import Metal
 import XCTest
 @testable import ZeroKitCore
 @testable import ZeroKitMac
-@testable import ZeroKitRecipes
+@testable import ZeroKitUI
 
 final class UpstreamPolishTests: XCTestCase {
 

@@ -9,7 +9,7 @@ on:
       - 'CHANGELOG.md'
       - 'LICENSE'
       - 'Docs/**'
-      - 'Sources/ZeroKitRecipes/README.md'
+      - 'Sources/ZeroKitUI/README.md'
       - 'Benchmarks/RESULTS.md'
       - 'skills/**/*.md'
   pull_request:
@@ -63,7 +63,7 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              AGENTS.md|README.md|CHANGELOG.md|LICENSE|Sources/ZeroKitRecipes/README.md|Benchmarks/RESULTS.md|Docs/*)
+              AGENTS.md|README.md|CHANGELOG.md|LICENSE|Sources/ZeroKitUI/README.md|Benchmarks/RESULTS.md|Docs/*)
                 ;;
               skills/*.md|skills/*/*.md|skills/*/*/*.md)
                 ;;
@@ -156,7 +156,7 @@ jobs:
             swift test --filter "testSliderBehaviorInverseGeometryDragCancelAndKeyboard|testToggleChoiceGroupDisclosureAndComboboxBehaviorsCPU|testOverlayManagerAnchoredPopoverShrinkAndAlignment|testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries"
           fi
 
-      - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitRecipes + Showcase)
+      - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitUI + Showcase)
         if: needs.detect-changes.outputs.docs_only != 'true'
         run: ./Scripts/build-ios-sim.sh --no-launch
 

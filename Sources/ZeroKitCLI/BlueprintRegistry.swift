@@ -119,7 +119,7 @@ extension ZeroKitCLI {
     }
 
     static func discoverComponents() -> [(name: String, url: URL, meta: ComponentMeta)] {
-        let base = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components")
+        let base = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components")
         var out: [(name: String, url: URL, meta: ComponentMeta)] = []
 
         let controlsDir = base.appendingPathComponent("Controls")
@@ -256,7 +256,7 @@ extension ZeroKitCLI {
     ]
 
     static func discoverBlocks() -> [(name: String, url: URL, meta: BlueprintMeta)] {
-        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Blocks")
+        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Blocks")
         guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
             return []
         }
@@ -527,12 +527,12 @@ extension ZeroKitCLI {
         return nil
     }
 
-    /// Companion `ZeroKitRecipes` source files required by blueprints that compose shared controls
+    /// Companion `ZeroKitUI` source files required by blueprints that compose shared controls
     /// so `zerokit add` and `zerokit init --blueprint` always produce standalone-compiling targets.
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components/Controls/ZeroKitComponents.swift")]
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")]
         default:
             return []
         }
@@ -949,7 +949,7 @@ extension ZeroKitCLI {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
         } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitRecipes/Components/Controls/ZeroKitComponents.swift")
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")
             upstreamFilename = "ZeroKitComponents.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
@@ -1014,7 +1014,7 @@ extension ZeroKitCLI {
         let keywords: Set<String> = [
             "class", "struct", "enum", "protocol", "func", "var", "let", "import", "return",
             "switch", "case", "default", "for", "while", "if", "else", "guard", "self", "Self", "nil", "true", "false",
-            "ZeroKit", "ZeroKitCore", "ZeroKitMac", "ZeroKitIOS", "ZeroKitTestKit", "ZeroKitRecipes"
+            "ZeroKit", "ZeroKitCore", "ZeroKitMac", "ZeroKitIOS", "ZeroKitTestKit", "ZeroKitUI"
         ]
         guard !keywords.contains(name) else { return false }
         let scalars = Array(name.unicodeScalars)

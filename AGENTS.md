@@ -26,7 +26,7 @@ Concise rules for coding agents contributing to the ZeroKit repository. Keep the
 Run these inside your worktree before pushing:
 
 1. **Always:** `swift test` passes with **0 failures and 0 new warnings**.
-2. **Whenever `ZeroKitCore`, `ZeroKitIOS`, `ZeroKitRecipes`, or `Examples/iOSShowcase` changed:**
+2. **Whenever `ZeroKitCore`, `ZeroKitIOS`, `ZeroKitUI`, or `Examples/iOSShowcase` changed:**
    `./Scripts/build-ios-sim.sh --no-launch` passes with 0 errors (enforces zero AppKit/UIKit/SwiftUI leakage into pure modules).
 3. **Whenever shaders (`.swift` MSL sources), components, or blocks changed:**
    `swift run zerokit doctor` passes (and precompiled `.metallib` blobs stay in sync).
@@ -66,6 +66,6 @@ Run these inside your worktree before pushing:
 
 ## 5. Architecture Guardrails
 
-- **`ZeroKitCore` and `ZeroKitRecipes` must stay 100% pure Swift + Metal** — zero `AppKit`, `UIKit`, or `SwiftUI` imports.
+- **`ZeroKitCore` and `ZeroKitUI` must stay 100% pure Swift + Metal** — zero `AppKit`, `UIKit`, or `SwiftUI` imports.
 - **No private Apple API strings in iOS-linked code:** Keep `Examples/iOSShowcase` and any iOS-linked modules free of private UIKit/QuartzCore symbol literals (verified by `./Scripts/build-ios-testflight.sh`).
-- **Keep `README.md`, `Sources/ZeroKitRecipes/README.md`, and `BlueprintRegistry.swift` in sync** whenever adding or renaming components, blocks, or CLI commands.
+- **Keep `README.md`, `Sources/ZeroKitUI/README.md`, and `BlueprintRegistry.swift` in sync** whenever adding or renaming components, blocks, or CLI commands.

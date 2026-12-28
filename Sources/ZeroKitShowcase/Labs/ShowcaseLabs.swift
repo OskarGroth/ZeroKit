@@ -4,7 +4,7 @@ import CoreVideo
 import Foundation
 import Metal
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitMac
 import simd
 

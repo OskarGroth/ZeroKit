@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import UniformTypeIdentifiers
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitMac
 import simd
 

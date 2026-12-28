@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "ZeroKitCore", targets: ["ZeroKitCore"]),
         .library(name: "ZeroKitMac", targets: ["ZeroKitMac"]),
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
-        .library(name: "ZeroKitRecipes", targets: ["ZeroKitRecipes"]),
+        .library(name: "ZeroKitUI", targets: ["ZeroKitUI"]),
         .library(name: "ZeroKitTestKit", targets: ["ZeroKitTestKit"]),
         .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
         .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"]),
@@ -58,9 +58,9 @@ let package = Package(
             ]
         ),
         .target(
-            name: "ZeroKitRecipes",
+            name: "ZeroKitUI",
             dependencies: ["ZeroKitCore"],
-            path: "Sources/ZeroKitRecipes",
+            path: "Sources/ZeroKitUI",
             exclude: ["README.md"]
         ),
         .target(
@@ -73,7 +73,7 @@ let package = Package(
         ),
         .target(
             name: "ZeroKitShowcaseKit",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI"],
             path: "Sources/ZeroKitShowcase",
             exclude: [
                 "Resources/AppIcon.icns"
@@ -95,7 +95,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "ZeroKitShowcase",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitShowcaseKit"],
             path: "Sources/ZeroKitShowcaseApp",
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -114,7 +114,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZeroKitTests",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitRecipes", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         )
     ],
