@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
 /// Interactive `shadcn/ui`-style Blueprints Gallery tab inside `ZeroKitShowcase`.

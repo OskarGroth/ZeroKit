@@ -16,7 +16,7 @@
 		AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* PrivacyInfo.xcprivacy */; };
 		AA0000100000000000000001 /* ZeroKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* ZeroKitCore */; };
 		AA0000110000000000000001 /* ZeroKitIOS in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* ZeroKitIOS */; };
-		AA0000120000000000000001 /* ZeroKitRecipes in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000030000000000000001 /* ZeroKitRecipes */; };
+		AA0000120000000000000001 /* ZeroKitUI in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000030000000000000001 /* ZeroKitUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,7 +38,7 @@
 			files = (
 				AA0000100000000000000001 /* ZeroKitCore in Frameworks */,
 				AA0000110000000000000001 /* ZeroKitIOS in Frameworks */,
-				AA0000120000000000000001 /* ZeroKitRecipes in Frameworks */,
+				AA0000120000000000000001 /* ZeroKitUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -88,7 +88,7 @@
 			packageProductDependencies = (
 				DD0000010000000000000001 /* ZeroKitCore */,
 				DD0000020000000000000001 /* ZeroKitIOS */,
-				DD0000030000000000000001 /* ZeroKitRecipes */,
+				DD0000030000000000000001 /* ZeroKitUI */,
 			);
 			productName = ZeroKitIOSShowcase;
 			productReference = BB0000000000000000000001 /* ZeroKitIOSShowcase.app */;
@@ -310,10 +310,10 @@
 			package = DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */;
 			productName = ZeroKitIOS;
 		};
-		DD0000030000000000000001 /* ZeroKitRecipes */ = {
+		DD0000030000000000000001 /* ZeroKitUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = DD0000000000000000000001 /* XCLocalSwiftPackageReference "../.." */;
-			productName = ZeroKitRecipes;
+			productName = ZeroKitUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

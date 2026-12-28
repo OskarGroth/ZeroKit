@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 #if os(macOS)
 import ZeroKitMac
 #endif

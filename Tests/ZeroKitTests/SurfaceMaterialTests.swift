@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd

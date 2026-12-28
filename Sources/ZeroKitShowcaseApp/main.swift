@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import ZeroKitShowcaseKit
 
 // MARK: - CLI Utilities (Headless PNG Export, --benchmark, --capture-dir, --verify-ax)

@@ -7,7 +7,7 @@ import QuartzCore
 import UIKit
 import ZeroKitCore
 import ZeroKitIOS
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
 // MARK: - Bundled Editorial Display P3 Photo Cache (Zero UIKit ImageViews)

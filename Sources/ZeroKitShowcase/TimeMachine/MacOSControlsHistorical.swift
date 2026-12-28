@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
 // MARK: - Museum-Grade 1:1 Historical Apple Control Morphs (1984 -> 1997 -> 2001 -> 2007 -> 2014 -> 2026)
@@ -1334,7 +1334,7 @@ extension RenderContext {
         addRect(CGRect(x: centerX - 4.2, y: inTopR.minY + 0.8, width: 8.4, height: 2.2), radiusPt: 1.1, fill: SIMD4<Float>(1, 1, 1, isDragging ? 0.65 : 0.92), clipPt: clipPt, layer: layer, bypassStyleTransform: true)
     }
 
-    // MARK: - Showcase Era-Aware Dispatchers (Modern ZeroKitRecipes at 2026, Historical below 4.999)
+    // MARK: - Showcase Era-Aware Dispatchers (Modern ZeroKitUI at 2026, Historical below 4.999)
 
     @discardableResult
     public func eraMacPushButton(

@@ -1,16 +1,16 @@
-# ZeroKitRecipes — Copy-and-Own Metal Components & Blocks
+# ZeroKitUI — Copy-and-Own Metal Components & Blocks
 
-`ZeroKitRecipes` is an optional, zero-AppKit / zero-UIKit / zero-SwiftUI UI library built purely on top of `ZeroKitCore`. It works identically on **macOS 14+** and **iOS 17+**.
+`ZeroKitUI` is an optional, zero-AppKit / zero-UIKit / zero-SwiftUI UI library built purely on top of `ZeroKitCore`. It works identically on **macOS 14+** and **iOS 17+**.
 
 In Base UI + shadcn/ui terms:
 - **`ZeroKitCore/Behaviors`** = headless primitives & state machines *(Base UI)*
-- **`ZeroKitRecipes/Components`** = reusable UI controls & window chrome *(shadcn `components/ui`)*
-- **`ZeroKitRecipes/Blocks`** = full-feature screen modules *(shadcn `blocks`)*
+- **`ZeroKitUI/Components`** = reusable UI controls & window chrome *(shadcn `components/ui`)*
+- **`ZeroKitUI/Blocks`** = full-feature screen modules *(shadcn `blocks`)*
 
 Use it either way:
 
 1. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader.
-2. **Import as a SwiftPM library** — add `"ZeroKitRecipes"` to your target's dependencies and `import ZeroKitRecipes`.
+2. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI`.
 
 ## 14 Pure-`ZeroKitCore` Copy-and-Own Components
 

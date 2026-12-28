@@ -6,7 +6,7 @@ import SwiftUI
 import XCTest
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 @testable import ZeroKitShowcaseKit
 import simd
 
@@ -109,14 +109,14 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 hand-written Swift files in ZeroKitCore")
     }
 
-    // 1b2. ZeroKitRecipes purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, and standalone single-file copy-and-own
-    func testZeroKitRecipesPurity() throws {
+    // 1b2. ZeroKitUI purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, and standalone single-file copy-and-own
+    func testZeroKitUIPurity() throws {
         let testFile = URL(fileURLWithPath: #filePath)
-        let recipesDir = testFile
+        let uiDir = testFile
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("Sources/ZeroKitRecipes")
+            .appendingPathComponent("Sources/ZeroKitUI")
         let forbiddenGlobal = [
             "import AppKit",
             "import UIKit",
@@ -139,7 +139,7 @@ final class ZeroKitTests: XCTestCase {
             "ctx.textEditor(",
             ": ControlButtonStyle"
         ]
-        let enumerator = FileManager.default.enumerator(at: recipesDir, includingPropertiesForKeys: nil)!
+        let enumerator = FileManager.default.enumerator(at: uiDir, includingPropertiesForKeys: nil)!
         var checked = 0
         var checkedStandalone = 0
         for case let url as URL in enumerator where url.pathExtension == "swift" {
@@ -148,7 +148,7 @@ final class ZeroKitTests: XCTestCase {
             for token in forbiddenGlobal {
                 XCTAssertFalse(
                     content.contains(token),
-                    "\(url.lastPathComponent) in Sources/ZeroKitRecipes/ must not reference '\(token)'"
+                    "\(url.lastPathComponent) in Sources/ZeroKitUI/ must not reference '\(token)'"
                 )
             }
             if standaloneRecipes.contains(url.lastPathComponent) {
@@ -161,7 +161,7 @@ final class ZeroKitTests: XCTestCase {
                 }
             }
         }
-        XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitRecipes")
+        XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitUI")
         XCTAssertEqual(checkedStandalone, 3, "Expected all 3 standalone copy-and-own recipes to be verified")
     }
 
