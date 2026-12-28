@@ -36,15 +36,17 @@ Run these inside your worktree before pushing:
 
 ## 3. Pull Requests & Landing on `main`
 
-- **All changes land via Pull Request** (`gh pr create --base main --head wt/<topic>`). Direct pushes to `main` are blocked by GitHub branch protection.
-- **Hard CI gate (no broken merges):** `main` enforces the required status check `macOS arm64 + x86_64 + iOS Simulator + CLI Smoke` (`enforce_admins: true`). **Never merge a PR while CI is failing or pending, and never bypass branch protection.**
-- **Standard / additive PRs (bug fixes, tests, internal perf, new recipes/blueprints, docs):**
-  - Open the PR with a brief summary + local verification results (`swift test`, iOS build, doctor).
-  - Enable GitHub auto-merge (`gh pr merge --squash --auto --delete-branch`) so GitHub itself merges the PR automatically **only after CI turns green** and deletes the remote branch.
-- **Human-gated PRs (do NOT enable `--auto` — wait for explicit user approval):**
+- **All changes land via Pull Request** (`gh pr create --base main --head wt/<topic>`). Direct pushes and force-pushes to `main` remain blocked.
+- **Local Mac Studio verification is the merge gate (non-blocking GitHub CI):**
+  - GitHub's hosted `macos-26` runners are frequently queued for 15+ minutes and lack a real Metal GPU, so GitHub Actions CI runs **asynchronously** as a clean-machine / `x86_64` safety net rather than blocking day-to-day PR merges.
+  - Before merging any code PR, all Section 2 local verification gates (`swift test` with live Metal GPU, `./Scripts/build-ios-sim.sh --no-launch` when applicable, `swift run zerokit doctor`, and independent code review) **must pass with 0 failures**.
+- **Standard / additive PRs (bug fixes, tests, internal perf, new components/blocks, docs):**
+  - Open the PR with a brief summary + local verification results, then squash-merge (`gh pr merge --squash --delete-branch`) once local gates pass — no need to wait on GitHub's `macos-26` runner queue.
+  - If async CI on `main` ever reports a red check (e.g. `x86_64` or clean-checkout issue), treat fixing it as immediate top priority.
+- **Human-gated PRs (wait for explicit user approval before merging):**
   - Breaking public API changes in `ZeroKitCore`, `ZeroKitMac`, or `ZeroKitIOS`
   - Major architectural changes or dependency additions
-  - Release / version-bump / `CHANGELOG.md` PRs
+  - Release / version-bump / `CHANGELOG.md` PRs (ensure GitHub CI is green on `main` before tagging a release)
 
 ---
 
