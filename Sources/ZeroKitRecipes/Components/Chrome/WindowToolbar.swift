@@ -187,17 +187,22 @@ public final class WindowToolbar {
     public func draw(
         into ctx: RenderContext,
         viewportPt: CGSize,
+        originPt: CGPoint = .zero,
         hoveredID: String?,
         focusedID: String?,
         pressedID: String? = nil,
         scrollOffsetY: Float = 0,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        clipPt: CGRect? = nil,
+        zOrderBase: Int = 300
     ) -> Layout {
         guard viewportPt.width.isFinite, viewportPt.height.isFinite,
               viewportPt.width > 1, viewportPt.height > 1 else {
             lastLayout = .empty
             return .empty
         }
+        let originX: CGFloat = originPt.x.isFinite ? originPt.x : 0
+        let originY: CGFloat = originPt.y.isFinite ? originPt.y : 0
         morph.beginFrame()
 
         // Sanitize all public geometry properties against NaN / Infinity / negative / inverted values.
@@ -211,17 +216,18 @@ public final class WindowToolbar {
         let effGroupSpacing = Self.sanitizeFinite(groupSpacingPt, min: 0, max: 48, fallback: 10)
         let effScrollY = scrollOffsetY.isFinite ? max(0, scrollOffsetY) : 0
         let effReduceMotion = reduceMotion || ctx.reduceMotion
+        let effZOrderBase = min(Int.max - 30, zOrderBase)
 
         let effectivePressedID = pressedID ?? ctx.pressedElementID
-        let barRect = CGRect(x: 0, y: 0, width: viewportPt.width, height: effBarH)
-        let topPad = floor((effBarH - effControlH) * 0.5)
+        let barRect = CGRect(x: originX, y: originY, width: viewportPt.width, height: effBarH)
+        let topPad = originY + floor((effBarH - effControlH) * 0.5)
         let pillR = Float(effControlH * 0.5)
         let isLight = ctx.isLightMode
         let isKey = ctx.isWindowKey
         let isFlatChrome = !isKey || ctx.reduceTransparency
 
-        // Optional macOS 26/27 progressive scroll-edge glass pocket as content scrolls underneath.
-        if enablesScrollEdgePocket && effScrollY > 0.5 {
+        // Optional macOS 26/27 progressive scroll-edge glass pocket as content scrolls underneath (top-level bars only).
+        if enablesScrollEdgePocket && originX == 0 && originY == 0 && effScrollY > 0.5 {
             let intensity = min(1.0, max(0.0, effScrollY / 28.0))
             ctx.setScrollEdgePocket(
                 barHeightPt: Float(effBarH),
@@ -236,13 +242,15 @@ public final class WindowToolbar {
         ctx.registerAXContainer(AXContainer(
             id: "window_toolbar",
             rectPt: barRect,
+            clipRectPt: clipPt,
             role: .toolbar,
             label: "Toolbar"
         ))
         ctx.registerHit(HitRegion(
             id: "window_toolbar_bg",
             rectPt: barRect,
-            zOrder: 300,
+            clipRectPt: clipPt,
+            zOrder: effZOrderBase,
             role: .group,
             label: "Toolbar Background",
             groupID: "window_toolbar",
@@ -251,13 +259,13 @@ public final class WindowToolbar {
         ))
 
         let trafficReserve = effTrafficClearance > 24
-            ? CGRect(x: 0, y: 0, width: max(0, effTrafficClearance - 8), height: effBarH)
+            ? CGRect(x: originX, y: originY, width: max(0, effTrafficClearance - 8), height: effBarH)
             : .zero
 
         // Deterministic shared horizontal budget `[contentMinX, contentMaxX]` so leading & trailing
         // groups never collide with each other, never intrude into traffic lights, and never go negative.
-        let contentMinX = max(effTrafficClearance, trafficReserve.maxX)
-        let contentMaxX = max(contentMinX, viewportPt.width - effTrailingMargin)
+        let contentMinX = max(originX + effTrafficClearance, trafficReserve.width > 0 ? trafficReserve.maxX : originX)
+        let contentMaxX = max(contentMinX, originX + viewportPt.width - effTrailingMargin)
 
         var interactiveRects: [CGRect] = []
         var visibleLeading: [(group: Group, rect: CGRect)] = []
@@ -308,7 +316,9 @@ public final class WindowToolbar {
                 pressedID: effectivePressedID,
                 isLight: isLight,
                 isKey: isKey,
-                isFlatChrome: isFlatChrome
+                isFlatChrome: isFlatChrome,
+                clipPt: clipPt,
+                zOrder: effZOrderBase + 20
             )
         }
 
@@ -324,7 +334,9 @@ public final class WindowToolbar {
                 pressedID: effectivePressedID,
                 isLight: isLight,
                 isKey: isKey,
-                isFlatChrome: isFlatChrome
+                isFlatChrome: isFlatChrome,
+                clipPt: clipPt,
+                zOrder: effZOrderBase + 20
             )
         }
 
@@ -343,16 +355,16 @@ public final class WindowToolbar {
                 let titleCol = inkColor(isLight: isLight, isKey: isKey, isPrimary: true, isEnabled: true, ctx: ctx)
                 let subCol = inkColor(isLight: isLight, isKey: isKey, isPrimary: false, isEnabled: true, ctx: ctx)
                 let titleW = min(centerAvailW, CGFloat(ctx.atlas.measureWidth(text: title, role: .semibold, sizePt: 13.5)))
-                let idealX = round(viewportPt.width * 0.5 - titleW * 0.5)
+                let idealX = round(originX + viewportPt.width * 0.5 - titleW * 0.5)
                 let clampedX = max(centerSafeMinX, min(centerSafeMaxX - titleW, idealX))
                 if let subtitle, !subtitle.isEmpty, effControlH >= 32 {
                     let subW = min(centerAvailW, CGFloat(ctx.atlas.measureWidth(text: subtitle, role: .regular, sizePt: 11)))
-                    let subX = max(centerSafeMinX, min(centerSafeMaxX - subW, round(viewportPt.width * 0.5 - subW * 0.5)))
-                    ctx.drawText(title, xPt: Float(clampedX), yPt: Float(topPad + 2), role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, layer: .glassChrome)
-                    ctx.drawText(subtitle, xPt: Float(subX), yPt: Float(topPad + 19), role: .regular, sizePt: 11, color: subCol, maxWidthPt: centerAvailW, layer: .glassChrome)
+                    let subX = max(centerSafeMinX, min(centerSafeMaxX - subW, round(originX + viewportPt.width * 0.5 - subW * 0.5)))
+                    ctx.drawText(title, xPt: Float(clampedX), yPt: Float(topPad + 2), role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
+                    ctx.drawText(subtitle, xPt: Float(subX), yPt: Float(topPad + 19), role: .regular, sizePt: 11, color: subCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
                     centerRect = CGRect(x: min(clampedX, subX), y: topPad, width: max(titleW, subW), height: effControlH)
                 } else {
-                    ctx.drawText(title, xPt: Float(clampedX), yPt: Float(topPad + (effControlH - 16) * 0.5), role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, layer: .glassChrome)
+                    ctx.drawText(title, xPt: Float(clampedX), yPt: Float(topPad + (effControlH - 16) * 0.5), role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
                     centerRect = CGRect(x: clampedX, y: topPad, width: titleW, height: effControlH)
                 }
             }
@@ -361,6 +373,7 @@ public final class WindowToolbar {
             if !tabs.isEmpty {
                 let drawn = drawCenterTabs(
                     tabs,
+                    originX: originX,
                     viewportW: viewportPt.width,
                     safeMinX: centerSafeMinX,
                     safeMaxX: centerSafeMaxX,
@@ -374,7 +387,9 @@ public final class WindowToolbar {
                     isLight: isLight,
                     isKey: isKey,
                     isFlatChrome: isFlatChrome,
-                    snapMotion: effReduceMotion
+                    snapMotion: effReduceMotion,
+                    clipPt: clipPt,
+                    zOrder: effZOrderBase + 30
                 )
                 if drawn.width > 0 {
                     centerRect = drawn
@@ -418,7 +433,8 @@ public final class WindowToolbar {
         isLight: Bool,
         isKey: Bool,
         isFlatChrome: Bool,
-        prominentAccent: Bool = false
+        prominentAccent: Bool = false,
+        clipPt: CGRect? = nil
     ) {
         if isFlatChrome {
             // Exact measured macOS 27 inactive / Reduce Transparency chrome: zero drop shadow, matte solid fill + crisp 0.5pt hairline.
@@ -441,6 +457,7 @@ public final class WindowToolbar {
                 fill: fill,
                 border: border,
                 borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5,
+                clipPt: clipPt,
                 layer: .glassChrome
             )
             return
@@ -454,6 +471,7 @@ public final class WindowToolbar {
             sigmaPt: 8.0,
             offsetYPt: 3.0,
             color: SIMD4<Float>(0, 0, 0, isLight ? 0.032 : 0.08),
+            clipPt: clipPt,
             layer: .glassChrome
         )
 
@@ -473,12 +491,13 @@ public final class WindowToolbar {
             border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero,
             borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0,
             strength: ctx.themeGlassStrength(1.0),
+            clipPt: clipPt,
             layer: .glassChrome
         )
     }
 
     /// Draws Apple's macOS 27 soft exterior focus halo around the focused pill/circle only.
-    private func drawFocusRing(_ rect: CGRect, radiusPt: Float, ctx: RenderContext) {
+    private func drawFocusRing(_ rect: CGRect, radiusPt: Float, ctx: RenderContext, clipPt: CGRect? = nil) {
         let a = ctx.palette.accent
         ctx.addRect(
             rect.insetBy(dx: -1.5, dy: -1.5),
@@ -486,6 +505,7 @@ public final class WindowToolbar {
             fill: .zero,
             border: SIMD4<Float>(a.x, a.y, a.z, ctx.isLightMode ? 0.50 : 0.46),
             borderWidthPt: 3.0,
+            clipPt: clipPt,
             layer: .glassChrome
         )
     }
@@ -548,7 +568,9 @@ public final class WindowToolbar {
         pressedID: String?,
         isLight: Bool,
         isKey: Bool,
-        isFlatChrome: Bool
+        isFlatChrome: Bool,
+        clipPt: CGRect?,
+        zOrder: Int
     ) {
         let isSingle = group.items.count == 1
         let isSingleProminent = isSingle && (group.items.first?.isProminent == true)
@@ -561,7 +583,8 @@ public final class WindowToolbar {
             isLight: isLight,
             isKey: isKey,
             isFlatChrome: isFlatChrome,
-            prominentAccent: isSingleProminent
+            prominentAccent: isSingleProminent,
+            clipPt: clipPt
         )
 
         if isSingle, let item = group.items.first {
@@ -588,24 +611,25 @@ public final class WindowToolbar {
                 } else {
                     fill = isLight ? SIMD4(0, 0, 0, 0.042) : SIMD4(1, 1, 1, 0.055)
                 }
-                ctx.addRect(rect, radiusPt: radiusPt, fill: fill, layer: .glassChrome)
+                ctx.addRect(rect, radiusPt: radiusPt, fill: fill, clipPt: clipPt, layer: .glassChrome)
             } else if isKey && isSingleProminent && (isPrs || isHov) {
                 let overlay = isPrs ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.08)
-                ctx.addRect(rect, radiusPt: radiusPt, fill: overlay, layer: .glassChrome)
+                ctx.addRect(rect, radiusPt: radiusPt, fill: overlay, clipPt: clipPt, layer: .glassChrome)
             } else if !isKey && item.isSelected {
                 let fill = isLight ? SIMD4<Float>(0.863, 0.863, 0.863, 1.0) : SIMD4<Float>(0.275, 0.275, 0.275, 1.0)
-                ctx.addRect(rect.insetBy(dx: inset, dy: inset), radiusPt: max(4, radiusPt - Float(inset)), fill: fill, layer: .glassChrome)
+                ctx.addRect(rect.insetBy(dx: inset, dy: inset), radiusPt: max(4, radiusPt - Float(inset)), fill: fill, clipPt: clipPt, layer: .glassChrome)
             }
 
             if isFoc {
-                drawFocusRing(rect, radiusPt: radiusPt, ctx: ctx)
+                drawFocusRing(rect, radiusPt: radiusPt, ctx: ctx, clipPt: clipPt)
             }
 
-            drawItemGlyphAndTitle(item, in: rect, ctx: ctx, isLight: isLight, isKey: isKey, onProminent: isSingleProminent)
+            drawItemGlyphAndTitle(item, in: rect, ctx: ctx, isLight: isLight, isKey: isKey, onProminent: isSingleProminent, clipPt: clipPt)
             ctx.registerHit(HitRegion(
                 id: item.id,
                 rectPt: rect,
-                zOrder: 320,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
                 role: item.isToggle ? .toggle : .button,
                 label: item.label,
                 groupID: "window_toolbar",
@@ -651,18 +675,19 @@ public final class WindowToolbar {
                 } else {
                     fill = isLight ? SIMD4(0, 0, 0, 0.042) : SIMD4(1, 1, 1, 0.055)
                 }
-                ctx.addRect(slotRect, radiusPt: slotR, fill: fill, layer: .glassChrome)
+                ctx.addRect(slotRect, radiusPt: slotR, fill: fill, clipPt: clipPt, layer: .glassChrome)
             }
 
             if isFoc {
-                drawFocusRing(slotRect, radiusPt: slotR, ctx: ctx)
+                drawFocusRing(slotRect, radiusPt: slotR, ctx: ctx, clipPt: clipPt)
             }
 
-            drawItemGlyphAndTitle(item, in: slotRect, ctx: ctx, isLight: isLight, isKey: isKey, onProminent: false)
+            drawItemGlyphAndTitle(item, in: slotRect, ctx: ctx, isLight: isLight, isKey: isKey, onProminent: false, clipPt: clipPt)
             ctx.registerHit(HitRegion(
                 id: item.id,
                 rectPt: slotRect,
-                zOrder: 320,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
                 role: item.isToggle ? .toggle : .button,
                 label: item.label,
                 groupID: "window_toolbar",
@@ -681,19 +706,21 @@ public final class WindowToolbar {
         ctx: RenderContext,
         isLight: Bool,
         isKey: Bool,
-        onProminent: Bool
+        onProminent: Bool,
+        clipPt: CGRect?
     ) {
         let col = inkColor(isLight: isLight, isKey: isKey, isPrimary: item.isSelected || onProminent, isEnabled: item.isEnabled, onProminent: onProminent, ctx: ctx)
+        let effClip = clipPt.map { $0.intersection(rect) } ?? rect
         if let title = item.title, !title.isEmpty {
             let textW = CGFloat(ctx.atlas.measureWidth(text: title, role: .regular, sizePt: 13))
             let symW: CGFloat = item.symbol.isEmpty ? 0 : 18
             let startX = rect.midX - (textW + symW) * 0.5
             if !item.symbol.isEmpty {
-                ctx.drawSymbol(item.symbol, centerXPt: Float(startX + 6.5), centerYPt: Float(rect.midY), pointSize: 13.0, role: .regular, color: col, layer: .glassChrome)
+                ctx.drawSymbol(item.symbol, centerXPt: Float(startX + 6.5), centerYPt: Float(rect.midY), pointSize: 13.0, role: .regular, color: col, clipPt: effClip, layer: .glassChrome)
             }
-            ctx.drawText(title, xPt: Float(startX + symW), yPt: Float(rect.midY - 7.5), role: .regular, sizePt: 13, color: col, clipPt: rect, layer: .glassChrome)
+            ctx.drawText(title, xPt: Float(startX + symW), yPt: Float(rect.midY - 7.5), role: .regular, sizePt: 13, color: col, clipPt: effClip, layer: .glassChrome)
         } else if !item.symbol.isEmpty {
-            ctx.drawSymbol(item.symbol, centerXPt: Float(rect.midX), centerYPt: Float(rect.midY), pointSize: 14.0, role: .regular, color: col, layer: .glassChrome)
+            ctx.drawSymbol(item.symbol, centerXPt: Float(rect.midX), centerYPt: Float(rect.midY), pointSize: 14.0, role: .regular, color: col, clipPt: effClip, layer: .glassChrome)
         }
     }
 
@@ -701,6 +728,7 @@ public final class WindowToolbar {
 
     private func drawCenterTabs(
         _ tabs: [Tab],
+        originX: CGFloat,
         viewportW: CGFloat,
         safeMinX: CGFloat,
         safeMaxX: CGFloat,
@@ -714,7 +742,9 @@ public final class WindowToolbar {
         isLight: Bool,
         isKey: Bool,
         isFlatChrome: Bool,
-        snapMotion: Bool
+        snapMotion: Bool,
+        clipPt: CGRect?,
+        zOrder: Int
     ) -> CGRect {
         // Always normalize invalid `selectedTabID` to the first tab even if center collapses on narrow viewports.
         if !tabs.contains(where: { $0.id == selectedTabID }), let firstTab = tabs.first {
@@ -767,7 +797,7 @@ public final class WindowToolbar {
         }
         let totalW = min(availW, widths.reduce(0, +) + inset * 2)
 
-        let idealX = round(viewportW * 0.5 - totalW * 0.5)
+        let idealX = round(originX + viewportW * 0.5 - totalW * 0.5)
         let trackX = max(safeMinX, min(safeMaxX - totalW, idealX))
         let trackRect = CGRect(x: trackX, y: topPad, width: totalW, height: controlHeight)
         let trackMoved = abs(trackRect.minX - lastTrackRect.minX) > 0.5
@@ -782,7 +812,8 @@ public final class WindowToolbar {
             ctx: ctx,
             isLight: isLight,
             isKey: isKey,
-            isFlatChrome: isFlatChrome
+            isFlatChrome: isFlatChrome,
+            clipPt: clipPt
         )
 
         var segRects: [CGRect] = []
@@ -831,7 +862,8 @@ public final class WindowToolbar {
             } else {
                 pillFill = SIMD4<Float>(1, 1, 1, isSelPressed ? 0.155 : 0.105) // L=80 over 60 track
             }
-            ctx.addRect(morphed.rect, radiusPt: morphed.radiusPt, fill: pillFill, clipPt: trackRect, layer: .glassChrome)
+            let pillClip = clipPt.map { $0.intersection(trackRect) } ?? trackRect
+            ctx.addRect(morphed.rect, radiusPt: morphed.radiusPt, fill: pillFill, clipPt: pillClip, layer: .glassChrome)
         }
 
         for (i, tab) in tabs.enumerated() {
@@ -841,6 +873,7 @@ public final class WindowToolbar {
             let isHov = isKey && (hoveredID == hitID)
             let isPrs = isKey && (pressedID == hitID)
             let isFoc = isKey && (focusedID == hitID)
+            let segClip = clipPt.map { $0.intersection(r) } ?? r
 
             // Borderless hover / press pill on unselected segment.
             if !isSel && (isHov || isPrs) {
@@ -854,12 +887,12 @@ public final class WindowToolbar {
                 } else {
                     hovFill = SIMD4<Float>(1, 1, 1, isPrs ? 0.105 : 0.055) // L=70 hovered / L=80 pressed
                 }
-                ctx.addRect(r, radiusPt: segR, fill: hovFill, layer: .glassChrome)
+                ctx.addRect(r, radiusPt: segR, fill: hovFill, clipPt: clipPt, layer: .glassChrome)
             }
 
             // Native macOS 27 keyboard focus halo on the focused pill only.
             if isFoc {
-                drawFocusRing(r, radiusPt: segR, ctx: ctx)
+                drawFocusRing(r, radiusPt: segR, ctx: ctx, clipPt: clipPt)
             }
 
             let textCol = inkColor(isLight: isLight, isKey: isKey, isPrimary: isSel || isHov, isEnabled: true, ctx: ctx)
@@ -869,7 +902,7 @@ public final class WindowToolbar {
             let startX = r.midX - contentW * 0.5
 
             if let sym = tab.symbol {
-                ctx.drawSymbol(sym, centerXPt: Float(startX + 6.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: r, layer: .glassChrome)
+                ctx.drawSymbol(sym, centerXPt: Float(startX + 6.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: segClip, layer: .glassChrome)
             }
             ctx.drawText(
                 tab.title,
@@ -879,14 +912,15 @@ public final class WindowToolbar {
                 sizePt: 13,
                 color: textCol,
                 maxWidthPt: max(12, r.width - symW - 8),
-                clipPt: r,
+                clipPt: segClip,
                 layer: .glassChrome
             )
 
             ctx.registerHit(HitRegion(
                 id: hitID,
                 rectPt: r,
-                zOrder: 330,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
                 role: .tab,
                 label: tab.title,
                 groupID: "window_toolbar",

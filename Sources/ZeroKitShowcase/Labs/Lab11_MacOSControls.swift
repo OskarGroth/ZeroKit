@@ -38,6 +38,32 @@ public final class MacOSControlsLab {
     public var isSpinnerAnimating: Bool = false // Defaults to paused so Controls hits true 0 Hz Idle at rest!
     public var spinnerPhase: Float = 0
 
+    // Live 1:1 macOS 27 WindowToolbar component dogfooded directly inside the Controls tab
+    public let windowToolbar: WindowToolbar = {
+        let tb = WindowToolbar(
+            leadingGroups: [
+                .single(.init(id: "ctrl_tb_sidebar", symbol: "sidebar.left", label: "Toggle Sidebar", isToggle: true))
+            ],
+            center: .tabs([
+                .init(id: "displays", title: "Displays"),
+                .init(id: "playback", title: "Playback"),
+                .init(id: "sound", title: "Sound"),
+                .init(id: "content", title: "Content")
+            ]),
+            trailingGroups: [
+                .init(id: "ctrl_tb_actions", items: [
+                    .init(id: "ctrl_tb_share", symbol: "square.and.arrow.up", label: "Share"),
+                    .init(id: "ctrl_tb_search", symbol: "magnifyingglass", label: "Search")
+                ])
+            ],
+            selectedTabID: "displays"
+        )
+        tb.trafficLightClearancePt = 10
+        tb.trailingMarginPt = 10
+        tb.enablesScrollEdgePocket = false
+        return tb
+    }()
+
     // Interactive Accessibility & Window-State simulation toggles (OR'd with live macOS NSWorkspace AX settings!)
     public var simIncreaseContrast: Bool = false
     public var simReduceMotion: Bool = false
@@ -191,6 +217,7 @@ public final class MacOSControlsLab {
             if discSliderLiftSpring.step(dt: dt) { active = true }
         }
         if scroll.step(dt: dt) { active = true }
+        if windowToolbar.step(dt: dt, reduceMotion: rm) { active = true }
         if isSpinnerAnimating && !rm {
             spinnerPhase += dt
             active = true
@@ -284,8 +311,14 @@ public final class MacOSControlsLab {
             ctx.addRect(headerRect, radiusPt: 0, fill: yHdrTop, fillBottom: yHdrBot, layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: yHdrRule, layer: .glassChrome, bypassStyleTransform: true)
         } else {
-            ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 10, offsetYPt: 4, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24), layer: .glassChrome)
-            ctx.addLiquidGlass(headerRect, radiusPt: 18, layer: .glassChrome)
+            if !effWindowActive || effReduceTransp {
+                let flatFill = ctx.isLightMode ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
+                let flatBord = effContrast ? ctx.palette.borderStrong : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
+                ctx.addRect(headerRect, radiusPt: 18, fill: flatFill, border: flatBord, borderWidthPt: effContrast ? 1.0 : 0.5, layer: .glassChrome)
+            } else {
+                ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.032 : 0.08), layer: .glassChrome)
+                ctx.addLiquidGlass(headerRect, radiusPt: 18, border: effContrast ? ctx.palette.borderStrong : .zero, borderWidthPt: effContrast ? 1.0 : 0.0, layer: .glassChrome)
+            }
         }
         ctx.drawSymbol("bolt.fill", centerXPt: Float(headerRect.minX + 20), centerYPt: Float(headerRect.midY), pointSize: 12.5, role: .semibold, color: isSnowHeader ? SIMD4(0.14, 0.14, 0.16, 0.92) : ctx.palette.accent, layer: .glassChrome)
         if isSnowHeader {
@@ -574,6 +607,28 @@ public final class MacOSControlsLab {
         )
         y += 44.0
 
+        // 9. WINDOW TOOLBAR (1:1 macOS 27 Liquid Glass Component — responds live to Inactive / RT / Contrast / Motion!)
+        sectionLabel("WINDOW TOOLBAR (1:1 MACOS 27 GLASS)")
+        let tbStageRect = CGRect(x: contentX, y: y, width: contentW, height: 56)
+        let tbStageBg = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
+        let tbStageBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.09)
+        ctx.addRect(tbStageRect, radiusPt: 14, fill: tbStageBg, border: tbStageBord, borderWidthPt: 0.75, clipPt: listClip, layer: .baseChrome)
+        let prevWinKey = ctx.isWindowKey
+        ctx.isWindowKey = effWindowActive
+        _ = windowToolbar.draw(
+            into: ctx,
+            viewportPt: CGSize(width: tbStageRect.width, height: 52),
+            originPt: CGPoint(x: tbStageRect.minX, y: tbStageRect.minY + 2),
+            hoveredID: hoveredID,
+            focusedID: focusedID,
+            pressedID: pressedControlID,
+            reduceMotion: effReduceMotion,
+            clipPt: listClip.intersection(tbStageRect),
+            zOrderBase: 20
+        )
+        ctx.isWindowKey = prevWinKey
+        y += 68.0
+
         // Update scroll extents + native overlay scrollbar if window is short
         let totalH = Float(y - startY) + 18.0
         scroll.updateExtents(content: totalH, viewport: Float(listClip.height))
@@ -822,54 +877,58 @@ public final class MacOSControlsLab {
             return true
         }
 
-        // 2. Sliders: immediate jump + Liquid Glass LiftLayer + continuous drag scrub
-        if continuousSliderRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
-            draggingSliderID = "ctrl_slider_cont"
-            if effectiveReduceMotion { contSliderLiftSpring.snap(to: 1.0) } else { contSliderLiftSpring.animate(to: 1.0) }
-            updateSlider(id: "ctrl_slider_cont", pointPt: pointPt)
-            return true
-        }
-        if discreteSliderRect.insetBy(dx: -6, dy: -8).contains(pointPt) {
-            draggingSliderID = "ctrl_slider_tick"
-            if effectiveReduceMotion { discSliderLiftSpring.snap(to: 1.0) } else { discSliderLiftSpring.animate(to: 1.0) }
-            updateSlider(id: "ctrl_slider_tick", pointPt: pointPt)
-            return true
-        }
+        // Direct scrolled-body controls (sliders, switches, text fields) must only respond inside `lastListClip`
+        // so scrolled-off widgets behind the header or AX toggle strip can never steal clicks.
+        if lastListClip.contains(pointPt) {
+            // 2. Sliders: immediate jump + Liquid Glass LiftLayer + continuous drag scrub
+            if continuousSliderRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
+                draggingSliderID = "ctrl_slider_cont"
+                if effectiveReduceMotion { contSliderLiftSpring.snap(to: 1.0) } else { contSliderLiftSpring.animate(to: 1.0) }
+                updateSlider(id: "ctrl_slider_cont", pointPt: pointPt)
+                return true
+            }
+            if discreteSliderRect.insetBy(dx: -6, dy: -8).contains(pointPt) {
+                draggingSliderID = "ctrl_slider_tick"
+                if effectiveReduceMotion { discSliderLiftSpring.snap(to: 1.0) } else { discSliderLiftSpring.animate(to: 1.0) }
+                updateSlider(id: "ctrl_slider_tick", pointPt: pointPt)
+                return true
+            }
 
-        // 3. Switches: Liquid Glass LiftLayer lens + horizontal drag-to-toggle just like NSSwitch
-        if switchOnRect.contains(pointPt) {
-            draggingSwitchID = "ctrl_sw_on"
-            trackingControlID = "ctrl_sw_on"
-            isTrackingPointerInside = true
-            switchDragStartX = pointPt.x
-            switchDragMoved = false
-            if effectiveReduceMotion { switchOnLiftSpring.snap(to: 1.0) } else { switchOnLiftSpring.animate(to: 1.0) }
-            return true
-        }
-        if switchOffRect.contains(pointPt) {
-            draggingSwitchID = "ctrl_sw_off"
-            trackingControlID = "ctrl_sw_off"
-            isTrackingPointerInside = true
-            switchDragStartX = pointPt.x
-            switchDragMoved = false
-            if effectiveReduceMotion { switchOffLiftSpring.snap(to: 1.0) } else { switchOffLiftSpring.animate(to: 1.0) }
-            return true
-        }
+            // 3. Switches: Liquid Glass LiftLayer lens + horizontal drag-to-toggle just like NSSwitch
+            if switchOnRect.contains(pointPt) {
+                draggingSwitchID = "ctrl_sw_on"
+                trackingControlID = "ctrl_sw_on"
+                isTrackingPointerInside = true
+                switchDragStartX = pointPt.x
+                switchDragMoved = false
+                if effectiveReduceMotion { switchOnLiftSpring.snap(to: 1.0) } else { switchOnLiftSpring.animate(to: 1.0) }
+                return true
+            }
+            if switchOffRect.contains(pointPt) {
+                draggingSwitchID = "ctrl_sw_off"
+                trackingControlID = "ctrl_sw_off"
+                isTrackingPointerInside = true
+                switchDragStartX = pointPt.x
+                switchDragMoved = false
+                if effectiveReduceMotion { switchOffLiftSpring.snap(to: 1.0) } else { switchOffLiftSpring.animate(to: 1.0) }
+                return true
+            }
 
-        // 4. TextFields: exact character hit-testing, click-drag selection, double-click word select, triple-click select-all!
-        if primaryFieldRect.contains(pointPt) {
-            beginFieldSelection(fieldID: "ctrl_field_primary", rect: primaryFieldRect, layout: lastPrimaryLayout, editor: &primaryField, pointPt: pointPt, clickCount: clickCount, modifiers: modifiers, atlas: atlas)
-            return true
-        }
-        if searchFieldRect.contains(pointPt) {
-            beginFieldSelection(fieldID: "ctrl_field_search", rect: searchFieldRect, layout: lastSearchLayout, editor: &searchField, pointPt: pointPt, clickCount: clickCount, modifiers: modifiers, atlas: atlas)
-            return true
+            // 4. TextFields: exact character hit-testing, click-drag selection, double-click word select, triple-click select-all!
+            if primaryFieldRect.contains(pointPt) {
+                beginFieldSelection(fieldID: "ctrl_field_primary", rect: primaryFieldRect, layout: lastPrimaryLayout, editor: &primaryField, pointPt: pointPt, clickCount: clickCount, modifiers: modifiers, atlas: atlas)
+                return true
+            }
+            if searchFieldRect.contains(pointPt) {
+                beginFieldSelection(fieldID: "ctrl_field_search", rect: searchFieldRect, layout: lastSearchLayout, editor: &searchField, pointPt: pointPt, clickCount: clickCount, modifiers: modifiers, atlas: atlas)
+                return true
+            }
         }
         focusedFieldID = nil
         draggingFieldID = nil
 
         // 5. Pop-Up Button (opens on mouseDown like NSPopUpButton) & press-tracked controls (fire on mouseUp inside bounds)
-        if let hit = scene?.hitTest(pointPt: pointPt), hit.id.hasPrefix("ctrl_") {
+        if let hit = scene?.hitTest(pointPt: pointPt), (hit.id.hasPrefix("ctrl_") || hit.id.hasPrefix("toolbar.tab.")) {
             if hit.id == "ctrl_popup" {
                 isPopUpMenuOpen = true
                 return true
@@ -1045,6 +1104,13 @@ public final class MacOSControlsLab {
     }
 
     private func fireControlAction(id: String) {
+        if windowToolbar.handleAction(id: id) {
+            return
+        }
+        if id == "ctrl_tb_sidebar", !windowToolbar.leadingGroups.isEmpty, !windowToolbar.leadingGroups[0].items.isEmpty {
+            windowToolbar.leadingGroups[0].items[0].isSelected.toggle()
+            return
+        }
         if id.hasPrefix("ctrl_seg_"), let idx = Int(id.dropFirst("ctrl_seg_".count)) {
             segmentedSelected = max(0, min(Self.segmentTitles.count - 1, idx))
             onSyncToSwiftUI?()

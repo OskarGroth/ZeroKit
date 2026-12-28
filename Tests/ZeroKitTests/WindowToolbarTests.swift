@@ -7,6 +7,7 @@ import XCTest
 @testable import ZeroKitCore
 @testable import ZeroKitMac
 @testable import ZeroKitRecipes
+@testable import ZeroKitShowcaseKit
 
 final class WindowToolbarTests: XCTestCase {
     private func makeSampleToolbar() -> WindowToolbar {
@@ -217,6 +218,56 @@ final class WindowToolbarTests: XCTestCase {
             }
         }
 
+        // Embedded originPt + clipPt + zOrderBase support (used inside preview cards & Showcase Controls Section 9)
+        let embeddedTB = makeSampleToolbar()
+        embeddedTB.trafficLightClearancePt = 10
+        embeddedTB.trailingMarginPt = 10
+        let embOrigin = CGPoint(x: 40, y: 120)
+        let embFullRect = CGRect(x: 40, y: 120, width: 420, height: 52)
+        // Partial clip: cut off the left half (including leading sidebar button) so hits outside clip must be rejected
+        let embPartialClip = CGRect(x: 240, y: 120, width: 220, height: 52)
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 300), scale: 2.0, isLightMode: true, time: 0)
+        let embLayout = embeddedTB.draw(
+            into: ctx,
+            viewportPt: CGSize(width: 420, height: 52),
+            originPt: embOrigin,
+            hoveredID: nil,
+            focusedID: nil,
+            scrollOffsetY: 40,
+            clipPt: embPartialClip,
+            zOrderBase: 20
+        )
+        // Simulated Command Palette modal row overlapping the embedded toolbar at zOrder 195 (minZOrder 190)
+        let modalOverlayPt = CGPoint(x: embLayout.trailingGroupRectsPt[0].midX, y: embLayout.trailingGroupRectsPt[0].midY)
+        ctx.registerHit(HitRegion(id: "cmd_palette_row_0", rectPt: CGRect(x: 200, y: 100, width: 280, height: 90), zOrder: 195, role: .button, label: "Command Row"))
+        let embScene = ctx.finishScene()
+        XCTAssertEqual(embLayout.barRectPt, embFullRect)
+        XCTAssertEqual(embScene.scrollEdgePocket?.intensity ?? 0, 0, "Embedded non-zero-origin toolbars must not engage top-of-window scroll-edge pocket")
+        XCTAssertGreaterThanOrEqual(embLayout.leadingGroupRectsPt[0].minX, embOrigin.x)
+        XCTAssertLessThanOrEqual(embLayout.trailingGroupRectsPt[0].maxX, embFullRect.maxX + 0.5)
+        // Leading button lies outside embPartialClip -> must NOT hit-test!
+        let clippedLeadingPt = CGPoint(x: embLayout.leadingGroupRectsPt[0].midX, y: embLayout.leadingGroupRectsPt[0].midY)
+        XCTAssertNil(embScene.hitTest(pointPt: clippedLeadingPt), "Clipped-off leading button outside clipPt must reject hits")
+        // Modal overlay row at zOrder 195 must outrank embedded toolbar (zOrderBase 20 -> 20/40/50) and win both normal & modal hitTest!
+        XCTAssertEqual(embScene.hitTest(pointPt: modalOverlayPt)?.id, "cmd_palette_row_0", "Modal overlay must outrank embedded toolbar")
+        XCTAssertEqual(embScene.hitTest(pointPt: modalOverlayPt, minZOrder: 190)?.id, "cmd_palette_row_0", "Embedded toolbar must stay below activeModalMinZOrder (190)")
+        let embToolbarHits = embScene.hitRegions.filter { $0.groupID == "window_toolbar" }
+        XCTAssertTrue(embToolbarHits.allSatisfy { $0.zOrder < 150 }, "Embedded toolbar hits must stay strictly below Era Scrubber (150) and Command Palette (190)")
+
+        // Fully offscreen clip (CGRect.null) must reject all embedded toolbar hits
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 300), scale: 2.0, isLightMode: true, time: 0.016)
+        _ = embeddedTB.draw(
+            into: ctx,
+            viewportPt: CGSize(width: 420, height: 52),
+            originPt: embOrigin,
+            hoveredID: nil,
+            focusedID: nil,
+            clipPt: .null,
+            zOrderBase: 20
+        )
+        let offscreenScene = ctx.finishScene()
+        XCTAssertNil(offscreenScene.hitTest(pointPt: modalOverlayPt), "Offscreen CGRect.null clipPt must reject all embedded toolbar hits")
+
         // Pathological / non-finite public geometry sanitization (including ultra-short 16pt viewport!)
         let badTB = makeSampleToolbar()
         badTB.selectedTabID = "nonexistent_tab"
@@ -226,11 +277,12 @@ final class WindowToolbarTests: XCTestCase {
         badTB.trailingMarginPt = -50
         badTB.groupSpacingPt = .infinity
         ctx.beginFrame(viewportPt: CGSize(width: 300, height: 16), scale: 2.0, isLightMode: true, time: 0)
-        let shortLayout = badTB.draw(into: ctx, viewportPt: CGSize(width: 300, height: 16), hoveredID: nil, focusedID: nil, scrollOffsetY: .infinity)
+        let shortLayout = badTB.draw(into: ctx, viewportPt: CGSize(width: 300, height: 16), hoveredID: nil, focusedID: nil, scrollOffsetY: .infinity, zOrderBase: .max)
         let shortScene = ctx.finishScene()
         XCTAssertLessThanOrEqual(shortLayout.barRectPt.height, 16.0, "Toolbar bar height must never exceed viewport height")
         XCTAssertEqual(badTB.selectedTabID, "displays", "Invalid selectedTabID must normalize to first tab")
         XCTAssertEqual(shortScene.scrollEdgePocket?.intensity ?? 0, 0, "Infinite scrollOffsetY must sanitize to 0")
+        XCTAssertTrue(shortScene.hitRegions.contains(where: { $0.id == "window_toolbar_bg" && $0.zOrder == Int.max - 30 }), "zOrderBase == Int.max must clamp safely without trapping")
         let _ = try comp.encodeOffscreen(scene: shortScene) // Must encode without trapping!
     }
 
@@ -393,5 +445,59 @@ final class WindowToolbarTests: XCTestCase {
         let darkInactShadow = meanRGB(darkInactive.bytes, width: darkInactive.width, xRange: (cx - 40)..<(cx + 40), yRange: belowY..<(belowY + 6))
         XCTAssertEqual(darkInactSel.l, 70.0, accuracy: 4.0)
         XCTAssertEqual(darkInactShadow.l, 30.0, accuracy: 1.5)
+    }
+
+    @MainActor
+    func testShowcaseControlsScrolledOffSwitchAndEmbeddedToolbarOverlayPrecedence() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = MacOSControlsLab()
+        let vp = CGSize(width: 960, height: 650)
+        let labRect = CGRect(x: 0, y: 56, width: vp.width, height: vp.height - 56)
+
+        // First draw computes exact scroll extents at 650pt height
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
+        lab.buildScene(ctx: ctx, rect: labRect, hoveredID: nil, focusedID: nil, showCaret: false, isWindowActive: true, isSplitWithSwiftUI: true)
+        _ = ctx.finishScene()
+
+        // Scroll all the way to the bottom so Section 9 (WindowToolbar) is visible and Section 2 (switchOn) scrolls directly underneath the Contrast AX button
+        XCTAssertGreaterThan(lab.scroll.maxOffset, 90, "Lab11 at 650pt height must scroll far enough to place switchOn behind Contrast")
+        lab.scroll.offset = lab.scroll.maxOffset
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.016)
+        lab.buildScene(ctx: ctx, rect: labRect, hoveredID: nil, focusedID: nil, showCaret: false, isWindowActive: true, isSplitWithSwiftUI: true)
+        let scene = ctx.finishScene()
+
+        // 1. All embedded WindowToolbar hits must sit strictly below Era Scrubber (150), Command Palette (190), and Pop-Up Menu (320)
+        let tbHits = scene.hitRegions.filter { $0.groupID == "window_toolbar" }
+        XCTAssertFalse(tbHits.isEmpty, "Embedded WindowToolbar must register hits when scrolled into view")
+        XCTAssertTrue(tbHits.allSatisfy { $0.zOrder < 150 }, "Embedded WindowToolbar hits must stay < 150 (got: \(tbHits.map(\.zOrder)))")
+
+        // 2. Verify geometric overlap: scrolled-off switchOn rect actually lies directly under the Contrast AX button!
+        guard let contrastBtn = scene.hitRegions.first(where: { $0.id == "ctrl_ax_contrast" }),
+              let switchOnHit = scene.hitRegions.first(where: { $0.id == "ctrl_sw_on" }) else {
+            return XCTFail("Expected ctrl_ax_contrast and ctrl_sw_on hit regions")
+        }
+        let overlapRect = contrastBtn.rectPt.intersection(switchOnHit.rectPt)
+        XCTAssertFalse(overlapRect.isNull || overlapRect.isEmpty, "Regression setup requires switchOn rect (\(switchOnHit.rectPt)) to overlap Contrast button (\(contrastBtn.rectPt))")
+        let clickPt = CGPoint(x: overlapRect.midX, y: overlapRect.midY)
+        let initialSwitchOn = lab.switchOn
+        let initialContrast = lab.simIncreaseContrast
+        XCTAssertTrue(lab.handlePointerDown(pointPt: clickPt, scene: scene))
+        lab.handlePointerUp(pointPt: clickPt, scene: scene)
+        XCTAssertEqual(lab.switchOn, initialSwitchOn, "Scrolled-off switchOn overlapping Contrast button must never toggle on header click")
+        XCTAssertNotEqual(lab.simIncreaseContrast, initialContrast, "Header Contrast toggle must still fire cleanly")
+
+        // 3. Embedded WindowToolbar tab click inside listClip must still select the tab
+        guard let soundTab = scene.hitRegions.first(where: { $0.id == "toolbar.tab.sound" }) else {
+            return XCTFail("Expected embedded toolbar.tab.sound hit region")
+        }
+        let tabPt = CGPoint(x: soundTab.rectPt.midX, y: soundTab.rectPt.midY)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: tabPt, scene: scene))
+        lab.handlePointerUp(pointPt: tabPt, scene: scene)
+        XCTAssertEqual(lab.windowToolbar.selectedTabID, "sound", "Embedded WindowToolbar tab click must select Sound")
     }
 }
