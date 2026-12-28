@@ -761,6 +761,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             pressedID: pressedHitID
         )
         var scene = renderContext.finishScene()
+        renderContext.releaseFrameResources()
 
         let tWait0 = CACurrentMediaTime()
         guard let drawable = metalLayer.nextDrawable() else {

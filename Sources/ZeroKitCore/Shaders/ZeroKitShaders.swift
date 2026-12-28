@@ -151,7 +151,7 @@ struct CardInstance {
     float4 tintColor;           // rgba placeholder / procedural palette seed
     float4 params0;             // x: cornerRadiusPx, y: borderWidthPx, z: hoverAmount (0..1), w: opacity
     float4 params1;             // x: tiltNormX (-1..1), y: tiltNormY (-1..1), z: liftScale, w: shadowStrength
-    float4 params2;             // x: mediaMode (0=solid/shimmer, 1=rgba, 2=ycbcrVideo, 3=proceduralArt), y: mediaFade, z: artSeed, w: time
+    float4 params2;             // x: mediaMode (0=solid/shimmer, 1=rgba, 2=ycbcrVideo, 3=proceduralArt, 4=sprite, 6=texturedRoundedRect), y: mediaFade, z: artSeed / alphaMode, w: time
     float4 params3;             // x: captionBlurHeightPx, y: scrimStrength, z: shimmerActive, w: backingScale
     float4 params4;             // x: videoFade, y: selectionRingWidthPx, z: dimAmount, w: maxTiltRad
     float4 xform;               // pivotPx.xy, sinA, cosA
@@ -1021,7 +1021,85 @@ fragment float4 cardSurfaceFragment(
     float videoFade = in.params4.x;
     float selRingW = in.params4.y;
 
-    // 0. Transparent RGBA Sprite Fast-Path (`mediaMode > 3.5`):
+    // 0a. First-Class Textured Rounded-Rect Quad (`mediaMode > 5.5`):
+    // Continuous Apple G2 squircle clipping, clean straight/premultiplied/opaque alpha, HDR/EDR preservation,
+    // optional nearest-neighbor sampling (`shimmerActive > 0.5`), tint multiply, and crisp hairline border.
+    if (mediaMode > 5.5) {
+        float d = sdRoundedRect(in.localPx, in.cardHalfPx, radius);
+        float aa = max(fwidth(d), 0.75);
+        bool isAxisAlignedZeroRadius = (radius <= 0.25)
+            && (abs(dfdx(in.localPx.y)) < 1e-3)
+            && (abs(dfdy(in.localPx.x)) < 1e-3);
+        float quadMask = isAxisAlignedZeroRadius
+            ? (d <= 0.0005 ? 1.0 : 0.0)
+            : (1.0 - smoothstep(-aa * 0.65, aa * 0.65, d));
+        if (quadMask <= 0.001) {
+            discard_fragment();
+        }
+
+        float2 suv = mix(in.uvRect.xy, in.uvRect.zw, clamp(in.cardUV, 0.0, 1.0));
+        constexpr sampler sNearest(address::clamp_to_edge, filter::nearest, mip_filter::none);
+        float alphaMode = in.params2.z; // 0 = straight, 1 = premultiplied, 2 = opaque
+        float3 sampledRGB;
+        float sampledA;
+        if (alphaMode < 0.5 && shimmerActive <= 0.5) {
+            // Alpha-weighted 4-tap bilinear filtering for straight-alpha textures prevents dark/colored edge fringes
+            // caused by interpolating transparent texels' arbitrary RGB values.
+            float2 texDim = max(float2(rgbaTex.get_width(), rgbaTex.get_height()), float2(1.0));
+            float2 fCoord = suv * texDim - 0.5;
+            float2 f = fract(fCoord);
+            float2 base = (floor(fCoord) + 0.5) / texDim;
+            float2 stepUV = 1.0 / texDim;
+            float4 t00 = zkSanitize4(rgbaTex.sample(sNearest, clamp(base, float2(0.0), float2(1.0))));
+            float4 t10 = zkSanitize4(rgbaTex.sample(sNearest, clamp(base + float2(stepUV.x, 0.0), float2(0.0), float2(1.0))));
+            float4 t01 = zkSanitize4(rgbaTex.sample(sNearest, clamp(base + float2(0.0, stepUV.y), float2(0.0), float2(1.0))));
+            float4 t11 = zkSanitize4(rgbaTex.sample(sNearest, clamp(base + stepUV, float2(0.0), float2(1.0))));
+            float w00 = (1.0 - f.x) * (1.0 - f.y);
+            float w10 = f.x * (1.0 - f.y);
+            float w01 = (1.0 - f.x) * f.y;
+            float w11 = f.x * f.y;
+            float a00 = saturate(t00.a), a10 = saturate(t10.a), a01 = saturate(t01.a), a11 = saturate(t11.a);
+            sampledA = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+            float3 premulSum = max(t00.rgb, float3(0.0)) * (w00 * a00)
+                             + max(t10.rgb, float3(0.0)) * (w10 * a10)
+                             + max(t01.rgb, float3(0.0)) * (w01 * a01)
+                             + max(t11.rgb, float3(0.0)) * (w11 * a11);
+            sampledRGB = (sampledA > 1e-5) ? (premulSum / sampledA) : float3(0.0);
+        } else {
+            float4 tex = zkSanitize4((shimmerActive > 0.5) ? rgbaTex.sample(sNearest, suv) : rgbaTex.sample(s, suv));
+            if (alphaMode >= 1.5) {
+                sampledRGB = max(tex.rgb, float3(0.0));
+                sampledA = 1.0;
+            } else if (alphaMode >= 0.5) {
+                sampledA = saturate(tex.a);
+                sampledRGB = (sampledA > 1e-5) ? max(tex.rgb / sampledA, float3(0.0)) : float3(0.0);
+            } else {
+                sampledRGB = max(tex.rgb, float3(0.0));
+                sampledA = saturate(tex.a);
+            }
+        }
+
+        float3 outRGB = sampledRGB * max(in.tintColor.rgb, float3(0.0));
+        float outA = saturate(sampledA * saturate(in.tintColor.a));
+
+        if (borderW > 0.05 && in.borderColor.a > 0.001) {
+            float rim = smoothstep(-borderW - 0.85, -borderW * 0.35, d) * (1.0 - smoothstep(-0.35, 0.5, d));
+            float bA = rim * saturate(in.borderColor.a);
+            float compA = bA + outA * (1.0 - bA);
+            outRGB = (compA > 1e-5)
+                ? (in.borderColor.rgb * bA + outRGB * outA * (1.0 - bA)) / compA
+                : float3(0.0);
+            outA = compA;
+        }
+
+        float finalA = saturate(quadMask * outA * opacity);
+        if (finalA <= 0.001) {
+            discard_fragment();
+        }
+        return float4(outRGB, finalA);
+    }
+
+    // 0b. Transparent RGBA Sprite Fast-Path (`mediaMode > 3.5`):
     // Preserves crisp alpha transparency, supports UV sub-rects / vertical flip via `uvRect`,
     // and optional nearest-neighbor sampling (`shimmerActive > 0.5`).
     if (mediaMode > 3.5) {

@@ -437,6 +437,7 @@ struct ZeroKitCLI {
             -----------------------------------------------------------------------
             Set `ctx.theme` inside `buildScene` or on `canvasView.renderContext.theme`:
               ctx.theme = .apple        // Default calibrated macOS 26 / iOS 26 Liquid Glass
+              ctx.theme = .monochrome   // Ceramic Obsidian Dark / Opal Light monochrome neutral theme
               ctx.theme = .graphite     // Crisp neutral slate (Linear / Raycast / Xcode feel, radiusScale 0.72)
               ctx.theme = .editorial    // Warm paper & espresso ink (Notion / Craft / reading apps)
               ctx.theme = .midnightOLED // Pure #000000 OLED canvas + electric sapphire accents
@@ -444,7 +445,8 @@ struct ZeroKitCLI {
             Helpers:
               ctx.palette               // Resolved `ZeroKitPalette` (canvasBg, surface, accent, textPrimary, border, ...)
               ctx.themeRadius(14)       // Scales corner radius by `ctx.theme.radiusScale`
-              ZeroKitTheme.allPresets   // Iterate all 12 built-in presets (incl. macOS accent themes) for a live switcher
+              ZeroKitTheme.allPresets   // Iterate all 13 built-in presets (incl. monochrome + macOS accent themes) for a live switcher
+              ControlSurfaceTokens      // Optional per-token overrides on Theme or MacOSControls.draw*
             """)
         case "shaders":
             print("""

@@ -1288,8 +1288,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     @MainActor
     func testWave8ZeroKitThemeTokensAndLivePaletteSwitching() throws {
-        // 1. All 12 built-in presets (5 core + 7 macOS accent themes) resolve cleanly across Dark/Light & Accessibility
-        XCTAssertEqual(ZeroKitTheme.allPresets.count, 12)
+        // 1. All 13 built-in presets (6 core + 7 macOS accent themes) resolve cleanly across Dark/Light & Accessibility
+        XCTAssertEqual(ZeroKitTheme.allPresets.count, 13)
         for preset in ZeroKitTheme.allPresets {
             let dark = preset.resolvePalette(isLight: false)
             let light = preset.resolvePalette(isLight: true)

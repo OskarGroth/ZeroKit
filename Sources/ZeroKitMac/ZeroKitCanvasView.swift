@@ -1925,6 +1925,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             )
         }
         var scene = renderContext.finishScene()
+        renderContext.releaseFrameResources()
         lastSceneBuildMs = (CACurrentMediaTime() - tBuild0) * 1000.0
         syncBehindWindowBackdropCard(for: ctrl)
         let deferHide = syncLiveOverlayHostsIfNeeded(for: ctrl, scene: scene, synchronousTransaction: effectiveSyncPresent)
@@ -2102,6 +2103,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             )
         }
         let scene = renderContext.finishScene()
+        renderContext.releaseFrameResources()
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
@@ -3617,8 +3619,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let vpW = max(24, Float(ctx.rectPt.width - ctx.trailingInsetPt) - padX)
         let vpH = max(18, Float(ctx.rectPt.height) - padY)
         controller?.mutateActiveTextEditor { editor in
+            let displayText = ctx.isSecure ? String(repeating: "•", count: editor.text.utf16.count) : editor.text
             let updatedLayout = TextEditorLayout.compute(
-                text: editor.text,
+                text: displayText,
                 atlas: compositor.atlas,
                 role: ctx.layout.role,
                 fontSizePt: ctx.layout.fontSizePt,

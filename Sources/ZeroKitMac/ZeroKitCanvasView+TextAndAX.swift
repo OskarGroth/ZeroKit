@@ -93,6 +93,7 @@ extension ZeroKitCanvasView {
     }
 
     private var isActiveTextEditorSecure: Bool {
+        if controller?.activeTextInputContext?.isSecure == true { return true }
         guard let activeID = controller?.activeTextInputContext?.id,
               let regions = lastScene?.hitRegions else { return false }
         if let exact = regions.first(where: { $0.id == activeID }) {

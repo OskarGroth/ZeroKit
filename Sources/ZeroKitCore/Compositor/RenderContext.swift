@@ -227,6 +227,8 @@ public final class RenderContext {
     private var cutouts: [BehindWindowCutout] = []
     private var scrollEdgePocket: ScrollEdgePocketConfig?
     public private(set) var hitRegions: [HitRegion] = []
+    private var inspectorRedactedRegions: [HitRegion] = []
+    private var sensitiveRegionIDs: Set<String> = []
     public private(set) var axContainers: [AXContainer] = []
     private var scrollZones: [ScrollZone] = []
     private var scrollbars: [String: ScrollbarGeometry] = [:]
@@ -476,7 +478,7 @@ public final class RenderContext {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        let shouldApplySysAccent = (styleTransform == nil && theme.accentOverride == nil)
+        let shouldApplySysAccent = (styleTransform == nil && theme.respectsSystemAccent)
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
 
         for i in 0..<layerUI.count {
@@ -508,6 +510,8 @@ public final class RenderContext {
         stage3D = .flat
         liquidField = .empty
         hitRegions.removeAll(keepingCapacity: true)
+        inspectorRedactedRegions.removeAll(keepingCapacity: true)
+        sensitiveRegionIDs.removeAll(keepingCapacity: true)
         axContainers.removeAll(keepingCapacity: true)
         scrollZones.removeAll(keepingCapacity: true)
         scrollbars.removeAll(keepingCapacity: true)
@@ -1005,7 +1009,7 @@ public final class RenderContext {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        let shouldApplySysAccent = (activeStyleTransform == nil && theme.accentOverride == nil)
+        let shouldApplySysAccent = (activeStyleTransform == nil && theme.respectsSystemAccent)
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: base) : base
         if updateBackdropAndClear {
             backdrop.baseColor = palette.canvasBg
@@ -1128,6 +1132,19 @@ public final class RenderContext {
         let totalUI = outLayerUI.reduce(0) { $0 + $1.count }
         let totalCardCount = layerCards.reduce(0) { $0 + $1.count }
         let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
+        let redactedRects: [CGRect] = inspectorRedactedRegions.compactMap { r in
+            let bounds = r.screenBoundingRectPt
+            // For rotated regions, fail closed by redacting the full transformed bounding rect
+            // since GPU glyphs under rotated rigid bodies only apply local clip and may extend past outer screen clip.
+            let target: CGRect
+            if abs(r.bodyAngleRad) > 1e-5 {
+                target = bounds
+            } else {
+                target = r.clipRectPt.map { bounds.intersection($0) } ?? bounds
+            }
+            guard !target.isNull, target.width > 0.5, target.height > 0.5 else { return nil }
+            return target
+        }
         return RenderScene(
             viewportPt: viewportPt,
             scale: scale,
@@ -1169,8 +1186,22 @@ public final class RenderContext {
             requiresOffscreenSceneTexture: requiresOffscreenSceneTexture,
             atlasGeneration: atlas.generation,
             userPayload: userPayload,
-            retainedFrameRefs: retainedFrameRefs
+            retainedFrameRefs: retainedFrameRefs,
+            inspectorRedactedRectsPt: redactedRects,
+            inspectorRedactedRegionIDs: sensitiveRegionIDs
         )
+    }
+
+    /// Releases strong references to per-frame card textures, `retainedFrameRefs`, `userPayload`,
+    /// and external backdrop textures after `finishScene()` so aborted or idle frames never pin
+    /// `IOSurface` / `CVMetalTexture` backing objects on `RenderContext`.
+    public func releaseFrameResources() {
+        for i in 0..<layerCards.count {
+            layerCards[i].removeAll(keepingCapacity: true)
+        }
+        retainedFrameRefs.removeAll(keepingCapacity: true)
+        userPayload = nil
+        externalGlassBackdropTexture = nil
     }
 
     // MARK: - Registration Helpers
@@ -1192,7 +1223,6 @@ public final class RenderContext {
     }
 
     public func registerHit(_ region: HitRegion) {
-        guard suppressHitsDepth == 0 else { return }
         let effectiveClip: CGRect?
         if let activeClip = activeClipPt {
             if let regClip = region.clipRectPt {
@@ -1206,50 +1236,63 @@ public final class RenderContext {
         let capturedFocusLayer: RenderLayer? = region.focusRingLayer.map { resolvedLayer($0, defaultLayer: defaultFocusRingLayer) }
             ?? (subCanvasRemapToShell ? resolvedLayer(defaultFocusRingLayer, defaultLayer: defaultFocusRingLayer) : nil)
         let suppressRing = region.suppressDefaultFocusRing || activeOpacity <= 0.002
+        let resolvedRegion: HitRegion
         if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil && capturedFocusLayer == region.focusRingLayer && effectiveClip == region.clipRectPt && suppressRing == region.suppressDefaultFocusRing {
-            hitRegions.append(region)
-            return
+            resolvedRegion = region
+        } else {
+            let dx = subCanvasOffsetPt.x
+            let dy = subCanvasOffsetPt.y
+            let translatedRect = region.rectPt.offsetBy(dx: dx, dy: dy)
+            let translatedClip = effectiveClip.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
+            let translatedLocalClip = region.localClipRectPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
+            let p = subCanvasActionPrefix ?? ""
+            resolvedRegion = HitRegion(
+                id: p.isEmpty ? region.id : (p + region.id),
+                actionID: p.isEmpty ? region.actionID : (p + region.actionID),
+                rectPt: translatedRect,
+                clipRectPt: translatedClip,
+                zOrder: region.zOrder + subCanvasZOrderOffset,
+                role: region.role,
+                label: region.label,
+                value: region.value,
+                help: region.help,
+                groupID: region.groupID.map { p.isEmpty ? $0 : (p + $0) },
+                isSelected: region.isSelected,
+                isFocused: region.isFocused,
+                isEnabled: region.isEnabled,
+                isInteractive: region.isInteractive,
+                supportsContextMenu: region.supportsContextMenu,
+                supportsHoverPromotion: region.supportsHoverPromotion,
+                cursor: region.cursor,
+                carouselSectionID: region.carouselSectionID,
+                roleDescription: region.roleDescription,
+                bodyPivotPt: CGPoint(x: region.bodyPivotPt.x + dx, y: region.bodyPivotPt.y + dy),
+                bodyAngleRad: region.bodyAngleRad,
+                bodyScale: region.bodyScale,
+                localClipRectPt: translatedLocalClip,
+                focusRingCornerRadiusPt: region.focusRingCornerRadiusPt,
+                suppressDefaultFocusRing: suppressRing,
+                focusRingLayer: capturedFocusLayer,
+                focusGroupID: region.focusGroupID.map { p.isEmpty ? $0 : (p + $0) },
+                numericValue: region.numericValue,
+                numericRange: region.numericRange,
+                isExpanded: region.isExpanded,
+                isInvalid: region.isInvalid,
+                isSecure: region.isSecure,
+                redactInInspector: region.redactInInspector
+            )
         }
-        let dx = subCanvasOffsetPt.x
-        let dy = subCanvasOffsetPt.y
-        let translatedRect = region.rectPt.offsetBy(dx: dx, dy: dy)
-        let translatedClip = effectiveClip.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
-        let translatedLocalClip = region.localClipRectPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: dx, dy: dy) }
-        let p = subCanvasActionPrefix ?? ""
-        hitRegions.append(HitRegion(
-            id: p.isEmpty ? region.id : (p + region.id),
-            actionID: p.isEmpty ? region.actionID : (p + region.actionID),
-            rectPt: translatedRect,
-            clipRectPt: translatedClip,
-            zOrder: region.zOrder + subCanvasZOrderOffset,
-            role: region.role,
-            label: region.label,
-            value: region.value,
-            help: region.help,
-            groupID: region.groupID.map { p.isEmpty ? $0 : (p + $0) },
-            isSelected: region.isSelected,
-            isFocused: region.isFocused,
-            isEnabled: region.isEnabled,
-            isInteractive: region.isInteractive,
-            supportsContextMenu: region.supportsContextMenu,
-            supportsHoverPromotion: region.supportsHoverPromotion,
-            cursor: region.cursor,
-            carouselSectionID: region.carouselSectionID,
-            roleDescription: region.roleDescription,
-            bodyPivotPt: CGPoint(x: region.bodyPivotPt.x + dx, y: region.bodyPivotPt.y + dy),
-            bodyAngleRad: region.bodyAngleRad,
-            bodyScale: region.bodyScale,
-            localClipRectPt: translatedLocalClip,
-            focusRingCornerRadiusPt: region.focusRingCornerRadiusPt,
-            suppressDefaultFocusRing: suppressRing,
-            focusRingLayer: capturedFocusLayer,
-            focusGroupID: region.focusGroupID.map { p.isEmpty ? $0 : (p + $0) },
-            numericValue: region.numericValue,
-            numericRange: region.numericRange,
-            isExpanded: region.isExpanded,
-            isInvalid: region.isInvalid,
-            isSecure: region.isSecure
-        ))
+        // Track sensitive region IDs & `redactInInspector` geometry even during `withHitsDisabled`
+        // dismissal animations so visual inspector captures and click refusal guards stay fail-closed.
+        if resolvedRegion.isSecure || resolvedRegion.redactInInspector {
+            sensitiveRegionIDs.insert(resolvedRegion.id)
+            sensitiveRegionIDs.insert(resolvedRegion.actionID)
+        }
+        if resolvedRegion.redactInInspector && activeOpacity > 0.002 {
+            inspectorRedactedRegions.append(resolvedRegion)
+        }
+        guard suppressHitsDepth == 0 else { return }
+        hitRegions.append(resolvedRegion)
     }
 
     public func registerAXContainer(_ container: AXContainer) {
@@ -1336,15 +1379,17 @@ public final class RenderContext {
         let prevP = self.palette
         self.increaseContrast = increaseContrast
         self.reduceTransparency = reduceTransparency
-        self.palette = activeStyleTransform?.resolvePalette(
+        let basePalette = activeStyleTransform?.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
-        ) ?? ZeroKitPalette.resolved(
+        ) ?? theme.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        let shouldApplySysAccent = (activeStyleTransform == nil && theme.respectsSystemAccent)
+        self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: basePalette) : basePalette
         defer {
             self.increaseContrast = prevC
             self.reduceTransparency = prevT
@@ -1388,6 +1433,7 @@ public final class RenderContext {
         let glassStart = rawGlassRectsPx.count
         let cutoutStart = cutouts.count
         let hitStart = hitRegions.count
+        let redactedStart = inspectorRedactedRegions.count
 
         // Preserve any outer scoped clip in screen space so `withClip { withRigidBody(...) { ... } }`
         // clips the transformed result accurately without rotating/scaling the outer clip box.
@@ -1657,10 +1703,9 @@ public final class RenderContext {
             }
         }
 
-        if hitStart < hitRegions.count {
+        if hitStart < hitRegions.count || redactedStart < inspectorRedactedRegions.count {
             let scaleCG = CGFloat(safeScale)
-            for i in hitStart..<hitRegions.count {
-                let h = hitRegions[i]
+            func transformRegion(_ h: HitRegion) -> HitRegion {
                 let innerHasLinear = abs(h.bodyAngleRad) > 1e-5 || abs(h.bodyScale - 1.0) > 1e-4
                 let shiftedRectPt: CGRect
                 let finalPivotPt: CGPoint
@@ -1745,7 +1790,7 @@ public final class RenderContext {
                     finalClipPt = transformedClipPt
                 }
 
-                hitRegions[i] = HitRegion(
+                return HitRegion(
                     id: h.id,
                     actionID: h.actionID,
                     rectPt: shiftedRectPt,
@@ -1777,8 +1822,15 @@ public final class RenderContext {
                     numericRange: h.numericRange,
                     isExpanded: h.isExpanded,
                     isInvalid: h.isInvalid,
-                    isSecure: h.isSecure
+                    isSecure: h.isSecure,
+                    redactInInspector: h.redactInInspector
                 )
+            }
+            for i in hitStart..<hitRegions.count {
+                hitRegions[i] = transformRegion(hitRegions[i])
+            }
+            for i in redactedStart..<inspectorRedactedRegions.count {
+                inspectorRedactedRegions[i] = transformRegion(inspectorRedactedRegions[i])
             }
         }
     }
@@ -2432,6 +2484,113 @@ public final class RenderContext {
             videoYTexture: videoFrame?.yTexture,
             videoCbCrTexture: videoFrame?.cbCrTexture,
             retainedRefs: videoFrame?.retainedRefs ?? []
+        )
+        layerCards[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(cmd)
+    }
+
+    /// Draws a first-class textured rounded-rect quad directly inside the UI scene graph,
+    /// participating in `RenderLayer`, `withOrderedGroup`, `withClip`, `withOpacity`, continuous
+    /// Apple G2 squircle `radiusPt`, optional hairline `border`, and Liquid Glass refraction above it.
+    ///
+    /// Pass `retainedRefs` (e.g. `IOSurface` or `CVMetalTexture` backing objects) to hold them alive
+    /// inside Metal's `cmdBuf.addCompletedHandler` until GPU execution finishes (automatically released
+    /// immediately if a frame aborts before commit).
+    public func addTexture(
+        _ texture: MTLTexture,
+        in rectPt: CGRect,
+        radiusPt: Float = 0,
+        contentMode: TextureContentMode = .fill,
+        alphaMode: TextureAlphaMode = .premultiplied,
+        uvRect: SIMD4<Float>? = nil,
+        flipY: Bool = false,
+        nearestSampling: Bool = false,
+        tint: SIMD4<Float> = SIMD4<Float>(1, 1, 1, 1),
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        retainedRefs: [AnyObject] = [],
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        let effOpacity = opacity * activeOpacity
+        guard rectPt.width > 0.5, rectPt.height > 0.5, effOpacity > 0.002 else { return }
+        guard texture.width > 0, texture.height > 0 else { return }
+
+        var drawRect = rectPt
+        var resolvedUV: SIMD4<Float>
+        switch contentMode {
+        case .stretch:
+            resolvedUV = uvRect ?? SIMD4<Float>(0, 0, 1, 1)
+        case .fill:
+            let baseUV = uvRect ?? SIMD4<Float>(0, 0, 1, 1)
+            let uvSpanW = max(1e-4, abs(baseUV.z - baseUV.x))
+            let uvSpanH = max(1e-4, abs(baseUV.w - baseUV.y))
+            let subFill = Self.aspectFillUV(
+                mediaW: Float(texture.width) * uvSpanW,
+                mediaH: Float(texture.height) * uvSpanH,
+                targetW: Float(rectPt.width),
+                targetH: Float(rectPt.height)
+            )
+            resolvedUV = SIMD4<Float>(
+                baseUV.x + (baseUV.z - baseUV.x) * subFill.x,
+                baseUV.y + (baseUV.w - baseUV.y) * subFill.y,
+                baseUV.x + (baseUV.z - baseUV.x) * subFill.z,
+                baseUV.y + (baseUV.w - baseUV.y) * subFill.w
+            )
+        case .fit:
+            let baseUV = uvRect ?? SIMD4<Float>(0, 0, 1, 1)
+            resolvedUV = baseUV
+            let uvSpanW = max(1e-4, abs(baseUV.z - baseUV.x))
+            let uvSpanH = max(1e-4, abs(baseUV.w - baseUV.y))
+            let srcW = CGFloat(Float(texture.width) * uvSpanW)
+            let srcH = CGFloat(Float(texture.height) * uvSpanH)
+            if srcW > 0.5 && srcH > 0.5 {
+                let s = min(rectPt.width / srcW, rectPt.height / srcH)
+                let fitW = srcW * s
+                let fitH = srcH * s
+                drawRect = CGRect(
+                    x: rectPt.midX - fitW * 0.5,
+                    y: rectPt.midY - fitH * 0.5,
+                    width: fitW,
+                    height: fitH
+                )
+            }
+        }
+        if flipY {
+            resolvedUV = SIMD4<Float>(resolvedUV.x, resolvedUV.w, resolvedUV.z, resolvedUV.y)
+        }
+
+        let alphaModeCode: Float
+        switch alphaMode {
+        case .straight: alphaModeCode = 0.0
+        case .premultiplied: alphaModeCode = 1.0
+        case .opaque: alphaModeCode = 2.0
+        }
+
+        let safeRadius = radiusPt.isFinite ? max(0, radiusPt) : 0
+        let effRadius = activeStyleTransform?.transformRadius(safeRadius, rectPt: drawRect) ?? safeRadius
+        let safeBorderW = borderWidthPt.isFinite ? max(0, borderWidthPt) : 0
+        let cardBorder = activeStyleTransform?.transformCardBorder(border, borderWidthPt: safeBorderW)
+            ?? (border: border, borderWidthPt: safeBorderW)
+
+        let inst = CardInstanceGPU(
+            rect: toPx(drawRect),
+            clipRect: toClipPx(clipPt),
+            uvRect: resolvedUV,
+            borderColor: cardBorder.border,
+            tintColor: tint,
+            params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, 0, effOpacity),
+            params1: SIMD4<Float>(0, 0, 1.0, 0),
+            params2: SIMD4<Float>(6.0, 1.0, alphaModeCode, backdrop.time),
+            params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
+            params4: .zero
+        )
+        let cmd = CardDrawCommand(
+            instance: inst,
+            rgbaTexture: texture,
+            videoYTexture: nil,
+            videoCbCrTexture: nil,
+            retainedRefs: retainedRefs
         )
         layerCards[resolvedLayer(layer, defaultLayer: .cards).rawValue].append(cmd)
     }

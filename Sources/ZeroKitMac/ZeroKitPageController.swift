@@ -12,13 +12,25 @@ public struct ActiveTextInputContext {
     public let layout: TextEditorLayout
     public let multiline: Bool
     public let trailingInsetPt: CGFloat
+    public let isSecure: Bool
+    public let redactInInspector: Bool
 
-    public init(id: String, rectPt: CGRect, layout: TextEditorLayout, multiline: Bool, trailingInsetPt: CGFloat = 0) {
+    public init(
+        id: String,
+        rectPt: CGRect,
+        layout: TextEditorLayout,
+        multiline: Bool,
+        trailingInsetPt: CGFloat = 0,
+        isSecure: Bool = false,
+        redactInInspector: Bool = false
+    ) {
         self.id = id
         self.rectPt = rectPt
         self.layout = layout
         self.multiline = multiline
         self.trailingInsetPt = trailingInsetPt
+        self.isSecure = isSecure
+        self.redactInInspector = redactInInspector
     }
 }
 

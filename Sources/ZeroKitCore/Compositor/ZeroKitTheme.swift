@@ -90,10 +90,139 @@ public typealias ZeroKitOKLab = OKLab
 /// Compatibility alias for `Theme`.
 public typealias ZeroKitTheme = Theme
 
+/// Optional fine-grained surface, track, border, and foreground overrides for native control
+/// primitives. Leave any field `nil` to inherit from the active `Theme`'s resolved `ZeroKitPalette`
+/// (or calibrated macOS 27 defaults under `Theme.apple`).
+public struct ControlSurfaceTokens: Sendable, Equatable {
+    public var controlFill: SIMD4<Float>?
+    public var controlFillPressed: SIMD4<Float>?
+    public var controlFillDisabled: SIMD4<Float>?
+    public var trackOff: SIMD4<Float>?
+    public var trackOffPressed: SIMD4<Float>?
+    public var switchTrackOn: SIMD4<Float>?
+    public var switchTrackOnPressed: SIMD4<Float>?
+    public var switchTrackOff: SIMD4<Float>?
+    public var switchTrackOffPressed: SIMD4<Float>?
+    public var thumbFill: SIMD4<Float>?
+    public var thumbFillOn: SIMD4<Float>?
+    public var fieldBg: SIMD4<Float>?
+    public var fieldBorder: SIMD4<Float>?
+    public var popUpFill: SIMD4<Float>?
+    public var popUpFillOpen: SIMD4<Float>?
+    public var popUpBorder: SIMD4<Float>?
+    public var labelPrimary: SIMD4<Float>?
+    public var labelSecondary: SIMD4<Float>?
+    public var labelDisabled: SIMD4<Float>?
+    public var accent: SIMD4<Float>?
+    public var accentPressed: SIMD4<Float>?
+    public var accentDisabled: SIMD4<Float>?
+    public var accentForeground: SIMD4<Float>?
+    public var destructive: SIMD4<Float>?
+    public var destructivePressed: SIMD4<Float>?
+    public var selectionBg: SIMD4<Float>?
+    public var focusRing: SIMD4<Float>?
+    public var divider: SIMD4<Float>?
+
+    public init(
+        controlFill: SIMD4<Float>? = nil,
+        controlFillPressed: SIMD4<Float>? = nil,
+        controlFillDisabled: SIMD4<Float>? = nil,
+        trackOff: SIMD4<Float>? = nil,
+        trackOffPressed: SIMD4<Float>? = nil,
+        switchTrackOn: SIMD4<Float>? = nil,
+        switchTrackOnPressed: SIMD4<Float>? = nil,
+        switchTrackOff: SIMD4<Float>? = nil,
+        switchTrackOffPressed: SIMD4<Float>? = nil,
+        thumbFill: SIMD4<Float>? = nil,
+        thumbFillOn: SIMD4<Float>? = nil,
+        fieldBg: SIMD4<Float>? = nil,
+        fieldBorder: SIMD4<Float>? = nil,
+        popUpFill: SIMD4<Float>? = nil,
+        popUpFillOpen: SIMD4<Float>? = nil,
+        popUpBorder: SIMD4<Float>? = nil,
+        labelPrimary: SIMD4<Float>? = nil,
+        labelSecondary: SIMD4<Float>? = nil,
+        labelDisabled: SIMD4<Float>? = nil,
+        accent: SIMD4<Float>? = nil,
+        accentPressed: SIMD4<Float>? = nil,
+        accentDisabled: SIMD4<Float>? = nil,
+        accentForeground: SIMD4<Float>? = nil,
+        destructive: SIMD4<Float>? = nil,
+        destructivePressed: SIMD4<Float>? = nil,
+        selectionBg: SIMD4<Float>? = nil,
+        focusRing: SIMD4<Float>? = nil,
+        divider: SIMD4<Float>? = nil
+    ) {
+        self.controlFill = controlFill
+        self.controlFillPressed = controlFillPressed
+        self.controlFillDisabled = controlFillDisabled
+        self.trackOff = trackOff
+        self.trackOffPressed = trackOffPressed
+        self.switchTrackOn = switchTrackOn
+        self.switchTrackOnPressed = switchTrackOnPressed
+        self.switchTrackOff = switchTrackOff
+        self.switchTrackOffPressed = switchTrackOffPressed
+        self.thumbFill = thumbFill
+        self.thumbFillOn = thumbFillOn
+        self.fieldBg = fieldBg
+        self.fieldBorder = fieldBorder
+        self.popUpFill = popUpFill
+        self.popUpFillOpen = popUpFillOpen
+        self.popUpBorder = popUpBorder
+        self.labelPrimary = labelPrimary
+        self.labelSecondary = labelSecondary
+        self.labelDisabled = labelDisabled
+        self.accent = accent
+        self.accentPressed = accentPressed
+        self.accentDisabled = accentDisabled
+        self.accentForeground = accentForeground
+        self.destructive = destructive
+        self.destructivePressed = destructivePressed
+        self.selectionBg = selectionBg
+        self.focusRing = focusRing
+        self.divider = divider
+    }
+
+    /// Merges field-level overrides on top of `self` without discarding unrelated tokens.
+    public func merging(_ overrides: ControlSurfaceTokens?) -> ControlSurfaceTokens {
+        guard let o = overrides else { return self }
+        return ControlSurfaceTokens(
+            controlFill: o.controlFill ?? controlFill,
+            controlFillPressed: o.controlFillPressed ?? controlFillPressed,
+            controlFillDisabled: o.controlFillDisabled ?? controlFillDisabled,
+            trackOff: o.trackOff ?? trackOff,
+            trackOffPressed: o.trackOffPressed ?? trackOffPressed,
+            switchTrackOn: o.switchTrackOn ?? switchTrackOn,
+            switchTrackOnPressed: o.switchTrackOnPressed ?? switchTrackOnPressed,
+            switchTrackOff: o.switchTrackOff ?? switchTrackOff,
+            switchTrackOffPressed: o.switchTrackOffPressed ?? switchTrackOffPressed,
+            thumbFill: o.thumbFill ?? thumbFill,
+            thumbFillOn: o.thumbFillOn ?? thumbFillOn,
+            fieldBg: o.fieldBg ?? fieldBg,
+            fieldBorder: o.fieldBorder ?? fieldBorder,
+            popUpFill: o.popUpFill ?? popUpFill,
+            popUpFillOpen: o.popUpFillOpen ?? popUpFillOpen,
+            popUpBorder: o.popUpBorder ?? popUpBorder,
+            labelPrimary: o.labelPrimary ?? labelPrimary,
+            labelSecondary: o.labelSecondary ?? labelSecondary,
+            labelDisabled: o.labelDisabled ?? labelDisabled,
+            accent: o.accent ?? accent,
+            accentPressed: o.accentPressed ?? accentPressed,
+            accentDisabled: o.accentDisabled ?? accentDisabled,
+            accentForeground: o.accentForeground ?? accentForeground,
+            destructive: o.destructive ?? destructive,
+            destructivePressed: o.destructivePressed ?? destructivePressed,
+            selectionBg: o.selectionBg ?? selectionBg,
+            focusRing: o.focusRing ?? focusRing,
+            divider: o.divider ?? divider
+        )
+    }
+}
+
 /// Composable, pure-`ZeroKitCore` design token theme (`shadcn/ui` CSS-variables equivalent for Native Metal).
 ///
-/// Set `ctx.theme = .graphite` (or `.editorial`, `.midnightOLED`, `.highContrast`, or your own custom
-/// `Theme`) to restyle every copied blueprint and primitive consistently across Dark & Light Mode,
+/// Set `ctx.theme = .graphite` (or `.monochrome`, `.editorial`, `.midnightOLED`, `.highContrast`, or your own custom
+/// `Theme`) to restyle every component, block, and primitive consistently across Dark & Light Mode,
 /// live macOS/iOS System Accent, Increase Contrast, and Reduce Transparency — without modifying shader code.
 public struct Theme: Sendable, Equatable {
     public let id: String
@@ -107,6 +236,13 @@ public struct Theme: Sendable, Equatable {
     /// Optional custom dark/light base palettes (`nil` = use calibrated `ZeroKitPalette.resolved(...)`).
     public let darkPalette: ZeroKitPalette?
     public let lightPalette: ZeroKitPalette?
+    /// Optional explicit control surface token overrides for dark and light modes.
+    public let darkControlSurfaces: ControlSurfaceTokens?
+    public let lightControlSurfaces: ControlSurfaceTokens?
+    /// Whether live macOS/iOS System Accent (`NSColor.controlAccentColor`) should override `palette.accent`.
+    /// Defaults to `true` when `accentOverride == nil && darkPalette == nil && lightPalette == nil`
+    /// (e.g. `.apple`), and `false` for custom-palette themes like `.monochrome` that define per-appearance accents.
+    public let respectsSystemAccent: Bool
 
     public init(
         id: String,
@@ -115,7 +251,10 @@ public struct Theme: Sendable, Equatable {
         glassStrength: Float = 1.0,
         accentOverride: SIMD4<Float>? = nil,
         darkPalette: ZeroKitPalette? = nil,
-        lightPalette: ZeroKitPalette? = nil
+        lightPalette: ZeroKitPalette? = nil,
+        darkControlSurfaces: ControlSurfaceTokens? = nil,
+        lightControlSurfaces: ControlSurfaceTokens? = nil,
+        respectsSystemAccent: Bool? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -124,6 +263,29 @@ public struct Theme: Sendable, Equatable {
         self.accentOverride = accentOverride
         self.darkPalette = darkPalette
         self.lightPalette = lightPalette
+        self.darkControlSurfaces = darkControlSurfaces
+        self.lightControlSurfaces = lightControlSurfaces
+        self.respectsSystemAccent = respectsSystemAccent ?? (accentOverride == nil && darkPalette == nil && lightPalette == nil)
+    }
+
+    /// Returns the explicit `ControlSurfaceTokens` configured for the active appearance, if any.
+    public func controlSurfaces(isLight: Bool) -> ControlSurfaceTokens? {
+        isLight ? lightControlSurfaces : darkControlSurfaces
+    }
+
+    /// `true` when this theme defines custom palettes or control surfaces for the active appearance
+    /// rather than stock default macOS system appearance.
+    public func hasCustomControlAppearance(isLight: Bool) -> Bool {
+        if isLight {
+            return lightPalette != nil || lightControlSurfaces != nil
+        } else {
+            return darkPalette != nil || darkControlSurfaces != nil
+        }
+    }
+
+    /// `true` when this theme defines custom palettes or control surfaces in either appearance.
+    public var hasCustomControlAppearance: Bool {
+        darkPalette != nil || lightPalette != nil || darkControlSurfaces != nil || lightControlSurfaces != nil
     }
 
     /// WCAG 2.1 relative luminance for an sRGB color in `[0, 1]`.
@@ -239,7 +401,8 @@ public struct Theme: Sendable, Equatable {
         .amberOrange,
         .solarGold,
         .emeraldGreen,
-        .pacificTeal
+        .pacificTeal,
+        .monochrome
     ]
 
     /// Default macOS 26 / iOS 26 calibrated Apple Liquid Glass theme.
@@ -248,6 +411,53 @@ public struct Theme: Sendable, Equatable {
         displayName: "Apple Glass",
         radiusScale: 1.0,
         glassStrength: 1.0
+    )
+
+    /// Ceramic monochrome Obsidian Dark / Opal Light theme (zero chromatic noise; crisp neutral accents).
+    public static let monochrome = ZeroKitTheme(
+        id: "monochrome",
+        displayName: "Monochrome Ceramic",
+        radiusScale: 0.85,
+        glassStrength: 0.90,
+        accentOverride: nil,
+        darkPalette: ZeroKitPalette(
+            isLight: false, light: 0,
+            canvasBg:        SIMD4(0.055, 0.056, 0.060, 1.0),
+            surface:         SIMD4(0.102, 0.104, 0.110, 1.0),
+            surfaceElevated: SIMD4(0.155, 0.157, 0.165, 1.0),
+            surfaceSubtle:   SIMD4(0.080, 0.082, 0.088, 1.0),
+            border:          SIMD4(1.0, 1.0, 1.0, 0.11),
+            borderStrong:    SIMD4(1.0, 1.0, 1.0, 0.24),
+            textPrimary:     SIMD4(0.955, 0.956, 0.962, 1.0),
+            textSecondary:   SIMD4(0.680, 0.684, 0.700, 1.0),
+            textMuted:       SIMD4(0.460, 0.465, 0.482, 1.0),
+            accent:          SIMD4(0.935, 0.938, 0.948, 1.0),
+            accentSoft:      SIMD4(0.935, 0.938, 0.948, 0.16),
+            good:            SIMD4(0.24, 0.82, 0.54, 1.0),
+            warn:            SIMD4(0.96, 0.72, 0.24, 1.0),
+            danger:          SIMD4(0.95, 0.36, 0.40, 1.0),
+            glassTint:       SIMD4(0.11, 0.112, 0.118, 0.56),
+            glassBorder:     SIMD4(1.0, 1.0, 1.0, 0.15)
+        ),
+        lightPalette: ZeroKitPalette(
+            isLight: true, light: 1,
+            canvasBg:        SIMD4(0.958, 0.958, 0.962, 1.0),
+            surface:         SIMD4(0.996, 0.996, 0.998, 1.0),
+            surfaceElevated: SIMD4(1.000, 1.000, 1.000, 1.0),
+            surfaceSubtle:   SIMD4(0.922, 0.923, 0.929, 1.0),
+            border:          SIMD4(0.06, 0.06, 0.08, 0.11),
+            borderStrong:    SIMD4(0.06, 0.06, 0.08, 0.24),
+            textPrimary:     SIMD4(0.075, 0.076, 0.082, 1.0),
+            textSecondary:   SIMD4(0.340, 0.343, 0.356, 1.0),
+            textMuted:       SIMD4(0.515, 0.518, 0.532, 1.0),
+            accent:          SIMD4(0.115, 0.117, 0.126, 1.0),
+            accentSoft:      SIMD4(0.115, 0.117, 0.126, 0.12),
+            good:            SIMD4(0.10, 0.62, 0.38, 1.0),
+            warn:            SIMD4(0.82, 0.52, 0.08, 1.0),
+            danger:          SIMD4(0.84, 0.22, 0.26, 1.0),
+            glassTint:       SIMD4(0.975, 0.976, 0.980, 0.72),
+            glassBorder:     SIMD4(0.06, 0.06, 0.08, 0.14)
+        )
     )
 
     /// Crisp neutral slate pro-tool theme (Linear / Raycast / Xcode feel).
