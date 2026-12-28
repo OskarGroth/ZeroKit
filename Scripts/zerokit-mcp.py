@@ -118,6 +118,8 @@ def run_inspect(arguments: dict) -> dict:
         cmd += ["--size", str(arguments["size"])]
     if arguments.get("light"):
         cmd.append("--light")
+    if arguments.get("view"):
+        cmd += ["--view", str(arguments["view"])]
     if arguments.get("extra_args") and isinstance(arguments["extra_args"], list):
         cmd += [str(a) for a in arguments["extra_args"]]
 
@@ -216,6 +218,11 @@ TOOLS = [
                 },
                 "size": {"type": "string", "description": "Viewport size in pt, e.g. '1280x820'"},
                 "light": {"type": "boolean"},
+                "view": {
+                    "type": "string",
+                    "enum": ["full", "reading", "navigation"],
+                    "description": "Output projection verbosity: 'full' (default), 'reading' (compact controls + visible text), or 'navigation' (compact interactive controls only).",
+                },
                 "screenshot": {"type": "string", "description": "Optional output PNG path"},
                 "include_image": {
                     "type": "boolean",

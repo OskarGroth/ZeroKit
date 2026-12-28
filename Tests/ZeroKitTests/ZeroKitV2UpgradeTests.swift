@@ -3551,6 +3551,126 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
         XCTAssertFalse(badCoordsRes.allInvariantsPassed)
 
+        // 1b. Secure field redaction (including numeric values & failed-type omission),
+        // unified target refusal codes (ambiguousElement / targetCovered), and compact --view projections
+        let secCtrl = MinimalWave18InspectController()
+        secCtrl.includeSecureField = true
+        secCtrl.includeStaticLabel = true
+        let secFull = try ZeroKitAgentInspect.inspect(
+            arguments: [
+                "App", "--agent-inspect", "--size", "640x420", "--view", "full",
+                "--actions", #"[{"op":"click","id":"pin_field"},{"op":"type","text":"TopSecret99"}]"#
+            ],
+            device: device,
+            makeController: { secCtrl }
+        )
+        XCTAssertTrue(secFull.allInvariantsPassed)
+        XCTAssertEqual(secCtrl.secureEditor.text, "TopSecret99")
+        let fullJSONText = String(decoding: secFull.jsonData, as: UTF8.self)
+        XCTAssertFalse(fullJSONText.contains("TopSecret99"), "AgentInspect JSON must never leak plaintext for isSecure fields")
+        XCTAssertFalse(fullJSONText.contains("4242"), "AgentInspect JSON must not emit numericValue for isSecure fields")
+        XCTAssertFalse(secFull.finalSnapshot.scene.dumpSceneJSON().contains("TopSecret99"), "dumpSceneJSON must mask isSecure values")
+
+        // Failed type (no active editor) must omit submitted text so refused clicks before typing never leak secrets
+        let failedTypeRes = try ZeroKitAgentInspect.inspect(
+            arguments: [
+                "App", "--agent-inspect", "--size", "640x420",
+                "--actions", #"[{"op":"type","text":"LeakedPin123"}]"#
+            ],
+            device: device,
+            makeController: { MinimalWave18InspectController() }
+        )
+        XCTAssertFalse(failedTypeRes.allInvariantsPassed)
+        XCTAssertFalse(String(decoding: failedTypeRes.jsonData, as: UTF8.self).contains("LeakedPin123"), "Failed type action must omit raw text")
+
+        let secNav = try ZeroKitAgentInspect.inspect(
+            arguments: ["App", "--agent-inspect", "--size", "640x420", "--view", "navigation"],
+            device: device,
+            makeController: {
+                let c = MinimalWave18InspectController()
+                c.includeSecureField = true
+                c.includeStaticLabel = true
+                c.secureEditor.insertText("HiddenPin")
+                return c
+            }
+        )
+        let secRead = try ZeroKitAgentInspect.inspect(
+            arguments: ["App", "--agent-inspect", "--size", "640x420", "--view", "reading"],
+            device: device,
+            makeController: {
+                let c = MinimalWave18InspectController()
+                c.includeSecureField = true
+                c.includeStaticLabel = true
+                c.secureEditor.insertText("HiddenPin")
+                return c
+            }
+        )
+        XCTAssertNil(secNav.report["hitRegions"], "Compact navigation view must omit verbose hitRegions")
+        XCTAssertLessThan(secNav.jsonData.count, secFull.jsonData.count, "Compact navigation JSON must be smaller than full JSON")
+        let navRows = try XCTUnwrap(secNav.report["elements"] as? [String])
+        let readRows = try XCTUnwrap(secRead.report["elements"] as? [String])
+        XCTAssertFalse(navRows.contains(where: { $0.hasPrefix("lbl_status|") }), "Navigation view must exclude non-interactive text")
+        XCTAssertTrue(readRows.contains(where: { $0.hasPrefix("lbl_status|") }), "Reading view must include non-interactive visible text")
+        XCTAssertFalse(String(decoding: secRead.jsonData, as: UTF8.self).contains("HiddenPin"), "Compact reading view must redact secure values")
+        XCTAssertFalse(String(decoding: secRead.jsonData, as: UTF8.self).contains("4242"), "Compact reading view must omit secure numericValue")
+
+        // Duplicate target IDs & occluded targets refuse dispatch with typed refusal codes in both AgentInspect and TestHarness
+        let ambCtrl = MinimalWave18InspectController()
+        ambCtrl.includeDuplicates = true
+        ambCtrl.includeOccludedTarget = true
+        let ambInspect = try ZeroKitAgentInspect.inspect(
+            arguments: [
+                "App", "--agent-inspect", "--size", "640x420",
+                "--actions", #"[{"op":"click","id":"dup_btn"},{"op":"click","id":"occluded_btn"},{"op":"hover","id":"occluded_btn"}]"#
+            ],
+            device: device,
+            makeController: { ambCtrl }
+        )
+        XCTAssertFalse(ambInspect.allInvariantsPassed)
+        XCTAssertEqual(ambCtrl.clicks, 0, "AgentInspect must refuse dispatch for ambiguous and occluded targets")
+        XCTAssertEqual(ambCtrl.blockerClicks, 0, "AgentInspect must never click blocker_overlay when intended target is covered")
+        let ambLog = try XCTUnwrap(ambInspect.report["actionLog"] as? [[String: Any]])
+        XCTAssertEqual(ambLog[0]["errorCode"] as? String, RenderScene.AgentRefusalCode.ambiguousElement.rawValue)
+        XCTAssertEqual(ambLog[1]["errorCode"] as? String, RenderScene.AgentRefusalCode.targetCovered.rawValue)
+        XCTAssertEqual(ambLog[2]["errorCode"] as? String, RenderScene.AgentRefusalCode.targetCovered.rawValue)
+
+        let ambHarness = try ZeroKitTestHarness(controller: ambCtrl, viewportPt: CGSize(width: 640, height: 420))
+        _ = try ambHarness.renderFrame()
+        let dupClick = try ambHarness.click(id: "dup_btn")
+        XCTAssertFalse(dupClick.dispatched)
+        XCTAssertEqual(dupClick.diagnostic.refusalCode, RenderScene.AgentRefusalCode.ambiguousElement)
+        let occClick = try ambHarness.click(id: "occluded_btn")
+        XCTAssertFalse(occClick.dispatched)
+        XCTAssertEqual(occClick.diagnostic.refusalCode, RenderScene.AgentRefusalCode.targetCovered)
+        XCTAssertEqual(ambCtrl.clicks, 0, "TestHarness must refuse dispatch when target is ambiguous or occluded")
+        XCTAssertEqual(ambCtrl.blockerClicks, 0, "TestHarness must not dispatch to blocker_overlay")
+        let ambInvariants = try XCTUnwrap((ambInspect.report["invariants"] as? [String: Any])?["checks"] as? [[String: Any]])
+        let allActCheck = try XCTUnwrap(ambInvariants.first(where: { ($0["name"] as? String) == "all_actions_succeeded" }))
+        XCTAssertEqual(allActCheck["passed"] as? Bool, false, "Refused clicks must mark all_actions_succeeded as false")
+
+        // Exact Sutherland-Hodgman rotated/clipped geometry check (45-deg rotated square around (100,100))
+        let rotCornerIn = HitRegion(
+            id: "rot_in",
+            rectPt: CGRect(x: 50, y: 50, width: 100, height: 100),
+            clipRectPt: CGRect(x: 30, y: 30, width: 40, height: 40),
+            bodyPivotPt: CGPoint(x: 100, y: 100),
+            bodyAngleRad: .pi / 4
+        )
+        let rotCornerPt = RenderScene.visibleClickPoint(for: rotCornerIn, in: CGSize(width: 300, height: 300))
+        XCTAssertNotNil(rotCornerPt, "Rotated region with corner overlap inside [30,70]^2 must produce an exact interior click point")
+        if let p = rotCornerPt {
+            XCTAssertTrue(rotCornerIn.containsScreenPoint(p))
+            XCTAssertTrue(CGRect(x: 30, y: 30, width: 40, height: 40).contains(p))
+        }
+        let rotCornerMiss = HitRegion(
+            id: "rot_miss",
+            rectPt: CGRect(x: 50, y: 50, width: 100, height: 100),
+            clipRectPt: CGRect(x: 30, y: 30, width: 30, height: 30),
+            bodyPivotPt: CGPoint(x: 100, y: 100),
+            bodyAngleRad: .pi / 4
+        )
+        XCTAssertNil(RenderScene.visibleClickPoint(for: rotCornerMiss, in: CGSize(width: 300, height: 300)), "Disjoint [30,60]^2 clip on 45-deg rotated square must return nil")
+
         // 2. ShaderLibraryOverride validation throws typed error on missing entrypoint (never fatalError)
         let badOverride = ShaderLibraryOverride(
             source: ZeroKitShaderSource.source,
@@ -4141,19 +4261,79 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 @MainActor
 private final class MinimalWave18InspectController: ZeroKitPageController {
     var clicks = 0
+    var blockerClicks = 0
+    var includeSecureField = false
+    var includeStaticLabel = false
+    var includeDuplicates = false
+    var includeOccludedTarget = false
+    var secureEditor = TextEditorState(text: "")
+    var secureFocused = false
+    private var cachedAtlas: GlyphAtlas?
+
+    var activeTextInputContext: ActiveTextInputContext? {
+        guard includeSecureField, secureFocused, let atlas = cachedAtlas else { return nil }
+        let rect = CGRect(x: 40, y: 100, width: 200, height: 34)
+        let layout = TextEditorLayout.compute(
+            text: secureEditor.text,
+            atlas: atlas,
+            role: .regular,
+            fontSizePt: 13,
+            lineHeightPt: 18,
+            maxWidthPt: Float(rect.width - 16),
+            multiline: false
+        )
+        return ActiveTextInputContext(id: "pin_field", rectPt: rect, layout: layout, multiline: false)
+    }
+
+    func readActiveTextEditor() -> TextEditorState? {
+        (includeSecureField && secureFocused) ? secureEditor : nil
+    }
+
+    func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) {
+        guard includeSecureField && secureFocused else { return }
+        mutate(&secureEditor)
+    }
+
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        cachedAtlas = ctx.atlas
         ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
         ctx.registerAXContainer(AXContainer(id: "main_landmark", rectPt: CGRect(origin: .zero, size: viewportPt), role: .toolbar, label: "Main Area"))
         let btn = CGRect(x: 40, y: 40, width: 160, height: 40)
         ctx.addRect(btn, radiusPt: 10, fill: ctx.palette.accent, layer: .glassChrome)
         ctx.drawText("Ping (\(clicks))", xPt: 60, yPt: 52, role: .semibold, sizePt: 14, color: SIMD4(1, 1, 1, 1), layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "btn_ping", rectPt: btn, zOrder: 20, role: .button, label: "Ping Button", groupID: "main_landmark"))
+        if includeSecureField {
+            let pinRect = CGRect(x: 40, y: 100, width: 200, height: 34)
+            ctx.addRect(pinRect, radiusPt: 8, fill: ctx.palette.surfaceElevated, layer: .glassChrome)
+            ctx.registerHit(HitRegion(id: "pin_field", rectPt: pinRect, zOrder: 20, role: .textField, label: "PIN", value: secureEditor.text, groupID: "main_landmark", numericValue: 4242, isSecure: true))
+        }
+        if includeStaticLabel {
+            let lblRect = CGRect(x: 40, y: 150, width: 220, height: 24)
+            ctx.registerHit(HitRegion(id: "lbl_status", rectPt: lblRect, zOrder: 10, role: .staticText, label: "Ready Status", value: "Online", isInteractive: false))
+        }
+        if includeDuplicates {
+            ctx.registerHit(HitRegion(id: "dup_btn", rectPt: CGRect(x: 260, y: 40, width: 90, height: 32), zOrder: 20, role: .button, label: "Dup A"))
+            ctx.registerHit(HitRegion(id: "dup_btn", rectPt: CGRect(x: 360, y: 40, width: 90, height: 32), zOrder: 20, role: .button, label: "Dup B"))
+        }
+        if includeOccludedTarget {
+            let occ = CGRect(x: 260, y: 100, width: 140, height: 36)
+            ctx.registerHit(HitRegion(id: "occluded_btn", rectPt: occ, zOrder: 20, role: .button, label: "Hidden Button"))
+            ctx.registerHit(HitRegion(id: "blocker_overlay", rectPt: occ, zOrder: 40, role: .button, label: "Blocker"))
+        }
     }
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
-        if id == "btn_ping" { clicks += 1 }
+        if id == "btn_ping" || id == "dup_btn" || id == "occluded_btn" { clicks += 1 }
+        if id == "blocker_overlay" { blockerClicks += 1 }
+        if id == "pin_field" { secureFocused = true }
     }
-    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { false }
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        if includeSecureField && CGRect(x: 40, y: 100, width: 200, height: 34).contains(pointPt) {
+            secureFocused = true
+            return true
+        }
+        return false
+    }
     func handlePointerDrag(pointPt: CGPoint) {}
     func handlePointerUp(pointPt: CGPoint) {}
     func handleHover(id: String?, pointerPt: CGPoint?) {}

@@ -190,8 +190,35 @@ public final class TestHarness {
         } else {
             scene = try renderFrame().scene
         }
-        guard let target = scene.hitRegions.first(where: { $0.id == targetID || $0.actionID == targetID }) else {
-            let diag = RenderScene.diagnoseClick(in: scene.hitRegions, at: .zero, intendedTargetID: targetID)
+        let minZ = canvasView.activeModalMinZOrder
+        let eligibleRegions = minZ.map { mz in scene.hitRegions.filter { $0.zOrder >= mz } } ?? scene.hitRegions
+        let target: HitRegion
+        let targetIndex: Int
+        switch RenderScene.resolveTarget(in: eligibleRegions, id: targetID) {
+        case .resolved(let resolved, let idx):
+            target = resolved
+            targetIndex = idx
+        case .notFound:
+            let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: .zero, intendedTargetID: targetID)
+            return ZeroKitSyntheticClickResult(
+                targetID: targetID,
+                pointPt: .zero,
+                diagnostic: diag,
+                dispatched: false,
+                visibleFocusedIDAfterClick: canvasView.visibleFocusedElementID
+            )
+        case .ambiguous(let count, _):
+            let diag = RenderScene.GhostClickDiagnostic(
+                target: targetID,
+                pointPt: [0, 0],
+                visible: true,
+                enabled: true,
+                reachable: false,
+                actualWinner: nil,
+                interceptedBy: nil,
+                reason: "ambiguousElement",
+                candidateCount: count
+            )
             return ZeroKitSyntheticClickResult(
                 targetID: targetID,
                 pointPt: .zero,
@@ -200,10 +227,36 @@ public final class TestHarness {
                 visibleFocusedIDAfterClick: canvasView.visibleFocusedElementID
             )
         }
-        let pt = target.screenCenterPt
-        let minZ = canvasView.activeModalMinZOrder
-        let eligibleRegions = minZ.map { mz in scene.hitRegions.filter { $0.zOrder >= mz } } ?? scene.hitRegions
-        let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetID: target.id)
+        guard let pt = RenderScene.visibleClickPoint(for: target, in: scene.viewportPt) else {
+            let diag = RenderScene.GhostClickDiagnostic(
+                target: target.id,
+                pointPt: [Double(target.screenCenterPt.x), Double(target.screenCenterPt.y)],
+                visible: true,
+                enabled: target.isEnabled,
+                reachable: false,
+                actualWinner: nil,
+                interceptedBy: nil,
+                reason: "clippedOutOfViewport",
+                candidateCount: 0
+            )
+            return ZeroKitSyntheticClickResult(
+                targetID: target.id,
+                pointPt: target.screenCenterPt,
+                diagnostic: diag,
+                dispatched: false,
+                visibleFocusedIDAfterClick: canvasView.visibleFocusedElementID
+            )
+        }
+        let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetIndex: targetIndex)
+        guard diag.reachable else {
+            return ZeroKitSyntheticClickResult(
+                targetID: target.id,
+                pointPt: pt,
+                diagnostic: diag,
+                dispatched: false,
+                visibleFocusedIDAfterClick: canvasView.visibleFocusedElementID
+            )
+        }
         let dispatched = dispatchSyntheticClick(at: pt, scene: scene, clickCount: clickCount, modifiers: modifiers)
         sceneStale = true
         return ZeroKitSyntheticClickResult(
@@ -425,7 +478,9 @@ public final class TestHarness {
             return true
         }
 
-        for r in interactive {
+        for (idx, r) in scene.hitRegions.enumerated() {
+            guard r.isEnabled && r.isInteractive else { continue }
+            if let minZ, r.zOrder < minZ { continue }
             if !r.rectPt.origin.x.isFinite || !r.rectPt.origin.y.isFinite || r.rectPt.width <= 0 || r.rectPt.height <= 0 {
                 violations.append("Invalid HitRegion geometry for '\(r.id)': \(r.rectPt)")
                 continue
@@ -433,16 +488,12 @@ public final class TestHarness {
             if checkAccessibilityLabels && r.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 violations.append("Interactive HitRegion '\(r.id)' has empty accessibility label")
             }
-            if !ignoredOcclusionIDs.contains(r.id) {
-                let pt = r.screenCenterPt
-                let insideClip = r.clipRectPt.map { $0.contains(pt) } ?? true
-                let insideViewport = CGRect(origin: .zero, size: scene.viewportPt).contains(pt)
-                if insideClip && insideViewport {
-                    let diag = RenderScene.diagnoseClick(in: scene.hitRegions, at: pt, intendedTargetID: r.id)
-                    if !diag.reachable && diag.actualWinner != r.id && diag.actualWinner != r.actionID {
-                        ghostDiags.append(diag)
-                        violations.append("Ghost-click occlusion on '\(r.id)': intercepted by '\(diag.interceptedBy ?? diag.actualWinner ?? "unknown")' (\(diag.reason))")
-                    }
+            if !ignoredOcclusionIDs.contains(r.id),
+               let pt = RenderScene.visibleClickPoint(for: r, in: scene.viewportPt) {
+                let diag = RenderScene.diagnoseClick(in: scene.hitRegions, at: pt, intendedTargetIndex: idx)
+                if !diag.reachable {
+                    ghostDiags.append(diag)
+                    violations.append("Ghost-click occlusion on '\(r.id)': intercepted by '\(diag.interceptedBy ?? diag.actualWinner ?? "unknown")' (\(diag.reason))")
                 }
             }
         }
