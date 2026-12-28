@@ -397,9 +397,29 @@ public extension RenderContext {
             zOrder: zOrder,
             role: .button,
             label: title.isEmpty ? (symbol ?? id) : title,
+            isFocused: isFocused,
             isEnabled: isEnabled
         ))
         return rect
+    }
+
+    /// Returns `true` when the resolved layer for `baseLayer` renders after Pass 0 (`sceneTex`) capture
+    /// (including `withSubCanvas(remapToShell: true)` remapping `.baseChrome` -> `.shellGlassChrome`).
+    /// `.promotedCard` renders in Pass 0 when `compositePromotedCardIntoBlurPyramid == true`, so it is treated as pre-sceneTex in that mode.
+    fileprivate func isPostSceneControlLayer(_ baseLayer: RenderLayer) -> Bool {
+        let effective = resolvedLayer(baseLayer)
+        if effective == .promotedCard && compositePromotedCardIntoBlurPyramid {
+            return false
+        }
+        return effective.rawValue >= RenderLayer.glassChrome.rawValue
+    }
+
+    /// Resolves the glass overlay layer for lifted macOS 27 `LiftLayer` glass lenses so controls
+    /// inside post-sceneTex layers (`.overlay`, `.menuOverlay`, `.shellGlassChrome`, `.shellOverlay`,
+    /// `.shellMenuOverlay`, `.pageTransition`) never render their lens behind their host surface.
+    fileprivate func resolvedControlGlassLayer(baseLayer: RenderLayer, override: RenderLayer?) -> RenderLayer {
+        if let override { return override }
+        return isPostSceneControlLayer(baseLayer) ? baseLayer : .glassChrome
     }
 
     /// Native macOS 27 Toggle Switch (54x24pt continuous pill track, 32x20pt opaque white thumb at rest,
@@ -419,6 +439,7 @@ public extension RenderContext {
         differentiateWithoutColor: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
+        glassLayer: RenderLayer? = nil,
         zOrder: Int = 20
     ) -> CGRect {
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
@@ -484,8 +505,10 @@ public extension RenderContext {
         )
         let curR = Float(curRect.height * 0.5)
 
-        // 1. Opaque white thumb fades OUT on `.baseChrome` as lift rises (so sceneTex shows clean uninterrupted track!)
-        let opaqueAlpha = 1.0 - lift
+        // 1. Opaque white thumb fades OUT on `layer` as lift rises (so sceneTex shows clean uninterrupted track;
+        //    on post-sceneTex overlay layers, keep a soft frosted backing + semi-transparent lens so it never punches through a popover).
+        let isPostSceneLayer = isPostSceneControlLayer(layer)
+        let opaqueAlpha = isPostSceneLayer ? max(1.0 - lift * 0.65, 0.35) : (1.0 - lift)
         if opaqueAlpha > 0.01 {
             addSoftShadow(
                 curRect,
@@ -510,7 +533,9 @@ public extension RenderContext {
             addRect(curRect, radiusPt: curR, fill: thumbCol, border: thumbBorder, borderWidthPt: increaseContrast ? 0.75 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
 
-        // 2. Lifted clear refractive Liquid Glass `LiftLayer` lens fades IN on `.glassChrome` (post-sceneTex)!
+        // 2. Lifted clear refractive Liquid Glass `LiftLayer` lens fades IN on `targetGlassLayer` (post-sceneTex)!
+        let targetGlassLayer = resolvedControlGlassLayer(baseLayer: layer, override: glassLayer)
+        let lensOpacity = isPostSceneLayer ? (lift * 0.48) : lift
         if lift > 0.01 {
             addSoftShadow(
                 curRect,
@@ -519,15 +544,15 @@ public extension RenderContext {
                 offsetYPt: 2.0,
                 color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
                 clipPt: clipPt,
-                layer: .glassChrome
+                layer: targetGlassLayer
             )
             addClearGlassLens(
                 curRect,
                 radiusPt: curR,
                 strength: 1.0,
-                opacity: lift,
+                opacity: lensOpacity,
                 clipPt: clipPt,
-                layer: .glassChrome
+                layer: targetGlassLayer
             )
         }
 
@@ -541,6 +566,7 @@ public extension RenderContext {
             label: label ?? id,
             value: isOn ? "1" : "0",
             isSelected: isOn,
+            isFocused: isFocused,
             isEnabled: isEnabled
         ))
         return fullRect
@@ -604,6 +630,7 @@ public extension RenderContext {
             label: label,
             value: state == .on ? "1" : (state == .mixed ? "2" : "0"),
             isSelected: state == .on,
+            isFocused: isFocused,
             isEnabled: isEnabled
         ))
         return fullRect
@@ -665,6 +692,7 @@ public extension RenderContext {
             value: isSelected ? "selected" : nil,
             groupID: groupID,
             isSelected: isSelected,
+            isFocused: isFocused,
             isEnabled: isEnabled
         ))
         return fullRect
@@ -681,6 +709,7 @@ public extension RenderContext {
         animatedIndex: Float = -1, // retained for API compatibility; macOS 27 NSSegmentedControl switches directly
         hoveredIndex: Int? = nil,
         pressedIndex: Int? = nil,
+        isEnabled: Bool = true,
         isWindowActive: Bool = true,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
@@ -706,7 +735,7 @@ public extension RenderContext {
             curX += w
         }
 
-        addRect(rect, radiusPt: 6.0, fill: m.controlFill, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+        addRect(rect, radiusPt: 6.0, fill: isEnabled ? m.controlFill : m.controlFillDisabled, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
         // Subtle 1x14pt vertical dividers ONLY between two unselected segments (exact NSSegmentedControl rule!)
         for i in 1..<n {
@@ -718,7 +747,7 @@ public extension RenderContext {
         }
 
         // Pressed highlight on unselected segment during mouseDown tracking
-        if let pIdx = pressedIndex, pIdx >= 0 && pIdx < n && pIdx != selectedIndex {
+        if isEnabled, let pIdx = pressedIndex, pIdx >= 0 && pIdx < n && pIdx != selectedIndex {
             let pRect = CGRect(x: segOffsets[pIdx], y: rect.minY, width: segWidths[pIdx], height: rect.height)
             addRect(pRect, radiusPt: 6.0, fill: m.controlFillPressed, continuous: true, clipPt: clipPt, layer: layer)
         }
@@ -726,9 +755,11 @@ public extension RenderContext {
         // Selected segment capsule (macOS 27 switches instantaneously on mouseUp, brightens/darkens on press)
         let clampedSel = max(0, min(n - 1, selectedIndex))
         let selRect = CGRect(x: segOffsets[clampedSel], y: rect.minY, width: segWidths[clampedSel], height: rect.height)
-        let isSelPressed = (pressedIndex == clampedSel)
+        let isSelPressed = isEnabled && (pressedIndex == clampedSel)
         let selFill: SIMD4<Float>
-        if isWindowActive {
+        if !isEnabled {
+            selFill = m.accentBlueDisabled
+        } else if isWindowActive {
             selFill = isSelPressed ? m.accentBluePressed : m.accentBlue
         } else {
             selFill = isLightMode
@@ -741,9 +772,14 @@ public extension RenderContext {
         for (i, title) in segments.enumerated() {
             let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
             let isSel = (i == clampedSel)
-            let role: FontRole = (isSel && isWindowActive) ? .medium : .regular
+            let role: FontRole = (isSel && isWindowActive && isEnabled) ? .medium : .regular
             let textW = Float(atlas.measureWidth(text: title, role: role, sizePt: 13.0))
-            let col = (isSel && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelPrimary
+            let col: SIMD4<Float>
+            if !isEnabled {
+                col = isSel ? SIMD4<Float>(1, 1, 1, 0.65) : m.labelDisabled
+            } else {
+                col = (isSel && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelPrimary
+            }
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
             registerHit(HitRegion(
@@ -754,14 +790,15 @@ public extension RenderContext {
                 role: .tab,
                 label: title,
                 groupID: idPrefix,
-                isSelected: isSel
+                isSelected: isSel,
+                isEnabled: isEnabled
             ))
         }
         return rect
     }
 
     /// Native macOS 27 Slider (6pt continuous track, 20x16pt capsule thumb at rest, morphing into Apple's
-    /// 25x20pt cr=10.0 Liquid Glass `LiftLayer` lens while dragging, with optional 2x2pt discrete tick dots).
+    /// 26x21pt cr=10.5 Liquid Glass `LiftLayer` lens while dragging, with optional 2x2pt discrete tick dots).
     @discardableResult
     func macSlider(
         id: String,
@@ -772,13 +809,15 @@ public extension RenderContext {
         isDragging: Bool = false,
         liftProgress: Float = -1, // < 0 defaults to isDragging ? 1 : 0
         isFocused: Bool = false,
+        isEnabled: Bool = true,
         isWindowActive: Bool = true,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
+        glassLayer: RenderLayer? = nil,
         zOrder: Int = 20
     ) -> CGRect {
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
-        let v = max(0, min(1, value))
+        let v = value.isFinite ? max(0, min(1, value)) : 0
         let thumbW: CGFloat = 20.0
         let thumbH: CGFloat = 16.0
         let trackH: CGFloat = 6.0
@@ -786,18 +825,18 @@ public extension RenderContext {
         let trackRect = CGRect(x: rect.minX, y: trackY, width: rect.width, height: trackH)
 
         // Full unfilled 6pt continuous track
-        addRect(trackRect, radiusPt: 3.0, fill: m.trackOff, border: m.highContrastBorder, borderWidthPt: increaseContrast ? 0.75 : 0, continuous: true, clipPt: clipPt, layer: layer)
+        addRect(trackRect, radiusPt: 3.0, fill: isEnabled ? m.trackOff : m.controlFillDisabled, border: m.highContrastBorder, borderWidthPt: increaseContrast ? 0.75 : 0, continuous: true, clipPt: clipPt, layer: layer)
 
         // Accent filled left track up to thumb center
         let travel = max(1.0, rect.width - thumbW)
         let thumbX = rect.minX + travel * CGFloat(v)
         let fillW = max(trackH, (thumbX + thumbW * 0.5) - rect.minX)
-        let fillCol = isWindowActive ? (isDragging ? m.accentBluePressed : m.accentBlue) : m.accentBlue
+        let fillCol = !isEnabled ? m.accentBlueDisabled : (isWindowActive ? (isDragging ? m.accentBluePressed : m.accentBlue) : m.accentBlue)
         addRect(CGRect(x: rect.minX, y: trackY, width: min(rect.width, fillW), height: trackH), radiusPt: 3.0, fill: fillCol, continuous: true, clipPt: clipPt, layer: layer)
 
         // Optional discrete macOS 27 2x2pt tick dots directly beneath the 6pt track
         if tickCount >= 2 {
-            let tickA: Float = increaseContrast ? 0.65 : (isLightMode ? 0.25 : 0.42)
+            let tickA: Float = (increaseContrast ? 0.65 : (isLightMode ? 0.25 : 0.42)) * (isEnabled ? 1.0 : 0.5)
             let tickCol = isLightMode ? SIMD4<Float>(0, 0, 0, tickA) : SIMD4<Float>(1, 1, 1, tickA)
             let tickY = trackRect.maxY + 3.0
             for i in 0..<tickCount {
@@ -810,7 +849,8 @@ public extension RenderContext {
         // Rest 20x16pt capsule thumb vs macOS 27 lifted 26x21pt cr=10.5 Liquid Glass `LiftLayer` lens!
         let restThumb = CGRect(x: thumbX, y: rect.minY, width: thumbW, height: thumbH)
         let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5) // exact 26x21pt measured from live AppKit LiftLayer!
-        let lift = max(0, min(1, liftProgress >= 0 ? liftProgress : (isDragging ? 1.0 : 0.0)))
+        let rawLift = liftProgress >= 0 ? liftProgress : (isDragging ? 1.0 : 0.0)
+        let lift = isEnabled ? max(0, min(1, rawLift)) : 0
         let l = CGFloat(lift)
         let curThumb = CGRect(
             x: restThumb.minX + (liftThumb.minX - restThumb.minX) * l,
@@ -820,12 +860,14 @@ public extension RenderContext {
         )
         let curR = Float(curThumb.height * 0.5)
 
-        if isFocused && isWindowActive {
+        if isFocused && isEnabled && isWindowActive {
             addRect(curThumb.insetBy(dx: -3.0, dy: -3.0), radiusPt: curR + 3.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
         }
 
-        // Opaque white thumb fades OUT on `.baseChrome` as lift rises so sceneTex reveals the crisp 6pt track!
-        let opaqueAlpha = 1.0 - lift
+        // Opaque white thumb fades OUT on `layer` as lift rises so sceneTex reveals the crisp 6pt track
+        // (on post-sceneTex overlay layers, retain a frosted backing + semi-transparent lens to prevent popover punch-through).
+        let isPostSceneLayer = isPostSceneControlLayer(layer)
+        let opaqueAlpha = isPostSceneLayer ? max(1.0 - lift * 0.65, 0.35) : (1.0 - lift)
         if opaqueAlpha > 0.01 {
             addSoftShadow(
                 curThumb,
@@ -837,13 +879,15 @@ public extension RenderContext {
                 layer: layer
             )
             let thumbFill = isLightMode
-                ? SIMD4<Float>(1, 1, 1, 1)
-                : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+                ? SIMD4<Float>(1, 1, 1, isEnabled ? 1 : 0.92)
+                : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, isEnabled ? 1.0 : 0.72)
             let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.36 : 0.48) : .zero
             addRect(curThumb, radiusPt: curR, fill: thumbFill, border: thumbBorder, borderWidthPt: increaseContrast ? 0.85 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
 
-        // Lifted 25x20pt clear refractive Liquid Glass lens fades IN on `.glassChrome`!
+        // Lifted 26x21pt clear refractive Liquid Glass lens fades IN on `targetGlassLayer`!
+        let targetGlassLayer = resolvedControlGlassLayer(baseLayer: layer, override: glassLayer)
+        let lensOpacity = isPostSceneLayer ? (lift * 0.48) : lift
         if lift > 0.01 {
             addSoftShadow(
                 curThumb,
@@ -852,15 +896,15 @@ public extension RenderContext {
                 offsetYPt: 1.8,
                 color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
                 clipPt: clipPt,
-                layer: .glassChrome
+                layer: targetGlassLayer
             )
             addClearGlassLens(
                 curThumb,
                 radiusPt: curR,
                 strength: 1.0,
-                opacity: lift,
+                opacity: lensOpacity,
                 clipPt: clipPt,
-                layer: .glassChrome
+                layer: targetGlassLayer
             )
         }
 
@@ -872,7 +916,11 @@ public extension RenderContext {
             zOrder: zOrder,
             role: .slider,
             label: label,
-            value: String(format: "%.0f%%", v * 100)
+            value: String(format: "%.0f%%", v * 100),
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            numericValue: Double(v),
+            numericRange: 0.0...1.0
         ))
         return hitRect
     }
@@ -885,6 +933,8 @@ public extension RenderContext {
         selectedTitle: String,
         isHovered: Bool = false,
         isOpen: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
         isWindowActive: Bool = true,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
@@ -892,8 +942,13 @@ public extension RenderContext {
     ) -> CGRect {
         _ = isHovered
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        if isFocused && isEnabled && isWindowActive {
+            addRect(rect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 9.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
+        }
         let fill: SIMD4<Float>
-        if isLightMode {
+        if !isEnabled {
+            fill = m.controlFillDisabled
+        } else if isLightMode {
             fill = isOpen ? m.controlFillPressed : m.controlFill
         } else {
             fill = isOpen
@@ -904,9 +959,10 @@ public extension RenderContext {
             ? m.highContrastBorder
             : (isLightMode ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.18))
         let rimW: Float = increaseContrast ? m.highContrastBorderWidth : 0.65
+        let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         addRect(rect, radiusPt: 6.0, fill: fill, border: rim, borderWidthPt: rimW, continuous: true, clipPt: clipPt, layer: layer)
-        drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: m.labelPrimary, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
-        drawSymbol("chevron.up.chevron.down", centerXPt: Float(rect.maxX - 13.5), centerYPt: Float(rect.midY), pointSize: 10.0, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+        drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: ink, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
+        drawSymbol("chevron.up.chevron.down", centerXPt: Float(rect.maxX - 13.5), centerYPt: Float(rect.midY), pointSize: 10.0, role: .semibold, color: ink, clipPt: clipPt, layer: layer)
         registerHit(HitRegion(
             id: id,
             rectPt: rect,
@@ -914,7 +970,10 @@ public extension RenderContext {
             zOrder: zOrder,
             role: .popUpButton,
             label: "Pop-Up \(selectedTitle)",
-            value: selectedTitle
+            value: selectedTitle,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isExpanded: isOpen
         ))
         return rect
     }
@@ -926,35 +985,37 @@ public extension RenderContext {
         origin: CGPoint,
         label: String,
         pressedHalf: Int? = nil, // 1 = up, -1 = down
+        isEnabled: Bool = true,
         isWindowActive: Bool = true,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
         let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: ink, clipPt: clipPt, layer: layer)
 
         let boxRect = CGRect(x: origin.x + lblW + 8.0, y: origin.y, width: 20.0, height: 24.0)
         // Exact macOS 27 vertical pill geometry (cr = 10pt continuous!)
-        addRect(boxRect, radiusPt: 10.0, fill: m.controlFill, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
+        addRect(boxRect, radiusPt: 10.0, fill: isEnabled ? m.controlFill : m.controlFillDisabled, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
         let topHalf = CGRect(x: boxRect.minX, y: boxRect.minY, width: boxRect.width, height: 12.0)
         let botHalf = CGRect(x: boxRect.minX, y: boxRect.minY + 12.0, width: boxRect.width, height: 12.0)
-        if pressedHalf == 1 {
+        if isEnabled && pressedHalf == 1 {
             addRect(boxRect, radiusPt: 10.0, fill: m.controlFillPressed, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: topHalf.intersection(clipPt ?? topHalf), layer: layer)
-        } else if pressedHalf == -1 {
+        } else if isEnabled && pressedHalf == -1 {
             addRect(boxRect, radiusPt: 10.0, fill: m.controlFillPressed, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: botHalf.intersection(clipPt ?? botHalf), layer: layer)
         }
 
         // Exact 14x1pt horizontal center divider from macOS 27 NSStepper layer tree
         addRect(CGRect(x: boxRect.minX + 3.0, y: boxRect.minY + 11.5, width: 14.0, height: 1.0), radiusPt: 0.5, fill: m.divider, clipPt: clipPt, layer: layer)
 
-        drawSymbol("chevron.up", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.minY + 6.0), pointSize: 9.5, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
-        drawSymbol("chevron.down", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.maxY - 6.0), pointSize: 9.5, role: .semibold, color: m.labelPrimary, clipPt: clipPt, layer: layer)
+        drawSymbol("chevron.up", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.minY + 6.0), pointSize: 9.5, role: .semibold, color: ink, clipPt: clipPt, layer: layer)
+        drawSymbol("chevron.down", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.maxY - 6.0), pointSize: 9.5, role: .semibold, color: ink, clipPt: clipPt, layer: layer)
 
-        registerHit(HitRegion(id: "\(idPrefix)_inc", rectPt: topHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Increment \(label)"))
-        registerHit(HitRegion(id: "\(idPrefix)_dec", rectPt: botHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Decrement \(label)"))
+        registerHit(HitRegion(id: "\(idPrefix)_inc", rectPt: topHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Increment \(label)", isEnabled: isEnabled))
+        registerHit(HitRegion(id: "\(idPrefix)_dec", rectPt: botHalf, clipRectPt: clipPt, zOrder: zOrder, role: .button, label: "Decrement \(label)", isEnabled: isEnabled))
         return CGRect(x: origin.x, y: origin.y, width: boxRect.maxX - origin.x, height: 24.0)
     }
 
@@ -977,5 +1038,442 @@ public extension RenderContext {
             let fillW = max(h, barRect.width * CGFloat(p))
             addRect(CGRect(x: barRect.minX, y: barRect.minY, width: min(barRect.width, fillW), height: h), radiusPt: 4.0, fill: m.progressFill, clipPt: clipPt, layer: layer)
         }
+    }
+}
+
+/// Stateless and ID-keyed immediate-mode macOS 27 native control entry points.
+///
+/// All methods delegate directly to the calibrated `RenderContext.mac*` primitives (single source of truth),
+/// automatically picking up `ctx.isWindowKey`, `ctx.increaseContrast`, `ctx.reduceMotion`, and popover-safe
+/// `LiftLayer` glass layering so immediate-mode apps never need to duplicate control chrome or `addClearGlassLens`.
+public enum MacOSControls {
+
+    /// Lightweight ID-keyed spring store for immediate-mode `MacOSControls.drawSwitch` / `drawSlider` callers
+    /// that want silky 120 Hz toggle travel and `LiftLayer` glass lens inflation without owning per-control objects.
+    public final class SpringStateStore {
+        private var switchProgress: [String: Spring1D] = [:]
+        private var liftProgress: [String: Spring1D] = [:]
+
+        public init() {}
+
+        /// Resolves (or lazily seeds) the live `[0, 1]` toggle travel spring for `id`.
+        public func resolveSwitchProgress(id: String, isOn: Bool, reduceMotion: Bool = false) -> Float {
+            let target: Float = isOn ? 1.0 : 0.0
+            if var s = switchProgress[id] {
+                s.target = target
+                if reduceMotion { s.snap(to: target) }
+                switchProgress[id] = s
+                return max(0.0, min(1.0, s.value))
+            }
+            let s = Spring1D.apple(response: 0.24, dampingFraction: 0.84, initial: target, epsilon: 0.002)
+            switchProgress[id] = s
+            return max(0.0, min(1.0, s.value))
+        }
+
+        /// Resolves (or lazily seeds) the live `[0, 1]` `LiftLayer` glass-lens inflation spring for `id`.
+        public func resolveLift(id: String, isLifted: Bool, reduceMotion: Bool = false) -> Float {
+            let target: Float = isLifted ? 1.0 : 0.0
+            if var s = liftProgress[id] {
+                s.target = target
+                if reduceMotion { s.snap(to: target) }
+                liftProgress[id] = s
+                return max(0.0, min(1.0, s.value))
+            }
+            let s = Spring1D.apple(response: 0.18, dampingFraction: 0.86, initial: target, epsilon: 0.003)
+            liftProgress[id] = s
+            return max(0.0, min(1.0, s.value))
+        }
+
+        /// Steps all switch and lift springs by `dt`. Returns `true` while any spring is still animating.
+        @discardableResult
+        public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+            var moving = false
+            for key in Array(switchProgress.keys) {
+                guard var s = switchProgress[key] else { continue }
+                if reduceMotion {
+                    s.snap(to: s.target)
+                } else if s.step(dt: dt) {
+                    moving = true
+                }
+                switchProgress[key] = s
+            }
+            for key in Array(liftProgress.keys) {
+                guard var s = liftProgress[key] else { continue }
+                if reduceMotion {
+                    s.snap(to: s.target)
+                } else if s.step(dt: dt) {
+                    moving = true
+                }
+                liftProgress[key] = s
+            }
+            return moving
+        }
+
+        /// `true` when every tracked control spring is settled (0 Hz idle).
+        public var isSettled: Bool {
+            switchProgress.values.allSatisfy(\.isSettled) && liftProgress.values.allSatisfy(\.isSettled)
+        }
+
+        /// Removes cached spring state for a single control `id`.
+        public func remove(id: String) {
+            switchProgress.removeValue(forKey: id)
+            liftProgress.removeValue(forKey: id)
+        }
+
+        public func reset() {
+            switchProgress.removeAll(keepingCapacity: true)
+            liftProgress.removeAll(keepingCapacity: true)
+        }
+    }
+
+    /// Stateless immediate-mode macOS 27 push button.
+    @discardableResult
+    public static func drawPushButton(
+        into ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        title: String,
+        symbol: String? = nil,
+        style: MacPushButtonStyle = .bordered,
+        isHovered: Bool = false,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macPushButton(
+            id: id,
+            rect: rect,
+            title: title,
+            symbol: symbol,
+            style: style,
+            isHovered: isHovered,
+            isPressed: isPressed,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 toggle switch positioned by `origin` (optionally with leading `label`).
+    @discardableResult
+    public static func drawSwitch(
+        into ctx: RenderContext,
+        id: String,
+        origin: CGPoint,
+        label: String? = nil,
+        isOn: Bool,
+        progress: Float? = nil,
+        liftProgress: Float = 0,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        differentiateWithoutColor: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        glassLayer: RenderLayer? = nil,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macSwitch(
+            id: id,
+            origin: origin,
+            label: label,
+            progress: progress ?? (isOn ? 1.0 : 0.0),
+            liftProgress: liftProgress,
+            isOn: isOn,
+            isPressed: isPressed,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            differentiateWithoutColor: differentiateWithoutColor,
+            clipPt: clipPt,
+            layer: layer,
+            glassLayer: glassLayer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 toggle switch centered vertically inside `rect` (track right-aligned if wider than 54pt).
+    @discardableResult
+    public static func drawSwitch(
+        into ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        isOn: Bool,
+        progress: Float? = nil,
+        liftProgress: Float = 0,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        differentiateWithoutColor: Bool = false,
+        state: SpringStateStore? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        glassLayer: RenderLayer? = nil,
+        zOrder: Int = 20
+    ) -> CGRect {
+        let resolvedProgress = progress ?? state?.resolveSwitchProgress(id: id, isOn: isOn, reduceMotion: ctx.reduceMotion) ?? (isOn ? 1.0 : 0.0)
+        let resolvedLift = state != nil
+            ? (state!.resolveLift(id: id, isLifted: isPressed && isEnabled, reduceMotion: ctx.reduceMotion))
+            : liftProgress
+        let switchOrigin = CGPoint(
+            x: rect.width > 54.0 ? (rect.maxX - 54.0) : rect.minX,
+            y: round(rect.midY - 12.0)
+        )
+        return ctx.macSwitch(
+            id: id,
+            origin: switchOrigin,
+            label: nil,
+            progress: resolvedProgress,
+            liftProgress: resolvedLift,
+            isOn: isOn,
+            isPressed: isPressed,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            differentiateWithoutColor: differentiateWithoutColor,
+            clipPt: clipPt,
+            layer: layer,
+            glassLayer: glassLayer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 checkbox.
+    @discardableResult
+    public static func drawCheckbox(
+        into ctx: RenderContext,
+        id: String,
+        origin: CGPoint,
+        label: String,
+        state: MacCheckboxState,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macCheckbox(
+            id: id,
+            origin: origin,
+            label: label,
+            state: state,
+            isPressed: isPressed,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 radio button.
+    @discardableResult
+    public static func drawRadioButton(
+        into ctx: RenderContext,
+        id: String,
+        origin: CGPoint,
+        label: String,
+        isSelected: Bool,
+        isPressed: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        groupID: String? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macRadioButton(
+            id: id,
+            origin: origin,
+            label: label,
+            isSelected: isSelected,
+            isPressed: isPressed,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            groupID: groupID,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 segmented control.
+    @discardableResult
+    public static func drawSegmentedControl(
+        into ctx: RenderContext,
+        idPrefix: String,
+        rect: CGRect,
+        segments: [String],
+        selectedIndex: Int,
+        hoveredIndex: Int? = nil,
+        pressedIndex: Int? = nil,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macSegmentedControl(
+            idPrefix: idPrefix,
+            rect: rect,
+            segments: segments,
+            selectedIndex: selectedIndex,
+            hoveredIndex: hoveredIndex,
+            pressedIndex: pressedIndex,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 slider (optionally backed by `SpringStateStore` for automatic 120 Hz `LiftLayer` lens animation).
+    @discardableResult
+    public static func drawSlider(
+        into ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        value: Float,
+        label: String = "Slider",
+        tickCount: Int = 0,
+        isDragging: Bool = false,
+        liftProgress: Float = -1,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        state: SpringStateStore? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        glassLayer: RenderLayer? = nil,
+        zOrder: Int = 20
+    ) -> CGRect {
+        let resolvedLift: Float
+        if liftProgress >= 0 {
+            resolvedLift = liftProgress
+        } else if let state {
+            resolvedLift = state.resolveLift(id: id, isLifted: isDragging && isEnabled, reduceMotion: ctx.reduceMotion)
+        } else {
+            resolvedLift = -1
+        }
+        return ctx.macSlider(
+            id: id,
+            rect: rect,
+            value: value,
+            label: label,
+            tickCount: tickCount,
+            isDragging: isDragging,
+            liftProgress: resolvedLift,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            glassLayer: glassLayer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 pop-up button.
+    @discardableResult
+    public static func drawPopUpButton(
+        into ctx: RenderContext,
+        id: String,
+        rect: CGRect,
+        selectedTitle: String,
+        isHovered: Bool = false,
+        isOpen: Bool = false,
+        isFocused: Bool = false,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macPopUpButton(
+            id: id,
+            rect: rect,
+            selectedTitle: selectedTitle,
+            isHovered: isHovered,
+            isOpen: isOpen,
+            isFocused: isFocused,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 stepper.
+    @discardableResult
+    public static func drawStepper(
+        into ctx: RenderContext,
+        idPrefix: String,
+        origin: CGPoint,
+        label: String,
+        pressedHalf: Int? = nil,
+        isEnabled: Bool = true,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome,
+        zOrder: Int = 20
+    ) -> CGRect {
+        ctx.macStepper(
+            idPrefix: idPrefix,
+            origin: origin,
+            label: label,
+            pressedHalf: pressedHalf,
+            isEnabled: isEnabled,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 determinate progress bar.
+    public static func drawProgressBar(
+        into ctx: RenderContext,
+        rect: CGRect,
+        progress: Float,
+        isWindowActive: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .baseChrome
+    ) {
+        ctx.macProgressBar(
+            rect: rect,
+            progress: progress,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    /// Stateless immediate-mode macOS 27 indeterminate 8-spoke spinner.
+    public static func drawSpinner(
+        into ctx: RenderContext,
+        rect: CGRect,
+        phaseSeconds: Float,
+        color: SIMD4<Float>? = nil,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        ctx.addMacSpinner(rect, phaseSeconds: phaseSeconds, color: color, opacity: opacity, clipPt: clipPt, layer: layer)
     }
 }

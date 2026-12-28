@@ -343,6 +343,43 @@ public struct CompositorPassContext {
         }
     }
 
+    /// Pixel format of `activeTargetTexture` (`.bgra8Unorm` on SDR displays, `.rgba16Float` on XDR/EDR displays).
+    /// Always key custom `MTLRenderPipelineState`s and scratch textures on this format so hooks seamlessly
+    /// survive live SDR ↔ XDR display transitions.
+    public var activePixelFormat: MTLPixelFormat {
+        activeTargetTexture.pixelFormat
+    }
+
+    /// `true` when `activeTargetTexture` is half-float Extended Dynamic Range (`.rgba16Float`).
+    public var isEDR: Bool {
+        activePixelFormat == .rgba16Float
+    }
+
+    /// Creates a load/store `MTLRenderPassDescriptor` targeting `texture ?? activeTargetTexture`.
+    public func makeLoadRenderPassDescriptor(texture: MTLTexture? = nil) -> MTLRenderPassDescriptor {
+        let desc = MTLRenderPassDescriptor()
+        desc.colorAttachments[0].texture = texture ?? activeTargetTexture
+        desc.colorAttachments[0].loadAction = .load
+        desc.colorAttachments[0].storeAction = .store
+        return desc
+    }
+
+    /// Validates that a custom pipeline's compiled `colorAttachments[0].pixelFormat` matches `activePixelFormat`.
+    /// Returns `true` when compatible; in `DEBUG` builds triggers an `assertionFailure` with an actionable XDR fix hint.
+    @discardableResult
+    public func validateTargetFormat(_ pipelinePixelFormat: MTLPixelFormat, label: String = "CompositorRenderHook") -> Bool {
+        let expected = activePixelFormat
+        if pipelinePixelFormat != expected {
+            assertionFailure(
+                "ZeroKit XDR format mismatch in \(label): pipeline compiled for \(pipelinePixelFormat.rawValue) "
+                    + "but activeTargetTexture is \(expected.rawValue) (isEDR=\(isEDR)). "
+                    + "Key pipelines by ctx.activePixelFormat via CompositorFormatPipelineCache."
+            )
+            return false
+        }
+        return true
+    }
+
     /// Bucket-safe maximum UV coordinate for sampling `sceneTexture` (or `targetTexture` when `sceneTexture == nil`)
     /// without reading past `viewportPx` into 256px-bucketed VRAM padding: `(min(texSize, viewportPx) - 1) / texSize`.
     public var validMaxUV: SIMD2<Float> {
@@ -355,6 +392,151 @@ public struct CompositorPassContext {
             Float(max(0, validW - 1)) / Float(texW),
             Float(max(0, validH - 1)) / Float(texH)
         )
+    }
+}
+
+/// Thread-safe, `(MTLDevice, MTLPixelFormat)`-keyed render pipeline cache for `CompositorRenderHooks` extensions.
+///
+/// Because ZeroKit automatically uses `.rgba16Float` on XDR displays and `.bgra8Unorm` on SDR displays
+/// (and switches live when moving windows between screens), custom hooks should resolve pipelines via
+/// `cache.pipeline(for: ctx) { pixelFormat in ... }` instead of hardcoding `.bgra8Unorm`.
+/// Serializes first-time builds per `(device, pixelFormat)` so concurrent misses compile strictly once.
+public final class CompositorFormatPipelineCache: @unchecked Sendable {
+    private struct Key: Hashable {
+        let deviceID: ObjectIdentifier
+        let pixelFormat: MTLPixelFormat
+    }
+
+    private let lock = NSLock()
+    private var cache: [Key: MTLRenderPipelineState] = [:]
+
+    public init() {}
+
+    /// Returns the cached pipeline for `(device, pixelFormat)`, compiling and caching it strictly once on first request.
+    public func pipeline(
+        for pixelFormat: MTLPixelFormat,
+        device: MTLDevice,
+        build: (MTLPixelFormat) throws -> MTLRenderPipelineState
+    ) rethrows -> MTLRenderPipelineState {
+        let key = Key(deviceID: ObjectIdentifier(device as AnyObject), pixelFormat: pixelFormat)
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = cache[key] {
+            return existing
+        }
+        let built = try build(pixelFormat)
+        cache[key] = built
+        return built
+    }
+
+    /// Convenience overload keyed directly on `ctx.activeTargetTexture.device` and `ctx.activePixelFormat`.
+    public func pipeline(
+        for ctx: CompositorPassContext,
+        build: (MTLPixelFormat) throws -> MTLRenderPipelineState
+    ) rethrows -> MTLRenderPipelineState {
+        try pipeline(for: ctx.activePixelFormat, device: ctx.activeTargetTexture.device, build: build)
+    }
+
+    /// Number of cached `(device, pixelFormat)` variants currently compiled.
+    public var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache.count
+    }
+
+    /// Removes all cached pipelines.
+    public func clear() {
+        lock.lock()
+        cache.removeAll(keepingCapacity: false)
+        lock.unlock()
+    }
+}
+
+/// Thread-safe, device-, format-, and size-keyed scratch texture cache for `CompositorRenderHooks` extensions.
+///
+/// Automatically reallocates when `ctx.activePixelFormat` switches between `.bgra8Unorm` (SDR) and
+/// `.rgba16Float` (XDR), when the Metal device changes, or when the viewport resizes.
+public final class CompositorFormatTextureCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var texture: MTLTexture?
+    private var deviceID: ObjectIdentifier?
+    private var width: Int = 0
+    private var height: Int = 0
+    private var pixelFormat: MTLPixelFormat = .invalid
+    private var usage: MTLTextureUsage = []
+    private var storageMode: MTLStorageMode = .private
+
+    public init() {}
+
+    /// Returns a reusable private scratch texture matching `(device, width, height, pixelFormat, usage, storageMode)`,
+    /// reallocating only when device, dimensions, format, usage, or storage mode change.
+    public func scratchTexture(
+        device: MTLDevice,
+        width: Int,
+        height: Int,
+        pixelFormat: MTLPixelFormat,
+        usage: MTLTextureUsage = [.renderTarget, .shaderRead],
+        storageMode: MTLStorageMode = .private,
+        label: String? = nil
+    ) -> MTLTexture? {
+        let w = max(1, width)
+        let h = max(1, height)
+        let devID = ObjectIdentifier(device as AnyObject)
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = texture,
+           self.deviceID == devID,
+           self.width == w,
+           self.height == h,
+           self.pixelFormat == pixelFormat,
+           self.usage == usage,
+           self.storageMode == storageMode {
+            return existing
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: w, height: h, mipmapped: false)
+        desc.usage = usage
+        desc.storageMode = storageMode
+        guard let created = device.makeTexture(descriptor: desc) else { return nil }
+        if let label { created.label = label }
+        self.texture = created
+        self.deviceID = devID
+        self.width = w
+        self.height = h
+        self.pixelFormat = pixelFormat
+        self.usage = usage
+        self.storageMode = storageMode
+        return created
+    }
+
+    /// Convenience overload matching `ctx.activeTargetTexture`'s exact device, dimensions, and `activePixelFormat`.
+    public func scratchTexture(
+        matching ctx: CompositorPassContext,
+        usage: MTLTextureUsage = [.renderTarget, .shaderRead],
+        storageMode: MTLStorageMode = .private,
+        label: String? = nil
+    ) -> MTLTexture? {
+        let target = ctx.activeTargetTexture
+        return scratchTexture(
+            device: target.device,
+            width: target.width,
+            height: target.height,
+            pixelFormat: target.pixelFormat,
+            usage: usage,
+            storageMode: storageMode,
+            label: label
+        )
+    }
+
+    /// Releases any cached scratch texture.
+    public func clear() {
+        lock.lock()
+        texture = nil
+        deviceID = nil
+        width = 0
+        height = 0
+        pixelFormat = .invalid
+        usage = []
+        lock.unlock()
     }
 }
 

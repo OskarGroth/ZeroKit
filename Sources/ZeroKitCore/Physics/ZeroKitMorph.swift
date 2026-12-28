@@ -37,14 +37,61 @@ public final class MorphGroup {
         var lastTouchedFrame: UInt64
     }
 
-    public var response: Float
-    public var dampingFraction: Float
+    public var response: Float {
+        didSet {
+            let clamped = response.isFinite ? max(0.05, min(10.0, response)) : max(0.05, min(10.0, oldValue))
+            if response != clamped {
+                response = clamped
+            }
+            if !isBatchRetuning && response != oldValue {
+                retuneAllTracks()
+            }
+        }
+    }
+    public var dampingFraction: Float {
+        didSet {
+            let clamped = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : max(0.2, min(2.0, oldValue))
+            if dampingFraction != clamped {
+                dampingFraction = clamped
+            }
+            if !isBatchRetuning && dampingFraction != oldValue {
+                retuneAllTracks()
+            }
+        }
+    }
+    private var isBatchRetuning: Bool = false
     private var tracks: [String: Track] = [:]
     private var frameCounter: UInt64 = 0
 
     public init(response: Float = 0.28, dampingFraction: Float = 0.88) {
-        self.response = max(0.05, response)
-        self.dampingFraction = max(0.2, dampingFraction)
+        self.response = response.isFinite ? max(0.05, min(10.0, response)) : 0.28
+        self.dampingFraction = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : 0.88
+    }
+
+    /// Atomically retunes `response` and `dampingFraction` on all existing and future tracks
+    /// while preserving live position and velocity (ideal for asymmetric open/close springs).
+    public func setTiming(response: Float, dampingFraction: Float) {
+        let safeR = response.isFinite ? max(0.05, min(10.0, response)) : self.response
+        let safeD = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : self.dampingFraction
+        guard safeR != self.response || safeD != self.dampingFraction else { return }
+        isBatchRetuning = true
+        self.response = safeR
+        self.dampingFraction = safeD
+        isBatchRetuning = false
+        retuneAllTracks()
+    }
+
+    private func retuneAllTracks() {
+        for key in Array(tracks.keys) {
+            guard var t = tracks[key] else { continue }
+            t.x.retune(response: response, dampingFraction: dampingFraction)
+            t.y.retune(response: response, dampingFraction: dampingFraction)
+            t.w.retune(response: response, dampingFraction: dampingFraction)
+            t.h.retune(response: response, dampingFraction: dampingFraction)
+            t.r.retune(response: response, dampingFraction: dampingFraction)
+            t.a.retune(response: response, dampingFraction: dampingFraction)
+            tracks[key] = t
+        }
     }
 
     /// Marks the beginning of a frame so stale unused IDs can be pruned cleanly.
@@ -195,6 +242,20 @@ public final class MorphGroup {
         return (t.x.velocity, t.y.velocity, t.w.velocity, t.h.velocity, t.r.velocity, t.a.velocity)
     }
 
+    /// Returns `true` when `id` is untracked or all 6 channels (`x, y, w, h, r, a`) have settled
+    /// within both position and velocity tolerances.
+    public func isSettled(id: String) -> Bool {
+        guard let t = tracks[id] else { return true }
+        return t.x.isSettled && t.y.isSettled && t.w.isSettled && t.h.isSettled && t.r.isSettled && t.a.isSettled
+    }
+
+    /// Returns `true` when every tracked identity has settled (safe to enter 0 Hz idle).
+    public var isSettled: Bool {
+        tracks.values.allSatisfy {
+            $0.x.isSettled && $0.y.isSettled && $0.w.isSettled && $0.h.isSettled && $0.r.isSettled && $0.a.isSettled
+        }
+    }
+
     public func reset() {
         tracks.removeAll(keepingCapacity: true)
     }
@@ -285,14 +346,61 @@ public final class HeroTransition {
         }
     }
 
-    public var response: Float
-    public var dampingFraction: Float
+    public var response: Float {
+        didSet {
+            let clamped = response.isFinite ? max(0.05, min(10.0, response)) : max(0.05, min(10.0, oldValue))
+            if response != clamped {
+                response = clamped
+            }
+            if !isBatchRetuning && response != oldValue {
+                retuneAllEntries()
+            }
+        }
+    }
+    public var dampingFraction: Float {
+        didSet {
+            let clamped = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : max(0.2, min(2.0, oldValue))
+            if dampingFraction != clamped {
+                dampingFraction = clamped
+            }
+            if !isBatchRetuning && dampingFraction != oldValue {
+                retuneAllEntries()
+            }
+        }
+    }
+    private var isBatchRetuning: Bool = false
     private var entries: [String: Entry] = [:]
     private var nextLaunchOrder: UInt64 = 0
 
     public init(response: Float = 0.34, dampingFraction: Float = 0.88) {
-        self.response = max(0.05, response)
-        self.dampingFraction = max(0.2, dampingFraction)
+        self.response = response.isFinite ? max(0.05, min(10.0, response)) : 0.34
+        self.dampingFraction = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : 0.88
+    }
+
+    /// Atomically retunes `response` and `dampingFraction` on all active and future hero flights
+    /// while preserving live position and velocity.
+    public func setTiming(response: Float, dampingFraction: Float) {
+        let safeR = response.isFinite ? max(0.05, min(10.0, response)) : self.response
+        let safeD = dampingFraction.isFinite ? max(0.2, min(2.0, dampingFraction)) : self.dampingFraction
+        guard safeR != self.response || safeD != self.dampingFraction else { return }
+        isBatchRetuning = true
+        self.response = safeR
+        self.dampingFraction = safeD
+        isBatchRetuning = false
+        retuneAllEntries()
+    }
+
+    private func retuneAllEntries() {
+        for key in Array(entries.keys) {
+            guard var e = entries[key] else { continue }
+            e.progress.retune(response: response, dampingFraction: dampingFraction)
+            e.x.retune(response: response, dampingFraction: dampingFraction)
+            e.y.retune(response: response, dampingFraction: dampingFraction)
+            e.w.retune(response: response, dampingFraction: dampingFraction)
+            e.h.retune(response: response, dampingFraction: dampingFraction)
+            e.r.retune(response: response, dampingFraction: dampingFraction)
+            entries[key] = e
+        }
     }
 
     /// `true` while any flight is still animating.

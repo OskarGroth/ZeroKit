@@ -2946,7 +2946,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
         if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
-            if hit.role == .group && controller?.isWindowDragRegion(pointPt: pt) == true {
+            if activeModalMinZOrder == nil && hit.role == .group && controller?.isWindowDragRegion(pointPt: pt) == true {
                 handleWindowDragClick(with: event, pointPt: pt)
                 return
             }
@@ -2979,8 +2979,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             requestRender(immediateWake: true)
             return
         }
-        // Drag window smoothly from empty titlebar/chrome areas (with double-click maximize/minimize!)
-        if controller?.isWindowDragRegion(pointPt: pt) == true {
+        // Drag window smoothly from empty titlebar/chrome areas (never when an active modal/popover owns the window!)
+        if activeModalMinZOrder == nil && controller?.isWindowDragRegion(pointPt: pt) == true {
             handleWindowDragClick(with: event, pointPt: pt)
         }
     }
