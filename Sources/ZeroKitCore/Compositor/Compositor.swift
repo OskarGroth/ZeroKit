@@ -942,7 +942,10 @@ public final class Compositor {
         let pxW = dstTex.width
         let pxH = dstTex.height
         let dstFmt = dstTex.pixelFormat
-        let sceneFmt: MTLPixelFormat = (enableEDR || dstFmt == .rgba16Float) ? .rgba16Float : .bgra8Unorm
+        // Match intermediate sceneTex precision strictly to `dstFmt` so 8-bit headless snapshots (`encodeOffscreen`)
+        // remain bit-identical across SDR and XDR hosts regardless of `compositor.enableEDR`, while `.rgba16Float`
+        // live XDR drawables and half-float offscreen renders preserve full EDR precision end-to-end.
+        let sceneFmt: MTLPixelFormat = (dstFmt == .rgba16Float) ? .rgba16Float : .bgra8Unorm
         let res = SIMD2<Float>(Float(pxW), Float(pxH))
         guard let staging = uploadBuffers(scene: scene, slot: slot) else {
             return (0, 0, false, false)

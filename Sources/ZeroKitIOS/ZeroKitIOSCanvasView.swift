@@ -725,6 +725,15 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         compositor.atlas.beginFrame()
         let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
         let textScale = Float(max(0.85, min(2.0, UIFontMetrics.default.scaledValue(for: 17.0) / 17.0)))
+        let iosEDRHeadroom: Float = {
+            guard enableEDR else { return 1.0 }
+            #if targetEnvironment(simulator)
+            return 1.0
+            #else
+            let cur = Float(window?.screen.currentEDRHeadroom ?? 1.0)
+            return cur.isFinite ? max(1.0, cur) : 1.0
+            #endif
+        }()
         renderContext.beginFrame(
             viewportPt: bounds.size,
             scale: scale,
@@ -737,7 +746,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            edrHeadroom: iosEDRHeadroom
         )
         renderContext.activeModalMinZOrder = controller?.modalMinZOrder
         renderContext.pressedElementID = pressedHitID

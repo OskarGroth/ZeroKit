@@ -500,4 +500,95 @@ final class WindowToolbarTests: XCTestCase {
         lab.handlePointerUp(pointPt: tabPt, scene: scene)
         XCTAssertEqual(lab.windowToolbar.selectedTabID, "sound", "Embedded WindowToolbar tab click must select Sound")
     }
+
+    func testWindowToolbarAutomaticEDRRimGlintsAndCurvatureCatchlights() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        CompositorSharedResources.registerShaderOverride(nil)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        comp.enableEDR = true
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 780, height: 70)
+
+        func renderHalfFloat(isLight: Bool, headroom: Float) throws -> (rgba: [Float], width: Int, height: Int, layout: WindowToolbar.Layout) {
+            let tb = makeSampleToolbar()
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: headroom)
+            ctx.isWindowKey = true
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.baseColor = isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
+            let layout = tb.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: true)
+            let scene = ctx.finishScene()
+            let (rgba, w, h, _) = try comp.encodeOffscreenHalfFloat(scene: scene)
+            return (rgba, w, h, layout)
+        }
+
+        func maxChannel(in rgba: [Float], width: Int, height: Int, xRange: Range<Int>, yRange: Range<Int>) -> Float {
+            var m: Float = 0
+            for y in max(0, yRange.lowerBound)..<min(height, yRange.upperBound) {
+                for x in max(0, xRange.lowerBound)..<min(width, xRange.upperBound) {
+                    let off = (y * width + x) * 4
+                    m = max(m, rgba[off], rgba[off + 1], rgba[off + 2])
+                }
+            }
+            return m
+        }
+
+        // 1. SDR headroom (1.0): WindowToolbar remains strictly SDR-clamped <= 1.01
+        let sdrLight = try renderHalfFloat(isLight: true, headroom: 1.0)
+        XCTAssertLessThanOrEqual(sdrLight.rgba.max() ?? 0, 1.01, "SDR headroom (1.0) must remain strictly clamped <= 1.0")
+
+        // 2. XDR headroom (2.5): WindowToolbar automatically emits > 1.15 EDR specular glints on BOTH
+        //    the top/bottom straight rim AND the curved upper-left diagonal end-cap shoulder,
+        //    while keeping the flat pill interior strictly <= 1.02 (never washing out labels!).
+        for isLight in [true, false] {
+            let xdr = try renderHalfFloat(isLight: isLight, headroom: 2.5)
+            let cr = xdr.layout.centerRectPt
+            let rPt = cr.height * 0.5
+            // Straight top edge (middle of tab bar)
+            let topMidX = Int(cr.midX * 2)
+            let topY = Int(cr.minY * 2)
+            let topRimMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (topMidX - 10)..<(topMidX + 10), yRange: (topY - 2)..<(topY + 5))
+            // Curved upper-left diagonal shoulder (~135° around left cap center)
+            let capCX = cr.minX + rPt
+            let capCY = cr.midY
+            let diagX = Int((capCX - rPt * 0.72) * 2)
+            let diagY = Int((capCY - rPt * 0.68) * 2)
+            let diagRimMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (diagX - 5)..<(diagX + 6), yRange: (diagY - 5)..<(diagY + 6))
+            // Flat interior center (must stay SDR <= 1.02 so labels stay crisp)
+            let midY = Int(cr.midY * 2)
+            let interiorMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (topMidX - 4)..<(topMidX + 4), yRange: (midY - 2)..<(midY + 2))
+
+            let modeStr = isLight ? "Light" : "Dark"
+            XCTAssertGreaterThan(topRimMax, isLight ? 1.15 : 0.68, "\(modeStr) XDR top rim should gleam with specular lift (got \(topRimMax))")
+            XCTAssertGreaterThan(diagRimMax, isLight ? 1.32 : 1.05, "\(modeStr) XDR curved diagonal shoulder should gleam into true EDR > 1.05 (got \(diagRimMax))")
+            XCTAssertGreaterThan(diagRimMax, topRimMax + 0.05, "\(modeStr) XDR curved corner catchlight (\(diagRimMax)) must concentrate brighter than straight edge (\(topRimMax))")
+            XCTAssertLessThanOrEqual(interiorMax, 1.02, "\(modeStr) XDR pill interior must remain SDR <= 1.02 (got \(interiorMax))")
+        }
+
+        // 3. Explicit edrSpecularBoost: 0.0 must still override automatic EDR headroom and stay strictly <= 1.01
+        ctx.beginFrame(viewportPt: CGSize(width: 220, height: 100), scale: 2.0, isLightMode: true, time: 0, edrHeadroom: 2.5)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4(0.95, 0.95, 0.95, 1.0)
+        ctx.addRect(CGRect(x: 0, y: 0, width: 220, height: 100), fill: SIMD4(1, 1, 1, 1), layer: .cards)
+        ctx.addLiquidGlass(CGRect(x: 20, y: 32, width: 180, height: 36), radiusPt: 18, strength: 1.0, edrSpecularBoost: 0.0, layer: .glassChrome)
+        let clampedScene = ctx.finishScene()
+        let (clampedRGBA, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: clampedScene)
+        XCTAssertLessThanOrEqual(clampedRGBA.max() ?? 0, 1.01, "Explicit edrSpecularBoost: 0.0 must clamp <= 1.0 even when edrHeadroom == 2.5")
+
+        // 4. Deterministic 8-bit headless snapshots: encodeOffscreen must produce identical pixels
+        //    regardless of whether compositor.enableEDR is false (SDR host) or true (XDR host).
+        let snapTB = makeSampleToolbar()
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
+        ctx.isWindowKey = true
+        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.baseColor = SIMD4(1, 1, 1, 1)
+        _ = snapTB.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: true)
+        let snapScene = ctx.finishScene()
+        comp.enableEDR = false
+        let (imgSDRHost, _) = try comp.encodeOffscreen(scene: snapScene)
+        comp.enableEDR = true
+        let (imgXDRHost, _) = try comp.encodeOffscreen(scene: snapScene)
+        XCTAssertEqual(extractRGBA(imgSDRHost), extractRGBA(imgXDRHost), "8-bit headless encodeOffscreen must be bit-identical across compositor.enableEDR = false/true")
+    }
 }
