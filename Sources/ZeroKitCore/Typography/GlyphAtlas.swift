@@ -153,6 +153,8 @@ public final class GlyphAtlas {
     public private(set) var pages: [MTLTexture] = []
     public private(set) var generation: UInt64 = 1
     public private(set) var resetCount: Int = 0
+    /// Monotonic count of individual glyph bitmap uploads (`MTLTexture.replace`) performed by this atlas.
+    public private(set) var uploadCount: Int = 0
     public var systemTextScale: CGFloat = 1.0
     private let stateLock = NSLock()
     private var _symbolRasterizer: SymbolRasterizer?
@@ -1592,6 +1594,7 @@ public final class GlyphAtlas {
             withBytes: pixels,
             bytesPerRow: widthPx * bpp
         )
+        uploadCount += 1
         let inv = 1.0 / Float(page.width)
         let slot = AtlasSlot(
             pageIndex: shelf.pageIndex,

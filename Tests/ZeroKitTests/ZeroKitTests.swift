@@ -620,6 +620,64 @@ final class ZeroKitTests: XCTestCase {
         let p50 = sorted[sorted.count / 2]
         let budgetMs = (Self.ciTimeScale > 1.0 ? 12.0 : 6.0) * Self.ciTimeScale
         XCTAssertLessThan(p50, budgetMs, "2560x1600 multi-pass GPU p50 must comfortably beat 8.33ms 120Hz budget (CI paravirtualized GPU budget \(budgetMs)ms); got \(p50)ms")
+
+        // Deterministic resource-count & isolated-pool teardown contracts (zero wall-clock jitter):
+        let isoPool = try CompositorSharedResources.makeIsolated(for: dev)
+        let isoComp = Compositor(resources: isoPool)
+        let isoCtx = RenderContext(atlas: isoComp.atlas)
+
+        // Cold frame with scrollEdgePocket + glass strictly outside full 512px mip-5 support (y=400pt @ 2x = 800px > 176+512+48=736px): 1 blur pass
+        isoCtx.beginFrame(viewportPt: CGSize(width: 640, height: 600), scale: 2.0, isLightMode: false, time: 0.2)
+        isoCtx.setScrollEdgePocket(barHeightPt: 52, pocketExtentPt: 88, intensity: 1.0)
+        isoCtx.drawText("Deterministic Budget Probe", xPt: 24, yPt: 200, role: .semibold, sizePt: 14, color: SIMD4(1, 1, 1, 1), layer: .baseChrome)
+        isoCtx.addLiquidGlass(CGRect(x: 40, y: 400, width: 220, height: 54), radiusPt: 18, layer: .glassChrome)
+        let coldScene = isoCtx.finishScene()
+        let (_, mCold) = try isoComp.encodeOffscreen(scene: coldScene)
+        XCTAssertGreaterThan(mCold.atlasUploads, 0, "Cold frame must record real glyph atlas uploads")
+        XCTAssertEqual(mCold.blurPyramidPasses, 1, "Scroll pocket with glass outside 512px mip-5 support must run 1 blur pyramid")
+        XCTAssertGreaterThan(mCold.offscreenAllocatedBytes, 0)
+
+        // Re-encoding a retained scene incurs 0 glyph uploads
+        let (_, mRetained) = try isoComp.encodeOffscreen(scene: coldScene)
+        XCTAssertEqual(mRetained.atlasUploads, 0, "Re-encoding a retained scene must report 0 glyph uploads")
+
+        // Warmed steady-state frame: 0 glyph uploads, identical drawCalls, 1 blur pass
+        isoCtx.beginFrame(viewportPt: CGSize(width: 640, height: 600), scale: 2.0, isLightMode: false, time: 0.3)
+        isoCtx.setScrollEdgePocket(barHeightPt: 52, pocketExtentPt: 88, intensity: 1.0)
+        isoCtx.drawText("Deterministic Budget Probe", xPt: 24, yPt: 200, role: .semibold, sizePt: 14, color: SIMD4(1, 1, 1, 1), layer: .baseChrome)
+        isoCtx.addLiquidGlass(CGRect(x: 40, y: 400, width: 220, height: 54), radiusPt: 18, layer: .glassChrome)
+        let (_, mWarm) = try isoComp.encodeOffscreen(scene: isoCtx.finishScene())
+        XCTAssertEqual(mWarm.atlasUploads, 0, "Warmed steady-state frame must incur zero glyph uploads")
+        XCTAssertEqual(mWarm.drawCalls, mCold.drawCalls, "Steady-state draw calls must be deterministic")
+        XCTAssertEqual(mWarm.blurPyramidPasses, 1)
+
+        // Pocket-only scene (no glass chrome) also runs exactly 1 blur pass
+        isoCtx.beginFrame(viewportPt: CGSize(width: 640, height: 600), scale: 2.0, isLightMode: false, time: 0.35)
+        isoCtx.setScrollEdgePocket(barHeightPt: 52, pocketExtentPt: 88, intensity: 1.0)
+        let (_, mPocketOnly) = try isoComp.encodeOffscreen(scene: isoCtx.finishScene())
+        XCTAssertEqual(mPocketOnly.blurPyramidPasses, 1, "Pocket-only scene with no glass chrome must run 1 blur pyramid")
+
+        // Glass within 512px mip-5 support refreshes the blur pyramid (2 passes)
+        isoCtx.beginFrame(viewportPt: CGSize(width: 640, height: 600), scale: 2.0, isLightMode: false, time: 0.4)
+        isoCtx.setScrollEdgePocket(barHeightPt: 52, pocketExtentPt: 88, intensity: 1.0)
+        isoCtx.addLiquidGlass(CGRect(x: 40, y: 120, width: 220, height: 44), radiusPt: 18, layer: .glassChrome)
+        let (_, mOverlap) = try isoComp.encodeOffscreen(scene: isoCtx.finishScene())
+        XCTAssertEqual(mOverlap.blurPyramidPasses, 2, "Glass within the pocket mip-5 halo must refresh the blur pyramid")
+
+        // Empty-scissor pocket (zero extent) does not trigger a blur pyramid
+        isoCtx.beginFrame(viewportPt: CGSize(width: 640, height: 600), scale: 2.0, isLightMode: false, time: 0.5)
+        isoCtx.setScrollEdgePocket(barHeightPt: 52, pocketExtentPt: 0, intensity: 1.0)
+        let (_, mEmptyPocket) = try isoComp.encodeOffscreen(scene: isoCtx.finishScene())
+        XCTAssertEqual(mEmptyPocket.blurPyramidPasses, 0, "Zero-extent pocket must stay single-pass (0 blur passes)")
+
+        // Single-pass half-float encode accounts for its destination texture bytes and updates lastMetrics
+        isoComp.releaseOffscreenTargets()
+        XCTAssertEqual(isoComp.offscreenTargetAllocatedBytes, 0, "releaseOffscreenTargets must reclaim all compositor-owned offscreen VRAM")
+        isoCtx.beginFrame(viewportPt: CGSize(width: 128, height: 128), scale: 1.0, isLightMode: false, time: 0.6)
+        isoCtx.addRect(CGRect(x: 0, y: 0, width: 128, height: 128), fill: SIMD4(0.2, 0.3, 0.4, 1), layer: .baseChrome)
+        let (_, _, _, mHalf) = try isoComp.encodeOffscreenHalfFloat(scene: isoCtx.finishScene())
+        XCTAssertGreaterThan(mHalf.offscreenAllocatedBytes, 0, "Half-float encode must account for its destination texture allocation")
+        XCTAssertEqual(isoComp.lastMetrics.offscreenAllocatedBytes, mHalf.offscreenAllocatedBytes)
     }
 
     // 13. Real-time SDF Liquid Glass Metaball fusion & Mode-5 GPU Cubic Bezier Ribbon

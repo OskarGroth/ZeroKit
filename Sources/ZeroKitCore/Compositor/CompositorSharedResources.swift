@@ -226,6 +226,9 @@ public struct PerfMetrics: Sendable {
     public var ringBufferBytes: Int = 0
     public var cachedGlyphs: Int = 0
     public var atlasResets: Int = 0
+    public var atlasUploads: Int = 0
+    public var blurPyramidPasses: Int = 0
+    public var offscreenAllocatedBytes: Int = 0
     public var wasSubmitted: Bool = false
     public var psoArchiveLoaded: Bool = false
     public var idlePurgeCount: Int = 0
@@ -243,6 +246,9 @@ public struct PerfMetrics: Sendable {
         ringBufferBytes: Int = 0,
         cachedGlyphs: Int = 0,
         atlasResets: Int = 0,
+        atlasUploads: Int = 0,
+        blurPyramidPasses: Int = 0,
+        offscreenAllocatedBytes: Int = 0,
         wasSubmitted: Bool = false,
         psoArchiveLoaded: Bool = false,
         idlePurgeCount: Int = 0
@@ -259,6 +265,9 @@ public struct PerfMetrics: Sendable {
         self.ringBufferBytes = ringBufferBytes
         self.cachedGlyphs = cachedGlyphs
         self.atlasResets = atlasResets
+        self.atlasUploads = atlasUploads
+        self.blurPyramidPasses = blurPyramidPasses
+        self.offscreenAllocatedBytes = offscreenAllocatedBytes
         self.wasSubmitted = wasSubmitted
         self.psoArchiveLoaded = psoArchiveLoaded
         self.idlePurgeCount = idlePurgeCount
