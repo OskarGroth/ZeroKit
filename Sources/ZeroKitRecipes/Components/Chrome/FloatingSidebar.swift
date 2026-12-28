@@ -3,14 +3,15 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Blueprint 1: Floating Liquid Glass Sidebar + Content Shell (~130 LOC).
+/// Copy-and-own Chrome Component: Floating Liquid Glass Sidebar + Content Shell.
 ///
-/// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app and customize freely.
+/// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app (`zerokit add sidebar`)
+/// and customize freely.
 /// Demonstrates:
 /// - Authentic macOS 27 `sidebarGlass` floating panel with smooth 120 Hz spring collapse
 /// - `ZeroKitMorphGroup` 120 Hz gliding active-row capsule
 /// - `HitRegion` + VoiceOver AX registration + keyboard focus ring discipline
-public final class FloatingSidebarShellBlueprint {
+public final class FloatingSidebar {
     public struct NavItem: Equatable, Sendable {
         public let id: String
         public let title: String
@@ -181,3 +182,6 @@ public final class FloatingSidebarShellBlueprint {
         return true
     }
 }
+
+/// Compatibility alias for `FloatingSidebar`.
+public typealias FloatingSidebarShellBlueprint = FloatingSidebar

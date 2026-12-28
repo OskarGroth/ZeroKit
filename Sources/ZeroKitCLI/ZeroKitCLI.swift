@@ -31,10 +31,14 @@ struct ZeroKitCLI {
             printDocs(topic: args.dropFirst().first)
         case "verify":
             exit(runVerify(Array(args.dropFirst())))
+        case "components":
+            exit(runComponents(Array(args.dropFirst())))
+        case "blocks":
+            exit(runBlocks(Array(args.dropFirst())))
         case "atoms":
             exit(runAtoms(Array(args.dropFirst())))
         case "blueprints":
-            exit(runBlueprints(Array(args.dropFirst())))
+            exit(runBlocks(Array(args.dropFirst())))
         default:
             fputs("Unknown command: \(cmd)\n\n", stderr)
             printUsage()
@@ -44,18 +48,20 @@ struct ZeroKitCLI {
 
     static func printUsage() {
         print("""
-        ZeroKit CLI — shadcn/ui + Radix for Native Metal (macOS & iOS)
+        ZeroKit CLI — shadcn/ui + Base UI for Native Metal (macOS & iOS)
 
         Commands:
-          swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--blueprint <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
-          swift run zerokit add <Atom|Blueprint> [...] [<DestDir>] [--force] [--dry-run] [--json]
+          swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--block <Name|Slug>] [--theme <Preset>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--force]
+          swift run zerokit add <Component|Block> [...] [<DestDir>] [--force] [--dry-run] [--json]
           swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all tracked files in zerokit.json)
-          swift run zerokit atoms [list [--json]]
+          swift run zerokit components [list [--json]]                                (reusable controls + window chrome: button, slider, window-toolbar, sidebar…)
+          swift run zerokit blocks [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit verify [<ProjectDir>] [--json]                            (runs swift test + --agent-inspect --assert-invariants)
-          swift run zerokit blueprints [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
           swift run zerokit checklist
+
+        Compatibility aliases: `atoms` -> `components`, `blueprints` -> `blocks`, `--blueprint` -> `--block`.
         """)
     }
 
@@ -185,7 +191,8 @@ struct ZeroKitCLI {
     private static func isZeroKitRepoRoot(_ url: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: url.appendingPathComponent("Package.swift").path)
-            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Blueprints").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Blocks").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitRecipes/Components").path)
     }
 
     static func repoRootURL() -> URL {
@@ -312,13 +319,22 @@ struct ZeroKitCLI {
             checks.append(DoctorCheck(name: "ios_simulator_sdk", status: "WARN", detail: "iphonesimulator SDK not installed (macOS still builds fine)"))
         }
 
-        // 5. Blueprints & MCP wrapper
-        let bpDir = root.appendingPathComponent("Sources/ZeroKitRecipes/Blueprints")
-        let bpFiles = (try? FileManager.default.contentsOfDirectory(atPath: bpDir.path))?.filter { $0.hasSuffix(".swift") }.sorted() ?? []
+        // 5. Components, Blocks & MCP wrapper
+        let comps = discoverComponents()
+        let controlCount = comps.filter { $0.meta.category == "control" }.count
+        let chromeCount = comps.filter { $0.meta.category == "chrome" }.count
         checks.append(DoctorCheck(
-            name: "blueprints_registry",
-            status: bpFiles.isEmpty ? "WARN" : "PASS",
-            detail: "\(bpFiles.count) pure-ZeroKitCore blueprints available"
+            name: "components_registry",
+            status: (controlCount > 0 && chromeCount > 0) ? "PASS" : "WARN",
+            detail: "\(comps.count) pure-ZeroKitCore components available (\(controlCount) controls, \(chromeCount) chrome)"
+        ))
+
+        let blockDir = root.appendingPathComponent("Sources/ZeroKitRecipes/Blocks")
+        let blockFiles = (try? FileManager.default.contentsOfDirectory(atPath: blockDir.path))?.filter { $0.hasSuffix(".swift") }.sorted() ?? []
+        checks.append(DoctorCheck(
+            name: "blocks_registry",
+            status: blockFiles.isEmpty ? "WARN" : "PASS",
+            detail: "\(blockFiles.count) pure-ZeroKitCore blocks available"
         ))
 
         let mcpPath = root.appendingPathComponent("Scripts/zerokit-mcp.py").path
@@ -407,10 +423,11 @@ struct ZeroKitCLI {
               let canvas = try ZeroKitCanvasView(frame: rect)
               canvas.controller = myController
 
-            Copy-and-own pure-ZeroKitCore blueprints (`shadcn` workflow):
-              swift run zerokit init MyApp ./MyApp --blueprint whiteboard --theme graphite
-              swift run zerokit add whiteboard ./MyApp/Sources/MyApp/Blueprints
-              swift run zerokit blueprints list --json
+            Copy-and-own pure-ZeroKitCore components & blocks (`shadcn` workflow):
+              swift run zerokit init MyApp ./MyApp --block whiteboard --theme graphite
+              swift run zerokit add button window-toolbar sidebar ./MyApp/Sources/MyApp/Components
+              swift run zerokit components list --json
+              swift run zerokit blocks list --json
             Topics:
               swift run zerokit docs themes | shaders | input | testing | invariants | edr
             """)

@@ -1,0 +1,397 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Metal
+import UniformTypeIdentifiers
+import XCTest
+@testable import ZeroKitCore
+@testable import ZeroKitMac
+@testable import ZeroKitRecipes
+
+final class WindowToolbarTests: XCTestCase {
+    private func makeSampleToolbar() -> WindowToolbar {
+        WindowToolbar(
+            leadingGroups: [
+                .single(.init(id: "tb_sidebar", symbol: "sidebar.left", label: "Toggle Sidebar", isToggle: true))
+            ],
+            center: .tabs([
+                .init(id: "displays", title: "Displays"),
+                .init(id: "playback", title: "Playback"),
+                .init(id: "sound", title: "Sound"),
+                .init(id: "content", title: "Content")
+            ]),
+            trailingGroups: [
+                .init(id: "tb_actions", items: [
+                    .init(id: "tb_share", symbol: "square.and.arrow.up", label: "Share"),
+                    .init(id: "tb_search", symbol: "magnifyingglass", label: "Search")
+                ])
+            ],
+            selectedTabID: "displays"
+        )
+    }
+
+    private func extractRGBA(_ img: CGImage) -> [UInt8] {
+        var rgba = [UInt8](repeating: 0, count: img.width * img.height * 4)
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        rgba.withUnsafeMutableBytes { ptr in
+            if let c = CGContext(
+                data: ptr.baseAddress,
+                width: img.width,
+                height: img.height,
+                bitsPerComponent: 8,
+                bytesPerRow: img.width * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) {
+                c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+            }
+        }
+        return rgba
+    }
+
+    private func savePNG(_ img: CGImage, to path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, img, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    func testWindowToolbarLayoutOverflowSanitizationHitShieldAndZeroHzSettle() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let toolbar = makeSampleToolbar()
+        let vp = CGSize(width: 780, height: 120)
+
+        // Compatibility alias check
+        let _: WindowToolbarBlueprint = toolbar
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
+        ctx.isWindowKey = true
+        // Register an underlying content row at zOrder 10 to verify the toolbar hit shield blocks click-through
+        ctx.registerHit(HitRegion(id: "under_row", rectPt: CGRect(x: 0, y: 0, width: 780, height: 60), zOrder: 10, role: .button, label: "Row"))
+        let layout = toolbar.draw(
+            into: ctx,
+            viewportPt: vp,
+            hoveredID: "toolbar.tab.playback",
+            focusedID: "toolbar.tab.displays",
+            scrollOffsetY: 32,
+            reduceMotion: false
+        )
+        let scene = ctx.finishScene()
+
+        XCTAssertEqual(layout.barRectPt, CGRect(x: 0, y: 0, width: 780, height: 52))
+        XCTAssertEqual(layout.contentTopInsetPt, 52)
+        XCTAssertEqual(layout.leadingGroupRectsPt.count, 1)
+        XCTAssertEqual(layout.trailingGroupRectsPt.count, 1)
+        XCTAssertGreaterThan(layout.centerRectPt.width, 200)
+
+        // Background hit shield prevents click-through on open toolbar whitespace while allowing window drag
+        let openPt = CGPoint(x: layout.leadingGroupRectsPt[0].maxX + 24, y: 26)
+        let openHit = scene.hitTest(pointPt: openPt)
+        XCTAssertEqual(openHit?.id, "window_toolbar_bg")
+        XCTAssertEqual(openHit?.role, .group)
+        XCTAssertTrue(toolbar.isWindowDragRegion(pointPt: openPt), "Open toolbar whitespace must be draggable")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: 24, y: 26)), "Traffic lights must not be window drag region")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: layout.leadingGroupRectsPt[0].midX, y: 26)), "Leading button must not be drag region")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: layout.centerRectPt.midX, y: 26)), "Center tab bar must not be drag region")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: layout.trailingGroupRectsPt[0].midX, y: 26)), "Trailing group must not be drag region")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: 200, y: 80)), "Below toolbar band must not be drag region")
+        XCTAssertFalse(toolbar.isWindowDragRegion(pointPt: CGPoint(x: CGFloat.nan, y: 26)), "NaN pointer must return false")
+
+        // Stable toggle AXRole across selected == false and selected == true
+        XCTAssertEqual(scene.hitRegions.first(where: { $0.id == "tb_sidebar" })?.role, .toggle)
+        toolbar.leadingGroups[0].items[0].isSelected = true
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.016)
+        ctx.isWindowKey = false
+        _ = toolbar.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: "tb_sidebar", scrollOffsetY: 0)
+        let inactiveScene = ctx.finishScene()
+        XCTAssertEqual(inactiveScene.hitRegions.first(where: { $0.id == "tb_sidebar" })?.role, .toggle)
+        XCTAssertEqual(inactiveScene.hitRegions.first(where: { $0.id == "tb_sidebar" })?.isFocused, false, "Inactive window buttons must suppress keyboard focus ring")
+
+        // Scroll-edge pocket engaged when scrollOffsetY > 0.5, off at 0
+        XCTAssertGreaterThan(scene.scrollEdgePocket?.intensity ?? 0, 0.9)
+        XCTAssertEqual(inactiveScene.scrollEdgePocket?.intensity ?? 0, 0)
+
+        // Semantic AX toolbar container + hit regions
+        XCTAssertTrue(scene.axContainers.contains(where: { $0.id == "window_toolbar" && $0.role == .toolbar }))
+        let tabHits = scene.hitRegions.filter { $0.role == .tab }
+        XCTAssertEqual(tabHits.count, 4)
+        XCTAssertTrue(tabHits.first(where: { $0.id == "toolbar.tab.displays" })?.isSelected == true)
+        XCTAssertTrue(tabHits.first(where: { $0.id == "toolbar.tab.displays" })?.isFocused == true)
+
+        // Tab action + real spring motion (must animate for >= 1 frame, then settle to 0 Hz idle)
+        XCTAssertTrue(toolbar.handleAction(id: "toolbar.tab.sound"))
+        XCTAssertEqual(toolbar.selectedTabID, "sound")
+        XCTAssertFalse(toolbar.handleAction(id: "tb_sidebar"))
+
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.032, reduceMotion: false)
+        ctx.isWindowKey = true
+        _ = toolbar.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, scrollOffsetY: 0, reduceMotion: false)
+        _ = ctx.finishScene()
+
+        var activeFrames = 0
+        var settled = false
+        for _ in 0..<240 {
+            if toolbar.step(dt: 1.0 / 120.0) {
+                activeFrames += 1
+            } else {
+                settled = true
+                break
+            }
+        }
+        XCTAssertGreaterThan(activeFrames, 1, "Tab selection spring must actually animate across frames when reduceMotion is false")
+        XCTAssertTrue(settled, "WindowToolbar gliding tab pill spring must settle to 0 Hz idle")
+
+        // Deterministic overflow & exact expected visibility/collapse across aggressive narrow widths (440, 310, 210, 140 pt)
+        let narrowExpectations: [(width: CGFloat, leadCount: Int, hasCenter: Bool, trailCount: Int)] = [
+            (440, 1, true, 1),
+            (310, 1, false, 1),
+            (210, 1, false, 0),
+            (140, 0, false, 0)
+        ]
+        for exp in narrowExpectations {
+            let narrowVP = CGSize(width: exp.width, height: 120)
+            ctx.beginFrame(viewportPt: narrowVP, scale: 2.0, isLightMode: false, time: 0)
+            let nl = toolbar.draw(into: ctx, viewportPt: narrowVP, hoveredID: nil, focusedID: nil)
+            _ = ctx.finishScene()
+
+            XCTAssertEqual(nl.leadingGroupRectsPt.count, exp.leadCount, "Unexpected leading count at width \(exp.width)")
+            XCTAssertEqual(nl.centerRectPt.width > 0, exp.hasCenter, "Unexpected center visibility at width \(exp.width)")
+            XCTAssertEqual(nl.trailingGroupRectsPt.count, exp.trailCount, "Unexpected trailing count at width \(exp.width)")
+
+            for r in nl.interactiveRectsPt {
+                XCTAssertTrue(r.minX.isFinite && r.width > 0 && r.height > 0, "Rect \(r) must be finite and positive at width \(exp.width)")
+                XCTAssertGreaterThanOrEqual(r.minX, nl.trafficLightReservePt.maxX - 0.5, "No toolbar capsule may intrude into traffic lights at width \(exp.width)")
+                XCTAssertLessThanOrEqual(r.maxX, exp.width + 0.5, "No toolbar capsule may exceed viewport at width \(exp.width)")
+            }
+            for i in 0..<nl.interactiveRectsPt.count {
+                for j in (i + 1)..<nl.interactiveRectsPt.count {
+                    XCTAssertFalse(nl.interactiveRectsPt[i].intersects(nl.interactiveRectsPt[j]),
+                                   "Toolbar capsules \(nl.interactiveRectsPt[i]) and \(nl.interactiveRectsPt[j]) must never overlap at width \(exp.width)")
+                }
+            }
+        }
+
+        // Context-only Reduce Motion snaps immediately without animating
+        let rmTB = makeSampleToolbar()
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0, reduceMotion: true)
+        _ = rmTB.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: false)
+        _ = ctx.finishScene()
+        XCTAssertTrue(rmTB.handleAction(id: "toolbar.tab.content"))
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.016, reduceMotion: true)
+        _ = rmTB.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: false)
+        _ = ctx.finishScene()
+        XCTAssertFalse(rmTB.step(dt: 1.0 / 120.0), "ctx.reduceMotion == true must snap tab pill immediately to 0 Hz idle")
+
+        // Invalid selectedTabID normalizes to first tab even when narrow viewport collapses center tabs
+        let collapsedTB = makeSampleToolbar()
+        collapsedTB.selectedTabID = "missing_tab"
+        ctx.beginFrame(viewportPt: CGSize(width: 210, height: 120), scale: 2.0, isLightMode: true, time: 0)
+        let colLayout = collapsedTB.draw(into: ctx, viewportPt: CGSize(width: 210, height: 120), hoveredID: nil, focusedID: nil)
+        _ = ctx.finishScene()
+        XCTAssertEqual(colLayout.centerRectPt, .zero)
+        XCTAssertEqual(collapsedTB.selectedTabID, "displays", "Invalid selectedTabID must normalize even when collapsed")
+
+        // Fractional viewport / clearance / zero-spacing trailing-group boundary check (must never overlap by 1pt)
+        let fracTB = WindowToolbar(
+            leadingGroups: [],
+            center: .empty,
+            trailingGroups: [
+                .single(.init(id: "t1", symbol: "square.and.arrow.up", label: "Share")),
+                .single(.init(id: "t2", symbol: "magnifyingglass", label: "Search"))
+            ]
+        )
+        fracTB.trafficLightClearancePt = 16.25
+        fracTB.trailingMarginPt = 14.0
+        fracTB.groupSpacingPt = 0.0
+        ctx.beginFrame(viewportPt: CGSize(width: 102.25, height: 60), scale: 2.0, isLightMode: true, time: 0)
+        let fracLayout = fracTB.draw(into: ctx, viewportPt: CGSize(width: 102.25, height: 60), hoveredID: nil, focusedID: nil)
+        _ = ctx.finishScene()
+        for i in 0..<fracLayout.trailingGroupRectsPt.count {
+            for j in (i + 1)..<fracLayout.trailingGroupRectsPt.count {
+                XCTAssertFalse(fracLayout.trailingGroupRectsPt[i].intersects(fracLayout.trailingGroupRectsPt[j]),
+                               "Fractional trailing groups must never overlap: \(fracLayout.trailingGroupRectsPt)")
+            }
+        }
+
+        // Pathological / non-finite public geometry sanitization (including ultra-short 16pt viewport!)
+        let badTB = makeSampleToolbar()
+        badTB.selectedTabID = "nonexistent_tab"
+        badTB.barHeightPt = .infinity
+        badTB.controlHeightPt = 6
+        badTB.trafficLightClearancePt = .nan
+        badTB.trailingMarginPt = -50
+        badTB.groupSpacingPt = .infinity
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 16), scale: 2.0, isLightMode: true, time: 0)
+        let shortLayout = badTB.draw(into: ctx, viewportPt: CGSize(width: 300, height: 16), hoveredID: nil, focusedID: nil, scrollOffsetY: .infinity)
+        let shortScene = ctx.finishScene()
+        XCTAssertLessThanOrEqual(shortLayout.barRectPt.height, 16.0, "Toolbar bar height must never exceed viewport height")
+        XCTAssertEqual(badTB.selectedTabID, "displays", "Invalid selectedTabID must normalize to first tab")
+        XCTAssertEqual(shortScene.scrollEdgePocket?.intensity ?? 0, 0, "Infinite scrollOffsetY must sanitize to 0")
+        let _ = try comp.encodeOffscreen(scene: shortScene) // Must encode without trapping!
+    }
+
+    func testWindowToolbarMacOS27PixelCalibrationLightAndDarkActiveAndInactive() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        CompositorSharedResources.registerShaderOverride(nil)
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 780, height: 70)
+        let dumpDir = ProcessInfo.processInfo.environment["ZEROKIT_TOOLBAR_DUMP_DIR"]
+
+        func renderCase(
+            name: String,
+            isLight: Bool,
+            isKey: Bool,
+            hoveredID: String? = nil,
+            pressedID: String? = nil,
+            focusedID: String? = nil,
+            colorful: Bool = false,
+            reduceTransparency: Bool = false,
+            increaseContrast: Bool = false
+        ) throws -> (bytes: [UInt8], width: Int, layout: WindowToolbar.Layout) {
+            let tb = makeSampleToolbar()
+            ctx.beginFrame(
+                viewportPt: vp,
+                scale: 2.0,
+                isLightMode: isLight,
+                time: 0,
+                reduceTransparency: reduceTransparency,
+                increaseContrast: increaseContrast
+            )
+            ctx.isWindowKey = isKey
+            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.baseColor = isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
+            if colorful {
+                let cols: [SIMD4<Float>] = [
+                    SIMD4(0.14, 0.48, 0.96, 1),
+                    SIMD4(0.92, 0.28, 0.52, 1),
+                    SIMD4(0.98, 0.72, 0.18, 1),
+                    SIMD4(0.16, 0.78, 0.48, 1)
+                ]
+                let sw = vp.width / CGFloat(cols.count)
+                for (i, c) in cols.enumerated() {
+                    ctx.addRect(CGRect(x: CGFloat(i) * sw, y: 0, width: sw + 1, height: vp.height), fill: c, layer: .baseChrome)
+                }
+            }
+            let layout = tb.draw(
+                into: ctx,
+                viewportPt: vp,
+                hoveredID: hoveredID,
+                focusedID: focusedID,
+                pressedID: pressedID,
+                reduceMotion: true
+            )
+            let scene = ctx.finishScene()
+            let (img, _) = try comp.encodeOffscreen(scene: scene)
+            if let dumpDir {
+                try? FileManager.default.createDirectory(atPath: dumpDir, withIntermediateDirectories: true)
+                savePNG(img, to: "\(dumpDir)/\(name).png")
+            }
+            return (extractRGBA(img), img.width, layout)
+        }
+
+        func meanRGB(_ bytes: [UInt8], width: Int, xRange: Range<Int>, yRange: Range<Int>) -> (r: Double, g: Double, b: Double, l: Double) {
+            var sr = 0.0, sg = 0.0, sb = 0.0
+            var n = 0
+            for y in yRange {
+                for x in xRange {
+                    let off = (y * width + x) * 4
+                    sr += Double(bytes[off])
+                    sg += Double(bytes[off + 1])
+                    sb += Double(bytes[off + 2])
+                    n += 1
+                }
+            }
+            let d = Double(max(1, n))
+            let r = sr / d, g = sg / d, b = sb / d
+            return (r, g, b, (r + g + b) / 3.0)
+        }
+
+        // Light Mode suite
+        let lightActive = try renderCase(name: "zk_light_active_resting", isLight: true, isKey: true)
+        let lightHovered = try renderCase(name: "zk_light_active_hovered", isLight: true, isKey: true, hoveredID: "toolbar.tab.playback")
+        let lightPressed = try renderCase(name: "zk_light_active_pressed", isLight: true, isKey: true, pressedID: "tb_sidebar")
+        let lightFocused = try renderCase(name: "zk_light_active_focused", isLight: true, isKey: true, focusedID: "toolbar.tab.displays")
+        let lightColorful = try renderCase(name: "zk_light_active_colorful", isLight: true, isKey: true, colorful: true)
+        let lightRT = try renderCase(name: "zk_light_reduce_transparency", isLight: true, isKey: true, reduceTransparency: true)
+        let lightRTPressed = try renderCase(name: "zk_light_rt_pressed", isLight: true, isKey: true, pressedID: "toolbar.tab.displays", reduceTransparency: true)
+        let lightInactive = try renderCase(name: "zk_light_inactive", isLight: true, isKey: false)
+
+        // Dark Mode suite
+        let darkActive = try renderCase(name: "zk_dark_active_resting", isLight: false, isKey: true)
+        let darkHovered = try renderCase(name: "zk_dark_active_hovered", isLight: false, isKey: true, hoveredID: "toolbar.tab.playback")
+        let darkPressed = try renderCase(name: "zk_dark_active_pressed", isLight: false, isKey: true, pressedID: "tb_sidebar")
+        let darkFocused = try renderCase(name: "zk_dark_active_focused", isLight: false, isKey: true, focusedID: "toolbar.tab.displays")
+        let darkColorful = try renderCase(name: "zk_dark_active_colorful", isLight: false, isKey: true, colorful: true)
+        let darkInactive = try renderCase(name: "zk_dark_inactive", isLight: false, isKey: false)
+
+        let centerRect = lightActive.layout.centerRectPt
+        let sbRect = lightActive.layout.leadingGroupRectsPt[0]
+        let cx = Int(centerRect.midX * 2)
+        let belowY = Int((centerRect.maxY + 3) * 2)
+        let selX = Int((centerRect.minX + 26) * 2)
+        let hovX = Int((centerRect.minX + 108) * 2)
+        let topPillY = Int((centerRect.minY + 6) * 2)
+        let sbX = Int(sbRect.midX * 2)
+        let sbTopY = Int((sbRect.minY + 4) * 2)
+
+        // Light Active assertions: whisper shadow, hover darkening, sidebar press darkening, blue focus ring, colorful refraction, RT press delta
+        let lightShadow = meanRGB(lightActive.bytes, width: lightActive.width, xRange: (cx - 40)..<(cx + 40), yRange: belowY..<(belowY + 6))
+        XCTAssertGreaterThanOrEqual(lightShadow.l, 245.0, "Light active drop shadow must stay whisper-subtle like macOS 27")
+
+        let lightTrackRest = meanRGB(lightActive.bytes, width: lightActive.width, xRange: (hovX - 10)..<(hovX + 10), yRange: topPillY..<(topPillY + 4))
+        let lightTrackHov = meanRGB(lightHovered.bytes, width: lightHovered.width, xRange: (hovX - 10)..<(hovX + 10), yRange: topPillY..<(topPillY + 4))
+        XCTAssertLessThan(lightTrackHov.l, lightTrackRest.l - 5.0, "Light hovered tab must darken subtly vs resting track")
+
+        let lightSbRest = meanRGB(lightActive.bytes, width: lightActive.width, xRange: (sbX - 8)..<(sbX + 8), yRange: sbTopY..<(sbTopY + 4))
+        let lightSbPrs = meanRGB(lightPressed.bytes, width: lightPressed.width, xRange: (sbX - 8)..<(sbX + 8), yRange: sbTopY..<(sbTopY + 4))
+        XCTAssertLessThan(lightSbPrs.l, lightSbRest.l - 12.0, "Light pressed sidebar button must darken by ~20/255 like macOS 27")
+
+        let focusRingY = Int((centerRect.minY + 3) * 2)
+        let lightFocRing = meanRGB(lightFocused.bytes, width: lightFocused.width, xRange: (selX - 6)..<(selX + 6), yRange: focusRingY..<(focusRingY + 3))
+        XCTAssertGreaterThan(lightFocRing.b - lightFocRing.r, 20.0, "Light focused pill must render blue accent focus halo")
+
+        let lightColorPill = meanRGB(lightColorful.bytes, width: lightColorful.width, xRange: (selX - 8)..<(selX + 8), yRange: topPillY..<(topPillY + 4))
+        XCTAssertGreaterThan(lightColorPill.r - lightColorPill.g, 20.0, "Light glass over magenta backdrop must refract vivid color through")
+
+        let lightRTSel = meanRGB(lightRT.bytes, width: lightRT.width, xRange: (selX - 10)..<(selX + 10), yRange: topPillY..<(topPillY + 4))
+        let lightRTPrsSel = meanRGB(lightRTPressed.bytes, width: lightRTPressed.width, xRange: (selX - 10)..<(selX + 10), yRange: topPillY..<(topPillY + 4))
+        XCTAssertLessThan(lightRTPrsSel.l, lightRTSel.l - 5.0, "Reduce Transparency active selected pill must preserve press feedback")
+
+        // Light Inactive assertions
+        let lightInactSel = meanRGB(lightInactive.bytes, width: lightInactive.width, xRange: (selX - 10)..<(selX + 10), yRange: topPillY..<(topPillY + 4))
+        let lightInactShadow = meanRGB(lightInactive.bytes, width: lightInactive.width, xRange: (cx - 40)..<(cx + 40), yRange: belowY..<(belowY + 6))
+        XCTAssertEqual(lightInactSel.l, 220.0, accuracy: 4.0)
+        XCTAssertEqual(lightInactShadow.l, 255.0, accuracy: 1.0)
+
+        // Dark Active assertions: lifted pill, hover lift, sidebar press lift, blue focus ring, colorful refraction
+        let darkActSel = meanRGB(darkActive.bytes, width: darkActive.width, xRange: (selX - 10)..<(selX + 10), yRange: topPillY..<(topPillY + 4))
+        XCTAssertGreaterThan(darkActSel.l, 68.0)
+
+        let darkTrackRest = meanRGB(darkActive.bytes, width: darkActive.width, xRange: (hovX - 10)..<(hovX + 10), yRange: topPillY..<(topPillY + 4))
+        let darkTrackHov = meanRGB(darkHovered.bytes, width: darkHovered.width, xRange: (hovX - 10)..<(hovX + 10), yRange: topPillY..<(topPillY + 4))
+        XCTAssertGreaterThan(darkTrackHov.l, darkTrackRest.l + 5.0, "Dark hovered tab must brighten subtly vs resting track")
+
+        let darkSbRest = meanRGB(darkActive.bytes, width: darkActive.width, xRange: (sbX - 8)..<(sbX + 8), yRange: sbTopY..<(sbTopY + 4))
+        let darkSbPrs = meanRGB(darkPressed.bytes, width: darkPressed.width, xRange: (sbX - 8)..<(sbX + 8), yRange: sbTopY..<(sbTopY + 4))
+        XCTAssertGreaterThan(darkSbPrs.l, darkSbRest.l + 12.0, "Dark pressed sidebar button must brighten by ~20/255 like macOS 27")
+
+        let darkFocRing = meanRGB(darkFocused.bytes, width: darkFocused.width, xRange: (selX - 6)..<(selX + 6), yRange: focusRingY..<(focusRingY + 3))
+        XCTAssertGreaterThan(darkFocRing.b - darkFocRing.r, 15.0, "Dark focused pill must render blue accent focus halo")
+
+        let darkColorPill = meanRGB(darkColorful.bytes, width: darkColorful.width, xRange: (selX - 8)..<(selX + 8), yRange: topPillY..<(topPillY + 4))
+        XCTAssertGreaterThan(darkColorPill.r - darkColorPill.g, 20.0, "Dark glass over magenta backdrop must refract vivid color through")
+
+        // Dark Inactive assertions
+        let darkInactSel = meanRGB(darkInactive.bytes, width: darkInactive.width, xRange: (selX - 10)..<(selX + 10), yRange: topPillY..<(topPillY + 4))
+        let darkInactShadow = meanRGB(darkInactive.bytes, width: darkInactive.width, xRange: (cx - 40)..<(cx + 40), yRange: belowY..<(belowY + 6))
+        XCTAssertEqual(darkInactSel.l, 70.0, accuracy: 4.0)
+        XCTAssertEqual(darkInactShadow.l, 30.0, accuracy: 1.5)
+    }
+}

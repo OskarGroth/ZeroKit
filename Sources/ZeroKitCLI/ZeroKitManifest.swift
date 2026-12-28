@@ -126,7 +126,7 @@ struct ZeroKitManifest: Codable {
         return data
     }
 
-    mutating func upsertBlueprint(name: String, slug: String, filename: String, relativePath: String? = nil, payload: Data) {
+    mutating func upsertBlueprint(name: String, slug: String, filename: String, relativePath: String? = nil, payload: Data, replacingLegacyNames legacyNames: [String] = []) {
         let entry = BlueprintEntry(
             name: name,
             slug: slug,
@@ -135,6 +135,10 @@ struct ZeroKitManifest: Codable {
             sha256: Self.sha256Hex(payload),
             installedAt: Self.iso8601Now()
         )
+        if !legacyNames.isEmpty {
+            let legacySet = Set(legacyNames)
+            blueprints.removeAll { legacySet.contains($0.name) }
+        }
         if let idx = blueprints.firstIndex(where: { $0.name == name }) {
             blueprints[idx] = entry
         } else {

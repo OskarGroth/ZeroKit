@@ -3,14 +3,15 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Copy-and-own Blueprint 4: Command Palette (`⌘K`) + Anchored Liquid Glass Popover.
+/// Copy-and-own Chrome Component: Command Palette (`⌘K`) + Anchored Liquid Glass Popover.
 ///
-/// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app and customize freely.
+/// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app (`zerokit add command-palette`)
+/// and customize freely.
 /// Demonstrates:
 /// - `ZeroKitOverlayManager` monotonic modal stack + `anchoredPopoverRect` auto-flip/shrink + focus restoration
 /// - `ComboboxBehavior` backed by `TextEditorState` (IME-safe editing, scored fuzzy+substring search, scrollable results)
 /// - `ZeroKitShortcutRouter` (`⌘K`) + pure-Metal Liquid Glass surface + VoiceOver modal Z-order gating
-public final class CommandPalettePopoverBlueprint {
+public final class CommandPalette {
     public struct Command: Identifiable, Equatable, Sendable {
         public let id: String
         public let title: String
@@ -266,3 +267,6 @@ public final class CommandPalettePopoverBlueprint {
         return true
     }
 }
+
+/// Compatibility alias for `CommandPalette`.
+public typealias CommandPalettePopoverBlueprint = CommandPalette
