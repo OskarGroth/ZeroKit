@@ -501,7 +501,7 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertEqual(lab.windowToolbar.selectedTabID, "sound", "Embedded WindowToolbar tab click must select Sound")
     }
 
-    func testWindowToolbarAutomaticEDRRimGlintsAndCurvatureCatchlights() throws {
+    func testWindowToolbarExactAppleXDRGlassClampAndParity() throws {
         guard let dev = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("No Metal GPU available")
         }
@@ -511,12 +511,12 @@ final class WindowToolbarTests: XCTestCase {
         let ctx = RenderContext(atlas: comp.atlas)
         let vp = CGSize(width: 780, height: 70)
 
-        func renderHalfFloat(isLight: Bool, headroom: Float) throws -> (rgba: [Float], width: Int, height: Int, layout: WindowToolbar.Layout) {
+        func renderHalfFloat(isLight: Bool, headroom: Float, backdrop: SIMD4<Float>? = nil) throws -> (rgba: [Float], width: Int, height: Int, layout: WindowToolbar.Layout) {
             let tb = makeSampleToolbar()
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: headroom)
             ctx.isWindowKey = true
             ctx.backdrop.style = BackdropStyle.solid.rawValue
-            ctx.backdrop.baseColor = isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
+            ctx.backdrop.baseColor = backdrop ?? (isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1))
             let layout = tb.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: true)
             let scene = ctx.finishScene()
             let (rgba, w, h, _) = try comp.encodeOffscreenHalfFloat(scene: scene)
@@ -534,39 +534,45 @@ final class WindowToolbarTests: XCTestCase {
             return m
         }
 
-        // 1. SDR headroom (1.0): WindowToolbar remains strictly SDR-clamped <= 1.01
+        // 1. SDR headroom (1.0): WindowToolbar remains strictly SDR-clamped <= 1.0
         let sdrLight = try renderHalfFloat(isLight: true, headroom: 1.0)
-        XCTAssertLessThanOrEqual(sdrLight.rgba.max() ?? 0, 1.01, "SDR headroom (1.0) must remain strictly clamped <= 1.0")
+        XCTAssertLessThanOrEqual(sdrLight.rgba.max() ?? 0, 1.001, "SDR headroom (1.0) must remain strictly clamped <= 1.0")
 
-        // 2. XDR headroom (2.5): WindowToolbar automatically emits > 1.15 EDR specular glints on BOTH
-        //    the top/bottom straight rim AND the curved upper-left diagonal end-cap shoulder,
-        //    while keeping the flat pill interior strictly <= 1.02 (never washing out labels!).
-        for isLight in [true, false] {
-            let xdr = try renderHalfFloat(isLight: isLight, headroom: 2.5)
-            let cr = xdr.layout.centerRectPt
-            let rPt = cr.height * 0.5
-            // Straight top edge (middle of tab bar)
-            let topMidX = Int(cr.midX * 2)
-            let topY = Int(cr.minY * 2)
-            let topRimMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (topMidX - 10)..<(topMidX + 10), yRange: (topY - 2)..<(topY + 5))
-            // Curved upper-left diagonal shoulder (~135° around left cap center)
-            let capCX = cr.minX + rPt
-            let capCY = cr.midY
-            let diagX = Int((capCX - rPt * 0.72) * 2)
-            let diagY = Int((capCY - rPt * 0.68) * 2)
-            let diagRimMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (diagX - 5)..<(diagX + 6), yRange: (diagY - 5)..<(diagY + 6))
-            // Flat interior center (must stay SDR <= 1.02 so labels stay crisp)
-            let midY = Int(cr.midY * 2)
-            let interiorMax = maxChannel(in: xdr.rgba, width: xdr.width, height: xdr.height, xRange: (topMidX - 4)..<(topMidX + 4), yRange: (midY - 2)..<(midY + 2))
+        // 2. Light Mode XDR (headroom 2.5 over white 1.0):
+        //    Matches Apple macOS 27.2 QuartzCore `glassBackground.inputMaxHeadroom = 1.2` + `vibrantColorMatrix.inputClamp = 1.2`:
+        //    subtle top/bottom specular rim (~1.08 encoded = ~1.19x linear SDR white, NEVER blown-out > 1.22!),
+        //    crisp dark left/right outer bevel (<= 1.01), and clean glass face interior (<= 1.07).
+        let xdrLight = try renderHalfFloat(isLight: true, headroom: 2.5)
+        let crL = xdrLight.layout.centerRectPt
+        let topMidXL = Int(crL.midX * 2)
+        let topYL = Int(crL.minY * 2)
+        let midYL = Int(crL.midY * 2)
+        let leftEdgeXL = Int(crL.minX * 2)
+        let lightTopRimMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 10)..<(topMidXL + 10), yRange: (topYL - 2)..<(topYL + 5))
+        let lightLeftEdgeMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (leftEdgeXL - 2)..<(leftEdgeXL + 3), yRange: (midYL - 3)..<(midYL + 3))
+        let lightInteriorMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 4)..<(topMidXL + 4), yRange: (midYL - 2)..<(midYL + 2))
+        XCTAssertGreaterThan(lightTopRimMax, 1.04, "Light XDR top rim should exhibit Apple's subtle vibrantColorMatrix XDR lift (~1.08, got \(lightTopRimMax))")
+        XCTAssertLessThanOrEqual(lightTopRimMax, 1.15, "Light XDR top rim must stay subtly capped at Apple's inputClamp=1.2 math (got \(lightTopRimMax))")
+        XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.02, "Light XDR top rim (\(lightTopRimMax)) must gleam slightly above glass face interior (\(lightInteriorMax))")
+        XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.03, "Light XDR left/right bevel must stay dark/clean, never glowing HDR (got \(lightLeftEdgeMax))")
+        XCTAssertLessThanOrEqual(lightInteriorMax, 1.07, "Light XDR pill interior must respect Apple's 1.06961 face clamp (got \(lightInteriorMax))")
 
-            let modeStr = isLight ? "Light" : "Dark"
-            XCTAssertGreaterThan(topRimMax, isLight ? 1.15 : 0.68, "\(modeStr) XDR top rim should gleam with specular lift (got \(topRimMax))")
-            XCTAssertGreaterThan(diagRimMax, isLight ? 1.32 : 1.05, "\(modeStr) XDR curved diagonal shoulder should gleam into true EDR > 1.05 (got \(diagRimMax))")
-            XCTAssertGreaterThan(diagRimMax, topRimMax + 0.05, "\(modeStr) XDR curved corner catchlight (\(diagRimMax)) must concentrate brighter than straight edge (\(topRimMax))")
-            XCTAssertLessThanOrEqual(interiorMax, 1.02, "\(modeStr) XDR pill interior must remain SDR <= 1.02 (got \(interiorMax))")
-        }
+        // 3. Dark Mode XDR (headroom 2.5):
+        //    Over dark #1E1E1E window background, rim stays subtle silvery SDR (<= 0.65, NEVER a neon white HDR ring!).
+        //    Over bright saturated color behind the glass, vibrantColorMatrix naturally catches localized XDR glint up to 1.2.
+        let xdrDark = try renderHalfFloat(isLight: false, headroom: 2.5)
+        let crD = xdrDark.layout.centerRectPt
+        let topMidXD = Int(crD.midX * 2)
+        let topYD = Int(crD.minY * 2)
+        let darkTopRimMax = maxChannel(in: xdrDark.rgba, width: xdrDark.width, height: xdrDark.height, xRange: (topMidXD - 10)..<(topMidXD + 10), yRange: (topYD - 2)..<(topYD + 5))
+        XCTAssertLessThanOrEqual(darkTopRimMax, 0.65, "Dark XDR rim over dark #1E1E1E backdrop must stay subtle silvery SDR (got \(darkTopRimMax))")
 
-        // 3. Explicit edrSpecularBoost: 0.0 must still override automatic EDR headroom and stay strictly <= 1.01
+        let xdrDarkBright = try renderHalfFloat(isLight: false, headroom: 2.5, backdrop: SIMD4(0.1, 0.5, 1.0, 1.0))
+        let darkBrightTopRimMax = maxChannel(in: xdrDarkBright.rgba, width: xdrDarkBright.width, height: xdrDarkBright.height, xRange: (topMidXD - 10)..<(topMidXD + 10), yRange: (topYD - 2)..<(topYD + 5))
+        XCTAssertGreaterThan(darkBrightTopRimMax, 1.03, "Dark XDR rim over vivid saturated backdrop should lift cleanly into Apple's 1.2 clamp (got \(darkBrightTopRimMax))")
+        XCTAssertLessThanOrEqual(darkBrightTopRimMax, 1.21, "Dark XDR rim must never exceed Apple's vibrantColorMatrix inputClamp=1.2 (got \(darkBrightTopRimMax))")
+
+        // 4. Explicit edrSpecularBoost: 0.0 must still override automatic XDR headroom and stay strictly <= 1.0
         ctx.beginFrame(viewportPt: CGSize(width: 220, height: 100), scale: 2.0, isLightMode: true, time: 0, edrHeadroom: 2.5)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4(0.95, 0.95, 0.95, 1.0)
@@ -574,9 +580,25 @@ final class WindowToolbarTests: XCTestCase {
         ctx.addLiquidGlass(CGRect(x: 20, y: 32, width: 180, height: 36), radiusPt: 18, strength: 1.0, edrSpecularBoost: 0.0, layer: .glassChrome)
         let clampedScene = ctx.finishScene()
         let (clampedRGBA, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: clampedScene)
-        XCTAssertLessThanOrEqual(clampedRGBA.max() ?? 0, 1.01, "Explicit edrSpecularBoost: 0.0 must clamp <= 1.0 even when edrHeadroom == 2.5")
+        XCTAssertLessThanOrEqual(clampedRGBA.max() ?? 0, 1.001, "Explicit edrSpecularBoost: 0.0 must clamp <= 1.0 even when edrHeadroom == 2.5")
 
-        // 4. Deterministic 8-bit headless snapshots: encodeOffscreen must produce identical pixels
+        // 4b. Showcase historical era (< 4.999) stays strictly SDR <= 1.0 even with withLockedModernChrome and edrHeadroom == 2.5
+        let scComp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
+        scComp.enableEDR = true
+        let scCtx = RenderContext(atlas: scComp.atlas)
+        scCtx.beginFrame(viewportPt: CGSize(width: 220, height: 100), scale: 2.0, isLightMode: true, time: 0, eraProgress: 3.0, eraTimeline: .macOS)
+        scCtx.edrHeadroom = 2.5
+        scCtx.skipDefaultBackdrop = true
+        scCtx.clearColor = SIMD4(1, 1, 1, 1)
+        scCtx.addRect(CGRect(x: 0, y: 0, width: 220, height: 100), fill: SIMD4(1, 1, 1, 1), layer: .cards)
+        scCtx.withLockedModernChrome {
+            scCtx.addLiquidGlass(CGRect(x: 20, y: 32, width: 180, height: 36), radiusPt: 18, strength: 1.0, layer: .glassChrome)
+        }
+        let histScene = scCtx.finishScene()
+        let (histRGBA, _, _, _) = try scComp.encodeOffscreenHalfFloat(scene: histScene)
+        XCTAssertLessThanOrEqual(histRGBA.max() ?? 0, 1.001, "Historical eras (< 4.999) must stay strictly SDR <= 1.0 even under withLockedModernChrome and XDR headroom")
+
+        // 5. Deterministic 8-bit headless snapshots: encodeOffscreen must produce identical pixels
         //    regardless of whether compositor.enableEDR is false (SDR host) or true (XDR host).
         let snapTB = makeSampleToolbar()
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
