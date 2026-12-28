@@ -20,18 +20,23 @@ public enum TextInputAtom {
         rectPt: CGRect,
         multiline: Bool = false,
         fontSizePt: CGFloat = 13,
+        fontRole: FontRole = .regular,
+        role: AXRole? = nil,
         isFocused: Bool = false,
         isHovered: Bool = false,
         isDisabled: Bool = false,
         caretVisible: Bool = true,
+        isSecure: Bool = false,
+        redactInInspector: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
     ) -> TextEditorLayout {
         let pal = ctx.palette
         let targetLayer = layer ?? ctx.activeLayer
+        let effectiveMultiline = multiline && !isSecure
         let isInvalid = (errorText?.isEmpty == false)
-        let radius = ctx.themeRadius(multiline ? 10 : 8)
+        let radius = ctx.themeRadius(effectiveMultiline ? 10 : 8)
         let border = isInvalid ? pal.danger : (isFocused ? pal.accent : (isHovered ? pal.borderStrong : pal.border))
         let borderW: Float = (isFocused || isInvalid) ? 1.5 : 0.75
         let alphaMul: Float = isDisabled ? 0.5 : 1.0
@@ -39,7 +44,7 @@ public enum TextInputAtom {
         ctx.addRect(rectPt, radiusPt: radius, fill: pal.surfaceSubtle, border: border, borderWidthPt: borderW, opacity: alphaMul, clipPt: clipPt, layer: targetLayer)
 
         let padX: CGFloat = 10
-        let padY: CGFloat = multiline ? 8 : 4
+        let padY: CGFloat = effectiveMultiline ? 8 : 4
         let innerRect = CGRect(
             x: rectPt.minX + padX,
             y: rectPt.minY + padY,
@@ -47,25 +52,26 @@ public enum TextInputAtom {
             height: max(12, rectPt.height - padY * 2)
         )
         let scaledSize = CGFloat(ctx.scaledPt(Float(fontSizePt)))
-        let lineH = ctx.lineHeightPt(role: .regular, sizePt: fontSizePt, multiplier: multiline ? 1.35 : 1.2)
+        let lineH = ctx.lineHeightPt(role: fontRole, sizePt: fontSizePt, multiplier: effectiveMultiline ? 1.35 : 1.2)
+        let displayText = isSecure ? String(repeating: "•", count: editor.text.utf16.count) : editor.text
         let layout = TextEditorLayout.compute(
-            text: editor.text,
+            text: displayText,
             atlas: ctx.atlas,
-            role: .regular,
+            role: fontRole,
             fontSizePt: scaledSize,
             lineHeightPt: lineH,
             maxWidthPt: Float(innerRect.width),
-            multiline: multiline
+            multiline: effectiveMultiline
         )
 
         let textClip = clipPt.map { $0.intersection(innerRect) } ?? innerRect
         let scrollX = CGFloat(editor.scrollX.isFinite ? max(0, editor.scrollX) : 0)
-        let scrollY = CGFloat(multiline && editor.scrollY.isFinite ? max(0, editor.scrollY) : 0)
+        let scrollY = CGFloat(effectiveMultiline && editor.scrollY.isFinite ? max(0, editor.scrollY) : 0)
         let originX = innerRect.minX - scrollX
-        let originY: CGFloat = multiline ? (innerRect.minY - scrollY) : (rectPt.midY - CGFloat(lineH) * 0.5 + 1)
+        let originY: CGFloat = effectiveMultiline ? (innerRect.minY - scrollY) : (rectPt.midY - CGFloat(lineH) * 0.5 + 1)
 
-        if editor.text.isEmpty && !placeholder.isEmpty {
-            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: Float(originY), role: .regular, sizePt: fontSizePt, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
+        if displayText.isEmpty && !placeholder.isEmpty {
+            ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: Float(originY), role: fontRole, sizePt: fontSizePt, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)
         } else {
             // Selection highlight(s)
             if isFocused && !editor.selectionUTF16.isEmpty {
@@ -74,8 +80,8 @@ public enum TextInputAtom {
                     let lo = max(line.utf16Range.lowerBound, editor.selectionUTF16.lowerBound)
                     let hi = min(line.utf16Range.upperBound, editor.selectionUTF16.upperBound)
                     guard hi > lo else { continue }
-                    let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: .regular, sizePt: scaledSize)
-                    let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: .regular, sizePt: scaledSize)
+                    let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: fontRole, sizePt: scaledSize)
+                    let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: fontRole, sizePt: scaledSize)
                     let y = originY + CGFloat(line.yPt)
                     let selR = CGRect(x: originX + min(x0, x1), y: y, width: max(2, abs(x1 - x0)), height: CGFloat(line.heightPt))
                     ctx.addRect(selR, radiusPt: 2, fill: selFill, clipPt: textClip, layer: targetLayer)
@@ -87,12 +93,12 @@ public enum TextInputAtom {
                 let y = originY + CGFloat(line.yPt)
                 if y + CGFloat(line.heightPt) < innerRect.minY - 8 || y > innerRect.maxY + 8 { continue }
                 if !line.text.isEmpty {
-                    ctx.drawText(line.text, xPt: Float(originX), yPt: Float(y), role: .regular, sizePt: fontSizePt, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
+                    ctx.drawText(line.text, xPt: Float(originX), yPt: Float(y), role: fontRole, sizePt: fontSizePt, color: pal.textPrimary, clipPt: textClip, layer: targetLayer, applyTextScale: true)
                 }
             }
 
-            // Multi-clause IME underlines
-            if isFocused, let marked = editor.markedRangeUTF16, !marked.isEmpty {
+            // Multi-clause IME underlines (never shown on secure fields)
+            if !isSecure, isFocused, let marked = editor.markedRangeUTF16, !marked.isEmpty {
                 let clauses: [(range: Range<Int>, active: Bool)] = editor.markedClauses.isEmpty
                     ? [(marked, true)]
                     : editor.markedClauses.map { ((marked.lowerBound + $0.relativeUTF16Range.lowerBound)..<(marked.lowerBound + $0.relativeUTF16Range.upperBound), $0.isActive) }
@@ -103,8 +109,8 @@ public enum TextInputAtom {
                         let lo = max(line.utf16Range.lowerBound, clause.range.lowerBound)
                         let hi = min(line.utf16Range.upperBound, clause.range.upperBound)
                         guard hi > lo else { continue }
-                        let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: .regular, sizePt: scaledSize)
-                        let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: .regular, sizePt: scaledSize)
+                        let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: fontRole, sizePt: scaledSize)
+                        let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: fontRole, sizePt: scaledSize)
                         let y = originY + CGFloat(line.yPt + line.heightPt) - thick
                         ctx.addRect(CGRect(x: originX + min(x0, x1), y: y, width: max(2, abs(x1 - x0)), height: thick), radiusPt: 0.5, fill: col, clipPt: textClip, layer: targetLayer)
                     }
@@ -128,15 +134,60 @@ public enum TextInputAtom {
             rectPt: rectPt,
             clipRectPt: clipPt,
             zOrder: zOrder,
-            role: multiline ? .textArea : .textField,
+            role: role ?? (effectiveMultiline ? .textArea : .textField),
             label: label ?? (placeholder.isEmpty ? id : placeholder),
-            value: editor.text,
+            value: displayText,
             help: errorText,
             isFocused: isFocused,
             isEnabled: !isDisabled,
             cursor: isDisabled ? .arrow : .iBeam,
-            isInvalid: isInvalid
+            isInvalid: isInvalid,
+            isSecure: isSecure,
+            redactInInspector: redactInInspector
         ))
+        return layout
+    }
+
+    /// Renders a registered single-line or multiline field from a `TextFieldGroup`, automatically recording
+    /// its frame & `TextEditorLayout` for IME, VoiceOver, and secure / inspector-redacted AX projections.
+    @discardableResult
+    public static func draw(
+        into ctx: RenderContext,
+        group: TextFieldGroup,
+        id: String,
+        rectPt: CGRect,
+        errorText: String? = nil,
+        isHovered: Bool = false,
+        caretVisible: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        zOrder: Int = 25
+    ) -> TextEditorLayout? {
+        guard let desc = group.descriptor(for: id),
+              let editor = group.editorState(for: id) else { return nil }
+        let layout = draw(
+            into: ctx,
+            id: id,
+            editor: editor,
+            placeholder: desc.placeholder,
+            label: desc.label,
+            errorText: errorText,
+            rectPt: rectPt,
+            multiline: desc.multiline,
+            fontSizePt: desc.fontSizePt,
+            fontRole: desc.fontRole,
+            role: desc.axRole,
+            isFocused: group.focusedFieldID == id,
+            isHovered: isHovered,
+            isDisabled: !desc.isEnabled,
+            caretVisible: caretVisible,
+            isSecure: desc.isSecure,
+            redactInInspector: desc.redactInInspector,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: zOrder
+        )
+        group.recordRenderedLayout(id: id, rectPt: rectPt, layout: layout)
         return layout
     }
 }

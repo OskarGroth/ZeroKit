@@ -310,7 +310,7 @@ public extension RenderContext {
                 }
             }
 
-            // 1b. Selection highlight rects (historically accurate 1984 InvertRect, 1997 #B3B3DA Lavender, 2001-2014 Blue, 2026 Accent)
+            // 1b. Selection highlight rects (resolved via active theme / optional style transform)
             let selStyle = textSelectionStyle(isOverlay: false)
             if !state.selectionUTF16.isEmpty {
                 for line in layout.lines {
@@ -348,7 +348,7 @@ public extension RenderContext {
                 }
             }
 
-            // 3. Draw visible lines (with authentic 1984 1-bit inverted white glyphs inside selected spans!)
+            // 3. Draw visible lines (supporting optional inverted selection text from RenderStyleTransform)
             for line in layout.lines {
                 let y = Float(innerRect.minY) + line.yPt - state.scrollY
                 if y + line.heightPt < Float(innerRect.minY) - 8 || y > Float(innerRect.maxY) + 8 { continue }

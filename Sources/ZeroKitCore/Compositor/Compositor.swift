@@ -575,6 +575,10 @@ public final class Compositor {
         let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
         guard graph.succeeded else { return nil }
         ringSlot = (ringSlot + 1) % 3
+        let retainedRefs = collectRetainedRefs(scene)
+        cmdBuf.addCompletedHandler { _ in
+            _ = retainedRefs
+        }
         cmdBuf.commit()
         sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         cmdBuf.waitUntilCompleted()
@@ -632,6 +636,10 @@ public final class Compositor {
         }
         ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
+        let retainedRefs = collectRetainedRefs(scene)
+        cmdBuf.addCompletedHandler { _ in
+            _ = retainedRefs
+        }
         cmdBuf.commit()
         sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         // Measure CPU submission latency BEFORE blocking on GPU completion
@@ -731,6 +739,10 @@ public final class Compositor {
         }
         ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
+        let retainedRefs = collectRetainedRefs(scene)
+        cmdBuf.addCompletedHandler { _ in
+            _ = retainedRefs
+        }
         cmdBuf.commit()
         sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -1574,7 +1586,7 @@ public final class Compositor {
 
         @inline(__always)
         func isFastSolidCandidate(_ inst: UIInstanceGPU) -> Bool {
-            // Pure Mode 0 without custom material tags (`params2.y`) or Showcase radial gradients (`params1.y > 2.5`)
+            // Pure Mode 0 without custom material tags (`params2.y`) or extended radial/gradient modes (`params1.y > 2.5`)
             return inst.params0.z <= 0.5 && inst.params2.y < 0.5 && inst.params1.y <= 2.5
         }
 

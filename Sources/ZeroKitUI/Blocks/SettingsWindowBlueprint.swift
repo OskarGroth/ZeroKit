@@ -232,7 +232,7 @@ public final class SettingsWindowBlueprint {
             y = drawSectionHeader("Design Token Theme (ZeroKitTheme)", at: y, in: contentClip, ctx: ctx)
             let presets = ZeroKitTheme.allPresets
             let gap: CGFloat = 10
-            let cols = contentClip.width >= 520 ? 4 : (contentClip.width >= 320 ? 3 : 2)
+            let cols = (contentClip.width >= 600 && presets.count > 12) ? 5 : (contentClip.width >= 520 ? 4 : (contentClip.width >= 320 ? 3 : 2))
             let swatchW = max(72, (contentClip.width - CGFloat(cols - 1) * gap) / CGFloat(cols))
             let swatchH: CGFloat = 76
             for (idx, preset) in presets.enumerated() {

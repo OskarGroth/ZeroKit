@@ -79,6 +79,18 @@ public struct TextEditorLayout: Equatable, Sendable {
     public let lines: [TextEditorVisualLine]
     public let totalHeightPt: Float
 
+    public static func empty(role: FontRole = .regular, fontSizePt: CGFloat = 13, lineHeightPt: Float = 16) -> TextEditorLayout {
+        TextEditorLayout(
+            sourceText: "",
+            maxWidthPt: 0,
+            role: role,
+            fontSizePt: fontSizePt,
+            lineHeightPt: lineHeightPt,
+            lines: [TextEditorVisualLine(text: "", utf16Range: 0..<0, yPt: 0, heightPt: lineHeightPt)],
+            totalHeightPt: lineHeightPt
+        )
+    }
+
     public static func compute(
         text: String,
         atlas: GlyphAtlas,
@@ -251,6 +263,65 @@ public struct TextEditorState: Equatable, Sendable {
         let lo = max(0, min(ns.length, range.lowerBound))
         let hi = max(lo, min(ns.length, range.upperBound))
         return ns.substring(with: NSRange(location: lo, length: hi - lo))
+    }
+
+    /// Strips any `\r\n`, `\n`, or `\r` newline scalars in-place (replacing each break with `" "`)
+    /// while preserving `undoStack`, `redoStack`, and the remapped selection / caret / anchor offsets.
+    public mutating func normalizeSingleLinePreservingUndo() {
+        guard text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else { return }
+        func mapOffset(_ rawUTF16: Int) -> Int {
+            let prefix = substring(inUTF16Range: 0..<max(0, min(utf16Length, rawUTF16)))
+            let cleaned = prefix
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            return (cleaned as NSString).length
+        }
+        let newLo = mapOffset(selectionUTF16.lowerBound)
+        let newHi = mapOffset(selectionUTF16.upperBound)
+        let newAnchor = mapOffset(selectionAnchorUTF16)
+        let newMarked: Range<Int>? = markedRangeUTF16.map { mr in
+            let mLo = mapOffset(mr.lowerBound)
+            let mHi = mapOffset(mr.upperBound)
+            return min(mLo, mHi)..<max(mLo, mHi)
+        }
+        text = text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        let len = utf16Length
+        let lo = max(0, min(len, min(newLo, newHi)))
+        let hi = max(lo, min(len, max(newLo, newHi)))
+        selectionUTF16 = lo..<hi
+        selectionAnchorUTF16 = max(lo, min(hi, newAnchor))
+        if let nm = newMarked {
+            let mLo = max(0, min(len, nm.lowerBound))
+            let mHi = max(mLo, min(len, nm.upperBound))
+            markedRangeUTF16 = (mHi > mLo) ? (mLo..<mHi) : nil
+        }
+        // Also normalize any stored undo/redo snapshots so undoing never reintroduces raw newlines.
+        for i in undoStack.indices where undoStack[i].text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) {
+            let cleanSnap = undoStack[i].text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let sLen = (cleanSnap as NSString).length
+            let sLo = max(0, min(sLen, undoStack[i].selectionUTF16.lowerBound))
+            let sHi = max(sLo, min(sLen, undoStack[i].selectionUTF16.upperBound))
+            let sAnchor = max(sLo, min(sHi, undoStack[i].anchorUTF16))
+            undoStack[i] = Snapshot(text: cleanSnap, selectionUTF16: sLo..<sHi, anchorUTF16: sAnchor)
+        }
+        for i in redoStack.indices where redoStack[i].text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) {
+            let cleanSnap = redoStack[i].text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let sLen = (cleanSnap as NSString).length
+            let sLo = max(0, min(sLen, redoStack[i].selectionUTF16.lowerBound))
+            let sHi = max(sLo, min(sLen, redoStack[i].selectionUTF16.upperBound))
+            let sAnchor = max(sLo, min(sHi, redoStack[i].anchorUTF16))
+            redoStack[i] = Snapshot(text: cleanSnap, selectionUTF16: sLo..<sHi, anchorUTF16: sAnchor)
+        }
     }
 
     // MARK: - Grapheme-Safe Navigation Helpers

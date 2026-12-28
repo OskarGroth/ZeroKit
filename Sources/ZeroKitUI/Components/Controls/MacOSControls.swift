@@ -3,38 +3,83 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Pixel-calibrated macOS 27 (Dark Aqua & Light Aqua) native control primitives rendered
+/// Pixel-calibrated macOS 27 (Dark & Light Mode) native control primitives rendered
 /// 100% on GPU inside Metal (zero AppKit / SwiftUI imports).
 /// All geometry, continuous squircle curves, tracks, thumbs, LiftLayer Liquid Glass lenses,
 /// dividers, pressed highlights, inactive-window graphite, and High-Contrast borders are
-/// calibrated directly against live macOS 27.2 `NSWindow` / `CALayer` captures.
+/// calibrated directly against live macOS 27.2 `NSWindow` / `CALayer` captures by default,
+/// and automatically inherit custom `Theme` palettes or explicit `ControlSurfaceTokens` overrides.
 public struct MacOSControlMetrics: Sendable {
     public let isLight: Bool
     public let isWindowActive: Bool
     public let increaseContrast: Bool
     public let accentOverride: SIMD4<Float>?
+    /// Optional resolved `ZeroKitPalette` from a custom `Theme` (e.g. `.monochrome`, `.graphite`, `.editorial`).
+    /// When `nil`, exact calibrated macOS 27 Dark/Light system surface tokens are used.
+    public let palette: ZeroKitPalette?
+    /// Optional per-token explicit overrides (highest priority over both `palette` and system defaults).
+    public let surfaces: ControlSurfaceTokens?
 
     public init(
         isLight: Bool,
         isWindowActive: Bool = true,
         increaseContrast: Bool = false,
-        accentOverride: SIMD4<Float>? = nil
+        accentOverride: SIMD4<Float>? = nil,
+        palette: ZeroKitPalette? = nil,
+        surfaces: ControlSurfaceTokens? = nil
     ) {
         self.isLight = isLight
         self.isWindowActive = isWindowActive
         self.increaseContrast = increaseContrast
         self.accentOverride = accentOverride
+        self.palette = palette
+        self.surfaces = surfaces
+    }
+
+    /// Resolves control metrics directly from `ctx`'s active `Theme`, appearance, window key state,
+    /// and accessibility settings, with optional per-call `surfaces` overrides.
+    public static func resolved(
+        for ctx: RenderContext,
+        isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil
+    ) -> MacOSControlMetrics {
+        let theme = ctx.theme
+        let usePalette = theme.hasCustomControlAppearance(isLight: ctx.isLightMode)
+        let themeSurfaces = theme.controlSurfaces(isLight: ctx.isLightMode)
+        let mergedSurfaces: ControlSurfaceTokens? = if let base = themeSurfaces {
+            base.merging(surfaces)
+        } else {
+            surfaces
+        }
+        let customAccent: SIMD4<Float>? = if let explicitAccent = mergedSurfaces?.accent {
+            explicitAccent
+        } else if theme.accentOverride != nil || usePalette {
+            ctx.palette.accent
+        } else {
+            nil
+        }
+        return MacOSControlMetrics(
+            isLight: ctx.isLightMode,
+            isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            increaseContrast: ctx.increaseContrast,
+            accentOverride: customAccent,
+            palette: usePalette ? ctx.palette : nil,
+            surfaces: mergedSurfaces
+        )
     }
 
     // Exact macOS 27 accent & control colors (active key-window accent vs inactive-window graphite)
-    // Note: macOS 27 Dark Aqua brightens (mixes toward white) on mouseDown; Light Aqua darkens (mixes toward black).
+    // Note: Dark Mode brightens (mixes toward white) on mouseDown; Light Mode darkens (mixes toward black).
     public var accentBlue: SIMD4<Float> {
         if !isWindowActive {
+            if let pal = palette {
+                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.28 : 0.24)
+            }
             return isLight
                 ? SIMD4<Float>(189.0 / 255.0, 189.0 / 255.0, 191.0 / 255.0, 1.0)
                 : SIMD4<Float>(81.0 / 255.0, 81.0 / 255.0, 82.0 / 255.0, 1.0)
         }
-        if let custom = accentOverride {
+        if let custom = surfaces?.accent ?? accentOverride {
             return custom
         }
         if increaseContrast {
@@ -48,8 +93,17 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var accentBluePressed: SIMD4<Float> {
-        if let custom = accentOverride {
-            return ZeroKitOKLab.shiftLightness(custom, deltaL: isLight ? -0.06 : 0.06)
+        if let explicit = surfaces?.accentPressed { return explicit }
+        if let custom = surfaces?.accent ?? accentOverride {
+            let lum = Theme.relativeLuminance(custom)
+            // Shift bright accents slightly darker and dark accents slightly lighter so press feedback stays crisp
+            // even on white-on-obsidian or ink-on-opal monochrome themes, while never landing on the L≈0.18 WCAG saddle.
+            let deltaL: Float = lum > 0.65 ? -0.09 : (isLight ? -0.06 : 0.06)
+            var shifted = ZeroKitOKLab.shiftLightness(custom, deltaL: deltaL)
+            if Theme.contrastRatio(Theme.accessibleForeground(on: shifted), shifted) < 4.5 {
+                shifted = ZeroKitOKLab.shiftLightness(shifted, deltaL: deltaL < 0 ? -0.04 : 0.04)
+            }
+            return shifted
         }
         if increaseContrast {
             return isLight
@@ -62,27 +116,48 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var accentBlueDisabled: SIMD4<Float> {
+        if let explicit = surfaces?.accentDisabled { return explicit }
         if !isWindowActive {
+            if let pal = palette {
+                return ZeroKitOKLab.lerpRGBA(pal.surfaceSubtle, pal.surfaceElevated, t: 0.45)
+            }
             return isLight
                 ? SIMD4<Float>(218.0 / 255.0, 218.0 / 255.0, 221.0 / 255.0, 1.0)
                 : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 60.0 / 255.0, 1.0)
         }
-        if let custom = accentOverride {
-            let base = isLight ? SIMD4<Float>(0.92, 0.92, 0.94, 1.0) : SIMD4<Float>(0.18, 0.18, 0.20, 1.0)
-            return ZeroKitOKLab.lerpRGBA(custom, base, t: 0.45)
+        if let custom = surfaces?.accent ?? accentOverride {
+            let base = palette?.canvasBg ?? (isLight ? SIMD4<Float>(0.92, 0.92, 0.94, 1.0) : SIMD4<Float>(0.18, 0.18, 0.20, 1.0))
+            return ZeroKitOKLab.lerpRGBA(custom, base, t: 0.48)
         }
         return isLight
             ? SIMD4<Float>(108.0 / 255.0, 153.0 / 255.0, 239.0 / 255.0, 1.0)
             : SIMD4<Float>(52.0 / 255.0, 98.0 / 255.0, 182.0 / 255.0, 1.0)
     }
 
+    /// High-contrast foreground ink for labels, checkmarks, and glyphs drawn on top of `background`.
+    /// Uses `surfaces?.accentForeground` if explicitly overridden, otherwise picks pure white or obsidian ink
+    /// to maximize WCAG contrast against the exact active/pressed fill.
+    public func foregroundColor(on background: SIMD4<Float>) -> SIMD4<Float> {
+        if let explicit = surfaces?.accentForeground { return explicit }
+        let fg = Theme.accessibleForeground(on: background)
+        return SIMD4<Float>(fg.x, fg.y, fg.z, 0.98)
+    }
+
+    /// High-contrast foreground ink for labels, checkmarks, and glyphs drawn on top of `accentBlue`.
+    public var accentForeground: SIMD4<Float> {
+        foregroundColor(on: accentBlue)
+    }
+
     public var checkboxOnFill: SIMD4<Float> {
         if !isWindowActive {
+            if let pal = palette {
+                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.24 : 0.22)
+            }
             return isLight
                 ? SIMD4<Float>(211.0 / 255.0, 211.0 / 255.0, 213.0 / 255.0, 1.0)
                 : SIMD4<Float>(62.0 / 255.0, 62.0 / 255.0, 63.0 / 255.0, 1.0)
         }
-        if let custom = accentOverride { return custom }
+        if let custom = surfaces?.accent ?? accentOverride { return custom }
         if increaseContrast { return accentBlue }
         return isLight
             ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 1.0)
@@ -90,7 +165,7 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var checkboxOnPressed: SIMD4<Float> {
-        if accentOverride != nil { return accentBluePressed }
+        if surfaces?.accentPressed != nil || surfaces?.accent != nil || accentOverride != nil { return accentBluePressed }
         if increaseContrast { return accentBluePressed }
         return isLight
             ? SIMD4<Float>(46.0 / 255.0, 106.0 / 255.0, 217.0 / 255.0, 1.0)
@@ -99,6 +174,8 @@ public struct MacOSControlMetrics: Sendable {
 
     public var destructiveRed: SIMD4<Float> {
         if !isWindowActive { return controlFill }
+        if let explicit = surfaces?.destructive { return explicit }
+        if let pal = palette, !increaseContrast { return pal.danger }
         if increaseContrast {
             return isLight
                 ? SIMD4<Float>(215.0 / 255.0, 0.0 / 255.0, 21.0 / 255.0, 1.0)
@@ -110,6 +187,10 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var destructiveRedPressed: SIMD4<Float> {
+        if let explicit = surfaces?.destructivePressed { return explicit }
+        if let pal = palette, !increaseContrast {
+            return ZeroKitOKLab.shiftLightness(pal.danger, deltaL: isLight ? -0.06 : 0.06)
+        }
         if increaseContrast {
             return isLight
                 ? SIMD4<Float>(182.0 / 255.0, 0.0 / 255.0, 18.0 / 255.0, 1.0)
@@ -121,42 +202,73 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var controlFill: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.controlFill { return explicit }
+        if let pal = palette {
+            return isLight
+                ? ZeroKitOKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.03)
+                : ZeroKitOKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.025)
+        }
+        return isLight
             ? SIMD4<Float>(227.0 / 255.0, 227.0 / 255.0, 229.0 / 255.0, 1.0)
             : SIMD4<Float>(47.0 / 255.0, 47.0 / 255.0, 48.0 / 255.0, 1.0)
     }
 
     public var controlFillPressed: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.controlFillPressed { return explicit }
+        if palette != nil || surfaces?.controlFill != nil {
+            return ZeroKitOKLab.shiftLightness(controlFill, deltaL: isLight ? -0.075 : 0.075)
+        }
+        return isLight
             ? SIMD4<Float>(205.0 / 255.0, 205.0 / 255.0, 207.0 / 255.0, 1.0)
             : SIMD4<Float>(67.0 / 255.0, 67.0 / 255.0, 68.0 / 255.0, 1.0)
     }
 
     public var controlFillDisabled: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.controlFillDisabled { return explicit }
+        if let pal = palette {
+            return ZeroKitOKLab.lerpRGBA(controlFill, pal.canvasBg, t: 0.38)
+        }
+        if surfaces?.controlFill != nil {
+            return ZeroKitOKLab.shiftLightness(controlFill, deltaL: isLight ? 0.03 : -0.03)
+        }
+        return isLight
             ? SIMD4<Float>(235.0 / 255.0, 235.0 / 255.0, 237.0 / 255.0, 1.0)
             : SIMD4<Float>(38.0 / 255.0, 38.0 / 255.0, 39.0 / 255.0, 1.0)
     }
 
     public var trackOff: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.trackOff { return explicit }
+        if let pal = palette {
+            return isLight
+                ? ZeroKitOKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.05)
+                : ZeroKitOKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.04)
+        }
+        return isLight
             ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
             : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
     }
 
     public var trackOffPressed: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.trackOffPressed { return explicit }
+        if palette != nil || surfaces?.trackOff != nil {
+            return ZeroKitOKLab.shiftLightness(trackOff, deltaL: isLight ? -0.075 : 0.075)
+        }
+        return isLight
             ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 202.0 / 255.0, 1.0)
             : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 73.0 / 255.0, 1.0)
     }
 
     public var switchTrackOn: SIMD4<Float> {
         if !isWindowActive {
+            if let pal = palette {
+                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.30 : 0.28)
+            }
             return isLight
                 ? SIMD4<Float>(186.0 / 255.0, 186.0 / 255.0, 190.0 / 255.0, 1.0)
                 : SIMD4<Float>(94.0 / 255.0, 94.0 / 255.0, 98.0 / 255.0, 1.0)
         }
-        if let custom = accentOverride { return custom }
+        if let explicit = surfaces?.switchTrackOn { return explicit }
+        if let custom = surfaces?.accent ?? accentOverride { return custom }
         if increaseContrast { return accentBlue }
         return isLight
             ? SIMD4<Float>(51.0 / 255.0, 116.0 / 255.0, 238.0 / 255.0, 1.0)
@@ -165,7 +277,12 @@ public struct MacOSControlMetrics: Sendable {
 
     public var switchTrackOnPressed: SIMD4<Float> {
         if !isWindowActive { return switchTrackOn }
-        if accentOverride != nil { return accentBluePressed }
+        if let explicit = surfaces?.switchTrackOnPressed { return explicit }
+        if surfaces?.switchTrackOn != nil {
+            let lum = Theme.relativeLuminance(switchTrackOn)
+            return ZeroKitOKLab.shiftLightness(switchTrackOn, deltaL: lum > 0.65 ? -0.09 : (isLight ? -0.06 : 0.06))
+        }
+        if surfaces?.accent != nil || accentOverride != nil { return accentBluePressed }
         if increaseContrast { return accentBluePressed }
         return isLight
             ? SIMD4<Float>(46.0 / 255.0, 105.0 / 255.0, 215.0 / 255.0, 1.0)
@@ -173,19 +290,83 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var switchTrackOff: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.switchTrackOff { return explicit }
+        if palette != nil { return trackOff }
+        return isLight
             ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
             : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
     }
 
     public var switchTrackOffPressed: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.switchTrackOffPressed { return explicit }
+        if palette != nil || surfaces?.switchTrackOff != nil {
+            return ZeroKitOKLab.shiftLightness(switchTrackOff, deltaL: isLight ? -0.075 : 0.075)
+        }
+        return isLight
             ? SIMD4<Float>(197.0 / 255.0, 197.0 / 255.0, 199.0 / 255.0, 1.0)
             : SIMD4<Float>(71.0 / 255.0, 71.0 / 255.0, 72.0 / 255.0, 1.0)
     }
 
+    /// Resting knob/thumb fill for switches and sliders.
+    public var thumbFill: SIMD4<Float> {
+        if let explicit = surfaces?.thumbFill { return explicit }
+        if isLight {
+            return SIMD4<Float>(1, 1, 1, 1.0)
+        }
+        return SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+    }
+
+    /// Switch thumb fill when `isOn == true` (automatically shifts to crisp dark ceramic when the ON track is bright!).
+    public var thumbFillOn: SIMD4<Float> {
+        if let explicit = surfaces?.thumbFillOn { return explicit }
+        if Theme.relativeLuminance(switchTrackOn) > 0.72 {
+            // High-luminance ON track (e.g. white-on-obsidian monochrome): use crisp dark ceramic thumb for contrast.
+            return palette?.canvasBg ?? SIMD4<Float>(0.08, 0.08, 0.09, 1.0)
+        }
+        if isLight { return thumbFill }
+        if palette != nil { return SIMD4<Float>(0.96, 0.96, 0.98, 1.0) }
+        return SIMD4<Float>(228.0 / 255.0, 236.0 / 255.0, 252.0 / 255.0, 1.0)
+    }
+
+    public var popUpFill: SIMD4<Float> {
+        if let explicit = surfaces?.popUpFill { return explicit }
+        if palette != nil || surfaces?.controlFill != nil {
+            return isLight ? controlFill : ZeroKitOKLab.shiftLightness(controlFill, deltaL: 0.03)
+        }
+        return isLight
+            ? controlFill
+            : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 61.0 / 255.0, 1.0)
+    }
+
+    public var popUpFillOpen: SIMD4<Float> {
+        if let explicit = surfaces?.popUpFillOpen { return explicit }
+        if palette != nil || surfaces?.popUpFill != nil || surfaces?.controlFill != nil {
+            return ZeroKitOKLab.shiftLightness(popUpFill, deltaL: isLight ? -0.075 : 0.065)
+        }
+        return isLight
+            ? controlFillPressed
+            : SIMD4<Float>(76.0 / 255.0, 76.0 / 255.0, 79.0 / 255.0, 1.0)
+    }
+
+    public var popUpBorder: SIMD4<Float> {
+        if increaseContrast { return highContrastBorder }
+        if let explicit = surfaces?.popUpBorder { return explicit }
+        if let pal = palette { return pal.border }
+        return isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.18)
+    }
+
+    public var inactiveSelectedFill: SIMD4<Float> {
+        if let pal = palette {
+            return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.22 : 0.20)
+        }
+        return isLight
+            ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 203.0 / 255.0, 1.0)
+            : SIMD4<Float>(74.0 / 255.0, 74.0 / 255.0, 77.0 / 255.0, 1.0)
+    }
+
     public var progressFill: SIMD4<Float> {
         if !isWindowActive {
+            if let pal = palette { return pal.textMuted }
             return isLight
                 ? SIMD4<Float>(170.0 / 255.0, 170.0 / 255.0, 170.0 / 255.0, 1.0)
                 : SIMD4<Float>(168.0 / 255.0, 168.0 / 255.0, 170.0 / 255.0, 1.0)
@@ -194,49 +375,68 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var labelPrimary: SIMD4<Float> {
+        if let explicit = surfaces?.labelPrimary { return explicit }
         if increaseContrast {
             return isLight ? SIMD4<Float>(0, 0, 0, 1.0) : SIMD4<Float>(1, 1, 1, 1.0)
         }
+        if let pal = palette { return pal.textPrimary }
         return isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.85)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.88)
     }
 
     public var labelSecondary: SIMD4<Float> {
+        if let explicit = surfaces?.labelSecondary { return explicit }
         if increaseContrast {
             return isLight ? SIMD4<Float>(0, 0, 0, 0.78) : SIMD4<Float>(1, 1, 1, 0.78)
         }
+        if let pal = palette { return pal.textSecondary }
         return isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.50)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.55)
     }
 
     public var labelDisabled: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.labelDisabled { return explicit }
+        if let pal = palette {
+            return SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, isLight ? 0.34 : 0.36)
+        }
+        return isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.30)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
     }
 
     public var fieldBg: SIMD4<Float> {
-        isLight
+        if let explicit = surfaces?.fieldBg { return explicit }
+        if let pal = palette { return pal.surfaceSubtle }
+        return isLight
             ? SIMD4<Float>(254.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0, 1.0)
             : SIMD4<Float>(23.0 / 255.0, 23.0 / 255.0, 24.0 / 255.0, 1.0)
     }
 
     public var fieldBorder: SIMD4<Float> {
+        if let explicit = surfaces?.fieldBorder { return explicit }
         if increaseContrast {
             return isLight ? SIMD4<Float>(0, 0, 0, 0.58) : SIMD4<Float>(1, 1, 1, 0.58)
         }
+        if let pal = palette { return pal.border }
         return isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.08)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.05)
     }
 
     public var selectionBg: SIMD4<Float> {
+        if let explicit = surfaces?.selectionBg { return explicit }
         if !isWindowActive {
+            if let pal = palette {
+                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: 0.25)
+            }
             return isLight
                 ? SIMD4<Float>(212.0 / 255.0, 212.0 / 255.0, 214.0 / 255.0, 1.0)
                 : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 76.0 / 255.0, 1.0)
+        }
+        if let pal = palette {
+            return ZeroKitOKLab.lerpRGBA(pal.canvasBg, pal.accent, t: isLight ? 0.22 : 0.28)
         }
         return isLight
             ? SIMD4<Float>(186.0 / 255.0, 214.0 / 255.0, 251.0 / 255.0, 1.0)
@@ -244,8 +444,12 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var focusRing: SIMD4<Float> {
+        if let explicit = surfaces?.focusRing { return explicit }
         if increaseContrast {
             return SIMD4<Float>(accentBlue.x, accentBlue.y, accentBlue.z, 0.90)
+        }
+        if palette != nil || surfaces?.accent != nil || accentOverride != nil {
+            return SIMD4<Float>(accentBlue.x, accentBlue.y, accentBlue.z, isLight ? 0.45 : 0.52)
         }
         return isLight
             ? SIMD4<Float>(51.0 / 255.0, 117.0 / 255.0, 240.0 / 255.0, 0.52)
@@ -253,9 +457,11 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     public var divider: SIMD4<Float> {
+        if let explicit = surfaces?.divider { return explicit }
         if increaseContrast {
             return isLight ? SIMD4<Float>(0, 0, 0, 0.42) : SIMD4<Float>(1, 1, 1, 0.42)
         }
+        if let pal = palette { return pal.border }
         return isLight
             ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14)
             : SIMD4<Float>(1.0, 1.0, 1.0, 0.16)
@@ -310,8 +516,8 @@ public extension RenderContext {
         appendUIInstance(inst, layer: layer)
     }
 
-    /// Native macOS 27 push button (24pt height, 6pt continuous squircle, exact Dark/Light Aqua fills,
-    /// authentic press-only highlight—lighter in Dark Aqua, darker in Light Aqua—and High-Contrast border).
+    /// Native macOS 27 push button (24pt height, 6pt continuous squircle, theme-aware surface fills,
+    /// authentic press-only highlight—lighter in Dark Mode, darker in Light Mode—and High-Contrast border).
     @discardableResult
     func macPushButton(
         id: String,
@@ -324,11 +530,12 @@ public extension RenderContext {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let r: Float = 6.0
 
         if isFocused && isEnabled && isWindowActive {
@@ -348,7 +555,8 @@ public extension RenderContext {
                 borderCol = m.highContrastBorder
             } else {
                 fill = !isEnabled ? m.accentBlueDisabled : (isPressed ? m.accentBluePressed : m.accentBlue)
-                textCol = SIMD4<Float>(1, 1, 1, isEnabled ? 0.98 : 0.65)
+                let fg = m.foregroundColor(on: fill)
+                textCol = SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? fg.w : 0.65)
                 fontRole = .medium
                 borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
             }
@@ -360,7 +568,8 @@ public extension RenderContext {
                 borderCol = m.highContrastBorder
             } else {
                 fill = !isEnabled ? m.controlFillDisabled : (isPressed ? m.destructiveRedPressed : m.destructiveRed)
-                textCol = isEnabled ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelDisabled
+                let fg = m.foregroundColor(on: fill)
+                textCol = isEnabled ? fg : m.labelDisabled
                 fontRole = .medium
                 borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
             }
@@ -437,12 +646,13 @@ public extension RenderContext {
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
         differentiateWithoutColor: Bool = false,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         var x = origin.x
         let switchH: CGFloat = 24.0
         let switchW: CGFloat = 54.0
@@ -469,7 +679,8 @@ public extension RenderContext {
         // Differentiate Without Color / macOS On-Off Labels (`|` inside left when ON, `○` inside right when OFF)
         if differentiateWithoutColor {
             if p > 0.35 {
-                let barCol = SIMD4<Float>(1, 1, 1, (isEnabled ? 0.92 : 0.45) * min(1, (p - 0.35) / 0.35))
+                let onFg = Theme.accessibleForeground(on: onTrackCol)
+                let barCol = SIMD4<Float>(onFg.x, onFg.y, onFg.z, (isEnabled ? 0.92 : 0.45) * min(1, (p - 0.35) / 0.35))
                 addRect(CGRect(x: trackRect.minX + 9.5, y: trackRect.midY - 4.5, width: 1.5, height: 9.0), radiusPt: 0.75, fill: barCol, clipPt: clipPt, layer: layer)
             }
             if p < 0.65 {
@@ -520,14 +731,14 @@ public extension RenderContext {
                 layer: layer
             )
             let thumbCol: SIMD4<Float>
-            if isLightMode {
-                thumbCol = SIMD4<Float>(1, 1, 1, isEnabled ? 1.0 : 0.92)
-            } else if !isWindowActive {
-                thumbCol = SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
+            if !isWindowActive {
+                let base = m.thumbFill
+                thumbCol = SIMD4<Float>(base.x, base.y, base.z, isEnabled ? base.w : 0.92)
             } else {
-                let offThumb = SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
-                let onThumb = SIMD4<Float>(228.0 / 255.0, 236.0 / 255.0, 252.0 / 255.0, 1.0)
-                thumbCol = onThumb * p + offThumb * (1.0 - p)
+                let offThumb = m.thumbFill
+                let onThumb = m.thumbFillOn
+                let mixed = onThumb * p + offThumb * (1.0 - p)
+                thumbCol = SIMD4<Float>(mixed.x, mixed.y, mixed.z, isEnabled ? mixed.w : (isLightMode ? 0.92 : 0.78))
             }
             let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.32 : 0.45) : .zero
             addRect(curRect, radiusPt: curR, fill: thumbCol, border: thumbBorder, borderWidthPt: increaseContrast ? 0.75 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
@@ -583,11 +794,12 @@ public extension RenderContext {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let boxRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
         if isFocused && isEnabled && isWindowActive {
@@ -607,7 +819,7 @@ public extension RenderContext {
         let boxBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isFilled && !isLightMode) ? 0.75 : 0.0)
         addRect(boxRect, radiusPt: 5.5, fill: boxFill, border: boxBorder, borderWidthPt: boxBorderW, continuous: true, clipPt: clipPt, layer: layer)
 
-        let activeSymCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(1, 1, 1, 0.98)
+        let activeSymCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : m.foregroundColor(on: boxFill)
         if state == .on {
             let symCol = isEnabled ? activeSymCol : m.labelDisabled
             drawSymbol("checkmark", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY + 0.25), pointSize: 10.0, role: .bold, color: symCol, clipPt: clipPt, layer: layer)
@@ -648,11 +860,12 @@ public extension RenderContext {
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
         groupID: String? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let circleRect = CGRect(x: origin.x, y: origin.y + 1.0, width: 16.0, height: 16.0)
 
         if isFocused && isEnabled && isWindowActive {
@@ -673,7 +886,8 @@ public extension RenderContext {
 
         if isSelected {
             let dotRect = CGRect(x: circleRect.midX - 2.5, y: circleRect.midY - 2.5, width: 5.0, height: 5.0)
-            let dotCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(1, 1, 1, isEnabled ? 1.0 : 0.6)
+            let fg = m.foregroundColor(on: fill)
+            let dotCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? 1.0 : 0.6)
             addRect(dotRect, radiusPt: 2.5, fill: dotCol, clipPt: clipPt, layer: layer)
         }
 
@@ -711,6 +925,7 @@ public extension RenderContext {
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -718,7 +933,7 @@ public extension RenderContext {
         guard !segments.isEmpty else { return rect }
         _ = animatedIndex
         _ = hoveredIndex
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let n = segments.count
 
         // Compute proportional macOS NSSegmentedControl widths (each segment = textWidth + symmetric padding)
@@ -762,9 +977,7 @@ public extension RenderContext {
         } else if isWindowActive {
             selFill = isSelPressed ? m.accentBluePressed : m.accentBlue
         } else {
-            selFill = isLightMode
-                ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 203.0 / 255.0, 1.0)
-                : SIMD4<Float>(74.0 / 255.0, 74.0 / 255.0, 77.0 / 255.0, 1.0)
+            selFill = m.inactiveSelectedFill
         }
         let selBorder = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
         addRect(selRect, radiusPt: 6.0, fill: selFill, border: selBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
@@ -775,10 +988,11 @@ public extension RenderContext {
             let role: FontRole = (isSel && isWindowActive && isEnabled) ? .medium : .regular
             let textW = Float(atlas.measureWidth(text: title, role: role, sizePt: 13.0))
             let col: SIMD4<Float>
+            let selFg = m.foregroundColor(on: selFill)
             if !isEnabled {
-                col = isSel ? SIMD4<Float>(1, 1, 1, 0.65) : m.labelDisabled
+                col = isSel ? SIMD4<Float>(selFg.x, selFg.y, selFg.z, 0.65) : m.labelDisabled
             } else {
-                col = (isSel && isWindowActive) ? SIMD4<Float>(1, 1, 1, 0.98) : m.labelPrimary
+                col = (isSel && isWindowActive) ? selFg : m.labelPrimary
             }
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
@@ -811,12 +1025,13 @@ public extension RenderContext {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let v = value.isFinite ? max(0, min(1, value)) : 0
         let thumbW: CGFloat = 20.0
         let thumbH: CGFloat = 16.0
@@ -878,9 +1093,8 @@ public extension RenderContext {
                 clipPt: clipPt,
                 layer: layer
             )
-            let thumbFill = isLightMode
-                ? SIMD4<Float>(1, 1, 1, isEnabled ? 1 : 0.92)
-                : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, isEnabled ? 1.0 : 0.72)
+            let baseThumb = m.thumbFill
+            let thumbFill = SIMD4<Float>(baseThumb.x, baseThumb.y, baseThumb.z, isEnabled ? baseThumb.w : (isLightMode ? 0.92 : 0.72))
             let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.36 : 0.48) : .zero
             addRect(curThumb, radiusPt: curR, fill: thumbFill, border: thumbBorder, borderWidthPt: increaseContrast ? 0.85 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
@@ -936,28 +1150,23 @@ public extension RenderContext {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
         _ = isHovered
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         if isFocused && isEnabled && isWindowActive {
             addRect(rect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 9.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
         }
         let fill: SIMD4<Float>
         if !isEnabled {
             fill = m.controlFillDisabled
-        } else if isLightMode {
-            fill = isOpen ? m.controlFillPressed : m.controlFill
         } else {
-            fill = isOpen
-                ? SIMD4<Float>(76.0 / 255.0, 76.0 / 255.0, 79.0 / 255.0, 1.0)
-                : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 61.0 / 255.0, 1.0)
+            fill = isOpen ? m.popUpFillOpen : m.popUpFill
         }
-        let rim = increaseContrast
-            ? m.highContrastBorder
-            : (isLightMode ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.18))
+        let rim = m.popUpBorder
         let rimW: Float = increaseContrast ? m.highContrastBorderWidth : 0.65
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         addRect(rect, radiusPt: 6.0, fill: fill, border: rim, borderWidthPt: rimW, continuous: true, clipPt: clipPt, layer: layer)
@@ -987,11 +1196,12 @@ public extension RenderContext {
         pressedHalf: Int? = nil, // 1 = up, -1 = down
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
         drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: ink, clipPt: clipPt, layer: layer)
@@ -1024,15 +1234,18 @@ public extension RenderContext {
         rect: CGRect,
         progress: Float,
         isWindowActive: Bool = true,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
-        let m = MacOSControlMetrics(isLight: isLightMode, isWindowActive: isWindowActive, increaseContrast: increaseContrast, accentOverride: theme.accentOverride != nil ? palette.accent : nil)
+        let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let p = max(0, min(1, progress))
         let h: CGFloat = 8.0
         let barRect = CGRect(x: rect.minX, y: rect.midY - h * 0.5, width: rect.width, height: h)
-        let trackBorder = increaseContrast ? m.highContrastBorder : (isLightMode ? SIMD4<Float>(0, 0, 0, 0.06) : SIMD4<Float>(1, 1, 1, 0.04))
-        let trackFill = (!isWindowActive && isLightMode) ? SIMD4<Float>(230.0 / 255.0, 230.0 / 255.0, 232.0 / 255.0, 1.0) : m.trackOff
+        let trackBorder = increaseContrast ? m.highContrastBorder : m.fieldBorder
+        let trackFill = (!isWindowActive && isLightMode && m.palette == nil && m.surfaces?.trackOff == nil)
+            ? SIMD4<Float>(230.0 / 255.0, 230.0 / 255.0, 232.0 / 255.0, 1.0)
+            : m.trackOff
         addRect(barRect, radiusPt: 4.0, fill: trackFill, border: trackBorder, borderWidthPt: increaseContrast ? 1.0 : 0.5, clipPt: clipPt, layer: layer)
         if p > 0.005 {
             let fillW = max(h, barRect.width * CGFloat(p))
@@ -1140,6 +1353,7 @@ public enum MacOSControls {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1155,6 +1369,7 @@ public enum MacOSControls {
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1176,6 +1391,7 @@ public enum MacOSControls {
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
         differentiateWithoutColor: Bool = false,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
@@ -1193,6 +1409,7 @@ public enum MacOSControls {
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
             differentiateWithoutColor: differentiateWithoutColor,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
@@ -1215,6 +1432,7 @@ public enum MacOSControls {
         isWindowActive: Bool? = nil,
         differentiateWithoutColor: Bool = false,
         state: SpringStateStore? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
@@ -1240,6 +1458,7 @@ public enum MacOSControls {
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
             differentiateWithoutColor: differentiateWithoutColor,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
@@ -1259,6 +1478,7 @@ public enum MacOSControls {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1272,6 +1492,7 @@ public enum MacOSControls {
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1291,6 +1512,7 @@ public enum MacOSControls {
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
         groupID: String? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1305,6 +1527,7 @@ public enum MacOSControls {
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
             groupID: groupID,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1323,6 +1546,7 @@ public enum MacOSControls {
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1336,6 +1560,7 @@ public enum MacOSControls {
             pressedIndex: pressedIndex,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1357,6 +1582,7 @@ public enum MacOSControls {
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
         state: SpringStateStore? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
@@ -1381,6 +1607,7 @@ public enum MacOSControls {
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
@@ -1400,6 +1627,7 @@ public enum MacOSControls {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1413,6 +1641,7 @@ public enum MacOSControls {
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1429,6 +1658,7 @@ public enum MacOSControls {
         pressedHalf: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
@@ -1440,6 +1670,7 @@ public enum MacOSControls {
             pressedHalf: pressedHalf,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
             zOrder: zOrder
@@ -1452,6 +1683,7 @@ public enum MacOSControls {
         rect: CGRect,
         progress: Float,
         isWindowActive: Bool? = nil,
+        surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
@@ -1459,6 +1691,7 @@ public enum MacOSControls {
             rect: rect,
             progress: progress,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            surfaces: surfaces,
             clipPt: clipPt,
             layer: layer
         )

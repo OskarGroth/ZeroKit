@@ -508,9 +508,9 @@ public struct UIInstanceGPU {
 
 /// Apple Liquid Glass foreground vibrancy (`CAFilter(type: "vibrantColorMatrix", inputBackdropAware: 1, inputClamp: 1)`):
 /// - `.none`: standard `sourceOver` alpha compositing.
-/// - `.plusLighter`: Dark Aqua Liquid Glass vibrancy (`clamp(dst + rgb * cov, 0, 1)`).
+/// - `.plusLighter`: Dark Mode Liquid Glass vibrancy (`clamp(dst + rgb * cov, 0, 1)`).
 ///   Apple's live runtime uses `rgb = +0.95` for primary labels/symbols and `+0.30` for `.secondary` labels.
-/// - `.plusDarker`: Light Aqua Liquid Glass vibrancy (`clamp(dst - rgb * cov, 0, 1)`).
+/// - `.plusDarker`: Light Mode Liquid Glass vibrancy (`clamp(dst - rgb * cov, 0, 1)`).
 ///   Apple's live runtime uses `rgb = 1.00` (`-1.00`) for primary labels/symbols and `0.40` (`-0.40`) for `.secondary` labels.
 public enum GlyphVibrancy: UInt8, Sendable {
     case none = 0
@@ -864,8 +864,12 @@ public struct HitRegion: Sendable {
     public let isExpanded: Bool?
     /// Marks a form control as currently invalid for accessibility and automated contract checks.
     public let isInvalid: Bool
-    /// Marks a text input as secure (password/PIN/token) so accessibility projections never expose plaintext.
+    /// Marks a text input as secure (password/PIN/token) so UI masking, Copy/Cut blocking,
+    /// accessibility projections, and inspector dumps never expose plaintext.
     public let isSecure: Bool
+    /// When `true`, redacts `value` and typing traces in `--agent-inspect` / `dumpSceneJSON()`
+    /// while keeping the field visible and readable in the live app UI (ideal for pairing URLs or API tokens).
+    public let redactInInspector: Bool
 
     public var clipPt: CGRect? { clipRectPt }
     public var parentGroupID: String? { groupID }
@@ -902,7 +906,8 @@ public struct HitRegion: Sendable {
         numericRange: ClosedRange<Double>? = nil,
         isExpanded: Bool? = nil,
         isInvalid: Bool = false,
-        isSecure: Bool = false
+        isSecure: Bool = false,
+        redactInInspector: Bool = false
     ) {
         self.id = id
         self.actionID = actionID ?? id
@@ -936,6 +941,7 @@ public struct HitRegion: Sendable {
         self.isExpanded = isExpanded
         self.isInvalid = isInvalid
         self.isSecure = isSecure
+        self.redactInInspector = redactInInspector
     }
 
     /// Exact point hit-test accounting for optional 2D rigid-body rotation + uniform scale (`bodyAngleRad`, `bodyScale` around `bodyPivotPt`) and local rotated clipping.
@@ -1029,6 +1035,27 @@ public struct ScrollZone: Sendable {
         self.isHorizontal = isHorizontal
         self.isHeroCarousel = isHeroCarousel
     }
+}
+
+/// Content scaling mode for `RenderContext.addTexture(...)`.
+public enum TextureContentMode: Sendable, Equatable {
+    /// Scale uniformly to fill `rectPt`, cropping excess edges (aspect-fill).
+    case fill
+    /// Scale uniformly to fit entirely inside `rectPt` centered without distortion or edge smear (aspect-fit).
+    case fit
+    /// Stretch texture UVs directly across `rectPt` (1:1 for exact-sized live surfaces like IOSurface / `#Preview`).
+    case stretch
+}
+
+/// Source alpha convention for `RenderContext.addTexture(...)`.
+public enum TextureAlphaMode: Sendable, Equatable {
+    /// Texture stores straight (non-premultiplied) alpha.
+    case straight
+    /// Texture stores premultiplied alpha (e.g. CoreGraphics, `TexturePool`, `IOSurface`, SwiftUI `#Preview`, Chromium OSR).
+    /// Un-premultiplied in-shader before straight-alpha blending so edges never fringe dark while preserving HDR/EDR RGB `> 1.0`.
+    case premultiplied
+    /// Treat texture as fully opaque (`alpha = 1.0`), ignoring `tex.a` (safe for BGRX `IOSurface`s with zero/undefined alpha).
+    case opaque
 }
 
 public struct CardDrawCommand {
@@ -1247,14 +1274,20 @@ public struct RenderScene {
     public let compositePromotedCardIntoBlurPyramid: Bool
     public let hasInFlightTextureLoads: Bool
     public let skipDefaultBackdrop: Bool
-    public let externalGlassBackdropTexture: MTLTexture?
+    public private(set) var externalGlassBackdropTexture: MTLTexture?
     public let externalGlassBackdropSizePx: SIMD2<Float>
     public let externalGlassBackdropOffsetPx: SIMD2<Float>
     public let externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float>
     public let requiresOffscreenSceneTexture: Bool
     public let atlasGeneration: UInt64
-    public let userPayload: AnyObject?
-    public let retainedFrameRefs: [AnyObject]
+    public private(set) var userPayload: AnyObject?
+    public private(set) var retainedFrameRefs: [AnyObject]
+    /// Screen-space bounding rects of any rendered `redactInInspector` fields (tracked even during
+    /// `withHitsDisabled` dismissal animations and `withRigidBody` transforms so inspector PNGs never leak them).
+    public var inspectorRedactedRectsPt: [CGRect] = []
+    /// IDs & actionIDs of any sensitive (`isSecure` / `redactInInspector`) regions encountered during the frame,
+    /// including under `withHitsDisabled`, so inspector click refusal guards never miss hidden/dismissing fields.
+    public var inspectorRedactedRegionIDs: Set<String> = []
 
     public var hasActiveScrollEdgePocket: Bool {
         guard let pocket = scrollEdgePocket, pocket.intensity > 0.002 else { return false }
@@ -1296,6 +1329,9 @@ public struct RenderScene {
         layerVibrantLighterGlyphs = []
         layerVibrantDarkerGlyphs = []
         layerOrderedGroups = []
+        externalGlassBackdropTexture = nil
+        userPayload = nil
+        retainedFrameRefs = []
     }
 
     public func hitTest(pointPt: CGPoint, includeNonInteractive: Bool = false, minZOrder: Int? = nil) -> HitRegion? {
@@ -1681,7 +1717,7 @@ public struct RenderScene {
 
         let named = Dictionary(uniqueKeysWithValues: namedRectsPt.map { ($0.key, RectDTO($0.value)) })
         let axNodes = hitRegions.map { region -> HitDTO in
-            let safeValue: String? = if region.isSecure {
+            let safeValue: String? = if region.isSecure || region.redactInInspector {
                 region.value.map { $0.isEmpty ? "" : String(repeating: "•", count: $0.count) }
             } else {
                 region.value

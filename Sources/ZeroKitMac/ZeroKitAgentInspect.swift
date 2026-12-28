@@ -68,7 +68,8 @@ public enum ZeroKitAgentInspect {
                 try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
             }
             let path = String(format: "%@/frame_%05d.png", directory, recordFrameIndex)
-            try ZeroKitAgentInspect.savePNG(image, to: URL(fileURLWithPath: path))
+            let safeImage = try ZeroKitAgentInspect.redactScreenshotIfNeeded(image, scene: snapshot.scene)
+            try ZeroKitAgentInspect.savePNG(safeImage, to: URL(fileURLWithPath: path))
             recordFrameIndex += 1
         }
     }
@@ -176,6 +177,54 @@ public enum ZeroKitAgentInspect {
         }
         let range = max(0, maxLuma - minLuma)
         return (nonZeroAlpha > 0 && range >= 4.0, (range * 10).rounded() / 10)
+    }
+
+    /// Overlays opaque redaction bars onto any `redactInInspector` field (including transformed `withRigidBody`
+    /// bounds and `withHitsDisabled` dismissal frames recorded in `scene.inspectorRedactedRectsPt`) before
+    /// exporting inspector PNG screenshots or recordings. Fails closed (throws) if bitmap redaction fails.
+    public static func redactScreenshotIfNeeded(_ image: CGImage, scene: RenderScene) throws -> CGImage {
+        var rectsPt: [CGRect] = scene.inspectorRedactedRectsPt
+        for r in scene.hitRegions where r.redactInInspector {
+            let bounds = r.screenBoundingRectPt
+            let clipped = r.clipRectPt.map { bounds.intersection($0) } ?? bounds
+            if !clipped.isNull && clipped.width > 0.5 && clipped.height > 0.5 {
+                rectsPt.append(clipped)
+            }
+        }
+        guard !rectsPt.isEmpty else { return image }
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else {
+            throw InspectError.custom("Cannot redact screenshot with invalid image dimensions (\(w)x\(h)).")
+        }
+        let cs = image.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        guard let cg = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            throw InspectError.custom("Failed to allocate bitmap context for inspector screenshot redaction.")
+        }
+        cg.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let s = CGFloat(max(0.5, scene.scale))
+        cg.setFillColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
+        for rect in rectsPt {
+            let pxRect = CGRect(
+                x: floor(rect.minX * s),
+                y: floor(CGFloat(h) - rect.maxY * s),
+                width: ceil(rect.width * s),
+                height: ceil(rect.height * s)
+            )
+            cg.fill(pxRect)
+        }
+        guard let redacted = cg.makeImage() else {
+            throw InspectError.custom("Failed to materialize redacted inspector screenshot.")
+        }
+        return redacted
     }
 
     /// Runs headless inspection programmatically and returns the structured JSON report + final snapshot
@@ -293,12 +342,33 @@ public enum ZeroKitAgentInspect {
             }
         }
 
+        var knownSensitiveRegionIDs = Set<String>()
+        func recordSensitiveRegions(from scene: RenderScene) {
+            knownSensitiveRegionIDs.formUnion(scene.inspectorRedactedRegionIDs)
+            for r in scene.hitRegions where r.isSecure || r.redactInInspector {
+                knownSensitiveRegionIDs.insert(r.id)
+                knownSensitiveRegionIDs.insert(r.actionID)
+            }
+        }
+        func captureAndRecord(scale: Float, time: Float) throws -> HeadlessSnapshot {
+            let s = try canvas.captureHeadlessSnapshot(scaleOverride: scale, timeOverride: time)
+            recordSensitiveRegions(from: s.scene)
+            return s
+        }
+        recordSensitiveRegions(from: actionCtx.snapshot.scene)
+
         func isRegionIDSecure(_ candidateID: String, in scene: RenderScene) -> Bool {
-            // Fail closed: any matching id OR actionID flagged `isSecure` enforces redaction.
-            scene.hitRegions.contains(where: { ($0.id == candidateID || $0.actionID == candidateID) && $0.isSecure })
+            // Fail closed: any matching id OR actionID flagged `isSecure` or `redactInInspector` enforces redaction.
+            if scene.hitRegions.contains(where: { ($0.id == candidateID || $0.actionID == candidateID) && ($0.isSecure || $0.redactInInspector) }) {
+                return true
+            }
+            return knownSensitiveRegionIDs.contains(candidateID)
         }
 
         func isActiveInputSecure(scene: RenderScene) -> Bool {
+            if let activeCtx = controller.activeTextInputContext, activeCtx.isSecure || activeCtx.redactInInspector {
+                return true
+            }
             if let tf = controller.textInputDelegate as? ZeroKitTextFieldController, tf.isSecure {
                 return true
             }
@@ -339,14 +409,16 @@ public enum ZeroKitAgentInspect {
         }
 
         func compactElementRow(for r: HitRegion) -> String {
-            let safeVal = maskedSecureValue(r.value ?? "", isSecure: r.isSecure)
+            let redacted = r.isSecure || r.redactInInspector
+            let safeVal = maskedSecureValue(r.value ?? "", isSecure: redacted)
             var flags: [String] = []
             if !r.isEnabled { flags.append("disabled") }
             if r.isSelected { flags.append("selected") }
             if r.isSecure { flags.append("secure") }
+            if r.redactInInspector { flags.append("redacted") }
             if r.isInvalid { flags.append("invalid") }
             if let exp = r.isExpanded { flags.append(exp ? "expanded" : "collapsed") }
-            if !r.isSecure, let nv = r.numericValue { flags.append(String(format: "num=%.2f", nv)) }
+            if !redacted, let nv = r.numericValue { flags.append(String(format: "num=%.2f", nv)) }
             let flagStr = flags.joined(separator: ",")
             return "\(escapeCompactField(r.id, trim: false))|\(r.role.rawValue)|\(escapeCompactField(r.label, trim: true))|\(escapeCompactField(safeVal, trim: true))|\(flagStr)"
         }
@@ -363,6 +435,7 @@ public enum ZeroKitAgentInspect {
             for act in parsedActions {
                 let op = (act["op"] as? String ?? "").lowercased()
                 if let customAction, let customResult = try customAction(op, act, &actionCtx) {
+                    recordSensitiveRegions(from: actionCtx.snapshot.scene)
                     actionLog.append(customResult)
                     if (customResult["ok"] as? Bool) == false {
                         failedActions.append(customResult)
@@ -396,7 +469,7 @@ public enum ZeroKitAgentInspect {
                         }
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
+                        actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
                         try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
                     }
                     actionLog.append(["op": "record", "frames": frames, "totalFrames": actionCtx.recordFrameIndex, "ok": true])
@@ -478,7 +551,7 @@ public enum ZeroKitAgentInspect {
                         failedActions.append(rec)
                         continue
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "hover", "ok": true])
 
                 case "drag":
@@ -504,14 +577,14 @@ public enum ZeroKitAgentInspect {
                         controller.handlePointerDrag(pointPt: pt)
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
+                        actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
                         if let dir, !dir.isEmpty {
                             try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
                         }
                     }
                     let endPt = CGPoint(x: tx, y: ty)
                     controller.handlePointerUp(pointPt: endPt)
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: recScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "drag", "frames": frames, "ok": true])
 
                 case "step":
@@ -521,14 +594,14 @@ public enum ZeroKitAgentInspect {
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "step", "frames": frames, "dt": Double(dt), "ok": true])
 
                 case "resize":
                     let nw = CGFloat(finiteDouble(act["width"], min: 320, max: 8192) ?? Double(canvas.bounds.width))
                     let nh = CGFloat(finiteDouble(act["height"], min: 240, max: 8192) ?? Double(canvas.bounds.height))
                     canvas.frame = NSRect(x: 0, y: 0, width: max(320, min(8192, nw)), height: max(240, min(8192, nh)))
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "resize", "width": Double(canvas.bounds.width), "height": Double(canvas.bounds.height), "ok": true])
 
                 case "scroll":
@@ -543,7 +616,7 @@ public enum ZeroKitAgentInspect {
                         controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
                         controller.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "scroll", "dx": Double(dx), "dy": Double(dy), "ok": true])
 
                 case "type":
@@ -574,14 +647,14 @@ public enum ZeroKitAgentInspect {
                         controller.mutateActiveTextEditor { ed in
                             ed.insertText(text)
                         }
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                        actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                         let secure = secureBefore || isActiveInputSecure(scene: actionCtx.snapshot.scene)
                         var rec: [String: Any] = ["op": "type", "text": maskedSecureValue(text, isSecure: secure), "ok": true]
                         if secure { rec["redacted"] = true }
                         actionLog.append(rec)
                     } else if let textDel = controller.textInputDelegate {
                         textDel.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                        actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                         let secure = secureBefore || isActiveInputSecure(scene: actionCtx.snapshot.scene)
                         var rec: [String: Any] = ["op": "type", "text": maskedSecureValue(text, isSecure: secure), "ok": true]
                         if secure { rec["redacted"] = true }
@@ -679,7 +752,7 @@ public enum ZeroKitAgentInspect {
                         controller.handleTextInputSubmit()
                         handled = true
                     }
-                    actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     if handled {
                         actionLog.append(["op": "key", "key": keyName, "ok": true, "handled": true])
                     } else {
@@ -743,7 +816,7 @@ public enum ZeroKitAgentInspect {
                         }
                         resolvedRegion = region
                         guard let visiblePt = RenderScene.visibleClickPoint(for: region, in: actionCtx.snapshot.scene.viewportPt) else {
-                            if op == "click" && region.isSecure {
+                            if op == "click" && (region.isSecure || region.redactInInspector) {
                                 lastClickRefusedSecureTarget = true
                             }
                             let rec: [String: Any] = [
@@ -821,9 +894,9 @@ public enum ZeroKitAgentInspect {
                             controller.handleAction(id: hit.actionID, pointPt: pt, modifiers: [], clickCount: 1)
                             lastClickRefusedSecureTarget = false
                         }
-                        actionCtx.snapshot = try canvas.captureHeadlessSnapshot(scaleOverride: captureScale, timeOverride: Float(actionCtx.simTime))
+                        actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     } else if op == "click" && !reachable {
-                        if resolvedRegion?.isSecure == true {
+                        if resolvedRegion?.isSecure == true || resolvedRegion?.redactInInspector == true {
                             lastClickRefusedSecureTarget = true
                         }
                     }
@@ -855,8 +928,10 @@ public enum ZeroKitAgentInspect {
         }
 
         let snap = actionCtx.snapshot
+        recordSensitiveRegions(from: snap.scene)
         if let screenshotPath {
-            try savePNG(snap.image, to: URL(fileURLWithPath: screenshotPath))
+            let safeImg = try Self.redactScreenshotIfNeeded(snap.image, scene: snap.scene)
+            try savePNG(safeImg, to: URL(fileURLWithPath: screenshotPath))
         }
 
         // Query the canvas's real NSAccessibility bridge
@@ -887,9 +962,12 @@ public enum ZeroKitAgentInspect {
                 "enabled": el.isAccessibilityEnabled(),
                 "childCount": subSerialized.count
             ]
+            let resolvedAXRegion = !nodeID.isEmpty ? axBridge.currentRegion(for: nodeID) : nil
+            let isRedacted = (resolvedAXRegion?.isSecure == true || resolvedAXRegion?.redactInInspector == true)
+                || (!nodeID.isEmpty && isRegionIDSecure(nodeID, in: snap.scene))
             if let val = el.accessibilityValue() as? String, !val.isEmpty {
-                node["value"] = val
-            } else if let num = el.accessibilityValue() as? NSNumber {
+                node["value"] = maskedSecureValue(val, isSecure: isRedacted)
+            } else if !isRedacted, let num = el.accessibilityValue() as? NSNumber {
                 node["value"] = num
             }
             if !subSerialized.isEmpty {
@@ -900,7 +978,8 @@ public enum ZeroKitAgentInspect {
         let axTreeDTO = axChildren.compactMap { serializeAX($0) }
 
         let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
-            let safeValue = maskedSecureValue(r.value ?? "", isSecure: r.isSecure)
+            let redacted = r.isSecure || r.redactInInspector
+            let safeValue = maskedSecureValue(r.value ?? "", isSecure: redacted)
             var dict: [String: Any] = [
                 "id": r.id,
                 "actionID": r.actionID,
@@ -921,9 +1000,10 @@ public enum ZeroKitAgentInspect {
                 "isInvalid": r.isInvalid
             ]
             if r.isSecure { dict["isSecure"] = true }
+            if r.redactInInspector { dict["redactInInspector"] = true }
             if let fg = r.focusGroupID { dict["focusGroupID"] = fg }
-            if !r.isSecure, let nv = r.numericValue { dict["numericValue"] = nv }
-            if !r.isSecure, let nr = r.numericRange { dict["numericRange"] = [nr.lowerBound, nr.upperBound] }
+            if !redacted, let nv = r.numericValue { dict["numericValue"] = nv }
+            if !redacted, let nr = r.numericRange { dict["numericRange"] = [nr.lowerBound, nr.upperBound] }
             if let exp = r.isExpanded { dict["isExpanded"] = exp }
             return dict
         }

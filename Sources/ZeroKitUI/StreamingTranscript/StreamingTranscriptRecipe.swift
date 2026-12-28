@@ -496,7 +496,7 @@ for sIdx in 0..<sliceCount {
                     "Hit regions: 6 live interactive dock & satellite controls · 0 ghost clicks"
                 ],
                 """
-**Pass #\(turn) green:** Pulling any tool orb out of the Liquid Dock smoothly stretches the `smin` meniscus bridge using our calibrated macOS 27 Liquid Glass pipeline — zero fake spotlight blobs, crisp top/bottom specular rims, and full 40-year Era Morph compatibility (`1984 → 2026`).
+**Pass #\(turn) green:** Pulling any tool orb out of the Liquid Dock smoothly stretches the `smin` meniscus bridge using our calibrated macOS 27 Liquid Glass pipeline — zero fake spotlight blobs, crisp top/bottom specular rims, and zero AppKit overhead.
 
 - **Anchor stability:** Notice how this new turn streamed smoothly at the bottom while any scrolled-up position stays locked at `0.0 pt` drift.
 - **Zero retained views:** Entire transcript, syntax highlighting, tool cards, and diff hunks render inside the single `NSView`.
@@ -1674,7 +1674,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         textSelection.beginFrame()
         let isLight = ctx.palette.isLight
 
-        // High-contrast semantic status colors (crisp in both Dark Aqua and Light Aqua)
+        // High-contrast semantic status colors (crisp in both Dark and Light Mode)
         let goodCol = isLight ? SIMD4<Float>(0.05, 0.48, 0.22, 1) : ctx.palette.good
         let warnCol = isLight ? SIMD4<Float>(0.72, 0.42, 0.02, 1) : ctx.palette.warn
 
@@ -2028,7 +2028,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         }
     }
 
-    // MARK: - Mobile 6-Era Touch-Native Scene Builder (iOS Portrait & Landscape)
+    // MARK: - Mobile Touch-Native Scene Builder (iOS Portrait & Landscape)
 
     public typealias MobileButtonDrawer = (
         _ ctx: RenderContext,
