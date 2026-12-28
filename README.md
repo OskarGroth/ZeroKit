@@ -64,7 +64,7 @@ One programmable `SurfaceMaterial` value type covers frosted window blur, macOS 
 
 Coding agents scaffold a standalone Metal app, copy in editable controls (`button`, `slider`, `material`), catch an invisible overlay blocking clicks using 3D Click X-Ray instead of guessing from screenshots, fix it in one line, and verify clicks, accessibility, and frame budget headlessly with `zerokit verify --json` (`0.13 ms` CPU encode, `0` blocked clicks, `0 Hz` idle).
 
-#### 5. 100,000-Candle Direct-to-Metal Trading Chart (`Blueprints → Charts`)
+#### 5. 100,000-Candle Direct-to-Metal Trading Chart (`Blocks → Charts`)
 ![100,000-Candle Direct-to-Metal Trading Chart](Docs/Media/trading-chart-100k.gif)
 
 **`100,000` candlesticks · `0.8 ms` GPU · `0 Hz` idle.** Pan and zoom smoothly from all `100k` bars down to individual candles with zero spike loss (backed by an exact min/max pyramid), complete with EMA 20/50 overlays, volume bars, magnetic crosshair, and a Liquid Glass tooltip. Copy it into your app with `swift run zerokit add trading-chart`.
@@ -85,9 +85,9 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 <details>
 <summary><strong>Full Module &amp; API Reference</strong></summary>
 
-- **`ZeroKitCore`:** `Compositor` (`0 Hz` idle, specialized solid PSO, EDR `.rgba16Float`, `CompositorRenderHooks` with bucket-safe `validMaxUV`), `RenderContext`, `SurfaceMaterial` & `MaterialBlendMode`, analytical GPU vectors, `ShaderEffect`, `ComputeKernel`, `StorageBuffer`, `SeriesDecimator`, `VirtualListLayout` (`O(log N)` Fenwick BIT + concurrent-scroll-safe anchor), `TrackpadSwipeBackRecognizer`, `ForceTouchStageLatch`, `Theme` & `OKLab`, `FontRegistry` & `AttributedText`, `FocusCoordinator` + headless `*Behavior` state machines, `OverlayManager`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `TextBuffer`, `MorphGroup` & `HeroTransition`, `FlexLayout` v2, `TexturePool`, zero-copy 420v `VideoTextureProvider`.
-- **`ZeroKitMac` & `ZeroKitIOS`:** `ZeroKitCanvasView`, `ZeroKitIOSCanvasView`, `ZeroKitBackdropBlurView` (`CABackdropLayer` + `tracksLuma` + `lumaSubrect`), `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes`), `ZeroKitTextFieldController` & `UITextInput`, `ZeroKitContextMenuOverlay` & `openAnchoredGlassMenu`, `ZeroKitFileDropDelegate`, `ZeroKitPopoverViewController`, `NSAccessibility` / `UIAccessibility` projection + VoiceOver rotors, `ZeroKitCanvasRepresentable` & `ZeroKitIOSCanvasRepresentable`.
-- **`ZeroKitUI`:** 14 reusable components (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`) plus shared `Components` helpers, 16 full-screen blocks in [`Sources/ZeroKitUI/README.md`](Sources/ZeroKitUI/README.md), `MarkdownStreamingSplitter`, and `ZeroKitInspectorOverlay`.
+- **`ZeroKitCore`:** `Compositor` (`0 Hz` idle, specialized solid PSO, exact macOS 27.2 XDR `.rgba16Float` glass, `CompositorRenderHooks` with bucket-safe `validMaxUV`, `activePixelFormat`, `CompositorFormatPipelineCache`, & `CompositorFormatTextureCache`), `RenderContext`, `SurfaceMaterial` & `MaterialBlendMode`, analytical GPU vectors, `ShaderEffect`, `ComputeKernel`, `StorageBuffer`, `SeriesDecimator`, `VirtualListLayout` (`O(log N)` Fenwick BIT + concurrent-scroll-safe anchor), `TrackpadSwipeBackRecognizer`, `ForceTouchStageLatch`, `Theme` & `OKLab`, `FontRegistry` & `AttributedText`, `FocusCoordinator` + headless `*Behavior` state machines, `OverlayManager`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `TextBuffer`, `MorphGroup` (live `setTiming` retuning + `isSettled(id:)`) & `HeroTransition`, `FlexLayout` v2, `TexturePool`, zero-copy 420v `VideoTextureProvider`.
+- **`ZeroKitMac` & `ZeroKitIOS`:** `ZeroKitCanvasView` (auto-XDR `.rgba16Float` detection), `ZeroKitWindow` (`enableUnifiedToolbarChrome(bandHeightPt:)` full-bleed unified toolbar & titlebar interception), `ZeroKitIOSCanvasView`, `ZeroKitBackdropBlurView` (`CABackdropLayer` + `tracksLuma` + `lumaSubrect`), `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes`), `ZeroKitTextFieldController` & `UITextInput`, `ZeroKitContextMenuOverlay` & `openAnchoredGlassMenu`, `ZeroKitFileDropDelegate`, `ZeroKitPopoverViewController`, `NSAccessibility` / `UIAccessibility` projection + VoiceOver rotors, `ZeroKitCanvasRepresentable` & `ZeroKitIOSCanvasRepresentable`.
+- **`ZeroKitUI`:** 14 reusable components (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`), stateless immediate-mode `MacOSControls.draw*` + `SpringStateStore`, shared `Components` helpers, 16 full-screen blocks in [`Sources/ZeroKitUI/README.md`](Sources/ZeroKitUI/README.md), `MarkdownStreamingSplitter`, and `ZeroKitInspectorOverlay`.
 - **`ZeroKitTestKit` & `ZeroKitCLI`:** `ZeroKitTestHarness`, `ZeroKitControlContracts`, `ZeroKitAXProcessProbe`, `ZeroKitPixelOracle.verifyGoldenPNG`, `ZeroKitShaderProbe`, and `zerokit.json`-driven CLI (`init | add | diff | components | blocks | verify | docs | doctor | checklist`).
 
 </details>
@@ -121,11 +121,14 @@ swift run zerokit diff window-toolbar ../MyStudio/Sources/MyStudioCore/Component
 Render your own 3D scene, particle simulation, or custom shader directly into ZeroKit's offscreen scene texture before the blur pyramid runs. Liquid Glass refracts and blurs your custom pass automatically:
 
 ```swift
+let psoCache = CompositorFormatPipelineCache()
 canvasView.renderHooks = CompositorRenderHooks(
     preGlass: { pass in
         // Runs before the 6-mip Liquid Glass blur pyramid; Liquid Glass refracts whatever you draw here.
-        let target = pass.sceneTexture ?? pass.targetTexture
-        return myStarfieldRenderer.encode(into: target, commandBuffer: pass.commandBuffer, viewportPx: pass.viewportPx)
+        // Key custom PSOs on `pass.activePixelFormat` so hooks seamlessly survive SDR (.bgra8Unorm) ↔ XDR (.rgba16Float).
+        let target = pass.activeTargetTexture
+        let pso = try? psoCache.pipeline(for: pass) { fmt in try myRenderer.makePipeline(pixelFormat: fmt) }
+        return pso.map { myStarfieldRenderer.encode(into: target, pipeline: $0, commandBuffer: pass.commandBuffer, viewportPx: pass.viewportPx) } ?? 0
     },
     postGlass: { pass in 0 }, // Runs after glass & card chrome, before foreground overlays
     overlay:   { pass in 0 }  // Runs last on top of the final target texture

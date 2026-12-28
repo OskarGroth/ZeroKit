@@ -547,9 +547,10 @@ struct ZeroKitCLI {
             print("""
             ZeroKit EDR / XDR High Dynamic Range
             ------------------------------------
-            - Set `canvasView.enableEDR = true` (switches `CAMetalLayer` to `.rgba16Float` + `wantsExtendedDynamicRangeContent = true`).
-            - Mode 0 rects, Mode 11 vector strokes/arcs/glows, and Mode 1/10 Liquid Glass (`edrSpecularBoost: 0.55`)
-              emit linear values > 1.0 into XDR headroom while keeping SDR (`edrSpecularBoost == 0`) 100% clamped <= 1.0.
+            - `ZeroKitCanvasView` auto-enables `.rgba16Float` + `wantsExtendedDynamicRangeContent = true` on XDR displays (`autoEnableEDROnXDRDisplays = true`, or override via `enableEDR`).
+            - Automatic macOS 27.2 Liquid Glass XDR (`RenderContext.appleGlassXDRFactor`, `inputMaxHeadroom = 1.2`) lifts Light `MaxLuma` `0.94 -> 1.0`, `glassBackground.inputClamp` (`1.06961` Light / `1.308311` Dark), and `vibrantColorMatrix.inputClamp` `1.0 -> 1.2`.
+            - Explicit `edrSpecularBoost: 0.0` forces strict SDR clamping (`<= 1.0`) even on XDR displays; explicit `> 0` adds artistic rim glint; Mode 0 rects & Mode 11 vectors also emit > 1.0 into XDR headroom.
+            - Custom `CompositorRenderHooks` must key pipelines & scratch textures on `pass.activePixelFormat` via `CompositorFormatPipelineCache` and `CompositorFormatTextureCache` (never hardcode `.bgra8Unorm`).
             - Verify EDR values deterministically on GPU via `Compositor.encodeOffscreenHalfFloat(scene:)`.
             """)
         case "invariants":

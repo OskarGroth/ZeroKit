@@ -28,7 +28,7 @@ Use it either way:
 | 8 | **Combobox** | `combobox`, `select` | `Components/Controls/ComboboxAtom.swift` | Searchable Liquid Glass combobox with fuzzy search, scrollable results, and IME (`ComboboxBehavior`). |
 | 9 | **Programmable Material** | `material`, `materials`, `vibrancy` | `Components/Controls/MaterialAtom.swift` | Programmable optical `SurfaceMaterial` recipes (`NSVisualEffectView`, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing. |
 
-*(Shared composable helpers in `Components/Controls/`: `ZeroKitComponents.swift`, `MacOSControls.swift`, and `UIPrimitives.swift`.)*
+*(Shared composable helpers in `Components/Controls/`: `ZeroKitComponents.swift`, stateless immediate-mode `MacOSControls.draw*` + `MacOSControls.SpringStateStore` with popover-safe `LiftLayer` lenses in `MacOSControls.swift`, and `UIPrimitives.swift`.)*
 
 ### Window & Navigation Chrome (`Components/Chrome/`)
 
