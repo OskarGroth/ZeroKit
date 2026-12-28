@@ -12,10 +12,12 @@ Use this file only when the ZeroKit repository is not cloned locally. When ZeroK
   - Mip 0: `4×4` box copy from `sceneTex` with `isfinite` NaN clamp.
   - Mips 1..5: 13-tap Gaussian downsample.
   - Sample LOD: `blurLOD = log2(max(1.0, blurRadiusPt * 0.80))`.
-- **Optical evaluation per glass rect:**
+- **Optical evaluation per glass rect (exact macOS 27.2 QuartzCore parity):**
   1. Continuous supercircle SDF (`n ≈ 4..5`) + inner/outer quarter-circle refraction warp.
-  2. Parabolic `MaxLuma` compression + decoupled luma/chroma `FaceColorMatrix` + edge bleed (`~68.6 pt`).
-  3. Key/fill specular rim + `0.5 pt` outer bevel.
+  2. Parabolic `MaxLuma` compression (`0.94 -> 1.0` Light on XDR, `0.60` Dark) + decoupled luma/chroma `FaceColorMatrix` + edge bleed (`~68.6 pt`) + `glassBackground.inputClamp` (`1.0` SDR -> `1.06961` Light / `1.308311` Dark XDR).
+  3. Pure `CASDFKeyFillHighlightEffect` (`keyAngle = 0`, `fillAngle = π`, `spread = 80°`, `curvature = 0.75` radial falloff) blended through `vibrantColorMatrix` (`inputClamp = 1.0` SDR -> `1.2` XDR at `inputMaxHeadroom = 1.2`) + `0.5 pt` outer `-0.25` bevel (`106°` SDR -> `96°` Light XDR, `75°` Dark).
+- **XDR `.rgba16Float` hook safety (`CompositorRenderHooks`):**
+  - `ZeroKitCanvasView` auto-enables `.rgba16Float` on XDR displays (`autoEnableEDROnXDRDisplays`). Never hardcode `.bgra8Unorm` in custom render hooks — key pipelines and scratch textures on `pass.activePixelFormat` via `CompositorFormatPipelineCache` and `CompositorFormatTextureCache`.
 - **Vibrant glass labels (`GlyphVibrancy`):**
   - Dark mode: `MTLBlendOperation.add`, `rgb = (0.95, 0.95, 0.95)` primary / `(0.30, 0.30, 0.30)` secondary, `a = 1.0`.
   - Light mode: `MTLBlendOperation.reverseSubtract`, `rgb = (1.00, 1.00, 1.00)` primary / `(0.40, 0.40, 0.40)` secondary, `a = 1.0`.
