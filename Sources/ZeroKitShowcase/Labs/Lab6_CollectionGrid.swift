@@ -315,7 +315,7 @@ public final class CollectionGridLab {
                 } else {
                     ctx.addRect(CGRect(x: knobX - 7, y: sliderBox.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
                 }
-                ctx.registerHit(HitRegion(id: "lab6_size_slider", rectPt: sizeSliderTrackRect, zOrder: 62, role: .button, label: "Thumbnail Size"))
+                ctx.registerHit(HitRegion(id: "lab6_size_slider", rectPt: sizeSliderTrackRect, zOrder: 62, role: .slider, label: "Thumbnail Size", numericValue: Double(thumbnailSizeNorm), numericRange: 0...1))
             } else {
                 sizeSliderTrackRect = .zero
             }
@@ -347,7 +347,7 @@ public final class CollectionGridLab {
                 } else {
                     ctx.addRect(CGRect(x: knobX - 7, y: sliderBox.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
                 }
-                ctx.registerHit(HitRegion(id: "lab6_size_slider", rectPt: sizeSliderTrackRect, zOrder: 62, role: .button, label: "Thumbnail Size"))
+                ctx.registerHit(HitRegion(id: "lab6_size_slider", rectPt: sizeSliderTrackRect, zOrder: 62, role: .slider, label: "Thumbnail Size", numericValue: Double(thumbnailSizeNorm), numericRange: 0...1))
             } else {
                 sizeSliderTrackRect = .zero
             }

@@ -671,7 +671,8 @@ public final class Lab12TimeMachineDesktop {
         }
 
         let isSnowScope = snowW > 0.5 && snowW > yosW
-        let isModernGlassKnob = eraProgress > 4.5
+        let effKnobEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : eraProgress
+        let isModernGlassKnob = effKnobEra > 4.5
         let knobW: CGFloat = 15.0 * CGFloat(snowW) + ((isDraggingEraScrubber && isModernGlassKnob) ? 24.0 : 16.0) * CGFloat(1.0 - snowW)
         let knobH: CGFloat = 15.0 * CGFloat(snowW) + ((isDraggingEraScrubber && isModernGlassKnob) ? 19.0 : 16.0) * CGFloat(1.0 - snowW)
         let knobX = trackR.minX + frac * trackW
@@ -684,7 +685,7 @@ public final class Lab12TimeMachineDesktop {
             ctx.addSoftShadow(knobR, radiusPt: 8, sigmaPt: 3, offsetYPt: 1, color: SIMD4(0, 0, 0, 0.30), layer: .glassChrome)
             ctx.addRect(knobR, radiusPt: 8, fill: SIMD4(1, 1, 1, 0.98), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
         }
-        ctx.registerHit(HitRegion(id: "tm_era_track", rectPt: trackR.insetBy(dx: -8, dy: -8), zOrder: 121, role: .button, label: "Time Machine Era Slider", value: eraInfo.fullLabel))
+        ctx.registerHit(HitRegion(id: "tm_era_track", rectPt: trackR.insetBy(dx: -8, dy: -8), zOrder: 121, role: .slider, label: "Time Machine Era Slider", value: eraInfo.fullLabel, numericValue: Double(eraProgress), numericRange: 0...Double(AppleUIEra.maxProgress)))
     }
 
 }

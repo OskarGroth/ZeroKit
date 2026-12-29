@@ -547,6 +547,12 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
             ].map { root.appendingPathComponent($0) }
+        case "SliderAtom", "ToggleAtom":
+            let root = repoRootURL()
+            return [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ].map { root.appendingPathComponent($0) }
         case "FormControlsBlueprint", "NativeInspectorFormBlueprint":
             let root = repoRootURL()
             return [
@@ -755,10 +761,45 @@ extension ZeroKitCLI {
                     legacyFilesToRemove: legacyCheck.regularFiles,
                     legacyNames: chromeCatalog[comp.name]?.legacyNames ?? []
                 ))
+                for companion in companionSources(forBlueprintName: comp.name) {
+                    guard seenFilenames.insert(companion.lastPathComponent).inserted else { continue }
+                    let compDst = destDir.appendingPathComponent(companion.lastPathComponent)
+                    if FileManager.default.fileExists(atPath: compDst.path) && !force { continue }
+                    if let err = preflightBlueprintCopy(src: companion, toDir: destDir, force: force) {
+                        fputs("\(err)\n", stderr)
+                        return 1
+                    }
+                    guard let compData = try? Data(contentsOf: companion) else {
+                        fputs("Failed to read companion source \(companion.lastPathComponent)\n", stderr)
+                        return 1
+                    }
+                    let compName = companion.deletingPathExtension().lastPathComponent
+                    planned.append(PlannedFile(
+                        name: compName,
+                        slug: compName.lowercased(),
+                        kind: "companion",
+                        summary: "Companion control dependency for \(comp.name)",
+                        primitives: ["ZeroKitCore"],
+                        srcURL: companion,
+                        payload: compData,
+                        legacyFilesToRemove: [],
+                        legacyNames: []
+                    ))
+                }
             } else if let bp = resolveBlueprint(query: q, in: bpList) {
                 guard seenFilenames.insert(bp.meta.filename).inserted else { continue }
                 if let err = preflightBlueprintCopy(src: bp.url, toDir: destDir, force: force) {
                     fputs("\(err)\n", stderr)
+                    return 1
+                }
+                let legacyCheck = inspectLegacyConflicts(forComponentName: bp.name, in: destDir, manifestURL: owningManifestURL, manifest: owningManifest)
+                if let unsupportedErr = legacyCheck.unsupportedError {
+                    fputs("\(unsupportedErr)\n", stderr)
+                    return 1
+                }
+                if !legacyCheck.regularFiles.isEmpty && !force {
+                    let names = legacyCheck.regularFiles.map(\.path).joined(separator: ", ")
+                    fputs("Legacy file conflict: \(names) would duplicate symbols in \(bp.meta.filename). Remove the legacy file or pass --force to migrate cleanly.\n", stderr)
                     return 1
                 }
                 guard let data = try? Data(contentsOf: bp.url) else {
@@ -773,7 +814,7 @@ extension ZeroKitCLI {
                     primitives: bp.meta.primitives,
                     srcURL: bp.url,
                     payload: data,
-                    legacyFilesToRemove: [],
+                    legacyFilesToRemove: legacyCheck.regularFiles,
                     legacyNames: []
                 ))
                 for comp in companionSources(forBlueprintName: bp.name) {

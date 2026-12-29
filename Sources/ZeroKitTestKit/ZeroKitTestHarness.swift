@@ -117,7 +117,7 @@ public final class TestHarness {
                 focusedID: String?,
                 pointerPt: CGPoint?
             ) {
-                buildFn(ctx, viewportPt, hoveredID, nil, focusedID)
+                buildFn(ctx, viewportPt, hoveredID, ctx.pressedElementID, focusedID)
             }
             func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
                 actionFn?(id)
