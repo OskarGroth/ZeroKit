@@ -4505,4 +4505,24 @@ final class ZeroKitTests: XCTestCase {
             }
         }
     }
+
+    func testZeroKitCoreTypographyHasZeroPrivateCoreTextAttributeStrings() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let typoURL = root.appendingPathComponent("Sources/ZeroKitCore/Typography/ZeroKitTypography.swift")
+        let src = try String(contentsOf: typoURL, encoding: .utf8)
+        XCTAssertFalse(src.contains("NSCTFontUIUsageAttribute"), "ZeroKitTypography must not reference private NSCTFontUIUsageAttribute")
+        XCTAssertFalse(src.contains("CTFontMonospacedUsage"), "ZeroKitTypography must not reference private CTFont*Usage strings")
+        XCTAssertFalse(src.contains("CTFontSerifUsage"), "ZeroKitTypography must not reference private CTFont*Usage strings")
+        XCTAssertFalse(src.contains("CTFontRoundedUsage"), "ZeroKitTypography must not reference private CTFont*Usage strings")
+
+        // Verify all FontDesign fallbacks still resolve valid CTFonts even with no platform resolver
+        for design in FontDesign.allCases {
+            let desc = FontDescriptor(design: design, weight: 0.0)
+            let ctFont = desc.makeCTFont(sizePt: 14)
+            XCTAssertGreaterThan(CTFontGetSize(ctFont), 13.5, "FontDesign.\(design) must resolve a valid CTFont")
+        }
+    }
 }
