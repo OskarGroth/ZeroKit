@@ -4358,8 +4358,6 @@ private final class MinimalWave18InspectController: ZeroKitPageController {
     func handlePointerDrag(pointPt: CGPoint) {}
     func handlePointerUp(pointPt: CGPoint) {}
     func handleHover(id: String?, pointerPt: CGPoint?) {}
-    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
     func handleKeyDown(_ event: KeyEvent) -> Bool { false }
 }
 
@@ -4449,8 +4447,6 @@ private final class BehavioralFuzzController: ZeroKitPageController {
     func handlePointerDrag(pointPt: CGPoint) {}
     func handlePointerUp(pointPt: CGPoint) {}
     func handleHover(id: String?, pointerPt: CGPoint?) {}
-    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
 
     func handleKeyDown(_ event: KeyEvent) -> Bool {
         if event.keyCode == 53 {
@@ -4473,7 +4469,5 @@ private final class MinimalWave12PopoverController: ZeroKitPageController {
     func handlePointerDrag(pointPt: CGPoint) {}
     func handlePointerUp(pointPt: CGPoint) {}
     func handleHover(id: String?, pointerPt: CGPoint?) {}
-    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
     func handleKeyDown(_ event: KeyEvent) -> Bool { false }
 }

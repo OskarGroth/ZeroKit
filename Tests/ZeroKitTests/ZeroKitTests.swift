@@ -2267,7 +2267,7 @@ final class ZeroKitTests: XCTestCase {
 
         // 4. scrollRegionToVisible scrolls document cleanly when VoiceOver focuses a far block
         let prevOffset = ctrl.lab3Markdown.scroll.offset
-        XCTAssertTrue(ctrl.scrollRegionToVisible(regionID: "md_b_200"))
+        XCTAssertTrue(ctrl.scrollRegionToVisible(regionID: "md_b_200", viewportPt: CGSize(width: 960, height: 640)))
         XCTAssertGreaterThan(ctrl.lab3Markdown.scroll.offset, prevOffset + 500, "scrollRegionToVisible must jump scroll offset to target block")
     }
 

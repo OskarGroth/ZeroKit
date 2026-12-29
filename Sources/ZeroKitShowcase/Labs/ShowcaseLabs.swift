@@ -5365,7 +5365,7 @@ public final class ShowcaseController: ZeroKitPageController {
         return lab3Markdown.copySelectedDocumentText()
     }
 
-    public func scrollRegionToVisible(regionID: String) -> Bool {
+    public func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool {
         guard activeTab == .virtualFeedPinch else { return false }
         return lab3Markdown.scrollRegionToVisible(regionID: regionID)
     }

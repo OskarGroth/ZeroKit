@@ -55,6 +55,7 @@ public protocol ZeroKitTextInputDelegate: AnyObject {
     var activeTextRegionID: String? { get }
     var textFieldRectPt: CGRect? { get }
     var currentText: String { get }
+    var isSecure: Bool { get }
     func setSelectedRange(_ range: NSRange)
     func replaceAllText(_ text: String)
     func handleSubmit() -> Bool
@@ -69,6 +70,7 @@ public extension ZeroKitTextInputDelegate {
     var activeTextRegionID: String? { nil }
     var textFieldRectPt: CGRect? { nil }
     var currentText: String { "" }
+    var isSecure: Bool { false }
     func setSelectedRange(_ range: NSRange) {}
     func replaceAllText(_ text: String) {}
     func handleSubmit() -> Bool { false }
@@ -177,9 +179,11 @@ public extension ScrollAxisState {
     }
 }
 
-/// Primary interface for a Metal-first ZeroKit surface.
+// MARK: - Modular Capability Protocols for macOS ZeroKit Surfaces
+
+/// Core 3-method rendering and action contract for a macOS ZeroKit surface.
 @MainActor
-public protocol ZeroKitPageController: AnyObject {
+public protocol ZeroKitMacSceneHost: AnyObject {
     /// Steps springs and animations at `dt`. Returns `true` if another frame is needed.
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool
 
@@ -196,104 +200,177 @@ public protocol ZeroKitPageController: AnyObject {
 
     /// Click or VoiceOver press on a hit region ID.
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int)
+}
 
-    /// Pointer down/drag/up for custom interactions (text selection, splitters, sliders).
+/// Optional pointer, hover, cursor, and window-drag capabilities.
+@MainActor
+public protocol ZeroKitPointerInputHandling: AnyObject {
     func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool
     func handlePointerDrag(pointPt: CGPoint)
     func handlePointerUp(pointPt: CGPoint)
-
-    /// Hover updates (drives 3D tilt & hover springs).
     func handleHover(id: String?, pointerPt: CGPoint?)
-
-    /// Vertical & horizontal scroll events (after unified H/V axis disambiguation).
-    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize)
-    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize)
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, isMomentum: Bool, cancelled: Bool, viewportPt: CGSize)
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
-    /// Optional AppKit `NSEvent` keyDown hook (receives live `focusedElementID` inout before default Tab/Space handling).
-    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool
-
-    /// Called when the host window loses focus, resigns key, or an active interaction must be cleanly aborted.
     func cancelActiveGestures()
+    func preferredCursor(for hoveredID: String?, pointPt: CGPoint) -> NSCursor?
+    func isWindowDragRegion(pointPt: CGPoint) -> Bool
+}
 
-    /// Trackpad magnification pinch gesture (`phase`: began/changed/ended).
+public extension ZeroKitPointerInputHandling {
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { false }
+    func handlePointerDrag(pointPt: CGPoint) {}
+    func handlePointerUp(pointPt: CGPoint) {}
+    func handleHover(id: String?, pointerPt: CGPoint?) {}
+    func cancelActiveGestures() {}
+    func preferredCursor(for hoveredID: String?, pointPt: CGPoint) -> NSCursor? { nil }
+    func isWindowDragRegion(pointPt: CGPoint) -> Bool { false }
+}
+
+/// Optional trackpad/wheel scroll, pinch-zoom, scroll-to-visible, and overlay scrollbar capabilities.
+@MainActor
+public protocol ZeroKitScrollInputHandling: AnyObject {
+    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize)
     func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double)
+    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
+    var verticalScrollIndicatorState: ScrollIndicatorState? { get }
+    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize)
+}
 
-    /// Non-text keyboard shortcuts (`⌘K`, `⌘1..5`, arrows, Tab, Escape). Returns `true` if handled.
+public extension ZeroKitScrollInputHandling {
+    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {}
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {}
+    func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {}
+    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool { false }
+    var verticalScrollIndicatorState: ScrollIndicatorState? { nil }
+    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize) {}
+}
+
+/// Optional keyboard shortcuts, responder commands, modal gating, context menus, Quick Look, and read-only copy.
+@MainActor
+public protocol ZeroKitKeyboardInputHandling: AnyObject {
     func handleKeyDown(_ event: KeyEvent) -> Bool
+    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool
+    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool
+    func handleResignFirstResponder()
+    var isModalOverlayOpen: Bool { get }
+    var modalMinZOrder: Int? { get }
+    func canCopyReadOnlySelection() -> Bool
+    func copyReadOnlySelection() -> Bool
+    func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu?
+    var prefersPureMetalContextMenu: Bool { get }
+    func handleQuickLook(at pointPt: CGPoint) -> Bool
+}
 
-    /// Active pure-Metal text editor hooks for `NSTextInputClient`.
+public extension ZeroKitKeyboardInputHandling {
+    func handleKeyDown(_ event: KeyEvent) -> Bool { false }
+    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool { false }
+    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool { false }
+    func handleResignFirstResponder() {}
+    var isModalOverlayOpen: Bool { false }
+    var modalMinZOrder: Int? { nil }
+    func canCopyReadOnlySelection() -> Bool { false }
+    func copyReadOnlySelection() -> Bool { false }
+    func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu? { defaultMenu }
+    var prefersPureMetalContextMenu: Bool { true }
+    func handleQuickLook(at pointPt: CGPoint) -> Bool { false }
+}
+
+/// Optional pure-Metal text input hosting (`TextFieldGroup`, `ActiveTextInputContext`, or custom `ZeroKitTextInputDelegate`).
+///
+/// For multi-field forms, override `var textFieldGroup: TextFieldGroup?` alone and all 4 editor hooks
+/// (`activeTextInputContext`, `readActiveTextEditor`, `mutateActiveTextEditor`, `textEditorContext(forRegionID:)`)
+/// wire automatically with zero boilerplate.
+@MainActor
+public protocol ZeroKitTextInputHosting: AnyObject {
+    var textFieldGroup: TextFieldGroup? { get }
     var activeTextInputContext: ActiveTextInputContext? { get }
     func readActiveTextEditor() -> TextEditorState?
     func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void)
     func handleTextInputSubmit()
-
-    /// Whether a video stream is actively playing (allows 30 Hz idle video pacing).
-    var hasActiveVideo: Bool { get }
-
-    /// Optional custom cursor override for hover/drag (defaults to semantic role-based cursor).
-    func preferredCursor(for hoveredID: String?, pointPt: CGPoint) -> NSCursor?
-
-    /// Returns `true` when clicking at `pointPt` should drag the window via `window.performDrag(with:)`.
-    func isWindowDragRegion(pointPt: CGPoint) -> Bool
-
-    /// Optional hook to expose a specific text editor state by AX region ID (for VoiceOver text queries).
     func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)?
+    var textInputDelegate: ZeroKitTextInputDelegate? { get }
+}
 
-    /// Called when macOS accessibility display preferences change.
-    func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool)
+public extension ZeroKitTextInputHosting {
+    var textFieldGroup: TextFieldGroup? { nil }
+    var activeTextInputContext: ActiveTextInputContext? { textFieldGroup?.activeTextInputContext }
+    func readActiveTextEditor() -> TextEditorState? { textFieldGroup?.readActiveEditor() }
+    func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) { textFieldGroup?.mutateActiveEditor(mutate) }
+    func handleTextInputSubmit() {}
+    func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {
+        if let group = textFieldGroup, let resolved = group.textEditorContext(forRegionID: id) {
+            return resolved
+        }
+        guard let ctx = activeTextInputContext, ctx.id == id, let st = readActiveTextEditor() else { return nil }
+        return (st, ctx)
+    }
+    var textInputDelegate: ZeroKitTextInputDelegate? { nil }
+}
 
-    /// True when a modal overlay (e.g. Command Palette) is trapping focus/VoiceOver above background chrome.
-    var isModalOverlayOpen: Bool { get }
-
-    /// Optional read-only text selection copy hook (e.g. Lab 3 Markdown document selection) for `⌘C` / Edit menu / right-click.
-    func canCopyReadOnlySelection() -> Bool
-    func copyReadOnlySelection() -> Bool
-
-    /// Optional custom native macOS `NSMenu` for right-click context menus.
-    func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu?
-
-    /// Optional hook for macOS trackpad Force Click / 3-finger tap (`quickLook(with:)`) dictionary Look Up.
-    func handleQuickLook(at pointPt: CGPoint) -> Bool
-
-    /// Optional hook to scroll a virtualized list / document so an accessibility element becomes fully visible.
-    func scrollRegionToVisible(regionID: String) -> Bool
-    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
-
-    // MARK: - Optional Extended Desktop Shell, Modal, Overlay, Scrollbar & AX Hooks
-
+/// Optional VoiceOver metadata, focus callbacks, custom actions/rotors, adjustable controls, and AX display prefs.
+@MainActor
+public protocol ZeroKitAccessibilityHosting: AnyObject {
     var accessibilityPageTitle: String? { get }
     var accessibilityContainerRole: NSAccessibility.Role { get }
-    var textInputDelegate: ZeroKitTextInputDelegate? { get }
-    func handleResignFirstResponder()
     func handleAccessibilityFocusChanged(to elementID: String?)
-    var minimumTopSafeAreaPt: CGFloat { get }
-    var topScrollEdgeScrollOffsetY: CGFloat? { get }
-    var topScrollEdgeBarHeightPt: CGFloat { get }
-    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
-    /// Optional VoiceOver custom rotors (e.g. `.headings`, `.links`, `.textFields`, `.custom("Shapes")`).
     var accessibilityCustomRotors: [ZeroKitAXRotorKind] { get }
-    /// Optional explicit ordered `HitRegion.id` list for a rotor kind. Return `nil` to auto-match by `AXRole`.
     func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]?
     func handleCarouselStep(sectionID: String, delta: Int)
     func handleSliderStep(actionID: String, delta: Int)
-    var modalMinZOrder: Int? { get }
-    var verticalScrollIndicatorState: ScrollIndicatorState? { get }
-    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize)
+    func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool)
+}
+
+public extension ZeroKitAccessibilityHosting {
+    var accessibilityPageTitle: String? { nil }
+    var accessibilityContainerRole: NSAccessibility.Role { .group }
+    func handleAccessibilityFocusChanged(to elementID: String?) {
+        if let hosting = self as? ZeroKitTextInputHosting {
+            hosting.textFieldGroup?.handleFocusChanged(to: elementID)
+        }
+    }
+    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
+    var accessibilityCustomRotors: [ZeroKitAXRotorKind] { [.headings, .links, .textFields] }
+    func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]? { nil }
+    func handleCarouselStep(sectionID: String, delta: Int) {}
+    func handleSliderStep(actionID: String, delta: Int) {}
+    func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) {}
+}
+
+/// Optional macOS desktop shell hooks (titlebar safe area, scroll-edge pocket, backdrop, live overlay hosts, video cadence).
+@MainActor
+public protocol ZeroKitDesktopChromeHosting: AnyObject {
+    var minimumTopSafeAreaPt: CGFloat { get }
+    var topScrollEdgeScrollOffsetY: CGFloat? { get }
+    var topScrollEdgeBarHeightPt: CGFloat { get }
+    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { get }
+    var ignoresSafeAreaHoverExclusion: Bool { get }
+    func hitTestContains(pointPt: CGPoint) -> Bool
     func handleVisibilityChanged(isVisible: Bool)
     var hasLiveOverlayHosts: Bool { get }
-    func hitTestContains(pointPt: CGPoint) -> Bool
-    var ignoresSafeAreaHoverExclusion: Bool { get }
-    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { get }
     func syncLiveOverlayHosts(mirrorContainer: NSView, sceneContainer: NSView, scene: RenderScene)
     func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?)
+    var hasActiveVideo: Bool { get }
     func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool
-    var prefersPureMetalContextMenu: Bool { get }
+}
 
-    // MARK: - Optional macOS Drag-and-Drop Hooks
+public extension ZeroKitDesktopChromeHosting {
+    var minimumTopSafeAreaPt: CGFloat { 0 }
+    var topScrollEdgeScrollOffsetY: CGFloat? { nil }
+    var topScrollEdgeBarHeightPt: CGFloat { 52 }
+    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { nil }
+    var ignoresSafeAreaHoverExclusion: Bool { false }
+    func hitTestContains(pointPt: CGPoint) -> Bool { true }
+    func handleVisibilityChanged(isVisible: Bool) {}
+    var hasLiveOverlayHosts: Bool { false }
+    func syncLiveOverlayHosts(mirrorContainer: NSView, sceneContainer: NSView, scene: RenderScene) {}
+    func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?) {}
+    var hasActiveVideo: Bool { false }
+    func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool { true }
+}
 
+/// Optional macOS drag-and-drop hooks.
+@MainActor
+public protocol ZeroKitDragDropHosting: AnyObject {
     /// Pasteboard types this controller accepts for drag-and-drop (e.g. `[.fileURL, .string]`).
     /// Empty by default (canvas does not register as a drop target unless opted in).
     var acceptedDragTypes: [NSPasteboard.PasteboardType] { get }
@@ -302,96 +379,27 @@ public protocol ZeroKitPageController: AnyObject {
     func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool
 }
 
-public extension ZeroKitPageController {
-    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { false }
-    func handlePointerDrag(pointPt: CGPoint) {}
-    func handlePointerUp(pointPt: CGPoint) {}
-    func handleHover(id: String?, pointerPt: CGPoint?) {}
-    func handleVerticalScroll(deltaY: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
-    func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
-        let isMomentum = momentumPhase != []
-        let began = (phase == .began || phase == .mayBegin)
-        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled)
-        if !isPrecise {
-            handleVerticalScroll(deltaY: deltaY, isPrecise: false, began: false, ended: false, viewportPt: viewportPt)
-        } else {
-            let cancelled = (phase == .cancelled || momentumPhase == .cancelled)
-            if !cancelled && (abs(deltaY) > 0.001 || began) {
-                handleVerticalScroll(deltaY: deltaY, isPrecise: true, began: began && !isMomentum, ended: false, viewportPt: viewportPt)
-            }
-            if ended {
-                handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: viewportPt)
-            }
-        }
-    }
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, viewportPt: CGSize) {}
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, isPrecise: Bool, began: Bool, ended: Bool, isMomentum: Bool, cancelled: Bool, viewportPt: CGSize) {
-        handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended || cancelled, viewportPt: viewportPt)
-    }
-    func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
-        let isMomentum = momentumPhase != []
-        let cancelled = (phase == .cancelled || momentumPhase == .cancelled)
-        let began = (phase == .began) && !isMomentum
-        let ended = (phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled)
-        handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, viewportPt: viewportPt)
-    }
-    func handleNativeKeyDown(_ event: NSEvent, focusedElementID: inout String?) -> Bool { false }
-    func cancelActiveGestures() {}
-    func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {}
-    func handleKeyDown(_ event: KeyEvent) -> Bool { false }
-    var activeTextInputContext: ActiveTextInputContext? { nil }
-    func readActiveTextEditor() -> TextEditorState? { nil }
-    func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) {}
-    func handleTextInputSubmit() {}
-    var hasActiveVideo: Bool { false }
-    func preferredCursor(for hoveredID: String?, pointPt: CGPoint) -> NSCursor? { nil }
-    func isWindowDragRegion(pointPt: CGPoint) -> Bool { false }
-    func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {
-        guard let ctx = activeTextInputContext, ctx.id == id, let st = readActiveTextEditor() else { return nil }
-        return (st, ctx)
-    }
-    func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) {}
-    var isModalOverlayOpen: Bool { false }
-    func canCopyReadOnlySelection() -> Bool { false }
-    func copyReadOnlySelection() -> Bool { false }
-    func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu? { defaultMenu }
-    func handleQuickLook(at pointPt: CGPoint) -> Bool { false }
-    func scrollRegionToVisible(regionID: String) -> Bool { false }
-    func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool {
-        scrollRegionToVisible(regionID: regionID)
-    }
-
-    var accessibilityPageTitle: String? { nil }
-    var accessibilityContainerRole: NSAccessibility.Role { .group }
-    var textInputDelegate: ZeroKitTextInputDelegate? { nil }
-    func handleResignFirstResponder() {}
-    func handleAccessibilityFocusChanged(to elementID: String?) {}
-    var minimumTopSafeAreaPt: CGFloat { 0 }
-    var topScrollEdgeScrollOffsetY: CGFloat? { nil }
-    var topScrollEdgeBarHeightPt: CGFloat { 52 }
-    func handleCommandSelector(_ selector: Selector, focusedElementID: inout String?) -> Bool { false }
-    func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
-    func handleCarouselStep(sectionID: String, delta: Int) {}
-    func handleSliderStep(actionID: String, delta: Int) {}
-    var modalMinZOrder: Int? { nil }
-    var verticalScrollIndicatorState: ScrollIndicatorState? { nil }
-    func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize) {}
-    func handleVisibilityChanged(isVisible: Bool) {}
-    var hasLiveOverlayHosts: Bool { false }
-    func hitTestContains(pointPt: CGPoint) -> Bool { true }
-    var ignoresSafeAreaHoverExclusion: Bool { false }
-    var behindWindowBackdropSpec: (rectPt: CGRect, cornerRadiusPt: CGFloat)? { nil }
-    func syncLiveOverlayHosts(mirrorContainer: NSView, sceneContainer: NSView, scene: RenderScene) {}
-    func teardownLiveOverlayHosts(mirrorContainer: NSView?, sceneContainer: NSView?) {}
-    func hasNewVideoFrame(at hostTime: CFTimeInterval) -> Bool { true }
-    var prefersPureMetalContextMenu: Bool { true }
-    var accessibilityCustomRotors: [ZeroKitAXRotorKind] { [.headings, .links, .textFields] }
-    func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]? { nil }
+public extension ZeroKitDragDropHosting {
     var acceptedDragTypes: [NSPasteboard.PasteboardType] { [] }
     func handleDragUpdated(urls: [URL], strings: [String], pointPt: CGPoint) -> NSDragOperation { [] }
     func handleDragExited() {}
     func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool { false }
 }
+
+/// Composed macOS controller interface hosted by `ZeroKitCanvasView`.
+///
+/// Only the 3 `ZeroKitMacSceneHost` methods (`step`, `buildScene`, `handleAction`) are required;
+/// every other capability protocol ships clean default implementations.
+@MainActor
+public protocol ZeroKitPageController:
+    ZeroKitMacSceneHost,
+    ZeroKitPointerInputHandling,
+    ZeroKitScrollInputHandling,
+    ZeroKitKeyboardInputHandling,
+    ZeroKitTextInputHosting,
+    ZeroKitAccessibilityHosting,
+    ZeroKitDesktopChromeHosting,
+    ZeroKitDragDropHosting {}
 
 /// Installs macOS native `NSFontDescriptor.withDesign` resolution into `FontRegistry`
 /// so `FontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
@@ -609,6 +617,7 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
     }
 
     public var modalMinZOrder: Int? { sceneController.modalMinZOrder }
+    public var textFieldGroup: TextFieldGroup? { sceneController.textFieldGroup }
 
     public func handleSliderStep(actionID: String, delta: Int) {
         guard delta != 0 else { return }
