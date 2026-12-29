@@ -362,10 +362,9 @@ extension Lab12TimeMachineDesktop {
             )
         }
 
-        // MARK: Continuous Finder Sidebar (Aqua -> Snow Leopard -> Yosemite Vibrancy -> 2026 Floating Rounded Tahoe Glass Card!)
+        // MARK: Continuous Finder Sidebar (Aqua -> Snow Leopard -> Yosemite Vibrancy -> 2026 Attached Full-Height Sidebar!)
         if sbW > 1.0 && wModern > 0.01 {
-            let sbInset26: CGFloat = 5.0 * CGFloat(w26)
-            let sbR = CGRect(x: bodyR.minX + sbInset26, y: sbTopY, width: max(20, sbW - sbInset26 * 2), height: max(40, sbH - sbInset26))
+            let sbR = CGRect(x: bodyR.minX, y: sbTopY, width: max(20, sbW), height: max(40, sbH))
             let sbClip = sbR.intersection(bodyClip)
 
             // 2001 Aqua & 2009 Snow Leopard opaque sidebar fills (#EBF0F7 -> Snow Leopard icy blue-slate #DCE2EB -> #D1D7E2 active / #E8E8E8 inactive)
@@ -408,13 +407,14 @@ extension Lab12TimeMachineDesktop {
                 headerCol = (SIMD4<Float>(0.38, 0.44, 0.53, 1) * w01 + SIMD4<Float>(0.369, 0.420, 0.482, 1) * w07) / max(0.001, w01 + w07)
             }
             let headerSz: CGFloat = CGFloat(9.5 * (m01 + m07) + 11.0 * m14 + 10.5 * m26)
+            let headerX = Float(sbR.minX + 10.0 + 3.0 * CGFloat(m26))
             if w07 > 0.05 && !crossDark35 {
-                ctx.drawText(sbHeaderTitle, xPt: Float(sbR.minX + 10), yPt: Float(sbR.minY + 10), role: .bold, sizePt: headerSz, color: SIMD4(1, 1, 1, 0.82 * w07), clipPt: sbClip, layer: layer)
+                ctx.drawText(sbHeaderTitle, xPt: headerX, yPt: Float(sbR.minY + 10), role: .bold, sizePt: headerSz, color: SIMD4(1, 1, 1, 0.82 * w07), clipPt: sbClip, layer: layer)
             }
-            ctx.drawText(sbHeaderTitle, xPt: Float(sbR.minX + 10), yPt: Float(sbR.minY + 9), role: .bold, sizePt: headerSz, color: headerCol, opacity: wModern, clipPt: sbClip, layer: layer)
+            ctx.drawText(sbHeaderTitle, xPt: headerX, yPt: Float(sbR.minY + 9), role: .bold, sizePt: headerSz, color: headerCol, opacity: wModern, clipPt: sbClip, layer: layer)
 
             let rowStep: CGFloat = CGFloat(28.0 * m01 + 24.0 * (m07 + m14) + 26.0 * m26)
-            let rowInsetX: CGFloat = CGFloat(6.0 * (m01 + m26))
+            let rowInsetX: CGFloat = CGFloat(6.0 * m01 + 8.0 * m26)
             let rowH: CGFloat = CGFloat(24.0 * m01 + 22.0 * (m07 + m14) + 23.0 * m26)
             let rowRad: Float = 4.0 * m01 + 0.0 * (m07 + m14) + 7.0 * m26
 

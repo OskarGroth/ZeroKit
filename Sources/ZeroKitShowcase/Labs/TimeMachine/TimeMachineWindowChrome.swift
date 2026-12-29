@@ -51,9 +51,9 @@ extension Lab12TimeMachineDesktop {
         let wModern = w01 + w07 + w14 + w26
         let wOpaque = w84 + w97 + w01 + w07 + w14
 
-        // Authentic per-era window corner radii & exact concentric 2026 miniature Tahoe proportions:
-        // Finder: 18pt corner radius + 36pt unified titlebar + 10pt traffic lights at startX=13 -> center (18, 18),
-        // 5pt floating sidebar inset (13pt radius), 20pt toolbar controls on BOTH left (3pt inside sidebar -> 10pt radius) and right (8pt inside window -> 10pt radius)!
+        // Authentic per-era window corner radii & macOS 27 proportions:
+        // Finder: 18pt corner radius + 36pt unified titlebar + full-height attached sidebar flush to left/top/bottom
+        // with a crisp 0.5pt vertical divider, 10pt traffic lights at startX=13, 20pt toolbar controls!
         // Settings/Utility: 15pt corner radius + 30pt titlebar + 10pt traffic lights at startX=10 -> center (15, 15)!
         let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
         let rad26: Float = (hasUnifiedToolbar ? 18.0 : 15.0) * uiScale
@@ -323,59 +323,63 @@ extension Lab12TimeMachineDesktop {
             }
         }
 
-        // MARK: 4. 2026 Tahoe Floating Rounded Liquid Glass Sidebar Card (concentric 5pt inset inside window frame!)
+        // MARK: 4. 2026 macOS Full-Height Attached Sidebar (flush to left/top/bottom window edges with crisp vertical hairline)
         if w26 > 0.005 {
             if sidebarWidth > 10 {
-                // Smoothly morphs from flush Yosemite sidebar (0pt inset) to 5pt-inset floating rounded Tahoe Liquid Glass card (18 - 5 = 13pt radius)!
-                let sbInset: CGFloat = 5.0 * CGFloat(w26)
+                // Full-height attached sidebar: smoothly extends from below Yosemite titlebar up to full window height
+                // while staying flush to the outer left/top/bottom window frame (zero floating inset or drop shadow!).
                 let sbTopY = rect.minY + (tbR.maxY - rect.minY) * CGFloat(1.0 - w26)
-                let sbCardR = CGRect(
-                    x: rect.minX + sbInset,
-                    y: sbTopY + sbInset,
-                    width: max(20, sidebarWidth - sbInset * 2),
-                    height: max(40, rect.maxY - sbTopY - sbInset * 2)
+                let sbAttachRect = CGRect(
+                    x: rect.minX,
+                    y: sbTopY,
+                    width: sidebarWidth,
+                    height: max(40, rect.maxY - sbTopY)
                 )
-                let sbRad: Float = max(6.0, topR - Float(sbInset))
+                let sbAttachClip = sbAttachRect.intersection(deskClip)
+                // Extend shape right past the clip edge by 2*topR so left top/bottom corners match the window's `topR`
+                // seamlessly while the inner right edge stays straight and flush against the detail pane.
+                let sbShape = CGRect(
+                    x: rect.minX,
+                    y: sbTopY,
+                    width: sidebarWidth + CGFloat(topR) * 2.0,
+                    height: max(40, rect.maxY - sbTopY)
+                )
                 let blend14: Float = w14 / max(0.001, w14 + w26)
                 let sbTint: SIMD4<Float>? = blend14 > 0.005
                     ? (yosIsDark ? SIMD4<Float>(0.135, 0.142, 0.162, blend14 * 0.84) : SIMD4<Float>(0.918, 0.925, 0.937, blend14 * 0.92))
                     : nil
-                let sbBorder26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
-                ctx.withLockedModernChrome {
-                    ctx.addSoftShadow(
-                        sbCardR,
-                        radiusPt: sbRad,
-                        sigmaPt: 6.0,
-                        offsetYPt: 2.0,
-                        color: SIMD4<Float>(0, 0, 0, (bodyIsDark26 ? 0.24 : 0.08) * w26),
-                        clipPt: deskClip,
-                        layer: layer
-                    )
-                }
+                let rim14 = yosIsDark
+                    ? SIMD4<Float>(1, 1, 1, isActive ? 0.16 : 0.11)
+                    : SIMD4<Float>(0, 0, 0, isActive ? 0.24 : 0.16)
+                let rim26 = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0, 0, 0, 0.09)
+                let outerRim = lerpColor(rim26, rim14, blend14)
                 ctx.addAppleWindowMaterial(
-                    sbCardR,
-                    radiusPt: sbRad,
+                    sbShape,
+                    radiusPt: topR,
                     variant: .sidebarGlass,
                     tint: sbTint,
-                    border: sbBorder26,
-                    borderWidthPt: 0.65,
+                    border: outerRim,
+                    borderWidthPt: 0.75,
                     continuous: false,
                     opacity: w26,
-                    clipPt: deskClip,
+                    clipPt: sbAttachClip,
                     layer: layer
                 )
-                // Fade out flush vertical divider as floating Tahoe sidebar card separates from outer border
-                let flushDivA = (1.0 - w26) * w26 * 2.0
-                if flushDivA > 0.01 {
-                    let sepCol = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.098 * flushDivA) : SIMD4<Float>(0, 0, 0, 0.098 * flushDivA)
-                    ctx.addRect(CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY + 1, width: 0.5, height: max(0, rect.maxY - sbTopY - 2)), fill: sepCol, clipPt: deskClip, layer: layer, bypassStyleTransform: true)
-                }
+                // Crisp full-height vertical sidebar separator flush between attached sidebar and detail pane
+                let sepCol = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.10 * w26) : SIMD4<Float>(0, 0, 0, 0.10 * w26)
+                ctx.addRect(
+                    CGRect(x: rect.minX + sidebarWidth - 0.5, y: sbTopY, width: 0.5, height: max(0, rect.maxY - sbTopY)),
+                    fill: sepCol,
+                    clipPt: deskClip,
+                    layer: layer,
+                    bypassStyleTransform: true
+                )
 
                 // Circular frosted sidebar-toggle button: fades in cleanly past 4.55 so no ghost icon sits over Yosemite chrome!
                 let togA = max(0, min(1, (w26 - 0.58) / 0.32))
                 if togA > 0.01 {
                     let togSz: CGFloat = 20.0
-                    let togR = CGRect(x: sbCardR.maxX - togSz - 3.0, y: round(tbR.midY - togSz * 0.5), width: togSz, height: togSz)
+                    let togR = CGRect(x: sbAttachRect.maxX - togSz - 8.0, y: round(tbR.midY - togSz * 0.5), width: togSz, height: togSz)
                     let togFill = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.085 * togA) : SIMD4<Float>(0, 0, 0, 0.055 * togA)
                     let togBord = bodyIsDark26 ? SIMD4<Float>(1, 1, 1, 0.16 * togA) : SIMD4<Float>(0, 0, 0, 0.11 * togA)
                     ctx.addRect(togR, radiusPt: Float(togSz * 0.5), fill: togFill, border: togBord, borderWidthPt: 0.65, clipPt: deskClip, layer: layer, bypassStyleTransform: true)
