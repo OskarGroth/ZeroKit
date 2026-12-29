@@ -283,7 +283,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
     public var followSystemAppearance: Bool = true
     public private(set) var lastScene: RenderScene?
-    public private(set) var lastMetrics: PerfMetrics = PerfMetrics()
+    public var lastMetrics: PerfMetrics { compositor.lastMetrics }
     public private(set) var currentFPS: Double = 0
     public private(set) var isIdleSuspended: Bool = false
     private var recentFrameTimestamps: [CFTimeInterval] = []
@@ -779,7 +779,6 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             expectedVsyncMs: expectedVsyncMs
         )
         scene.releaseGeometryStorage()
-        lastMetrics = metrics
         guard metrics.wasSubmitted else {
             isDirty = true
             return false

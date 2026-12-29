@@ -152,17 +152,46 @@ final class ZeroKitTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitUI")
-        // Verify 1:1 parity between AXRole.axRoleName (Inspector) and ZeroKitAXElement.mapRole (VoiceOver)
+        // Verify exact Apple AX role constants AND 1:1 parity between Inspector and VoiceOver AXBridge
+        let expectedRoles: [AXRole: String] = [
+            .button: "AXButton",
+            .toggle: "AXCheckBox",
+            .toggleChip: "AXCheckBox",
+            .tab: "AXRadioButton",
+            .radioButton: "AXRadioButton",
+            .pageDot: "AXRadioButton",
+            .disclosure: "AXDisclosureTriangle",
+            .carousel: "AXIncrementor",
+            .slider: "AXSlider",
+            .popUpButton: "AXPopUpButton",
+            .menu: "AXMenu",
+            .menuItem: "AXMenuItem",
+            .progressIndicator: "AXProgressIndicator",
+            .link: "AXLink",
+            .image: "AXImage",
+            .table: "AXTable",
+            .cell: "AXCell",
+            .textField: "AXTextField",
+            .searchField: "AXTextField",
+            .textArea: "AXTextArea",
+            .card: "AXGroup",
+            .group: "AXGroup",
+            .scrollArea: "AXScrollArea",
+            .list: "AXList",
+            .row: "AXRow",
+            .heading: "AXHeading",
+            .staticText: "AXStaticText"
+        ]
+        XCTAssertEqual(expectedRoles.count, AXRole.allCases.count, "Every AXRole must have an explicit Apple AX constant expectation")
         for role in AXRole.allCases {
-            XCTAssertEqual(
-                InspectorOverlay.axRoleName(for: role),
-                ZeroKitAXElement.exportedRoleName(for: role),
-                "Inspector and AXBridge role mapping drifted for AXRole.\(role)"
-            )
+            let expected = try XCTUnwrap(expectedRoles[role])
+            XCTAssertEqual(role.axRoleName, expected, "AXRole.\(role).axRoleName mismatch")
+            XCTAssertEqual(InspectorOverlay.axRoleName(for: role), expected, "InspectorOverlay role mismatch for \(role)")
+            XCTAssertEqual(ZeroKitAXElement.exportedRoleName(for: role), expected, "ZeroKitAXElement role mismatch for \(role)")
         }
     }
 
-    // 1b3. Verify standalone copy-and-own blueprints typecheck against ZeroKitCore alone (no hidden ZeroKitUI deps)
+    // 1b3. Verify standalone copy-and-own blueprints actually typecheck against ZeroKitCore alone
     @MainActor
     func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -179,12 +208,39 @@ final class ZeroKitTests: XCTestCase {
             "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
             "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
         ]
+        // Verify ZeroKitComponents companion exists on disk
+        let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ZeroKitComponents.swift must exist")
+
         // Verify none of these standalone files reference ZeroKitUI-only extensions or Showcase labs
         for rel in standaloneBlocks {
             let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
             XCTAssertFalse(content.contains("import ZeroKitUI"), "\(rel) must remain pure ZeroKitCore standalone")
             XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
             XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        }
+        // Real compiler verification: typecheck DiffViewerBlueprint, TerminalBlueprint, and TradingChartBlueprint
+        // against the built ZeroKitCore.swiftmodule ALONE (zero ZeroKitUI module on search path)
+        let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
+        let productsDir = bundleURL.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
+            for rel in ["Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
+                        "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
+                        "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift"] {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+                proc.arguments = [
+                    "swiftc", "-typecheck",
+                    "-I", productsDir.path,
+                    root.appendingPathComponent(rel).path
+                ]
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                try proc.run()
+                proc.waitUntilExit()
+                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                XCTAssertEqual(proc.terminationStatus, 0, "Standalone blueprint \(rel) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+            }
         }
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
         let cal = Calendar36kLab()

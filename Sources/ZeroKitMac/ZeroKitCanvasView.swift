@@ -1996,7 +1996,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         onFrameCommitted?(self, targetTs, isFinalIdleFrame)
         // Drawable-queue drain recovery: if nextDrawable() stalled > 0.5*vsync while frame work
         // was fast (< 0.7*vsync), skip 1 display-link tick to drain the 2-drawable queue immediately.
-        let frameWorkMs = m.cpuEncodeMs + (m.gpuTimingValid ? m.gpuExecMs : 0.0)
+        let latestGpuMs = m.gpuTimingValid ? m.gpuExecMs : m.lastCompletedGpuMs
+        let frameWorkMs = m.cpuEncodeMs + latestGpuMs
         if !presentsWithTransaction && !isFinalIdleFrame && drawableWaitMs > (0.5 * vsyncMs) && frameWorkMs < (0.7 * vsyncMs) {
             pendingDrawableDrainSkip = true
         }

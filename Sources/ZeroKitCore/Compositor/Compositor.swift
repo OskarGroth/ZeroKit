@@ -701,10 +701,16 @@ public final class Compositor {
         let currentUploads = atlas.uploadCount
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
+        metricsLock.lock()
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
         let metrics = PerfMetrics(
+            submissionID: _lastMetrics.submissionID,
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
             gpuTimingValid: validGPU,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
             drawCalls: drawCalls,
             uiInstances: scene.totalUIInstances,
             cardCount: scene.totalCards,
@@ -718,7 +724,6 @@ public final class Compositor {
             offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
             wasSubmitted: true
         )
-        metricsLock.lock()
         _lastMetrics = metrics
         metricsLock.unlock()
         return (cgImage, metrics)
@@ -802,10 +807,16 @@ public final class Compositor {
         let currentUploads = atlas.uploadCount
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
+        metricsLock.lock()
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
         let metrics = PerfMetrics(
+            submissionID: _lastMetrics.submissionID,
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
             gpuTimingValid: validGPU,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
             drawCalls: drawCalls,
             uiInstances: scene.totalUIInstances,
             cardCount: scene.totalCards,
@@ -819,7 +830,6 @@ public final class Compositor {
             offscreenAllocatedBytes: offscreenTargetAllocatedBytes + dstTex.allocatedSize,
             wasSubmitted: true
         )
-        metricsLock.lock()
         _lastMetrics = metrics
         metricsLock.unlock()
         return (out, pxW, pxH, metrics)

@@ -176,8 +176,14 @@ public final class ShowcaseController: ZeroKitPageController {
                 self?.prepareVBlankWindowFrame(now: now) ?? false
             }
             canvasView?.onDidCommitFrame = { [weak self] totalAppWorkMs, m in
-                let gpuMs = m.gpuTimingValid ? m.gpuExecMs : (m.lastCompletedGpuSubmissionID > 0 ? m.lastCompletedGpuMs : nil)
-                self?.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: gpuMs)
+                self?.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: m.gpuTimingValid ? m.gpuExecMs : nil)
+            }
+            canvasView?.compositor.onFrameCompleted = { [weak self] _, gpuMs in
+                guard let gpuMs else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isCalendarActive, self.lab13Calendar.isStressTestRunning else { return }
+                    self.lab13Calendar.recordStressGPUFrame(gpuMs: gpuMs)
+                }
             }
             if let dev = canvasView?.compositor.device, lab14Canvas.gpuBackdropEnabled {
                 _ = canvasGPUWave.warmUp(device: dev)

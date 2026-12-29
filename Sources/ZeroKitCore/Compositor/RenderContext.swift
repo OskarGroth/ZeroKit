@@ -281,7 +281,7 @@ public final class RenderContext {
 
     /// Intersects `rectPx` with `clipPx` before appending to `rawGlassRectsPx`; returns `false` if completely clipped out.
     @inline(__always)
-    private func appendClippedGlassBandPx(_ rectPx: SIMD4<Float>, clipPx: SIMD4<Float>) -> Bool {
+    @_spi(ZeroKitGPU) public func appendClippedGlassBandPx(_ rectPx: SIMD4<Float>, clipPx: SIMD4<Float>) -> Bool {
         if clipPx.z > 0 {
             if clipPx.x < -500_000 { return false }
             let clipH = abs(clipPx.w)

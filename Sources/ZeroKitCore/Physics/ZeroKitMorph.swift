@@ -265,10 +265,10 @@ public final class MorphGroup {
 /// scrubbing, optional Pass 0 outgoing scene snapshots (`Compositor.snapshotSceneTexture()`), and
 /// automatic cleanup once dismissing flights settle.
 ///
-/// Typical usage with `RenderContext.withOrderedGroup(layer: .pageTransition)`:
+/// Typical usage with `RenderContext.withOrderedGroup(layer: .overlay)`:
 /// ```swift
 /// for flight in hero.activeFlights {
-///     ctx.withOrderedGroup(layer: .pageTransition) {
+///     ctx.withOrderedGroup(layer: .overlay) {
 ///         // Draw dimming veil -> hero card at `flight.rect` / `flight.radiusPt` -> title/chrome
 ///     }
 /// }

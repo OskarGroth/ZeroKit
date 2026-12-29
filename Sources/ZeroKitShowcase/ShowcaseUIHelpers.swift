@@ -24,7 +24,7 @@ public extension RenderContext {
         let radPx = min(rPx.z, rPx.w) * 0.5
         let clipPx = toClipPx(clipPt)
         if !reduceTransparency {
-            registerGlassBandPx(rPx)
+            guard appendClippedGlassBandPx(rPx, clipPx: clipPx) else { return }
         }
         let inst = UIInstanceGPU(
             rect: rPx,
@@ -54,7 +54,7 @@ public extension RenderContext {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let rectPx = toPx(rectPt)
         let clipPx = toClipPx(clipPt)
-        registerGlassBandPx(rectPx)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: clipPx,

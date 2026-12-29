@@ -789,6 +789,14 @@ public final class Calendar36kLab {
         }
     }
 
+    public func recordStressGPUFrame(gpuMs: Double) {
+        guard isStressTestRunning, gpuMs.isFinite, gpuMs > 0 else { return }
+        stressGPUSamples.append(gpuMs)
+        if gpuMs > 8.33 {
+            stressOverBudget += 1
+        }
+    }
+
     public func setVisibleDaysPreset(_ days: Float) {
         isStressTestRunning = false
         isAnimatingToTargetX = false

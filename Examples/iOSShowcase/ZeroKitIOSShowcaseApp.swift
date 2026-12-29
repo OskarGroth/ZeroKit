@@ -1684,12 +1684,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             buildReflowTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
         }
 
-        let m = canvasView?.lastMetrics ?? PerfMetrics()
+        let m = canvasView?.compositor.lastMetrics ?? PerfMetrics()
         let isIdle = canvasView?.isIdleSuspended ?? false
         let fps = canvasView?.currentFPS ?? 0
+        let displayGpuMs = m.gpuTimingValid ? m.gpuExecMs : m.lastCompletedGpuMs
         let hudStr = (isIdle || fps < 5.0)
             ? "1 UIView · 0 Hz Idle"
-            : String(format: "1 UIView · %.0f fps · %.1f ms", fps, m.gpuExecMs)
+            : String(format: "1 UIView · %.0f fps · %.1f ms", fps, displayGpuMs)
         let hudW = Float(ctx.atlas.measureWidth(text: hudStr, role: .monoMedium, sizePt: 10.5))
 
         // MARK: Top Navigation / Status Chrome

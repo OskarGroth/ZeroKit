@@ -532,7 +532,7 @@ extension ZeroKitCLI {
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/Components.swift")]
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")]
         default:
             return []
         }
@@ -949,8 +949,8 @@ extension ZeroKitCLI {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
         } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/Components.swift")
-            upstreamFilename = "Components.swift"
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")
+            upstreamFilename = "ZeroKitComponents.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2
