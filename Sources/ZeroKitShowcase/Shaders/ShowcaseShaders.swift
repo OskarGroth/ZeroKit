@@ -2460,7 +2460,7 @@ inline float4 evaluateShowcaseUISurface(
     if (mode > 0.5 && mode < 1.5) {
         bool isModernGlass = (in.styleAux.x >= 4.999 || in.params2.z >= 0.5 || glassStrength < -0.5);
         if (isModernGlass) {
-            return evaluateMode1LiquidGlass(in, glassMipTex, true, true);
+            return evaluateMode1LiquidGlass(in, glassMipTex, true, in.styleAux.x >= 4.999);
         }
 
         // Historical Era Morph (1984..2014 blended with canonical modern Liquid Glass substrate)
