@@ -547,6 +547,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var lastActivityTime: CFTimeInterval = CACurrentMediaTime()
     private var lastSyncResizeSizePx: (Int, Int) = (0, 0)
     private var lastSyncResizeTime: CFTimeInterval = 0
+    private var hasPendingLiveResizePresent: Bool = false
     private var lastVideoDrawTime: CFTimeInterval = 0
     private var recentFrameTimestamps: [CFTimeInterval] = []
     private var isPointerDragging: Bool = false
@@ -1342,19 +1343,32 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if effectiveLiveResize {
             // During active live resize (manual drag or programmatic sweep), AppKit calls `setFrameSize`
             // BEFORE `NSThemeFrame` repositions `NSTitlebarContainerView` (so traffic lights are still at
-            // the previous window height). Deferring the synchronous `presentsWithTransaction` Metal frame
-            // to `updateLayer()` — which AppKit invokes right after `NSThemeFrame` finishes layout in the
-            // same CATransaction — keeps Metal and native stoplights locked together with 0.0 px jump.
-            _ = syncLayerGeometry()
-            needsDisplay = true
+            // the previous window height). Because `ZeroKitCanvasView` overrides `makeBackingLayer()`,
+            // AppKit invokes `layout()` (not `updateLayer()`) synchronously on every resize step right
+            // after `NSThemeFrame` finishes positioning the titlebar — so deferring `presentAtomically`
+            // to `layout()` keeps Metal and native stoplights locked together with 0.0 px jump and zero pause.
+            hasPendingLiveResizePresent = true
+            needsLayout = true
         } else {
+            hasPendingLiveResizePresent = false
             presentAtomically(reason: .liveResize)
         }
     }
 
+    public override func layout() {
+        super.layout()
+        if window != nil && (effectiveLiveResize || hasPendingLiveResizePresent) {
+            if presentAtomically(reason: .liveResize) {
+                hasPendingLiveResizePresent = false
+            }
+        }
+    }
+
     public override func updateLayer() {
-        if window != nil {
-            presentAtomically(reason: .liveResize)
+        if window != nil && hasPendingLiveResizePresent {
+            if presentAtomically(reason: .liveResize) {
+                hasPendingLiveResizePresent = false
+            }
         }
     }
 
@@ -1526,8 +1540,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let submitted = renderSingleFrame(dt: stepDt, scale: geom.scale, presentsWithTransaction: true)
         if submitted {
             lastSyncResizeSizePx = (geom.pxW, geom.pxH)
-            lastSyncResizeTime = now
+            lastSyncResizeTime = CACurrentMediaTime()
             if reason == .liveResize {
+                hasPendingLiveResizePresent = false
                 synchronousResizeFrames += 1
                 inputContext?.invalidateCharacterCoordinates()
             }

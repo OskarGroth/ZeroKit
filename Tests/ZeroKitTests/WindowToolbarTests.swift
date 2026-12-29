@@ -650,10 +650,36 @@ final class WindowToolbarTests: XCTestCase {
 
     @MainActor
     func testZeroKitWindowStoplightFramesStayTopAnchoredAcrossLiveResize() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        final class MinimalResizeController: ZeroKitPageController {
+            var onBuildScene: (() -> Void)?
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+            func buildScene(
+                ctx: RenderContext,
+                viewportPt: CGSize,
+                scale: Float,
+                isLightMode: Bool,
+                hoveredID: String?,
+                focusedID: String?,
+                pointerPt: CGPoint?
+            ) {
+                onBuildScene?()
+                ctx.backdrop.style = .solid
+                ctx.backdrop.baseColor = SIMD4<Float>(0.94, 0.94, 0.95, 1)
+                ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4<Float>(0.94, 0.94, 0.95, 1), layer: .baseChrome)
+            }
+        }
+
         let win = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 960, height: 640), title: "Resize Stoplight Parity")
         win.enableUnifiedToolbarChrome(bandHeightPt: 54)
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+        let ctrl = MinimalResizeController()
+        canvas.controller = ctrl
         win.contentView = canvas
+        win.orderFront(nil)
         win.layoutIfNeeded()
         defer { win.close() }
 
@@ -663,14 +689,35 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertGreaterThan(baselineY, 12.0, "Unified toolbar stoplights should sit vertically centered (~19pt), not crammed at top")
         XCTAssertLessThan(baselineY, 26.0)
 
-        // Resize height aggressively without flushing AppKit titlebar layout first: top-anchored
-        // `nativeStoplightFrames(in:)` must keep 0.0 pt vertical drift!
+        // Resize height aggressively under active live resize: `layout()` must synchronously present
+        // exactly 1 frame per step (zero paused/torn frames, zero duplicate submissions) while
+        // `nativeStoplightFrames(in:)` is ALREADY top-anchored at the exact moment `buildScene` runs!
+        var stoplightMinYDuringBuild: [CGFloat] = []
+        ctrl.onBuildScene = { [weak win, weak canvas] in
+            guard let win, let canvas else { return }
+            if let first = win.nativeStoplightFrames(in: canvas).first {
+                stoplightMinYDuringBuild.append(first.minY)
+            }
+        }
+        canvas.isProgrammaticLiveResize = true
         let topY = win.frame.maxY
         for h in [760.0, 560.0, 840.0, 640.0] {
-            win.setFrame(NSRect(x: 120, y: topY - h, width: 1020, height: h), display: false)
-            let during = win.nativeStoplightFrames(in: canvas)
-            XCTAssertEqual(during.count, 3)
-            XCTAssertEqual(during[0].minY, baselineY, accuracy: 0.5, "Stoplight minY must not jump during resize to height \(h) (got \(during[0].minY) vs \(baselineY))")
+            let beforeStep = canvas.synchronousResizeFrames
+            stoplightMinYDuringBuild.removeAll()
+            win.setFrame(NSRect(x: 120, y: topY - h, width: 1020, height: h), display: true)
+            let delta = canvas.synchronousResizeFrames - beforeStep
+            XCTAssertEqual(delta, 1, "Resize step to height \(h) must synchronously submit exactly 1 Metal frame via layout() (got \(delta))")
+            XCTAssertEqual(stoplightMinYDuringBuild.count, 1, "Expected 1 buildScene capture during resize step to height \(h)")
+            if let duringBuildY = stoplightMinYDuringBuild.first {
+                XCTAssertEqual(duringBuildY, baselineY, accuracy: 0.5, "Stoplight minY must already be top-anchored DURING buildScene at height \(h) (got \(duringBuildY) vs \(baselineY))")
+            }
         }
+        // Final restore with `display: false` followed immediately by clearing `isProgrammaticLiveResize`
+        // must still flush the pending resize frame cleanly on layout.
+        let beforeRestore = canvas.synchronousResizeFrames
+        win.setFrame(NSRect(x: 120, y: topY - 700.0, width: 960, height: 700.0), display: false)
+        canvas.isProgrammaticLiveResize = false
+        win.layoutIfNeeded()
+        XCTAssertEqual(canvas.synchronousResizeFrames - beforeRestore, 1, "Deferred display:false resize right before clearing isProgrammaticLiveResize must still present")
     }
 }
