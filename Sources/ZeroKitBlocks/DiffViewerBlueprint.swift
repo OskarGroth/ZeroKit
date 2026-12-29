@@ -776,10 +776,14 @@ public final class DiffViewerBlueprint {
         let handleX = (leftPane.maxX + rightPane.minX) * 0.5
         let handleRect = CGRect(x: handleX - 20, y: stage.midY - 28, width: 40, height: 56)
         lastHandleRectPt = handleRect
-        ctx.addSoftShadow(handleRect, radiusPt: 20, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, pal.isLight ? 0.14 : 0.34), layer: .glassChrome)
+        ctx.addSoftShadow(handleRect, radiusPt: 20, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, pal.isLight ? 0.14 : 0.34), occluderOpaque: true, layer: .glassChrome)
         ctx.addLiquidGlass(handleRect, radiusPt: 20, layer: .glassChrome)
         ctx.drawSymbol("chevron.left.and.chevron.right", centerXPt: Float(handleRect.midX), centerYPt: Float(handleRect.midY - 7), pointSize: 11.5, role: .bold, color: pal.accent, layer: .glassChrome)
-        ctx.drawText("\(Int((zipT * 100).rounded()))%", xPt: Float(handleRect.midX - 10), yPt: Float(handleRect.midY + 6), role: .monoMedium, sizePt: 9.5, color: pal.textPrimary, layer: .glassChrome)
+        let pctLabel = "\(Int((zipT * 100).rounded()))%"
+        let pctW = ctx.measureWidth(pctLabel, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
+        let pctY = ctx.centeredTextOriginY(text: pctLabel, centerYPt: handleRect.midY + 11, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        ctx.drawText(pctLabel, xPt: Float(handleRect.midX - pctW * 0.5), yPt: pctY, role: .monoMedium, sizePt: 9.5, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "dv_zipper_handle", rectPt: handleRect, clipRectPt: stage, zOrder: 70, role: .slider, label: "Split to Unified Diff Zipper", value: "\(Int((zipT * 100).rounded()))%", isFocused: focusedID == "dv_zipper_handle", cursor: .resizeLeftRight))
     }
 

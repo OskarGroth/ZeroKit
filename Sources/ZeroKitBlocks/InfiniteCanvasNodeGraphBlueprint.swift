@@ -322,13 +322,14 @@ public final class InfiniteCanvasNodeGraphBlueprint {
             let hoverTint: SIMD4<Float>? = (!isSel && isHover)
                 ? (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06))
                 : nil
-            ctx.addSoftShadow(rect, radiusPt: radius, sigmaPt: 14 * camera.zoom, offsetYPt: 6 * camera.zoom, color: SIMD4(0, 0, 0, 0.28), clipPt: boundsPt, layer: .glassChrome)
+            ctx.addSoftShadow(rect, radiusPt: radius, sigmaPt: 14 * camera.zoom, offsetYPt: 6 * camera.zoom, color: SIMD4(0, 0, 0, 0.28), occluderOpaque: true, clipPt: boundsPt, layer: .glassChrome)
             ctx.addLiquidGlass(rect, radiusPt: radius, tint: hoverTint, border: border, borderWidthPt: bw, clipPt: boundsPt, layer: .glassChrome)
             if z >= 0.45 {
                 let pad = 12 * z
                 let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
                 ctx.drawText(node.title, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad), role: .semibold, sizePt: max(9, 13 * z), color: gPrim.color, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome, vibrancy: gPrim.vibrancy)
-                ctx.drawText(node.subtitle, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad + 20 * z), role: .regular, sizePt: max(8, 10.5 * z), color: ctx.palette.textSecondary, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome)
+                ctx.drawText(node.subtitle, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad + 20 * z), role: .regular, sizePt: max(8, 10.5 * z), color: gSec.color, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome, vibrancy: gSec.vibrancy)
             }
             // Input / output port dots (sub-linear zoom cap so ports stay refined when deeply zoomed in)
             let portR = min(8.5, max(3.5, 5.0 * CGFloat(zoomSqrt)))

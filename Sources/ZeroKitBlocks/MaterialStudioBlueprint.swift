@@ -175,9 +175,12 @@ public final class MaterialStudioBlueprint {
             let badgeR = CGRect(x: rr.minX + 4, y: rr.midY - 12, width: 24, height: 24)
             let badgeCol = row.on ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
             ctx.addRect(badgeR, radiusPt: 12, fill: badgeCol, clipPt: leftStackRect, layer: .overlay)
-            ctx.drawSymbol(row.sym, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 11, role: .semibold, color: row.on ? Self.accentInk(for: pal.accent) : pal.textPrimary, clipPt: leftStackRect, layer: .overlay)
-            ctx.drawText(row.title, xPt: Float(badgeR.maxX + 8), yPt: Float(rr.midY - 11), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(20, rr.maxX - badgeR.maxX - 10), clipPt: leftStackRect, layer: .overlay, applyTextScale: true)
-            ctx.drawText(row.sub, xPt: Float(badgeR.maxX + 8), yPt: Float(rr.midY + 2), role: .regular, sizePt: 10, color: pal.textSecondary, maxWidthPt: max(20, rr.maxX - badgeR.maxX - 10), clipPt: leftStackRect, layer: .overlay, applyTextScale: true)
+            ctx.drawSymbol(row.sym, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 11, role: .semibold, color: row.on ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary, clipPt: leftStackRect, layer: .overlay)
+            let rowTitleH = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 11.5, multiplier: 1.15))
+            let rowSubH = CGFloat(ctx.lineHeightPt(role: .regular, sizePt: 10, multiplier: 1.15))
+            let rowTopY = rr.midY - (rowTitleH + rowSubH) * 0.5
+            ctx.drawText(row.title, xPt: Float(badgeR.maxX + 8), yPt: Float(rowTopY), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(20, rr.maxX - badgeR.maxX - 10), clipPt: leftStackRect, layer: .overlay, applyTextScale: true)
+            ctx.drawText(row.sub, xPt: Float(badgeR.maxX + 8), yPt: Float(rowTopY + rowTitleH), role: .regular, sizePt: 10, color: pal.textSecondary, maxWidthPt: max(20, rr.maxX - badgeR.maxX - 10), clipPt: leftStackRect, layer: .overlay, applyTextScale: true)
             ctx.registerHit(HitRegion(id: row.id, rectPt: rr, clipRectPt: leftStackRect, zOrder: 50, role: .toggle, label: row.title, value: row.on ? "1" : "0", isSelected: row.on, isFocused: focusedID == row.id, cursor: .pointingHand))
         }
 
@@ -321,9 +324,12 @@ public final class MaterialStudioBlueprint {
         let badgeR = CGRect(x: rectPt.minX + 10, y: rectPt.midY - 13, width: 26, height: 26)
         let badgeCol = active ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
         ctx.addRect(badgeR, radiusPt: 13, fill: badgeCol, clipPt: rectPt, layer: .overlay)
-        ctx.drawSymbol(symbol, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 12, role: .semibold, color: active ? Self.accentInk(for: pal.accent) : pal.textPrimary, clipPt: rectPt, layer: .overlay)
-        ctx.drawText(title, xPt: Float(badgeR.maxX + 8), yPt: Float(rectPt.midY - 12), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(20, rectPt.maxX - badgeR.maxX - 14), clipPt: rectPt, layer: .overlay, applyTextScale: true)
-        ctx.drawText(subtitle, xPt: Float(badgeR.maxX + 8), yPt: Float(rectPt.midY + 2), role: .regular, sizePt: 10, color: pal.textSecondary, maxWidthPt: max(20, rectPt.maxX - badgeR.maxX - 14), clipPt: rectPt, layer: .overlay, applyTextScale: true)
+        ctx.drawSymbol(symbol, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 12, role: .semibold, color: active ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary, clipPt: rectPt, layer: .overlay)
+        let tileTitleH = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 11.5, multiplier: 1.15))
+        let tileSubH = CGFloat(ctx.lineHeightPt(role: .regular, sizePt: 10, multiplier: 1.15))
+        let tileTopY = rectPt.midY - (tileTitleH + tileSubH) * 0.5
+        ctx.drawText(title, xPt: Float(badgeR.maxX + 8), yPt: Float(tileTopY), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(20, rectPt.maxX - badgeR.maxX - 14), clipPt: rectPt, layer: .overlay, applyTextScale: true)
+        ctx.drawText(subtitle, xPt: Float(badgeR.maxX + 8), yPt: Float(tileTopY + tileTitleH), role: .regular, sizePt: 10, color: pal.textSecondary, maxWidthPt: max(20, rectPt.maxX - badgeR.maxX - 14), clipPt: rectPt, layer: .overlay, applyTextScale: true)
         ctx.registerHit(HitRegion(id: id, rectPt: rectPt, clipRectPt: clipPt, zOrder: 50, role: .toggle, label: title, value: active ? "1" : "0", isSelected: active, isFocused: focused, cursor: .pointingHand))
     }
 
@@ -399,8 +405,7 @@ public final class MaterialStudioBlueprint {
     }
 
     private static func accentInk(for bg: SIMD4<Float>) -> SIMD4<Float> {
-        let luma = 0.2126 * bg.x + 0.7152 * bg.y + 0.0722 * bg.z
-        return luma > 0.56 ? SIMD4<Float>(0.06, 0.07, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+        Theme.filledForeground(on: bg)
     }
 
     @discardableResult

@@ -682,7 +682,7 @@ public final class KanbanBoardBlueprint {
                 let addVis = addBtn.intersection(colClip)
                 if addVis.width >= 10 && addVis.height >= 10 {
                     ctx.addRect(addBtn, radiusPt: ctx.themeRadius(7), fill: hoveredID == addID ? pal.surfaceElevated : pal.surface, border: pal.border, borderWidthPt: 0.5, clipPt: colClip, layer: .baseChrome)
-                    ctx.drawSymbol("plus", centerXPt: Float(addBtn.midX), centerYPt: Float(addBtn.midY), pointSize: 11, role: .semibold, color: pal.textSecondary, layer: .baseChrome)
+                    ctx.drawSymbol("plus", centerXPt: Float(addBtn.midX), centerYPt: Float(addBtn.midY), pointSize: 11, role: .semibold, color: pal.textSecondary, clipPt: colClip, layer: .baseChrome)
                     ctx.registerHit(HitRegion(id: addID, rectPt: addVis, clipRectPt: colClip, zOrder: 50, role: .button, label: "Add card to \(col.title)", isFocused: focusedID == addID, cursor: .pointingHand))
                 }
             }
@@ -869,7 +869,7 @@ public final class KanbanBoardBlueprint {
                     )
                     if lift > 0.03 {
                         ctx.withOpacity(lift) {
-                            ctx.addLiquidGlass(cr, radiusPt: r, border: pal.accent, borderWidthPt: 1.25 * lift, strength: ctx.themeGlassStrength(0.95 * lift), layer: .overlay)
+                            ctx.addLiquidGlass(cr, radiusPt: r, border: pal.accent, borderWidthPt: 1.25 * lift, strength: ctx.themeGlassStrength(0.95 * lift), clipPt: boundsPt, layer: .overlay)
                         }
                     }
                     self.drawCardContents(item.card, in: cr, clipPt: boundsPt, ctx: ctx, layer: .overlay)
@@ -898,17 +898,18 @@ public final class KanbanBoardBlueprint {
 
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: tilt, scale: scale) {
-                    ctx.addSoftShadow(floatRect, radiusPt: r, sigmaPt: 6 + 16 * lift, offsetYPt: 3 + 9 * lift, color: SIMD4(0, 0, 0, (pal.isLight ? 0.24 : 0.50) * max(0.35, lift)), layer: .overlay)
-                    ctx.addLiquidGlass(floatRect, radiusPt: r, border: pal.accent, borderWidthPt: 1.25, strength: ctx.themeGlassStrength(0.95), layer: .overlay)
-                    self.drawCardContents(snap, in: floatRect, clipPt: floatRect, ctx: ctx, layer: .overlay)
+                    ctx.addSoftShadow(floatRect, radiusPt: r, sigmaPt: 6 + 16 * lift, offsetYPt: 3 + 9 * lift, color: SIMD4(0, 0, 0, (pal.isLight ? 0.24 : 0.50) * max(0.35, lift)), occluderOpaque: true, layer: .overlay)
+                    ctx.addLiquidGlass(floatRect, radiusPt: r, border: pal.accent, borderWidthPt: 1.25, strength: ctx.themeGlassStrength(1.0), layer: .overlay)
+                    self.drawCardContents(snap, in: floatRect, clipPt: floatRect, ctx: ctx, layer: .overlay, isOnGlass: true)
                 }
             }
         }
     }
 
-    private func drawCardContents(_ card: Card, in cr: CGRect, clipPt: CGRect, ctx: RenderContext, layer: RenderLayer) {
+    private func drawCardContents(_ card: Card, in cr: CGRect, clipPt: CGRect, ctx: RenderContext, layer: RenderLayer, isOnGlass: Bool = false) {
         let pal = ctx.palette
-        ctx.drawText(card.title, xPt: Float(cr.minX + 11), yPt: Float(cr.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: max(20, cr.width - 22), clipPt: clipPt, layer: layer)
+        let titleInk = isOnGlass ? GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode) : (color: pal.textPrimary, vibrancy: GlyphVibrancy.none)
+        ctx.drawText(card.title, xPt: Float(cr.minX + 11), yPt: Float(cr.minY + 10), role: .semibold, sizePt: 12.5, color: titleInk.color, maxWidthPt: max(20, cr.width - 22), clipPt: clipPt, layer: layer, vibrancy: titleInk.vibrancy)
 
         // Tag pill
         let tagTextW = ctx.measureWidth(card.tag, role: .medium, sizePt: 10.5, applyTextScale: false)

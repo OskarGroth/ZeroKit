@@ -130,6 +130,19 @@ public enum ButtonAtom {
             ctx.drawText(title, xPt: Float(startX + iconLeadW), yPt: textY, role: .medium, sizePt: fontSize, color: textColor, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, vibrancy: textVibrancy, applyTextScale: true)
         }
 
+        if isFocused && variant != .glass {
+            let ringCol = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.90)
+            ctx.addRect(
+                rectPt.insetBy(dx: -2.0, dy: -2.0),
+                radiusPt: radius + 2.0,
+                fill: .zero,
+                border: ringCol,
+                borderWidthPt: 2.0,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+        }
+
         ctx.registerHit(HitRegion(
             id: id,
             rectPt: rectPt,
@@ -140,7 +153,8 @@ public enum ButtonAtom {
             isSelected: isSelected,
             isFocused: isFocused,
             isEnabled: !isDisabled,
-            cursor: isDisabled ? .arrow : .pointingHand
+            cursor: isDisabled ? .arrow : .pointingHand,
+            suppressDefaultFocusRing: true
         ))
         return rectPt
     }

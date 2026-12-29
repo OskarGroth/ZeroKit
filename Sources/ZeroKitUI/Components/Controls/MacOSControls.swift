@@ -596,7 +596,8 @@ public extension RenderContext {
         }
         if !title.isEmpty {
             let textY = centeredTextOriginY(centerYPt: rect.midY, role: fontRole, sizePt: fontSize, applyTextScale: false)
-            drawText(title, xPt: startX + iconW + iconGap, yPt: textY, role: fontRole, sizePt: fontSize, color: textCol, clipPt: clipPt, layer: layer)
+            let availW = max(8, rect.width - CGFloat(iconW + iconGap) - 12)
+            drawText(title, xPt: startX + iconW + iconGap, yPt: textY, role: fontRole, sizePt: fontSize, color: textCol, maxWidthPt: availW, clipPt: clipPt, layer: layer)
         }
 
         registerHit(HitRegion(
@@ -607,7 +608,8 @@ public extension RenderContext {
             role: .button,
             label: title.isEmpty ? (symbol ?? id) : title,
             isFocused: isFocused,
-            isEnabled: isEnabled
+            isEnabled: isEnabled,
+            suppressDefaultFocusRing: true
         ))
         return rect
     }
@@ -781,7 +783,8 @@ public extension RenderContext {
                 value: isOn ? "1" : "0",
                 isSelected: isOn,
                 isFocused: isFocused,
-                isEnabled: isEnabled
+                isEnabled: isEnabled,
+                suppressDefaultFocusRing: true
             ))
         }
         return fullRect
@@ -848,7 +851,8 @@ public extension RenderContext {
             value: state == .on ? "1" : (state == .mixed ? "2" : "0"),
             isSelected: state == .on,
             isFocused: isFocused,
-            isEnabled: isEnabled
+            isEnabled: isEnabled,
+            suppressDefaultFocusRing: true
         ))
         return fullRect
     }
@@ -913,7 +917,8 @@ public extension RenderContext {
             groupID: groupID,
             isSelected: isSelected,
             isFocused: isFocused,
-            isEnabled: isEnabled
+            isEnabled: isEnabled,
+            suppressDefaultFocusRing: true
         ))
         return fullRect
     }
@@ -1149,6 +1154,7 @@ public extension RenderContext {
                 value: String(format: "%.0f%%", v * 100),
                 isFocused: isFocused,
                 isEnabled: isEnabled,
+                suppressDefaultFocusRing: true,
                 numericValue: Double(v),
                 numericRange: 0.0...1.0
             ))
@@ -1200,6 +1206,7 @@ public extension RenderContext {
             value: selectedTitle,
             isFocused: isFocused,
             isEnabled: isEnabled,
+            suppressDefaultFocusRing: true,
             isExpanded: isOpen
         ))
         return rect

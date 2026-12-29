@@ -66,14 +66,30 @@ public enum ChoiceGroupAtom {
         let fontSize: CGFloat = 12
         let axRole: AXRole = (style == .tabs) ? .tab : .radioButton
 
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
         for (i, item) in behavior.items.enumerated() {
             let hitID = behavior.hitID(forItemID: item.id)
             let segRect = CGRect(x: rectPt.minX + pad + segW * CGFloat(i), y: rectPt.minY + pad, width: segW, height: pillRect.height)
             let isSel = (item.id == behavior.selectedID)
             let isHov = (hoveredID == hitID)
+            let isFoc = (focusedID == hitID)
             let alphaMul: Float = item.isDisabled ? 0.42 : 1.0
-            let baseCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
+            let useGlassVib = (style == .tabs && !isSel)
+            let baseCol: SIMD4<Float>
+            let vib: GlyphVibrancy
+            if useGlassVib {
+                let g = isHov ? gPrim : gSec
+                baseCol = g.color
+                vib = g.vibrancy
+            } else {
+                baseCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
+                vib = .none
+            }
             let textCol = SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alphaMul)
+            if isFoc {
+                ctx.addRect(segRect.insetBy(dx: -1.5, dy: -1.5), radiusPt: innerR + 1.5, fill: .zero, border: pal.accent, borderWidthPt: 2.0, clipPt: clipPt, layer: targetLayer)
+            }
             let availW = max(0, segRect.width - 8)
             let role: FontRole = isSel ? .semibold : .medium
             let tw = min(availW, ctx.measureWidth(item.label, role: role, sizePt: fontSize, applyTextScale: true))
@@ -90,6 +106,7 @@ public enum ChoiceGroupAtom {
                     maxWidthPt: availW,
                     clipPt: segClip,
                     layer: targetLayer,
+                    vibrancy: vib,
                     applyTextScale: true
                 )
             }
@@ -102,9 +119,10 @@ public enum ChoiceGroupAtom {
                 label: item.label,
                 groupID: behavior.groupID,
                 isSelected: isSel,
-                isFocused: focusedID == hitID,
+                isFocused: isFoc,
                 isEnabled: !item.isDisabled,
                 cursor: item.isDisabled ? .arrow : .pointingHand,
+                suppressDefaultFocusRing: true,
                 focusGroupID: behavior.groupID
             ))
         }

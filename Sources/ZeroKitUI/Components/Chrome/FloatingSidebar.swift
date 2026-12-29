@@ -212,7 +212,8 @@ public final class FloatingSidebar {
                 value: badge,
                 isSelected: isSelected,
                 isFocused: isFocused,
-                cursor: .pointingHand
+                cursor: .pointingHand,
+                suppressDefaultFocusRing: true
             ))
         }
     }

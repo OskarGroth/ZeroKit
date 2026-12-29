@@ -173,10 +173,11 @@ public final class ComponentsGalleryBlueprint {
                 clipPt: clipRect,
                 layer: .baseChrome
             )
+            let pillTextY = ctx.centeredTextOriginY(text: statusMessage, centerYPt: pillRect.midY, role: .medium, sizePt: 11, applyTextScale: false)
             ctx.drawText(
                 statusMessage,
                 xPt: Float(pillRect.minX + 11),
-                yPt: Float(pillRect.minY + 6),
+                yPt: pillTextY,
                 role: .medium,
                 sizePt: 11,
                 color: pal.textPrimary,
@@ -205,7 +206,10 @@ public final class ComponentsGalleryBlueprint {
             glassStrength: baseTheme.glassStrength,
             accentOverride: baseTheme.accentOverride,
             darkPalette: baseTheme.darkPalette,
-            lightPalette: baseTheme.lightPalette
+            lightPalette: baseTheme.lightPalette,
+            darkControlSurfaces: baseTheme.darkControlSurfaces,
+            lightControlSurfaces: baseTheme.lightControlSurfaces,
+            respectsSystemAccent: baseTheme.respectsSystemAccent
         )
 
         var leftY = bodyTopY
@@ -409,6 +413,7 @@ public final class ComponentsGalleryBlueprint {
             rect: CGRect(x: innerX, y: ctrlCard.minY + 188, width: innerW, height: 24),
             segments: Self.densityOptions,
             selectedIndex: densityIndex,
+            isEnabled: !disabled,
             focusedID: focusedID,
             clipPt: clipRect,
             layer: .baseChrome,
@@ -433,6 +438,7 @@ public final class ComponentsGalleryBlueprint {
             selectedTitle: Self.backendOptions[max(0, min(Self.backendOptions.count - 1, selectedBackendIndex))],
             isHovered: hoveredID == "zk_cg_popup_backend",
             isFocused: focusedID == "zk_cg_popup_backend",
+            isEnabled: !disabled,
             clipPt: clipRect,
             layer: .baseChrome
         )
@@ -449,7 +455,8 @@ public final class ComponentsGalleryBlueprint {
             rectPt: tfRect,
             isFocused: isSpecimenFocused || focusedID == "zk_cg_textfield_specimen",
             isHovered: hoveredID == "zk_cg_textfield_specimen",
-            caretVisible: true,
+            isDisabled: disabled,
+            caretVisible: !disabled,
             clipPt: clipRect,
             layer: .baseChrome
         )
@@ -473,9 +480,10 @@ public final class ComponentsGalleryBlueprint {
             let codeBox = CGRect(x: bodyRect.minX, y: bodyRect.minY + 2, width: bodyRect.width, height: max(48, bodyRect.height - 4))
             ctx.addRect(codeBox, radiusPt: 8, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, layer: .baseChrome)
             let mono = FontDescriptor.system(weight: 0.0, design: .monospaced)
-            ctx.drawText("ButtonAtom.draw(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, layer: .baseChrome)
-            ctx.drawText("MacOSControls.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, layer: .baseChrome)
-            ctx.drawText("swift run zerokit add button ./Sources/MyApp/Components", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 46), font: mono, sizePt: 10.5, color: pal.textSecondary, layer: .baseChrome)
+            let codeClip = codeBox.insetBy(dx: 8, dy: 0).intersection(clipRect)
+            ctx.drawText("ButtonAtom.draw(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, clipPt: codeClip, layer: .baseChrome)
+            ctx.drawText("MacOSControls.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, clipPt: codeClip, layer: .baseChrome)
+            ctx.drawText("swift run zerokit add button ./Sources/MyApp/Components", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 46), font: mono, sizePt: 10.5, color: pal.textSecondary, clipPt: codeClip, layer: .baseChrome)
         }
         y += discH
         return y
