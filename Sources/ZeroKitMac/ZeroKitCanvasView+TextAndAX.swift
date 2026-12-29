@@ -7,20 +7,20 @@ import ZeroKitCore
 /// Ensures `ZeroKitCanvasView`'s `NSTextInputClient` and Edit menu actions execute through ONE code path.
 @MainActor
 private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
-    private let ctx: ActiveTextInputContext
+    private let ctx: ActiveTextInputContext?
     private unowned let canvas: ZeroKitCanvasView
     private let controller: ZeroKitPageController
     private let secure: Bool
 
-    init(ctx: ActiveTextInputContext, canvas: ZeroKitCanvasView, controller: ZeroKitPageController, isSecure: Bool) {
+    init(ctx: ActiveTextInputContext?, canvas: ZeroKitCanvasView, controller: ZeroKitPageController, isSecure: Bool) {
         self.ctx = ctx
         self.canvas = canvas
         self.controller = controller
         self.secure = isSecure
     }
 
-    var activeTextRegionID: String? { ctx.id }
-    var textFieldRectPt: CGRect? { ctx.rectPt }
+    var activeTextRegionID: String? { ctx?.id }
+    var textFieldRectPt: CGRect? { ctx?.rectPt }
     var currentText: String { controller.readActiveTextEditor()?.text ?? "" }
     var isSecure: Bool { secure }
 
@@ -86,7 +86,7 @@ private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
     }
 
     func firstRectInViewPt(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> CGRect {
-        guard let ed = controller.readActiveTextEditor() else { return .zero }
+        guard let ctx, let ed = controller.readActiveTextEditor() else { return .zero }
         let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
         let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
         let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: canvas.compositor.atlas)
@@ -105,12 +105,13 @@ private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
     }
 
     func characterIndexInViewPt(for pointPt: CGPoint) -> Int {
-        guard let ed = controller.readActiveTextEditor() else { return NSNotFound }
+        guard let ctx, let ed = controller.readActiveTextEditor() else { return NSNotFound }
         let localPt = CGPoint(x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: pointPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
         return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: canvas.compositor.atlas)
     }
 
     func handleEditorCommand(_ selector: Selector) -> Bool {
+        guard let ctx else { return false }
         if selector == #selector(NSResponder.insertNewline(_:)) {
             if ctx.multiline {
                 controller.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: canvas.compositor.atlas) }
@@ -191,7 +192,8 @@ private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
             return true
         case #selector(NSText.paste(_:)):
             guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return false }
-            let s = ctx.multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            let multiline = ctx?.multiline ?? true
+            let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
             controller.mutateActiveTextEditor { $0.insertText(s) }
             canvas.ensureActiveEditorCaretVisible()
             return true
@@ -263,14 +265,21 @@ extension ZeroKitCanvasView {
         return regions.contains(where: { $0.actionID == activeID && $0.isSecure })
     }
 
-    /// Resolves the single active text-input endpoint (`TextFieldGroup` / `ActiveTextInputContext` adapter
-    /// or custom `ZeroKitTextInputDelegate`) so IME and Edit menu actions share one code path.
+    /// Resolves the single active text-input endpoint (`TextFieldGroup` / `ActiveTextInputContext` /
+    /// pre-layout `readActiveTextEditor` adapter, or custom `ZeroKitTextInputDelegate`) so IME and
+    /// Edit menu actions share one code path.
     private func activeTextInputEndpoint() -> ZeroKitTextInputDelegate? {
         guard let controller else { return nil }
         if let ctx = controller.activeTextInputContext {
             return ActiveTextEditorInputAdapter(ctx: ctx, canvas: self, controller: controller, isSecure: isActiveTextEditorSecure)
         }
-        return controller.textInputDelegate
+        if let delegate = controller.textInputDelegate {
+            return delegate
+        }
+        if controller.readActiveTextEditor() != nil {
+            return ActiveTextEditorInputAdapter(ctx: nil, canvas: self, controller: controller, isSecure: isActiveTextEditorSecure)
+        }
+        return nil
     }
 
     // MARK: - Pure-Metal NSTextInputClient (CJK IME, Dead Keys, Dictation, Emoji)
@@ -380,16 +389,19 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func cut(_ sender: Any?) {
-        if controller?.activeTextInputContext == nil {
-            discardIMEIfNeeded()
-        }
-        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(NSText.cut(_:))) {
-            requestRender()
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.isSecure { return }
+            if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
+                discardIMEIfNeeded()
+            }
+            if endpoint.handleEditMenuAction(#selector(NSText.cut(_:))) {
+                requestRender()
+            }
         }
     }
 
     @objc public func paste(_ sender: Any?) {
-        if controller?.activeTextInputContext == nil {
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
             discardIMEIfNeeded()
         }
         if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(NSText.paste(_:))) {
@@ -406,7 +418,7 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func undo(_ sender: Any?) {
-        if controller?.activeTextInputContext == nil, hasMarkedText() {
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
         if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.undo)) {
@@ -415,7 +427,7 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func redo(_ sender: Any?) {
-        if controller?.activeTextInputContext == nil, hasMarkedText() {
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
         if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.redo)) {
@@ -435,7 +447,9 @@ extension ZeroKitCanvasView {
         }
         guard let endpoint else { return false }
         switch action {
-        case #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:)):
+        case #selector(cut(_:)):
+            return !endpoint.isSecure && endpoint.canPerformEditMenuAction(action)
+        case #selector(paste(_:)), #selector(selectAll(_:)):
             return endpoint.canPerformEditMenuAction(action)
         case #selector(undo(_:)), #selector(UndoManager.undo):
             return endpoint.canPerformEditMenuAction(#selector(UndoManager.undo))

@@ -295,7 +295,9 @@ public extension ZeroKitTextInputHosting {
     var activeTextInputContext: ActiveTextInputContext? { textFieldGroup?.activeTextInputContext }
     func readActiveTextEditor() -> TextEditorState? { textFieldGroup?.readActiveEditor() }
     func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) { textFieldGroup?.mutateActiveEditor(mutate) }
-    func handleTextInputSubmit() {}
+    func handleTextInputSubmit() {
+        _ = textFieldGroup?.submitFocused()
+    }
     func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {
         if let group = textFieldGroup, let resolved = group.textEditorContext(forRegionID: id) {
             return resolved

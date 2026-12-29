@@ -43,7 +43,7 @@ public final class ComponentsGalleryBlueprint {
     public var disclosureBehavior = DisclosureBehavior(id: "zk_cg_disclosure", isExpanded: true)
     public var isDisclosureExpanded: Bool {
         get { disclosureBehavior.isExpanded }
-        set { disclosureBehavior.isExpanded = newValue }
+        set { disclosureBehavior.setExpanded(newValue) }
     }
     public var radiusScalePreview: Float {
         get { radiusSlider.value }
@@ -700,7 +700,7 @@ public final class ComponentsGalleryBlueprint {
             statusMessage = "Editing live typography specimen"
             return true
         case "zk_cg_disclosure":
-            isDisclosureExpanded.toggle()
+            disclosureBehavior.toggle()
             statusMessage = isDisclosureExpanded ? "Disclosure expanded" : "Disclosure collapsed"
             return true
         case "zk_cg_link_core":

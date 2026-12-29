@@ -51,7 +51,11 @@ extension ZeroKitCLI {
         manifestURL: URL? = nil,
         manifest: ZeroKitManifest? = nil
     ) -> (regularFiles: [URL], unsupportedError: String?) {
-        guard let legacyNames = chromeCatalog[name]?.legacyNames else { return ([], nil) }
+        var legacyNames = chromeCatalog[name]?.legacyNames ?? []
+        if name == "ComponentsGalleryBlueprint" || name == "ControlStateStore" {
+            legacyNames.append("ZeroKitComponents")
+        }
+        guard !legacyNames.isEmpty else { return ([], nil) }
         var candidates: [URL] = []
         var seenPaths = Set<String>()
 
@@ -61,7 +65,7 @@ extension ZeroKitCLI {
             candidates.append(url)
         }
 
-        for legacy in legacyNames where legacy.hasSuffix("Blueprint") {
+        for legacy in legacyNames where legacy.hasSuffix("Blueprint") || legacy == "ZeroKitComponents" {
             appendCandidate(destDir.appendingPathComponent("\(legacy).swift"))
         }
 
@@ -961,6 +965,9 @@ extension ZeroKitCLI {
         } else if args[0].lowercased() == "controlstatestore" || args[0].lowercased() == "controlstatestore.swift" {
             upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift")
             upstreamFilename = "ControlStateStore.swift"
+        } else if args[0].lowercased() == "macoscontrols" || args[0].lowercased() == "macoscontrols.swift" {
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/MacOSControls.swift")
+            upstreamFilename = "MacOSControls.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2

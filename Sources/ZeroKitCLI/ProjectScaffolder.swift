@@ -71,8 +71,8 @@ extension ZeroKitCLI {
             return 2
         }
         if useRemote, let sem = parseSemver(remoteRef) {
-            if sem.major == 0 && sem.minor < 2 {
-                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 0.2.0 (or --ref main) for Theme, InspectorOverlay & ZeroKitTestKit.\n", stderr)
+            if sem.major < 2 {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 2.0.0 (or --ref main) for BackdropConfig, modular ZeroKitPageController, and unified Atoms.\n", stderr)
                 return 2
             }
         }

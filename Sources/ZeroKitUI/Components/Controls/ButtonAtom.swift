@@ -36,7 +36,7 @@ public enum ButtonAtom {
         zOrder: Int = 25
     ) -> CGRect {
         let pal = ctx.palette
-        let targetLayer = layer ?? (variant == .glass ? .glassChrome : ctx.activeLayer)
+        let targetLayer = layer ?? (variant == .glass && ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let defaultR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(9))
         let radius = cornerRadiusPt.map { ctx.themeRadius($0) } ?? defaultR
         let alphaMul: Float = isDisabled ? 0.45 : 1.0
