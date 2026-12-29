@@ -580,6 +580,17 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertGreaterThan(greyTopRim, greyInterior + 0.065, "Light XDR top rim (\(greyTopRim)) must pop clearly over interior (\(greyInterior))")
         XCTAssertGreaterThanOrEqual(aboveTopMin, 0.892, "Downward-offset toolbar shadow must not paint a dark halo above the top edge (got \(aboveTopMin))")
 
+        // Verify exact macOS 27.2 active NSToolbar 106-degree outer bevel on both top edge (-21/255) and side cap (-66/255)
+        let topOuterOff = ((topYG - 1) * xdrGrey.width + topMidXG) * 4
+        let topOuterVal = xdrGrey.rgba[topOuterOff]
+        XCTAssertLessThan(topOuterVal, 0.840, "Light 106° top outer bevel over 0.902 grey should darken by ~-21/255 (~0.82, got \(topOuterVal))")
+        XCTAssertGreaterThan(topOuterVal, 0.785, "Light 106° top outer bevel must stay crisp, not muddy (got \(topOuterVal))")
+        let leftCapX = Int(crG.minX * 2) - 1
+        let leftOuterOff = (midYG * xdrGrey.width + leftCapX) * 4
+        let leftOuterVal = xdrGrey.rgba[leftOuterOff]
+        XCTAssertLessThan(leftOuterVal, 0.690, "Light left cap outer bevel over 0.902 grey should darken by ~-66/255 (~0.64, got \(leftOuterVal))")
+        XCTAssertGreaterThan(leftOuterVal, 0.600, "Light left cap outer bevel must match QuartzCore colorBias=-0.25 (got \(leftOuterVal))")
+
         // 3. Dark Mode XDR (headroom 2.5):
         //    Over dark #1E1E1E window background, rim stays subtle silvery SDR (<= 0.65, NEVER a neon white HDR ring!).
         //    Over bright saturated color behind the glass, vibrantColorMatrix naturally catches localized XDR glint up to 1.2.
@@ -635,5 +646,31 @@ final class WindowToolbarTests: XCTestCase {
         comp.enableEDR = true
         let (imgXDRHost, _) = try comp.encodeOffscreen(scene: snapScene)
         XCTAssertEqual(extractRGBA(imgSDRHost), extractRGBA(imgXDRHost), "8-bit headless encodeOffscreen must be bit-identical across compositor.enableEDR = false/true")
+    }
+
+    @MainActor
+    func testZeroKitWindowStoplightFramesStayTopAnchoredAcrossLiveResize() throws {
+        let win = ZeroKitWindow(contentRect: NSRect(x: 120, y: 120, width: 960, height: 640), title: "Resize Stoplight Parity")
+        win.enableUnifiedToolbarChrome(bandHeightPt: 54)
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+        win.contentView = canvas
+        win.layoutIfNeeded()
+        defer { win.close() }
+
+        let initial = win.nativeStoplightFrames(in: canvas)
+        XCTAssertEqual(initial.count, 3)
+        let baselineY = initial[0].minY
+        XCTAssertGreaterThan(baselineY, 12.0, "Unified toolbar stoplights should sit vertically centered (~19pt), not crammed at top")
+        XCTAssertLessThan(baselineY, 26.0)
+
+        // Resize height aggressively without flushing AppKit titlebar layout first: top-anchored
+        // `nativeStoplightFrames(in:)` must keep 0.0 pt vertical drift!
+        let topY = win.frame.maxY
+        for h in [760.0, 560.0, 840.0, 640.0] {
+            win.setFrame(NSRect(x: 120, y: topY - h, width: 1020, height: h), display: false)
+            let during = win.nativeStoplightFrames(in: canvas)
+            XCTAssertEqual(during.count, 3)
+            XCTAssertEqual(during[0].minY, baselineY, accuracy: 0.5, "Stoplight minY must not jump during resize to height \(h) (got \(during[0].minY) vs \(baselineY))")
+        }
     }
 }

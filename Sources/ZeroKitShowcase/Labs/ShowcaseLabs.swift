@@ -1022,7 +1022,7 @@ public final class ShowcaseController: ZeroKitPageController {
         // 1. Left Brand Capsule (smoothly dissolves from 2026 Liquid Glass capsule into borderless unified titlebar title)
         let compactTop = winBounds.width < 680
         let brandW: CGFloat = compactTop ? 38 : 92
-        let brandRect = CGRect(x: winBounds.minX + 78, y: effBarY, width: brandW, height: effBarH)
+        let brandRect = CGRect(x: winBounds.minX + 84, y: effBarY, width: brandW, height: effBarH)
         ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
         let brandEraYear: String = {
             if eraProgress < 0.5 { return "1984" }
@@ -1054,7 +1054,7 @@ public final class ShowcaseController: ZeroKitPageController {
                     radiusPt: radiusPt,
                     sigmaPt: 4.5,
                     offsetYPt: 6.5,
-                    color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.036 : 0.14) * activeGlassOp),
+                    color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.016 : 0.080) * activeGlassOp),
                     occluderOpaque: true,
                     layer: .glassChrome
                 )
@@ -3730,8 +3730,9 @@ public final class ShowcaseController: ZeroKitPageController {
         let pinnedY = max(resizeScreenVisible.minY, topY - targetH)
         let f = NSRect(x: clampedX.rounded(), y: pinnedY.rounded(), width: targetW, height: targetH)
         if f != win.frame {
-            win.setFrame(f, display: false)
-            return true
+            let beforeCount = canvasView?.synchronousResizeFrames ?? 0
+            win.setFrame(f, display: true)
+            return (canvasView?.synchronousResizeFrames ?? 0) != beforeCount
         }
         return false
     }
@@ -5168,6 +5169,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         return nil
     }
+
+    /// Showcase renders its own full-bleed Metal top toolbar inside the unified toolbar safe-area band,
+    /// so pointer hover must remain active across `y < safeAreaInsets.top`.
+    public var ignoresSafeAreaHoverExclusion: Bool { true }
 
     public func isWindowDragRegion(pointPt: CGPoint) -> Bool {
         // Drag window smoothly from empty titlebar area (full 62pt top toolbar band) when no button is hit

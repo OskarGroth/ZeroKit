@@ -578,6 +578,7 @@ private func runLiveWindowCaptures(outputDir: String) throws {
     }
 
     let win = ZeroKitWindow(contentRect: NSRect(x: 80, y: 80, width: 1280, height: 820), title: "ZeroKit Showcase")
+    win.enableUnifiedToolbarChrome(bandHeightPt: 54)
     let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
     let model = SwiftUIComparisonModel()
     let ctrl = ShowcaseController(swiftUIModel: model)
@@ -844,6 +845,7 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
         setupMainMenu()
 
         let win = ZeroKitWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), title: "ZeroKit — Pure-Metal macOS UI Showcase")
+        win.enableUnifiedToolbarChrome(bandHeightPt: 54)
 
         do {
             // Mount ZeroKitCanvasView directly as contentView -> genuinely 1 NSView in the window!

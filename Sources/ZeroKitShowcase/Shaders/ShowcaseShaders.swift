@@ -2516,13 +2516,14 @@ fragment float4 uiSurfaceFragment(
         float maxOutClamp = mix(1.0, 1.20, xdrT);
         float lightMaxLuma = 0.94;
 
-        // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (modern 2026 Liquid Glass ONLY!)
+        // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (modern 2026 Liquid Glass ONLY).
+        // Synced 1:1 with ZeroKitCore (`SpreadSDR = 106° / 1.850049` on Light Mode top-level glass).
         float dOff = dPt - 0.5;
         float negDOff = -dOff;
         float kfhBg = 0.0;
         if (isModernGlass && dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLightTop = cos(mix(1.675516, 1.850049, cardT * (1.0 - xdrT)));
+            float spBgLightTop = cos(1.850049);
             float spBgLight = mix(spBgLightTop, cos(1.308997), step(0.5, in.params2.x));
             float spBg = mix(cos(1.308997), spBgLight, lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);

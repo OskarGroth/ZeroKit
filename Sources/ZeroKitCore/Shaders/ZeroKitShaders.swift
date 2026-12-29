@@ -2554,13 +2554,15 @@ fragment float4 uiSurfaceFragment(
         float lightMaxLuma = 0.94;
 
         // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (Schlick bias p = 0.5 for amount = 0.4).
-        // Exact macOS 27.2 active NSToolbar calibration: keep Light pills at 96° (`1.675516`) so top/bottom outer edge stays crisp & clean.
+        // Exact macOS 27.2 active NSToolbar calibration: `inputMaxHeadroom = 9999` on `@0` keeps `SpreadSDR = 106°`
+        // (`1.850049`) active on all Light Mode top-level glass (both SDR and XDR), matching live macOS 27.2
+        // `NSToolbar`'s crisp -21/255 top/bottom contour and -66/255 left/right cap contour to the byte.
         float dOff = dPt - 0.5;
         float negDOff = -dOff;
         float kfhBg = 0.0;
         if (dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLightTop = cos(mix(1.675516, 1.850049, cardT * (1.0 - xdrT)));
+            float spBgLightTop = cos(1.850049);
             float spBgLight = mix(spBgLightTop, cos(1.308997), step(0.5, in.params2.x));
             float spBg = mix(cos(1.308997), spBgLight, lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
