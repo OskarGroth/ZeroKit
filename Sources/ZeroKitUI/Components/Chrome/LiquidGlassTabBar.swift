@@ -24,7 +24,7 @@ public final class LiquidGlassTabBar {
 
     public var tabs: [Tab]
     public var selectedID: String
-    private let morph = ZeroKitMorphGroup(response: 0.22, dampingFraction: 0.86)
+    private let morph = MorphGroup(response: 0.22, dampingFraction: 0.86)
 
     public init(tabs: [Tab], selectedID: String? = nil) {
         self.tabs = tabs

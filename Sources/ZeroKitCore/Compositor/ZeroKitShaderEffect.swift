@@ -3,10 +3,8 @@ import Foundation
 import Metal
 import simd
 
-/// Errors thrown when compiling or running a `ZeroKitShaderEffect`.
+/// Errors thrown when compiling or running a `ShaderEffect`.
 /// Compatibility aliases for `ShaderEffectError` and `ShaderEffect`.
-public typealias ZeroKitShaderEffectError = ShaderEffectError
-public typealias ZeroKitShaderEffect = ShaderEffect
 
 public enum ShaderEffectError: Error, CustomStringConvertible {
     case libraryCompilationFailed(String)
@@ -16,10 +14,10 @@ public enum ShaderEffectError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .libraryCompilationFailed(let msg): return "ZeroKitShaderEffect MSL compile error:\n\(msg)"
-        case .missingFragmentFunction(let fn): return "ZeroKitShaderEffect fragment function '\(fn)' not found."
-        case .pipelineCreationFailed(let msg): return "ZeroKitShaderEffect pipeline error: \(msg)"
-        case .offscreenExecutionFailed: return "ZeroKitShaderEffect offscreen execution failed."
+        case .libraryCompilationFailed(let msg): return "ShaderEffect MSL compile error:\n\(msg)"
+        case .missingFragmentFunction(let fn): return "ShaderEffect fragment function '\(fn)' not found."
+        case .pipelineCreationFailed(let msg): return "ShaderEffect pipeline error: \(msg)"
+        case .offscreenExecutionFailed: return "ShaderEffect offscreen execution failed."
         }
     }
 }
@@ -127,13 +125,13 @@ public final class ShaderEffect {
         do {
             library = try device.makeLibrary(source: fullSource, options: nil)
         } catch {
-            throw ZeroKitShaderEffectError.libraryCompilationFailed(error.localizedDescription)
+            throw ShaderEffectError.libraryCompilationFailed(error.localizedDescription)
         }
         guard let vFn = library.makeFunction(name: "_zkEffectQuadVertex") else {
-            throw ZeroKitShaderEffectError.missingFragmentFunction("_zkEffectQuadVertex")
+            throw ShaderEffectError.missingFragmentFunction("_zkEffectQuadVertex")
         }
         guard let fFn = library.makeFunction(name: fragmentFunction) else {
-            throw ZeroKitShaderEffectError.missingFragmentFunction(fragmentFunction)
+            throw ShaderEffectError.missingFragmentFunction(fragmentFunction)
         }
         self.vertexFunction = vFn
         self.fragmentFunction = fFn
@@ -169,15 +167,15 @@ public final class ShaderEffect {
                 let vSrc = "#include <metal_stdlib>\nusing namespace metal;\n\n" + Self.effectVertexMSL
                 let vLib = try device.makeLibrary(source: vSrc, options: nil)
                 guard let fallback = vLib.makeFunction(name: "_zkEffectQuadVertex") else {
-                    throw ZeroKitShaderEffectError.missingFragmentFunction(vertexFunctionName)
+                    throw ShaderEffectError.missingFragmentFunction(vertexFunctionName)
                 }
                 vFn = fallback
             }
         } else {
-            throw ZeroKitShaderEffectError.missingFragmentFunction(vertexFunctionName)
+            throw ShaderEffectError.missingFragmentFunction(vertexFunctionName)
         }
         guard let fFn = library.makeFunction(name: fragmentFunctionName) else {
-            throw ZeroKitShaderEffectError.missingFragmentFunction(fragmentFunctionName)
+            throw ShaderEffectError.missingFragmentFunction(fragmentFunctionName)
         }
         self.vertexFunction = vFn
         self.fragmentFunction = fFn
@@ -232,20 +230,20 @@ public final class ShaderEffect {
                 built = try device.makeRenderPipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil)
             } catch let archiveErr {
                 if strictBinaryArchive {
-                    throw ZeroKitShaderEffectError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
+                    throw ShaderEffectError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
                 }
                 desc.binaryArchives = nil
                 do {
                     built = try device.makeRenderPipelineState(descriptor: desc)
                 } catch {
-                    throw ZeroKitShaderEffectError.pipelineCreationFailed(error.localizedDescription)
+                    throw ShaderEffectError.pipelineCreationFailed(error.localizedDescription)
                 }
             }
         } else {
             do {
                 built = try device.makeRenderPipelineState(descriptor: desc)
             } catch {
-                throw ZeroKitShaderEffectError.pipelineCreationFailed(error.localizedDescription)
+                throw ShaderEffectError.pipelineCreationFailed(error.localizedDescription)
             }
         }
         lock.lock()
@@ -413,7 +411,7 @@ public final class ShaderEffect {
         desc.storageMode = .shared
         guard let tex = device.makeTexture(descriptor: desc),
               let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitShaderEffectError.offscreenExecutionFailed
+            throw ShaderEffectError.offscreenExecutionFailed
         }
         let draws = encode(
             into: tex,
@@ -425,11 +423,11 @@ public final class ShaderEffect {
             textures: textures,
             loadAction: .clear
         )
-        guard draws > 0 else { throw ZeroKitShaderEffectError.offscreenExecutionFailed }
+        guard draws > 0 else { throw ShaderEffectError.offscreenExecutionFailed }
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitShaderEffectError.offscreenExecutionFailed
+            throw ShaderEffectError.offscreenExecutionFailed
         }
         var out = [SIMD4<Float>](repeating: .zero, count: w * h)
         let bpr = w * MemoryLayout<SIMD4<Float>>.stride

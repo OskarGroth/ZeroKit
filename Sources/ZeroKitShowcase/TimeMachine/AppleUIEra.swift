@@ -3,6 +3,7 @@ import Foundation
 import ZeroKitCore
 import ZeroKitUI
 #if os(macOS)
+import AppKit
 import ZeroKitMac
 #endif
 import simd
@@ -353,16 +354,16 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         return (outColor, outVib)
     }
 
-    /// Resolves a smoothly blended `ZeroKitPalette` for `eraProgress` and `timeline`.
-    /// Exact identity with `ZeroKitPalette.resolved(...)` when `eraProgress >= identityThreshold`.
+    /// Resolves a smoothly blended `ColorPalette` for `eraProgress` and `timeline`.
+    /// Exact identity with `ColorPalette.resolved(...)` when `eraProgress >= identityThreshold`.
     public static func palette(
         isLight: Bool,
         eraProgress: Float,
         timeline: AppleUIEraTimeline = .platformDefault,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false
-    ) -> ZeroKitPalette {
-        let p26 = ZeroKitPalette.resolved(
+    ) -> ColorPalette {
+        let p26 = ColorPalette.resolved(
             isLight: isLight,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
@@ -371,7 +372,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         let w = weights(for: eraProgress)
 
         // 1984 System 1 (Always crisp Macintosh 128K paper + pure black ink)
-        let p84 = ZeroKitPalette(
+        let p84 = ColorPalette(
             isLight: true,
             light: 1.0,
             canvasBg: SIMD4<Float>(0.90, 0.90, 0.89, 1.0),
@@ -393,7 +394,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         )
 
         // 1997 Mac OS 8 Platinum (Iconic #DDDDDD chiseled gray + #6666CC Lavender-Indigo highlight)
-        let p97 = ZeroKitPalette(
+        let p97 = ColorPalette(
             isLight: true,
             light: 1.0,
             canvasBg: SIMD4<Float>(0.867, 0.867, 0.867, 1.0),
@@ -415,7 +416,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         )
 
         // 2001 Mac OS X Aqua (Always authentic bright Cheetah white pinstripes + lickable Cobalt Aqua blue!)
-        let p01 = ZeroKitPalette(
+        let p01 = ColorPalette(
             isLight: true,
             light: 1.0,
             canvasBg: SIMD4<Float>(0.935, 0.945, 0.962, 1.0),
@@ -437,7 +438,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         )
 
         // 2012 iOS 6 (Woven slate linen, rich steel-blue chrome, classic sapphire & glossy highlights)
-        let p12 = ZeroKitPalette(
+        let p12 = ColorPalette(
             isLight: isLight,
             light: isLight ? 1.0 : 0.0,
             canvasBg: isLight ? SIMD4<Float>(0.795, 0.825, 0.865, 1.0) : SIMD4<Float>(0.135, 0.148, 0.175, 1.0),
@@ -462,7 +463,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         // Supports BOTH authentic Yosemite Light Mode AND Yosemite Dark Mode / NSAppearanceNameVibrantDark!
         let yosLight = isLight
         let isMac = (timeline == .macOS)
-        let p14 = ZeroKitPalette(
+        let p14 = ColorPalette(
             isLight: yosLight,
             light: yosLight ? 1.0 : 0.0,
             canvasBg: isMac
@@ -501,7 +502,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
 
         // 2009 OS X Snow Leopard (Clean bright #EDEDED canvas, crisp #FFFFFF surfaces, luminous Sapphire Aqua #2478E8)
         // / 2007 iPhone OS 1 (Classic steel-blue glossy chrome + pinstripe slate #C5CCD4 + crisp white grouped cards)
-        let p07 = ZeroKitPalette(
+        let p07 = ColorPalette(
             isLight: true,
             light: 1.0,
             canvasBg: timeline == .macOS ? SIMD4<Float>(0.929, 0.929, 0.929, 1.0) : SIMD4<Float>(0.773, 0.800, 0.831, 1.0),
@@ -543,7 +544,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
             guard sum > 0.001 else { return w }
             return (m0 / sum, m1 / sum, m2 / sum, m3 / sum, m4 / sum, m5 / sum)
         }()
-        return ZeroKitPalette(
+        return ColorPalette(
             isLight: isLightNow,
             light: lightVal,
             canvasBg: blend6(p84.canvasBg, p1.canvasBg, p2.canvasBg, p3.canvasBg, p14.canvasBg, p26.canvasBg, w: w),
@@ -639,7 +640,7 @@ public struct AppleEraStyleTransform: RenderStyleTransform {
         isLight: Bool,
         reduceTransparency: Bool,
         increaseContrast: Bool
-    ) -> ZeroKitPalette {
+    ) -> ColorPalette {
         AppleUIEra.palette(
             isLight: isLight,
             eraProgress: eraProgress,
@@ -724,7 +725,7 @@ public struct AppleEraStyleTransform: RenderStyleTransform {
     }
 
     public func textSelectionStyle(
-        palette: ZeroKitPalette,
+        palette: ColorPalette,
         isLightMode: Bool,
         isOverlay: Bool
     ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
@@ -804,6 +805,9 @@ public extension RenderContext {
 }
 
 #if os(macOS)
+@MainActor
+private var lastEraAppliedCornerRadiusByWindow: [ObjectIdentifier: Float] = [:]
+
 public extension ZeroKitWindow {
     /// Adapts the outer macOS `NSWindow` corner radius and native traffic-light visibility
     /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
@@ -811,12 +815,41 @@ public extension ZeroKitWindow {
         let w = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
         let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
         let isModern = eraProgress >= AppleUIEra.identityThreshold
-        applyWindowChrome(
-            cornerRadius: isModern ? 16.0 : targetRadius,
-            isContinuous: isModern || w.w26 > 0.5,
-            showNativeButtons: isModern,
-            isOpaque: isModern
-        )
+        let cornerRadius = isModern ? 16.0 : targetRadius
+        let isContinuous = isModern || w.w26 > 0.5
+        nativeWindowButtonsVisible = isModern
+
+        let key = ObjectIdentifier(self)
+        let lastRadius = lastEraAppliedCornerRadiusByWindow[key] ?? -1
+        if abs(cornerRadius - lastRadius) > 0.15 {
+            lastEraAppliedCornerRadiusByWindow[key] = cornerRadius
+            if isModern {
+                self.isOpaque = true
+                self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+                if let layer = contentView?.layer {
+                    layer.cornerRadius = 0
+                    layer.masksToBounds = false
+                }
+                if let frameLayer = contentView?.superview?.layer {
+                    frameLayer.cornerRadius = CGFloat(cornerRadius)
+                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
+                }
+            } else {
+                self.isOpaque = false
+                self.backgroundColor = .clear
+                if let layer = contentView?.layer {
+                    layer.cornerRadius = CGFloat(cornerRadius)
+                    layer.cornerCurve = isContinuous ? .continuous : .circular
+                    layer.masksToBounds = true
+                }
+                if let frameLayer = contentView?.superview?.layer {
+                    frameLayer.cornerRadius = CGFloat(cornerRadius)
+                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
+                    frameLayer.masksToBounds = true
+                }
+                self.invalidateShadow()
+            }
+        }
     }
 }
 #endif

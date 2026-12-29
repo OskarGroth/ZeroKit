@@ -8,9 +8,9 @@ import simd
 /// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app (`zerokit add command-palette`)
 /// and customize freely.
 /// Demonstrates:
-/// - `ZeroKitOverlayManager` monotonic modal stack + `anchoredPopoverRect` auto-flip/shrink + focus restoration
+/// - `OverlayManager` monotonic modal stack + `anchoredPopoverRect` auto-flip/shrink + focus restoration
 /// - `ComboboxBehavior` backed by `TextEditorState` (IME-safe editing, scored fuzzy+substring search, scrollable results)
-/// - `ZeroKitShortcutRouter` (`⌘K`) + pure-Metal Liquid Glass surface + VoiceOver modal Z-order gating
+/// - `ShortcutRouter` (`⌘K`) + pure-Metal Liquid Glass surface + VoiceOver modal Z-order gating
 public final class CommandPalette {
     public struct Command: Identifiable, Equatable, Sendable {
         public let id: String
@@ -26,9 +26,9 @@ public final class CommandPalette {
         }
     }
 
-    public var overlays = ZeroKitOverlayManager()
+    public var overlays = OverlayManager()
     public var combobox: ComboboxBehavior<Command>
-    public let shortcuts = ZeroKitShortcutRouter()
+    public let shortcuts = ShortcutRouter()
     public var popoverAnchorRectPt: CGRect? = nil
     public var popoverTitle: String = ""
     public var popoverBody: String = ""
@@ -68,7 +68,7 @@ public final class CommandPalette {
     public init(commands: [Command] = []) {
         self.combobox = ComboboxBehavior(items: commands, maxVisibleRows: 7) { $0.title }
         self.shortcuts.register(
-            ZeroKitShortcutDescriptor(
+            ShortcutDescriptor(
                 id: "toggle_palette",
                 title: "Toggle Command Palette",
                 chord: .cmd("k"),
@@ -198,7 +198,7 @@ public final class CommandPalette {
         // 1. Anchored Popover (auto-flips cleanly within viewport bounds)
         if let pop = overlays.entry(id: "popover"), let anchor = popoverAnchorRectPt {
             let p = pop.progress
-            let placement = ZeroKitOverlayManager.anchoredPopoverRect(
+            let placement = OverlayManager.anchoredPopoverRect(
                 anchor: anchor,
                 size: popoverSizePt,
                 viewport: viewportPt,

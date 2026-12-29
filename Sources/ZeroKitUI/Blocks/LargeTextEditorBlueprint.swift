@@ -6,14 +6,14 @@ import simd
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #11: Virtualized 100k-Line Editable Code & Prose Editor.
 ///
 /// Built from ZeroKit's headless `ZeroKitCore` primitives with zero AppKit/UIKit/SwiftUI dependencies:
-/// - `ZeroKitTextBuffer`: UTF-16 piece-table storage (O(1) zero-copy load, surrogate-safe edits, O(pieces) undo/redo)
+/// - `TextBuffer`: UTF-16 piece-table storage (O(1) zero-copy load, surrogate-safe edits, O(pieces) undo/redo)
 /// - `ScrollAxisState`: 120 Hz Apple-parity trackpad scroll + rubber-band physics
-/// - `ZeroKitShortcutRouter`: `⌘Z`/`⇧⌘Z` undo/redo, `⌘A` select all, `⌘F` find next/prev
+/// - `ShortcutRouter`: `⌘Z`/`⇧⌘Z` undo/redo, `⌘A` select all, `⌘F` find next/prev
 /// - Strictly O(visible lines) rendering: edits 50,000+ lines at < 0.8 ms CPU encode / 120 Hz ProMotion
 public final class LargeTextEditorBlueprint {
-    public let buffer: ZeroKitTextBuffer
+    public let buffer: TextBuffer
     public var scrollY = ScrollAxisState()
-    public let shortcuts = ZeroKitShortcutRouter()
+    public let shortcuts = ShortcutRouter()
 
     /// Current caret/selection in UTF-16 code units.
     public private(set) var selectionUTF16: Range<Int> = 0..<0
@@ -46,7 +46,7 @@ public final class LargeTextEditorBlueprint {
     private var isDraggingSelection: Bool = false
 
     public init(initialText: String = LargeTextEditorBlueprint.sampleDocument(lineCount: 2500)) {
-        self.buffer = ZeroKitTextBuffer(initialText)
+        self.buffer = TextBuffer(initialText)
         registerDefaultShortcuts()
     }
 

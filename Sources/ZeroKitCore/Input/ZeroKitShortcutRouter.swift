@@ -1,11 +1,7 @@
 import Foundation
 
-/// Identifies the physical or character key trigger for a `ZeroKitKeyChord`.
+/// Identifies the physical or character key trigger for a `KeyChord`.
 /// Compatibility aliases for shortcut router types.
-public typealias ZeroKitKeyTrigger = KeyTrigger
-public typealias ZeroKitKeyChord = KeyChord
-public typealias ZeroKitShortcutDescriptor = ShortcutDescriptor
-public typealias ZeroKitShortcutRouter = ShortcutRouter
 
 public enum KeyTrigger: Hashable, Sendable {
     /// Lowercased `charactersIgnoringModifiers` match (e.g. `"k"`, `"z"`, `"1"`, `","`).
@@ -16,7 +12,7 @@ public enum KeyTrigger: Hashable, Sendable {
 
 /// Canonical keyboard shortcut chord with exact modifier matching and macOS badge formatting.
 public struct KeyChord: Hashable, Sendable {
-    public let trigger: ZeroKitKeyTrigger
+    public let trigger: KeyTrigger
     public let modifiers: KeyModifiers
 
     private static let relevantModifiers: KeyModifiers = [.command, .option, .control, .shift]
@@ -30,7 +26,7 @@ public struct KeyChord: Hashable, Sendable {
         ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/", "~": "`"
     ]
 
-    public init(trigger: ZeroKitKeyTrigger, modifiers: KeyModifiers = []) {
+    public init(trigger: KeyTrigger, modifiers: KeyModifiers = []) {
         switch trigger {
         case .character(let ch):
             self.trigger = .character(ch.lowercased())
@@ -40,33 +36,33 @@ public struct KeyChord: Hashable, Sendable {
         self.modifiers = modifiers.intersection(Self.relevantModifiers)
     }
 
-    public static func key(_ char: String, modifiers: KeyModifiers = []) -> ZeroKitKeyChord {
-        ZeroKitKeyChord(trigger: .character(char), modifiers: modifiers)
+    public static func key(_ char: String, modifiers: KeyModifiers = []) -> KeyChord {
+        KeyChord(trigger: .character(char), modifiers: modifiers)
     }
 
-    public static func cmd(_ char: String) -> ZeroKitKeyChord {
-        ZeroKitKeyChord(trigger: .character(char), modifiers: [.command])
+    public static func cmd(_ char: String) -> KeyChord {
+        KeyChord(trigger: .character(char), modifiers: [.command])
     }
 
-    public static func cmdShift(_ char: String) -> ZeroKitKeyChord {
-        ZeroKitKeyChord(trigger: .character(char), modifiers: [.command, .shift])
+    public static func cmdShift(_ char: String) -> KeyChord {
+        KeyChord(trigger: .character(char), modifiers: [.command, .shift])
     }
 
-    public static func cmdOpt(_ char: String) -> ZeroKitKeyChord {
-        ZeroKitKeyChord(trigger: .character(char), modifiers: [.command, .option])
+    public static func cmdOpt(_ char: String) -> KeyChord {
+        KeyChord(trigger: .character(char), modifiers: [.command, .option])
     }
 
-    public static let escape = ZeroKitKeyChord(trigger: .keyCode(53))
-    public static let returnKey = ZeroKitKeyChord(trigger: .keyCode(36))
-    public static let tab = ZeroKitKeyChord(trigger: .keyCode(48))
-    public static let shiftTab = ZeroKitKeyChord(trigger: .keyCode(48), modifiers: [.shift])
-    public static let space = ZeroKitKeyChord(trigger: .keyCode(49))
-    public static let backspace = ZeroKitKeyChord(trigger: .keyCode(51))
-    public static let forwardDelete = ZeroKitKeyChord(trigger: .keyCode(117))
-    public static let leftArrow = ZeroKitKeyChord(trigger: .keyCode(123))
-    public static let rightArrow = ZeroKitKeyChord(trigger: .keyCode(124))
-    public static let downArrow = ZeroKitKeyChord(trigger: .keyCode(125))
-    public static let upArrow = ZeroKitKeyChord(trigger: .keyCode(126))
+    public static let escape = KeyChord(trigger: .keyCode(53))
+    public static let returnKey = KeyChord(trigger: .keyCode(36))
+    public static let tab = KeyChord(trigger: .keyCode(48))
+    public static let shiftTab = KeyChord(trigger: .keyCode(48), modifiers: [.shift])
+    public static let space = KeyChord(trigger: .keyCode(49))
+    public static let backspace = KeyChord(trigger: .keyCode(51))
+    public static let forwardDelete = KeyChord(trigger: .keyCode(117))
+    public static let leftArrow = KeyChord(trigger: .keyCode(123))
+    public static let rightArrow = KeyChord(trigger: .keyCode(124))
+    public static let downArrow = KeyChord(trigger: .keyCode(125))
+    public static let upArrow = KeyChord(trigger: .keyCode(126))
 
     /// Returns `true` when `event` matches both the trigger and exact modifier set.
     public func matches(_ event: KeyEvent) -> Bool {
@@ -120,7 +116,7 @@ public struct ShortcutDescriptor: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let category: String
-    public let chord: ZeroKitKeyChord
+    public let chord: KeyChord
     public let scope: String
     public let priority: Int
     public let allowDuringTextEditing: Bool
@@ -130,7 +126,7 @@ public struct ShortcutDescriptor: Identifiable, Equatable, Sendable {
         id: String,
         title: String,
         category: String = "General",
-        chord: ZeroKitKeyChord,
+        chord: KeyChord,
         scope: String = "global",
         priority: Int = 0,
         allowDuringTextEditing: Bool? = nil,
@@ -153,7 +149,7 @@ public struct ShortcutDescriptor: Identifiable, Equatable, Sendable {
 /// dynamic enablement predicates, conflict detection, and Command Palette introspection.
 public final class ShortcutRouter {
     private struct Binding {
-        var descriptor: ZeroKitShortcutDescriptor
+        var descriptor: ShortcutDescriptor
         var isEnabled: (() -> Bool)?
         var action: () -> Void
     }
@@ -164,7 +160,7 @@ public final class ShortcutRouter {
 
     /// Registers or replaces a shortcut binding by `descriptor.id`.
     public func register(
-        _ descriptor: ZeroKitShortcutDescriptor,
+        _ descriptor: ShortcutDescriptor,
         isEnabled: (() -> Bool)? = nil,
         action: @escaping () -> Void
     ) {
@@ -181,7 +177,7 @@ public final class ShortcutRouter {
         id: String,
         title: String,
         category: String = "General",
-        chord: ZeroKitKeyChord,
+        chord: KeyChord,
         scope: String = "global",
         priority: Int = 0,
         allowDuringTextEditing: Bool? = nil,
@@ -189,7 +185,7 @@ public final class ShortcutRouter {
         isEnabled: (() -> Bool)? = nil,
         action: @escaping () -> Void
     ) {
-        let desc = ZeroKitShortcutDescriptor(
+        let desc = ShortcutDescriptor(
             id: id,
             title: title,
             category: category,
@@ -216,12 +212,12 @@ public final class ShortcutRouter {
 
     /// Returns descriptors for Command Palettes / cheatsheets. When `activeScopes` is provided,
     /// walks scopes in precedence order and deduplicates chords shadowed by higher-precedence scopes.
-    public func descriptors(activeScopes: [String]? = nil) -> [ZeroKitShortcutDescriptor] {
+    public func descriptors(activeScopes: [String]? = nil) -> [ShortcutDescriptor] {
         guard let scopes = activeScopes else {
             return bindings.map(\.descriptor)
         }
-        var seenChords = Set<ZeroKitKeyChord>()
-        var result: [ZeroKitShortcutDescriptor] = []
+        var seenChords = Set<KeyChord>()
+        var result: [ShortcutDescriptor] = []
         for scope in scopes {
             let scopeBindings = bindings
                 .filter { $0.descriptor.scope == scope && ($0.isEnabled?() ?? true) }
@@ -236,8 +232,8 @@ public final class ShortcutRouter {
     }
 
     /// Detects duplicate key chords registered inside the same `scope`.
-    public func conflicts(inScope scope: String = "global") -> [(chord: ZeroKitKeyChord, ids: [String])] {
-        var byChord: [ZeroKitKeyChord: [String]] = [:]
+    public func conflicts(inScope scope: String = "global") -> [(chord: KeyChord, ids: [String])] {
+        var byChord: [KeyChord: [String]] = [:]
         for b in bindings where b.descriptor.scope == scope {
             byChord[b.descriptor.chord, default: []].append(b.descriptor.id)
         }

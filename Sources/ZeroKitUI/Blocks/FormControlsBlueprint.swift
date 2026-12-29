@@ -9,13 +9,13 @@ import simd
 ///   `swift run zerokit add form-controls ./Sources/MyApp/Blueprints`
 ///
 /// Designed for macOS/iOS settings panels, inspectors, and Menu Bar popovers (`ZeroKitPopoverViewController`):
-/// - Grouped `FormCard` with concentric inner radii (`ZeroKitTheme.concentricRadius`) & adaptive backdrop tint
+/// - Grouped `FormCard` with concentric inner radii (`Theme.concentricRadius`) & adaptive backdrop tint
 /// - Spring-animated `DisclosureCard` (120 Hz `Spring1D` height reveal + `clipPt` + body fade + `0 Hz` idle settle)
-/// - `Spring1D` + `ZeroKitOKLab` Toggle Switch rows (click + keyboard `Space`/`Return`, `AXRole.toggle`)
+/// - `Spring1D` + `OKLab` Toggle Switch rows (click + keyboard `Space`/`Return`, `AXRole.toggle`)
 /// - Continuous / stepped Slider row (drag, click-to-jump, keyboard `←`/`→`/`Home`/`End`, VoiceOver `handleSliderStep`, `AXRole.slider`)
 /// - Spring-gliding Segmented Picker (concentric inner pill, keyboard `←`/`→`, `AXRole.radioButton`)
 /// - PopUp Menu Trigger row exposing `lastPopUpAnchorRectPt` for `canvasView.openAnchoredGlassMenu(...)`
-/// - Primary, Secondary, and Destructive Push Buttons with `ZeroKitTheme.accessibleForeground`
+/// - Primary, Secondary, and Destructive Push Buttons with `Theme.accessibleForeground`
 /// - Bounded vertical `ScrollAxisState` + auto-scroll focused control into view on short viewports
 /// - Opt-in automatic keyboard focus rings (`ctx.drawsDefaultFocusRing = true`) & dynamic `preferredHeightPt()`
 public final class FormControlsBlueprint {
@@ -367,7 +367,7 @@ public final class FormControlsBlueprint {
         let discID = "form.disclosure.advanced"
         let discHovered = (hoveredID == discID)
         if discHovered && !discClip.isEmpty {
-            ctx.addRect(discHeaderRect.insetBy(dx: 3, dy: 3), radiusPt: ZeroKitTheme.concentricRadius(outerPt: outerR, insetPt: 3), fill: pal.surfaceSubtle, clipPt: discClip, layer: layer)
+            ctx.addRect(discHeaderRect.insetBy(dx: 3, dy: 3), radiusPt: Theme.concentricRadius(outerPt: outerR, insetPt: 3), fill: pal.surfaceSubtle, clipPt: discClip, layer: layer)
         }
         if !discClip.isEmpty {
             let discIconR = CGRect(x: discHeaderRect.minX + pad, y: discHeaderRect.midY - 11, width: 22, height: 22)
@@ -768,7 +768,7 @@ public final class FormControlsBlueprint {
         let offTrack = pal.isLight
             ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
             : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
-        let trackFill = ZeroKitOKLab.lerpRGBA(offTrack, pal.accent, t: t)
+        let trackFill = OKLab.lerpRGBA(offTrack, pal.accent, t: t)
         let borderCol = ctx.increaseContrast ? pal.borderStrong : (hoveredID == id ? pal.borderStrong : .zero)
         let borderW: Float = ctx.increaseContrast ? 1.0 : (hoveredID == id ? 0.5 : 0.0)
         ctx.addRect(swR, radiusPt: Float(swH * 0.5), fill: trackFill, border: borderCol, borderWidthPt: borderW, continuous: true, clipPt: clipPt, layer: layer)
@@ -792,7 +792,7 @@ public final class FormControlsBlueprint {
         )
         let thumbFill: SIMD4<Float> = pal.isLight
             ? SIMD4<Float>(1, 1, 1, 1)
-            : ZeroKitOKLab.lerpRGBA(SIMD4<Float>(0.882, 0.882, 0.882, 1), SIMD4<Float>(0.915, 0.935, 0.985, 1), t: t)
+            : OKLab.lerpRGBA(SIMD4<Float>(0.882, 0.882, 0.882, 1), SIMD4<Float>(0.915, 0.935, 0.985, 1), t: t)
         ctx.addRect(knobR, radiusPt: knobRadius, fill: thumbFill, continuous: true, clipPt: clipPt, layer: layer)
 
         if registerHit {
@@ -924,11 +924,11 @@ public final class FormControlsBlueprint {
         let cellW = (segW - inset * 2) / CGFloat(count)
         let clampedThumb = thumbPosition.isFinite ? max(0, min(Float(count - 1), thumbPosition)) : 0
         let thumbRect = CGRect(x: segR.minX + inset + CGFloat(clampedThumb) * cellW, y: segR.minY + inset, width: cellW, height: segH - inset * 2)
-        let innerR = ZeroKitTheme.concentricRadius(outerPt: segRadius, insetPt: Float(inset))
+        let innerR = Theme.concentricRadius(outerPt: segRadius, insetPt: Float(inset))
         ctx.addRect(thumbRect, radiusPt: innerR, fill: pal.surface, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
 
         // Opaque `pal.surface` pill uses guaranteed accessible ink (never white vibrancy ink on white Light surface!)
-        let activeCellInk = ZeroKitTheme.accessibleForeground(on: pal.surface)
+        let activeCellInk = Theme.accessibleForeground(on: pal.surface)
         let inactiveCellInk = pal.textSecondary
 
         for (idx, opt) in options.enumerated() {
@@ -979,8 +979,8 @@ public final class FormControlsBlueprint {
 
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - btnW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
-        let baseFill = isPressed ? pal.surfaceSubtle : (isHovered ? ZeroKitOKLab.shiftLightness(pal.surface, deltaL: pal.isLight ? -0.03 : 0.04) : pal.surface)
-        let surfaceInk = ZeroKitTheme.accessibleForeground(on: baseFill)
+        let baseFill = isPressed ? pal.surfaceSubtle : (isHovered ? OKLab.shiftLightness(pal.surface, deltaL: pal.isLight ? -0.03 : 0.04) : pal.surface)
+        let surfaceInk = Theme.accessibleForeground(on: baseFill)
         ctx.addRect(btnR, radiusPt: ctx.themeRadius(8), fill: baseFill, border: isHovered ? pal.borderStrong : pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
         ctx.drawText(selectedLabel, xPt: Float(btnR.minX + 10), yPt: Float(btnR.midY - 6.5), role: .medium, sizePt: 12, color: surfaceInk, maxWidthPt: btnR.width - 30, clipPt: btnClip, layer: layer)
 
@@ -1029,12 +1029,12 @@ public final class FormControlsBlueprint {
         switch variant {
         case .primary:
             let base = pal.accent
-            fill = isPressed ? ZeroKitOKLab.shiftLightness(base, deltaL: -0.06) : (isHovered ? ZeroKitOKLab.shiftLightness(base, deltaL: 0.04) : base)
-            ink = ZeroKitTheme.accessibleForeground(on: fill)
+            fill = isPressed ? OKLab.shiftLightness(base, deltaL: -0.06) : (isHovered ? OKLab.shiftLightness(base, deltaL: 0.04) : base)
+            ink = Theme.accessibleForeground(on: fill)
             border = .zero
         case .secondary:
             let base = pal.surfaceElevated
-            fill = isPressed ? pal.surfaceSubtle : (isHovered ? ZeroKitOKLab.shiftLightness(base, deltaL: pal.isLight ? -0.03 : 0.05) : base)
+            fill = isPressed ? pal.surfaceSubtle : (isHovered ? OKLab.shiftLightness(base, deltaL: pal.isLight ? -0.03 : 0.05) : base)
             ink = pal.textPrimary
             border = isHovered ? pal.borderStrong : pal.border
         case .destructive:

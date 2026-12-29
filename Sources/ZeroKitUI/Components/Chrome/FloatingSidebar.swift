@@ -9,7 +9,7 @@ import simd
 /// and customize freely.
 /// Demonstrates:
 /// - Authentic macOS 27 `sidebarGlass` floating panel with smooth 120 Hz spring collapse
-/// - `ZeroKitMorphGroup` 120 Hz gliding active-row capsule
+/// - `MorphGroup` 120 Hz gliding active-row capsule
 /// - `HitRegion` + VoiceOver AX registration + keyboard focus ring discipline
 public final class FloatingSidebar {
     public struct NavItem: Equatable, Sendable {
@@ -34,7 +34,7 @@ public final class FloatingSidebar {
     public let expandedWidthPt: Float
 
     private var widthSpring: Spring1D
-    private let morph = ZeroKitMorphGroup(response: 0.24, dampingFraction: 0.88)
+    private let morph = MorphGroup(response: 0.24, dampingFraction: 0.88)
 
     public var currentSidebarClearancePt: CGFloat {
         let w = CGFloat(max(0, widthSpring.value))

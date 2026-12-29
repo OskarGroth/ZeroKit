@@ -172,6 +172,13 @@ public final class ShowcaseController: ZeroKitPageController {
                 guard let self else { return }
                 self.handleLiveBehindWindowLumaUpdate(luma: luma, isLight: isLight)
             }
+            canvasView?.onBeforeFrameRender = { [weak self] now in
+                self?.prepareVBlankWindowFrame(now: now) ?? false
+            }
+            canvasView?.onDidCommitFrame = { [weak self] totalAppWorkMs, m in
+                let gpuMs = m.gpuTimingValid ? m.gpuExecMs : (m.lastCompletedGpuSubmissionID > 0 ? m.lastCompletedGpuMs : nil)
+                self?.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: gpuMs)
+            }
             if let dev = canvasView?.compositor.device, lab14Canvas.gpuBackdropEnabled {
                 _ = canvasGPUWave.warmUp(device: dev)
             }
@@ -192,13 +199,13 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingWindowActionAfterReform: String?
 
     public var activeTab: ShowcaseTab = .collectionGrid
-    public var activeTheme: ZeroKitTheme = .apple {
+    public var activeTheme: Theme = .apple {
         didSet {
             lab15Blueprints.settings.prefs.selectedTheme = activeTheme
         }
     }
     public let lab15Blueprints = BlueprintsGalleryLab()
-    public let inspectorOverlay = ZeroKitInspectorOverlay(isEnabled: false)
+    public let inspectorOverlay = InspectorOverlay(isEnabled: false)
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
     public var showTelemetryPopover: Bool = false
@@ -2530,7 +2537,7 @@ public final class ShowcaseController: ZeroKitPageController {
             id: "lab4_root",
             axis: .horizontal,
             gap: 16,
-            padding: ZKEdgeInsets(top: 10, right: 20, bottom: 52, left: 20),
+            padding: LayoutInsets(top: 10, right: 20, bottom: 52, left: 20),
             children: [
                 LayoutBox(id: "lab4_editor_col", axis: .vertical, gap: 10, flexGrow: 2.3),
                 LayoutBox(id: "lab4_ax_col", axis: .vertical, gap: 10, width: 320, minWidth: 270, flexGrow: 0.7)
@@ -2639,7 +2646,7 @@ public final class ShowcaseController: ZeroKitPageController {
         ctx.drawSymbol("accessibility", centerXPt: Float(rightCol.minX + 22), centerYPt: Float(rightCol.minY + 24), pointSize: 15, role: .semibold, color: ctx.palette.accent)
         ctx.drawText("VoiceOver & IME", xPt: Float(rightCol.minX + 38), yPt: Float(rightCol.minY + 15), role: .semibold, sizePt: 13.5, color: ctx.palette.textPrimary)
 
-        let nsViewCount = canvasView?.totalWindowNSViewCount() ?? 1
+        let nsViewCount = ProcessTelemetry.totalWindowNSViewCount(for: canvasView?.window)
         let axBuilds = canvasView?.axBridge.axBuildCount ?? 0
         let voStatus = axBuilds > 0 ? "AX Tree Synced (\(axBuilds))" : "AX Tree: On-Demand"
         ctx.badge(text: voStatus, xPt: Float(rightCol.minX + 14), yPt: Float(rightCol.minY + 42), color: ctx.palette.good, fontSizePt: 10.5)
@@ -2750,7 +2757,7 @@ public final class ShowcaseController: ZeroKitPageController {
             id: "lab5_root",
             axis: .horizontal,
             gap: 18,
-            padding: ZKEdgeInsets(top: 12, right: 20, bottom: 56, left: 20),
+            padding: LayoutInsets(top: 12, right: 20, bottom: 56, left: 20),
             children: [
                 LayoutBox(id: "lab5_power_col", axis: .vertical, gap: 12, width: 380, minWidth: 300, flexGrow: 0.7),
                 LayoutBox(id: "lab5_agent_col", axis: .vertical, gap: 12, flexGrow: 1.3)
@@ -2898,7 +2905,7 @@ public final class ShowcaseController: ZeroKitPageController {
             lastMemSampleTime = nowWall
         }
         let mem = cachedMemUsage
-        let totalNSViews = canvasView?.totalWindowNSViewCount() ?? 1
+        let totalNSViews = ProcessTelemetry.totalWindowNSViewCount(for: canvasView?.window)
         let swiftUINSViews = max(0, totalNSViews - 1)
 
         let barH: CGFloat = 40
@@ -3246,7 +3253,7 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
             PaletteCommand(id: "cmd_theme", title: "Toggle Appearance (Dark / Light)", symbol: "sun.max.fill", shortcut: "⌘L"),
             PaletteCommand(id: "cmd_hud", title: "Performance Details", symbol: "gauge.with.dots.needle.67percent", shortcut: "⌘I")
-        ] + ZeroKitTheme.allPresets.map { preset in
+        ] + Theme.allPresets.map { preset in
             PaletteCommand(
                 id: "cmd_zk_theme_\(preset.id)",
                 title: "Theme: \(preset.displayName)",
@@ -4212,7 +4219,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case let cmdID where cmdID.hasPrefix("cmd_zk_theme_"):
             let tid = String(cmdID.dropFirst("cmd_zk_theme_".count))
             dismissCommandPalette()
-            if let preset = ZeroKitTheme.allPresets.first(where: { $0.id == tid }) {
+            if let preset = Theme.allPresets.first(where: { $0.id == tid }) {
                 activeTheme = preset
             }
         case "cmd_resize_test":

@@ -28,12 +28,11 @@ public struct DirectionalInsets: Equatable, Sendable {
 }
 
 /// Compatibility alias for `DirectionalInsets`.
-public typealias ZeroKitEdgeInsets = DirectionalInsets
 
 /// Platform-neutral per-frame input state passed to `ZeroKitSceneController.buildScene(ctx:input:)`.
 public struct ZeroKitFrameInput: Sendable {
     public let viewportPt: CGSize
-    public let safeArea: ZeroKitEdgeInsets
+    public let safeArea: DirectionalInsets
     public let scale: Float
     public let isLightMode: Bool
     public let hoveredID: String?
@@ -43,7 +42,7 @@ public struct ZeroKitFrameInput: Sendable {
 
     public init(
         viewportPt: CGSize,
-        safeArea: ZeroKitEdgeInsets = .zero,
+        safeArea: DirectionalInsets = .zero,
         scale: Float = 2.0,
         isLightMode: Bool = false,
         hoveredID: String? = nil,
@@ -67,7 +66,7 @@ public struct ZeroKitFrameInput: Sendable {
 /// Write your UI scene controller ONCE conforming to `ZeroKitSceneController` and attach it directly to:
 /// - macOS: `canvasView.setSceneController(myController)` (`ZeroKitMac`)
 /// - iOS / iPadOS: `iosCanvasView.setSceneController(myController)` (`ZeroKitIOS`)
-/// - Headless tests: `ZeroKitTestHarness(controller: ZeroKitMacSceneControllerAdapter(myController))`
+/// - Headless tests: `TestHarness(controller: ZeroKitMacSceneControllerAdapter(myController))`
 @MainActor
 public protocol ZeroKitSceneController: AnyObject {
     /// Advances animations/physics by `dt` seconds. Return `false` once settled so the display link drops to `0 Hz`.

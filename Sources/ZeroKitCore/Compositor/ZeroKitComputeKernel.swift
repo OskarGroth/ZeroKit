@@ -1,11 +1,8 @@
 import Foundation
 import Metal
 
-/// Errors thrown when compiling or executing a `ZeroKitComputeKernel` or allocating a `ZeroKitStorageBuffer`.
+/// Errors thrown when compiling or executing a `ComputeKernel` or allocating a `StorageBuffer`.
 /// Compatibility aliases for `ComputeError`, `StorageBuffer`, and `ComputeKernel`.
-public typealias ZeroKitComputeError = ComputeError
-public typealias ZeroKitStorageBuffer<Element: BitwiseCopyable> = StorageBuffer<Element>
-public typealias ZeroKitComputeKernel = ComputeKernel
 
 public enum ComputeError: Error, CustomStringConvertible {
     case allocationFailed(String)
@@ -25,8 +22,8 @@ public enum ComputeError: Error, CustomStringConvertible {
     }
 }
 
-/// Typed unified-memory (`.storageModeShared`) Metal GPU storage buffer for `ZeroKitComputeKernel`
-/// and custom `ZeroKitShaderEffect` / render passes (zero-copy CPU↔GPU access on Apple Silicon).
+/// Typed unified-memory (`.storageModeShared`) Metal GPU storage buffer for `ComputeKernel`
+/// and custom `ShaderEffect` / render passes (zero-copy CPU↔GPU access on Apple Silicon).
 ///
 /// `Element` must be `BitwiseCopyable` (plain GPU data such as `Float`, `SIMD4<Float>`, or POD structs)
 /// to prevent ARC-managed Swift references from being written into raw GPU memory.
@@ -36,19 +33,19 @@ public final class StorageBuffer<Element: BitwiseCopyable> {
 
     public init(device: MTLDevice, count: Int, repeating value: Element) throws {
         guard count >= 0 else {
-            throw ZeroKitComputeError.allocationFailed("Negative element count (\(count)) is not allowed")
+            throw ComputeError.allocationFailed("Negative element count (\(count)) is not allowed")
         }
         let stride = MemoryLayout<Element>.stride
         guard stride > 0 else {
-            throw ZeroKitComputeError.allocationFailed("Zero-sized Element stride is not supported")
+            throw ComputeError.allocationFailed("Zero-sized Element stride is not supported")
         }
         let allocCount = max(1, count)
         let (byteLength, overflow) = allocCount.multipliedReportingOverflow(by: stride)
         guard !overflow, byteLength > 0, byteLength <= device.maxBufferLength else {
-            throw ZeroKitComputeError.allocationFailed("Requested \(count) elements exceeds device.maxBufferLength (\(device.maxBufferLength))")
+            throw ComputeError.allocationFailed("Requested \(count) elements exceeds device.maxBufferLength (\(device.maxBufferLength))")
         }
         guard let buf = device.makeBuffer(length: byteLength, options: .storageModeShared) else {
-            throw ZeroKitComputeError.allocationFailed("Failed to allocate \(byteLength)-byte storage buffer")
+            throw ComputeError.allocationFailed("Failed to allocate \(byteLength)-byte storage buffer")
         }
         self.buffer = buf
         self.count = count
@@ -63,15 +60,15 @@ public final class StorageBuffer<Element: BitwiseCopyable> {
     public init(device: MTLDevice, elements: [Element]) throws {
         let stride = MemoryLayout<Element>.stride
         guard stride > 0 else {
-            throw ZeroKitComputeError.allocationFailed("Zero-sized Element stride is not supported")
+            throw ComputeError.allocationFailed("Zero-sized Element stride is not supported")
         }
         let allocCount = max(1, elements.count)
         let (byteLength, overflow) = allocCount.multipliedReportingOverflow(by: stride)
         guard !overflow, byteLength > 0, byteLength <= device.maxBufferLength else {
-            throw ZeroKitComputeError.allocationFailed("Requested \(elements.count) elements exceeds device.maxBufferLength (\(device.maxBufferLength))")
+            throw ComputeError.allocationFailed("Requested \(elements.count) elements exceeds device.maxBufferLength (\(device.maxBufferLength))")
         }
         guard let buf = device.makeBuffer(length: byteLength, options: .storageModeShared) else {
-            throw ZeroKitComputeError.allocationFailed("Failed to allocate \(byteLength)-byte storage buffer")
+            throw ComputeError.allocationFailed("Failed to allocate \(byteLength)-byte storage buffer")
         }
         self.buffer = buf
         self.count = elements.count
@@ -85,11 +82,11 @@ public final class StorageBuffer<Element: BitwiseCopyable> {
 
     public subscript(index: Int) -> Element {
         get {
-            precondition(index >= 0 && index < count, "ZeroKitStorageBuffer index \(index) out of bounds (0..<\(count))")
+            precondition(index >= 0 && index < count, "StorageBuffer index \(index) out of bounds (0..<\(count))")
             return buffer.contents().bindMemory(to: Element.self, capacity: count)[index]
         }
         set {
-            precondition(index >= 0 && index < count, "ZeroKitStorageBuffer index \(index) out of bounds (0..<\(count))")
+            precondition(index >= 0 && index < count, "StorageBuffer index \(index) out of bounds (0..<\(count))")
             buffer.contents().bindMemory(to: Element.self, capacity: count)[index] = newValue
         }
     }
@@ -151,7 +148,7 @@ public final class ComputeKernel {
         do {
             library = try device.makeLibrary(source: fullSource, options: nil)
         } catch {
-            throw ZeroKitComputeError.libraryCompilationFailed(error.localizedDescription)
+            throw ComputeError.libraryCompilationFailed(error.localizedDescription)
         }
         self.pipelineState = try Self.makePipelineState(
             device: device,
@@ -191,7 +188,7 @@ public final class ComputeKernel {
         strictBinaryArchive: Bool
     ) throws -> MTLComputePipelineState {
         guard let fn = library.makeFunction(name: kernelFunction) else {
-            throw ZeroKitComputeError.missingKernelFunction(kernelFunction)
+            throw ComputeError.missingKernelFunction(kernelFunction)
         }
         if let archive = binaryArchive {
             let desc = MTLComputePipelineDescriptor()
@@ -201,14 +198,14 @@ public final class ComputeKernel {
                 return try device.makeComputePipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil)
             } catch let archiveErr {
                 if strictBinaryArchive {
-                    throw ZeroKitComputeError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
+                    throw ComputeError.pipelineCreationFailed("Strict binary archive miss: \(archiveErr.localizedDescription)")
                 }
             }
         }
         do {
             return try device.makeComputePipelineState(function: fn)
         } catch {
-            throw ZeroKitComputeError.pipelineCreationFailed(error.localizedDescription)
+            throw ComputeError.pipelineCreationFailed(error.localizedDescription)
         }
     }
 
@@ -440,7 +437,7 @@ public final class ComputeKernel {
         textures: [MTLTexture] = []
     ) throws {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         guard dispatch1D(
             commandBuffer: cmdBuf,
@@ -450,12 +447,12 @@ public final class ComputeKernel {
             uniformBufferIndex: uniformBufferIndex,
             textures: textures
         ) else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
     }
 
@@ -467,7 +464,7 @@ public final class ComputeKernel {
         textures: [MTLTexture] = []
     ) throws {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         guard dispatch1D(
             commandBuffer: cmdBuf,
@@ -475,12 +472,12 @@ public final class ComputeKernel {
             buffers: buffers,
             textures: textures
         ) else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
     }
 
@@ -495,7 +492,7 @@ public final class ComputeKernel {
         textures: [MTLTexture] = []
     ) throws {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         guard dispatch2D(
             commandBuffer: cmdBuf,
@@ -506,12 +503,12 @@ public final class ComputeKernel {
             uniformBufferIndex: uniformBufferIndex,
             textures: textures
         ) else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
     }
 
@@ -524,7 +521,7 @@ public final class ComputeKernel {
         textures: [MTLTexture] = []
     ) throws {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         guard dispatch2D(
             commandBuffer: cmdBuf,
@@ -533,12 +530,12 @@ public final class ComputeKernel {
             buffers: buffers,
             textures: textures
         ) else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitComputeError.executionFailed
+            throw ComputeError.executionFailed
         }
     }
 }

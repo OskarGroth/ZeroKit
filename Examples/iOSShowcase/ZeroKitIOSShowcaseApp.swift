@@ -345,7 +345,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var iosVectorBezierRect: CGRect = .zero
     private let iosMorphFieldA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.56)
     private let iosMorphFieldB = LiquidGlassMorphField(smoothKPt: 24.0, frost: 0.42)
-    private let iosVectorCardMorph = ZeroKitMorphGroup(response: 0.28, dampingFraction: 0.86)
+    private let iosVectorCardMorph = MorphGroup(response: 0.28, dampingFraction: 0.86)
     private var iosVectorMorphExpanded: Bool = false
     private var iosMorphClusterBRect: CGRect = .zero
     private let shatterCols: Int = 12
@@ -3153,7 +3153,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             ctx.addRect(CGRect(x: pt.x - 9, y: pt.y - 9, width: 18, height: 18), radiusPt: 9, fill: ctx.palette.surface, border: ctx.palette.accent, borderWidthPt: 2.0, clipPt: bezBox, layer: .baseChrome)
         }
 
-        // Bottom / Right: Dual Independent LiquidGlassMorphField Clusters + ZeroKitMorphGroup Card
+        // Bottom / Right: Dual Independent LiquidGlassMorphField Clusters + MorphGroup Card
         let tex = IOSPhotoCache.shared.texture(named: "07_color_prism.jpg", compositor: comp)
         ctx.addCard(glassRect, radiusPt: 20, border: SIMD4(1, 1, 1, 0.16), borderWidthPt: 0.75, shadowStrength: 0.45, rgbaTexture: tex, clipPt: glassRect, layer: .cards)
         let wobA = CGFloat(sinf(iosVectorTime * 1.8) * 18.0)
@@ -3182,7 +3182,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let morphed = iosVectorCardMorph.resolve(id: "ios_morph_card", targetRect: iosVectorMorphExpanded ? expandedR : compactR, targetRadiusPt: iosVectorMorphExpanded ? 18 : 13, reduceMotion: canvasView?.reduceMotion ?? false)
         ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, clipPt: glassRect, layer: .glassChrome)
         let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-        ctx.drawText("ZeroKitMorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.drawText("MorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "ios_vector_morph_card", actionID: "ios_vector_morph_toggle", rectPt: morphed.rect, clipRectPt: glassRect, zOrder: 52, role: .button, label: "Toggle Shared Morph"))
     }
 

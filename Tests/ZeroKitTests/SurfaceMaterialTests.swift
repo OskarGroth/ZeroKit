@@ -232,37 +232,38 @@ final class SurfaceMaterialTests: XCTestCase {
         }
     }
 
-    // MARK: - 5. Clean Swift API Naming & v1.0.2 Compatibility Aliases
+    // MARK: - 5. Clean Canonical Swift API Names
 
     func testCleanSwiftAPINamesAndV102CompatibilityAliases() {
-        XCTAssertTrue(Theme.self == ZeroKitTheme.self)
-        XCTAssertTrue(ColorPalette.self == ZeroKitPalette.self)
-        XCTAssertTrue(OKLab.self == ZeroKitOKLab.self)
-        XCTAssertTrue(OverlayManager.self == ZeroKitOverlayManager.self)
-        XCTAssertTrue(ShortcutRouter.self == ZeroKitShortcutRouter.self)
-        XCTAssertTrue(SelectionModel<String>.self == ZeroKitSelectionModel<String>.self)
-        XCTAssertTrue(UndoStack<Int>.self == ZeroKitUndoStack<Int>.self)
-        XCTAssertTrue(SplitLayout.self == ZeroKitSplitLayout.self)
-        XCTAssertTrue(CanvasCamera.self == ZeroKitCanvasCamera.self)
-        XCTAssertTrue(SnapEngine.self == ZeroKitSnapEngine.self)
-        XCTAssertTrue(TextBuffer.self == ZeroKitTextBuffer.self)
-        XCTAssertTrue(MorphGroup.self == ZeroKitMorphGroup.self)
-        XCTAssertTrue(HeroTransition.self == ZeroKitHeroTransition.self)
-        XCTAssertTrue(LayoutInsets.self == ZKEdgeInsets.self)
-        XCTAssertTrue(DirectionalInsets.self == ZeroKitEdgeInsets.self)
-        XCTAssertTrue(Components.self == ZeroKitComponents.self)
-        XCTAssertTrue(ButtonVariant.self == ZKButtonVariant.self)
-        XCTAssertTrue(ControlStateStore.self == ZeroKitControlStateStore.self)
-        XCTAssertTrue(TestHarness.self == ZeroKitTestHarness.self)
-        XCTAssertTrue(PixelOracle.self == ZeroKitPixelOracle.self)
-        XCTAssertTrue(ShaderProbe.self == ZeroKitShaderProbe.self)
-        XCTAssertTrue(CanvasSymbolRenderingMode.self == ZeroKitSymbolRenderingMode.self)
-        XCTAssertTrue(AttributedText.self == ZeroKitAttributedText.self)
-        XCTAssertTrue(PopoverAlignment.self == ZeroKitPopoverAlignment.self)
-        XCTAssertTrue(FocusCoordinator.self == ZeroKitFocusCoordinator.self)
-        XCTAssertTrue(CheckState.self == ZeroKitCheckState.self)
-        XCTAssertTrue(ControlOrientation.self == ZeroKitOrientation.self)
-        XCTAssertTrue(ControlContracts.self == ZeroKitControlContracts.self)
+        // Verify canonical unprefixed Swift types resolve cleanly across Core, UI, and TestKit
+        _ = Theme.self
+        _ = ColorPalette.self
+        _ = OKLab.self
+        _ = OverlayManager.self
+        _ = ShortcutRouter.self
+        _ = SelectionModel<String>.self
+        _ = UndoStack<Int>.self
+        _ = SplitLayout.self
+        _ = CanvasCamera.self
+        _ = SnapEngine.self
+        _ = TextBuffer.self
+        _ = MorphGroup.self
+        _ = HeroTransition.self
+        _ = LayoutInsets.self
+        _ = DirectionalInsets.self
+        _ = Components.self
+        _ = ButtonVariant.self
+        _ = ControlStateStore.self
+        _ = TestHarness.self
+        _ = PixelOracle.self
+        _ = ShaderProbe.self
+        _ = CanvasSymbolRenderingMode.self
+        _ = AttributedText.self
+        _ = PopoverAlignment.self
+        _ = FocusCoordinator.self
+        _ = CheckState.self
+        _ = ControlOrientation.self
+        _ = ControlContracts.self
     }
 
     // MARK: - 6. Kanban 120 Hz Spring Drag/Drop, Neighbor Reflow, Landing & Undo Flight
@@ -592,7 +593,7 @@ final class SurfaceMaterialTests: XCTestCase {
     func testShowcaseGlassTabTracksBehindWindowLumaDemoAndAdaptivePolarity() throws {
         let controller = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
         controller.activeTab = .liquidGlassMedia
-        let harness = try ZeroKitTestHarness(controller: controller, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false)
+        let harness = try TestHarness(controller: controller, viewportPt: CGSize(width: 1280, height: 820), scale: 2.0, isLightMode: false)
         controller.canvasView = harness.canvasView
 
         // 1. Default Photo Glass mode is opaque with clean 3-mode segmented tabs

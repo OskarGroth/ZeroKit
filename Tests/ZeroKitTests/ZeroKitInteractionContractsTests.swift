@@ -97,7 +97,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         let vp = CGSize(width: 400, height: 300)
         let anchor = CGRect(x: 180, y: 140, width: 40, height: 24)
         // Oversized popover (600x400) inside 400x300 viewport must SHRINK cleanly inside safe insets
-        let p = ZeroKitOverlayManager.anchoredPopoverRect(
+        let p = OverlayManager.anchoredPopoverRect(
             anchor: anchor,
             size: CGSize(width: 600, height: 400),
             viewport: vp,
@@ -154,7 +154,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         guard MTLCreateSystemDefaultDevice() != nil else { return }
 
         let controller = CanonicalAtomsContractController()
-        let harness = try ZeroKitTestHarness(controller: controller, viewportPt: CGSize(width: 960, height: 640))
+        let harness = try TestHarness(controller: controller, viewportPt: CGSize(width: 960, height: 640))
 
         // 1. Slider contract (VoiceOver increment/decrement + keyboard arrows + pointer drag)
         let sliderReport = try ControlContracts.verifySliderContract(harness: harness, id: "atom_slider") {
@@ -224,7 +224,7 @@ private final class CanonicalAtomsContractController: ZeroKitPageController {
     )
     var disclosure = DisclosureBehavior(id: "atom_disc", isExpanded: true)
     var editor = TextEditorState(text: "Line 1\nLine 2 wrapped text")
-    var overlays = ZeroKitOverlayManager()
+    var overlays = OverlayManager()
     var lastSliderTrack: CGRect = .zero
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {

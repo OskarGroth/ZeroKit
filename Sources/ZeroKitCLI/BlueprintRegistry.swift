@@ -29,11 +29,11 @@ extension ZeroKitCLI {
     ]
 
     static let chromeCatalog: [String: (slugs: [String], legacyNames: [String], summary: String, primitives: [String])] = [
-        "WindowToolbar": (["window-toolbar", "toolbar"], ["WindowToolbarBlueprint"], "Native macOS 26/27 3-zone Liquid Glass window toolbar with traffic-light clearance, grouped glass buttons, 120 Hz gliding tab bar, inactive-window flattening, drag-region check, and scroll-edge pocket.", ["ZeroKitMorphGroup", "AXContainer", "RenderContext"]),
-        "LiquidGlassTabBar": (["tab-bar", "glass-tab-bar"], ["LiquidGlassTabBarBlueprint"], "1:1 macOS 27 Liquid Glass floating tab bar with 120 Hz gliding borderless selection pill, keyboard focus halo, and inactive-window flattening.", ["ZeroKitMorphGroup", "RenderContext"]),
-        "FloatingSidebar": (["sidebar", "floating-sidebar"], ["FloatingSidebarShellBlueprint", "FloatingSidebarShell"], "Floating Liquid Glass translucent macOS sidebar shell with 120 Hz collapsible spring rail and gliding active row.", ["FlexLayout", "Spring1D", "ZeroKitMorphGroup"]),
-        "CommandPalette": (["command-palette"], ["CommandPalettePopoverBlueprint", "CommandPalettePopover"], "Fuzzy-searchable Cmd+K modal command palette with keyboard navigation, anchored popover, and focus restoration.", ["ZeroKitOverlayManager", "ComboboxBehavior", "ZeroKitShortcutRouter"]),
-        "SplitView": (["split-view", "split-inspector"], ["SplitInspectorBlueprint", "SplitInspector"], "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring and coalesced undo/redo.", ["ZeroKitSplitLayout", "ZeroKitUndoStack", "ZeroKitShortcutRouter"])
+        "WindowToolbar": (["window-toolbar", "toolbar"], ["WindowToolbarBlueprint"], "Native macOS 26/27 3-zone Liquid Glass window toolbar with traffic-light clearance, grouped glass buttons, 120 Hz gliding tab bar, inactive-window flattening, drag-region check, and scroll-edge pocket.", ["MorphGroup", "AXContainer", "RenderContext"]),
+        "LiquidGlassTabBar": (["tab-bar", "glass-tab-bar"], ["LiquidGlassTabBarBlueprint"], "1:1 macOS 27 Liquid Glass floating tab bar with 120 Hz gliding borderless selection pill, keyboard focus halo, and inactive-window flattening.", ["MorphGroup", "RenderContext"]),
+        "FloatingSidebar": (["sidebar", "floating-sidebar"], ["FloatingSidebarShellBlueprint", "FloatingSidebarShell"], "Floating Liquid Glass translucent macOS sidebar shell with 120 Hz collapsible spring rail and gliding active row.", ["FlexLayout", "Spring1D", "MorphGroup"]),
+        "CommandPalette": (["command-palette"], ["CommandPalettePopoverBlueprint", "CommandPalettePopover"], "Fuzzy-searchable Cmd+K modal command palette with keyboard navigation, anchored popover, and focus restoration.", ["OverlayManager", "ComboboxBehavior", "ShortcutRouter"]),
+        "SplitView": (["split-view", "split-inspector"], ["SplitInspectorBlueprint", "SplitInspector"], "Draggable resizable 2-pane split layout with 120 Hz collapsible inspector spring and coalesced undo/redo.", ["SplitLayout", "UndoStack", "ShortcutRouter"])
     ]
 
     /// Right-pads a string without ever truncating long slug lists.
@@ -237,21 +237,21 @@ extension ZeroKitCLI {
     }
 
     static let blockCatalog: [String: (slug: String, summary: String, primitives: [String])] = [
-        "InfiniteCanvasNodeGraphBlueprint": ("node-graph", "Infinite-canvas shader/workflow node graph with Bezier wires, marquee selection, and undo.", ["ZeroKitCanvasCamera", "ZeroKitSelectionModel", "ZeroKitUndoStack", "Mode 11 Bezier"]),
-        "InfiniteCanvasWhiteboardBlueprint": ("whiteboard", "tldraw-style infinite canvas with shapes, sticky notes, bound Bezier arrows, freehand ink, smart snap guides, minimap & JSON.", ["ZeroKitCanvasCamera", "ZeroKitSnapEngine", "ZeroKitSelectionModel", "ZeroKitUndoStack", "ZeroKitShortcutRouter"]),
-        "LargeTextEditorBlueprint": ("editor", "Virtualized 100k-line editable code/prose editor on an O(log L) UTF-16 piece-table with gutter, find & undo.", ["ZeroKitTextBuffer", "ScrollAxisState", "ZeroKitShortcutRouter"]),
-        "MarqueeSelectableGridBlueprint": ("marquee-grid", "Responsive auto-grid with 2D keyboard navigation, Cmd/Shift multi-select, and marquee lasso.", ["ZeroKitSelectionModel", "FlexLayout", "ScrollAxisState"]),
-        "MasonryHeroLightboxBlueprint": ("masonry", "Variable-aspect masonry photo gallery with 120 Hz shared-element hero lightbox zoom.", ["MasonryLayout", "ZeroKitMorphGroup", "TexturePool"]),
-        "NativeInspectorFormBlueprint": ("inspector", "Native macOS inspector panel with grouped sections, sliders, toggles, and segmented controls.", ["FlexLayout", "RenderContext", "ZeroKitPalette"]),
+        "InfiniteCanvasNodeGraphBlueprint": ("node-graph", "Infinite-canvas shader/workflow node graph with Bezier wires, marquee selection, and undo.", ["CanvasCamera", "SelectionModel", "UndoStack", "Mode 11 Bezier"]),
+        "InfiniteCanvasWhiteboardBlueprint": ("whiteboard", "tldraw-style infinite canvas with shapes, sticky notes, bound Bezier arrows, freehand ink, smart snap guides, minimap & JSON.", ["CanvasCamera", "SnapEngine", "SelectionModel", "UndoStack", "ShortcutRouter"]),
+        "LargeTextEditorBlueprint": ("editor", "Virtualized 100k-line editable code/prose editor on an O(log L) UTF-16 piece-table with gutter, find & undo.", ["TextBuffer", "ScrollAxisState", "ShortcutRouter"]),
+        "MarqueeSelectableGridBlueprint": ("marquee-grid", "Responsive auto-grid with 2D keyboard navigation, Cmd/Shift multi-select, and marquee lasso.", ["SelectionModel", "FlexLayout", "ScrollAxisState"]),
+        "MasonryHeroLightboxBlueprint": ("masonry", "Variable-aspect masonry photo gallery with 120 Hz shared-element hero lightbox zoom.", ["MasonryLayout", "MorphGroup", "TexturePool"]),
+        "NativeInspectorFormBlueprint": ("inspector", "Native macOS inspector panel with grouped sections, sliders, toggles, and segmented controls.", ["FlexLayout", "RenderContext", "ColorPalette"]),
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
-        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "ZeroKitSelectionModel", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
-        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live ZeroKitTheme switcher.", ["ZeroKitTheme", "ScrollAxisState", "RenderContext"]),
-        "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["ZeroKitUndoStack", "ScrollAxisState", "ZeroKitShortcutRouter", "ZeroKitTheme"]),
-        "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "ZeroKitOKLab", "ZeroKitTheme", "RenderContext"]),
+        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "SelectionModel", "ShortcutRouter", "Theme"]),
+        "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live Theme switcher.", ["Theme", "ScrollAxisState", "RenderContext"]),
+        "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["UndoStack", "ScrollAxisState", "ShortcutRouter", "Theme"]),
+        "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "OKLab", "Theme", "RenderContext"]),
         "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 Components controls + Typography (SF Pro/Mono/New York/Rounded, tnum, AttributedText links, multi-tone SF Symbols).", ["Components", "ControlStateStore", "FontRegistry", "AttributedText"]),
         "MaterialStudioBlueprint": ("material-studio", "Interactive programmable optical material studio with Control Center nested dual-rim modules, live blur/saturation/refraction/grain sliders, blend modes, and 120 Hz spring morphing.", ["SurfaceMaterial", "MaterialBlendMode", "SliderBehavior", "Mode 12"]),
         "TradingChartBlueprint": ("trading-chart", "100,000-candle real-time Metal trading chart with 2-level exact min/max mip decimation, GPU-instanced candles & volume, Mode 11 analytical EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip.", ["SeriesDecimator", "Spring1D", "Mode 11", "FontRegistry"]),
-        "DiffViewerBlueprint": ("diff-viewer", "Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting, draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack.", ["DiffSyntaxHighlighter", "Mode 5 Bezier Ribbon", "Spring1D", "ZeroKitUndoStack"]),
+        "DiffViewerBlueprint": ("diff-viewer", "Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting, draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack.", ["DiffSyntaxHighlighter", "Mode 5 Bezier Ribbon", "Spring1D", "UndoStack"]),
         "TerminalBlueprint": ("terminal", "Pure-Metal VT100 / xterm-256color / 24-bit TrueColor terminal emulator with bounded ring scrollback, coalesced GPU cell runs, OSC 133 command blocks, and interactive command prompt.", ["ZeroKitTerminalEmulator", "ScrollAxisState", "RenderContext"])
     ]
 
@@ -532,7 +532,7 @@ extension ZeroKitCLI {
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")]
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/Components.swift")]
         default:
             return []
         }
@@ -949,8 +949,8 @@ extension ZeroKitCLI {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
         } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")
-            upstreamFilename = "ZeroKitComponents.swift"
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/Components.swift")
+            upstreamFilename = "Components.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2

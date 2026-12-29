@@ -25,7 +25,6 @@ public struct LayoutInsets: Equatable, Sendable {
 }
 
 /// Compatibility alias for `LayoutInsets`.
-public typealias ZKEdgeInsets = LayoutInsets
 
 public struct SafeAreaInsets: Equatable, Sendable {
     public var top: Float
@@ -127,7 +126,7 @@ public struct LayoutBox: Sendable {
     public var wrap: FlexWrap
     public var gap: Float
     public var crossGap: Float?
-    public var padding: ZKEdgeInsets
+    public var padding: LayoutInsets
     public var align: FlexAlign
     public var justify: FlexJustify
     public var width: Float?
@@ -149,7 +148,7 @@ public struct LayoutBox: Sendable {
         wrap: FlexWrap = .nowrap,
         gap: Float = 0,
         crossGap: Float? = nil,
-        padding: ZKEdgeInsets = .zero,
+        padding: LayoutInsets = .zero,
         align: FlexAlign = .stretch,
         justify: FlexJustify = .start,
         width: Float? = nil,
@@ -287,7 +286,7 @@ public enum FlexLayout {
     }
 
     @inline(__always)
-    private static func cleanPadding(_ p: ZKEdgeInsets) -> (top: Float, right: Float, bottom: Float, left: Float) {
+    private static func cleanPadding(_ p: LayoutInsets) -> (top: Float, right: Float, bottom: Float, left: Float) {
         (cleanNonNeg(p.top), cleanNonNeg(p.right), cleanNonNeg(p.bottom), cleanNonNeg(p.left))
     }
 

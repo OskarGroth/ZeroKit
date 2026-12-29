@@ -314,7 +314,7 @@ final class SuperspaceSynergyTests: XCTestCase {
             ctx.backdrop.style = BackdropStyle.solid.rawValue
             var y: CGFloat = 20
             for f in group.fields {
-                ZeroKitComponents.drawTextField(
+                Components.drawTextField(
                     into: ctx,
                     group: group,
                     id: f.id,

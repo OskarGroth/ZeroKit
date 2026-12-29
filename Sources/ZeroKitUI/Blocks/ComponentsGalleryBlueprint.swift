@@ -3,14 +3,14 @@ import Foundation
 import ZeroKitCore
 import simd
 
-/// Blueprint #16: Interactive `ZeroKitComponents` (`shadcn/ui` for Metal) & `ZeroKitTypography` Gallery.
+/// Blueprint #16: Interactive `Components` (`shadcn/ui` for Metal) & `ZeroKitTypography` Gallery.
 ///
 /// Pure `ZeroKitCore` (zero AppKit / UIKit / SwiftUI):
 /// - Exercises all 8 composable controls (`ZKCard`, `ZKButton` across all 5 variants including `.glass`,
 ///   `ZKSwitch`, `ZKSlider`, `ZKSegmented`, `ZKPopUp`, `ZKTextField`, `ZKDisclosure`) backed by
-///   `ZeroKitControlStateStore` (120 Hz critically-damped springs with guaranteed `0 Hz` idle settle).
+///   `ControlStateStore` (120 Hz critically-damped springs with guaranteed `0 Hz` idle settle).
 /// - Showcases `ZeroKitTypography` live: Apple system designs (SF Pro, SF Mono, New York, SF Pro Rounded),
-///   OpenType tabular numerals (`tnum`) vs proportional figures, rich `ZeroKitAttributedText` with mixed
+///   OpenType tabular numerals (`tnum`) vs proportional figures, rich `AttributedText` with mixed
 ///   spans & clickable links, and multi-tone RGBA SF Symbols (Monochrome, Hierarchical, Palette, Multicolor).
 public final class ComponentsGalleryBlueprint {
     public static let densityOptions = ["Compact", "Standard", "Relaxed"]
@@ -21,7 +21,7 @@ public final class ComponentsGalleryBlueprint {
         "Shader Probe · f32"
     ]
 
-    public let controlState = ZeroKitControlStateStore()
+    public let controlState = ControlStateStore()
     public var scrollY = ScrollAxisState()
 
     // Interactive control state (all default to 0 Hz idle at rest!)
@@ -35,7 +35,7 @@ public final class ComponentsGalleryBlueprint {
         range: 0.25...1.75,
         step: 0.1,
         largeStep: 0.25,
-        knobWidthPt: ZeroKitComponents.sliderKnobWidthPt
+        knobWidthPt: Components.sliderKnobWidthPt
     )
     public var radiusScalePreview: Float {
         get { radiusSlider.value }
@@ -109,11 +109,11 @@ public final class ComponentsGalleryBlueprint {
         // --- Header Banner ---
         let headerH: CGFloat = 50
         let headerRect = CGRect(x: contentX, y: startY, width: contentW, height: headerH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: headerRect, cornerRadiusPt: 13, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: headerRect, cornerRadiusPt: 13, clipPt: clipRect, layer: .baseChrome)
 
-        let titleFont = ZeroKitFontDescriptor.system(weight: 0.35, design: .rounded)
+        let titleFont = FontDescriptor.system(weight: 0.35, design: .rounded)
         ctx.drawText(
-            "ZeroKitComponents & Typography",
+            "Components & Typography",
             xPt: Float(headerRect.minX + 14),
             yPt: Float(headerRect.minY + 7),
             font: titleFont,
@@ -174,7 +174,7 @@ public final class ComponentsGalleryBlueprint {
 
         // Apply live preview radiusScale only to the component demo cards so slider feedback is instant!
         let baseTheme = ctx.theme
-        let previewTheme = ZeroKitTheme(
+        let previewTheme = Theme(
             id: baseTheme.id,
             displayName: baseTheme.displayName,
             radiusScale: max(0.25, min(1.75, radiusScalePreview)),
@@ -232,7 +232,7 @@ public final class ComponentsGalleryBlueprint {
         }
     }
 
-    // MARK: - Left Column: Composable ZeroKitComponents
+    // MARK: - Left Column: Composable Components
 
     private func drawLeftColumn(
         into ctx: RenderContext,
@@ -251,7 +251,7 @@ public final class ComponentsGalleryBlueprint {
         // Card 1: All 5 ZKButton Variants (Primary, Secondary, Destructive, Ghost, + Refractive Liquid Glass)
         let btnCardH: CGFloat = 178
         let btnCard = CGRect(x: x, y: y, width: width, height: btnCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: btnCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: btnCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("ZKButton · 5 Variants", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("Theme-tokenized bezels + post-blur .glass", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 30), role: .regular, sizePt: 11, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
 
@@ -269,12 +269,12 @@ public final class ComponentsGalleryBlueprint {
             ]
         )
         let btnRowBounds = CGRect(x: btnCard.minX + 14, y: btnCard.minY + 52, width: max(120, btnCard.width - 28), height: 34)
-        let scope = ZeroKitLayoutScope(ctx: ctx, root: rowLayout, in: btnRowBounds)
+        let scope = LayoutScope(ctx: ctx, root: rowLayout, in: btnRowBounds)
 
-        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_primary", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("b_pri"), variant: .primary, isHovered: hoveredID == "zk_cg_btn_primary", isFocused: focusedID == "zk_cg_btn_primary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
-        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_secondary", title: "Copy", symbol: "doc.on.doc", rectPt: scope.rect("b_sec"), variant: .secondary, isHovered: hoveredID == "zk_cg_btn_secondary", isFocused: focusedID == "zk_cg_btn_secondary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
-        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_destructive", title: "Reset", symbol: "trash", rectPt: scope.rect("b_des"), variant: .destructive, isHovered: hoveredID == "zk_cg_btn_destructive", isFocused: focusedID == "zk_cg_btn_destructive", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
-        ZeroKitComponents.drawButton(into: ctx, id: "zk_cg_btn_ghost", title: "Ghost", symbol: "sparkles", rectPt: scope.rect("b_gho"), variant: .ghost, isHovered: hoveredID == "zk_cg_btn_ghost", isFocused: focusedID == "zk_cg_btn_ghost", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        Components.drawButton(into: ctx, id: "zk_cg_btn_primary", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("b_pri"), variant: .primary, isHovered: hoveredID == "zk_cg_btn_primary", isFocused: focusedID == "zk_cg_btn_primary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        Components.drawButton(into: ctx, id: "zk_cg_btn_secondary", title: "Copy", symbol: "doc.on.doc", rectPt: scope.rect("b_sec"), variant: .secondary, isHovered: hoveredID == "zk_cg_btn_secondary", isFocused: focusedID == "zk_cg_btn_secondary", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        Components.drawButton(into: ctx, id: "zk_cg_btn_destructive", title: "Reset", symbol: "trash", rectPt: scope.rect("b_des"), variant: .destructive, isHovered: hoveredID == "zk_cg_btn_destructive", isFocused: focusedID == "zk_cg_btn_destructive", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
+        Components.drawButton(into: ctx, id: "zk_cg_btn_ghost", title: "Ghost", symbol: "sparkles", rectPt: scope.rect("b_gho"), variant: .ghost, isHovered: hoveredID == "zk_cg_btn_ghost", isFocused: focusedID == "zk_cg_btn_ghost", isDisabled: disabled, clipPt: clipRect, layer: .baseChrome)
 
         // Vivid optical backdrop strip on `.baseChrome` so `.glass` ZKButton visibly refracts real color behind it!
         let swatchRect = CGRect(x: btnCard.minX + 14, y: btnCard.minY + 98, width: max(120, btnCard.width - 28), height: 64)
@@ -314,7 +314,7 @@ public final class ComponentsGalleryBlueprint {
 
         let glassBtnW = min(240, max(140, swatchRect.width - 36))
         let glassBtnRect = CGRect(x: swatchRect.midX - glassBtnW * 0.5, y: swatchRect.midY - 18, width: glassBtnW, height: 36)
-        ZeroKitComponents.drawButton(
+        Components.drawButton(
             into: ctx,
             id: "zk_cg_btn_glass",
             title: "Liquid Glass · \(buttonClickCount)",
@@ -333,13 +333,13 @@ public final class ComponentsGalleryBlueprint {
         // Card 2: ZKSwitch, ZKSlider, ZKSegmented
         let ctrlCardH: CGFloat = 232
         let ctrlCard = CGRect(x: x, y: y, width: width, height: ctrlCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: ctrlCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: ctrlCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("ZKSwitch · ZKSlider · ZKSegmented", xPt: Float(ctrlCard.minX + 14), yPt: Float(ctrlCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
 
         let innerX = ctrlCard.minX + 14
         let innerW = max(120, ctrlCard.width - 28)
 
-        ZeroKitComponents.drawSwitch(
+        Components.drawSwitch(
             into: ctx,
             state: controlState,
             id: "zk_cg_sw_ticker",
@@ -352,7 +352,7 @@ public final class ComponentsGalleryBlueprint {
             clipPt: clipRect,
             layer: .baseChrome
         )
-        ZeroKitComponents.drawSwitch(
+        Components.drawSwitch(
             into: ctx,
             state: controlState,
             id: "zk_cg_sw_disabled",
@@ -366,7 +366,7 @@ public final class ComponentsGalleryBlueprint {
             layer: .baseChrome
         )
 
-        lastSliderTrackRect = ZeroKitComponents.drawSlider(
+        lastSliderTrackRect = Components.drawSlider(
             into: ctx,
             id: "zk_cg_slider_radius",
             label: "Live Corner Radius Scale",
@@ -382,7 +382,7 @@ public final class ComponentsGalleryBlueprint {
             layer: .baseChrome
         )
 
-        ZeroKitComponents.drawSegmented(
+        Components.drawSegmented(
             into: ctx,
             state: controlState,
             id: "zk_cg_seg_density",
@@ -399,13 +399,13 @@ public final class ComponentsGalleryBlueprint {
         // Card 3: ZKPopUp & ZKTextField
         let inputCardH: CGFloat = 148
         let inputCard = CGRect(x: x, y: y, width: width, height: inputCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: inputCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: inputCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("ZKPopUp & ZKTextField", xPt: Float(inputCard.minX + 14), yPt: Float(inputCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
 
         let popLabelW: CGFloat = 110
         ctx.drawText("Pipeline Mode", xPt: Float(innerX), yPt: Float(inputCard.minY + 46), role: .medium, sizePt: 12.5, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
         let popRect = CGRect(x: innerX + popLabelW, y: inputCard.minY + 38, width: max(120, innerW - popLabelW), height: 32)
-        lastPopUpAnchorRectPt = ZeroKitComponents.drawPopUp(
+        lastPopUpAnchorRectPt = Components.drawPopUp(
             into: ctx,
             id: "zk_cg_popup_backend",
             title: "Pipeline Mode",
@@ -420,7 +420,7 @@ public final class ComponentsGalleryBlueprint {
         ctx.drawText("Live Specimen Text (updates all 4 system font designs →)", xPt: Float(innerX), yPt: Float(inputCard.minY + 82), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
         let tfRect = CGRect(x: innerX, y: inputCard.minY + 100, width: innerW, height: 34)
         lastTextFieldRectPt = tfRect
-        lastTextFieldLayout = ZeroKitComponents.drawTextField(
+        lastTextFieldLayout = Components.drawTextField(
             into: ctx,
             id: "zk_cg_textfield_specimen",
             editor: specimenEditor,
@@ -436,7 +436,7 @@ public final class ComponentsGalleryBlueprint {
         y = inputCard.maxY + gap
 
         // Card 4: ZKDisclosure (120 Hz spring clip + opacity reveal)
-        let discH = ZeroKitComponents.drawDisclosure(
+        let discH = Components.drawDisclosure(
             into: ctx,
             state: controlState,
             id: "zk_cg_disclosure",
@@ -454,9 +454,9 @@ public final class ComponentsGalleryBlueprint {
         ) { bodyRect in
             let codeBox = CGRect(x: bodyRect.minX, y: bodyRect.minY + 2, width: bodyRect.width, height: max(48, bodyRect.height - 4))
             ctx.addRect(codeBox, radiusPt: 8, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, layer: .baseChrome)
-            let mono = ZeroKitFontDescriptor.system(weight: 0.0, design: .monospaced)
-            ctx.drawText("ZeroKitComponents.drawButton(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, layer: .baseChrome)
-            ctx.drawText("ZeroKitComponents.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, layer: .baseChrome)
+            let mono = FontDescriptor.system(weight: 0.0, design: .monospaced)
+            ctx.drawText("Components.drawButton(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, layer: .baseChrome)
+            ctx.drawText("Components.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, layer: .baseChrome)
             ctx.drawText("swift run zerokit add components ./Sources/MyApp/Blueprints", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 46), font: mono, sizePt: 10.5, color: pal.textSecondary, layer: .baseChrome)
         }
         y += discH
@@ -485,11 +485,11 @@ public final class ComponentsGalleryBlueprint {
         // Card 5: Real Apple System Font Designs + OpenType Tabular Figures (tnum)
         let fontCardH: CGFloat = 264
         let fontCard = CGRect(x: x, y: y, width: width, height: fontCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: fontCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: fontCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("ZeroKitTypography · System Designs & Tabular Numerals", xPt: Float(innerX), yPt: Float(fontCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("Resolved via CoreText + platform NSFontDescriptor / UIFontDescriptor.withDesign", xPt: Float(innerX), yPt: Float(fontCard.minY + 27), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
 
-        let specimens: [(badge: String, desc: ZeroKitFontDescriptor)] = [
+        let specimens: [(badge: String, desc: FontDescriptor)] = [
             ("SF Pro", .system(weight: 0.0, design: .default)),
             ("SF Mono", .system(weight: 0.0, design: .monospaced)),
             ("New York", .system(weight: 0.0, design: .serif)),
@@ -527,8 +527,8 @@ public final class ComponentsGalleryBlueprint {
         let numBox = CGRect(x: innerX, y: sy + 2, width: innerW, height: 48)
         ctx.addRect(numBox, radiusPt: 9, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipRect, layer: .baseChrome)
         let halfW = floor((numBox.width - 24) * 0.5)
-        let tabDesc = ZeroKitFontDescriptor.system(weight: 0.23, design: .default, tabularDigits: true)
-        let propDesc = ZeroKitFontDescriptor.system(weight: 0.23, design: .default, tabularDigits: false)
+        let tabDesc = FontDescriptor.system(weight: 0.23, design: .default, tabularDigits: true)
+        let propDesc = FontDescriptor.system(weight: 0.23, design: .default, tabularDigits: false)
 
         ctx.drawText("OPENTYPE TABULAR (tnum · 0 jitter)", xPt: Float(numBox.minX + 10), yPt: Float(numBox.minY + 6), role: .semibold, sizePt: 9.5, color: pal.good, maxWidthPt: halfW, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText(numSample, xPt: Float(numBox.minX + 10), yPt: Float(numBox.minY + 22), font: tabDesc, sizePt: 13.5, color: pal.textPrimary, clipPt: clipRect.intersection(CGRect(x: numBox.minX, y: numBox.minY, width: halfW + 10, height: numBox.height)), layer: .baseChrome)
@@ -539,28 +539,28 @@ public final class ComponentsGalleryBlueprint {
 
         y = fontCard.maxY + gap
 
-        // Card 6: Rich ZeroKitAttributedText (Mixed Spans, Inline Code Pills, Decorations, & Clickable Links)
+        // Card 6: Rich AttributedText (Mixed Spans, Inline Code Pills, Decorations, & Clickable Links)
         let richCardH: CGFloat = 114
         let richCard = CGRect(x: x, y: y, width: width, height: richCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: richCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
-        ctx.drawText("ZeroKitAttributedText · Mixed Spans & Clickable Links", xPt: Float(innerX), yPt: Float(richCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: richCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("AttributedText · Mixed Spans & Clickable Links", xPt: Float(innerX), yPt: Float(richCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
 
         let codePillBg = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, pal.isLight ? 0.12 : 0.22)
         let linkCoreColor = (hoveredID?.hasPrefix("zk_cg_link_core") == true) ? pal.good : pal.accent
         let linkCLIColor = (hoveredID?.hasPrefix("zk_cg_link_cli") == true) ? pal.good : pal.accent
 
-        let rich = ZeroKitAttributedText([
-            ZeroKitTextSpan("Own every pixel with ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
-            ZeroKitTextSpan("ZeroKitCore", font: .system(weight: 0.30, design: .monospaced), sizePt: 12, color: linkCoreColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_core"),
-            ZeroKitTextSpan(" — mixing ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
-            ZeroKitTextSpan("New York italic", font: .system(weight: 0.0, design: .serif, italic: true), sizePt: 14, color: pal.textPrimary),
-            ZeroKitTextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
-            ZeroKitTextSpan("SF Rounded bold", font: .system(weight: 0.35, design: .rounded), sizePt: 13, color: pal.good),
-            ZeroKitTextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
-            ZeroKitTextSpan("retained views", font: .system(weight: 0.0, design: .default), sizePt: 12.5, color: pal.textMuted, strikethrough: true),
-            ZeroKitTextSpan(" → 120 Hz Metal via ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
-            ZeroKitTextSpan("zerokit add components", font: .system(weight: 0.23, design: .monospaced), sizePt: 12, color: linkCLIColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_cli"),
-            ZeroKitTextSpan(".", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary)
+        let rich = AttributedText([
+            TextSpan("Own every pixel with ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            TextSpan("ZeroKitCore", font: .system(weight: 0.30, design: .monospaced), sizePt: 12, color: linkCoreColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_core"),
+            TextSpan(" — mixing ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            TextSpan("New York italic", font: .system(weight: 0.0, design: .serif, italic: true), sizePt: 14, color: pal.textPrimary),
+            TextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            TextSpan("SF Rounded bold", font: .system(weight: 0.35, design: .rounded), sizePt: 13, color: pal.good),
+            TextSpan(", ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            TextSpan("retained views", font: .system(weight: 0.0, design: .default), sizePt: 12.5, color: pal.textMuted, strikethrough: true),
+            TextSpan(" → 120 Hz Metal via ", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary),
+            TextSpan("zerokit add components", font: .system(weight: 0.23, design: .monospaced), sizePt: 12, color: linkCLIColor, backgroundColor: codePillBg, backgroundCornerRadiusPt: 5, underline: true, linkID: "zk_cg_link_cli"),
+            TextSpan(".", font: .system(weight: 0.0, design: .default), sizePt: 13, color: pal.textPrimary)
         ])
 
         let richBox = CGRect(x: innerX, y: richCard.minY + 34, width: innerW, height: richCardH - 44)
@@ -581,11 +581,11 @@ public final class ComponentsGalleryBlueprint {
         // Card 7: Multi-Tone RGBA SF Symbols (Monochrome, Hierarchical, Palette, Multicolor)
         let symCardH: CGFloat = 166
         let symCard = CGRect(x: x, y: y, width: width, height: symCardH)
-        ZeroKitComponents.drawCard(into: ctx, rectPt: symCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: symCard, cornerRadiusPt: 14, clipPt: clipRect, layer: .baseChrome)
         ctx.drawText("Multi-Tone RGBA SF Symbols", xPt: Float(innerX), yPt: Float(symCard.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
-        ctx.drawText("ZeroKitSymbolRenderingMode on .rgba8Unorm atlas pages", xPt: Float(innerX), yPt: Float(symCard.minY + 27), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("CanvasSymbolRenderingMode on .rgba8Unorm atlas pages", xPt: Float(innerX), yPt: Float(symCard.minY + 27), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: innerW, clipPt: clipRect, layer: .baseChrome)
 
-        let symModes: [(title: String, mode: ZeroKitSymbolRenderingMode, symbols: [String], monoColor: SIMD4<Float>)] = [
+        let symModes: [(title: String, mode: CanvasSymbolRenderingMode, symbols: [String], monoColor: SIMD4<Float>)] = [
             ("Monochrome", .monochrome, ["sparkles", "cpu.fill", "slider.horizontal.3"], pal.textPrimary),
             ("Hierarchical", .hierarchical(pal.accent), ["cloud.sun.fill", "bell.badge.fill", "square.stack.3d.up.fill"], pal.accent),
             ("Palette", .palette([pal.accent, pal.good, pal.warn]), ["paintbrush.pointed.fill", "bolt.heart.fill", "externaldrive.badge.checkmark"], pal.accent),

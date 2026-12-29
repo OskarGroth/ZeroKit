@@ -203,16 +203,16 @@ public final class BeyondCoreAnimationLab {
     public var vectorAnimate: Bool = true
     public var vectorMorphExpanded: Bool = false
     private var vectorTime: Float = 0
-    private var vectorSplit = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 560, minLeadingPt: 340, maxLeadingPt: 860, minTrailingPt: 280)
+    private var vectorSplit = SplitLayout(axis: .horizontal, initialLeadingPt: 560, minLeadingPt: 340, maxLeadingPt: 860, minTrailingPt: 280)
     private var bezierP1Norm = SIMD2<Float>(0.34, 0.22)
     private var bezierP2Norm = SIMD2<Float>(0.68, 0.78)
     private struct BezierPair: Equatable, Sendable { var p1: SIMD2<Float>; var p2: SIMD2<Float> }
-    private var bezierHistory = ZeroKitUndoStack(initial: BezierPair(p1: SIMD2<Float>(0.34, 0.22), p2: SIMD2<Float>(0.68, 0.78)))
+    private var bezierHistory = UndoStack(initial: BezierPair(p1: SIMD2<Float>(0.34, 0.22), p2: SIMD2<Float>(0.68, 0.78)))
     private var draggingBezierHandle: Int? = nil // 1 or 2
     private var lastBezierRectPt: CGRect = .zero
     private let morphClusterA = LiquidGlassMorphField(smoothKPt: 22.0, frost: 0.24)
     private let morphClusterB = LiquidGlassMorphField(smoothKPt: 26.0, frost: 0.16)
-    private let vectorCardMorph = ZeroKitMorphGroup(response: 0.28, dampingFraction: 0.86)
+    private let vectorCardMorph = MorphGroup(response: 0.28, dampingFraction: 0.86)
     private var lastMorphClusterARect: CGRect = .zero
     private var lastMorphClusterBRect: CGRect = .zero
     private struct VectorRippleRing { var centerPt: CGPoint; var age: Float }
@@ -804,7 +804,7 @@ public final class BeyondCoreAnimationLab {
             ctx.registerHit(HitRegion(id: "lab7_bezier_\(label)", rectPt: hr.insetBy(dx: -6, dy: -6), clipRectPt: bezierBox, zOrder: 52, role: .slider, label: "Bezier Handle \(label)", cursor: .openHand))
         }
 
-        // Right Pane: Dual Independent LiquidGlassMorphField Clusters + 120 Hz ZeroKitMorphGroup
+        // Right Pane: Dual Independent LiquidGlassMorphField Clusters + 120 Hz MorphGroup
         let photoTex = ShowcasePhotoLibrary.shared.texture(named: "07_color_prism.jpg", device: device)
         ctx.addCard(rightPane, radiusPt: 18, border: ctx.palette.borderStrong, borderWidthPt: 0.75, shadowStrength: 0.45, rgbaTexture: photoTex, proceduralSeed: photoTex == nil ? 0.42 : nil, clipPt: rightPane, layer: .cards)
 
@@ -868,7 +868,7 @@ public final class BeyondCoreAnimationLab {
         )
         ctx.addSoftShadow(morphed.rect, radiusPt: morphed.radiusPt, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.34), clipPt: rightPane, layer: .glassChrome)
         ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, strength: 1.0, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
-        ctx.drawText("ZeroKitMorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 16), yPt: Float(morphed.rect.minY + 14), role: .semibold, sizePt: 13, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        ctx.drawText("MorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 16), yPt: Float(morphed.rect.minY + 14), role: .semibold, sizePt: 13, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         let subDesc = vectorMorphExpanded
             ? "Continuous critically-damped Spring1D morph across position, size, and corner radius — click card or Morph button to toggle."
             : "Click to expand shared-element morph"
@@ -1990,12 +1990,12 @@ public final class BeyondCoreAnimationLab {
 
     public func handleVectorKeyDown(_ event: KeyEvent) -> Bool {
         guard mode == .vectorEDR else { return false }
-        if ZeroKitKeyChord.cmd("z").matches(event), let prev = bezierHistory.undo() {
+        if KeyChord.cmd("z").matches(event), let prev = bezierHistory.undo() {
             bezierP1Norm = prev.p1
             bezierP2Norm = prev.p2
             return true
         }
-        if ZeroKitKeyChord.cmdShift("z").matches(event), let next = bezierHistory.redo() {
+        if KeyChord.cmdShift("z").matches(event), let next = bezierHistory.redo() {
             bezierP1Norm = next.p1
             bezierP2Norm = next.p2
             return true

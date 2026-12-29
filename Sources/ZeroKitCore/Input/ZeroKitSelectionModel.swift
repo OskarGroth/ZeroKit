@@ -10,7 +10,6 @@ import Foundation
 /// - Arrow keys (1D list or 2D grid): clamped navigation + `⇧`-Arrow range extension
 /// - Marquee / lasso drag: live rectangular intersection (including 1D drags) with `.replace`, `.union` (`⇧`), or `.toggle` (`⌘`) modes and rollback via `cancelMarquee()`
 /// Compatibility alias for `SelectionModel`.
-public typealias ZeroKitSelectionModel<ID: Hashable & Sendable> = SelectionModel<ID>
 
 public struct SelectionModel<ID: Hashable & Sendable>: Sendable {
     public enum MoveDirection: Sendable {

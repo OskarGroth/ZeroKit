@@ -147,7 +147,7 @@ final class ZeroKitTests: XCTestCase {
         // Verify 1:1 parity between AXRole.axRoleName (Inspector) and ZeroKitAXElement.mapRole (VoiceOver)
         for role in AXRole.allCases {
             XCTAssertEqual(
-                ZeroKitInspectorOverlay.axRoleName(for: role),
+                InspectorOverlay.axRoleName(for: role),
                 ZeroKitAXElement.exportedRoleName(for: role),
                 "Inspector and AXBridge role mapping drifted for AXRole.\(role)"
             )
@@ -842,8 +842,8 @@ final class ZeroKitTests: XCTestCase {
         let scene = ctx.finishScene()
         XCTAssertFalse(scene.needsBlurPyramid, "Reduce Transparency must replace refractive glass with opaque high-legibility surface and skip blur pyramid")
 
-        let normalPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: false)
-        let hiContrastPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: true)
+        let normalPal = ColorPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: false)
+        let hiContrastPal = ColorPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: true)
         XCTAssertGreaterThan(hiContrastPal.border.w, normalPal.border.w)
     }
 
@@ -931,7 +931,7 @@ final class ZeroKitTests: XCTestCase {
         // Default opaque mode
         XCTAssertTrue(canvas.metalLayer.isOpaque)
         XCTAssertTrue(win.isOpaque)
-        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+        XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
 
         let sysReduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
@@ -942,13 +942,13 @@ final class ZeroKitTests: XCTestCase {
             XCTAssertTrue(canvas.metalLayer.isOpaque)
             XCTAssertTrue(win.isOpaque)
             XCTAssertFalse(canvas.isUsingPrivateCABackdropLayer)
-            XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+            XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
         } else {
             XCTAssertFalse(canvas.metalLayer.isOpaque)
             XCTAssertFalse(win.isOpaque)
             if ZeroKitCABackdropFactory.isAvailable {
                 XCTAssertTrue(canvas.isUsingPrivateCABackdropLayer)
-                XCTAssertEqual(canvas.totalWindowNSViewCount(), 1, "CABackdropLayer must keep total window NSView count at 1")
+                XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1, "CABackdropLayer must keep total window NSView count at 1")
             }
         }
 
@@ -967,7 +967,7 @@ final class ZeroKitTests: XCTestCase {
         canvas.behindWindowMode = .opaque
         XCTAssertTrue(canvas.metalLayer.isOpaque)
         XCTAssertTrue(win.isOpaque)
-        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+        XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
     }
 
     // 23. 1:1 Metal NSScrollPocket blurs & softens top pocket band while leaving lower content crisp

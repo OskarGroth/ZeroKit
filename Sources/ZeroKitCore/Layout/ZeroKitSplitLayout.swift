@@ -1,18 +1,15 @@
 import CoreGraphics
 import Foundation
 
-/// Orientation of a `ZeroKitSplitLayout`.
+/// Orientation of a `SplitLayout`.
 /// Compatibility aliases for split layout types.
-public typealias ZeroKitSplitAxis = SplitAxis
-public typealias ZeroKitSplitFrames = SplitFrames
-public typealias ZeroKitSplitLayout = SplitLayout
 
 public enum SplitAxis: Equatable, Sendable {
     case horizontal // leading (left) | trailing (right)
     case vertical   // leading (top)  | trailing (bottom)
 }
 
-/// Resolved geometry produced by `ZeroKitSplitLayout.resolve(in:)`.
+/// Resolved geometry produced by `SplitLayout.resolve(in:)`.
 public struct SplitFrames: Equatable, Sendable {
     public let leadingRect: CGRect
     public let trailingRect: CGRect
@@ -38,7 +35,7 @@ public struct SplitFrames: Equatable, Sendable {
 /// Headless, pure-`ZeroKitCore` resizable split-pane controller with 120 Hz collapsible spring,
 /// clamped drag resizing, and double-click snap-to-default — zero AppKit/UIKit/SwiftUI required.
 public struct SplitLayout: Sendable {
-    public var axis: ZeroKitSplitAxis
+    public var axis: SplitAxis
     public var defaultLeadingPt: CGFloat
     public var minLeadingPt: CGFloat
     public var maxLeadingPt: CGFloat
@@ -65,7 +62,7 @@ public struct SplitLayout: Sendable {
     private var lastContainerSpan: CGFloat = 0
 
     public init(
-        axis: ZeroKitSplitAxis = .horizontal,
+        axis: SplitAxis = .horizontal,
         initialLeadingPt: CGFloat = 260,
         minLeadingPt: CGFloat = 160,
         maxLeadingPt: CGFloat = 520,
@@ -111,7 +108,7 @@ public struct SplitLayout: Sendable {
     }
 
     /// Resolves leading, trailing, visual divider hairline, and generous hit-target rects inside `bounds`.
-    public mutating func resolve(in bounds: CGRect) -> ZeroKitSplitFrames {
+    public mutating func resolve(in bounds: CGRect) -> SplitFrames {
         let span = (axis == .horizontal) ? bounds.width : bounds.height
         lastContainerSpan = max(1, span)
         let targetLead = clampedLeading(for: span)
@@ -144,7 +141,7 @@ public struct SplitLayout: Sendable {
         }
 
         lastDividerHitRect = divHitR
-        return ZeroKitSplitFrames(
+        return SplitFrames(
             leadingRect: leadR,
             trailingRect: trailR,
             dividerLineRect: divLineR,

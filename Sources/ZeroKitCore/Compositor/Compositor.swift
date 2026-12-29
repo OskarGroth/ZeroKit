@@ -120,7 +120,7 @@ public final class Compositor {
         self.resources.registerCompositor(self)
     }
 
-    /// Initializes a `Compositor` bound to an explicit `ZeroKitSharedPool` (`CompositorSharedResources`),
+    /// Initializes a `Compositor` bound to an explicit `CompositorSharedResources` (`CompositorSharedResources`),
     /// sharing one `GlyphAtlas`, `MTLCommandQueue`, PSO cache, and `TexturePool` across windows/popovers.
     public init(resources: CompositorSharedResources, symbolRasterizer: SymbolRasterizer? = nil) {
         if let r = symbolRasterizer {
@@ -1747,42 +1747,22 @@ public final class Compositor {
         //    When `suppressDefaultGlyphPass` is true on a 3D layer, the host owns glyph rendering via `renderHooks`.
         let pageBatches = staging.glyphRanges[layerIdx]
         let allowDefaultGlyphs = !(layerUses3D && s3d.suppressDefaultGlyphPass)
-        let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
         func encodeGlyphBatches(_ batches: [GlyphBatchRange]) {
             guard allowDefaultGlyphs && !batches.isEmpty else { return }
 
-            func drawGlyphPass(stage3D2: SIMD4<Float>, overrideVibrancy: GlyphVibrancy? = nil) {
-                var passU = layerFrameU
-                passU.stage3D2 = stage3D2
-                var activeVibrancy: GlyphVibrancy? = nil
-                enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                    let targetVib: GlyphVibrancy = overrideVibrancy ?? batch.vibrancy
-                    if activeVibrancy != targetVib {
-                        guard let glyphPSO = resources.glyphPipeline(for: pixelFormat, vibrancy: targetVib) else { continue }
-                        enc.setRenderPipelineState(glyphPSO)
-                        activeVibrancy = targetVib
-                    }
-                    let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
-                    enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
-                    enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
-                    draws += 1
+            var activeVibrancy: GlyphVibrancy? = nil
+            enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                if activeVibrancy != batch.vibrancy {
+                    guard let glyphPSO = resources.glyphPipeline(for: pixelFormat, vibrancy: batch.vibrancy) else { continue }
+                    enc.setRenderPipelineState(glyphPSO)
+                    activeVibrancy = batch.vibrancy
                 }
-            }
-
-            if extrudePx > 0.1 {
-                let t3D = s3d.amount
-                // Standard 3D letterpress extrusion (cast shadow + 12 side-wall slices + top face)
-                drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)
-                let sliceCount = 12
-                for sIdx in 0..<sliceCount {
-                    let h = Float(sIdx + 1) / Float(sliceCount + 1)
-                    drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, 0.0, 0.0), overrideVibrancy: GlyphVibrancy.none)
-                }
-                drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
-            } else {
-                drawGlyphPass(stage3D2: .zero, overrideVibrancy: nil)
+                let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                draws += 1
             }
         }
 

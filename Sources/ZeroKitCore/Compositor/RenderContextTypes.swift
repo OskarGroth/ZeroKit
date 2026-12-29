@@ -571,7 +571,6 @@ public struct GlyphInstanceGPU {
 // MARK: - OKLab Perceptual Palette
 
 /// Compatibility alias for `ColorPalette`.
-public typealias ZeroKitPalette = ColorPalette
 
 public struct ColorPalette: Sendable, Equatable {
     public let isLight: Bool
@@ -637,11 +636,11 @@ public struct ColorPalette: Sendable, Equatable {
         isLight: Bool,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false
-    ) -> ZeroKitPalette {
+    ) -> ColorPalette {
         let borderBoost: Float = increaseContrast ? 2.1 : 1.0
         let mutedBoost: Float = increaseContrast ? 1.15 : 1.0
         if isLight {
-            return ZeroKitPalette(
+            return ColorPalette(
                 isLight: true,
                 light: 1.0,
                 canvasBg: SIMD4<Float>(0.961, 0.961, 0.969, 1.0),
@@ -662,7 +661,7 @@ public struct ColorPalette: Sendable, Equatable {
                 glassBorder: SIMD4<Float>(increaseContrast ? 0.15 : 1.0, increaseContrast ? 0.15 : 1.0, increaseContrast ? 0.16 : 1.0, 0.50)
             )
         } else {
-            return ZeroKitPalette(
+            return ColorPalette(
                 isLight: false,
                 light: 0.0,
                 canvasBg: SIMD4<Float>(0.118, 0.118, 0.122, 1.0),
@@ -898,9 +897,6 @@ public struct HitRegion: Sendable {
     /// When `true`, redacts `value` and typing traces in `--agent-inspect` / `dumpSceneJSON()`
     /// while keeping the field visible and readable in the live app UI (ideal for pairing URLs or API tokens).
     public let redactInInspector: Bool
-
-    public var clipPt: CGRect? { clipRectPt }
-    public var parentGroupID: String? { groupID }
 
     public init(
         id: String,
@@ -1159,7 +1155,7 @@ public protocol RenderStyleTransform: Sendable {
         isLight: Bool,
         reduceTransparency: Bool,
         increaseContrast: Bool
-    ) -> ZeroKitPalette
+    ) -> ColorPalette
 
     func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float
 
@@ -1194,7 +1190,7 @@ public protocol RenderStyleTransform: Sendable {
     ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float)
 
     func textSelectionStyle(
-        palette: ZeroKitPalette,
+        palette: ColorPalette,
         isLightMode: Bool,
         isOverlay: Bool
     ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool)
@@ -1207,8 +1203,8 @@ public extension RenderStyleTransform {
         isLight: Bool,
         reduceTransparency: Bool,
         increaseContrast: Bool
-    ) -> ZeroKitPalette {
-        ZeroKitPalette.resolved(
+    ) -> ColorPalette {
+        ColorPalette.resolved(
             isLight: isLight,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
@@ -1256,7 +1252,7 @@ public extension RenderStyleTransform {
     }
 
     func textSelectionStyle(
-        palette: ZeroKitPalette,
+        palette: ColorPalette,
         isLightMode: Bool,
         isOverlay: Bool
     ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
@@ -1327,7 +1323,6 @@ public struct RenderScene {
     }
     public var needsBlurPyramid: Bool { !glassBandsPx.isEmpty || hasActiveScrollEdgePocket }
     public var needsOffscreenSceneTexture: Bool { needsBlurPyramid || requiresOffscreenSceneTexture }
-    public var hasActiveAnimations: Bool { isAnimating }
     /// `true` while per-layer GPU geometry arrays are intact (becomes `false` after `releaseGeometryStorage()`).
     public var hasRetainedGeometry: Bool {
         let n = RenderLayer.allCases.count

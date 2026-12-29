@@ -51,7 +51,7 @@ public extension RenderContext {
             let effLight = palette.isLight
             let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
             let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
-            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+            let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
             if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                 addLiquidGlass(
                     rect,
@@ -72,7 +72,7 @@ public extension RenderContext {
 
         case .accent:
             let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
-            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
+            let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
             if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                 addLiquidGlass(
                     rect,

@@ -2,27 +2,26 @@ import CoreGraphics
 import Foundation
 import simd
 
-/// Pure-`ZeroKitCore` live Metal DevTools HUD (`ZeroKitInspectorOverlay`).
+/// Pure-`ZeroKitCore` live Metal DevTools HUD (`InspectorOverlay`).
 ///
 /// Drop this into any ZeroKit macOS or iOS scene (after your app UI has been emitted) to visualize:
 /// - Every `HitRegion` wireframe box colored by semantic `AXRole` with `zOrder` badges
 /// - Live **Ghost-Click Occlusion Alerts** (highlights any region whose center is intercepted by a higher `zOrder` region)
 /// - Floating Liquid Glass HUD card showing hovered hit ID, role, rect, z-order, theme preset, and GPU instance counts
-/// - Optional one-click `ZeroKitTheme` preset cycle & wireframe toggle
+/// - Optional one-click `Theme` preset cycle & wireframe toggle
 ///
 /// Usage inside `buildScene(...)`:
 /// ```swift
 /// inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
 /// ```
 /// Compatibility alias for `InspectorOverlay`.
-public typealias ZeroKitInspectorOverlay = InspectorOverlay
 
 public final class InspectorOverlay {
     public var isEnabled: Bool
     public var showWireframes: Bool
     public var showGhostClickAlerts: Bool
     public var showAXCallouts: Bool
-    public var onThemeCycle: ((ZeroKitTheme) -> Void)? = nil
+    public var onThemeCycle: ((Theme) -> Void)? = nil
 
     public private(set) var lastHitCount: Int = 0
     public private(set) var lastOccludedIDs: [String] = []
@@ -55,7 +54,7 @@ public final class InspectorOverlay {
     }
 
     @discardableResult
-    public func handleAction(id: String, currentTheme: ZeroKitTheme? = nil) -> Bool {
+    public func handleAction(id: String, currentTheme: Theme? = nil) -> Bool {
         switch id {
         case "zk_insp_backdrop":
             return true
@@ -72,7 +71,7 @@ public final class InspectorOverlay {
             showAXCallouts.toggle()
             return true
         case "zk_insp_theme":
-            let presets = ZeroKitTheme.allPresets
+            let presets = Theme.allPresets
             if let cur = currentTheme, let idx = presets.firstIndex(where: { $0.id == cur.id }) {
                 let next = presets[(idx + 1) % presets.count]
                 onThemeCycle?(next)
@@ -343,7 +342,7 @@ public final class InspectorOverlay {
         for (i, spec) in btnSpecs.enumerated() {
             let br = CGRect(x: card.minX + 12 + CGFloat(i) * (btnW + gap), y: btnY, width: btnW, height: 26)
             let fill = spec.active ? pal.accent : pal.surfaceSubtle
-            let ink = spec.active ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textPrimary
+            let ink = spec.active ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
             ctx.addRect(br, radiusPt: ctx.themeRadius(7), fill: fill, border: spec.active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: card, layer: .overlay)
             let tw = ctx.atlas.measureWidth(text: spec.label, role: .medium, sizePt: 10.5)
             let tx = Float(br.minX + max(5, (br.width - tw) * 0.5))

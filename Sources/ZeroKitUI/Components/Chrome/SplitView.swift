@@ -6,9 +6,9 @@ import simd
 /// Copy-and-own Chrome Component: Split-Pane View with Shortcut Router & Coalesced Undo/Redo.
 ///
 /// Combines three headless `ZeroKitCore` primitives into a clean native macOS split workspace (`zerokit add split-view`):
-/// - `ZeroKitSplitLayout`: draggable, double-click-to-reset, 120 Hz collapsible divider
-/// - `ZeroKitUndoStack<InspectorState>`: bounded undo/redo history with continuous-drag coalescing
-/// - `ZeroKitShortcutRouter`: declarative `⌘Z`, `⇧⌘Z`, `⌥⌘S` (collapse sidebar), `⌘0` (reset) with auto-generated badges
+/// - `SplitLayout`: draggable, double-click-to-reset, 120 Hz collapsible divider
+/// - `UndoStack<InspectorState>`: bounded undo/redo history with continuous-drag coalescing
+/// - `ShortcutRouter`: declarative `⌘Z`, `⇧⌘Z`, `⌥⌘S` (collapse sidebar), `⌘0` (reset) with auto-generated badges
 public final class SplitView {
     public struct InspectorState: Equatable, Sendable {
         public var exposure: Float
@@ -24,9 +24,9 @@ public final class SplitView {
         }
     }
 
-    public var split = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
-    public var history = ZeroKitUndoStack(initial: InspectorState())
-    public let shortcuts = ZeroKitShortcutRouter()
+    public var split = SplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
+    public var history = UndoStack(initial: InspectorState())
+    public let shortcuts = ShortcutRouter()
 
     private var sliderRects: [String: CGRect] = [:]
     private var draggingSliderKey: String? = nil
@@ -173,7 +173,7 @@ public final class SplitView {
                 y += 46
             }
 
-            // Shortcut badge legend auto-generated from ZeroKitShortcutRouter
+            // Shortcut badge legend auto-generated from ShortcutRouter
             var sy = max(y + 8, lead.maxY - 122)
             for desc in shortcuts.descriptors(activeScopes: ["global"]).prefix(4) {
                 guard sy + 20 < lead.maxY - 8 else { break }

@@ -6,10 +6,10 @@ import simd
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #10: tldraw-Style Infinite Canvas Whiteboard.
 ///
 /// Built from ZeroKit's headless `ZeroKitCore` primitives with zero AppKit/UIKit/SwiftUI dependencies:
-/// - `ZeroKitCanvasCamera`: infinite 2D world, adaptive LOD dot grid, cursor-anchored zoom, 2D pan + inertia, 120 Hz Fit All
-/// - `ZeroKitSelectionModel<String>`: click, `⇧`-multi-select, world-space marquee lasso, 8-handle live resize
-/// - `ZeroKitUndoStack<BoardState>`: coalesced drag/resize/draw undo & redo (`⌘Z` / `⇧⌘Z`)
-/// - `ZeroKitShortcutRouter`: single-key tool switches (`V H R O N A P`) + editing shortcuts (`⌘D ⌫ ⌘A ⌘0 ⌘= ⌘-`)
+/// - `CanvasCamera`: infinite 2D world, adaptive LOD dot grid, cursor-anchored zoom, 2D pan + inertia, 120 Hz Fit All
+/// - `SelectionModel<String>`: click, `⇧`-multi-select, world-space marquee lasso, 8-handle live resize
+/// - `UndoStack<BoardState>`: coalesced drag/resize/draw undo & redo (`⌘Z` / `⇧⌘Z`)
+/// - `ShortcutRouter`: single-key tool switches (`V H R O N A P`) + editing shortcuts (`⌘D ⌫ ⌘A ⌘0 ⌘= ⌘-`)
 /// - Mode 11 Analytical GPU Vectors: live bound Cubic Bezier arrows with arrowheads + smooth freehand ink polylines
 /// - Inline double-click text editing via `TextEditorState` + floating Liquid Glass tool dock & style inspector
 public final class InfiniteCanvasWhiteboardBlueprint {
@@ -188,10 +188,10 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         ("Graphite", SIMD4(0.56, 0.60, 0.66, 1.0), SIMD4(0.22, 0.24, 0.28, 0.94), SIMD4(0.92, 0.93, 0.95, 0.97))
     ]
 
-    public var camera = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: -110, y: -70), zoom: 1.0, minZoom: 0.12, maxZoom: 6.0)
-    public var history: ZeroKitUndoStack<BoardState>
-    public var selection = ZeroKitSelectionModel<String>()
-    public let shortcuts = ZeroKitShortcutRouter()
+    public var camera = CanvasCamera(originWorldPt: CGPoint(x: -110, y: -70), zoom: 1.0, minZoom: 0.12, maxZoom: 6.0)
+    public var history: UndoStack<BoardState>
+    public var selection = SelectionModel<String>()
+    public let shortcuts = ShortcutRouter()
 
     public var activeTool: Tool = .select
     public var activeColorIndex: Int = 0
@@ -204,7 +204,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     public var gpuBackdropReady: Bool = true
     public var showMinimap: Bool = true
     public var horizontalScrollZoneID: String = "whiteboard_hscroll"
-    public private(set) var activeSnapGuides: [ZeroKitSnapEngine.Guide] = []
+    public private(set) var activeSnapGuides: [SnapEngine.Guide] = []
 
     /// Inline double-click text editing state (pure ZeroKitCore `TextEditorState`).
     public var editingShapeID: String? = nil
@@ -246,7 +246,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
 
     public init(initialState: BoardState = InfiniteCanvasWhiteboardBlueprint.starterBoard()) {
         let clean = Self.sanitized(initialState)
-        self.history = ZeroKitUndoStack(initial: clean, maxDepth: 160)
+        self.history = UndoStack(initial: clean, maxDepth: 160)
         self.usedIDs = Set(clean.allItemIDs)
         registerDefaultShortcuts()
     }
@@ -341,7 +341,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 frameWorldPt: CGRect(x: 368, y: 94, width: 224, height: 108),
                 colorIndex: 4,
                 fillStyle: .glass,
-                text: "ZeroKitCanvasCamera\nCursor Zoom · 0 Hz Idle"
+                text: "CanvasCamera\nCursor Zoom · 0 Hz Idle"
             ),
             Shape(
                 id: "card_vectors",
@@ -493,7 +493,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 id: "canvas.tool.\(tool.rawValue)",
                 title: "\(tool.title) Tool",
                 category: "Tools",
-                chord: ZeroKitKeyChord(trigger: .character(tool.shortcutKey.lowercased()), modifiers: [])
+                chord: KeyChord(trigger: .character(tool.shortcutKey.lowercased()), modifiers: [])
             ) { [weak self] in
                 self?.activeTool = tool
             }
@@ -515,10 +515,10 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             guard let self else { return }
             self.selection.selectAll(orderedIDs: self.state.allItemIDs)
         }
-        shortcuts.register(id: "canvas.deleteBack", title: "Delete", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(51), modifiers: [])) { [weak self] in
+        shortcuts.register(id: "canvas.deleteBack", title: "Delete", category: "Edit", chord: KeyChord(trigger: .keyCode(51), modifiers: [])) { [weak self] in
             self?.deleteSelection()
         }
-        shortcuts.register(id: "canvas.deleteFwd", title: "Forward Delete", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(117), modifiers: [])) { [weak self] in
+        shortcuts.register(id: "canvas.deleteFwd", title: "Forward Delete", category: "Edit", chord: KeyChord(trigger: .keyCode(117), modifiers: [])) { [weak self] in
             self?.deleteSelection()
         }
         shortcuts.register(id: "canvas.fitAll", title: "Fit All", category: "View", chord: .cmd("0")) { [weak self] in
@@ -541,10 +541,10 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             ("left", 123, -1, 0), ("right", 124, 1, 0), ("down", 125, 0, 1), ("up", 126, 0, -1)
         ]
         for n in nudgeSpecs {
-            shortcuts.register(id: "canvas.nudge.\(n.id)", title: "Nudge \(n.id)", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(n.keyCode), modifiers: [])) { [weak self] in
+            shortcuts.register(id: "canvas.nudge.\(n.id)", title: "Nudge \(n.id)", category: "Edit", chord: KeyChord(trigger: .keyCode(n.keyCode), modifiers: [])) { [weak self] in
                 self?.nudgeSelection(dx: n.dx, dy: n.dy)
             }
-            shortcuts.register(id: "canvas.nudgeBig.\(n.id)", title: "Nudge \(n.id) 10pt", category: "Edit", chord: ZeroKitKeyChord(trigger: .keyCode(n.keyCode), modifiers: .shift)) { [weak self] in
+            shortcuts.register(id: "canvas.nudgeBig.\(n.id)", title: "Nudge \(n.id) 10pt", category: "Edit", chord: KeyChord(trigger: .keyCode(n.keyCode), modifiers: .shift)) { [weak self] in
                 self?.nudgeSelection(dx: n.dx * 10, dy: n.dy * 10)
             }
         }
@@ -1163,7 +1163,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             let sel = selection.selectedIDs
 
             // Magnetic Smart Alignment Guides (Figma / tldraw style) against visible sibling shapes
-            var guides: [ZeroKitSnapEngine.Guide] = []
+            var guides: [SnapEngine.Guide] = []
             if snapEnabled {
                 var movingUnion = CGRect.null
                 for s in baseState.shapes where sel.contains(s.id) {
@@ -1177,7 +1177,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                         return s.frameWorldPt
                     }
                     let thresh = CGFloat(6.5 / max(0.2, camera.zoom))
-                    let snap = ZeroKitSnapEngine.snapMove(candidateRect: movingUnion, targets: targets, thresholdWorldPt: thresh)
+                    let snap = SnapEngine.snapMove(candidateRect: movingUnion, targets: targets, thresholdWorldPt: thresh)
                     dx += snap.deltaX
                     dy += snap.deltaY
                     guides = snap.guides
@@ -1217,7 +1217,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             case .sw: minX = min(maxX - minDim, initial.minX + dx); maxY = max(minY + minDim, initial.maxY + dy)
             case .w:  minX = min(maxX - minDim, initial.minX + dx)
             }
-            var guides: [ZeroKitSnapEngine.Guide] = []
+            var guides: [SnapEngine.Guide] = []
             if snapEnabled {
                 let visWorld = camera.visibleWorldRect(viewportPt: lastBoundsPt.size, overscanPt: 120)
                 let targets = state.shapes.compactMap { s -> CGRect? in
@@ -1226,17 +1226,17 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 }
                 let thresh = CGFloat(6.5 / max(0.2, camera.zoom))
                 if handle == .w || handle == .nw || handle == .sw {
-                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: minX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
+                    let r = SnapEngine.snapEdge(valueWorldPt: minX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
                     if maxX - r.snappedValue >= minDim { minX = r.snappedValue; if let g = r.guide { guides.append(g) } }
                 } else if handle == .e || handle == .ne || handle == .se {
-                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: maxX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
+                    let r = SnapEngine.snapEdge(valueWorldPt: maxX, axis: .vertical, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minY, activeSpanMax: maxY)
                     if r.snappedValue - minX >= minDim { maxX = r.snappedValue; if let g = r.guide { guides.append(g) } }
                 }
                 if handle == .n || handle == .nw || handle == .ne {
-                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: minY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
+                    let r = SnapEngine.snapEdge(valueWorldPt: minY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
                     if maxY - r.snappedValue >= minDim { minY = r.snappedValue; if let g = r.guide { guides.append(g) } }
                 } else if handle == .s || handle == .sw || handle == .se {
-                    let r = ZeroKitSnapEngine.snapEdge(valueWorldPt: maxY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
+                    let r = SnapEngine.snapEdge(valueWorldPt: maxY, axis: .horizontal, targets: targets, thresholdWorldPt: thresh, activeSpanMin: minX, activeSpanMax: maxX)
                     if r.snappedValue - minY >= minDim { maxY = r.snappedValue; if let g = r.guide { guides.append(g) } }
                 }
             }

@@ -41,13 +41,13 @@ public final class RenderContext {
     public var focusRingColor: SIMD4<Float>? = nil
     /// Render layer used by the automatic focus-ring pass (defaults to `.overlay`).
     public var defaultFocusRingLayer: RenderLayer = .overlay
-    public private(set) var palette: ZeroKitPalette = .resolved(isLight: false)
+    public private(set) var palette: ColorPalette = .resolved(isLight: false)
 
-    /// Live semantic system accent color (respects macOS/iOS System Accent, Key Window state, and active `ZeroKitTheme`).
+    /// Live semantic system accent color (respects macOS/iOS System Accent, Key Window state, and active `Theme`).
     @inline(__always)
     public var accentColor: SIMD4<Float> { palette.accent }
 
-    /// Live semantic primary text color (respects Dark/Light mode, Increase Contrast, and active `ZeroKitTheme`).
+    /// Live semantic primary text color (respects Dark/Light mode, Increase Contrast, and active `Theme`).
     @inline(__always)
     public var primaryTextColor: SIMD4<Float> { palette.textPrimary }
 
@@ -96,7 +96,7 @@ public final class RenderContext {
         midtoneAlphaBoost: Float = 0.12
     ) -> SIMD4<Float> {
         let t = behindWindowLuma ?? (isLightMode ? 0.85 : 0.15)
-        var out = ZeroKitOKLab.lerpRGBA(darkTint, lightTint, t: t)
+        var out = OKLab.lerpRGBA(darkTint, lightTint, t: t)
         let boost = (midtoneAlphaBoost.isFinite ? max(0, min(0.5, midtoneAlphaBoost)) : 0) * adaptiveMidtoneContrastBoost
         out.w = min(0.95, out.w + boost)
         return out
@@ -104,7 +104,7 @@ public final class RenderContext {
     /// Active composable design token theme (defaults to `.apple` — macOS 26 / iOS 26 calibrated Liquid Glass).
     /// Setting `ctx.theme` inside `buildScene(...)` refreshes `palette`, `backdrop.baseColor`, and `clearColor`
     /// immediately for the active frame.
-    public var theme: ZeroKitTheme = .apple {
+    public var theme: Theme = .apple {
         didSet {
             if theme != oldValue {
                 refreshResolvedPalette(updateBackdropAndClear: true)
@@ -127,7 +127,7 @@ public final class RenderContext {
 
     /// Temporarily applies `temporaryTheme` for enclosed draw calls (e.g., live theme swatch previews)
     /// without permanently altering the frame's `theme`, `palette`, `backdrop.baseColor`, or `clearColor`.
-    public func withTheme(_ temporaryTheme: ZeroKitTheme, _ body: () -> Void) {
+    public func withTheme(_ temporaryTheme: Theme, _ body: () -> Void) {
         let prevTheme = self.theme
         let prevPalette = self.palette
         let prevBackdropBase = self.backdrop.baseColor
@@ -978,7 +978,7 @@ public final class RenderContext {
         )
     }
 
-    private func applySystemAccentIfNeeded(to base: ZeroKitPalette) -> ZeroKitPalette {
+    private func applySystemAccentIfNeeded(to base: ColorPalette) -> ColorPalette {
         guard followSystemAccent, let sysAcc = systemAccentColor else { return base }
         var out = base
         let finalAccent: SIMD4<Float>
@@ -2063,8 +2063,6 @@ public final class RenderContext {
         case windowBackground = 1.0
         /// Exact macOS 27.2 `NSVisualEffectView.Material.underWindowBackground` / `.sidebar` (`blur=30`, `sat=2.4`, `#282828@0.80`, `lightenBlend 0.140`, `Chameleon=0.05`).
         case underWindowBackground = 2.0
-        /// Authentic macOS 26/27 borderless top menu bar progressive blur & tonal scrim fading seamlessly into the wallpaper (zero bottom edge!).
-        case menuBarProgressiveScrim = 3.0
     }
 
     /// Mode 12: Programmable Optical `SurfaceMaterial` (continuous blur, saturation, brightness, optional
@@ -2166,43 +2164,6 @@ public final class RenderContext {
             params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, 8.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
-    }
-
-    /// Analytical ray-traced 3D crystal glass sphere (`mode == 9.0`) that seamlessly morphs from a 2D Liquid Glass orb
-    /// (`morph3D = 0`) into a true solid refractive glass sphere (`morph3D = 1`) with Snell double refraction, RGB chromatic
-    /// dispersion sampling the live Metal scene behind it, Schlick Fresnel mirror rim, and dynamic studio softbox skylight!
-    public func addCrystalSphere3D(
-        _ rectPt: CGRect,
-        morph3D: Float,
-        orbitYaw: Float = 0,
-        orbitPitch: Float = 0,
-        isHovered: Bool = false,
-        spinAngle: Float = 0,
-        materialTag: Float = 0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
-        let rPx = toPx(rectPt)
-        let radPx = min(rPx.z, rPx.w) * 0.5
-        let clipPx = toClipPx(clipPt)
-        if !reduceTransparency {
-            guard appendClippedGlassBandPx(rPx, clipPx: clipPx) else { return }
-        }
-        let inst = UIInstanceGPU(
-            rect: rPx,
-            clipRect: clipPx,
-            fillColor: .zero,
-            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
-            borderColor: SIMD4<Float>(1, 1, 1, 0.45),
-            params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
-            params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
-            params3: SIMD4<Float>(spinAngle, materialTag, 0, 0),
-            params4: .zero
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
     }
@@ -2954,14 +2915,14 @@ public final class RenderContext {
         return cursorY - yPt
     }
 
-    /// Draws a single line using an arbitrary `ZeroKitFontDescriptor` (custom `.ttf`/`.otf` family,
+    /// Draws a single line using an arbitrary `FontDescriptor` (custom `.ttf`/`.otf` family,
     /// real SF Mono / New York / SF Pro Rounded, tabular numerals, or variable-font axes).
     @discardableResult
     public func drawText(
         _ text: String,
         xPt: Float,
         yPt: Float,
-        font descriptor: ZeroKitFontDescriptor,
+        font descriptor: FontDescriptor,
         sizePt: CGFloat = 13,
         trackingPt: Float = 0,
         color: SIMD4<Float>,
@@ -3070,12 +3031,12 @@ public final class RenderContext {
         return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
     }
 
-    /// Lays out and draws a multi-style `ZeroKitAttributedText` paragraph (mixed fonts, colors,
+    /// Lays out and draws a multi-style `AttributedText` paragraph (mixed fonts, colors,
     /// inline background pills, underlines, strikethroughs, and links). Returns the layout with
     /// exact hit-testable link rects relative to `(xPt, yPt)`.
     @discardableResult
     public func drawAttributedText(
-        _ attributed: ZeroKitAttributedText,
+        _ attributed: AttributedText,
         xPt: Float,
         yPt: Float,
         maxWidthPt: CGFloat,
@@ -3087,7 +3048,7 @@ public final class RenderContext {
         layer: RenderLayer? = nil,
         registerLinkHitRegions: Bool = false,
         linkZOrder: Int = 30
-    ) -> ZeroKitAttributedLayout {
+    ) -> AttributedLayout {
         let effOpacity = opacity * activeOpacity
         let effectiveRTL = isRTL ?? self.isRTL
         let layout = atlas.layoutAttributedText(
@@ -3209,7 +3170,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none,
-        renderingMode: ZeroKitSymbolRenderingMode = .monochrome
+        renderingMode: CanvasSymbolRenderingMode = .monochrome
     ) -> Bool {
         let effOpacity = opacity * activeOpacity
         guard effOpacity > 0.002,

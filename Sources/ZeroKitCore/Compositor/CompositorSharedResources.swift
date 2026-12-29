@@ -581,9 +581,8 @@ public struct CompositorRenderHooks {
 
 /// Ergonomic alias for sharing one `GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, binary archive,
 /// and `TexturePool` across multiple windows, sheets, and popovers.
-public typealias ZeroKitSharedPool = CompositorSharedResources
 
-/// Live snapshot of multi-window GPU resource sharing health across a `ZeroKitSharedPool`.
+/// Live snapshot of multi-window GPU resource sharing health across a `CompositorSharedResources`.
 public struct CompositorPoolStats: Sendable, Equatable {
     public let registeredCanvases: Int
     public let activeCanvases: Int
@@ -593,7 +592,6 @@ public struct CompositorPoolStats: Sendable, Equatable {
 }
 
 /// Compatibility alias for `CompositorPoolStats`.
-public typealias ZeroKitPoolStats = CompositorPoolStats
 
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
 /// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.
@@ -682,14 +680,14 @@ public final class CompositorSharedResources {
     }
 
     /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
-    public func poolStats() -> ZeroKitPoolStats {
+    public func poolStats() -> CompositorPoolStats {
         psoLock.lock()
         let reg = registeredCompositorIDs.count
         let act = activeCompositorIDs.count
         let vol = _isAtlasVolatile
         let texPool = _sharedTexturePool
         psoLock.unlock()
-        return ZeroKitPoolStats(
+        return CompositorPoolStats(
             registeredCanvases: reg,
             activeCanvases: act,
             cachedGlyphs: atlas.cachedGlyphCount,

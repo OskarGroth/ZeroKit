@@ -7,9 +7,9 @@ import simd
 ///
 /// Built from ZeroKit's headless `ZeroKitCore` primitives with zero AppKit/UIKit/SwiftUI dependencies:
 /// - `ScrollAxisState`: 120 Hz Apple-calibrated trackpad scroll + rubber-band physics
-/// - `ZeroKitSelectionModel<String>`: single, ⌘-toggle, ⇧-range & `⌘A` row selection
-/// - `ZeroKitShortcutRouter`: `↑`/`↓`/`Home`/`End`/`⌘A`/`Esc` keyboard navigation
-/// - `ZeroKitTheme`: respects `ctx.theme`, `ctx.themeRadius(_:)`, and `ZeroKitTheme.accessibleForeground(on:)`
+/// - `SelectionModel<String>`: single, ⌘-toggle, ⇧-range & `⌘A` row selection
+/// - `ShortcutRouter`: `↑`/`↓`/`Home`/`End`/`⌘A`/`Esc` keyboard navigation
+/// - `Theme`: respects `ctx.theme`, `ctx.themeRadius(_:)`, and `Theme.accessibleForeground(on:)`
 /// - Sticky glass header, clickable column sort, draggable column-width dividers, live search/status filter,
 ///   and strictly O(visible rows) GPU rendering across 100,000+ rows.
 public final class DataTableVirtualBlueprint {
@@ -83,8 +83,8 @@ public final class DataTableVirtualBlueprint {
     }
 
     public var scrollY = ScrollAxisState()
-    public var selection = ZeroKitSelectionModel<String>()
-    public let shortcuts = ZeroKitShortcutRouter()
+    public var selection = SelectionModel<String>()
+    public let shortcuts = ShortcutRouter()
     public var rowHeightPt: CGFloat = 34
     public private(set) var lastVisibleRowRange: Range<Int> = 0..<0
 
@@ -422,7 +422,7 @@ public final class DataTableVirtualBlueprint {
             guard pillX >= toolbarRect.minX + 180 else { break }
             let pr = CGRect(x: pillX, y: toolbarRect.minY + 9, width: w, height: 26)
             let fill = spec.active ? pal.accent : (hoveredID == spec.id ? pal.surfaceElevated : pal.surface)
-            let ink = spec.active ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textSecondary
+            let ink = spec.active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
             ctx.addRect(pr, radiusPt: pillR, fill: fill, border: spec.active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: toolbarRect, layer: .baseChrome)
             ctx.drawText(spec.label, xPt: Float(pr.minX + 10), yPt: Float(pr.minY + 6), role: .medium, sizePt: 11.5, color: ink, clipPt: pr, layer: .baseChrome)
             ctx.registerHit(HitRegion(
