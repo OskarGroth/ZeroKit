@@ -316,7 +316,7 @@ public final class RenderContext {
         leadingInsetPt: Float = 0,
         trailingInsetPt: Float = 0,
         intensity: Float,
-        maskSigmaPt: Float = 20.0,
+        maskSigmaPt: Float = 16.0,
         horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>? = nil,
         isLightModeOverride: Bool? = nil
@@ -325,9 +325,12 @@ public final class RenderContext {
         let clamped = max(0, min(1, intensity))
         guard clamped > 0.002 else { return }
         let effectiveLight = isLightModeOverride ?? isLightMode
+        // Calibrated to live macOS 27.2 `NSScrollPocket` / `HardPocketBackgroundReplay`:
+        // luminous frosted window white in Light Mode so scrolled photos brighten cleanly behind
+        // floating Liquid Glass toolbars instead of darkening the glass interior.
         let defaultTint = effectiveLight
-            ? SIMD4<Float>(0.955, 0.960, 0.972, 0.44)
-            : SIMD4<Float>(0.048, 0.052, 0.064, 0.50)
+            ? SIMD4<Float>(0.965, 0.968, 0.976, 0.62)
+            : SIMD4<Float>(0.048, 0.052, 0.064, 0.52)
         if reduceTransparency {
             // Respect Reduce Transparency with a crisp opaque gradient-free header scrim
             let bandW = max(1, Float(viewportPt.width) - leadingInsetPt - trailingInsetPt)

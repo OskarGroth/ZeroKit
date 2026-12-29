@@ -676,19 +676,27 @@ fragment float4 scrollEdgePocketFragment(
     constexpr sampler sMip(address::clamp_to_edge, filter::linear, mip_filter::linear);
     float2 ht = 0.5 / float2(max(1u, glassMipTex.get_width()), max(1u, glassMipTex.get_height()));
     float2 uv = clamp(in.uv * u.uvScale, ht, max(u.uvScale - ht, ht));
-    float4 b8 = glassMipTex.sample(sMip, uv, level(1.8));
-    float4 b20 = glassMipTex.sample(sMip, uv, level(2.8));
-    float contentAlpha = saturate(max(b8.a, b20.a));
-    float3 blur8 = b8.a > 0.01 ? (b8.rgb / max(b8.a, 1e-4)) : u.tintColor.rgb;
-    float3 blur20 = b20.a > 0.01 ? (b20.rgb / max(b20.a, 1e-4)) : u.tintColor.rgb;
-    float3 blurredRGB = mix(blur8, blur20, 0.35 * blurAlpha);
+    float4 b6 = glassMipTex.sample(sMip, uv, level(1.5));
+    float4 b16 = glassMipTex.sample(sMip, uv, level(2.3));
+    float contentAlpha = saturate(max(b6.a, b16.a));
+    float3 blur6 = b6.a > 0.01 ? (b6.rgb / max(b6.a, 1e-4)) : u.tintColor.rgb;
+    float3 blur16 = b16.a > 0.01 ? (b16.rgb / max(b16.a, 1e-4)) : u.tintColor.rgb;
+    float3 blurredRGB = mix(blur6, blur16, 0.32 * blurAlpha);
+    // Exact macOS 27.2 `NSScrollPocket` / `HardPocketContentBlur` vibrancy color matrix:
+    // boosts scrolled content chroma (1.24x) + +0.030 Light Mode luminance lift so colorful
+    // content stays vibrant and luminous behind floating Liquid Glass toolbars instead of muddying,
+    // while preserving >1.0 XDR highlight headroom instead of clipping via `saturate()`.
+    float blurLuma = dot(blurredRGB, float3(0.2126, 0.7152, 0.0722));
+    float satBoost = u.isLightMode > 0.5 ? 1.24 : 1.18;
+    float lumaLift = u.isLightMode > 0.5 ? 0.030 : 0.0;
+    blurredRGB = max(float3(0.0), float3(blurLuma + lumaLift) + (blurredRGB - float3(blurLuma)) * satBoost);
     blurAlpha *= contentAlpha;
 
-    // Smooth ambient luminance adaptation (LuminanceAdjustment) — blend over tintColor on transparent areas
-    float3 lumaSample = mix(u.tintColor.rgb, blur20, saturate(b20.a));
+    // Smooth ambient luminance adaptation (LuminanceAdjustment + HardPocketBackgroundReplay)
+    float3 lumaSample = mix(u.tintColor.rgb, blur16, saturate(b16.a));
     float luma = dot(lumaSample, float3(0.2126, 0.7152, 0.0722));
     float adaptiveBoost = u.isLightMode > 0.5
-        ? (1.0 - smoothstep(0.15, 0.68, luma)) * 0.22
+        ? (1.0 - smoothstep(0.18, 0.78, luma)) * 0.24
         : smoothstep(0.32, 0.85, luma) * 0.24;
     float scrimAlpha = clamp(u.tintColor.a + adaptiveBoost, 0.0, 0.88) * pocketMask * u.intensity;
 
@@ -698,9 +706,9 @@ fragment float4 scrollEdgePocketFragment(
     }
     float3 outRGB = (scrimAlpha * u.tintColor.rgb + (1.0 - scrimAlpha) * blurAlpha * blurredRGB) / max(outAlpha, 1e-4);
 
-    // Interleaved gradient noise micro-dither prevents 8-bit banding across the 84pt Gaussian feather
+    // Interleaved gradient noise micro-dither prevents 8-bit banding across the Gaussian feather while preserving XDR headroom
     float ign = fract(52.9829189 * fract(dot(px, float2(0.06711056, 0.00583715))));
-    outRGB = saturate(outRGB + (ign - 0.5) / 255.0);
+    outRGB = max(float3(0.0), outRGB + (ign - 0.5) / 255.0);
     return float4(outRGB, saturate(outAlpha));
 }
 
@@ -2596,8 +2604,8 @@ fragment float4 uiSurfaceFragment(
             translucentBodyA = saturate(max(translucentBodyA, in.fillColor.a));
         }
 
-        // Step 2 pre-sample (`BlurFill` r=8pt mip): smooth gutter coverage with zero hard cutoff seams
-        float bfLod = max(0.0, appleBlurRadiusToLod(8.0) - (1.0 - max(max(cardT, barT * 0.85), in.params2.x)));
+        // Step 2 pre-sample (`BlurFill` r=8pt mip): smooth optical spread & gutter coverage
+        float bfLod = appleBlurRadiusToLod(8.0);
         float2 bfOff = float2(bfLod) * quarterTexel;
         float4 bf0 = glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod));
         float4 bf1 = glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod));
@@ -2626,12 +2634,12 @@ fragment float4 uiSurfaceFragment(
             float ba2 = 0.5;
             float blurAlpha = ba0 - s0 * (ba0 - ba1) - s1 * (ba1 - ba2);
             float effBlurR = blurAlpha * 5.0;
-            float lodInner = max(0.0, appleBlurRadiusToLod(effBlurR) - (1.0 - max(cardT, barT * 0.85)));
+            float lodInner = appleBlurRadiusToLod(effBlurR);
             float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
 
-            float4 baseRaw = (cardT < 0.15 && barT < 0.15 && effBlurR < 0.25 && in.params2.x < 0.5 && rawCenter.a > 0.98)
-                ? sceneTex.sample(s, refrUV)
-                : glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
+            // Sample the downsampled blur pyramid (`glassMipTex`, matching Apple's `@scale = 0.5` CABackdropLayer)
+            // so high-frequency edges underneath refract smoothly instead of punching razor-sharp artifacts through the glass.
+            float4 baseRaw = glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
             float3 baseRGB = baseRaw.rgb + ambientBgRGB * (1.0 - saturate(baseRaw.a));
             float3 bfRGB = bfAvg.rgb + ambientBgRGB * (1.0 - saturate(bfAvg.a));
 
@@ -2661,7 +2669,7 @@ fragment float4 uiSurfaceFragment(
             float so0 = saturate((refrDo - bd0) / max(bd1 - bd0, 1e-4));
             float so1 = saturate((refrDo - bd1) / 1.0);
             float blurAlphaO = ba0 - so0 * (ba0 - ba1) - so1 * (ba1 - ba2);
-            float lodOuter = max(0.0, appleBlurRadiusToLod(blurAlphaO * 5.0) - (1.0 - max(max(cardT, barT * 0.85), in.params2.x)));
+            float lodOuter = appleBlurRadiusToLod(blurAlphaO * 5.0);
             float2 outerUV = clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV);
             float4 outerRaw = glassMipTex.sample(sMip, outerUV, level(lodOuter));
             float3 outerRGB = outerRaw.rgb + ambientBgRGB * (1.0 - saturate(outerRaw.a));

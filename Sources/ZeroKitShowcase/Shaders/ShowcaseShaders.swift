@@ -2586,16 +2586,14 @@ fragment float4 uiSurfaceFragment(
             float ba2 = 0.5;
             float blurAlpha = ba0 - s0 * (ba0 - ba1) - s1 * (ba1 - ba2);
             float effBlurR = blurAlpha * 5.0;
-            float lodInner = max(0.0, appleBlurRadiusToLod(effBlurR) - (1.0 - max(cardT, barT * 0.85)));
+            float lodInner = appleBlurRadiusToLod(effBlurR);
             float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
 
-            float4 baseRaw = (cardT < 0.15 && barT < 0.15 && effBlurR < 0.25 && in.params2.x < 0.5)
-                ? sceneTex.sample(s, refrUV)
-                : glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
+            float4 baseRaw = glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
             float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
 
             // Step 2: BlurFill (2-tap diagonal mip lookup at UNREFRACTED sampleUV, r=8)
-            float bfLod = max(0.0, appleBlurRadiusToLod(8.0) - (1.0 - max(max(cardT, barT * 0.85), in.params2.x)));
+            float bfLod = appleBlurRadiusToLod(8.0);
             float2 bfOff = float2(bfLod) * quarterTexel;
             float4 bf0 = glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod));
             float4 bf1 = glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod));
@@ -2622,7 +2620,7 @@ fragment float4 uiSurfaceFragment(
             float so0 = saturate((refrDo - bd0) / max(bd1 - bd0, 1e-4));
             float so1 = saturate((refrDo - bd1) / 1.0);
             float blurAlphaO = ba0 - so0 * (ba0 - ba1) - so1 * (ba1 - ba2);
-            float lodOuter = max(0.0, appleBlurRadiusToLod(blurAlphaO * 5.0) - (1.0 - max(max(cardT, barT * 0.85), in.params2.x)));
+            float lodOuter = appleBlurRadiusToLod(blurAlphaO * 5.0);
             float2 outerUV = clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV);
             float4 outerRaw = glassMipTex.sample(sMip, outerUV, level(lodOuter));
             float3 outerRGB = outerRaw.rgb / max(outerRaw.a, 1e-6);
