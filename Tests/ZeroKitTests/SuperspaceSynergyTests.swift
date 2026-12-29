@@ -204,13 +204,20 @@ final class SuperspaceSynergyTests: XCTestCase {
         let compositor = try Compositor(device: dev)
         let ctx = RenderContext(atlas: compositor.atlas)
 
-        // 1. Default Theme.apple keeps exact calibrated system defaults (palette == nil)
-        //    and pure white foreground glyphs/labels on Apple System Blue in both Light & Dark modes.
+        // 1. Default Theme.apple uses translucent semantic control fills that lift cleanly over BOTH
+        //    #1E1E1E window backgrounds (~49/255) AND elevated dark cards (`surfaceElevated`),
+        //    while keeping pure white foreground glyphs/labels on Apple System Blue.
         ctx.theme = .apple
         ctx.beginFrame(viewportPt: CGSize(width: 300, height: 200), scale: 2.0, isLightMode: false, time: 0)
         let appleDark = MacOSControlMetrics.resolved(for: ctx)
         XCTAssertNil(appleDark.palette)
-        XCTAssertEqual(appleDark.controlFill.x, 47.0 / 255.0, accuracy: 1e-4)
+        let darkOverWindow = 30.0 / 255.0 * (1.0 - appleDark.controlFill.w) + appleDark.controlFill.x * appleDark.controlFill.w
+        XCTAssertEqual(darkOverWindow, 49.0 / 255.0, accuracy: 0.015, "Dark controlFill over #1E1E1E must composite to ~49/255")
+        let darkCardLum = ctx.palette.surfaceElevated.x
+        let darkOverCard = darkCardLum * (1.0 - appleDark.controlFill.w) + appleDark.controlFill.x * appleDark.controlFill.w
+        XCTAssertGreaterThan(darkOverCard - darkCardLum, 0.055, "Dark controlFill must stay visibly distinct over elevated cards (not 1/255 invisible)")
+        let darkSwitchOverCard = darkCardLum * (1.0 - appleDark.switchTrackOff.w) + appleDark.switchTrackOff.x * appleDark.switchTrackOff.w
+        XCTAssertGreaterThan(darkSwitchOverCard - darkCardLum, 0.09, "Dark OFF switch track must stand out crisply over elevated cards")
         XCTAssertGreaterThan(Theme.relativeLuminance(appleDark.accentForeground), 0.9, "Apple Dark System Blue must use white foreground ink")
 
         ctx.beginFrame(viewportPt: CGSize(width: 300, height: 200), scale: 2.0, isLightMode: true, time: 0)
