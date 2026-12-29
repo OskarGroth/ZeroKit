@@ -16,7 +16,7 @@ public final class SplitView {
         public var glassFrost: Float
         public var sidebarCollapsed: Bool
 
-        public init(exposure: Float = 0.5, contrast: Float = 0.5, glassFrost: Float = 0.45, sidebarCollapsed: Bool = false) {
+        public init(exposure: Float = 0.5, contrast: Float = 0.5, glassFrost: Float = 1.0, sidebarCollapsed: Bool = false) {
             self.exposure = exposure
             self.contrast = contrast
             self.glassFrost = glassFrost
@@ -60,7 +60,7 @@ public final class SplitView {
     }
 
     public func resetAdjustments() {
-        let next = InspectorState(exposure: 0.5, contrast: 0.5, glassFrost: 0.45, sidebarCollapsed: history.current.sidebarCollapsed)
+        let next = InspectorState(exposure: 0.5, contrast: 0.5, glassFrost: 1.0, sidebarCollapsed: history.current.sidebarCollapsed)
         history.record(next, label: "Reset Adjustments")
     }
 
@@ -194,12 +194,29 @@ public final class SplitView {
             ctx.registerHit(HitRegion(id: "inspector_split_divider", rectPt: frames.dividerHitRect, zOrder: 40, role: .group, label: "Resize Inspector", cursor: .resizeLeftRight))
         }
 
-        // Trailing Preview Canvas
+        // Trailing Preview Canvas (rich optical backdrop modulated by Exposure/Contrast so Liquid Glass lensing shines!)
         let trail = frames.trailingRect.insetBy(dx: 6, dy: 6)
-        let exp = 0.35 + state.exposure * 0.55
-        let con = 0.25 + state.contrast * 0.55
-        ctx.addRect(trail, radiusPt: 14, fill: SIMD4(0.12 * exp, 0.24 * exp, 0.42 * con, 1.0), fillBottom: SIMD4(0.28 * con, 0.14 * exp, 0.38 * exp, 1.0), border: ctx.palette.border, borderWidthPt: 0.75, clipPt: trail, layer: .baseChrome)
+        let exp = 0.45 + state.exposure * 0.75
+        let con = 0.45 + state.contrast * 0.75
+        ctx.addRect(
+            trail,
+            radiusPt: 14,
+            fill: SIMD4(min(1, 0.12 * exp), min(1, 0.24 * exp), min(1, 0.56 * con), 1.0),
+            fillBottom: SIMD4(min(1, 0.56 * con), min(1, 0.18 * exp), min(1, 0.46 * exp), 1.0),
+            border: ctx.palette.border,
+            borderWidthPt: 0.75,
+            clipPt: trail,
+            layer: .baseChrome
+        )
+        let orb1 = CGRect(x: trail.midX - 165, y: trail.midY - 90, width: 156, height: 156)
+        let orb2 = CGRect(x: trail.midX + 18, y: trail.midY - 46, width: 164, height: 164)
+        let orb3 = CGRect(x: trail.midX - 42, y: trail.midY + 6, width: 112, height: 112)
+        ctx.addRect(orb1, radiusPt: 78, fill: SIMD4(min(1, 0.16 * exp), min(1, 0.84 * con), min(1, 0.78 * exp), 0.74), clipPt: trail, layer: .baseChrome)
+        ctx.addRect(orb2, radiusPt: 82, fill: SIMD4(min(1, 0.98 * exp), min(1, 0.64 * con), min(1, 0.22 * exp), 0.78), clipPt: trail, layer: .baseChrome)
+        ctx.addRect(orb3, radiusPt: 56, fill: SIMD4(min(1, 0.56 * con), min(1, 0.40 * exp), min(1, 0.98 * con), 0.72), clipPt: trail, layer: .baseChrome)
+
         let pill = CGRect(x: trail.midX - 110, y: trail.midY - 26, width: 220, height: 52)
+        ctx.addSoftShadow(pill, radiusPt: 26, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.10 : 0.30), occluderOpaque: true, clipPt: trail, layer: .glassChrome)
         ctx.addLiquidGlass(pill, radiusPt: 26, strength: max(0.2, state.glassFrost), clipPt: trail, layer: .glassChrome)
         let status = history.canUndo ? "Undo: \(history.undoLabel ?? "")" : "Drag sliders · ⌘Z to undo"
         let sw = ctx.atlas.measureWidth(text: status, role: .medium, sizePt: 12)

@@ -263,4 +263,129 @@ final class GlassParityAuditTests: XCTestCase {
         // Inactive XDR window still suppresses specular rim completely and clamps Light face <= 1.0.
         XCTAssertLessThanOrEqual(abs(xdrInactivePx1.g - xdrInactiveBody.g), 0.01)
     }
+
+    func testEDRPlusLighterAndPlusDarkerGlyphsClampToSDRRange() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple1) else {
+            throw XCTSkip("Requires Apple Silicon Metal device")
+        }
+        let comps: [(String, Compositor)] = [
+            ("core", try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer)),
+            ("showcase", try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride))
+        ]
+
+        for (tag, comp) in comps {
+            func renderHalfFloat(isLightMode: Bool) throws -> (rgba: [Float], width: Int, height: Int) {
+                let ctx = RenderContext(atlas: comp.atlas)
+                comp.atlas.beginFrame(now: 0)
+                ctx.beginFrame(
+                    viewportPt: CGSize(width: 320, height: 140),
+                    scale: 2.0,
+                    isLightMode: isLightMode,
+                    time: 0,
+                    isWindowKey: true,
+                    edrHeadroom: 4.0
+                )
+                ctx.backdrop.style = .solid
+                ctx.backdropAuxParams = SIMD2<Float>(5.0, 1.0)
+                let bg = isLightMode ? SIMD4<Float>(0.75, 0.75, 0.75, 1) : SIMD4<Float>(0.42, 0.42, 0.42, 1)
+                ctx.addRect(CGRect(x: 0, y: 0, width: 320, height: 140), fill: bg, layer: .baseChrome)
+                ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 280, height: 100), radiusPt: 24, border: .zero, borderWidthPt: 0, strength: 1.0, layer: .glassChrome)
+                let primary = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
+                ctx.drawText("HELLO WORLD", xPt: 40, yPt: 44, role: .bold, sizePt: 28, color: primary.color, layer: .glassChrome, vibrancy: primary.vibrancy)
+                ctx.addRect(CGRect(x: 40, y: 88, width: 140, height: 14), radiusPt: 4, fill: primary.color, layer: .glassChrome, vibrancy: primary.vibrancy)
+                let out = try comp.encodeOffscreenHalfFloat(scene: ctx.finishScene())
+                return (out.rgbaFloat, out.width, out.height)
+            }
+
+            // Dark Mode `.plusLighter` vibrant glyphs + UI over glass must clamp <= 1.005 (never blow out to HDR 1.35+!)
+            let dark = try renderHalfFloat(isLightMode: false)
+            var maxTextRegion: Float = 0
+            for y in 84..<216 {
+                for x in 76..<560 {
+                    let i = (y * dark.width + x) * 4
+                    maxTextRegion = max(maxTextRegion, max(dark.rgba[i], max(dark.rgba[i + 1], dark.rgba[i + 2])))
+                }
+            }
+            XCTAssertGreaterThan(maxTextRegion, 0.95, "[\(tag)] Dark Mode vibrant white glyph/bar must reach crisp 1.0 white")
+            XCTAssertLessThanOrEqual(maxTextRegion, 1.005, "[\(tag)] Dark Mode .plusLighter glyphs/UI on .rgba16Float must clamp <= 1.0 (not HDR!)")
+
+            // Light Mode `.plusDarker` vibrant glyphs + UI over glass must clamp >= 0.0 (never negative out-of-gamut!)
+            let light = try renderHalfFloat(isLightMode: true)
+            var minTextRegion: Float = 10.0
+            for y in 84..<216 {
+                for x in 76..<560 {
+                    let i = (y * light.width + x) * 4
+                    minTextRegion = min(minTextRegion, min(light.rgba[i], min(light.rgba[i + 1], light.rgba[i + 2])))
+                }
+            }
+            XCTAssertLessThan(minTextRegion, 0.05, "[\(tag)] Light Mode vibrant dark glyph/bar must reach crisp 0.0 black")
+            XCTAssertGreaterThanOrEqual(minTextRegion, -0.001, "[\(tag)] Light Mode .plusDarker glyphs/UI on .rgba16Float must clamp >= 0.0")
+        }
+    }
+
+    /// Regression guardrail against Liquid Glass drift across `ZeroKitCore` defaults and `ZeroKitUI` atoms/chrome:
+    /// - `addLiquidGlass` default `border: nil` must emit zero artificial border normally and auto-enable `borderStrong`
+    ///   in Increase Contrast mode.
+    /// - `ButtonAtom(.glass)`, `SplitView`, and `DialogPopoverAtom` must emit pure canonical Apple Liquid Glass
+    ///   (no opaque `pal.glassTint` washout, no flat `pal.glassBorder` outline, full `1.0` optical strength at rest).
+    func testUIKitGlassControlsMatchCanonicalAppleGlassWithZeroTintOrBorderDrift() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        func glassInstances(in scene: RenderScene) -> [UIInstanceGPU] {
+            scene.layerUI.flatMap { $0 }.filter { abs($0.params0.z - 1.0) < 0.01 }
+        }
+
+        // 1. Default `addLiquidGlass` border contract (normal vs Increase Contrast)
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 240), scale: 2.0, isLightMode: false, time: 0)
+        ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 200, height: 44), radiusPt: 22, layer: .glassChrome)
+        let normalGlass = try XCTUnwrap(glassInstances(in: ctx.finishScene()).first)
+        XCTAssertEqual(normalGlass.fillColor.w, 0.0, accuracy: 0.001, "Default addLiquidGlass must not inject tint")
+        XCTAssertEqual(normalGlass.borderColor.w, 0.0, accuracy: 0.001, "Default addLiquidGlass must not inject flat glassBorder")
+        XCTAssertEqual(normalGlass.params0.y, 0.0, accuracy: 0.001, "Default addLiquidGlass borderWidth must be 0 in normal mode")
+
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 240), scale: 2.0, isLightMode: false, time: 0, increaseContrast: true)
+        ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 200, height: 44), radiusPt: 22, layer: .glassChrome)
+        let hcGlass = try XCTUnwrap(glassInstances(in: ctx.finishScene()).first)
+        XCTAssertGreaterThan(hcGlass.borderColor.w, 0.25, "Increase Contrast must auto-enable high-contrast border on addLiquidGlass")
+        XCTAssertGreaterThanOrEqual(hcGlass.params0.y, 2.0, "Increase Contrast border must be >= 1.0pt (2.0px @2x)")
+
+        // 2. `ButtonAtom(.glass)` at rest in both Dark & Light Mode
+        for isLight in [false, true] {
+            ctx.beginFrame(viewportPt: CGSize(width: 400, height: 240), scale: 2.0, isLightMode: isLight, time: 0)
+            ButtonAtom.draw(
+                into: ctx,
+                id: "btn_glass",
+                title: "Liquid Glass · 0",
+                symbol: "drop.fill",
+                variant: .glass,
+                cornerRadiusPt: 18,
+                rectPt: CGRect(x: 80, y: 80, width: 200, height: 36),
+                layer: .glassChrome
+            )
+            let btnGlass = try XCTUnwrap(glassInstances(in: ctx.finishScene()).first)
+            XCTAssertEqual(btnGlass.fillColor.w, 0.0, accuracy: 0.001, "ButtonAtom(.glass) must NOT apply opaque pal.glassTint at rest (isLight=\(isLight))")
+            XCTAssertEqual(btnGlass.borderColor.w, 0.0, accuracy: 0.001, "ButtonAtom(.glass) must NOT apply flat pal.glassBorder at rest (isLight=\(isLight))")
+            XCTAssertGreaterThanOrEqual(btnGlass.params1.y, 0.99, "ButtonAtom(.glass) must run at full 1.0 optical strength")
+        }
+
+        // 3. `SplitView` preview glass pill starts at full 1.0 strength with zero artificial border/tint
+        let split = SplitView()
+        ctx.beginFrame(viewportPt: CGSize(width: 800, height: 500), scale: 2.0, isLightMode: false, time: 0)
+        split.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 800, height: 500), hoveredID: nil)
+        let splitGlass = try XCTUnwrap(glassInstances(in: ctx.finishScene()).first)
+        XCTAssertEqual(splitGlass.fillColor.w, 0.0, accuracy: 0.001, "SplitView glass pill must not inject tint")
+        XCTAssertEqual(splitGlass.borderColor.w, 0.0, accuracy: 0.001, "SplitView glass pill must not inject flat glassBorder")
+        XCTAssertGreaterThanOrEqual(splitGlass.params1.y, 0.99, "SplitView default glassFrost must start at 1.0 full Liquid Glass strength")
+
+        // 4. `DialogPopoverAtom.drawToast` renders pure Liquid Glass without pal.glassTint washout
+        ctx.beginFrame(viewportPt: CGSize(width: 600, height: 400), scale: 2.0, isLightMode: false, time: 0)
+        DialogPopoverAtom.drawToast(into: ctx, title: "Saved", viewportPt: CGSize(width: 600, height: 400))
+        let toastGlass = try XCTUnwrap(glassInstances(in: ctx.finishScene()).first)
+        XCTAssertEqual(toastGlass.fillColor.w, 0.0, accuracy: 0.001, "DialogPopoverAtom toast must not inject opaque pal.glassTint")
+        XCTAssertEqual(toastGlass.borderColor.w, 0.0, accuracy: 0.001, "DialogPopoverAtom toast must not inject flat pal.glassBorder")
+    }
 }

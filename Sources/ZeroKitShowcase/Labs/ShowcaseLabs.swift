@@ -3279,7 +3279,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 ? SIMD4<Float>(0.98, 0.98, 0.985, 0.88)
                 : SIMD4<Float>(0.145, 0.145, 0.153, 0.88)
             ctx.addSoftShadow(popR, radiusPt: 16, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.18 : 0.48), layer: .overlay)
-            ctx.addLiquidGlass(popR, radiusPt: 16, tint: popTint, border: ctx.palette.glassBorder, borderWidthPt: 1.0, layer: .overlay)
+            ctx.addLiquidGlass(popR, radiusPt: 16, tint: popTint, layer: .overlay)
 
             ctx.drawText("Performance & Power", xPt: Float(popR.minX + 14), yPt: Float(popR.minY + 12), role: .semibold, sizePt: 12.5, color: ctx.palette.textPrimary, layer: .overlay)
             let stateBadge = isHeadless ? "OFFSCREEN" : (paused ? "0 Hz IDLE" : (fps < 5.0 ? "ON-DEMAND" : String(format: "%.0f FPS", fps)))
@@ -3381,7 +3381,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let frostedTint = ctx.palette.isLight
             ? SIMD4<Float>(0.98, 0.98, 0.985, 0.84)
             : SIMD4<Float>(0.145, 0.145, 0.153, 0.86)
-        ctx.addLiquidGlass(palRect, radiusPt: 20, tint: frostedTint, border: ctx.palette.glassBorder, borderWidthPt: 1.0, strength: 1.0, layer: .overlay)
+        ctx.addLiquidGlass(palRect, radiusPt: 20, tint: frostedTint, strength: 1.0, layer: .overlay)
         ctx.registerHit(HitRegion(id: "cmd_palette_card", rectPt: palRect, zOrder: 195, role: .group, label: "Command Palette"))
 
         // Borderless Spotlight-style search bar with leading magnifying glass

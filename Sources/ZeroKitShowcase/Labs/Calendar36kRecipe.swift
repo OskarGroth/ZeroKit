@@ -2358,19 +2358,15 @@ public final class Calendar36kLab {
             ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
             textColor = SIMD4<Float>(1, 1, 1, 0.98)
         case .glass:
-            let tint: SIMD4<Float>
-            let glassBorder: SIMD4<Float>
+            let tint: SIMD4<Float>?
             if isSelected {
                 tint = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.isLightMode ? 0.24 : 0.30)
-                glassBorder = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.55)
-            } else if ctx.isLightMode {
-                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : SIMD4<Float>(1, 1, 1, 0.08)
-                glassBorder = SIMD4<Float>(0.08, 0.10, 0.14, 0.22)
+            } else if isHovered {
+                tint = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
             } else {
-                tint = isHovered ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(1, 1, 1, 0.06)
-                glassBorder = ctx.palette.glassBorder
+                tint = nil
             }
-            ctx.addLiquidGlass(rect, radiusPt: radius, tint: tint, border: glassBorder, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
+            ctx.addLiquidGlass(rect, radiusPt: radius, tint: tint, clipPt: clipPt, layer: layer)
             if isSelected {
                 textColor = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.92) : SIMD4<Float>(1, 1, 1, 1)
             } else {

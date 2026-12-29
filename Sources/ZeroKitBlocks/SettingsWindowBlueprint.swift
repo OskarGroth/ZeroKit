@@ -190,7 +190,7 @@ public final class SettingsWindowBlueprint {
         if isCompact {
             // Compact top bar for narrow viewports
             let barRect = CGRect(x: boundsPt.minX + 12, y: boundsPt.minY + 12, width: max(40, boundsPt.width - 24), height: 40)
-            ctx.addLiquidGlass(barRect, radiusPt: ctx.themeRadius(12), border: pal.glassBorder, borderWidthPt: 0.75, strength: ctx.themeGlassStrength(0.9), layer: .glassChrome)
+            ctx.addLiquidGlass(barRect, radiusPt: ctx.themeRadius(12), strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
             let count = Category.allCases.count
             let segW = max(44, (barRect.width - 12) / CGFloat(count))
             for (idx, cat) in Category.allCases.enumerated() {

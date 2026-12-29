@@ -1043,11 +1043,11 @@ inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
 // Calibrated Liquid Glass Optical Helpers (macOS 26/27 Visual Parity)
 // ============================================================================
 
-fragment float4 uiSurfaceFragment(
-    UIVertexOut in [[stage_in]],
-    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
-    texture2d<float> glassMipTex [[texture(0)]],
-    texture2d<float> sceneTex [[texture(1)]]
+inline float4 evaluateShowcaseUISurface(
+    UIVertexOut in,
+    constant LiquidFieldUniforms& liquidField,
+    texture2d<float> glassMipTex,
+    texture2d<float> sceneTex
 ) {
     if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
@@ -2823,6 +2823,35 @@ fragment float4 uiSurfaceFragment(
     return float4(rgb, alpha * shapeMask * opacity);
 }
 
+fragment float4 uiSurfaceFragment(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]]
+) {
+    return evaluateShowcaseUISurface(in, liquidField, glassMipTex, sceneTex);
+}
+
+fragment float4 uiSurfaceFragmentPlusLighter(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, liquidField, glassMipTex, sceneTex), dst, false);
+}
+
+fragment float4 uiSurfaceFragmentPlusDarker(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, liquidField, glassMipTex, sceneTex), dst, true);
+}
+
 // ============================================================================
 // Pass 3C: Retina CoreText, SF Symbols & Full-Color Emoji Atlas Renderer
 // ============================================================================
@@ -2949,9 +2978,9 @@ vertex GlyphVertexOut glyphQuadVertex(
     return out;
 }
 
-fragment float4 glyphQuadFragment(
-    GlyphVertexOut in [[stage_in]],
-    texture2d<float> atlasTex [[texture(0)]]
+inline float4 evaluateShowcaseGlyphQuad(
+    GlyphVertexOut in,
+    texture2d<float> atlasTex
 ) {
     if (isClippedDual(in.position.xy, in.localPixelPos, in.clipRect)) {
         discard_fragment();
@@ -3028,6 +3057,29 @@ fragment float4 glyphQuadFragment(
         if (a <= 0.002) discard_fragment();
         return float4(in.color.rgb, a);
     }
+}
+
+fragment float4 glyphQuadFragment(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]]
+) {
+    return evaluateShowcaseGlyphQuad(in, atlasTex);
+}
+
+fragment float4 glyphQuadFragmentPlusLighter(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateShowcaseGlyphQuad(in, atlasTex), dst, false);
+}
+
+fragment float4 glyphQuadFragmentPlusDarker(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateShowcaseGlyphQuad(in, atlasTex), dst, true);
 }
 """#
 
