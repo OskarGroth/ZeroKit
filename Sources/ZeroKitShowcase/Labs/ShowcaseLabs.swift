@@ -5,6 +5,7 @@ import Foundation
 import Metal
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
+import ZeroKitBlocks
 import ZeroKitMac
 import simd
 

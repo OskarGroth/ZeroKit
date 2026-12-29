@@ -7,6 +7,7 @@ import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 @_spi(ZeroKitGPU) @testable import ZeroKitShowcaseKit
 import simd
 
@@ -199,9 +200,9 @@ final class ZeroKitTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let standaloneBlocks = [
-            "Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
-            "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
-            "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift",
+            "Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
+            "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
+            "Sources/ZeroKitBlocks/TradingChartBlueprint.swift",
             "Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift",
             "Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift",
             "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift",
@@ -224,9 +225,9 @@ final class ZeroKitTests: XCTestCase {
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
         if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
-            for rel in ["Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
-                        "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
-                        "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift"] {
+            for rel in ["Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
+                        "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
+                        "Sources/ZeroKitBlocks/TradingChartBlueprint.swift"] {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
                 proc.arguments = [

@@ -256,7 +256,7 @@ extension ZeroKitCLI {
     ]
 
     static func discoverBlocks() -> [(name: String, url: URL, meta: BlueprintMeta)] {
-        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Blocks")
+        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitBlocks")
         guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
             return []
         }

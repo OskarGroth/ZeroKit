@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 import ZeroKitShowcaseKit
 
 // MARK: - CLI Utilities (Headless PNG Export, --benchmark, --capture-dir, --verify-ax)

@@ -5,6 +5,7 @@ import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
 @testable import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd

@@ -690,8 +690,8 @@ public final class TerminalBlueprint {
             emulator.feed("}\r\n\u{1B}]133;D;0\u{07}")
             emulator.feed("\u{1B}]133;A\u{07}\u{1B}[1;36m~/ZeroKit\u{1B}[0m \u{1B}[32m$\u{1B}[0m git status -sb\r\n\u{1B}]133;C\u{07}")
             emulator.feed("\u{1B}[1;34m## main...origin/main\u{1B}[0m\r\n")
-            emulator.feed("\u{1B}[32mA\u{1B}[0m  Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift\r\n")
-            emulator.feed("\u{1B}[32mA\u{1B}[0m  Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift\r\n\u{1B}]133;D;0\u{07}")
+            emulator.feed("\u{1B}[32mA\u{1B}[0m  Sources/ZeroKitBlocks/DiffViewerBlueprint.swift\r\n")
+            emulator.feed("\u{1B}[32mA\u{1B}[0m  Sources/ZeroKitBlocks/TerminalBlueprint.swift\r\n\u{1B}]133;D;0\u{07}")
             emulator.feed("\u{1B}[2mType a command (help, ls, colors, swift test, clear) and press Return.\u{1B}[0m\r\n")
             emitPrompt()
         }

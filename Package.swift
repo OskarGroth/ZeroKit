@@ -64,6 +64,13 @@ let package = Package(
             path: "Sources/ZeroKitUI",
             exclude: ["README.md"]
         ),
+        // Internal copy-and-own Blocks target (scaffolded via `zerokit add` / `zerokit init`;
+        // compiled here for Showcase, iOS Showcase, and unit tests, NOT exported as a library product).
+        .target(
+            name: "ZeroKitBlocks",
+            dependencies: ["ZeroKitCore", "ZeroKitUI"],
+            path: "Sources/ZeroKitBlocks"
+        ),
         .target(
             name: "ZeroKitTestKit",
             dependencies: [
@@ -74,7 +81,7 @@ let package = Package(
         ),
         .target(
             name: "ZeroKitShowcaseKit",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks"],
             path: "Sources/ZeroKitShowcase",
             exclude: [
                 "Resources/AppIcon.icns"
@@ -96,7 +103,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "ZeroKitShowcase",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitShowcaseKit"],
             path: "Sources/ZeroKitShowcaseApp",
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -115,7 +122,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZeroKitTests",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         )
     ],

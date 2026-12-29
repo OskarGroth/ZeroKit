@@ -4,6 +4,7 @@ import Foundation
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 import simd
 
 /// Interactive `shadcn/ui`-style Blueprints Gallery tab inside `ZeroKitShowcase`.

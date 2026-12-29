@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
+import ZeroKitUI
+#endif
 import simd
 
 /// Blueprint #16: Interactive `Components` (`shadcn/ui` for Metal) & `ZeroKitTypography` Gallery.
