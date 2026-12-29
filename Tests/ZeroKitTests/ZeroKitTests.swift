@@ -2390,12 +2390,18 @@ final class ZeroKitTests: XCTestCase {
         // 5. Dark Aqua mouseDown lightens controls; Light Aqua mouseDown darkens controls (exact macOS 27 rule!)
         let darkM = MacOSControlMetrics(isLight: false, isWindowActive: true)
         let lightM = MacOSControlMetrics(isLight: true, isWindowActive: true)
+        let darkBg: Float = 30.0 / 255.0
+        let lightBg: Float = 1.0
+        let darkSecRest = darkBg * (1 - darkM.controlFill.w) + darkM.controlFill.x * darkM.controlFill.w
+        let darkSecPress = darkBg * (1 - darkM.controlFillPressed.w) + darkM.controlFillPressed.x * darkM.controlFillPressed.w
+        let lightSecRest = lightBg * (1 - lightM.controlFill.w) + lightM.controlFill.x * lightM.controlFill.w
+        let lightSecPress = lightBg * (1 - lightM.controlFillPressed.w) + lightM.controlFillPressed.x * lightM.controlFillPressed.w
         XCTAssertGreaterThan(darkM.accentBluePressed.x, darkM.accentBlue.x, "Dark Aqua pressed Primary must lighten")
         XCTAssertGreaterThan(darkM.destructiveRedPressed.y, darkM.destructiveRed.y, "Dark Aqua pressed Delete must lighten")
-        XCTAssertGreaterThan(darkM.controlFillPressed.x, darkM.controlFill.x, "Dark Aqua pressed Secondary must lighten")
+        XCTAssertGreaterThan(darkSecPress, darkSecRest, "Dark Aqua pressed Secondary must lighten")
         XCTAssertLessThan(lightM.accentBluePressed.z, lightM.accentBlue.z, "Light Aqua pressed Primary must darken")
         XCTAssertLessThan(lightM.destructiveRedPressed.x, lightM.destructiveRed.x, "Light Aqua pressed Delete must darken")
-        XCTAssertLessThan(lightM.controlFillPressed.x, lightM.controlFill.x, "Light Aqua pressed Secondary must darken")
+        XCTAssertLessThan(lightSecPress, lightSecRest, "Light Aqua pressed Secondary must darken")
 
         // 6. Controls lab rests at 0 Hz idle by default (spinner paused)
         XCTAssertFalse(ctrl.lab11Controls.step(dt: 1.0 / 60.0), "Controls lab must rest at 0 Hz idle until interacted with")

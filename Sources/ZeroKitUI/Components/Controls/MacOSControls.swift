@@ -217,9 +217,11 @@ public struct MacOSControlMetrics: Sendable {
                 ? OKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.03)
                 : OKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.025)
         }
+        // Translucent semantic fills (matching macOS 27 NSColor) composite naturally over BOTH
+        // window chrome (#1E1E1E / #ECECEC) AND elevated/grouped cards (`surfaceElevated` / #FFFFFF).
         return isLight
-            ? SIMD4<Float>(227.0 / 255.0, 227.0 / 255.0, 229.0 / 255.0, 1.0)
-            : SIMD4<Float>(47.0 / 255.0, 47.0 / 255.0, 48.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.055)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.085)
     }
 
     public var controlFillPressed: SIMD4<Float> {
@@ -228,8 +230,8 @@ public struct MacOSControlMetrics: Sendable {
             return OKLab.shiftLightness(controlFill, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
-            ? SIMD4<Float>(205.0 / 255.0, 205.0 / 255.0, 207.0 / 255.0, 1.0)
-            : SIMD4<Float>(67.0 / 255.0, 67.0 / 255.0, 68.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.110)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.168)
     }
 
     public var controlFillDisabled: SIMD4<Float> {
@@ -241,8 +243,8 @@ public struct MacOSControlMetrics: Sendable {
             return OKLab.shiftLightness(controlFill, deltaL: isLight ? 0.03 : -0.03)
         }
         return isLight
-            ? SIMD4<Float>(235.0 / 255.0, 235.0 / 255.0, 237.0 / 255.0, 1.0)
-            : SIMD4<Float>(38.0 / 255.0, 38.0 / 255.0, 39.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.030)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.042)
     }
 
     public var trackOff: SIMD4<Float> {
@@ -253,8 +255,8 @@ public struct MacOSControlMetrics: Sendable {
                 : OKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.04)
         }
         return isLight
-            ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
-            : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.075)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.105)
     }
 
     public var trackOffPressed: SIMD4<Float> {
@@ -263,8 +265,8 @@ public struct MacOSControlMetrics: Sendable {
             return OKLab.shiftLightness(trackOff, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
-            ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 202.0 / 255.0, 1.0)
-            : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 73.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.135)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.185)
     }
 
     public var switchTrackOn: SIMD4<Float> {
@@ -302,8 +304,8 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.switchTrackOff { return explicit }
         if palette != nil { return trackOff }
         return isLight
-            ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
-            : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.095)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.135)
     }
 
     public var switchTrackOffPressed: SIMD4<Float> {
@@ -312,8 +314,8 @@ public struct MacOSControlMetrics: Sendable {
             return OKLab.shiftLightness(switchTrackOff, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
-            ? SIMD4<Float>(197.0 / 255.0, 197.0 / 255.0, 199.0 / 255.0, 1.0)
-            : SIMD4<Float>(71.0 / 255.0, 71.0 / 255.0, 72.0 / 255.0, 1.0)
+            ? SIMD4<Float>(0.0, 0.0, 0.0, 0.155)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.195)
     }
 
     /// Resting knob/thumb fill for switches and sliders.
@@ -344,7 +346,7 @@ public struct MacOSControlMetrics: Sendable {
         }
         return isLight
             ? controlFill
-            : SIMD4<Float>(58.0 / 255.0, 58.0 / 255.0, 61.0 / 255.0, 1.0)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.115)
     }
 
     public var popUpFillOpen: SIMD4<Float> {
@@ -354,14 +356,14 @@ public struct MacOSControlMetrics: Sendable {
         }
         return isLight
             ? controlFillPressed
-            : SIMD4<Float>(76.0 / 255.0, 76.0 / 255.0, 79.0 / 255.0, 1.0)
+            : SIMD4<Float>(1.0, 1.0, 1.0, 0.190)
     }
 
     public var popUpBorder: SIMD4<Float> {
         if increaseContrast { return highContrastBorder }
         if let explicit = surfaces?.popUpBorder { return explicit }
         if let pal = palette { return pal.border }
-        return isLight ? SIMD4<Float>(0, 0, 0, 0.12) : SIMD4<Float>(1, 1, 1, 0.18)
+        return isLight ? SIMD4<Float>(0, 0, 0, 0.065) : SIMD4<Float>(1, 1, 1, 0.14)
     }
 
     public var inactiveSelectedFill: SIMD4<Float> {
@@ -677,7 +679,12 @@ public extension RenderContext {
 
         let onTrackCol = isEnabled ? (isPressed ? m.switchTrackOnPressed : m.switchTrackOn) : m.accentBlueDisabled
         let offTrackCol = isEnabled ? (isPressed ? m.switchTrackOffPressed : m.switchTrackOff) : m.controlFillDisabled
-        let trackCol = onTrackCol * p + offTrackCol * (1.0 - p)
+        // Premultiplied-alpha crossfade so translucent offTrackCol -> opaque onTrackCol transitions cleanly without white flash.
+        let premulOn = SIMD3<Float>(onTrackCol.x, onTrackCol.y, onTrackCol.z) * onTrackCol.w
+        let premulOff = SIMD3<Float>(offTrackCol.x, offTrackCol.y, offTrackCol.z) * offTrackCol.w
+        let outA = onTrackCol.w * p + offTrackCol.w * (1.0 - p)
+        let outRGB = outA > 1e-4 ? (premulOn * p + premulOff * (1.0 - p)) / outA : SIMD3<Float>(0, 0, 0)
+        let trackCol = SIMD4<Float>(outRGB.x, outRGB.y, outRGB.z, outA)
         addRect(trackRect, radiusPt: 12.0, fill: trackCol, border: m.highContrastBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
         // Differentiate Without Color / macOS On-Off Labels (`|` inside left when ON, `○` inside right when OFF)
@@ -895,8 +902,15 @@ public extension RenderContext {
 
         if isSelected {
             let dotRect = CGRect(x: circleRect.midX - 3.0, y: circleRect.midY - 3.0, width: 6.0, height: 6.0)
-            let fg = m.foregroundColor(on: fill)
-            let dotCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? 1.0 : 0.6)
+            let dotCol: SIMD4<Float>
+            if !isEnabled {
+                dotCol = m.labelDisabled
+            } else if !isWindowActive && isLightMode {
+                dotCol = m.labelPrimary
+            } else {
+                let fg = m.foregroundColor(on: fill)
+                dotCol = SIMD4<Float>(fg.x, fg.y, fg.z, 1.0)
+            }
             addRect(dotRect, radiusPt: 3.0, fill: dotCol, clipPt: clipPt, layer: layer)
         }
 

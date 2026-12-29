@@ -67,7 +67,8 @@ public enum ButtonAtom {
             textColor = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
         case .ghost:
             if isHovered || isPressed {
-                let fill = SIMD4<Float>(pal.surfaceSubtle.x, pal.surfaceSubtle.y, pal.surfaceSubtle.z, (isPressed ? 0.85 : 0.55) * alphaMul)
+                let baseA: Float = pal.surfaceSubtle.w < 0.5 ? (isPressed ? 0.14 : 0.08) : (isPressed ? 0.85 : 0.55)
+                let fill = SIMD4<Float>(pal.surfaceSubtle.x, pal.surfaceSubtle.y, pal.surfaceSubtle.z, baseA * alphaMul)
                 ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
             }
             textColor = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
