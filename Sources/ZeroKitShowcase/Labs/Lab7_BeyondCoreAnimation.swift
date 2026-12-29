@@ -899,7 +899,7 @@ public final class BeyondCoreAnimationLab {
             ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 4), radiusPt: 2, fill: ctx.palette.accent, layer: .glassChrome)
             let knobX = trackR.minX + fillW
             ctx.addRect(CGRect(x: knobX - 6.5, y: sliderBox.midY - 6.5, width: 13, height: 13), radiusPt: 6.5, fill: SIMD4<Float>(1, 1, 1, 0.96), border: ctx.palette.borderStrong, borderWidthPt: 0.75, layer: .glassChrome)
-            ctx.registerHit(HitRegion(id: "lab7_frost_slider", rectPt: frostSliderRect, zOrder: 62, role: .button, label: "Glass Frost Opacity"))
+            ctx.registerHit(HitRegion(id: "lab7_frost_slider", rectPt: frostSliderRect, zOrder: 62, role: .slider, label: "Glass Frost Opacity", numericValue: Double(liquidFrost), numericRange: 0...1))
         } else {
             frostSliderRect = .zero
         }

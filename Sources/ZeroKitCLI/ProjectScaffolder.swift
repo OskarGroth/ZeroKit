@@ -58,7 +58,7 @@ extension ZeroKitCLI {
         }
 
         guard positional.count == 2 else {
-            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--block <Name|Slug>] [--theme <apple|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
+            fputs("Usage: swift run zerokit init <AppName> <DestDir> [--template <window|menubar>] [--block <Name|Slug>] [--theme <apple|monochrome|graphite|editorial|midnightOLED|highContrast>] [--platform <macos|ios|both>] [--remote [--ref <branch|semver>]] [--zeroKitPath <Path>] [--force]\n", stderr)
             return 2
         }
 
@@ -117,6 +117,8 @@ extension ZeroKitCLI {
 
         let validThemes: [String: String] = [
             "apple": ".apple",
+            "monochrome": ".monochrome",
+            "mono": ".monochrome",
             "graphite": ".graphite",
             "editorial": ".editorial",
             "midnightoled": ".midnightOLED",
@@ -147,7 +149,7 @@ extension ZeroKitCLI {
             "teal": ".pacificTeal"
         ]
         guard let themeExpr = validThemes[themeArg.lowercased()] else {
-            fputs("Invalid --theme '\(themeArg)'. Choose: apple, graphite, editorial, midnightOLED, highContrast, irisPurple, sakuraPink, crimsonRed, amberOrange, solarGold, emeraldGreen, pacificTeal.\n", stderr)
+            fputs("Invalid --theme '\(themeArg)'. Choose: apple, monochrome, graphite, editorial, midnightOLED, highContrast, irisPurple, sakuraPink, crimsonRed, amberOrange, solarGold, emeraldGreen, pacificTeal.\n", stderr)
             return 2
         }
 
@@ -629,8 +631,8 @@ extension ZeroKitCLI {
                     func handleHorizontalScroll(zoneID: String, deltaX: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         chart.handleHorizontalScroll(deltaX: deltaX)
                     }
-                    func handlePinch(magnificationDelta: Float, pointerPt: CGPoint?) {
-                        chart.handlePinch(magnificationDelta: magnificationDelta, pointerPt: pointerPt ?? lastPointerPt)
+                    func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
+                        chart.handlePinch(magnificationDelta: magnificationDelta, pointerPt: lastPointerPt)
                     }
                     func handleKeyDown(_ event: KeyEvent) -> Bool { chart.handleKeyDown(event) }
                 }
@@ -917,16 +919,21 @@ extension ZeroKitCLI {
                         ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
                         let card = CGRect(x: 40, y: 40, width: min(440, viewportPt.width - 80), height: 186)
                         let r = ctx.themeRadius(18)
-                        ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
+                        ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                         ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
-                        ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+                        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+                        ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
 
                         let btn = CGRect(x: card.minX + 24, y: card.minY + 112, width: 148, height: 36)
                         let btnR = ctx.themeRadius(10)
                         let btnInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
                         ctx.addRect(btn, radiusPt: btnR, fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
-                        ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
+                        let btnLabel = "Increment"
+                        let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
+                        let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
+                        ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
                         ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
 
                         inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
@@ -1240,15 +1247,20 @@ extension ZeroKitCLI {
                     ctx.addRect(boundsPt, radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
                     let card = CGRect(x: boundsPt.minX + 24, y: boundsPt.minY + 24, width: min(440, max(200, boundsPt.width - 48)), height: 186)
                     let r = ctx.themeRadius(18)
-                    ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
+                    ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                     ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                    ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
-                    ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+                    let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                    let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+                    ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+                    ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
 
                     let btn = CGRect(x: card.minX + 22, y: card.minY + 110, width: 148, height: 36)
                     let btnInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
                     ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
-                    ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
+                    let btnLabel = "Increment"
+                    let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
+                    let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
+                    ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
                     ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
                 }
 
@@ -1460,13 +1472,19 @@ extension ZeroKitCLI {
                         ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
                         let card = CGRect(x: safeArea.left + 20, y: safeArea.top + 24, width: max(200, viewportPt.width - safeArea.left - safeArea.right - 40), height: 176)
                         let r = ctx.themeRadius(18)
+                        ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                         ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
-                        ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
+                        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+                        ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
                         let btn = CGRect(x: card.minX + 20, y: card.minY + 104, width: 148, height: 38)
                         let ink = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
                         ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, layer: .glassChrome)
-                        ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: ink, layer: .glassChrome)
+                        let btnLabel = "Increment"
+                        let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
+                        let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
+                        ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: ink, layer: .glassChrome)
                         ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
                     }
 

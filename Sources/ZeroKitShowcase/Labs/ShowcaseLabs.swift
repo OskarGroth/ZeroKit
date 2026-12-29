@@ -1051,15 +1051,16 @@ public final class ShowcaseController: ZeroKitPageController {
         let brandW: CGFloat = compactTop ? 38 : 92
         let brandRect = CGRect(x: winBounds.minX + 84, y: effBarY, width: brandW, height: effBarH)
         ctx.recordNamedRect("toolbar_brand_capsule", rectPt: brandRect)
+        let brandEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : ctx.eraProgress
         let brandEraYear: String = {
-            if eraProgress < 0.5 { return "1984" }
-            if eraProgress < 1.5 { return "1997" }
-            if eraProgress < 2.5 { return "2001" }
-            if eraProgress < 3.5 { return "2007" }
-            if eraProgress < 4.5 { return "2014" }
+            if brandEra < 0.5 { return "1984" }
+            if brandEra < 1.5 { return "1997" }
+            if brandEra < 2.5 { return "2001" }
+            if brandEra < 3.5 { return "2007" }
+            if brandEra < 4.5 { return "2014" }
             return "2026"
         }()
-        let brandIconIsPixel = eraProgress < 1.5
+        let brandIconIsPixel = brandEra < 1.5
         let brandIconTex = ShowcasePhotoLibrary.shared.eraIconTexture(eraYear: brandEraYear, appKey: "zerokit", device: canvasView?.compositor.device)
 
         let glassIsLight = ctx.palette.isLight
@@ -3324,14 +3325,14 @@ public final class ShowcaseController: ZeroKitPageController {
             PaletteCommand(id: "cmd_tab_2", title: "Lists — 100k Feed, 100 MB Markdown & Resize Test", symbol: "list.bullet.rectangle", shortcut: "⌘2"),
             PaletteCommand(id: "cmd_tab_1", title: "Glass — Liquid Glass & Blind Test", symbol: "sparkles", shortcut: "⌘3"),
             PaletteCommand(id: "cmd_tab_6", title: "Motion — Liquid, Reflow, Swipe & Shatter", symbol: "drop.fill", shortcut: "⌘4"),
-            PaletteCommand(id: "cmd_tab_10", title: "Controls — 1:1 macOS 27 Metal vs. SwiftUI", symbol: "switch.2", shortcut: "⌘5"),
-            PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘6"),
-            PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘7"),
-            PaletteCommand(id: "cmd_tab_12", title: "Canvas — Infinite Whiteboard & GPU Wave Backdrop", symbol: "scribble.variable", shortcut: "⌘8"),
-            PaletteCommand(id: "cmd_tab_13", title: "Blueprints — Interactive shadcn Gallery (100k Table, Settings, Kanban)", symbol: "square.stack.3d.up", shortcut: ""),
+            PaletteCommand(id: "cmd_tab_12", title: "Canvas — Infinite Whiteboard & GPU Wave Backdrop", symbol: "scribble.variable", shortcut: "⌘5"),
+            PaletteCommand(id: "cmd_tab_13", title: "UI Kit — Native Controls, Atoms & Blueprints Gallery", symbol: "square.stack.3d.up", shortcut: "⌘6"),
+            PaletteCommand(id: "cmd_tab_3", title: "Text — Multilingual IME, RTL & VoiceOver", symbol: "character.cursor.ibeam", shortcut: "⌘7"),
+            PaletteCommand(id: "cmd_tab_11", title: "Time Machine — Interactive 40-Year macOS Desktop", symbol: "clock.arrow.circlepath", shortcut: "⌘8"),
+            PaletteCommand(id: "cmd_tab_4", title: "Agent — 0 Hz Idle, Click X-Ray & Headless Snapshot JSON", symbol: "bolt.batteryblock", shortcut: "⌘9"),
+            PaletteCommand(id: "cmd_tab_10", title: "UI Kit · Native Controls — 1:1 macOS 27 Metal vs. SwiftUI", symbol: "switch.2", shortcut: ""),
             PaletteCommand(id: "cmd_inspector", title: "Toggle Metal DevTools Inspector (Hit Boxes & Ghost-Click Alerts)", symbol: "viewfinder", shortcut: "⌥⌘I"),
-            PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: "⌘9"),
-            PaletteCommand(id: "cmd_tab_4", title: "Agent — 0 Hz Idle & Headless Snapshot JSON", symbol: "bolt.batteryblock", shortcut: ""),
+            PaletteCommand(id: "cmd_tab_9", title: "Agent — 3D Click X-Ray & Headless Verification", symbol: "square.3.layers.3d", shortcut: ""),
             PaletteCommand(id: "cmd_tab_8", title: "Interactive Code Diff", symbol: "rectangle.compress.vertical", shortcut: ""),
             PaletteCommand(id: "cmd_resize_test", title: "Run Live Window Resize Test", symbol: "arrow.up.left.and.arrow.down.right", shortcut: ""),
             PaletteCommand(id: "cmd_era", title: "40-Year Apple UI Era Time-Slider (1984 → 2026)", symbol: "clock.arrow.circlepath", shortcut: "⌘E"),
@@ -3628,7 +3629,8 @@ public final class ShowcaseController: ZeroKitPageController {
         let knobH: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 20 : 18)
         let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
         let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
-        if isDraggingEraScrubber && eraProgress > 4.5 {
+        let effKnobEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : eraProgress
+        if isDraggingEraScrubber && effKnobEra > 4.5 {
             // Era Scrubber sits on `.overlay` (post-sceneTex), so back the lifted glass knob with a soft
             // frosted capsule + attenuated clear glass lens (matching MacOSControls post-scene LiftLayer)
             // instead of opacity: 1.0 raw sceneTex refraction that punches a dark hole through the frosted bar.
@@ -3666,7 +3668,7 @@ public final class ShowcaseController: ZeroKitPageController {
             ctx.addSoftShadow(knobR, radiusPt: knobCornerR, sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30 * (1.0 - ksw.w84)), layer: .overlay)
             ctx.addRect(knobR, radiusPt: knobCornerR, fill: SIMD4<Float>(1, 1, 1, 0.98), border: ksw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : ctx.palette.borderStrong, borderWidthPt: ksw.w84 > 0.5 ? 1.25 : 0.75, layer: .overlay, materialTag: knobMat, bypassStyleTransform: ksw.w01 < 0.45)
         }
-        ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .button, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel))
+        ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .slider, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel, numericValue: Double(eraProgress), numericRange: 0...Double(AppleUIEra.maxProgress)))
     }
 
     private func startResizeTorture(allowSimultaneousScroll: Bool = false) {
@@ -4085,6 +4087,49 @@ public final class ShowcaseController: ZeroKitPageController {
         canvasView?.requestRender()
     }
 
+    private func toggleAppearance() {
+        guard let cv = canvasView else { return }
+        cv.followSystemAppearance = false
+        cv.isLightMode.toggle()
+        swiftUIModel.isLightMode = cv.isLightMode
+        hostWindow?.appearance = NSAppearance(named: cv.isLightMode ? .aqua : .darkAqua)
+        // Pair Dark Mode with glowing Tokyo Rain & Light Mode with airy Optical Caustics when on Glass!
+        if activeTab == .liquidGlassMedia && glassSceneIndex <= 1 {
+            glassSceneIndex = cv.isLightMode ? 1 : 0
+        }
+        syncSwiftUITwin()
+    }
+
+    private func toggleEraScrubber(forceOpen: Bool = false) {
+        if activeTab == .timeMachine {
+            let enableSync = forceOpen ? true : !(lab12TimeMachine.temporalVortexEnabled || showEraScrubber)
+            lab12TimeMachine.temporalVortexEnabled = enableSync
+            showEraScrubber = enableSync
+            if enableSync {
+                eraProgress = lab12TimeMachine.eraProgress
+            } else {
+                eraTour.isRunning = false
+                eraProgress = AppleUIEra.maxProgress
+            }
+        } else {
+            showEraScrubber = forceOpen ? true : !showEraScrubber
+            lab12TimeMachine.temporalVortexEnabled = showEraScrubber
+            if showEraScrubber {
+                lab12TimeMachine.eraProgress = eraProgress
+            } else {
+                eraTour.isRunning = false
+                eraProgress = AppleUIEra.maxProgress
+            }
+        }
+    }
+
+    private func closeEraScrubber() {
+        eraTour.isRunning = false
+        showEraScrubber = false
+        lab12TimeMachine.temporalVortexEnabled = false
+        eraProgress = AppleUIEra.maxProgress
+    }
+
     public func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
         if inspectorOverlay.isEnabled && !showCommandPalette && inspectorOverlay.handleAction(id: id, currentTheme: activeTheme) {
             lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
@@ -4117,30 +4162,11 @@ public final class ShowcaseController: ZeroKitPageController {
                 openCommandPalette()
             }
         case "btn_toggle_era":
-            if activeTab == .timeMachine {
-                let enableSync = !(lab12TimeMachine.temporalVortexEnabled || showEraScrubber)
-                lab12TimeMachine.temporalVortexEnabled = enableSync
-                showEraScrubber = enableSync
-                if enableSync {
-                    eraProgress = lab12TimeMachine.eraProgress
-                } else {
-                    eraTour.isRunning = false
-                    eraProgress = AppleUIEra.maxProgress
-                }
-            } else {
-                showEraScrubber.toggle()
-                lab12TimeMachine.temporalVortexEnabled = showEraScrubber
-                if showEraScrubber {
-                    lab12TimeMachine.eraProgress = eraProgress
-                } else {
-                    eraTour.isRunning = false
-                }
-            }
+            toggleEraScrubber()
         case "btn_era_tour":
             eraTour.toggle(currentEra: eraProgress)
         case "btn_era_close":
-            eraTour.isRunning = false
-            showEraScrubber = false
+            closeEraScrubber()
         case "btn_era_0": eraTour.isRunning = false; eraProgress = 0.0; lab12TimeMachine.eraProgress = 0.0
         case "btn_era_1": eraTour.isRunning = false; eraProgress = 1.0; lab12TimeMachine.eraProgress = 1.0
         case "btn_era_2": eraTour.isRunning = false; eraProgress = 2.0; lab12TimeMachine.eraProgress = 2.0
@@ -4148,16 +4174,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case "btn_era_4": eraTour.isRunning = false; eraProgress = 4.0; lab12TimeMachine.eraProgress = 4.0
         case "btn_era_5": eraTour.isRunning = false; eraProgress = 5.0; lab12TimeMachine.eraProgress = 5.0
         case "btn_toggle_theme":
-            if let cv = canvasView {
-                cv.followSystemAppearance = false
-                cv.isLightMode.toggle()
-                swiftUIModel.isLightMode = cv.isLightMode
-                hostWindow?.appearance = NSAppearance(named: cv.isLightMode ? .aqua : .darkAqua)
-                // Pair Dark Mode with glowing Tokyo Rain & Light Mode with airy Optical Caustics when on Glass!
-                if activeTab == .liquidGlassMedia && glassSceneIndex <= 1 {
-                    glassSceneIndex = cv.isLightMode ? 1 : 0
-                }
-            }
+            toggleAppearance()
         case "btn_toggle_hud", "btn_telemetry_pill":
             showTelemetryPopover.toggle()
             syncSwiftUITwin()
@@ -4382,13 +4399,10 @@ public final class ShowcaseController: ZeroKitPageController {
             if !isResizeTortureRunning { startResizeTorture() } else { stopResizeTorture(restoreFrame: true) }
         case "cmd_era":
             dismissCommandPalette()
-            showEraScrubber = true
+            toggleEraScrubber(forceOpen: true)
         case "cmd_theme":
             dismissCommandPalette()
-            canvasView?.followSystemAppearance = false
-            canvasView?.isLightMode.toggle()
-            swiftUIModel.isLightMode = canvasView?.isLightMode ?? false
-            syncSwiftUITwin()
+            toggleAppearance()
         case "cmd_hud":
             dismissCommandPalette()
             showTelemetryPopover.toggle()
@@ -4455,6 +4469,9 @@ public final class ShowcaseController: ZeroKitPageController {
                 return
             }
             if activeTab == .blueprints && lab15Blueprints.handleAction(id: id, modifiers: modifiers) {
+                return
+            }
+            if activeTab == .macOSControls && lab11Controls.handleAction(id: id) {
                 return
             }
             if activeTab == .timeMachine, lab12TimeMachine.handleAction(id: id, clickCount: clickCount) {
@@ -5161,29 +5178,23 @@ public final class ShowcaseController: ZeroKitPageController {
                 }
                 return true
             case "l":
-                canvasView?.followSystemAppearance = false
-                canvasView?.isLightMode.toggle()
-                swiftUIModel.isLightMode = canvasView?.isLightMode ?? false
-                if activeTab == .liquidGlassMedia && glassSceneIndex <= 1 {
-                    glassSceneIndex = (canvasView?.isLightMode ?? false) ? 1 : 0
-                }
+                toggleAppearance()
                 return true
             case "i":
                 showTelemetryPopover.toggle()
                 syncSwiftUITwin()
                 return true
             case "e":
-                showEraScrubber.toggle()
-                if !showEraScrubber { eraTour.isRunning = false }
+                toggleEraScrubber()
                 return true
             case "1": switchTab(.collectionGrid); return true
             case "2": switchTab(.virtualFeedPinch); return true
             case "3": switchTab(.liquidGlassMedia); return true
             case "4": switchTab(.beyondCoreAnimation); return true
-            case "5": switchTab(.macOSControls); return true
-            case "6": switchTab(.textImeAccessibility); return true
-            case "7": switchTab(.zipperDiff); return true
-            case "8": switchTab(.livingTextXRay); return true
+            case "5": switchTab(.infiniteCanvas); return true
+            case "6": switchTab(.blueprints); return true
+            case "7": switchTab(.textImeAccessibility); return true
+            case "8": switchTab(.timeMachine); return true
             case "9": switchTab(.idleAndAgent); return true
             case "f":
                 if showCommandPalette { return true }

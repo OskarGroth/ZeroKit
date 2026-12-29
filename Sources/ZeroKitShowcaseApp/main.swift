@@ -870,8 +870,10 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
                 case "glass": ctrl.activeTab = .liquidGlassMedia
                 case "motion": ctrl.activeTab = .beyondCoreAnimation
                 case "canvas": ctrl.activeTab = .infiniteCanvas
-                case "blueprints": ctrl.activeTab = .blueprints
-                case "controls", "uikit": ctrl.activeTab = .macOSControls
+                case "blueprints", "uikit": ctrl.activeTab = .blueprints
+                case "controls":
+                    ctrl.activeTab = .blueprints
+                    ctrl.lab15Blueprints.active = .controls
                 case "text": ctrl.activeTab = .textImeAccessibility
                 case "timemachine": ctrl.activeTab = .timeMachine
                 case "agent": ctrl.activeTab = .idleAndAgent
@@ -880,12 +882,14 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
             }
             if let scIdx = CommandLine.arguments.firstIndex(of: "--glass-scene"), scIdx + 1 < CommandLine.arguments.count,
                let scene = Int(CommandLine.arguments[scIdx + 1]) {
-                ctrl.glassSceneIndex = max(0, scene)
+                ctrl.glassSceneIndex = max(0, min(5, scene))
             }
             if CommandLine.arguments.contains("--light") {
+                canvas.followSystemAppearance = false
                 win.appearance = NSAppearance(named: .aqua)
                 canvas.isLightMode = true
             } else if CommandLine.arguments.contains("--dark") {
+                canvas.followSystemAppearance = false
                 win.appearance = NSAppearance(named: .darkAqua)
                 canvas.isLightMode = false
             }
@@ -1230,12 +1234,18 @@ private func runAgentInspect(args: [String]) throws {
             case "glass": controller.activeTab = .liquidGlassMedia
             case "motion": controller.activeTab = .beyondCoreAnimation
             case "canvas", "whiteboard", "tldraw": controller.activeTab = .infiniteCanvas
-            case "blueprints", "gallery", "shadcn": controller.activeTab = .blueprints
-            case "controls": controller.activeTab = .macOSControls
+            case "blueprints", "gallery", "shadcn", "uikit": controller.activeTab = .blueprints
+            case "controls":
+                controller.activeTab = .blueprints
+                controller.lab15Blueprints.active = .controls
             case "text": controller.activeTab = .textImeAccessibility
             case "timemachine", "time-machine": controller.activeTab = .timeMachine
             case "agent": controller.activeTab = .idleAndAgent
             default: throw AgentInspectError.invalidTab(tabName)
+            }
+            if let scIdx = CommandLine.arguments.firstIndex(of: "--glass-scene"), scIdx + 1 < CommandLine.arguments.count,
+               let scene = Int(CommandLine.arguments[scIdx + 1]) {
+                controller.glassSceneIndex = max(0, min(5, scene))
             }
 
             if !submodeName.isEmpty {
@@ -1258,6 +1268,20 @@ private func runAgentInspect(args: [String]) throws {
                     controller.lab14Canvas.gpuBackdropEnabled = true
                     controller.canvasGPUWave.time = 1.4
                     _ = controller.canvasGPUWave.warmUp(device: canvas.compositor.device)
+                case (.blueprints, "controls"):
+                    controller.lab15Blueprints.active = .controls
+                case (.blueprints, "components"), (.blueprints, "kit"):
+                    controller.lab15Blueprints.active = .components
+                case (.blueprints, "form-controls"), (.blueprints, "forms"):
+                    controller.lab15Blueprints.active = .formControls
+                case (.blueprints, "material-studio"), (.blueprints, "materials"):
+                    controller.lab15Blueprints.active = .materials
+                case (.blueprints, "trading-chart"), (.blueprints, "charts"):
+                    controller.lab15Blueprints.active = .charts
+                case (.blueprints, "diff-viewer"), (.blueprints, "diff"):
+                    controller.lab15Blueprints.active = .diffViewer
+                case (.blueprints, "terminal"):
+                    controller.lab15Blueprints.active = .terminal
                 case (.blueprints, "table"), (.blueprints, "data-table"):
                     controller.lab15Blueprints.active = .dataTable
                 case (.blueprints, "settings"), (.blueprints, "themes"):

@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
 import ZeroKitUI
+#endif
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #12: 100,000-Row Virtualized Multi-Column Data Table.

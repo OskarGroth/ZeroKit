@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
 import ZeroKitUI
+#endif
 import simd
 
 /// Compact OHLCV market/telemetry sample for dense GPU-instanced time-series visualization.

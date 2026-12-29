@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
 import ZeroKitUI
+#endif
 import simd
 
 // MARK: - Pure-Swift VT100 / xterm-256color / 24-bit TrueColor Terminal Emulator
