@@ -48,7 +48,7 @@ Use it either way:
 | 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration. |
 | 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag, double-click reset, and coalesced undo/redo. |
 
-## 16 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
+## 17 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
 
 Full-feature screen modules you can copy into an app (`swift run zerokit add <slug> <DestDir>`) or scaffold directly (`swift run zerokit init MyApp ./MyApp --block <slug>`):
 
@@ -70,6 +70,7 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 14 | **100k Real-Time Trading Chart** | `trading-chart` | `Sources/ZeroKitBlocks/TradingChartBlueprint.swift` | 100,000 OHLCV candles with 2-level exact min/max mip decimation (`SeriesDecimator`), GPU-instanced candles/volume, Mode 11 EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip. |
 | 15 | **Living Diff Viewer** | `diff-viewer` | `Sources/ZeroKitBlocks/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
 | 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
+| 17 | **Wet-Ink & Foil Stamp Studio** | `stamp-studio` | `Sources/ZeroKitBlocks/StampStudioBlueprint.swift` | Custom Metal `ShaderEffect` stamp book with 6 Apple-inspired commemorative stamps, wet-ink capillary bleed & drying gloss, Washi/Obsidian paper stocks, and gyro-reactive Champagne, Rose Gold, Silver & Holo Prism foil shimmer. |
 
 ## Streaming Utilities
 

@@ -254,6 +254,7 @@ extension ZeroKitCLI {
         "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "OKLab", "Theme", "RenderContext"]),
         "ComponentsGalleryBlueprint": ("components", "Interactive shadcn/ui-for-Metal gallery exercising all 8 Components controls + Typography (SF Pro/Mono/New York/Rounded, tnum, AttributedText links, multi-tone SF Symbols).", ["Components", "ControlStateStore", "FontRegistry", "AttributedText"]),
         "MaterialStudioBlueprint": ("material-studio", "Interactive programmable optical material studio with Control Center nested dual-rim modules, live blur/saturation/refraction/grain sliders, blend modes, and 120 Hz spring morphing.", ["SurfaceMaterial", "MaterialBlendMode", "SliderBehavior", "Mode 12"]),
+        "StampStudioBlueprint": ("stamp-studio", "Wet-ink & gyro-reactive metallic foil stamp book showcasing custom Metal ShaderEffect passes, 6 Apple-inspired commemorative stamps, capillary paper bleed, drying gloss, and Champagne/Rose/Silver/Holo foil shimmer.", ["ShaderEffect", "CompositorRenderHooks", "SliderBehavior", "CoreMotion Gyro"]),
         "TradingChartBlueprint": ("trading-chart", "100,000-candle real-time Metal trading chart with 2-level exact min/max mip decimation, GPU-instanced candles & volume, Mode 11 analytical EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip.", ["SeriesDecimator", "Spring1D", "Mode 11", "FontRegistry"]),
         "DiffViewerBlueprint": ("diff-viewer", "Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting, draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack.", ["DiffSyntaxHighlighter", "Mode 5 Bezier Ribbon", "Spring1D", "UndoStack"]),
         "TerminalBlueprint": ("terminal", "Pure-Metal VT100 / xterm-256color / 24-bit TrueColor terminal emulator with bounded ring scrollback, coalesced GPU cell runs, OSC 133 command blocks, and interactive command prompt.", ["ZeroKitTerminalEmulator", "ScrollAxisState", "RenderContext"])
@@ -571,7 +572,7 @@ extension ZeroKitCLI {
             return [
                 "Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift"
             ].map { root.appendingPathComponent($0) }
-        case "MaterialStudioBlueprint":
+        case "MaterialStudioBlueprint", "StampStudioBlueprint":
             let root = repoRootURL()
             return [
                 "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
