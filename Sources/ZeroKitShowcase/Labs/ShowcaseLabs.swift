@@ -1047,14 +1047,15 @@ public final class ShowcaseController: ZeroKitPageController {
         func drawModernTopCapsule(_ rect: CGRect, radiusPt: Float, opacity: Float) {
             let activeGlassOp = max(0, opacity - modernFlatW)
             if activeGlassOp > 0.01 {
-                // Calibrated 1:1 macOS 27 toolbar glass shadow (Light -3/255 whisper shadow; Dark subtle contact lift)
-                // and borderWidthPt: 0 so Mode 1's calibrated specular rim + 0.5pt outer bevel render without double-stroking.
+                // Calibrated 1:1 macOS 27.2 downward hollow shadow on .glassChrome (zero smudging behind glass)
+                // and borderWidthPt: 0 so Mode 1's calibrated HDR specular rim + 0.5pt outer bevel render cleanly.
                 ctx.addSoftShadow(
                     rect,
                     radiusPt: radiusPt,
-                    sigmaPt: 8.0,
-                    offsetYPt: 3.0,
-                    color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.032 : 0.08) * activeGlassOp),
+                    sigmaPt: 4.5,
+                    offsetYPt: 6.5,
+                    color: SIMD4<Float>(0, 0, 0, (glassIsLight ? 0.036 : 0.14) * activeGlassOp),
+                    occluderOpaque: true,
                     layer: .glassChrome
                 )
                 ctx.addLiquidGlass(
@@ -1557,7 +1558,7 @@ public final class ShowcaseController: ZeroKitPageController {
             let flatBord = ctx.increaseContrast ? ctx.palette.borderStrong : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
             ctx.addRect(stripRect, radiusPt: 18, fill: flatFill, border: flatBord, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
         } else {
-            ctx.addSoftShadow(stripRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.032 : 0.08), layer: .glassChrome)
+            ctx.addSoftShadow(stripRect, radiusPt: 18, sigmaPt: 4.5, offsetYPt: 6.5, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.036 : 0.14), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(stripRect, radiusPt: 18, border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0, layer: .glassChrome)
         }
 
@@ -2108,8 +2109,17 @@ public final class ShowcaseController: ZeroKitPageController {
 
             ctx.drawSymbol("sparkles", centerXPt: Float(deckRect.minX + 26), centerYPt: Float(deckRect.minY + 29), pointSize: 15, role: .semibold, color: primaryCol, layer: .glassChrome, vibrancy: primaryVib)
             ctx.drawText(deckTitle, xPt: Float(deckRect.minX + 42), yPt: Float(deckRect.minY + 20), role: .semibold, sizePt: 15, color: primaryCol, maxWidthPt: deckRect.width - 175, layer: .glassChrome, vibrancy: primaryVib)
-            let badgeW = Float(ctx.atlas.measureWidth(text: badgeTxt, role: .semibold, sizePt: 10)) + 16
-            ctx.badge(text: badgeTxt, xPt: Float(deckRect.maxX) - badgeW - 18, yPt: Float(deckRect.minY + 18), color: badgeCol, fontSizePt: 10, layer: .glassChrome)
+            let badgeW = Float(ctx.atlas.measureWidth(text: badgeTxt, role: .semibold, sizePt: 10)) + 18
+            let badgeRect = CGRect(x: deckRect.maxX - CGFloat(badgeW) - 18, y: deckRect.minY + 18, width: CGFloat(badgeW), height: 20)
+            ctx.addRect(
+                badgeRect,
+                radiusPt: 10,
+                fill: SIMD4<Float>(badgeCol.x, badgeCol.y, badgeCol.z, 0.15),
+                border: SIMD4<Float>(badgeCol.x, badgeCol.y, badgeCol.z, 0.22),
+                borderWidthPt: 0.5,
+                layer: .glassChrome
+            )
+            ctx.drawText(badgeTxt, xPt: Float(badgeRect.minX + 9), yPt: Float(badgeRect.minY + 4), role: .semibold, sizePt: 10, color: badgeCol, layer: .glassChrome)
 
             let descLines = ctx.atlas.wrapLines(text: deckDesc, role: .regular, sizePt: 12, maxWidthPt: deckRect.width - 40, maxLines: 3)
             for (li, wline) in descLines.enumerated() {
@@ -3423,14 +3433,22 @@ public final class ShowcaseController: ZeroKitPageController {
             height: barH
         )
         eraBarRect = barR
-        ctx.addSoftShadow(barR, radiusPt: 24, sigmaPt: 22, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.46), layer: .overlay)
-        ctx.addLiquidGlass(barR, radiusPt: 24, layer: .overlay)
+        let barRadius = Float(barH * 0.5)
+        let ksw = AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS)
+        let isModernScrub = ctx.lockModernChrome || eraProgress >= AppleUIEra.identityThreshold
+        let isSnowScrub = !ctx.lockModernChrome && ksw.w07 > 0.45 && ksw.w07 > ksw.w14
+        let isYosScrub = !ctx.lockModernChrome && ksw.w14 > 0.45 && ksw.w14 >= ksw.w07
+        ctx.addSoftShadow(barR, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), occluderOpaque: isModernScrub, layer: .overlay)
+        ctx.addLiquidGlass(
+            barR,
+            radiusPt: barRadius,
+            border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero,
+            borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0,
+            layer: .overlay
+        )
         ctx.registerHit(HitRegion(id: "era_bar_bg", rectPt: barR, zOrder: 150, role: .group, label: "40-Year Apple UI Era Time-Slider"))
 
         // Left: Auto-Tour play/stop button
-        let ksw = AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS)
-        let isSnowScrub = !ctx.lockModernChrome && ksw.w07 > 0.45 && ksw.w07 > ksw.w14
-        let isYosScrub = !ctx.lockModernChrome && ksw.w14 > 0.45 && ksw.w14 >= ksw.w07
         let tourW: CGFloat = compact ? 34 : 78
         let tourH: CGFloat = (isSnowScrub || isYosScrub) ? 24 : 30
         let tourBtnR = CGRect(x: barR.minX + 10, y: barR.midY - tourH * 0.5, width: tourW, height: tourH)
@@ -3439,12 +3457,13 @@ public final class ShowcaseController: ZeroKitPageController {
             rect: tourBtnR,
             label: compact ? "" : (eraTour.isRunning ? "Stop" : "Tour"),
             symbol: eraTour.isRunning ? "stop.fill" : "play.fill",
-            style: eraTour.isRunning ? .accent : ((isSnowScrub || isYosScrub) ? .subtle : .primary),
+            style: eraTour.isRunning ? .accent : (isModernScrub ? .glass : ((isSnowScrub || isYosScrub) ? .subtle : .primary)),
             isSelected: eraTour.isRunning,
             isHovered: hoveredID == "btn_era_tour",
             accessibilityLabel: eraTour.isRunning ? "Stop Era Tour" : "Play 40-Year Era Tour",
             fontSizePt: 11.5,
             radiusPt: isSnowScrub ? Float(3.5) : (isYosScrub ? Float(4.0) : Float(15.0)),
+            isNestedGlass: isModernScrub && !eraTour.isRunning,
             layer: .overlay,
             zOrder: 165
         )
@@ -3456,11 +3475,12 @@ public final class ShowcaseController: ZeroKitPageController {
             rect: closeBtnR,
             label: "",
             symbol: "xmark",
-            style: .subtle,
+            style: isModernScrub ? .glass : .subtle,
             isHovered: hoveredID == "btn_era_close",
             accessibilityLabel: "Close Era Time-Slider",
             fontSizePt: 11,
             radiusPt: isSnowScrub ? 3.5 : 14,
+            isNestedGlass: isModernScrub,
             layer: .overlay,
             zOrder: 165
         )

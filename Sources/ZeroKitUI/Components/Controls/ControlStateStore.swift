@@ -7,7 +7,25 @@ import ZeroKitCore
 /// Keeps spring animations (switch travel, LiftLayer glass lens inflation, segmented indicators, disclosure cards)
 /// decoupled from draw calls while guaranteeing true `0 Hz` idle settle once all springs rest.
 public final class ControlStateStore {
+    private struct RegisteredSwitch {
+        var trackRect: CGRect
+        var clipRect: CGRect?
+        var isOn: Bool
+        var isEnabled: Bool
+    }
+
+    private struct ActiveSwitchDrag {
+        let id: String
+        let trackRect: CGRect
+        let startX: CGFloat
+        let startOn: Bool
+        var progress: Float
+        var moved: Bool
+    }
+
     private var springs: [String: Spring1D] = [:]
+    private var switches: [String: RegisteredSwitch] = [:]
+    private var activeSwitchDrag: ActiveSwitchDrag? = nil
 
     public init() {}
 
@@ -69,8 +87,94 @@ public final class ControlStateStore {
         return initial.value
     }
 
+    /// Clears registered switch hit rects at the start of each frame before re-emitting visible switches.
+    /// Does not cancel an active in-progress switch drag.
+    public func clearSwitchGeometry() {
+        switches.removeAll(keepingCapacity: true)
+    }
+
+    /// Registers the rendered track rect for a macOS 27 toggle switch so `handleSwitchPointerDown/Drag/Up`
+    /// can drive smooth thumb dragging and `LiftLayer` clear Liquid Glass lens inflation automatically.
+    public func registerSwitchGeometry(
+        id: String,
+        trackRect: CGRect,
+        isOn: Bool,
+        isEnabled: Bool,
+        clipRect: CGRect? = nil
+    ) {
+        switches[id] = RegisteredSwitch(trackRect: trackRect, clipRect: clipRect, isOn: isOn, isEnabled: isEnabled)
+    }
+
+    /// `true` while the user is actively pressing or dragging any registered toggle switch (or a specific `id`).
+    public func isDraggingSwitch(id: String? = nil) -> Bool {
+        guard let drag = activeSwitchDrag else { return false }
+        return id == nil || drag.id == id
+    }
+
+    /// Begins pressing/dragging a registered toggle switch if `pointPt` hits its track; returns `true` when claimed.
+    @discardableResult
+    public func handleSwitchPointerDown(at pointPt: CGPoint) -> Bool {
+        for (id, info) in switches {
+            guard info.isEnabled else { continue }
+            let hit = info.trackRect.insetBy(dx: -4, dy: -4)
+            let clipped = info.clipRect.map { hit.intersection($0) } ?? hit
+            guard !clipped.isEmpty, clipped.contains(pointPt) else { continue }
+            activeSwitchDrag = ActiveSwitchDrag(
+                id: id,
+                trackRect: info.trackRect,
+                startX: pointPt.x,
+                startOn: info.isOn,
+                progress: info.isOn ? 1.0 : 0.0,
+                moved: false
+            )
+            return true
+        }
+        return false
+    }
+
+    /// Updates the active dragged toggle switch's live thumb progress; returns `true` while a switch drag is active.
+    @discardableResult
+    public func handleSwitchPointerDrag(to pointPt: CGPoint) -> Bool {
+        guard var drag = activeSwitchDrag else { return false }
+        if abs(pointPt.x - drag.startX) > 3.0 {
+            drag.moved = true
+        }
+        if drag.moved {
+            let travel = max(1.0, drag.trackRect.width - 36.0)
+            let base: Float = drag.startOn ? 1.0 : 0.0
+            let delta = Float((pointPt.x - drag.startX) / travel)
+            drag.progress = max(0.0, min(1.0, base + delta))
+            snap(id: "__zk_switch_\(drag.id)", to: drag.progress)
+        }
+        activeSwitchDrag = drag
+        return true
+    }
+
+    /// Ends the active switch press/drag and returns `(id, newValue)` when a switch was being tracked.
+    /// Tap without dragging toggles `!startOn`; dragging commits `progress >= 0.5`.
+    @discardableResult
+    public func handleSwitchPointerUp(cancelled: Bool = false) -> (id: String, newValue: Bool)? {
+        guard let drag = activeSwitchDrag else { return nil }
+        activeSwitchDrag = nil
+        guard !cancelled, let info = switches[drag.id], info.isEnabled else {
+            return nil
+        }
+        let nextValue = drag.moved ? (drag.progress >= 0.5) : !drag.startOn
+        // Seed switch spring at the exact current thumb position so it settles smoothly to nextValue
+        if var sp = springs["__zk_switch_\(drag.id)"] {
+            sp.value = drag.progress
+            sp.velocity = 0
+            sp.target = nextValue ? 1.0 : 0.0
+            springs["__zk_switch_\(drag.id)"] = sp
+        }
+        return (drag.id, nextValue)
+    }
+
     /// Resolves (or lazily seeds) the live `[0, 1]` macOS 27 toggle switch travel spring for `id`.
     public func resolveSwitchProgress(id: String, isOn: Bool, reduceMotion: Bool = false) -> Float {
+        if let drag = activeSwitchDrag, drag.id == id {
+            return drag.progress
+        }
         let val = spring(
             id: "__zk_switch_\(id)",
             target: isOn ? 1.0 : 0.0,
@@ -84,9 +188,10 @@ public final class ControlStateStore {
 
     /// Resolves (or lazily seeds) the live `[0, 1]` `LiftLayer` glass-lens inflation spring for `id`.
     public func resolveLift(id: String, isLifted: Bool, reduceMotion: Bool = false) -> Float {
+        let activeLift = isLifted || (activeSwitchDrag?.id == id)
         let val = spring(
             id: "__zk_lift_\(id)",
-            target: isLifted ? 1.0 : 0.0,
+            target: activeLift ? 1.0 : 0.0,
             response: 0.18,
             dampingFraction: 0.86,
             epsilon: 0.003,
@@ -108,10 +213,15 @@ public final class ControlStateStore {
         springs.removeValue(forKey: id)
         springs.removeValue(forKey: "__zk_switch_\(id)")
         springs.removeValue(forKey: "__zk_lift_\(id)")
+        switches.removeValue(forKey: id)
+        if activeSwitchDrag?.id == id {
+            activeSwitchDrag = nil
+        }
     }
 
     /// Drops any spring keys not present in `activeKeys` to keep dynamic lists memory-bounded.
     public func prune(keeping activeKeys: Set<String>) {
+        switches = switches.filter { activeKeys.contains($0.key) }
         springs = springs.filter { key, _ in
             if activeKeys.contains(key) { return true }
             if key.hasPrefix("__zk_switch_") {
@@ -159,6 +269,8 @@ public final class ControlStateStore {
     /// Removes all stored animation state.
     public func reset() {
         springs.removeAll(keepingCapacity: true)
+        switches.removeAll(keepingCapacity: true)
+        activeSwitchDrag = nil
     }
 }
 

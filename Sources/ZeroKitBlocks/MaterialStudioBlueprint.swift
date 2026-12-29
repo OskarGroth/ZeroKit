@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
+import ZeroKitUI
+#endif
 import simd
 
 /// Copy-and-own Pure-`ZeroKitCore` Blueprint: Programmable Optical Material Studio (`zerokit add material-studio`).
@@ -59,6 +62,7 @@ public final class MaterialStudioBlueprint {
     private var previousPreset: Preset = .controlCenter
     private var lastIsLight: Bool = false
     private var sliderTracks: [String: CGRect] = [:]
+    public let controlState = ControlStateStore()
 
     public init() {}
 
@@ -78,11 +82,12 @@ public final class MaterialStudioBlueprint {
     }
 
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        let liftActive = controlState.step(dt: dt, reduceMotion: reduceMotion)
         if reduceMotion {
             morphSpring.snap(to: 1)
-            return false
+            return liftActive
         }
-        return morphSpring.step(dt: dt)
+        return morphSpring.step(dt: dt) || liftActive
     }
 
     public func activeMaterial(isLight: Bool) -> SurfaceMaterial {
@@ -332,32 +337,19 @@ public final class MaterialStudioBlueprint {
         focused: Bool,
         clipPt: CGRect
     ) -> CGRect {
-        let pal = ctx.palette
-        let valW = ctx.measureWidth(valueText, role: .mono, sizePt: 11)
-        ctx.drawText(label, xPt: Float(rectPt.minX), yPt: Float(rectPt.minY + 2), role: .medium, sizePt: 12, color: pal.textPrimary, maxWidthPt: max(20, rectPt.width - valW - 8), clipPt: clipPt, layer: .cards, applyTextScale: true)
-        ctx.drawText(valueText, xPt: Float(rectPt.maxX - valW), yPt: Float(rectPt.minY + 2), role: .mono, sizePt: 11, color: pal.textSecondary, clipPt: clipPt, layer: .cards, applyTextScale: true)
-
-        let trackRect = CGRect(x: rectPt.minX, y: rectPt.maxY - 14, width: rectPt.width, height: 6)
-        ctx.addRect(trackRect, radiusPt: 3, fill: pal.isLight ? SIMD4(0, 0, 0, 0.12) : SIMD4(1, 1, 1, 0.14), clipPt: clipPt, layer: .cards)
-        let knobRect = behavior.knobRect(in: trackRect, knobHeightPt: 16)
-        let fillRect = CGRect(x: trackRect.minX, y: trackRect.minY, width: min(trackRect.width, max(6, knobRect.midX - trackRect.minX)), height: 6)
-        ctx.addRect(fillRect, radiusPt: 3, fill: pal.accent, clipPt: clipPt, layer: .cards)
-        ctx.addSoftShadow(knobRect, radiusPt: 8, sigmaPt: behavior.isDragging ? 6 : 3.5, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.24), clipPt: clipPt, layer: .cards)
-        ctx.addRect(knobRect, radiusPt: 8, fill: SIMD4(1, 1, 1, 0.98), border: hovered || behavior.isDragging ? pal.accent : pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: .cards)
-        ctx.registerHit(HitRegion(
-            id: behavior.id,
-            rectPt: CGRect(x: trackRect.minX, y: knobRect.minY - 4, width: trackRect.width, height: knobRect.height + 8),
-            clipRectPt: clipPt,
-            zOrder: 40,
-            role: .slider,
+        return SliderAtom.draw(
+            into: ctx,
+            behavior: behavior,
             label: label,
-            value: valueText,
+            rectPt: rectPt,
+            valueText: valueText,
+            state: controlState,
+            isHovered: hovered,
             isFocused: focused,
-            cursor: .pointingHand,
-            numericValue: Double(behavior.value),
-            numericRange: behavior.numericRange
-        ))
-        return trackRect
+            clipPt: clipPt,
+            layer: .cards,
+            zOrder: 40
+        )
     }
 
     // MARK: - Interaction

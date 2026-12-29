@@ -102,7 +102,11 @@ public final class ComponentsGalleryBlueprint {
         hoveredID: String? = nil,
         focusedID: String? = nil
     ) {
-        guard boundsPt.width > 40, boundsPt.height > 40 else { return }
+        controlState.clearSwitchGeometry()
+        guard boundsPt.width > 40, boundsPt.height > 40 else {
+            lastViewportRect = .zero
+            return
+        }
         lastViewportRect = boundsPt
         let pal = ctx.palette
         ctx.drawsDefaultFocusRing = true
@@ -359,27 +363,25 @@ public final class ComponentsGalleryBlueprint {
         let innerX = ctrlCard.minX + 14
         let innerW = max(120, ctrlCard.width - 28)
 
-        let tickerProgress = controlState.resolveSwitchProgress(id: "zk_cg_sw_ticker", isOn: liveTabularCounter, reduceMotion: ctx.reduceMotion)
         ToggleAtom.drawSwitch(
             into: ctx,
             behavior: ToggleBehavior(id: "zk_cg_sw_ticker", state: liveTabularCounter ? .on : .off),
             label: "Live Tabular Counter",
             subtitle: liveTabularCounter ? "Running at 120 Hz · compare tnum vs proportional" : "Paused · true 0 Hz idle at rest",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 38, width: innerW, height: 38),
-            springProgress: tickerProgress,
+            state: controlState,
             isHovered: hoveredID == "zk_cg_sw_ticker",
             isFocused: focusedID == "zk_cg_sw_ticker",
             clipPt: clipRect,
             layer: .baseChrome
         )
-        let disabledProgress = controlState.resolveSwitchProgress(id: "zk_cg_sw_disabled", isOn: disableDemoControls, reduceMotion: ctx.reduceMotion)
         ToggleAtom.drawSwitch(
             into: ctx,
             behavior: ToggleBehavior(id: "zk_cg_sw_disabled", state: disableDemoControls ? .on : .off),
             label: "Disable Demo Controls",
             subtitle: "Verify accessible disabled alpha & hit gating",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 82, width: innerW, height: 38),
-            springProgress: disabledProgress,
+            state: controlState,
             isHovered: hoveredID == "zk_cg_sw_disabled",
             isFocused: focusedID == "zk_cg_sw_disabled",
             clipPt: clipRect,
@@ -393,28 +395,23 @@ public final class ComponentsGalleryBlueprint {
             label: "Live Corner Radius Scale",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 130, width: innerW, height: 42),
             valueText: String(format: "%.2fx", radiusScalePreview),
+            state: controlState,
             isHovered: hoveredID == "zk_cg_slider_radius",
             isFocused: focusedID == "zk_cg_slider_radius",
             clipPt: clipRect,
             layer: .baseChrome
         )
 
-        let densityBehavior = ChoiceGroupBehavior(
-            groupID: "zk_cg_seg_density",
-            items: Self.densityOptions.enumerated().map { ChoiceGroupBehavior.Item(id: "\($0.offset)", label: $0.element) },
-            selectedID: "\(densityIndex)"
-        )
-        let densitySpring = controlState.spring(id: "zk_cg_seg_density", target: Float(densityIndex), stiffness: 520, damping: 36, reduceMotion: ctx.reduceMotion)
-        ChoiceGroupAtom.draw(
+        _ = MacOSControls.drawSegmentedControl(
             into: ctx,
-            behavior: densityBehavior,
-            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 184, width: innerW, height: 34),
-            style: .segmented,
-            springIndex: densitySpring,
-            hoveredID: hoveredID,
+            idPrefix: "zk_cg_seg_density",
+            rect: CGRect(x: innerX, y: ctrlCard.minY + 188, width: innerW, height: 24),
+            segments: Self.densityOptions,
+            selectedIndex: densityIndex,
             focusedID: focusedID,
             clipPt: clipRect,
-            layer: .baseChrome
+            layer: .baseChrome,
+            zOrder: 25
         )
         y = ctrlCard.maxY + gap
 
@@ -746,6 +743,9 @@ public final class ComponentsGalleryBlueprint {
             specimenEditor.unmarkText()
             isSpecimenFocused = false
         }
+        if controlState.handleSwitchPointerDown(at: pointPt) {
+            return true
+        }
         radiusSlider.isDisabled = disableDemoControls
         if radiusSlider.handlePointerDown(at: pointPt, trackRect: lastSliderTrackRect, viewportClip: lastViewportRect) {
             statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
@@ -755,12 +755,27 @@ public final class ComponentsGalleryBlueprint {
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
+        if controlState.handleSwitchPointerDrag(to: pointPt) {
+            return
+        }
         if radiusSlider.handlePointerDrag(to: pointPt, trackRect: lastSliderTrackRect) {
             statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
         }
     }
 
     public func handlePointerUp(cancelled: Bool = false) {
+        if let (sid, newVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
+            switch sid {
+            case "zk_cg_sw_ticker":
+                liveTabularCounter = newVal
+                statusMessage = liveTabularCounter ? "Tabular ticker ON (120 Hz)" : "Tabular ticker OFF (0 Hz idle)"
+            case "zk_cg_sw_disabled":
+                disableDemoControls = newVal
+                statusMessage = disableDemoControls ? "Demo controls disabled" : "Demo controls enabled"
+            default:
+                break
+            }
+        }
         if radiusSlider.handlePointerUp(cancelled: cancelled) {
             statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
         }

@@ -1907,15 +1907,16 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 4. GPU pixel rasterization: triangle, rigid-body translated+rotated triangle (Astra #1), zero-seam convex square diagonal (Astra #2), progress ring & focus ring
         let comp = try Compositor(device: device)
+        let gpuCtx = RenderContext(atlas: comp.atlas)
         comp.enableEDR = true
         let vp = CGSize(width: 300, height: 220)
-        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
-        ctx.skipDefaultBackdrop = true
-        ctx.drawsDefaultFocusRing = true
+        gpuCtx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        gpuCtx.clearColor = SIMD4<Float>(0, 0, 0, 1)
+        gpuCtx.skipDefaultBackdrop = true
+        gpuCtx.drawsDefaultFocusRing = true
 
         // Filled green triangle with inner white border
-        ctx.addTriangle(
+        gpuCtx.addTriangle(
             CGPoint(x: 60, y: 20),
             CGPoint(x: 100, y: 90),
             CGPoint(x: 20, y: 90),
@@ -1926,15 +1927,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
 
         // Zero-seam translucent convex square (120,20)-(180,20)-(180,80)-(120,80) — diagonal passes directly through (150, 50)!
-        ctx.addConvexPolygon(
+        gpuCtx.addConvexPolygon(
             [CGPoint(x: 120, y: 20), CGPoint(x: 180, y: 20), CGPoint(x: 180, y: 80), CGPoint(x: 120, y: 80)],
             fill: SIMD4<Float>(0.0, 0.0, 1.0, 0.5),
             layer: .baseChrome
         )
 
         // Rigid-body translated & 90°-rotated triangle: local (0,-20),(20,20),(-20,20) around (0,0), shifted to (240, 55), rotated +90°
-        ctx.withRigidBody(offsetPt: CGPoint(x: 240, y: 55), pivotPt: .zero, angleRad: Float.pi * 0.5) {
-            ctx.addTriangle(
+        gpuCtx.withRigidBody(offsetPt: CGPoint(x: 240, y: 55), pivotPt: .zero, angleRad: Float.pi * 0.5) {
+            gpuCtx.addTriangle(
                 CGPoint(x: 0, y: -20),
                 CGPoint(x: 20, y: 20),
                 CGPoint(x: -20, y: 20),
@@ -1944,7 +1945,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         }
 
         // Progress ring (determinate 50% + stop square) centered at (60, 155)
-        ctx.addProgressRing(
+        gpuCtx.addProgressRing(
             centerPt: CGPoint(x: 60, y: 155),
             radiusPt: 16,
             strokeWidthPt: 3.0,
@@ -1957,10 +1958,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // Automatic focus ring
         let focusRect = CGRect(x: 165, y: 140, width: 52, height: 28)
-        ctx.registerHit(HitRegion(id: "auto_focus_btn", rectPt: focusRect, zOrder: 10, role: .button, label: "Auto Focus", isFocused: true, focusRingCornerRadiusPt: 6))
-        ctx.registerHit(HitRegion(id: "suppressed_focus_btn", rectPt: CGRect(x: 10, y: 10, width: 30, height: 20), zOrder: 10, role: .button, label: "Suppressed", isFocused: true, suppressDefaultFocusRing: true))
+        gpuCtx.registerHit(HitRegion(id: "auto_focus_btn", rectPt: focusRect, zOrder: 10, role: .button, label: "Auto Focus", isFocused: true, focusRingCornerRadiusPt: 6))
+        gpuCtx.registerHit(HitRegion(id: "suppressed_focus_btn", rectPt: CGRect(x: 10, y: 10, width: 30, height: 20), zOrder: 10, role: .button, label: "Suppressed", isFocused: true, suppressDefaultFocusRing: true))
 
-        let scene = ctx.finishScene()
+        let scene = gpuCtx.finishScene()
         XCTAssertEqual(scene.layerUI[RenderLayer.overlay.rawValue].count, 1)
 
         let (rgba, pxW, pxH, _) = try comp.encodeOffscreenHalfFloat(scene: scene)
