@@ -106,15 +106,24 @@ extension RenderContext {
         guard strength > 0.02, rect.width > 6, rect.height > 6 else { return }
         let k: Float = pressed ? 0.50 : 1.0
         let rClamped = min(CGFloat(radiusPt), min(rect.width, rect.height) * 0.5)
-        let insetX = max(2.0, rClamped * 0.46)
+        let arcR = max(1.0, rClamped - 1.5)
+        let sheenH = rect.height * 0.38
+        let dyTop = max(0, rClamped - (1.2 + sheenH * 0.5))
+        let chordTop = sqrt(max(0, arcR * arcR - dyTop * dyTop))
+        let insetX = max(2.2, rClamped - chordTop * 0.84)
         let sheenW = rect.width - insetX * 2.0
         guard sheenW > 3.0 else { return }
-        let sheenH = rect.height * 0.40
         let sheen = CGRect(x: rect.minX + insetX, y: rect.minY + 1.2, width: sheenW, height: sheenH)
         addRect(sheen, radiusPt: Float(min(sheenW, sheenH) * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.62 * k), fillBottom: SIMD4<Float>(1, 1, 1, 0.0), opacity: strength, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
         let causH = rect.height * 0.24
-        let caus = CGRect(x: rect.minX + insetX, y: rect.maxY - causH - 1.2, width: sheenW, height: causH)
-        addRect(caus, radiusPt: Float(min(sheenW, causH) * 0.5), fill: SIMD4<Float>(0.72, 0.92, 1.0, 0.0), fillBottom: SIMD4<Float>(0.72, 0.92, 1.0, 0.36 * k), opacity: strength, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+        let dyBot = max(0, rClamped - (1.2 + causH * 0.5))
+        let chordBot = sqrt(max(0, arcR * arcR - dyBot * dyBot))
+        let causInsetX = max(2.5, rClamped - chordBot * 0.80)
+        let causW = rect.width - causInsetX * 2.0
+        if causW > 3.0 {
+            let caus = CGRect(x: rect.minX + causInsetX, y: rect.maxY - causH - 1.2, width: causW, height: causH)
+            addRect(caus, radiusPt: Float(min(causW, causH) * 0.5), fill: SIMD4<Float>(0.72, 0.92, 1.0, 0.0), fillBottom: SIMD4<Float>(0.72, 0.92, 1.0, 0.36 * k), opacity: strength, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+        }
     }
 
     /// Ink for text/glyphs sitting on historically light chrome (1984–2007 control faces are always light).
@@ -196,13 +205,15 @@ extension RenderContext {
             }
         }
 
-        // Soft drop shadow for 2001 Aqua / 2007 Leopard / 2012 iOS 6 / 2014 Yosemite subtle lift (flattens when depressed)
-        let shadA = (sw.w01 * (isProminent ? 0.28 : 0.14) + sw.w07 * 0.18 + sw.w12 * 0.22 + sw.w14 * 0.08) * (down ? 0.55 : 1.0)
+        // Soft drop shadow for 2001 Aqua / 2009 Snow Leopard / 2012 iOS 6 / 2014 Yosemite subtle lift (flattens when depressed)
+        let shadA = (sw.w01 * (isProminent ? 0.26 : 0.13) + sw.w07 * 0.11 + sw.w12 * 0.20 + sw.w14 * 0.08) * (down ? 0.55 : 1.0)
         if shadA > 0.02 && isEnabled {
             let sCol = (isProminent && sw.w01 > 0.4)
                 ? SIMD4<Float>(0.05, 0.28, 0.72, shadA)
                 : SIMD4<Float>(0, 0, 0, shadA)
-            addSoftShadow(rect, radiusPt: r, sigmaPt: 3.0, offsetYPt: down ? 0.6 : 1.2, color: sCol, clipPt: clipPt, layer: layer)
+            let sSigma: Float = sw.w07 > 0.4 ? 1.6 : 2.6
+            let sOffY: Float = sw.w07 > 0.4 ? (down ? 0.4 : 0.8) : (down ? 0.6 : 1.1)
+            addSoftShadow(rect, radiusPt: r, sigmaPt: sSigma, offsetYPt: sOffY, color: sCol, clipPt: clipPt, layer: layer)
         }
         // 2014 Yosemite crisp 1pt drop shadow under light-mode push buttons
         if sw.w14 > 0.05 && isEnabled && palette.isLight && eraTimeline != .iOS {
@@ -361,10 +372,19 @@ extension RenderContext {
         // 2009 Snow Leopard: glazed porcelain top highlight + subtle bottom bounce on white Secondary pills (wet Sapphire/Ruby uses GPU mat=7!)
         if sw.w07 > 0.05 && isEnabled {
             if style == .bordered || (!activeProm && !activeDest) {
-                addRect(CGRect(x: rect.minX + CGFloat(r) * 0.55, y: rect.minY + 1.0, width: rect.width - CGFloat(r) * 1.1, height: 1.0), fill: SIMD4<Float>(1, 1, 1, down ? 0.35 : 0.92), opacity: sw.w07, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+                // Keep top specular strictly inside the flat inner chord of the capsule so it never cuts across the curved border!
+                let topInset = max(2.0, min(rect.width * 0.42, CGFloat(r) + 0.5))
+                let topW = rect.width - topInset * 2.0
+                if topW > 4.0 {
+                    addRect(CGRect(x: rect.minX + topInset, y: rect.minY + 1.2, width: topW, height: 1.0), radiusPt: 0.5, fill: SIMD4<Float>(1, 1, 1, down ? 0.30 : 0.78), opacity: sw.w07, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+                }
                 if !down {
-                    let botGlowR = CGRect(x: rect.minX + CGFloat(r) * 0.6, y: rect.maxY - rect.height * 0.28, width: rect.width - CGFloat(r) * 1.2, height: rect.height * 0.20)
-                    addRect(botGlowR, radiusPt: Float(botGlowR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.0), fillBottom: SIMD4<Float>(1, 1, 1, 0.32), opacity: sw.w07, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+                    let botInset = max(2.5, min(rect.width * 0.42, CGFloat(r) * 0.85))
+                    let botW = rect.width - botInset * 2.0
+                    if botW > 4.0 {
+                        let botGlowR = CGRect(x: rect.minX + botInset, y: rect.maxY - rect.height * 0.28, width: botW, height: rect.height * 0.20)
+                        addRect(botGlowR, radiusPt: Float(botGlowR.height * 0.5), fill: SIMD4<Float>(1, 1, 1, 0.0), fillBottom: SIMD4<Float>(1, 1, 1, 0.28), opacity: sw.w07, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
+                    }
                 }
             } else if mat != 7.0 {
                 drawLeopardSheen(rect, radiusPt: r, strength: sw.w07, pressed: down, clipPt: clipPt, layer: layer)
