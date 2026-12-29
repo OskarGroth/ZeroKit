@@ -926,17 +926,20 @@ inline float4 evaluateMode1LiquidGlass(
     nrm = normalize(mix(nrm, ovalNrm, ovalAmt));
 
     // Exact macOS 27 QuartzCore `CA::OGL::GlassBackgroundFilter::render` + `render_vibrant_color_matrix` calibration
-    // (verified live on both headless SDR `headroom = 1.0` and MacBook Pro XDR `curEDR = 9.75`, `inputMaxHeadroom = 1.2`):
-    // - Active SDR (`xdrT = 0`): Light `MaxLumaSDR = 0.94`, `SpreadSDR = 106°`, clamps = `1.0`.
-    // - Active XDR (`xdrT = 1`): Light `MaxLuma = 1.0`, `Spread = 96°`, Light face clamp = `1.0310` (`1.06961^(1/2.2)`),
-    //   Dark face clamp = `1.1299` (`1.308311^(1/2.2)`), Rim matrix clamp = `1.0864` (`1.2^(1/2.2)`), maxOut = `1.20`.
+    // (verified live on both headless SDR `headroom = 1.0` and MacBook Pro XDR `curEDR = 7..9.75`, `inputMaxHeadroom = 1.2`):
+    // - Keep `lightMaxLuma = 0.94` across SDR and XDR so bright Light Mode toolbars (`#F4F4F7`..`#FFFFFF`) stay
+    //   unclipped below 1.0 (`~0.975..0.994`), preserving the sculpted Step 6 Ring Shadow concave interior and keeping
+    //   the white specular rim cleanly bounded on the curved side caps (`~55°`) rather than flat-clipping to solid white.
+    // - Active SDR (`xdrT = 0`): `SpreadSDR = 106°`, clamps = `1.0`.
+    // - Active XDR (`xdrT = 1`): `Spread = 96°`, Light face clamp = `1.0310` (`1.06961^(1/2.2)`), Dark face clamp =
+    //   `1.1299` (`1.308311^(1/2.2)`), Rim matrix clamp = `1.0864` (`1.2^(1/2.2)`), maxOut = `1.20`.
     // - Inactive: Light `inputClamp = 1.0`, Dark `1.1299`.
     float xdrT = useXDR ? saturate(in.params3.w) : 0.0;
     float lightFaceClamp = mix(mix(1.0, 1.0310, xdrT), 1.0, isInactive);
     float faceClamp = mix(mix(1.0, 1.1299, xdrT), lightFaceClamp, lightMode);
     float rimMatrixClamp = mix(1.0, 1.0864, xdrT);
     float maxOutClamp = mix(1.0, 1.20, xdrT);
-    float lightMaxLuma = mix(0.94, 1.0, xdrT);
+    float lightMaxLuma = 0.94;
     float lightFaceWhite = mix(1.03, 0.96, isInactive);
     float darkFaceBlackBase = mix(0.125, 0.115, isFloatingSidebar);
     float darkFaceBlack = mix(darkFaceBlackBase, 0.08, isInactive);
@@ -1267,8 +1270,7 @@ inline float4 evaluateMode1LiquidGlass(
         : 1.0;
 
     // Step 8: Composite glass face + outer 0.5pt dark bevel, then exact QuartzCore `vibrant_color_matrix_sover`
-    // with UNCLAMPED `rimA` extrapolation + calibrated XDR 1pt specular rim luster (strictly 0.0 on SDR).
-    float xdrSpecLift = xdrT * activeW * (sk + sf) * gs * (1.0 - hasFocusRing) * mix(0.035, 0.095, lightMode);
+    // with UNCLAMPED `rimA` extrapolation (natural ~1.15-1.20x linear XDR rim gleam on white/light chrome; zero ad-hoc boost).
     float edrBoost1 = useXDR ? (activeW * min(16.0, max(0.0, in.params3.z))) : 0.0;
     float3 edrGlint1 = (edrBoost1 > 0.001)
         ? float3(saturate((sk + sf) + (dk + df) * 0.15) * gs * (1.0 - hasFocusRing) * edrBoost1)
@@ -1310,7 +1312,7 @@ inline float4 evaluateMode1LiquidGlass(
             if (rimA > 1e-4) {
                 float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
+                outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
             }
             if (edrBoost1 > 0.001) {
                 return float4(clamp(outRGB + dither + edrGlint1, float3(0.0), float3(32.0)), outA * bodyAlphaScale * opacity);
@@ -1329,7 +1331,7 @@ inline float4 evaluateMode1LiquidGlass(
             if (rimA > 1e-4) {
                 float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
+                darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
             }
             float outA = saturate(coverage + (1.0 - coverage) * max(kfhBg, saturate(rimA)));
             if (outA <= 0.001) discard_fragment();
@@ -1345,7 +1347,7 @@ inline float4 evaluateMode1LiquidGlass(
     if (rimA > 1e-4) {
         float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp);
         outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-        faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
+        faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
     }
     if (edrBoost1 > 0.001) {
         return float4(clamp(faceRGB + dither + edrGlint1, float3(0.0), float3(32.0)), bodyAlphaScale * coverage * opacity);
