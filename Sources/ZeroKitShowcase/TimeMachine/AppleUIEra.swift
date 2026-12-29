@@ -807,15 +807,20 @@ public extension RenderContext {
 #if os(macOS)
 @MainActor
 private var lastEraAppliedCornerRadiusByWindow: [ObjectIdentifier: Float] = [:]
+@MainActor
+private var originalFrameLayerCornerStateByWindow: [ObjectIdentifier: (radius: CGFloat, curve: CALayerCornerCurve, masksToBounds: Bool)] = [:]
+@MainActor
+private var hasModifiedEraChromeByWindow: Set<ObjectIdentifier> = []
 
 public extension ZeroKitWindow {
     /// Adapts the outer macOS `NSWindow` corner radius and native traffic-light visibility
-    /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 16pt).
+    /// continuously across all 6 Apple UI eras (1984 0pt -> 1997 0pt -> 2001/2007 5.5pt -> 2014 6pt -> 2026 native).
+    /// Leaves macOS 26/27's native `NSThemeFrame` corner mask completely untouched in modern mode.
     func applyEraChrome(eraProgress: Float, timeline: AppleUIEraTimeline = .macOS) {
         let w = AppleUIEra.semanticWeights(for: eraProgress, timeline: timeline)
         let targetRadius = w.w84 * 0.0 + w.w97 * 0.0 + w.w01 * 5.5 + w.w07 * 5.5 + w.w12 * 6.0 + w.w14 * 6.0 + w.w26 * 16.0
         let isModern = eraProgress >= AppleUIEra.identityThreshold
-        let cornerRadius = isModern ? 16.0 : targetRadius
+        let cornerRadius: Float = isModern ? -2.0 : targetRadius
         let isContinuous = isModern || w.w26 > 0.5
         nativeWindowButtonsVisible = isModern
 
@@ -824,17 +829,31 @@ public extension ZeroKitWindow {
         if abs(cornerRadius - lastRadius) > 0.15 {
             lastEraAppliedCornerRadiusByWindow[key] = cornerRadius
             if isModern {
-                self.isOpaque = true
-                self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
-                if let layer = contentView?.layer {
-                    layer.cornerRadius = 0
-                    layer.masksToBounds = false
-                }
-                if let frameLayer = contentView?.superview?.layer {
-                    frameLayer.cornerRadius = CGFloat(cornerRadius)
-                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
+                if hasModifiedEraChromeByWindow.remove(key) != nil {
+                    self.isOpaque = true
+                    self.backgroundColor = .windowBackgroundColor
+                    if let layer = contentView?.layer {
+                        layer.cornerRadius = 0
+                        layer.masksToBounds = false
+                    }
+                    if let saved = originalFrameLayerCornerStateByWindow.removeValue(forKey: key),
+                       let frameLayer = contentView?.superview?.layer {
+                        frameLayer.cornerRadius = saved.radius
+                        frameLayer.cornerCurve = saved.curve
+                        frameLayer.masksToBounds = saved.masksToBounds
+                    }
+                    self.invalidateShadow()
                 }
             } else {
+                hasModifiedEraChromeByWindow.insert(key)
+                if originalFrameLayerCornerStateByWindow[key] == nil,
+                   let frameLayer = contentView?.superview?.layer {
+                    originalFrameLayerCornerStateByWindow[key] = (
+                        radius: frameLayer.cornerRadius,
+                        curve: frameLayer.cornerCurve,
+                        masksToBounds: frameLayer.masksToBounds
+                    )
+                }
                 self.isOpaque = false
                 self.backgroundColor = .clear
                 if let layer = contentView?.layer {

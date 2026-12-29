@@ -138,7 +138,7 @@ public final class BlueprintsGalleryLab {
         case .dataTable:
             if dataTable.step(dt: dt) { anim = true }
         case .settings:
-            if settings.step(dt: dt) { anim = true }
+            if settings.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .kanban:
             if kanban.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .editor:
@@ -170,7 +170,7 @@ public final class BlueprintsGalleryLab {
             let flatBord = ctx.increaseContrast ? pal.borderStrong : (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
             ctx.addRect(barRect, radiusPt: r, fill: flatFill, border: flatBord, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
         } else {
-            ctx.addSoftShadow(barRect, radiusPt: r, sigmaPt: 8, offsetYPt: 3, color: SIMD4(0, 0, 0, pal.isLight ? 0.032 : 0.08), layer: .glassChrome)
+            ctx.addSoftShadow(barRect, radiusPt: r, sigmaPt: 4.5, offsetYPt: 6.5, color: SIMD4(0, 0, 0, pal.isLight ? 0.036 : 0.14), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(barRect, radiusPt: r, border: ctx.increaseContrast ? pal.borderStrong : .zero, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
         }
 
@@ -395,17 +395,17 @@ public final class BlueprintsGalleryLab {
     }
 
     public func cancelActiveGestures() {
-        components.handlePointerUp()
+        components.handlePointerUp(cancelled: true)
         materials.handlePointerUp()
         tradingChart.handlePointerUp()
         _ = diffViewer.handlePointerUp()
         dataTable.handlePointerUp()
-        settings.handlePointerUp()
+        settings.handlePointerUp(cancelled: true)
         kanban.cancelDrag()
         editor.handlePointerUp()
         nodeGraph.handlePointerUp()
         splitInspector.handlePointerUp()
-        formControls.handlePointerUp()
+        formControls.handlePointerUp(cancelled: true)
     }
 
     public func handleVerticalScroll(

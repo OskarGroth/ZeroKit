@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
+import ZeroKitUI
+#endif
 import simd
 
 /// Copy-and-own Blueprint 5: Native Inspector Form + Live GPU Vector Gauges (~135 LOC).
@@ -16,6 +19,7 @@ public final class NativeInspectorFormBlueprint {
     public var qualityIndex: Int = 1 // 0 = Eco, 1 = Balanced, 2 = Ultra
     public var telemetrySamples: [Float] = [3.2, 2.9, 3.4, 2.7, 2.6, 3.1, 2.4, 2.5, 2.2, 2.8, 2.1, 2.3]
     public var gpuUtilization: Float = 0.68
+    public let controlState = ControlStateStore()
 
     public init() {}
 
@@ -25,6 +29,7 @@ public final class NativeInspectorFormBlueprint {
         hoveredID: String?,
         focusedID: String?
     ) {
+        controlState.clearSwitchGeometry()
         let layout = FlexLayout.compute(
             LayoutBox(
                 id: "root",
@@ -102,12 +107,17 @@ public final class NativeInspectorFormBlueprint {
             func drawToggleRow(id: String, title: String, isOn: Bool, rect: CGRect) {
                 let hitID = "inspector.\(id)"
                 ctx.drawText(title, xPt: Float(rect.minX), yPt: Float(rect.midY - 7.5), role: .medium, sizePt: 13, color: ctx.palette.textPrimary)
-                let swR = CGRect(x: rect.maxX - 40, y: rect.midY - 11, width: 40, height: 22)
-                let trackFill = isOn ? ctx.palette.accent : ctx.palette.surfaceSubtle
-                ctx.addRect(swR, radiusPt: 11, fill: trackFill, border: focusedID == hitID ? ctx.palette.accent : ctx.palette.border, borderWidthPt: focusedID == hitID ? 2.0 : 0.5)
-                let knobX = isOn ? (swR.maxX - 19) : (swR.minX + 3)
-                ctx.addRect(CGRect(x: knobX, y: swR.minY + 3, width: 16, height: 16), radiusPt: 8, fill: SIMD4(1, 1, 1, 1))
-                ctx.registerHit(HitRegion(id: hitID, rectPt: swR, zOrder: 60, role: .toggle, label: title, value: isOn ? "On" : "Off", isSelected: isOn, isFocused: focusedID == hitID, cursor: .pointingHand))
+                let swR = CGRect(x: rect.maxX - 54, y: rect.midY - 12, width: 54, height: 24)
+                _ = MacOSControls.drawSwitch(
+                    into: ctx,
+                    id: hitID,
+                    rect: swR,
+                    isOn: isOn,
+                    isFocused: focusedID == hitID,
+                    state: nil,
+                    layer: .baseChrome,
+                    zOrder: 60
+                )
             }
 
             if let r = rows.rect("row_motion") {
@@ -119,23 +129,18 @@ public final class NativeInspectorFormBlueprint {
             if let r = rows.rect("row_quality") {
                 ctx.drawText("Optical Quality", xPt: Float(r.minX), yPt: Float(r.midY - 7.5), role: .medium, sizePt: 13, color: ctx.palette.textPrimary)
                 let segW: CGFloat = 186
-                let segR = CGRect(x: r.maxX - segW, y: r.minY + 3, width: segW, height: 28)
-                ctx.addRect(segR, radiusPt: 8, fill: ctx.palette.surfaceSubtle)
-                let labels = ["Eco", "Balanced", "Ultra"]
-                let cellW = segW / CGFloat(labels.count)
-                for (i, title) in labels.enumerated() {
-                    let cr = CGRect(x: segR.minX + CGFloat(i) * cellW + 2, y: segR.minY + 2, width: cellW - 4, height: segR.height - 4)
-                    let hitID = "inspector.quality.\(i)"
-                    let sel = (i == qualityIndex)
-                    if sel {
-                        ctx.addRect(cr, radiusPt: 6, fill: ctx.palette.surface, border: ctx.palette.border, borderWidthPt: 0.5)
-                    } else if hoveredID == hitID {
-                        ctx.addRect(cr, radiusPt: 6, fill: ctx.palette.surfaceSubtle)
-                    }
-                    let tw = ctx.atlas.measureWidth(text: title, role: sel ? .semibold : .medium, sizePt: 11.5)
-                    ctx.drawText(title, xPt: Float(cr.midX - tw * 0.5), yPt: Float(cr.midY - 6.5), role: sel ? .semibold : .medium, sizePt: 11.5, color: sel ? ctx.palette.textPrimary : ctx.palette.textSecondary)
-                    ctx.registerHit(HitRegion(id: hitID, rectPt: cr, zOrder: 60, role: .radioButton, label: title, isSelected: sel, isFocused: focusedID == hitID, cursor: .pointingHand))
-                }
+                let segR = CGRect(x: r.maxX - segW, y: r.minY + 5, width: segW, height: 24)
+                _ = MacOSControls.drawSegmentedControl(
+                    into: ctx,
+                    idPrefix: "inspector.quality",
+                    rect: segR,
+                    segments: ["Eco", "Balanced", "Ultra"],
+                    selectedIndex: qualityIndex,
+                    idSeparator: ".",
+                    focusedID: focusedID,
+                    layer: .baseChrome,
+                    zOrder: 60
+                )
             }
         }
     }

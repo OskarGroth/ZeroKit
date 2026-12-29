@@ -547,6 +547,19 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
             ].map { root.appendingPathComponent($0) }
+        case "FormControlsBlueprint", "SettingsWindowBlueprint", "NativeInspectorFormBlueprint":
+            let root = repoRootURL()
+            return [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ].map { root.appendingPathComponent($0) }
+        case "MaterialStudioBlueprint":
+            let root = repoRootURL()
+            return [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/SliderAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ].map { root.appendingPathComponent($0) }
         default:
             return []
         }

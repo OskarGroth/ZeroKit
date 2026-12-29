@@ -2560,7 +2560,8 @@ fragment float4 uiSurfaceFragment(
         float kfhBg = 0.0;
         if (dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLight = cos(mix(1.675516, 1.850049, cardT * (1.0 - xdrT)));
+            float spBgLightTop = cos(mix(1.675516, 1.850049, cardT * (1.0 - xdrT)));
+            float spBgLight = mix(spBgLightTop, cos(1.308997), step(0.5, in.params2.x));
             float spBg = mix(cos(1.308997), spBgLight, lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
             float l1 = saturate(( nrm.x - spBg) * invSpBg) * bmBg;
@@ -2679,7 +2680,8 @@ fragment float4 uiSurfaceFragment(
                 float pdl = mix(1.0 - pfLuma, pfLuma, lightMode);
                 float ptm = pdl * pdl;
                 float pbw = (ptm * ptm) * mix(0.8, 0.5, lightMode);
-                faceRGB = saturate(mix(pFace, pbCm, pbw));
+                float3 parentFace = saturate(mix(pFace, pbCm, pbw));
+                faceRGB = mix(faceRGB, parentFace, mix(1.0, 0.22, lightMode));
             }
 
             // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
@@ -2857,13 +2859,17 @@ fragment float4 uiSurfaceFragment(
         float bevelBias = -0.25;
         if (kfhBg > 1e-5 && coverage < 0.999) {
             if (in.params2.x > 0.5) {
-                float4 bgSRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
+                float4 bgSRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.0));
                 float3 bgS = bgSRaw.rgb + ambientBgRGB * (1.0 - saturate(bgSRaw.a));
-                float bgLum = dot(bgS, float3(0.2126, 0.7152, 0.0722));
-                float bevelDarkA = saturate((-bevelBias) * kfhBg * (3.0 - 2.0 * bgLum));
+                float3 parentDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgS, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
+                float3 parentLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgS, 1.0 - lightMaxLuma), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+                float3 parentEst = clamp(mix(parentDark, parentLight, lightMode), float3(0.0), float3(faceClamp));
+                float parentLum = saturate(dot(parentEst, float3(0.2126, 0.7152, 0.0722)));
+                float bevelDarkA = saturate((-bevelBias) * kfhBg * (3.0 - 2.0 * parentLum) * mix(0.55, 0.32, lightMode));
                 float outA = saturate(coverage + bevelDarkA * (1.0 - coverage));
                 if (outA <= 0.001) discard_fragment();
-                float3 outRGB = (faceRGB * coverage) / max(outA, 1e-5);
+                float3 bevelTint = parentEst * mix(0.55, 0.76, lightMode);
+                float3 outRGB = (faceRGB * coverage + bevelTint * bevelDarkA * (1.0 - coverage)) / max(outA, 1e-5);
                 float outClamp = faceClamp;
                 if (rimA > 1e-4) {
                     float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);

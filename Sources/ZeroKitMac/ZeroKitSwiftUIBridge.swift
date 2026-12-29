@@ -89,7 +89,7 @@ public final class ZeroKitWindow: NSWindow {
         self.titlebarAppearsTransparent = true
         self.isMovableByWindowBackground = false
         self.isReleasedWhenClosed = false
-        self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+        self.backgroundColor = .windowBackgroundColor
         self.minSize = NSSize(width: 600, height: 520)
         self.center()
     }

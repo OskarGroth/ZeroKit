@@ -315,39 +315,43 @@ public struct SwiftUIComparisonView: View {
             ("TypeScript", "export function formatExposure(shutter: number, iso: number) {\n  return `1/${Math.round(1 / shutter)}s · ISO ${iso}`;\n}")
         ]
 
-        return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "swift").foregroundStyle(.orange)
-                Text("SwiftUI · 100k Activity Feed (LazyVStack)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(.ultraThinMaterial)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(0..<100_000, id: \.self) { row in
-                            activityFeedRow(
-                                row: row,
-                                authors: authors,
-                                channels: channels,
-                                shortMsgs: shortMsgs,
-                                longMsgs: longMsgs,
-                                codeSnippets: codeSnippets
-                            )
-                            .id(row)
-                        }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(0..<100_000, id: \.self) { row in
+                        activityFeedRow(
+                            row: row,
+                            authors: authors,
+                            channels: channels,
+                            shortMsgs: shortMsgs,
+                            longMsgs: longMsgs,
+                            codeSnippets: codeSnippets
+                        )
+                        .id(row)
                     }
-                    .padding(14)
                 }
-                .onChange(of: model.listsScrollTargetRow) { _, target in
-                    if let target {
-                        proxy.scrollTo(target, anchor: .top)
-                    }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "swift").foregroundStyle(.orange)
+                    Text("SwiftUI · 100k Activity Feed (LazyVStack)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                .padding(.horizontal, 14)
+            }
+            .onChange(of: model.listsScrollTargetRow) { _, target in
+                if let target {
+                    proxy.scrollTo(target, anchor: .top)
                 }
             }
         }
@@ -473,86 +477,90 @@ public struct SwiftUIComparisonView: View {
                 return buckets
             }()
 
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "swift").foregroundStyle(.orange)
-                    Text("SwiftUI · Masonry Grid (\(cols) cols)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(filteredIndices.count.formatted()) items")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(.ultraThinMaterial)
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        HStack(alignment: .top, spacing: gap) {
-                            ForEach(0..<cols, id: \.self) { colIdx in
-                                LazyVStack(spacing: gap) {
-                                    ForEach(columns[colIdx], id: \.idx) { entry in
-                                        ZStack(alignment: .bottomLeading) {
-                                            Color.clear
-                                                .frame(width: colW, height: entry.h)
-                                                .overlay {
-                                                    if let asset = entry.asset {
-                                                        Image(nsImage: asset.nsImage)
-                                                            .resizable()
-                                                            .scaledToFill()
-                                                    } else {
-                                                        Color.blue.opacity(0.25)
-                                                    }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    HStack(alignment: .top, spacing: gap) {
+                        ForEach(0..<cols, id: \.self) { colIdx in
+                            LazyVStack(spacing: gap) {
+                                ForEach(columns[colIdx], id: \.idx) { entry in
+                                    ZStack(alignment: .bottomLeading) {
+                                        Color.clear
+                                            .frame(width: colW, height: entry.h)
+                                            .overlay {
+                                                if let asset = entry.asset {
+                                                    Image(nsImage: asset.nsImage)
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                } else {
+                                                    Color.blue.opacity(0.25)
                                                 }
-                                                .clipped()
-                                            if showCaptions {
-                                                LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
-                                                    .frame(height: 62)
                                             }
-                                            if entry.isVid {
-                                                VStack {
-                                                    HStack {
-                                                        Image(systemName: "play.circle.fill")
-                                                            .font(.system(size: cols >= 7 ? 12 : 16))
-                                                            .foregroundStyle(.white.opacity(0.92))
-                                                            .padding(cols >= 7 ? 5 : 8)
-                                                        Spacer()
-                                                    }
+                                            .clipped()
+                                        if showCaptions {
+                                            LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .center, endPoint: .bottom)
+                                                .frame(height: 62)
+                                        }
+                                        if entry.isVid {
+                                            VStack {
+                                                HStack {
+                                                    Image(systemName: "play.circle.fill")
+                                                        .font(.system(size: cols >= 7 ? 12 : 16))
+                                                        .foregroundStyle(.white.opacity(0.92))
+                                                        .padding(cols >= 7 ? 5 : 8)
                                                     Spacer()
                                                 }
-                                            }
-                                            if showCaptions {
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(entry.asset?.title ?? "Plate #\(entry.idx + 1)")
-                                                        .font(.system(size: 12, weight: .semibold))
-                                                        .foregroundStyle(.white)
-                                                        .lineLimit(1)
-                                                    Text(entry.asset?.location ?? "")
-                                                        .font(.system(size: 10.5))
-                                                        .foregroundStyle(.white.opacity(0.76))
-                                                        .lineLimit(1)
-                                                }
-                                                .padding(.horizontal, 10)
-                                                .padding(.bottom, 8)
+                                                Spacer()
                                             }
                                         }
-                                        .frame(width: colW, height: entry.h)
-                                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.65))
-                                        .id(entry.idx)
+                                        if showCaptions {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(entry.asset?.title ?? "Plate #\(entry.idx + 1)")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                                Text(entry.asset?.location ?? "")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(.white.opacity(0.76))
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.bottom, 8)
+                                        }
                                     }
+                                    .frame(width: colW, height: entry.h)
+                                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.65))
+                                    .id(entry.idx)
                                 }
-                                .frame(width: colW)
                             }
+                            .frame(width: colW)
                         }
-                        .padding(pad)
                     }
-                    .onChange(of: model.gridScrollTargetItem) { _, target in
-                        if let target {
-                            proxy.scrollTo(target, anchor: .top)
-                        }
+                    .padding(.horizontal, pad)
+                    .padding(.vertical, 10)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "swift").foregroundStyle(.orange)
+                        Text("SwiftUI · Masonry Grid (\(cols) cols)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(filteredIndices.count.formatted()) items")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                    .padding(.horizontal, 14)
+                }
+                .onChange(of: model.gridScrollTargetItem) { _, target in
+                    if let target {
+                        proxy.scrollTo(target, anchor: .top)
                     }
                 }
             }
@@ -568,41 +576,45 @@ public struct SwiftUIComparisonView: View {
             }
             return model.listMode == .doc100MB ? "100 MB Markdown" : "10 MB Markdown"
         }()
-        return VStack(spacing: 0) {
-            HStack {
-                Image(systemName: "swift").foregroundStyle(.orange)
-                Text("SwiftUI · \(docLabel) (LazyVStack)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-                if blockCount > 0 {
-                    Text("\(blockCount.formatted()) blocks")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(.ultraThinMaterial)
-
-            // Note: SwiftUI.List eagerly walks all 543k row descriptors on macOS (+320 MB/s -> >3 GB OOM before frame 1);
-            // ScrollView + LazyVStack is the only SwiftUI container that opens 100 MB without crashing!
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(0..<blockCount, id: \.self) { i in
-                            if let blk = model.markdownLab?.twinBlock(at: i) {
-                                SwiftUIMarkdownBlockRow(block: blk, isLight: model.isLightMode)
-                                    .id(i)
-                            }
+        // Note: SwiftUI.List eagerly walks all 543k row descriptors on macOS (+320 MB/s -> >3 GB OOM before frame 1);
+        // ScrollView + LazyVStack is the only SwiftUI container that opens 100 MB without crashing!
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<blockCount, id: \.self) { i in
+                        if let blk = model.markdownLab?.twinBlock(at: i) {
+                            SwiftUIMarkdownBlockRow(block: blk, isLight: model.isLightMode)
+                                .id(i)
                         }
                     }
-                    .padding(14)
                 }
-                .onChange(of: model.listsScrollTargetRow) { _, target in
-                    if let target, target < blockCount {
-                        proxy.scrollTo(target, anchor: .top)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    Image(systemName: "swift").foregroundStyle(.orange)
+                    Text("SwiftUI · \(docLabel) (LazyVStack)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer()
+                    if blockCount > 0 {
+                        Text("\(blockCount.formatted()) blocks")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                .padding(.horizontal, 14)
+            }
+            .onChange(of: model.listsScrollTargetRow) { _, target in
+                if let target, target < blockCount {
+                    proxy.scrollTo(target, anchor: .top)
                 }
             }
         }

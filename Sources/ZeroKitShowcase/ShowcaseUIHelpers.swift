@@ -275,23 +275,28 @@ public extension RenderContext {
             } else {
                 let tint: SIMD4<Float>
                 let glassBorder: SIMD4<Float>
+                let glassBorderW: Float
                 if isSelected {
                     tint = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isPressed ? 0.42 : (isLightMode ? 0.24 : 0.30))
-                    glassBorder = isFocused ? focusRing : SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.55)
+                    glassBorder = isFocused ? focusRing : (increaseContrast ? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.72) : .zero)
+                    glassBorderW = isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0)
                 } else if isLightMode {
                     tint = isPressed ? SIMD4<Float>(0, 0, 0, 0.14) : (isHovered ? SIMD4<Float>(1, 1, 1, 0.20) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.08)))
-                    glassBorder = isFocused ? focusRing : SIMD4<Float>(0.08, 0.10, 0.14, 0.22)
+                    glassBorder = isFocused ? focusRing : (increaseContrast ? palette.borderStrong : .zero)
+                    glassBorderW = isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0)
                 } else {
                     tint = isPressed ? SIMD4<Float>(1, 1, 1, 0.24) : (isHovered ? SIMD4<Float>(1, 1, 1, 0.14) : (isNestedGlass ? SIMD4<Float>(0, 0, 0, 0) : SIMD4<Float>(1, 1, 1, 0.06)))
-                    glassBorder = isFocused ? focusRing : palette.glassBorder
+                    glassBorder = isFocused ? focusRing : (increaseContrast ? palette.glassBorder : .zero)
+                    glassBorderW = isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0)
                 }
                 if isNestedGlass {
                     addSoftShadow(
                         rect,
                         radiusPt: radius,
-                        sigmaPt: 4.0,
-                        offsetYPt: 3.0,
-                        color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.02 : 0.03),
+                        sigmaPt: 4.5,
+                        offsetYPt: 3.5,
+                        color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.055 : 0.14),
+                        occluderOpaque: true,
                         clipPt: clipPt,
                         layer: layer
                     )
@@ -301,7 +306,7 @@ public extension RenderContext {
                     radiusPt: radius,
                     tint: tint,
                     border: glassBorder,
-                    borderWidthPt: isFocused ? 2.0 : 0.75,
+                    borderWidthPt: glassBorderW,
                     strength: 1.0,
                     opacity: isEnabled ? 1 : 0.45,
                     isNested: isNestedGlass,

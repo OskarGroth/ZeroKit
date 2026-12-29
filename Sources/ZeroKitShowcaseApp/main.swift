@@ -598,6 +598,9 @@ private func runLiveWindowCaptures(outputDir: String) throws {
         } else {
             host = NSHostingView(rootView: SwiftUIComparisonView(model: model))
             host.sizingOptions = []
+            if #available(macOS 13.0, *) {
+                host.safeAreaRegions = []
+            }
             host.wantsLayer = true
             host.layer?.zPosition = 20
             host.translatesAutoresizingMaskIntoConstraints = false
@@ -1056,6 +1059,9 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
         } else {
             host = NSHostingView(rootView: SwiftUIComparisonView(model: swiftUIModel))
             host.sizingOptions = []
+            if #available(macOS 13.0, *) {
+                host.safeAreaRegions = []
+            }
             host.wantsLayer = true
             host.layer?.zPosition = 20
             host.translatesAutoresizingMaskIntoConstraints = false

@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
+import ZeroKitUI
+#endif
 import simd
 
 /// Copy-and-own Blueprint 15: Native Form Controls & Spring Disclosure Kit.
@@ -82,10 +85,7 @@ public final class FormControlsBlueprint {
 
     // MARK: - Springs & Drag State
 
-    private var launchToggleSpring = Spring1D(value: 1, target: 1, stiffness: 520, damping: 36)
-    private var vibrancyToggleSpring = Spring1D(value: 1, target: 1, stiffness: 520, damping: 36)
-    private var statsToggleSpring = Spring1D(value: 0, target: 0, stiffness: 520, damping: 36)
-    private var segmentThumbSpring = Spring1D(value: 0, target: 0, stiffness: 460, damping: 34)
+    public let controlState = ControlStateStore()
     private var disclosureSpring = Spring1D(value: 0, target: 0, stiffness: 360, damping: 32)
 
     private var lastBoundsPt: CGRect = .zero
@@ -118,11 +118,8 @@ public final class FormControlsBlueprint {
         syncSpringTargets(snap: reduceMotion)
         let safeDt = max(0, min(0.05, dt.isFinite ? dt : 0))
         var active = false
+        if controlState.step(dt: safeDt, reduceMotion: reduceMotion) { active = true }
         if !reduceMotion {
-            if launchToggleSpring.step(dt: safeDt) { active = true }
-            if vibrancyToggleSpring.step(dt: safeDt) { active = true }
-            if statsToggleSpring.step(dt: safeDt) { active = true }
-            if segmentThumbSpring.step(dt: safeDt) { active = true }
             if disclosureSpring.step(dt: safeDt) { active = true }
         }
         if scrollY.step(dt: safeDt) { active = true }
@@ -130,23 +127,13 @@ public final class FormControlsBlueprint {
     }
 
     private func syncSpringTargets(snap: Bool) {
-        let tLaunch: Float = launchAtLogin ? 1 : 0
-        let tVib: Float = adaptiveVibrancy ? 1 : 0
-        let tStats: Float = showFrameStats ? 1 : 0
-        let tSeg = Float(normalizedAppearanceIndex)
+        _ = controlState.resolveSwitchProgress(id: "form.toggle.launch", isOn: launchAtLogin, reduceMotion: snap)
+        _ = controlState.resolveSwitchProgress(id: "form.toggle.vibrancy", isOn: adaptiveVibrancy, reduceMotion: snap)
+        _ = controlState.resolveSwitchProgress(id: "form.toggle.stats", isOn: showFrameStats, reduceMotion: snap)
         let tDisc: Float = isDisclosureExpanded ? 1 : 0
-
         if snap {
-            launchToggleSpring.snap(to: tLaunch)
-            vibrancyToggleSpring.snap(to: tVib)
-            statsToggleSpring.snap(to: tStats)
-            segmentThumbSpring.snap(to: tSeg)
             disclosureSpring.snap(to: tDisc)
         } else {
-            launchToggleSpring.target = tLaunch
-            vibrancyToggleSpring.target = tVib
-            statsToggleSpring.target = tStats
-            segmentThumbSpring.target = tSeg
             disclosureSpring.target = tDisc
         }
     }
@@ -178,6 +165,7 @@ public final class FormControlsBlueprint {
         // Opt-in automatic keyboard-only focus rings for every HitRegion registered below!
         ctx.drawsDefaultFocusRing = true
         lastBoundsPt = boundsPt
+        controlState.clearSwitchGeometry()
 
         let contentH = preferredHeightPt()
         lastContentHeightPt = contentH
@@ -262,7 +250,8 @@ public final class FormControlsBlueprint {
             id: "form.toggle.launch",
             title: "Launch at Login",
             isOn: launchAtLogin,
-            springProgress: launchToggleSpring.value,
+            springProgress: nil,
+            state: controlState,
             rectPt: row1,
             hoveredID: hoveredID,
             focusedID: focusedID,
@@ -280,7 +269,8 @@ public final class FormControlsBlueprint {
             id: "form.toggle.vibrancy",
             title: "Adaptive Luma Vibrancy",
             isOn: adaptiveVibrancy,
-            springProgress: vibrancyToggleSpring.value,
+            springProgress: nil,
+            state: controlState,
             rectPt: row2,
             hoveredID: hoveredID,
             focusedID: focusedID,
@@ -302,6 +292,7 @@ public final class FormControlsBlueprint {
             valueLabel: "\(Int((safeBlur * 100).rounded()))%",
             rectPt: row3,
             isDragging: isDraggingSlider,
+            state: controlState,
             hoveredID: hoveredID,
             focusedID: focusedID,
             textColor: primaryText,
@@ -324,7 +315,7 @@ public final class FormControlsBlueprint {
             title: "Appearance",
             options: appearanceOptions,
             selectedIndex: normalizedAppearanceIndex,
-            thumbPosition: segmentThumbSpring.value,
+            thumbPosition: Float(normalizedAppearanceIndex),
             rectPt: segRow,
             hoveredID: hoveredID,
             focusedID: focusedID,
@@ -410,7 +401,7 @@ public final class FormControlsBlueprint {
                 }
 
                 let statsRow = CGRect(x: innerX, y: discHeaderRect.maxY + 44, width: innerW, height: 32)
-                let statsSwRect = CGRect(x: statsRow.maxX - 38, y: statsRow.midY - 11, width: 38, height: 22)
+                let statsSwRect = CGRect(x: statsRow.maxX - 54, y: statsRow.midY - 12, width: 54, height: 24)
                 // Only expose the toggle as interactive/focusable when expanded AND its switch is fully visible!
                 let statsHitEligible = isDisclosureExpanded && tDisc >= 0.85 && bodyClip.contains(statsSwRect)
                 Self.drawToggleRow(
@@ -418,7 +409,8 @@ public final class FormControlsBlueprint {
                     id: "form.toggle.stats",
                     title: "Show HUD Frame Counters",
                     isOn: showFrameStats,
-                    springProgress: statsToggleSpring.value,
+                    springProgress: nil,
+                    state: statsHitEligible ? controlState : nil,
                     rectPt: statsRow,
                     hoveredID: hoveredID,
                     focusedID: focusedID,
@@ -595,6 +587,9 @@ public final class FormControlsBlueprint {
     }
 
     public func handlePointerDown(at pointPt: CGPoint) -> Bool {
+        if controlState.handleSwitchPointerDown(at: pointPt) {
+            return true
+        }
         let hitSlop = sliderTrackRectPt.insetBy(dx: -8, dy: -8)
         let clippedSlop = lastBoundsPt.isEmpty ? hitSlop : hitSlop.intersection(lastBoundsPt)
         if !sliderTrackRectPt.isEmpty && !clippedSlop.isEmpty && clippedSlop.contains(pointPt) {
@@ -606,12 +601,30 @@ public final class FormControlsBlueprint {
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
+        if controlState.handleSwitchPointerDrag(to: pointPt) {
+            return
+        }
         if isDraggingSlider {
             updateSliderFromPointer(pointPt)
         }
     }
 
-    public func handlePointerUp() {
+    public func handlePointerUp(cancelled: Bool = false) {
+        if let (sid, nextVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
+            switch sid {
+            case "form.toggle.launch":
+                launchAtLogin = nextVal
+                statusMessage = launchAtLogin ? "Launch at Login enabled" : "Launch at Login disabled"
+            case "form.toggle.vibrancy":
+                adaptiveVibrancy = nextVal
+                statusMessage = adaptiveVibrancy ? "Adaptive Luma Vibrancy on" : "Static vibrancy"
+            case "form.toggle.stats":
+                showFrameStats = nextVal
+                statusMessage = showFrameStats ? "HUD frame stats visible" : "HUD frame stats hidden"
+            default:
+                break
+            }
+        }
         isDraggingSlider = false
         isTouchScrolling = false
         pressedID = nil
@@ -629,6 +642,9 @@ public final class FormControlsBlueprint {
     }
 
     public func handleTouchMoved(to pointPt: CGPoint) {
+        if controlState.handleSwitchPointerDrag(to: pointPt) {
+            return
+        }
         if isDraggingSlider {
             updateSliderFromPointer(pointPt)
             return
@@ -640,8 +656,8 @@ public final class FormControlsBlueprint {
         }
     }
 
-    public func handleTouchEnded() {
-        handlePointerUp()
+    public func handleTouchEnded(cancelled: Bool = false) {
+        handlePointerUp(cancelled: cancelled)
     }
 
     /// Keyboard arrow/Home/End support for focused sliders and segmented controls.
@@ -746,7 +762,8 @@ public final class FormControlsBlueprint {
         id: String,
         title: String,
         isOn: Bool,
-        springProgress: Float,
+        springProgress: Float? = nil,
+        state: ControlStateStore? = nil,
         rectPt: CGRect,
         hoveredID: String?,
         focusedID: String?,
@@ -756,63 +773,28 @@ public final class FormControlsBlueprint {
         registerHit: Bool = true,
         layer: RenderLayer = .baseChrome
     ) {
-        let pal = ctx.palette
-        let t = springProgress.isFinite ? max(0, min(1, springProgress)) : 0
-        // Calibrated macOS 27 switch geometry: 54x24pt continuous squircle track + 32x20pt oblong capsule thumb
+        _ = hoveredID
         let swW: CGFloat = 54
-        let swH: CGFloat = 24
-        let swR = CGRect(x: rectPt.maxX - swW, y: rectPt.midY - swH * 0.5, width: swW, height: swH)
-
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - swW - 12), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
-        let offTrack = pal.isLight
-            ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0)
-            : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
-        let trackFill = OKLab.lerpRGBA(offTrack, pal.accent, t: t)
-        let borderCol = ctx.increaseContrast ? pal.borderStrong : (hoveredID == id ? pal.borderStrong : .zero)
-        let borderW: Float = ctx.increaseContrast ? 1.0 : (hoveredID == id ? 0.5 : 0.0)
-        ctx.addRect(swR, radiusPt: Float(swH * 0.5), fill: trackFill, border: borderCol, borderWidthPt: borderW, continuous: true, clipPt: clipPt, layer: layer)
-
-        // Authentic macOS 27 oblong 32x20pt capsule thumb (2pt inset) with calibrated drop shadow
-        let inset: CGFloat = 2
-        let knobW: CGFloat = 32
-        let knobH: CGFloat = 20
-        let knobTravel = swW - inset * 2 - knobW
-        let knobX = swR.minX + inset + knobTravel * CGFloat(t)
-        let knobR = CGRect(x: knobX, y: swR.minY + inset, width: knobW, height: knobH)
-        let knobRadius = Float(knobH * 0.5)
-        ctx.addSoftShadow(
-            knobR,
-            radiusPt: knobRadius,
-            sigmaPt: pal.isLight ? 2.6 : 2.2,
-            offsetYPt: 1.0,
-            color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.16 : 0.28),
+        let swRect = CGRect(x: rectPt.maxX - swW, y: rectPt.midY - 12, width: swW, height: 24)
+        let visibleEnough = clipPt.map {
+            let v = swRect.intersection($0)
+            return !v.isEmpty && v.width >= 4 && v.height >= 4
+        } ?? true
+        _ = MacOSControls.drawSwitch(
+            into: ctx,
+            id: id,
+            rect: swRect,
+            isOn: isOn,
+            progress: springProgress,
+            isFocused: focusedID == id,
+            state: (registerHit && visibleEnough) ? state : nil,
             clipPt: clipPt,
-            layer: layer
+            layer: layer,
+            zOrder: 60,
+            registerHit: registerHit && visibleEnough
         )
-        let thumbFill: SIMD4<Float> = pal.isLight
-            ? SIMD4<Float>(1, 1, 1, 1)
-            : OKLab.lerpRGBA(SIMD4<Float>(0.882, 0.882, 0.882, 1), SIMD4<Float>(0.915, 0.935, 0.985, 1), t: t)
-        ctx.addRect(knobR, radiusPt: knobRadius, fill: thumbFill, continuous: true, clipPt: clipPt, layer: layer)
-
-        if registerHit {
-            registerVisibleHit(
-                ctx: ctx,
-                region: HitRegion(
-                    id: id,
-                    rectPt: swR,
-                    clipRectPt: clipPt,
-                    zOrder: 60,
-                    role: .toggle,
-                    label: title,
-                    value: isOn ? "On" : "Off",
-                    isSelected: isOn,
-                    isFocused: focusedID == id,
-                    cursor: .pointingHand
-                ),
-                clipPt: clipPt
-            )
-        }
     }
 
     @discardableResult
@@ -824,6 +806,7 @@ public final class FormControlsBlueprint {
         valueLabel: String,
         rectPt: CGRect,
         isDragging: Bool,
+        state: ControlStateStore? = nil,
         hoveredID: String?,
         focusedID: String?,
         textColor: SIMD4<Float>,
@@ -832,7 +815,7 @@ public final class FormControlsBlueprint {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) -> CGRect {
-        let pal = ctx.palette
+        _ = hoveredID
         let t = value.isFinite ? max(0, min(1, value)) : 0
         let valW = ctx.measureWidth(valueLabel, role: .medium, sizePt: 11.5)
         let titleW = min(max(68, rectPt.width * 0.34), 120)
@@ -843,53 +826,21 @@ public final class FormControlsBlueprint {
         let trackLeft = rectPt.minX + titleW + 8
         let trackRight = rectPt.maxX - max(36, valW + 10)
         let trackW = max(56, trackRight - trackLeft)
-        // Calibrated macOS 27 slider geometry: 6pt continuous track + 20x16pt oblong capsule thumb
-        // morphing into a 26x21pt clear refractive Liquid Glass LiftLayer lens while dragging!
-        let trackH: CGFloat = 6.0
-        let thumbW: CGFloat = 20.0
-        let thumbH: CGFloat = 16.0
-        let trackRect = CGRect(x: trackLeft, y: rectPt.midY - trackH * 0.5, width: trackW, height: trackH)
-
-        let inactiveTrack = pal.isLight
-            ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
-            : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
-        ctx.addRect(trackRect, radiusPt: 3.0, fill: inactiveTrack, continuous: true, clipPt: clipPt, layer: layer)
-
-        let travel = max(1.0, trackW - thumbW)
-        let thumbX = trackRect.minX + travel * CGFloat(t)
-        let activeW = max(trackH, (thumbX + thumbW * 0.5) - trackRect.minX)
-        ctx.addRect(CGRect(x: trackRect.minX, y: trackRect.minY, width: min(trackW, activeW), height: trackH), radiusPt: 3.0, fill: pal.accent, continuous: true, clipPt: clipPt, layer: layer)
-
-        let restThumb = CGRect(x: thumbX, y: rectPt.midY - thumbH * 0.5, width: thumbW, height: thumbH)
-        if isDragging && !ctx.reduceTransparency && layer.rawValue < RenderLayer.glassChrome.rawValue {
-            let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5)
-            let liftR = Float(liftThumb.height * 0.5)
-            ctx.addSoftShadow(liftThumb, radiusPt: liftR, sigmaPt: pal.isLight ? 4.5 : 4.2, offsetYPt: 1.8, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.42), clipPt: clipPt, layer: .glassChrome)
-            ctx.addClearGlassLens(liftThumb, radiusPt: liftR, strength: 1.0, opacity: 1.0, clipPt: clipPt, layer: .glassChrome)
-        } else {
-            let thumbR = Float(thumbH * 0.5)
-            ctx.addSoftShadow(restThumb, radiusPt: thumbR, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clipPt, layer: layer)
-            let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(225.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0)
-            ctx.addRect(restThumb, radiusPt: thumbR, fill: thumbFill, border: (isDragging || hoveredID == id) ? pal.accent : .zero, borderWidthPt: isDragging ? 1.0 : 0.5, continuous: true, clipPt: clipPt, layer: layer)
-        }
-
-        let hitRect = CGRect(x: trackRect.minX - 6, y: rectPt.midY - 12, width: trackRect.width + 12, height: 24)
-        registerVisibleHit(
-            ctx: ctx,
-            region: HitRegion(
-                id: id,
-                rectPt: hitRect,
-                clipRectPt: clipPt,
-                zOrder: 60,
-                role: .slider,
-                label: title,
-                value: valueLabel,
-                isFocused: focusedID == id,
-                cursor: .pointingHand
-            ),
-            clipPt: clipPt
+        let sliderRect = CGRect(x: trackLeft, y: rectPt.midY - 8, width: trackW, height: 16)
+        _ = MacOSControls.drawSlider(
+            into: ctx,
+            id: id,
+            rect: sliderRect,
+            value: t,
+            label: title,
+            isDragging: isDragging,
+            isFocused: focusedID == id,
+            state: state,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: 60
         )
-        return trackRect
+        return CGRect(x: trackLeft, y: rectPt.midY - 3, width: trackW, height: 6)
     }
 
     public static func drawSegmentedRow(
@@ -907,53 +858,27 @@ public final class FormControlsBlueprint {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
+        _ = thumbPosition
+        _ = hoveredID
         guard !options.isEmpty else { return }
-        let pal = ctx.palette
         let segW = min(192, max(126, rectPt.width * 0.54))
-        let segH: CGFloat = 28
+        let segH: CGFloat = 24
         let segR = CGRect(x: rectPt.maxX - segW, y: rectPt.midY - segH * 0.5, width: segW, height: segH)
-        let segRadius = ctx.themeRadius(8)
-        let segClip = clipPt.map { segR.intersection($0) } ?? segR
 
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - segW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
-        ctx.addRect(segR, radiusPt: segRadius, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
-
-        let count = options.count
-        let inset: CGFloat = 2
-        let cellW = (segW - inset * 2) / CGFloat(count)
-        let clampedThumb = thumbPosition.isFinite ? max(0, min(Float(count - 1), thumbPosition)) : 0
-        let thumbRect = CGRect(x: segR.minX + inset + CGFloat(clampedThumb) * cellW, y: segR.minY + inset, width: cellW, height: segH - inset * 2)
-        let innerR = Theme.concentricRadius(outerPt: segRadius, insetPt: Float(inset))
-        ctx.addRect(thumbRect, radiusPt: innerR, fill: pal.surface, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
-
-        // Opaque `pal.surface` pill uses guaranteed accessible ink (never white vibrancy ink on white Light surface!)
-        let activeCellInk = Theme.accessibleForeground(on: pal.surface)
-        let inactiveCellInk = pal.textSecondary
-
-        for (idx, opt) in options.enumerated() {
-            let cellR = CGRect(x: segR.minX + inset + CGFloat(idx) * cellW, y: segR.minY + inset, width: cellW, height: segH - inset * 2)
-            let cellClip = clipPt.map { cellR.intersection($0) } ?? cellR
-            let hitID = "\(idPrefix).\(idx)"
-            let isSel = (idx == selectedIndex)
-            let tw = ctx.measureWidth(opt, role: isSel ? .semibold : .medium, sizePt: 11.5)
-            ctx.drawText(opt, xPt: Float(cellR.midX - tw * 0.5), yPt: Float(cellR.midY - 6.5), role: isSel ? .semibold : .medium, sizePt: 11.5, color: isSel ? activeCellInk : inactiveCellInk, clipPt: cellClip, layer: layer)
-            registerVisibleHit(
-                ctx: ctx,
-                region: HitRegion(
-                    id: hitID,
-                    rectPt: cellR,
-                    clipRectPt: segClip,
-                    zOrder: 60,
-                    role: .radioButton,
-                    label: "\(title): \(opt)",
-                    isSelected: isSel,
-                    isFocused: focusedID == hitID,
-                    cursor: .pointingHand
-                ),
-                clipPt: segClip
-            )
-        }
+        _ = MacOSControls.drawSegmentedControl(
+            into: ctx,
+            idPrefix: idPrefix,
+            rect: segR,
+            segments: options,
+            selectedIndex: selectedIndex,
+            idSeparator: ".",
+            focusedID: focusedID,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: 60
+        )
     }
 
     @discardableResult
@@ -971,40 +896,24 @@ public final class FormControlsBlueprint {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) -> CGRect {
-        let pal = ctx.palette
         let btnW = min(200, max(124, rectPt.width * 0.56))
-        let btnH: CGFloat = 28
+        let btnH: CGFloat = 24
         let btnR = CGRect(x: rectPt.maxX - btnW, y: rectPt.midY - btnH * 0.5, width: btnW, height: btnH)
-        let btnClip = clipPt.map { btnR.intersection($0) } ?? btnR
 
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - btnW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
-        let baseFill = isPressed ? pal.surfaceSubtle : (isHovered ? OKLab.shiftLightness(pal.surface, deltaL: pal.isLight ? -0.03 : 0.04) : pal.surface)
-        let surfaceInk = Theme.accessibleForeground(on: baseFill)
-        ctx.addRect(btnR, radiusPt: ctx.themeRadius(8), fill: baseFill, border: isHovered ? pal.borderStrong : pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: layer)
-        ctx.drawText(selectedLabel, xPt: Float(btnR.minX + 10), yPt: Float(btnR.midY - 6.5), role: .medium, sizePt: 12, color: surfaceInk, maxWidthPt: btnR.width - 30, clipPt: btnClip, layer: layer)
-
-        // macOS PopUp double chevron pill
-        let chevBg = CGRect(x: btnR.maxX - 21, y: btnR.minY + 4, width: 17, height: btnH - 8)
-        ctx.addRect(chevBg, radiusPt: 5, fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, 0.16), clipPt: btnClip, layer: layer)
-        ctx.drawSymbol("chevron.up.chevron.down", centerXPt: Float(chevBg.midX), centerYPt: Float(chevBg.midY), pointSize: 9.5, role: .semibold, color: pal.accent, clipPt: btnClip, layer: layer)
-
-        registerVisibleHit(
-            ctx: ctx,
-            region: HitRegion(
-                id: id,
-                rectPt: btnR,
-                clipRectPt: btnClip,
-                zOrder: 60,
-                role: .button,
-                label: "\(title): \(selectedLabel)",
-                value: selectedLabel,
-                isFocused: isFocused,
-                cursor: .pointingHand
-            ),
-            clipPt: btnClip
+        return MacOSControls.drawPopUpButton(
+            into: ctx,
+            id: id,
+            rect: btnR,
+            selectedTitle: selectedLabel,
+            isHovered: isHovered,
+            isOpen: isPressed,
+            isFocused: isFocused,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: 60
         )
-        return btnR
     }
 
     public static func drawPushButton(
@@ -1020,55 +929,26 @@ public final class FormControlsBlueprint {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
-        let pal = ctx.palette
-        let r = ctx.themeRadius(9)
-        let fill: SIMD4<Float>
-        let ink: SIMD4<Float>
-        let border: SIMD4<Float>
-
-        switch variant {
-        case .primary:
-            let base = pal.accent
-            fill = isPressed ? OKLab.shiftLightness(base, deltaL: -0.06) : (isHovered ? OKLab.shiftLightness(base, deltaL: 0.04) : base)
-            ink = Theme.accessibleForeground(on: fill)
-            border = .zero
-        case .secondary:
-            let base = pal.surfaceElevated
-            fill = isPressed ? pal.surfaceSubtle : (isHovered ? OKLab.shiftLightness(base, deltaL: pal.isLight ? -0.03 : 0.05) : base)
-            ink = pal.textPrimary
-            border = isHovered ? pal.borderStrong : pal.border
-        case .destructive:
-            let base = SIMD4<Float>(pal.danger.x, pal.danger.y, pal.danger.z, isHovered ? 0.24 : 0.15)
-            fill = isPressed ? SIMD4<Float>(pal.danger.x, pal.danger.y, pal.danger.z, 0.30) : base
-            ink = pal.danger
-            border = SIMD4<Float>(pal.danger.x, pal.danger.y, pal.danger.z, 0.35)
+        let macStyle: MacPushButtonStyle = switch variant {
+        case .primary: .borderedProminent
+        case .secondary: .bordered
+        case .destructive: .destructiveProminent
         }
-
-        let btnClip = clipPt.map { rectPt.intersection($0) } ?? rectPt
-        ctx.addRect(rectPt, radiusPt: r, fill: fill, border: border, borderWidthPt: border.w > 0 ? 0.75 : 0, clipPt: clipPt, layer: layer)
-
-        let textW = ctx.measureWidth(title, role: .semibold, sizePt: 12.5)
-        let symW: CGFloat = symbol == nil ? 0 : 16
-        let totalW = symW + textW
-        let startX = rectPt.midX - totalW * 0.5
-        if let sym = symbol {
-            ctx.drawSymbol(sym, centerXPt: Float(startX + 6), centerYPt: Float(rectPt.midY), pointSize: 11.5, role: .semibold, color: ink, clipPt: btnClip, layer: layer)
-        }
-        ctx.drawText(title, xPt: Float(startX + symW), yPt: Float(rectPt.midY - 7), role: .semibold, sizePt: 12.5, color: ink, maxWidthPt: max(20, rectPt.width - 12), clipPt: btnClip, layer: layer)
-
-        registerVisibleHit(
-            ctx: ctx,
-            region: HitRegion(
-                id: id,
-                rectPt: rectPt,
-                clipRectPt: btnClip,
-                zOrder: 60,
-                role: .button,
-                label: title,
-                isFocused: isFocused,
-                cursor: .pointingHand
-            ),
-            clipPt: btnClip
+        let btnH: CGFloat = min(rectPt.height, 28)
+        let btnR = CGRect(x: rectPt.minX, y: round(rectPt.midY - btnH * 0.5), width: rectPt.width, height: btnH)
+        _ = MacOSControls.drawPushButton(
+            into: ctx,
+            id: id,
+            rect: btnR,
+            title: title,
+            symbol: symbol,
+            style: macStyle,
+            isHovered: isHovered,
+            isPressed: isPressed || ctx.pressedElementID == id,
+            isFocused: isFocused,
+            clipPt: clipPt,
+            layer: layer,
+            zOrder: 60
         )
     }
 }

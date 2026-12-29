@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+#if canImport(ZeroKitUI)
+import ZeroKitUI
+#endif
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #13: Native macOS Settings / Preferences Window
@@ -51,6 +54,7 @@ public final class SettingsWindowBlueprint {
     public var onThemeChanged: ((Theme) -> Void)? = nil
     public var onGlassTintChanged: ((Float?) -> Void)? = nil
     public var scrollY = ScrollAxisState()
+    public let controlState = ControlStateStore()
 
     private var sliderRects: [String: CGRect] = [:]
     private var draggingSliderID: String? = nil
@@ -60,8 +64,10 @@ public final class SettingsWindowBlueprint {
     }
 
     @discardableResult
-    public func step(dt: Float) -> Bool {
-        scrollY.step(dt: dt)
+    public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        let s = scrollY.step(dt: dt)
+        let c = controlState.step(dt: dt, reduceMotion: reduceMotion)
+        return s || c
     }
 
     @discardableResult
@@ -112,6 +118,9 @@ public final class SettingsWindowBlueprint {
 
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint) -> Bool {
+        if controlState.handleSwitchPointerDown(at: pointPt) {
+            return true
+        }
         for (sid, rect) in sliderRects where rect.insetBy(dx: -4, dy: -8).contains(pointPt) {
             draggingSliderID = sid
             applySlider(sid, at: pointPt, rect: rect)
@@ -121,11 +130,25 @@ public final class SettingsWindowBlueprint {
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
+        if controlState.handleSwitchPointerDrag(to: pointPt) {
+            return
+        }
         guard let sid = draggingSliderID, let rect = sliderRects[sid] else { return }
         applySlider(sid, at: pointPt, rect: rect)
     }
 
-    public func handlePointerUp() {
+    public func handlePointerUp(cancelled: Bool = false) {
+        if let (sid, nextVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
+            switch sid {
+            case "settings_toggle_login": prefs.launchAtLogin = nextVal
+            case "settings_toggle_hud": prefs.enableTelemetryHUD = nextVal
+            case "settings_toggle_120hz": prefs.enableProMotion120Hz = nextVal
+            case "settings_toggle_edr": prefs.enableEDRSpecular = nextVal
+            case "settings_toggle_reduce_motion": prefs.reduceMotionOverride = nextVal
+            case "settings_toggle_focus_click": prefs.showFocusRingsOnClick = nextVal
+            default: break
+            }
+        }
         draggingSliderID = nil
     }
 
@@ -161,6 +184,7 @@ public final class SettingsWindowBlueprint {
         ctx.addRect(boundsPt, radiusPt: outerR, fill: pal.canvasBg, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
 
         sliderRects.removeAll(keepingCapacity: true)
+        controlState.clearSwitchGeometry()
 
         let detailRect: CGRect
         if isCompact {
@@ -320,26 +344,25 @@ public final class SettingsWindowBlueprint {
         let rowR = CGRect(x: clip.minX, y: y, width: clip.width, height: 58)
         let r = ctx.themeRadius(12)
         ctx.addRect(rowR, radiusPt: r, fill: hoveredID == id ? pal.surfaceElevated : pal.surface, border: pal.border, borderWidthPt: 0.75, clipPt: clip, layer: .baseChrome)
-        ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 12), role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(40, rowR.width - 86), clipPt: clip, layer: .baseChrome)
-        ctx.drawText(subtitle, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 32), role: .regular, sizePt: 11.5, color: pal.textSecondary, maxWidthPt: max(40, rowR.width - 86), clipPt: clip, layer: .baseChrome)
+        ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 12), role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(40, rowR.width - 90), clipPt: clip, layer: .baseChrome)
+        ctx.drawText(subtitle, xPt: Float(rowR.minX + 14), yPt: Float(rowR.minY + 32), role: .regular, sizePt: 11.5, color: pal.textSecondary, maxWidthPt: max(40, rowR.width - 90), clipPt: clip, layer: .baseChrome)
 
-        // Authentic macOS 27 oblong capsule switch (50x24pt track + 30x20pt capsule thumb)
-        let swW: CGFloat = 50
-        let swH: CGFloat = 24
-        let swRect = CGRect(x: rowR.maxX - swW - 14, y: rowR.midY - swH * 0.5, width: swW, height: swH)
-        let offTrack = pal.isLight ? SIMD4<Float>(220.0 / 255.0, 220.0 / 255.0, 222.0 / 255.0, 1.0) : SIMD4<Float>(54.0 / 255.0, 54.0 / 255.0, 56.0 / 255.0, 1.0)
-        let trackFill = isOn ? pal.accent : offTrack
-        ctx.addRect(swRect, radiusPt: Float(swH * 0.5), fill: trackFill, border: isOn ? .zero : pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
-        let knobW: CGFloat = 30
-        let knobH: CGFloat = 20
-        let knobX = isOn ? (swRect.maxX - knobW - 2) : (swRect.minX + 2)
-        let knobR = CGRect(x: knobX, y: swRect.minY + 2, width: knobW, height: knobH)
-        ctx.addSoftShadow(knobR, radiusPt: 10, sigmaPt: pal.isLight ? 2.6 : 2.2, offsetYPt: 1.0, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.28), clipPt: clip, layer: .baseChrome)
-        let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.90, 0.91, 0.94, 1)
-        ctx.addRect(knobR, radiusPt: 10, fill: thumbFill, continuous: true, clipPt: clip, layer: .baseChrome)
-
+        let swRect = CGRect(x: rowR.maxX - 54 - 14, y: rowR.midY - 12, width: 54, height: 24)
         let visHit = rowR.intersection(clip)
-        if visHit.height >= 12 {
+        let visible = visHit.height >= 12
+        _ = MacOSControls.drawSwitch(
+            into: ctx,
+            id: id,
+            rect: swRect,
+            isOn: isOn,
+            isFocused: focusedID == id,
+            state: visible ? controlState : nil,
+            clipPt: clip,
+            layer: .baseChrome,
+            zOrder: 35,
+            registerHit: false
+        )
+        if visible {
             ctx.registerHit(HitRegion(id: id, rectPt: visHit, clipRectPt: clip, zOrder: 35, role: .toggle, label: title, value: isOn ? "1" : "0", isSelected: isOn, isFocused: focusedID == id, cursor: .pointingHand))
         }
         return y + 66
@@ -361,23 +384,20 @@ public final class SettingsWindowBlueprint {
         ctx.drawText(title, xPt: Float(rowR.minX + 14), yPt: Float(rowR.midY - 7), role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(60, rowR.width * 0.45), clipPt: clip, layer: .baseChrome)
 
         let segTotalW = min(240, max(120, rowR.width * 0.50))
-        let segTrack = CGRect(x: rowR.maxX - segTotalW - 12, y: rowR.midY - 14, width: segTotalW, height: 28)
-        ctx.addRect(segTrack, radiusPt: ctx.themeRadius(8), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clip, layer: .baseChrome)
-        let eachW = segTrack.width / CGFloat(max(1, options.count))
-        for (i, label) in options.enumerated() {
-            let sr = CGRect(x: segTrack.minX + CGFloat(i) * eachW + 2, y: segTrack.minY + 2, width: max(16, eachW - 4), height: segTrack.height - 4)
-            let active = (i == selectedIndex)
-            let sid = "\(idPrefix)\(i)"
-            if active {
-                ctx.addRect(sr, radiusPt: ctx.themeRadius(6), fill: pal.accent, clipPt: clip, layer: .baseChrome)
-            }
-            let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
-            ctx.drawText(label, xPt: Float(sr.minX + 6), yPt: Float(sr.minY + 5), role: .medium, sizePt: 11, color: ink, maxWidthPt: max(12, sr.width - 8), clipPt: sr.intersection(clip), layer: .baseChrome)
-            let vis = sr.intersection(clip)
-            if vis.height >= 10 {
-                ctx.registerHit(HitRegion(id: sid, rectPt: vis, clipRectPt: clip, zOrder: 35, role: .button, label: "\(title): \(label)", isSelected: active, isFocused: focusedID == sid, cursor: .pointingHand))
-            }
-        }
+        let segTrack = CGRect(x: rowR.maxX - segTotalW - 12, y: rowR.midY - 12, width: segTotalW, height: 24)
+        let cleanPrefix = idPrefix.hasSuffix("_") ? String(idPrefix.dropLast()) : idPrefix
+        _ = MacOSControls.drawSegmentedControl(
+            into: ctx,
+            idPrefix: cleanPrefix,
+            rect: segTrack,
+            segments: options,
+            selectedIndex: selectedIndex,
+            idSeparator: "_",
+            focusedID: focusedID,
+            clipPt: clip,
+            layer: .baseChrome,
+            zOrder: 35
+        )
         return y + 62
     }
 
@@ -403,45 +423,42 @@ public final class SettingsWindowBlueprint {
         var rightEdge = rowR.maxX - 14
         if let resetID = resetActionID {
             let rw = max(52, ctx.measureWidth(resetTitle, role: .medium, sizePt: 11) + 16)
-            let rr = CGRect(x: rightEdge - rw, y: rowR.minY + 8, width: rw, height: 21)
-            ctx.addRect(rr, radiusPt: ctx.themeRadius(6), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clip, layer: .baseChrome)
-            let tw = ctx.measureWidth(resetTitle, role: .medium, sizePt: 11)
-            ctx.drawText(resetTitle, xPt: Float(rr.midX - tw * 0.5), yPt: Float(rr.minY + 4), role: .medium, sizePt: 11, color: pal.accent, clipPt: rr.intersection(clip), layer: .baseChrome)
-            let visReset = rr.intersection(clip)
-            if visReset.height >= 10 {
-                ctx.registerHit(HitRegion(id: resetID, rectPt: visReset, clipRectPt: clip, zOrder: 40, role: .button, label: "Reset \(title) to System", isFocused: focusedID == resetID, cursor: .pointingHand))
-            }
+            let rr = CGRect(x: rightEdge - rw, y: rowR.minY + 7, width: rw, height: 22)
+            _ = MacOSControls.drawPushButton(
+                into: ctx,
+                id: resetID,
+                rect: rr,
+                title: resetTitle,
+                style: .bordered,
+                isPressed: ctx.pressedElementID == resetID,
+                isFocused: focusedID == resetID,
+                clipPt: clip,
+                layer: .baseChrome,
+                zOrder: 40
+            )
             rightEdge = rr.minX - 8
         }
         let readW = ctx.measureWidth(displayReadout, role: .mono, sizePt: 11.5)
         ctx.drawText(displayReadout, xPt: Float(max(rowR.minX + 140, rightEdge - readW)), yPt: Float(rowR.minY + 11), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clip, layer: .baseChrome)
 
-        // Authentic macOS 27 slider (6pt continuous track + 20x16pt oblong capsule thumb + lifted glass lens while dragging)
-        let thumbW: CGFloat = 20
-        let thumbH: CGFloat = 16
-        let track = CGRect(x: rowR.minX + 14, y: rowR.minY + 37, width: max(40, rowR.width - 28), height: 6)
-        let offTrack = pal.isLight ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0) : SIMD4<Float>(52.0 / 255.0, 52.0 / 255.0, 53.0 / 255.0, 1.0)
-        ctx.addRect(track, radiusPt: 3, fill: offTrack, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
-        let travel = max(1, track.width - thumbW)
-        let thumbX = track.minX + travel * CGFloat(max(0, min(1, value)))
-        let fillW = max(6, (thumbX + thumbW * 0.5) - track.minX)
-        ctx.addRect(CGRect(x: track.minX, y: track.minY, width: min(track.width, fillW), height: track.height), radiusPt: 3, fill: pal.accent, continuous: true, clipPt: clip, layer: .baseChrome)
-        let knob = CGRect(x: thumbX, y: track.midY - thumbH * 0.5, width: thumbW, height: thumbH)
-        if draggingSliderID == id && !ctx.reduceTransparency {
-            let liftKnob = knob.insetBy(dx: -3.0, dy: -2.5)
-            let liftR = Float(liftKnob.height * 0.5)
-            ctx.addSoftShadow(liftKnob, radiusPt: liftR, sigmaPt: pal.isLight ? 4.5 : 4.2, offsetYPt: 1.8, color: SIMD4(0, 0, 0, pal.isLight ? 0.16 : 0.42), clipPt: clip, layer: .glassChrome)
-            ctx.addClearGlassLens(liftKnob, radiusPt: liftR, strength: 1.0, opacity: 1.0, clipPt: clip, layer: .glassChrome)
-        } else {
-            ctx.addSoftShadow(knob, radiusPt: 8, sigmaPt: pal.isLight ? 3.0 : 2.6, offsetYPt: 1.25, color: SIMD4(0, 0, 0, pal.isLight ? 0.20 : 0.34), clipPt: clip, layer: .baseChrome)
-            let thumbFill = pal.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(0.89, 0.90, 0.92, 1)
-            ctx.addRect(knob, radiusPt: 8, fill: thumbFill, border: pal.border, borderWidthPt: 0.5, continuous: true, clipPt: clip, layer: .baseChrome)
-        }
-
+        let sliderRect = CGRect(x: rowR.minX + 14, y: rowR.minY + 32, width: max(40, rowR.width - 28), height: 16)
+        let track = CGRect(x: sliderRect.minX, y: sliderRect.minY + 5, width: sliderRect.width, height: 6)
+        _ = MacOSControls.drawSlider(
+            into: ctx,
+            id: id,
+            rect: sliderRect,
+            value: max(0, min(1, value)),
+            label: title,
+            isDragging: draggingSliderID == id,
+            isFocused: focusedID == id,
+            state: controlState,
+            clipPt: clip,
+            layer: .baseChrome,
+            zOrder: 35
+        )
         let hitSlider = track.insetBy(dx: 0, dy: -8).intersection(clip)
         if hitSlider.height >= 8 {
             sliderRects[id] = track
-            ctx.registerHit(HitRegion(id: id, rectPt: hitSlider, clipRectPt: clip, zOrder: 35, role: .slider, label: title, value: "\(pct)%", isFocused: focusedID == id, cursor: .pointingHand))
         }
         return y + 66
     }

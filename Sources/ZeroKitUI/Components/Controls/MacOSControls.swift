@@ -640,7 +640,8 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         var x = origin.x
@@ -758,18 +759,20 @@ public extension RenderContext {
         }
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: trackRect.maxX - origin.x, height: switchH)
-        registerHit(HitRegion(
-            id: id,
-            rectPt: fullRect,
-            clipRectPt: clipPt,
-            zOrder: zOrder,
-            role: .toggle,
-            label: label ?? id,
-            value: isOn ? "1" : "0",
-            isSelected: isOn,
-            isFocused: isFocused,
-            isEnabled: isEnabled
-        ))
+        if registerHit {
+            self.registerHit(HitRegion(
+                id: id,
+                rectPt: fullRect,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: .toggle,
+                label: label ?? id,
+                value: isOn ? "1" : "0",
+                isSelected: isOn,
+                isFocused: isFocused,
+                isEnabled: isEnabled
+            ))
+        }
         return fullRect
     }
 
@@ -915,6 +918,8 @@ public extension RenderContext {
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
+        idSeparator: String = "_",
+        focusedID: String? = nil,
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
@@ -986,17 +991,22 @@ public extension RenderContext {
             }
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
-            registerHit(HitRegion(
-                id: "\(idPrefix)_\(i)",
-                rectPt: segRect,
-                clipRectPt: clipPt,
-                zOrder: zOrder,
-                role: .tab,
-                label: title,
-                groupID: idPrefix,
-                isSelected: isSel,
-                isEnabled: isEnabled
-            ))
+            let segID = "\(idPrefix)\(idSeparator)\(i)"
+            let visSeg = clipPt.map { segRect.intersection($0) } ?? segRect
+            if visSeg.width >= 4 && visSeg.height >= 4 {
+                registerHit(HitRegion(
+                    id: segID,
+                    rectPt: segRect,
+                    clipRectPt: clipPt,
+                    zOrder: zOrder,
+                    role: .tab,
+                    label: title,
+                    groupID: idPrefix,
+                    isSelected: isSel,
+                    isFocused: focusedID == segID,
+                    isEnabled: isEnabled
+                ))
+            }
         }
         return rect
     }
@@ -1019,7 +1029,8 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let v = value.isFinite ? max(0, min(1, value)) : 0
@@ -1113,19 +1124,21 @@ public extension RenderContext {
         }
 
         let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: thumbH + (tickCount >= 2 ? 12 : 8))
-        registerHit(HitRegion(
-            id: id,
-            rectPt: hitRect,
-            clipRectPt: clipPt,
-            zOrder: zOrder,
-            role: .slider,
-            label: label,
-            value: String(format: "%.0f%%", v * 100),
-            isFocused: isFocused,
-            isEnabled: isEnabled,
-            numericValue: Double(v),
-            numericRange: 0.0...1.0
-        ))
+        if registerHit {
+            self.registerHit(HitRegion(
+                id: id,
+                rectPt: hitRect,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: .slider,
+                label: label,
+                value: String(format: "%.0f%%", v * 100),
+                isFocused: isFocused,
+                isEnabled: isEnabled,
+                numericValue: Double(v),
+                numericRange: 0.0...1.0
+            ))
+        }
         return hitRect
     }
 
@@ -1303,20 +1316,29 @@ public enum MacOSControls {
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
         differentiateWithoutColor: Bool = false,
+        state: ControlStateStore? = nil,
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
-        ctx.macSwitch(
+        let effectivePressed = isPressed || (ctx.pressedElementID == id) || (state?.isDraggingSwitch(id: id) == true)
+        let resolvedProgress = progress ?? state?.resolveSwitchProgress(id: id, isOn: isOn, reduceMotion: ctx.reduceMotion) ?? (isOn ? 1.0 : 0.0)
+        let resolvedLift: Float = if let state {
+            state.resolveLift(id: id, isLifted: effectivePressed && isEnabled, reduceMotion: ctx.reduceMotion)
+        } else {
+            max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
+        }
+        let fullRect = ctx.macSwitch(
             id: id,
             origin: origin,
             label: label,
-            progress: progress ?? (isOn ? 1.0 : 0.0),
-            liftProgress: liftProgress,
+            progress: resolvedProgress,
+            liftProgress: resolvedLift,
             isOn: isOn,
-            isPressed: isPressed,
+            isPressed: effectivePressed,
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
@@ -1325,8 +1347,14 @@ public enum MacOSControls {
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
-            zOrder: zOrder
+            zOrder: zOrder,
+            registerHit: registerHit
         )
+        if let state {
+            let trackRect = CGRect(x: fullRect.maxX - 54.0, y: fullRect.minY, width: 54.0, height: 24.0)
+            state.registerSwitchGeometry(id: id, trackRect: trackRect, isOn: isOn, isEnabled: isEnabled, clipRect: clipPt)
+        }
+        return fullRect
     }
 
     /// Stateless immediate-mode macOS 27 toggle switch centered vertically inside `rect` (track right-aligned if wider than 54pt).
@@ -1348,24 +1376,28 @@ public enum MacOSControls {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
+        let effectivePressed = isPressed || (ctx.pressedElementID == id) || (state?.isDraggingSwitch(id: id) == true)
         let resolvedProgress = progress ?? state?.resolveSwitchProgress(id: id, isOn: isOn, reduceMotion: ctx.reduceMotion) ?? (isOn ? 1.0 : 0.0)
-        let resolvedLift = state != nil
-            ? (state!.resolveLift(id: id, isLifted: isPressed && isEnabled, reduceMotion: ctx.reduceMotion))
-            : liftProgress
+        let resolvedLift: Float = if let state {
+            state.resolveLift(id: id, isLifted: effectivePressed && isEnabled, reduceMotion: ctx.reduceMotion)
+        } else {
+            max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
+        }
         let switchOrigin = CGPoint(
             x: rect.width > 54.0 ? (rect.maxX - 54.0) : rect.minX,
             y: round(rect.midY - 12.0)
         )
-        return ctx.macSwitch(
+        let fullRect = ctx.macSwitch(
             id: id,
             origin: switchOrigin,
             label: nil,
             progress: resolvedProgress,
             liftProgress: resolvedLift,
             isOn: isOn,
-            isPressed: isPressed,
+            isPressed: effectivePressed,
             isFocused: isFocused,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
@@ -1374,8 +1406,13 @@ public enum MacOSControls {
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
-            zOrder: zOrder
+            zOrder: zOrder,
+            registerHit: registerHit
         )
+        if let state {
+            state.registerSwitchGeometry(id: id, trackRect: fullRect, isOn: isOn, isEnabled: isEnabled, clipRect: clipPt)
+        }
+        return fullRect
     }
 
     /// Stateless immediate-mode macOS 27 checkbox.
@@ -1458,6 +1495,8 @@ public enum MacOSControls {
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
+        idSeparator: String = "_",
+        focusedID: String? = nil,
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
@@ -1472,6 +1511,8 @@ public enum MacOSControls {
             pressedIndex: pressedIndex,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
+            idSeparator: idSeparator,
+            focusedID: focusedID,
             surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
@@ -1498,7 +1539,8 @@ public enum MacOSControls {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
         glassLayer: RenderLayer? = nil,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
         let resolvedLift: Float
         if liftProgress >= 0 {
@@ -1523,7 +1565,8 @@ public enum MacOSControls {
             clipPt: clipPt,
             layer: layer,
             glassLayer: glassLayer,
-            zOrder: zOrder
+            zOrder: zOrder,
+            registerHit: registerHit
         )
     }
 
