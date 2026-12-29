@@ -3435,7 +3435,7 @@ public final class ShowcaseController: ZeroKitPageController {
         eraBarRect = barR
         let barRadius = Float(barH * 0.5)
         let ksw = AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS)
-        let isModernScrub = ctx.lockModernChrome || eraProgress >= AppleUIEra.identityThreshold
+        let isModernScrub = ctx.lockModernChrome || eraProgress > 4.5
         let isSnowScrub = !ctx.lockModernChrome && ksw.w07 > 0.45 && ksw.w07 > ksw.w14
         let isYosScrub = !ctx.lockModernChrome && ksw.w14 > 0.45 && ksw.w14 >= ksw.w07
         ctx.addSoftShadow(barR, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), occluderOpaque: isModernScrub, layer: .overlay)
@@ -3551,7 +3551,36 @@ public final class ShowcaseController: ZeroKitPageController {
         let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
         let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
         if isDraggingEraScrubber && eraProgress > 4.5 {
-            ctx.addClearGlassLens(knobR, radiusPt: Float(knobH * 0.5), strength: 1.0, layer: .overlay)
+            // Era Scrubber sits on `.overlay` (post-sceneTex), so back the lifted glass knob with a soft
+            // frosted capsule + attenuated clear glass lens (matching MacOSControls post-scene LiftLayer)
+            // instead of opacity: 1.0 raw sceneTex refraction that punches a dark hole through the frosted bar.
+            let liftR = Float(knobH * 0.5)
+            ctx.addSoftShadow(
+                knobR,
+                radiusPt: liftR,
+                sigmaPt: ctx.isLightMode ? 5.0 : 4.6,
+                offsetYPt: 2.0,
+                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.36),
+                layer: .overlay
+            )
+            let frostedBack = ctx.isLightMode
+                ? SIMD4<Float>(1.0, 1.0, 1.0, 0.58)
+                : SIMD4<Float>(0.88, 0.90, 0.94, 0.36)
+            ctx.addRect(
+                knobR,
+                radiusPt: liftR,
+                fill: frostedBack,
+                continuous: true,
+                layer: .overlay,
+                bypassStyleTransform: true
+            )
+            ctx.addClearGlassLens(
+                knobR,
+                radiusPt: liftR,
+                strength: 0.9,
+                opacity: ctx.isLightMode ? 0.34 : 0.44,
+                layer: .overlay
+            )
         } else if isSnowScrub {
             ctx.drawSnowLeopardTickThumb(centerX: knobX, trackMidY: trackR.midY, isDragging: isDraggingEraScrubber, layer: .overlay)
         } else {
