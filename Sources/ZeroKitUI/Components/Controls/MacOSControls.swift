@@ -135,12 +135,21 @@ public struct MacOSControlMetrics: Sendable {
     }
 
     /// High-contrast foreground ink for labels, checkmarks, and glyphs drawn on top of `background`.
-    /// Uses `surfaces?.accentForeground` if explicitly overridden, otherwise picks pure white or obsidian ink
-    /// to maximize WCAG contrast against the exact active/pressed fill.
+    /// Uses `surfaces?.accentForeground` if explicitly overridden; under `increaseContrast` maximizes
+    /// strict WCAG contrast; otherwise matches Apple HIG by keeping pure white on saturated native
+    /// accents (System Blue/Red/Purple/Indigo, `L <= 0.28`, guaranteeing >= 3.18:1 contrast) and
+    /// flipping to deep obsidian ink on brighter fills (`L > 0.28`, guaranteeing >= 6.2:1 contrast).
     public func foregroundColor(on background: SIMD4<Float>) -> SIMD4<Float> {
         if let explicit = surfaces?.accentForeground { return explicit }
-        let fg = Theme.accessibleForeground(on: background)
-        return SIMD4<Float>(fg.x, fg.y, fg.z, 0.98)
+        if increaseContrast {
+            let fg = Theme.accessibleForeground(on: background)
+            return SIMD4<Float>(fg.x, fg.y, fg.z, 0.98)
+        }
+        let lum = Theme.relativeLuminance(background)
+        if lum > 0.28 {
+            return SIMD4<Float>(0.04, 0.05, 0.07, 0.98)
+        }
+        return SIMD4<Float>(1.0, 1.0, 1.0, 0.98)
     }
 
     /// High-contrast foreground ink for labels, checkmarks, and glyphs drawn on top of `accentBlue`.
@@ -575,8 +584,8 @@ public extension RenderContext {
         addRect(rect, radiusPt: r, fill: fill, border: borderCol, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
         let fontSize: CGFloat = 13.0
-        let iconW: Float = symbol != nil ? 14.0 : 0.0
-        let iconGap: Float = (symbol != nil && !title.isEmpty) ? 4.5 : 0.0
+        let iconW: Float = symbol.map { Float(min(18, max(8, measureSymbolSize($0, pointSize: 12, role: .medium).width))) } ?? 0.0
+        let iconGap: Float = (symbol != nil && !title.isEmpty) ? 5.0 : 0.0
         let textW = title.isEmpty ? 0 : Float(atlas.measureWidth(text: title, role: fontRole, sizePt: fontSize))
         let totalW = iconW + iconGap + textW
         let startX = Float(rect.minX) + (Float(rect.width) - totalW) * 0.5
@@ -586,7 +595,8 @@ public extension RenderContext {
             drawSymbol(sym, centerXPt: startX + iconW * 0.5, centerYPt: midY, pointSize: 12, role: .medium, color: textCol, clipPt: clipPt, layer: layer)
         }
         if !title.isEmpty {
-            drawText(title, xPt: startX + iconW + iconGap, yPt: midY - 8.0, role: fontRole, sizePt: fontSize, color: textCol, clipPt: clipPt, layer: layer)
+            let textY = centeredTextOriginY(centerYPt: rect.midY, role: fontRole, sizePt: fontSize, applyTextScale: false)
+            drawText(title, xPt: startX + iconW + iconGap, yPt: textY, role: fontRole, sizePt: fontSize, color: textCol, clipPt: clipPt, layer: layer)
         }
 
         registerHit(HitRegion(
@@ -650,7 +660,8 @@ public extension RenderContext {
 
         if let lbl = label, !lbl.isEmpty {
             let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
-            drawText(lbl, xPt: Float(x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+            let lblY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0, applyTextScale: false)
+            drawText(lbl, xPt: Float(x), yPt: lblY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
             x += lblW + 8.0
         }
 
@@ -670,7 +681,7 @@ public extension RenderContext {
         // Differentiate Without Color / macOS On-Off Labels (`|` inside left when ON, `○` inside right when OFF)
         if differentiateWithoutColor {
             if p > 0.35 {
-                let onFg = Theme.accessibleForeground(on: onTrackCol)
+                let onFg = m.foregroundColor(on: onTrackCol)
                 let barCol = SIMD4<Float>(onFg.x, onFg.y, onFg.z, (isEnabled ? 0.92 : 0.45) * min(1, (p - 0.35) / 0.35))
                 addRect(CGRect(x: trackRect.minX + 9.5, y: trackRect.midY - 4.5, width: 1.5, height: 9.0), radiusPt: 0.75, fill: barCol, clipPt: clipPt, layer: layer)
             }
@@ -823,7 +834,8 @@ public extension RenderContext {
 
         let lblX = boxRect.maxX + 6.0
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+        let cbTextY = centeredTextOriginY(centerYPt: boxRect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        drawText(label, xPt: Float(lblX), yPt: cbTextY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
         registerHit(HitRegion(
@@ -878,15 +890,16 @@ public extension RenderContext {
         addRect(circleRect, radiusPt: 8.0, fill: fill, border: radBorder, borderWidthPt: radBorderW, clipPt: clipPt, layer: layer)
 
         if isSelected {
-            let dotRect = CGRect(x: circleRect.midX - 2.5, y: circleRect.midY - 2.5, width: 5.0, height: 5.0)
+            let dotRect = CGRect(x: circleRect.midX - 3.0, y: circleRect.midY - 3.0, width: 6.0, height: 6.0)
             let fg = m.foregroundColor(on: fill)
             let dotCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? 1.0 : 0.6)
-            addRect(dotRect, radiusPt: 2.5, fill: dotCol, clipPt: clipPt, layer: layer)
+            addRect(dotRect, radiusPt: 3.0, fill: dotCol, clipPt: clipPt, layer: layer)
         }
 
         let lblX = circleRect.maxX + 6.0
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(lblX), yPt: Float(origin.y + 1.0), role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
+        let radTextY = centeredTextOriginY(centerYPt: circleRect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        drawText(label, xPt: Float(lblX), yPt: radTextY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
         registerHit(HitRegion(
@@ -989,7 +1002,8 @@ public extension RenderContext {
             } else {
                 col = (isSel && isWindowActive) ? selFg : m.labelPrimary
             }
-            drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: Float(segRect.midY) - 8.0, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
+            let segTextY = centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: 13.0, applyTextScale: false)
+            drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: segTextY, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
             let segID = "\(idPrefix)\(idSeparator)\(i)"
             let visSeg = clipPt.map { segRect.intersection($0) } ?? segRect
@@ -1173,7 +1187,8 @@ public extension RenderContext {
         let rimW: Float = increaseContrast ? m.highContrastBorderWidth : 0.65
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         addRect(rect, radiusPt: 6.0, fill: fill, border: rim, borderWidthPt: rimW, continuous: true, clipPt: clipPt, layer: layer)
-        drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: Float(rect.midY) - 8.0, role: .regular, sizePt: 13.0, color: ink, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
+        let popTextY = centeredTextOriginY(centerYPt: rect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: popTextY, role: .regular, sizePt: 13.0, color: ink, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
         drawSymbol("chevron.up.chevron.down", centerXPt: Float(rect.maxX - 13.5), centerYPt: Float(rect.midY), pointSize: 10.0, role: .semibold, color: ink, clipPt: clipPt, layer: layer)
         registerHit(HitRegion(
             id: id,
@@ -1207,7 +1222,8 @@ public extension RenderContext {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        drawText(label, xPt: Float(origin.x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: ink, clipPt: clipPt, layer: layer)
+        let stepTextY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0, applyTextScale: false)
+        drawText(label, xPt: Float(origin.x), yPt: stepTextY, role: .regular, sizePt: 13.0, color: ink, clipPt: clipPt, layer: layer)
 
         let boxRect = CGRect(x: origin.x + lblW + 8.0, y: origin.y, width: 20.0, height: 24.0)
         // Exact macOS 27 vertical pill geometry (cr = 10pt continuous!)

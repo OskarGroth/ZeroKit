@@ -290,12 +290,14 @@ public extension RenderContext {
                     glassBorderW = isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0)
                 }
                 if isNestedGlass {
+                    // Matches live macOS 27.2 nested 32pt `.glassEffect(.regular)` pill shadow
+                    // (`inputShadowOpacity = 0.04 * 0.30 = 0.012`, `sigma = 4.0pt`, `offsetY = +6.5pt`, hollow occluder).
                     addSoftShadow(
                         rect,
                         radiusPt: radius,
-                        sigmaPt: 4.5,
-                        offsetYPt: 3.5,
-                        color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.055 : 0.14),
+                        sigmaPt: 4.0,
+                        offsetYPt: 6.5,
+                        color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.012 : 0.036),
                         occluderOpaque: true,
                         clipPt: clipPt,
                         layer: layer
@@ -386,8 +388,8 @@ public extension RenderContext {
             }
         }
 
-        // Measure icon + label for crisp horizontal centering
-        let iconW: Float = symbol != nil ? Float(fontSizePt + 3) : 0
+        // Measure icon + label for crisp horizontal & optical vertical centering
+        let iconW: Float = symbol.map { Float(min(fontSizePt + 4, max(8, measureSymbolSize($0, pointSize: fontSizePt, role: textRole).width))) } ?? 0
         let iconGap: Float = (symbol != nil && !label.isEmpty) ? 5.0 : 0
         let maxTextW = CGFloat(max(8, Float(rect.width) - 16 - iconW - iconGap))
         let fitted = label.isEmpty ? "" : atlas.truncateSingleLine(text: label, role: textRole, sizePt: fontSizePt, maxWidthPt: maxTextW)
@@ -411,7 +413,7 @@ public extension RenderContext {
             )
         }
         if !fitted.isEmpty {
-            let textY = midY - Float(fontSizePt * 0.62)
+            let textY = centeredTextOriginY(centerYPt: rect.midY, role: textRole, sizePt: fontSizePt, applyTextScale: false)
             drawText(
                 fitted,
                 xPt: startX + iconW + iconGap,

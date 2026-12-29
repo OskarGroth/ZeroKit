@@ -125,8 +125,7 @@ public enum MaterialAtom {
             let badgeSize: CGFloat = 28
             let badgeRect = CGRect(x: rectPt.minX + pad, y: rectPt.midY - badgeSize * 0.5, width: badgeSize, height: badgeSize)
             let badgeFill = isActive ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
-            let luma = 0.2126 * pal.accent.x + 0.7152 * pal.accent.y + 0.0722 * pal.accent.z
-            let accentInk = luma > 0.56 ? SIMD4<Float>(0.06, 0.07, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+            let accentInk = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
             let symCol = isActive ? accentInk : pal.textPrimary
             ctx.addRect(badgeRect, radiusPt: Float(badgeSize * 0.5), fill: badgeFill, clipPt: contentClip, layer: targetLayer)
             ctx.drawSymbol(sym, centerXPt: Float(badgeRect.midX), centerYPt: Float(badgeRect.midY), pointSize: 13, role: .semibold, color: symCol, clipPt: contentClip, layer: targetLayer)
@@ -135,11 +134,14 @@ public enum MaterialAtom {
 
         let maxW = max(20, rectPt.maxX - textX - pad)
         if let sub = subtitle, !sub.isEmpty {
-            ctx.drawText(title, xPt: Float(textX), yPt: Float(rectPt.midY - 13), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
-            ctx.drawText(sub, xPt: Float(textX), yPt: Float(rectPt.midY + 2), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            let lineOffset = 7.5 * CGFloat(ctx.textScale)
+            let titleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY - lineOffset, role: .semibold, sizePt: 12.5, applyTextScale: true)
+            let subY = ctx.centeredTextOriginY(centerYPt: rectPt.midY + lineOffset, role: .regular, sizePt: 11, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            ctx.drawText(sub, xPt: Float(textX), yPt: subY, role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
         } else {
-            let lh = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 12.5, multiplier: 1.15))
-            ctx.drawText(title, xPt: Float(textX), yPt: Float(rectPt.midY - lh * 0.5 + 1), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
+            let titleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .semibold, sizePt: 12.5, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(textX), yPt: titleY, role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: maxW, clipPt: contentClip, layer: targetLayer, applyTextScale: true)
         }
 
         if let id {

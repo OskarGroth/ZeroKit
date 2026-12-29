@@ -205,11 +205,18 @@ final class SuperspaceSynergyTests: XCTestCase {
         let ctx = RenderContext(atlas: compositor.atlas)
 
         // 1. Default Theme.apple keeps exact calibrated system defaults (palette == nil)
+        //    and pure white foreground glyphs/labels on Apple System Blue in both Light & Dark modes.
         ctx.theme = .apple
         ctx.beginFrame(viewportPt: CGSize(width: 300, height: 200), scale: 2.0, isLightMode: false, time: 0)
         let appleDark = MacOSControlMetrics.resolved(for: ctx)
         XCTAssertNil(appleDark.palette)
         XCTAssertEqual(appleDark.controlFill.x, 47.0 / 255.0, accuracy: 1e-4)
+        XCTAssertGreaterThan(Theme.relativeLuminance(appleDark.accentForeground), 0.9, "Apple Dark System Blue must use white foreground ink")
+
+        ctx.beginFrame(viewportPt: CGSize(width: 300, height: 200), scale: 2.0, isLightMode: true, time: 0)
+        let appleLight = MacOSControlMetrics.resolved(for: ctx)
+        XCTAssertGreaterThan(Theme.relativeLuminance(appleLight.accentForeground), 0.9, "Apple Light System Blue must use white foreground ink")
+        XCTAssertGreaterThan(Theme.relativeLuminance(appleLight.foregroundColor(on: appleLight.checkboxOnFill)), 0.9, "Apple Light checked checkbox must use white checkmark")
 
         // 2. Theme.monochrome derives ceramic Obsidian Dark / Opal Light surfaces & preserves neutral accents
         //    EVEN when macOS supplies a live blue systemAccentColor!
@@ -251,7 +258,8 @@ final class SuperspaceSynergyTests: XCTestCase {
         let brightPressed = SIMD4<Float>(0.95, 0.95, 0.96, 1.0)
         XCTAssertGreaterThanOrEqual(Theme.contrastRatio(merged.foregroundColor(on: brightPressed), brightPressed), 7.0)
 
-        // 4. Every built-in Theme preset guarantees >= 4.5:1 WCAG contrast for accentForeground in Dark & Light modes
+        // 4. Every built-in Theme preset guarantees readable UI control contrast (>= 3.0:1 Apple HIG
+        //    on vibrant saturated accents, >= 4.5:1 strict WCAG AA under Increase Contrast).
         for preset in Theme.allPresets {
             ctx.theme = preset
             for light in [false, true] {
@@ -259,13 +267,20 @@ final class SuperspaceSynergyTests: XCTestCase {
                 let m = MacOSControlMetrics.resolved(for: ctx)
                 XCTAssertGreaterThanOrEqual(
                     Theme.contrastRatio(m.foregroundColor(on: m.accentBlue), m.accentBlue),
-                    4.5,
-                    "Preset \(preset.id) (light=\(light)) must maintain >= 4.5:1 resting accent contrast"
+                    3.0,
+                    "Preset \(preset.id) (light=\(light)) must maintain >= 3.0:1 resting accent contrast"
                 )
                 XCTAssertGreaterThanOrEqual(
                     Theme.contrastRatio(m.foregroundColor(on: m.accentBluePressed), m.accentBluePressed),
+                    3.0,
+                    "Preset \(preset.id) (light=\(light)) must maintain >= 3.0:1 pressed accent contrast"
+                )
+                ctx.beginFrame(viewportPt: CGSize(width: 240, height: 120), scale: 2.0, isLightMode: light, time: 0, increaseContrast: true)
+                let mHC = MacOSControlMetrics.resolved(for: ctx)
+                XCTAssertGreaterThanOrEqual(
+                    Theme.contrastRatio(mHC.foregroundColor(on: mHC.accentBlue), mHC.accentBlue),
                     4.5,
-                    "Preset \(preset.id) (light=\(light)) must maintain >= 4.5:1 pressed accent contrast"
+                    "Preset \(preset.id) (light=\(light), increaseContrast) must maintain >= 4.5:1 WCAG AA contrast"
                 )
             }
         }
@@ -415,5 +430,69 @@ final class SuperspaceSynergyTests: XCTestCase {
         XCTAssertLessThan(Int(pRedacted.r), 35)
         XCTAssertLessThan(Int(pRedacted.g), 35)
         XCTAssertLessThan(Int(pRedacted.b), 40)
+    }
+
+    @MainActor
+    func testButtonAtomOpticalCenteringMetrics() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let compositor = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: compositor.atlas)
+        let vp = CGSize(width: 220, height: 80)
+        let btnRect = CGRect(x: 30, y: 20, width: 160, height: 34)
+
+        // Verify exact cap-height optical centering math across roles and font sizes
+        for sizePt: CGFloat in [11, 12.5, 13, 15] {
+            let ctFont = NSFont.systemFont(ofSize: sizePt, weight: .semibold) as CTFont
+            let ascent = Float(CTFontGetAscent(ctFont))
+            let capH = Float(CTFontGetCapHeight(ctFont))
+            let yOrigin = ctx.centeredTextOriginY(centerYPt: btnRect.midY, role: .semibold, sizePt: sizePt, applyTextScale: false)
+            let baselineY = yOrigin + ascent
+            let capMidY = baselineY - capH * 0.5
+            XCTAssertEqual(capMidY, Float(btnRect.midY), accuracy: 0.01, "Cap-height midpoint must match btnRect.midY for \(sizePt)pt")
+        }
+
+        // Render an all-caps + SF Symbol primary ButtonAtom and verify white foreground pixels are optically centered inside btnRect
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
+        ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: SIMD4(1, 1, 1, 1), layer: .baseChrome)
+        ButtonAtom.draw(
+            into: ctx,
+            id: "opt_center_btn",
+            title: "DEPLOY",
+            symbol: "bolt.fill",
+            variant: .primary,
+            rectPt: btnRect,
+            isHovered: false,
+            isFocused: false
+        )
+        let (img, _) = try compositor.encodeOffscreen(scene: ctx.finishScene())
+
+        // Scan inner button region (2x pixels) for white foreground pixels (R > 200 && G > 200 && B > 200)
+        guard let dp = img.dataProvider, let data = dp.data, let ptr = CFDataGetBytePtr(data) else {
+            XCTFail("Missing pixel data")
+            return
+        }
+        let bpr = img.bytesPerRow
+        let x0 = Int((btnRect.minX + 6) * 2), x1 = Int((btnRect.maxX - 6) * 2)
+        let y0 = Int((btnRect.minY + 4) * 2), y1 = Int((btnRect.maxY - 4) * 2)
+        var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let off = y * bpr + x * 4
+                let r = ptr[off], g = ptr[off + 1], b = ptr[off + 2]
+                if r > 200 && g > 200 && b > 200 {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        XCTAssertLessThan(minX, maxX, "ButtonAtom foreground glyphs must render inside primary button")
+        let fgMidXPt = CGFloat(minX + maxX) * 0.25
+        let fgMidYPt = CGFloat(minY + maxY) * 0.25
+        XCTAssertEqual(fgMidXPt, btnRect.midX, accuracy: 1.25, "ButtonAtom icon+label must be horizontally centered inside btnRect")
+        XCTAssertEqual(fgMidYPt, btnRect.midY, accuracy: 0.75, "ButtonAtom icon+label must be vertically centered inside btnRect")
     }
 }

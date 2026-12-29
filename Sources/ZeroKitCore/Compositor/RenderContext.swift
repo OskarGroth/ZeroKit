@@ -843,6 +843,42 @@ public final class RenderContext {
         atlas.lineHeight(role: role, sizePt: effectiveFontSizePt(sizePt, applyTextScale: applyTextScale), multiplier: multiplier)
     }
 
+    /// Returns the exact `yPt` argument for `drawText` so the text's cap-height optical center aligns
+    /// squarely with `centerYPt` across all font weights, sizes, and Dynamic Type `textScale` settings.
+    public func centeredTextOriginY(
+        centerYPt: CGFloat,
+        role: FontRole = .regular,
+        sizePt: CGFloat,
+        applyTextScale: Bool = false
+    ) -> Float {
+        let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
+        return Float(centerYPt) - atlas.centeredOriginYOffset(role: role, sizePt: eff)
+    }
+
+    /// Descriptor overload of `centeredTextOriginY` for custom `FontDescriptor` typography.
+    public func centeredTextOriginY(
+        centerYPt: CGFloat,
+        font descriptor: FontDescriptor,
+        sizePt: CGFloat,
+        applyTextScale: Bool = false
+    ) -> Float {
+        let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
+        return Float(centerYPt) - atlas.centeredOriginYOffset(descriptor: descriptor, sizePt: eff)
+    }
+
+    /// Measures the exact rasterized point size of an SF Symbol (for pixel-accurate icon + label centering).
+    public func measureSymbolSize(
+        _ name: String,
+        pointSize: CGFloat = 14,
+        role: FontRole = .medium,
+        renderingMode: CanvasSymbolRenderingMode = .monochrome
+    ) -> CGSize {
+        if let e = atlas.symbolEntry(name: name, pointSize: pointSize, role: role, scale: scale, renderingMode: renderingMode) {
+            return CGSize(width: CGFloat(e.widthPt), height: CGFloat(e.heightPt))
+        }
+        return .zero
+    }
+
     /// Solves a `FlexLayout` tree with automatic `GlyphAtlas` + `textScale` intrinsic text measurement
     /// matching `drawWrappedText` height & line-fitting metrics exactly, plus optional RTL mirroring.
     public func computeLayout(
@@ -2141,7 +2177,14 @@ public final class RenderContext {
             return
         }
         let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
-        let rectPx = toPx(rectPt)
+        let rawRectPx = toPx(rectPt)
+        // Snap glass rects to physical display pixels (matching CoreAnimation CALayer) so the 1.0pt
+        // top/bottom specular rim (`negD = 0.25pt`) never loses its peak pixel to sub-pixel edge bleed.
+        let snapX0 = rawRectPx.x.rounded()
+        let snapY0 = rawRectPx.y.rounded()
+        let snapX1 = (rawRectPx.x + rawRectPx.z).rounded()
+        let snapY1 = (rawRectPx.y + rawRectPx.w).rounded()
+        let rectPx = SIMD4<Float>(snapX0, snapY0, max(1, snapX1 - snapX0), max(1, snapY1 - snapY0))
         let clipPx = toClipPx(clipPt)
         guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
         let safeEDRBoost: Float

@@ -287,7 +287,7 @@ public final class MacOSControlsLab {
             ctx.addRect(leftArea, fill: ctx.palette.canvasBg, layer: .baseChrome)
         }
         if isSplitWithSwiftUI {
-            ctx.addRect(CGRect(x: leftW, y: rect.minY, width: 1, height: rect.height), fill: ctx.palette.borderStrong, layer: .overlay)
+            ctx.addRect(CGRect(x: leftArea.maxX, y: rect.minY, width: 1, height: rect.height), fill: ctx.palette.borderStrong, layer: .overlay)
         }
 
         // Top comparison header strip: flush edge-to-edge Scope Bar in Snow Leopard & Yosemite, floating Liquid Glass pill in 2026!
@@ -321,10 +321,11 @@ public final class MacOSControlsLab {
             }
         }
         ctx.drawSymbol("bolt.fill", centerXPt: Float(headerRect.minX + 20), centerYPt: Float(headerRect.midY), pointSize: 12.5, role: .semibold, color: isSnowHeader ? SIMD4(0.14, 0.14, 0.16, 0.92) : ctx.palette.accent, layer: .glassChrome)
+        let headerTitleY = ctx.centeredTextOriginY(centerYPt: headerRect.midY, role: .semibold, sizePt: 13.5, applyTextScale: false)
         if isSnowHeader {
-            ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5) + 0.9, role: .semibold, sizePt: 13.5, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
+            ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: headerTitleY + 0.9, role: .semibold, sizePt: 13.5, color: SIMD4(1, 1, 1, 0.68), layer: .glassChrome)
         }
-        ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: Float(headerRect.midY - 8.5), role: .semibold, sizePt: 13.5, color: isSnowHeader ? SIMD4(0.125, 0.125, 0.135, 0.98) : ctx.palette.textPrimary, layer: .glassChrome)
+        ctx.drawText("ZeroKit Metal", xPt: Float(headerRect.minX + 32), yPt: headerTitleY, role: .semibold, sizePt: 13.5, color: isSnowHeader ? SIMD4(0.125, 0.125, 0.135, 0.98) : ctx.palette.textPrimary, layer: .glassChrome)
         let subX = headerRect.minX + 128
         let syncBtnW: CGFloat = 102
         let eraBtnW: CGFloat = 68
@@ -336,7 +337,8 @@ public final class MacOSControlsLab {
             let subTxt = isYosHeader
                 ? "·  OS X 10.10 Yosemite  ·  1 NSView"
                 : (isSnowHeader ? "·  OS X 10.6 Snow Leopard  ·  1 NSView" : "·  1:1 macOS 27  ·  1 NSView")
-            ctx.drawText(subTxt, xPt: Float(subX), yPt: Float(headerRect.midY - 7.5), role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
+            let subY = ctx.centeredTextOriginY(centerYPt: headerRect.midY, role: .regular, sizePt: 11.5, applyTextScale: false)
+            ctx.drawText(subTxt, xPt: Float(subX), yPt: subY, role: .regular, sizePt: 11.5, color: isSnowHeader ? SIMD4(0.28, 0.28, 0.30, 0.92) : ctx.palette.textSecondary, maxWidthPt: eraBtnRect.minX - 14 - subX, layer: .glassChrome)
         }
         let eraActive = ctx.eraProgress < AppleUIEra.identityThreshold
         ctx.eraButton(
@@ -718,7 +720,8 @@ public final class MacOSControlsLab {
                 if isSel {
                     ctx.drawSymbol("checkmark", centerXPt: Float(rowR.minX + xPad + 11), centerYPt: Float(rowR.midY), pointSize: 10.5, role: .semibold, color: txtCol, layer: .overlay, vibrancy: vib)
                 }
-                ctx.drawText(option, xPt: Float(rowR.minX + xPad + 22), yPt: Float(rowR.midY - 7.5), role: .regular, sizePt: 13.0, color: txtCol, layer: .overlay, vibrancy: vib)
+                let rowTextY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+                ctx.drawText(option, xPt: Float(rowR.minX + xPad + 22), yPt: rowTextY, role: .regular, sizePt: 13.0, color: txtCol, layer: .overlay, vibrancy: vib)
                 ctx.registerHit(HitRegion(id: itemID, rectPt: rowR, zOrder: 320, role: .button, label: option, isSelected: isSel))
             }
         } else {
@@ -822,7 +825,7 @@ public final class MacOSControlsLab {
         }
         let scrollX = editor.scrollX
         let textX = Float(rect.minX + leftTextPad + 1) - scrollX
-        let textY = Float(rect.midY - 8.0)
+        let textY = ctx.centeredTextOriginY(centerYPt: rect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
         if editor.text.isEmpty {
             ctx.drawText(placeholder, xPt: Float(rect.minX + leftTextPad + 1), yPt: textY, role: .regular, sizePt: 13.0, color: m.labelSecondary, maxWidthPt: max(20, rect.width - leftTextPad - 10), clipPt: innerClip, layer: .baseChrome)
         } else {
@@ -1027,6 +1030,13 @@ public final class MacOSControlsLab {
         draggingSliderID = nil
         draggingSwitchID = nil
         draggingFieldID = nil
+        switchDragMoved = false
+        contSliderLiftSpring.snap(to: 0.0)
+        discSliderLiftSpring.snap(to: 0.0)
+        switchOnLiftSpring.snap(to: 0.0)
+        switchOffLiftSpring.snap(to: 0.0)
+        switchOnSpring.snap(to: switchOn ? 1.0 : 0.0)
+        switchOffSpring.snap(to: switchOff ? 1.0 : 0.0)
     }
 
     public func handlePointerUp(pointPt: CGPoint, scene: RenderScene?) {
@@ -1103,23 +1113,70 @@ public final class MacOSControlsLab {
         onSyncToSwiftUI?()
     }
 
-    private func fireControlAction(id: String) {
+    @discardableResult
+    public func handleAction(id: String) -> Bool {
+        if id == "ctrl_sw_on" {
+            switchOn.toggle()
+            if effectiveReduceMotion { switchOnSpring.snap(to: switchOn ? 1.0 : 0.0) } else { switchOnSpring.animate(to: switchOn ? 1.0 : 0.0) }
+            onSyncToSwiftUI?()
+            return true
+        }
+        if id == "ctrl_sw_off" {
+            switchOff.toggle()
+            if effectiveReduceMotion { switchOffSpring.snap(to: switchOff ? 1.0 : 0.0) } else { switchOffSpring.animate(to: switchOff ? 1.0 : 0.0) }
+            onSyncToSwiftUI?()
+            return true
+        }
+        if id == "ctrl_popup" {
+            isPopUpMenuOpen.toggle()
+            return true
+        }
+        if id.hasPrefix("ctrl_popup_item_"), let idx = Int(id.dropFirst("ctrl_popup_item_".count)) {
+            popUpSelectedIndex = max(0, min(Self.popUpOptions.count - 1, idx))
+            isPopUpMenuOpen = false
+            onSyncToSwiftUI?()
+            return true
+        }
+        if id == "ctrl_field_primary" || id == "ctrl_field_search" {
+            focusedFieldID = id
+            return true
+        }
+        return fireControlAction(id: id)
+    }
+
+    @discardableResult
+    public func handleSliderStep(actionID: String, delta: Int) -> Bool {
+        if actionID == "ctrl_slider_cont" {
+            sliderContinuous = max(0, min(1, sliderContinuous + Float(delta) * 0.05))
+            onSyncToSwiftUI?()
+            return true
+        }
+        if actionID == "ctrl_slider_disc" {
+            sliderDiscreteStep = max(0, min(5, sliderDiscreteStep + delta))
+            onSyncToSwiftUI?()
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    private func fireControlAction(id: String) -> Bool {
         if windowToolbar.handleAction(id: id) {
-            return
+            return true
         }
         if id == "ctrl_tb_sidebar", !windowToolbar.leadingGroups.isEmpty, !windowToolbar.leadingGroups[0].items.isEmpty {
             windowToolbar.leadingGroups[0].items[0].isSelected.toggle()
-            return
+            return true
         }
         if id.hasPrefix("ctrl_seg_"), let idx = Int(id.dropFirst("ctrl_seg_".count)) {
             segmentedSelected = max(0, min(Self.segmentTitles.count - 1, idx))
             onSyncToSwiftUI?()
-            return
+            return true
         }
         switch id {
         case "ctrl_toggle_sync":
             syncWithSwiftUI.toggle()
-            if !syncWithSwiftUI { return }
+            if !syncWithSwiftUI { return true }
         case "ctrl_ax_contrast":
             simIncreaseContrast.toggle()
         case "ctrl_ax_motion":
@@ -1148,8 +1205,9 @@ public final class MacOSControlsLab {
         case "ctrl_toggle_spin":
             isSpinnerAnimating.toggle()
         default:
-            return
+            return false
         }
         onSyncToSwiftUI?()
+        return true
     }
 }

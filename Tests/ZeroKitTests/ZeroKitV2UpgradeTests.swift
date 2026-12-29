@@ -1600,7 +1600,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         for bp in BlueprintsGalleryLab.ActiveBlueprint.allCases {
             ctrl.lab15Blueprints.active = bp
             _ = try harness.renderFrame()
-            let rep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+            let rep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg", "window_toolbar_bg"])
             XCTAssertTrue(rep.passed, "Showcase Blueprints Gallery '\(bp.rawValue)' invariants failed: \(rep.violations)")
         }
 
@@ -4277,6 +4277,50 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         _ = try narrowHarness.renderFrame()
         let narrowRep = try narrowHarness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
         XCTAssertTrue(narrowRep.passed, "ComponentsGalleryBlueprint narrow 840pt invariants failed: \(narrowRep.violations)")
+    }
+
+    func testUnifiedUIKitMasterDetailSidebarControlsIntegration() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available in headless environment")
+        }
+        XCTAssertTrue(ShowcaseTab.primaryTabs.contains(.blueprints))
+        XCTAssertFalse(ShowcaseTab.primaryTabs.contains(.macOSControls), "Controls must be unified inside the UI Kit master-detail sidebar instead of a duplicate top tab")
+
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.switchTab(.blueprints)
+        XCTAssertEqual(ctrl.activeTab, .blueprints)
+        XCTAssertEqual(ctrl.lab15Blueprints.active, .components)
+
+        let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
+        ctrl.canvasView = harness.canvasView
+        _ = try harness.renderFrame()
+
+        // Switch via sidebar hit target to Native Controls
+        XCTAssertTrue(try harness.click(id: "bp_gal_tab_controls").dispatched)
+        XCTAssertEqual(ctrl.lab15Blueprints.active, .controls)
+        let (_, controlsScene, _) = try harness.renderFrame()
+        let rep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg", "window_toolbar_bg"])
+        XCTAssertTrue(rep.passed, "Unified UI Kit Native Controls invariants failed: \(rep.violations)")
+        XCTAssertNotNil(controlsScene.hitRegions.first(where: { $0.id == "ctrl_btn_primary" }))
+        XCTAssertNotNil(controlsScene.hitRegions.first(where: { $0.id == "ctrl_sw_on" }))
+        XCTAssertNotNil(controlsScene.hitRegions.first(where: { $0.id == "ctrl_seg_1" }))
+
+        // Clicking a controls button inside the detail stage increments buttonClicks
+        let beforeClicks = ctrl.lab11Controls.buttonClicks
+        XCTAssertTrue(try harness.click(id: "ctrl_btn_primary").dispatched)
+        XCTAssertEqual(ctrl.lab11Controls.buttonClicks, beforeClicks + 1)
+
+        // Direct semantic action (keyboard/VoiceOver) toggles switches & increments buttons cleanly
+        let beforeSw = ctrl.lab11Controls.switchOn
+        XCTAssertTrue(ctrl.lab15Blueprints.handleAction(id: "ctrl_sw_on"))
+        XCTAssertEqual(ctrl.lab11Controls.switchOn, !beforeSw)
+
+        // Programmatic switchTab(.macOSControls) routes cleanly into UI Kit -> Native Controls
+        ctrl.switchTab(.collectionGrid)
+        ctrl.switchTab(.macOSControls)
+        XCTAssertEqual(ctrl.activeTab, .blueprints)
+        XCTAssertEqual(ctrl.lab15Blueprints.active, .controls)
     }
 }
 

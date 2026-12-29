@@ -364,7 +364,8 @@ public final class WindowToolbar {
                     ctx.drawText(subtitle, xPt: Float(subX), yPt: Float(topPad + 19), role: .regular, sizePt: 11, color: subCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
                     centerRect = CGRect(x: min(clampedX, subX), y: topPad, width: max(titleW, subW), height: effControlH)
                 } else {
-                    ctx.drawText(title, xPt: Float(clampedX), yPt: Float(topPad + (effControlH - 16) * 0.5), role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
+                    let titleY = ctx.centeredTextOriginY(centerYPt: topPad + effControlH * 0.5, role: .semibold, sizePt: 13.5, applyTextScale: false)
+                    ctx.drawText(title, xPt: Float(clampedX), yPt: titleY, role: .semibold, sizePt: 13.5, color: titleCol, maxWidthPt: centerAvailW, clipPt: clipPt, layer: .glassChrome)
                     centerRect = CGRect(x: clampedX, y: topPad, width: titleW, height: effControlH)
                 }
             }
@@ -521,7 +522,7 @@ public final class WindowToolbar {
         ctx: RenderContext
     ) -> SIMD4<Float> {
         if onProminent && isKey {
-            let fg = Theme.accessibleForeground(on: ctx.palette.accent)
+            let fg = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
             return SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? 0.96 : 0.50)
         }
         if !isEnabled {
@@ -715,12 +716,15 @@ public final class WindowToolbar {
         let effClip = clipPt.map { $0.intersection(rect) } ?? rect
         if let title = item.title, !title.isEmpty {
             let textW = CGFloat(ctx.atlas.measureWidth(text: title, role: .regular, sizePt: 13))
-            let symW: CGFloat = item.symbol.isEmpty ? 0 : 18
-            let startX = rect.midX - (textW + symW) * 0.5
-            if !item.symbol.isEmpty {
-                ctx.drawSymbol(item.symbol, centerXPt: Float(startX + 6.5), centerYPt: Float(rect.midY), pointSize: 13.0, role: .regular, color: col, clipPt: effClip, layer: .glassChrome)
+            let rawSymW = item.symbol.isEmpty ? 0 : ctx.measureSymbolSize(item.symbol, pointSize: 13.0, role: .regular).width
+            let symW: CGFloat = rawSymW > 0 ? min(16, max(10, rawSymW)) : 0
+            let symGap: CGFloat = symW > 0 ? 5.0 : 0
+            let startX = rect.midX - (symW + symGap + textW) * 0.5
+            if symW > 0 {
+                ctx.drawSymbol(item.symbol, centerXPt: Float(startX + symW * 0.5), centerYPt: Float(rect.midY), pointSize: 13.0, role: .regular, color: col, clipPt: effClip, layer: .glassChrome)
             }
-            ctx.drawText(title, xPt: Float(startX + symW), yPt: Float(rect.midY - 7.5), role: .regular, sizePt: 13, color: col, clipPt: effClip, layer: .glassChrome)
+            let textY = ctx.centeredTextOriginY(centerYPt: rect.midY, role: .regular, sizePt: 13, applyTextScale: false)
+            ctx.drawText(title, xPt: Float(startX + symW + symGap), yPt: textY, role: .regular, sizePt: 13, color: col, clipPt: effClip, layer: .glassChrome)
         } else if !item.symbol.isEmpty {
             ctx.drawSymbol(item.symbol, centerXPt: Float(rect.midX), centerYPt: Float(rect.midY), pointSize: 14.0, role: .regular, color: col, clipPt: effClip, layer: .glassChrome)
         }
@@ -898,25 +902,32 @@ public final class WindowToolbar {
             }
 
             let textCol = inkColor(isLight: isLight, isKey: isKey, isPrimary: isSel || isHov, isEnabled: true, ctx: ctx)
-            let textW = CGFloat(ctx.atlas.measureWidth(text: tab.title, role: .regular, sizePt: 13))
-            let symW: CGFloat = tab.symbol != nil ? 17 : 0
-            let contentW = min(r.width - 8, textW + symW)
+            let hasTitle = !tab.title.isEmpty
+            let textW = hasTitle ? CGFloat(ctx.atlas.measureWidth(text: tab.title, role: .regular, sizePt: 13)) : 0
+            let rawSymW = tab.symbol.map { ctx.measureSymbolSize($0, pointSize: 12.5, role: .regular).width } ?? 0
+            let symW: CGFloat = rawSymW > 0 ? min(16, max(10, rawSymW)) : 0
+            let symGap: CGFloat = (symW > 0 && hasTitle) ? 5.0 : 0
+            let iconLeadW = symW + symGap
+            let contentW = min(r.width - 8, iconLeadW + textW)
             let startX = r.midX - contentW * 0.5
 
-            if let sym = tab.symbol {
-                ctx.drawSymbol(sym, centerXPt: Float(startX + 6.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: segClip, layer: .glassChrome)
+            if let sym = tab.symbol, symW > 0 {
+                ctx.drawSymbol(sym, centerXPt: Float(startX + symW * 0.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: segClip, layer: .glassChrome)
             }
-            ctx.drawText(
-                tab.title,
-                xPt: Float(startX + symW),
-                yPt: Float(r.midY - 7.5),
-                role: .regular,
-                sizePt: 13,
-                color: textCol,
-                maxWidthPt: max(12, r.width - symW - 8),
-                clipPt: segClip,
-                layer: .glassChrome
-            )
+            if hasTitle {
+                let tabTextY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .regular, sizePt: 13, applyTextScale: false)
+                ctx.drawText(
+                    tab.title,
+                    xPt: Float(startX + iconLeadW),
+                    yPt: tabTextY,
+                    role: .regular,
+                    sizePt: 13,
+                    color: textCol,
+                    maxWidthPt: max(12, r.width - iconLeadW - 8),
+                    clipPt: segClip,
+                    layer: .glassChrome
+                )
+            }
 
             ctx.registerHit(HitRegion(
                 id: hitID,

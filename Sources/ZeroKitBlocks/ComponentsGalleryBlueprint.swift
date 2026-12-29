@@ -276,8 +276,9 @@ public final class ComponentsGalleryBlueprint {
         let btnCardH: CGFloat = 178
         let btnCard = CGRect(x: x, y: y, width: width, height: btnCardH)
         drawSurfaceCard(into: ctx, rectPt: btnCard, cornerRadiusPt: 14, clipPt: clipRect)
-        ctx.drawText("ButtonAtom · 5 Variants", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
-        ctx.drawText("Theme-tokenized bezels + post-blur .glass", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 30), role: .regular, sizePt: 11, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
+        let cardTextMaxW = max(60, btnCard.width - 28)
+        ctx.drawText("ButtonAtom · 5 Variants", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: cardTextMaxW, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("Theme-tokenized bezels + post-blur .glass", xPt: Float(btnCard.minX + 14), yPt: Float(btnCard.minY + 30), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: cardTextMaxW, clipPt: clipRect, layer: .baseChrome)
 
         let rowLayout = LayoutBox(
             id: "btn_row",
@@ -358,7 +359,7 @@ public final class ComponentsGalleryBlueprint {
         let ctrlCardH: CGFloat = 232
         let ctrlCard = CGRect(x: x, y: y, width: width, height: ctrlCardH)
         drawSurfaceCard(into: ctx, rectPt: ctrlCard, cornerRadiusPt: 14, clipPt: clipRect)
-        ctx.drawText("ToggleAtom · SliderAtom · ChoiceGroupAtom", xPt: Float(ctrlCard.minX + 14), yPt: Float(ctrlCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("ToggleAtom · SliderAtom · ChoiceGroupAtom", xPt: Float(ctrlCard.minX + 14), yPt: Float(ctrlCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: max(60, ctrlCard.width - 28), clipPt: clipRect, layer: .baseChrome)
 
         let innerX = ctrlCard.minX + 14
         let innerW = max(120, ctrlCard.width - 28)
@@ -419,11 +420,12 @@ public final class ComponentsGalleryBlueprint {
         let inputCardH: CGFloat = 148
         let inputCard = CGRect(x: x, y: y, width: width, height: inputCardH)
         drawSurfaceCard(into: ctx, rectPt: inputCard, cornerRadiusPt: 14, clipPt: clipRect)
-        ctx.drawText("PopUp & TextInputAtom", xPt: Float(inputCard.minX + 14), yPt: Float(inputCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipRect, layer: .baseChrome)
+        ctx.drawText("PopUp & TextInputAtom", xPt: Float(inputCard.minX + 14), yPt: Float(inputCard.minY + 12), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: max(60, inputCard.width - 28), clipPt: clipRect, layer: .baseChrome)
 
         let popLabelW: CGFloat = 110
-        ctx.drawText("Pipeline Mode", xPt: Float(innerX), yPt: Float(inputCard.minY + 46), role: .medium, sizePt: 12.5, color: pal.textSecondary, clipPt: clipRect, layer: .baseChrome)
         let popRect = CGRect(x: innerX + popLabelW, y: inputCard.minY + 38, width: max(120, innerW - popLabelW), height: 32)
+        let popLblY = ctx.centeredTextOriginY(centerYPt: popRect.midY, role: .medium, sizePt: 12.5, applyTextScale: false)
+        ctx.drawText("Pipeline Mode", xPt: Float(innerX), yPt: popLblY, role: .medium, sizePt: 12.5, color: pal.textSecondary, maxWidthPt: popLabelW - 8, clipPt: clipRect, layer: .baseChrome)
         lastPopUpAnchorRectPt = MacOSControls.drawPopUpButton(
             into: ctx,
             id: "zk_cg_popup_backend",
@@ -518,7 +520,8 @@ public final class ComponentsGalleryBlueprint {
             let badgeW: CGFloat = 84
             let badgeRect = CGRect(x: rowRect.minX + 6, y: rowRect.midY - 10, width: badgeW, height: 20)
             ctx.addRect(badgeRect, radiusPt: 6, fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, pal.isLight ? 0.12 : 0.18), clipPt: clipRect, layer: .baseChrome)
-            ctx.drawText(spec.badge, xPt: Float(badgeRect.minX + 8), yPt: Float(badgeRect.minY + 3.5), role: .semibold, sizePt: 10, color: pal.accent, maxWidthPt: badgeW - 12, clipPt: clipRect, layer: .baseChrome)
+            let badgeTextY = ctx.centeredTextOriginY(centerYPt: badgeRect.midY, role: .semibold, sizePt: 10, applyTextScale: false)
+            ctx.drawText(spec.badge, xPt: Float(badgeRect.minX + 8), yPt: badgeTextY, role: .semibold, sizePt: 10, color: pal.accent, maxWidthPt: badgeW - 12, clipPt: clipRect, layer: .baseChrome)
 
             let textClip = clipRect.intersection(CGRect(x: badgeRect.maxX + 8, y: rowRect.minY, width: max(20, rowRect.maxX - badgeRect.maxX - 16), height: rowRect.height))
             ctx.drawText(

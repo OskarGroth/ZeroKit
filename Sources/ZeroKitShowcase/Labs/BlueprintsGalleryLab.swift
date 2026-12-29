@@ -14,30 +14,46 @@ import simd
 /// and copy the exact `swift run zerokit add <slug>` CLI command to the clipboard in one click.
 @MainActor
 public final class BlueprintsGalleryLab {
+    public enum Section: String, CaseIterable, Sendable {
+        case controls = "MACOS CONTROLS"
+        case components = "COMPONENTS"
+        case blocks = "BLOCKS"
+    }
+
     public enum ActiveBlueprint: String, CaseIterable, Sendable {
+        case controls = "controls"
         case components = "components"
+        case formControls = "form-controls"
         case materials = "material-studio"
-        case charts = "trading-chart"
-        case diffViewer = "diff-viewer"
-        case terminal = "terminal"
+        case splitInspector = "split-inspector"
         case settings = "settings"
         case dataTable = "data-table"
+        case charts = "trading-chart"
         case kanban = "kanban"
+        case diffViewer = "diff-viewer"
+        case terminal = "terminal"
         case editor = "editor"
         case nodeGraph = "node-graph"
-        case splitInspector = "split-inspector"
-        case formControls = "form-controls"
+
+        public var section: Section {
+            switch self {
+            case .controls: return .controls
+            case .components, .formControls, .materials, .splitInspector: return .components
+            case .settings, .dataTable, .charts, .kanban, .diffViewer, .terminal, .editor, .nodeGraph: return .blocks
+            }
+        }
 
         public var title: String {
             switch self {
-            case .components: return "Components & Type"
-            case .materials: return "Materials"
+            case .controls: return "Native Controls"
+            case .components: return "Component Kit"
+            case .materials: return "Materials Studio"
             case .charts: return "Charts 100k"
             case .diffViewer: return "Diff Viewer"
             case .terminal: return "Terminal"
             case .dataTable: return "Data Table 100k"
             case .settings: return "Settings & Themes"
-            case .kanban: return "Kanban"
+            case .kanban: return "Kanban Board"
             case .editor: return "100k Editor"
             case .nodeGraph: return "Node Graph"
             case .splitInspector: return "Split Inspector"
@@ -47,6 +63,7 @@ public final class BlueprintsGalleryLab {
 
         public var shortTitle: String {
             switch self {
+            case .controls: return "Controls"
             case .components: return "Kit"
             case .materials: return "Mat"
             case .charts: return "Charts"
@@ -62,13 +79,40 @@ public final class BlueprintsGalleryLab {
             }
         }
 
+        public var symbol: String {
+            switch self {
+            case .controls: return "switch.2"
+            case .components: return "square.grid.2x2"
+            case .formControls: return "slider.horizontal.3"
+            case .materials: return "sparkles.rectangle.stack"
+            case .splitInspector: return "sidebar.left"
+            case .settings: return "gearshape"
+            case .dataTable: return "tablecells"
+            case .charts: return "chart.xyaxis.line"
+            case .kanban: return "rectangle.3.group"
+            case .diffViewer: return "arrow.left.arrow.right.square"
+            case .terminal: return "terminal"
+            case .editor: return "doc.text"
+            case .nodeGraph: return "point.3.connected.trianglepath.dotted"
+            }
+        }
+
         public var cliCommand: String {
+            if self == .controls {
+                return "swift run zerokit add button toggle choice-group window-toolbar ./Sources/MyApp/Components"
+            }
             let folder = (self == .splitInspector) ? "Components" : "Blocks"
             return "swift run zerokit add \(rawValue) ./Sources/MyApp/\(folder)"
         }
     }
 
+    public static let sidebarWidthPt: CGFloat = 208
+    /// Horizontal offset from `canvas.centerX` to the right-half SwiftUI split pane when `.controls` is active.
+    /// Matches `stageRect.minX + stageRect.width * 0.5` (`12 + 208 + 12 + (W - 244)/2 = W/2 + 110`).
+    public static let controlsSwiftUISplitCenterOffsetPt: CGFloat = 110
+
     public var active: ActiveBlueprint = .components
+    public weak var controlsLab: MacOSControlsLab? = nil
     public let components = ComponentsGalleryBlueprint()
     public let materials = MaterialStudioBlueprint()
     public let tradingChart = TradingChartBlueprint()
@@ -83,8 +127,12 @@ public final class BlueprintsGalleryLab {
     public let splitInspector = SplitView()
     public let formControls = FormControlsBlueprint()
 
+    public var sidebarScroll = ScrollAxisState()
+    private var lastSidebarRect: CGRect = .zero
+
     public var onToggleInspector: (() -> Void)? = nil
     public var onCopyCLI: ((String) -> Void)? = nil
+    public var onActiveChanged: (() -> Void)? = nil
     public var onOpenAnchoredMenu: ((_ menu: NSMenu, _ anchorRectPt: CGRect) -> Void)? = nil
     public var isInspectorEnabled: Bool = false
 
@@ -120,11 +168,14 @@ public final class BlueprintsGalleryLab {
 
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
         var anim = false
+        if sidebarScroll.step(dt: dt) { anim = true }
         if copiedFlashRemainingSec > 0 {
             copiedFlashRemainingSec = max(0, copiedFlashRemainingSec - dt)
             anim = copiedFlashRemainingSec > 0
         }
         switch active {
+        case .controls:
+            if controlsLab?.step(dt: dt) == true { anim = true }
         case .components:
             if components.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .materials:
@@ -158,91 +209,181 @@ public final class BlueprintsGalleryLab {
         rect: CGRect,
         hoveredID: String?,
         focusedID: String?,
-        pointerPt: CGPoint?
+        pointerPt: CGPoint?,
+        showCaret: Bool = true,
+        isWindowActive: Bool = true,
+        isSplitWithSwiftUI: Bool = false
     ) {
         let pal = ctx.palette
-        let barH: CGFloat = 46
-        let barRect = CGRect(x: rect.minX + 16, y: rect.minY + 6, width: max(200, rect.width - 32), height: barH)
-        let r = ctx.themeRadius(18)
-        let isFlatChrome = !ctx.isWindowKey || ctx.reduceTransparency
-        if isFlatChrome {
-            let flatFill = pal.isLight ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
-            let flatBord = ctx.increaseContrast ? pal.borderStrong : (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
-            ctx.addRect(barRect, radiusPt: r, fill: flatFill, border: flatBord, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
-        } else {
-            ctx.addSoftShadow(barRect, radiusPt: r, sigmaPt: 4.5, offsetYPt: 6.5, color: SIMD4(0, 0, 0, pal.isLight ? 0.036 : 0.14), occluderOpaque: true, layer: .glassChrome)
-            ctx.addLiquidGlass(barRect, radiusPt: r, border: ctx.increaseContrast ? pal.borderStrong : .zero, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
+        let sidebarW: CGFloat = Self.sidebarWidthPt
+        let effectiveSidebarW: CGFloat = (isSplitWithSwiftUI && active == .controls)
+            ? sidebarW
+            : min(sidebarW, max(140, rect.width * 0.34))
+        let sidebarRect = CGRect(
+            x: rect.minX + 12,
+            y: rect.minY + 6,
+            width: effectiveSidebarW,
+            height: max(120, rect.height - 14)
+        )
+        lastSidebarRect = sidebarRect
+
+        // Master-Detail Left Sidebar Panel
+        let sidebarR = ctx.themeRadius(14)
+        ctx.addRect(
+            sidebarRect,
+            radiusPt: sidebarR,
+            fill: pal.surface,
+            border: pal.border,
+            borderWidthPt: 0.75,
+            layer: .baseChrome
+        )
+
+        let footerH: CGFloat = 76
+        let listRect = CGRect(
+            x: sidebarRect.minX,
+            y: sidebarRect.minY + 6,
+            width: sidebarRect.width,
+            height: max(40, sidebarRect.height - footerH - 10)
+        )
+
+        // Compute total sidebar list height for bounded vertical scroll on compact windows
+        let sectionHeaderH: CGFloat = 24
+        let rowH: CGFloat = 30
+        let rowGap: CGFloat = 2
+        let sectionGap: CGFloat = 10
+        var totalListH: CGFloat = 4
+        for (sIdx, sec) in Section.allCases.enumerated() {
+            if sIdx > 0 { totalListH += sectionGap }
+            totalListH += sectionHeaderH
+            let items = ActiveBlueprint.allCases.filter { $0.section == sec }
+            totalListH += CGFloat(items.count) * (rowH + rowGap)
         }
+        totalListH += 6
+        sidebarScroll.updateExtents(content: Float(totalListH), viewport: Float(listRect.height))
 
-        let compact = barRect.width < 940
-
-        // Right-side action pills: Inspect (⌥⌘I) + Copy CLI
-        var rightCursor = barRect.maxX - 8
-        let inspLabel = compact ? "Inspect" : "Inspect ⌥⌘I"
-        let inspW: CGFloat = compact ? 74 : 104
-        let inspRect = CGRect(x: rightCursor - inspW, y: barRect.minY + 8, width: inspW, height: 30)
-        let inspFill = isInspectorEnabled ? pal.accent : (hoveredID == "bp_gal_inspect" ? pal.surfaceElevated : pal.surfaceSubtle)
-        let inspInk = isInspectorEnabled ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
-        ctx.addRect(inspRect, radiusPt: ctx.themeRadius(8), fill: inspFill, border: isInspectorEnabled ? .zero : pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .glassChrome)
-        ctx.drawText(inspLabel, xPt: Float(inspRect.minX + 10), yPt: Float(inspRect.minY + 8), role: .semibold, sizePt: 11.5, color: inspInk, maxWidthPt: inspRect.width - 14, clipPt: inspRect, layer: .glassChrome)
-        ctx.registerHit(HitRegion(id: "bp_gal_inspect", rectPt: inspRect, clipRectPt: barRect, zOrder: 80, role: .toggle, label: "Toggle Metal Inspector Overlay", isSelected: isInspectorEnabled, isFocused: focusedID == "bp_gal_inspect", cursor: .pointingHand))
-        rightCursor = inspRect.minX - 6
-
-        let copyLabel = copiedFlashRemainingSec > 0 ? "Copied!" : (compact ? "Copy CLI" : "zerokit add \(active.rawValue)")
-        let copyW: CGFloat = compact ? 78 : min(210, CGFloat(copyLabel.count) * 6.8 + 26)
-        let copyRect = CGRect(x: rightCursor - copyW, y: barRect.minY + 8, width: copyW, height: 30)
-        if copyRect.minX > barRect.minX + 260 {
-            let copyFill = copiedFlashRemainingSec > 0 ? pal.good : (hoveredID == "bp_gal_copy_cli" ? pal.surfaceElevated : pal.surfaceSubtle)
-            let copyInk = copiedFlashRemainingSec > 0 ? Theme.accessibleForeground(on: pal.good) : pal.textSecondary
-            ctx.addRect(copyRect, radiusPt: ctx.themeRadius(8), fill: copyFill, border: pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .glassChrome)
-            ctx.drawText(copyLabel, xPt: Float(copyRect.minX + 10), yPt: Float(copyRect.minY + 8), role: copiedFlashRemainingSec > 0 ? .semibold : .mono, sizePt: 11, color: copyInk, maxWidthPt: copyRect.width - 14, clipPt: copyRect, layer: .glassChrome)
-            ctx.registerHit(HitRegion(id: "bp_gal_copy_cli", rectPt: copyRect, clipRectPt: barRect, zOrder: 80, role: .button, label: "Copy zerokit add command", isFocused: focusedID == "bp_gal_copy_cli", cursor: .pointingHand))
-            rightCursor = copyRect.minX - 10
-        }
-
-        // Left-side blueprint switcher pills (intrinsic widths so labels stay crisp and balanced)
-        let availW = max(120, rightCursor - (barRect.minX + 8))
-        let count = ActiveBlueprint.allCases.count
-        let gap: CGFloat = 5
-        let useShort = availW < 620
-        let rawWidths: [CGFloat] = ActiveBlueprint.allCases.map { bp in
-            let lbl = useShort ? bp.shortTitle : bp.title
-            return max(56, CGFloat(lbl.count) * 6.8 + 24)
-        }
-        let sumW = rawWidths.reduce(0, +) + gap * CGFloat(max(0, count - 1))
-        let scale = sumW > availW ? (availW - gap * CGFloat(max(0, count - 1))) / max(1, rawWidths.reduce(0, +)) : 1.0
-        var px = barRect.minX + 8
-        for (idx, bp) in ActiveBlueprint.allCases.enumerated() {
-            let pillW = max(44, (rawWidths[idx] * scale).rounded())
-            let pr = CGRect(x: px, y: barRect.minY + 8, width: pillW, height: 30)
-            let pid = "bp_gal_tab_\(bp.rawValue)"
-            let isSel = (active == bp)
-            let isHov = (hoveredID == pid)
-            if isSel {
-                ctx.addRect(pr, radiusPt: ctx.themeRadius(8), fill: pal.accent, clipPt: barRect, layer: .glassChrome)
-            } else if isHov {
-                ctx.addRect(pr, radiusPt: ctx.themeRadius(8), fill: pal.surfaceElevated, clipPt: barRect, layer: .glassChrome)
+        var curY = listRect.minY + 4 - CGFloat(sidebarScroll.offset)
+        for (sIdx, sec) in Section.allCases.enumerated() {
+            if sIdx > 0 { curY += sectionGap }
+            let hdrRect = CGRect(x: listRect.minX + 12, y: curY, width: listRect.width - 24, height: sectionHeaderH)
+            if hdrRect.maxY >= listRect.minY && hdrRect.minY <= listRect.maxY {
+                let hdrY = ctx.centeredTextOriginY(centerYPt: hdrRect.midY, role: .semibold, sizePt: 10, applyTextScale: false)
+                ctx.drawText(
+                    sec.rawValue,
+                    xPt: Float(hdrRect.minX + 2),
+                    yPt: hdrY,
+                    role: .semibold,
+                    sizePt: 10,
+                    trackingPt: 0.5,
+                    color: pal.textMuted,
+                    maxWidthPt: hdrRect.width - 4,
+                    clipPt: listRect,
+                    layer: .baseChrome
+                )
             }
-            let ink = isSel
-                ? (Theme.relativeLuminance(pal.accent) > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, 1) : SIMD4<Float>(1, 1, 1, 1))
-                : pal.textPrimary
-            let lbl = (useShort || pillW < 92) ? bp.shortTitle : bp.title
-            let estTextW = CGFloat(lbl.count) * 6.4
-            let textX = pr.minX + max(8, (pr.width - estTextW) * 0.5)
-            ctx.drawText(lbl, xPt: Float(textX), yPt: Float(pr.minY + 8), role: isSel ? .semibold : .medium, sizePt: 11.5, color: ink, maxWidthPt: max(18, pr.width - 12), clipPt: pr, layer: .glassChrome)
-            ctx.registerHit(HitRegion(id: pid, rectPt: pr, clipRectPt: barRect, zOrder: 80, role: .tab, label: bp.title, isSelected: isSel, isFocused: focusedID == pid, cursor: .pointingHand))
-            px += pillW + gap
+            curY += sectionHeaderH
+
+            let items = ActiveBlueprint.allCases.filter { $0.section == sec }
+            for bp in items {
+                let rowRect = CGRect(x: listRect.minX + 8, y: curY, width: listRect.width - 16, height: rowH)
+                curY += rowH + rowGap
+                guard rowRect.maxY >= listRect.minY - 2 && rowRect.minY <= listRect.maxY + 2 else { continue }
+                let pid = "bp_gal_tab_\(bp.rawValue)"
+                let isSel = (active == bp)
+                let isHov = (hoveredID == pid)
+                if isSel {
+                    ctx.addRect(rowRect, radiusPt: ctx.themeRadius(8), fill: pal.accent, clipPt: listRect, layer: .baseChrome)
+                } else if isHov {
+                    ctx.addRect(rowRect, radiusPt: ctx.themeRadius(8), fill: pal.surfaceElevated, clipPt: listRect, layer: .baseChrome)
+                }
+                let selInk = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
+                let ink = isSel ? selInk : pal.textPrimary
+                let symInk = isSel ? selInk : pal.textSecondary
+                ctx.drawSymbol(
+                    bp.symbol,
+                    centerXPt: Float(rowRect.minX + 16),
+                    centerYPt: Float(rowRect.midY),
+                    pointSize: 12.5,
+                    role: isSel ? .semibold : .regular,
+                    color: symInk,
+                    clipPt: listRect,
+                    layer: .baseChrome
+                )
+                let role: FontRole = isSel ? .semibold : .medium
+                let labelY = ctx.centeredTextOriginY(centerYPt: rowRect.midY, role: role, sizePt: 12.5, applyTextScale: false)
+                ctx.drawText(
+                    bp.title,
+                    xPt: Float(rowRect.minX + 30),
+                    yPt: labelY,
+                    role: role,
+                    sizePt: 12.5,
+                    color: ink,
+                    maxWidthPt: max(20, rowRect.width - 38),
+                    clipPt: listRect,
+                    layer: .baseChrome
+                )
+                let visHit = rowRect.intersection(listRect)
+                if visHit.height >= 8 {
+                    ctx.registerHit(HitRegion(
+                        id: pid,
+                        rectPt: visHit,
+                        clipRectPt: listRect,
+                        zOrder: 80,
+                        role: .tab,
+                        label: bp.title,
+                        isSelected: isSel,
+                        isFocused: focusedID == pid,
+                        cursor: .pointingHand
+                    ))
+                }
+            }
         }
 
-        // Active Blueprint Stage
+        // Pinned Sidebar Footer Utilities: Copy CLI + Inspect Overlay
+        let footerTopY = sidebarRect.maxY - footerH
+        ctx.addRect(
+            CGRect(x: sidebarRect.minX + 10, y: footerTopY, width: sidebarRect.width - 20, height: 0.75),
+            fill: pal.border,
+            layer: .baseChrome
+        )
+        let utilW = sidebarRect.width - 16
+        let copyRect = CGRect(x: sidebarRect.minX + 8, y: footerTopY + 8, width: utilW, height: 28)
+        let copyLabel = copiedFlashRemainingSec > 0 ? "Copied CLI!" : "Copy zerokit add"
+        let copyFill = copiedFlashRemainingSec > 0 ? pal.good : (hoveredID == "bp_gal_copy_cli" ? pal.surfaceElevated : pal.surfaceSubtle)
+        let copyInk = copiedFlashRemainingSec > 0 ? Theme.filledForeground(on: pal.good, increaseContrast: ctx.increaseContrast) : pal.textSecondary
+        ctx.addRect(copyRect, radiusPt: ctx.themeRadius(7), fill: copyFill, border: pal.border, borderWidthPt: 0.5, clipPt: sidebarRect, layer: .baseChrome)
+        ctx.drawSymbol(copiedFlashRemainingSec > 0 ? "checkmark" : "doc.on.doc", centerXPt: Float(copyRect.minX + 15), centerYPt: Float(copyRect.midY), pointSize: 11, role: .semibold, color: copyInk, clipPt: copyRect, layer: .baseChrome)
+        let copyTextY = ctx.centeredTextOriginY(centerYPt: copyRect.midY, role: copiedFlashRemainingSec > 0 ? .semibold : .mono, sizePt: 11, applyTextScale: false)
+        ctx.drawText(copyLabel, xPt: Float(copyRect.minX + 27), yPt: copyTextY, role: copiedFlashRemainingSec > 0 ? .semibold : .mono, sizePt: 11, color: copyInk, maxWidthPt: max(20, copyRect.width - 34), clipPt: copyRect, layer: .baseChrome)
+        ctx.registerHit(HitRegion(id: "bp_gal_copy_cli", rectPt: copyRect, clipRectPt: sidebarRect, zOrder: 80, role: .button, label: "Copy zerokit add command", isFocused: focusedID == "bp_gal_copy_cli", cursor: .pointingHand))
+
+        let inspRect = CGRect(x: sidebarRect.minX + 8, y: copyRect.maxY + 6, width: utilW, height: 28)
+        let inspFill = isInspectorEnabled ? pal.accent : (hoveredID == "bp_gal_inspect" ? pal.surfaceElevated : pal.surfaceSubtle)
+        let inspInk = isInspectorEnabled ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary
+        ctx.addRect(inspRect, radiusPt: ctx.themeRadius(7), fill: inspFill, border: isInspectorEnabled ? .zero : pal.border, borderWidthPt: 0.5, clipPt: sidebarRect, layer: .baseChrome)
+        ctx.drawSymbol("viewfinder", centerXPt: Float(inspRect.minX + 15), centerYPt: Float(inspRect.midY), pointSize: 11.5, role: .semibold, color: inspInk, clipPt: inspRect, layer: .baseChrome)
+        let inspTextY = ctx.centeredTextOriginY(centerYPt: inspRect.midY, role: .semibold, sizePt: 11.5, applyTextScale: false)
+        ctx.drawText("Inspect ⌥⌘I", xPt: Float(inspRect.minX + 27), yPt: inspTextY, role: .semibold, sizePt: 11.5, color: inspInk, maxWidthPt: max(20, inspRect.width - 34), clipPt: inspRect, layer: .baseChrome)
+        ctx.registerHit(HitRegion(id: "bp_gal_inspect", rectPt: inspRect, clipRectPt: sidebarRect, zOrder: 80, role: .toggle, label: "Toggle Metal Inspector Overlay", isSelected: isInspectorEnabled, isFocused: focusedID == "bp_gal_inspect", cursor: .pointingHand))
+
+        // Master-Detail Right Stage
         let stageRect = CGRect(
-            x: rect.minX + 16,
-            y: barRect.maxY + 10,
-            width: max(120, rect.width - 32),
-            height: max(120, rect.maxY - barRect.maxY - 18)
+            x: sidebarRect.maxX + 12,
+            y: rect.minY + 6,
+            width: max(120, rect.maxX - sidebarRect.maxX - 24),
+            height: max(120, rect.height - 14)
         )
 
         switch active {
+        case .controls:
+            controlsLab?.buildScene(
+                ctx: ctx,
+                rect: stageRect,
+                hoveredID: hoveredID,
+                focusedID: focusedID,
+                showCaret: showCaret,
+                isWindowActive: isWindowActive,
+                isSplitWithSwiftUI: isSplitWithSwiftUI
+            )
         case .components:
             components.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .materials:
@@ -301,12 +442,19 @@ public final class BlueprintsGalleryLab {
                     components.specimenEditor.unmarkText()
                     components.isSpecimenFocused = false
                 }
+                if active == .controls && bp != .controls {
+                    controlsLab?.focusedFieldID = nil
+                    controlsLab?.isPopUpMenuOpen = false
+                }
                 cancelActiveGestures()
                 active = bp
+                onActiveChanged?()
                 return true
             }
         }
         switch active {
+        case .controls:
+            return controlsLab?.handleAction(id: id) ?? false
         case .components:
             return components.handleAction(id: id)
         case .materials:
@@ -333,6 +481,8 @@ public final class BlueprintsGalleryLab {
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
         switch active {
+        case .controls:
+            return false
         case .components:
             return components.handlePointerDown(at: pointPt)
         case .materials:
@@ -362,6 +512,7 @@ public final class BlueprintsGalleryLab {
 
     public func handlePointerDrag(to pointPt: CGPoint) {
         switch active {
+        case .controls: break
         case .components: components.handlePointerDrag(to: pointPt)
         case .materials: _ = materials.handlePointerDragged(to: pointPt)
         case .charts: tradingChart.handlePointerDrag(to: pointPt)
@@ -379,6 +530,7 @@ public final class BlueprintsGalleryLab {
 
     public func handlePointerUp() {
         switch active {
+        case .controls: break
         case .components: components.handlePointerUp()
         case .materials: materials.handlePointerUp()
         case .charts: tradingChart.handlePointerUp()
@@ -395,6 +547,7 @@ public final class BlueprintsGalleryLab {
     }
 
     public func cancelActiveGestures() {
+        controlsLab?.cancelTracking()
         components.handlePointerUp(cancelled: true)
         materials.handlePointerUp()
         tradingChart.handlePointerUp()
@@ -417,8 +570,14 @@ public final class BlueprintsGalleryLab {
     ) {
         let effPhase: NSEvent.Phase = isPrecise ? phase : []
         let effMom: NSEvent.Phase = isPrecise ? momentumPhase : []
+        if let pt = pointerPt, lastSidebarRect.contains(pt) {
+            sidebarScroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+            return
+        }
         let ts = ScrollAxisState.activeEventTimestamp ?? ProcessInfo.processInfo.systemUptime
         switch active {
+        case .controls:
+            controlsLab?.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .components:
             components.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .materials:
@@ -452,7 +611,7 @@ public final class BlueprintsGalleryLab {
         case .nodeGraph:
             if NSEvent.modifierFlags.contains(.command) {
                 let factor = max(0.25, min(4.0, 1.0 - deltaY * 0.01))
-                nodeGraph.camera.zoom(by: factor, aroundScreenPt: pointerPt ?? CGPoint(x: 560, y: 360))
+                nodeGraph.handleMagnify(factor: factor, atScreenPt: pointerPt ?? CGPoint(x: 560, y: 360))
             } else {
                 nodeGraph.camera.pan(byScreenDelta: CGPoint(x: 0, y: CGFloat(-deltaY)))
             }
@@ -485,7 +644,7 @@ public final class BlueprintsGalleryLab {
     public func handlePinch(magnificationDelta: Float, pointerPt: CGPoint?) {
         if active == .nodeGraph {
             let factor = max(0.5, min(2.0, 1.0 + magnificationDelta))
-            nodeGraph.camera.zoom(by: factor, aroundScreenPt: pointerPt ?? CGPoint(x: 560, y: 360))
+            nodeGraph.handleMagnify(factor: factor, atScreenPt: pointerPt ?? CGPoint(x: 560, y: 360))
         } else if active == .charts {
             tradingChart.handlePinch(magnificationDelta: magnificationDelta, pointerPt: pointerPt)
         }
@@ -493,6 +652,9 @@ public final class BlueprintsGalleryLab {
 
     @discardableResult
     public func handleSliderStep(actionID: String, delta: Int) -> Bool {
+        if active == .controls {
+            return controlsLab?.handleSliderStep(actionID: actionID, delta: delta) ?? false
+        }
         if active == .components {
             return components.handleSliderStep(id: actionID, delta: delta)
         }
@@ -507,7 +669,13 @@ public final class BlueprintsGalleryLab {
 
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil) -> Bool {
+        // Never leak Return/Space into the active detail blueprint when a sidebar tab/utility button has keyboard focus.
+        if let fid = focusedID, fid.hasPrefix("bp_gal_"),
+           event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
+            return false
+        }
         switch active {
+        case .controls: return false
         case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .materials: return materials.handleKeyDown(event, focusedID: focusedID)
         case .charts: return tradingChart.handleKeyDown(event)

@@ -140,14 +140,17 @@ public final class FloatingSidebar {
             }
 
             let fg = isSel ? ctx.palette.textPrimary : ctx.palette.textSecondary
-            ctx.drawSymbol(item.symbol, centerXPt: Float(r.minX + 18), centerYPt: Float(r.midY), pointSize: 13.5, role: isSel ? .semibold : .medium, color: isSel ? ctx.palette.accent : fg, clipPt: panelRect, layer: .glassChrome)
-            ctx.drawText(item.title, xPt: Float(r.minX + 34), yPt: Float(r.midY - 7.5), role: isSel ? .semibold : .medium, sizePt: 13, color: fg, clipPt: panelRect, layer: .glassChrome)
+            let role: FontRole = isSel ? .semibold : .medium
+            ctx.drawSymbol(item.symbol, centerXPt: Float(r.minX + 18), centerYPt: Float(r.midY), pointSize: 13.5, role: role, color: isSel ? ctx.palette.accent : fg, clipPt: panelRect, layer: .glassChrome)
+            let titleY = ctx.centeredTextOriginY(centerYPt: r.midY, role: role, sizePt: 13, applyTextScale: false)
+            ctx.drawText(item.title, xPt: Float(r.minX + 34), yPt: titleY, role: role, sizePt: 13, color: fg, clipPt: panelRect, layer: .glassChrome)
 
             if let badge = item.badge {
                 let bw = ctx.atlas.measureWidth(text: badge, role: .medium, sizePt: 11) + 12
                 let br = CGRect(x: r.maxX - bw - 6, y: r.midY - 9, width: bw, height: 18)
                 ctx.addRect(br, radiusPt: 9, fill: ctx.palette.surfaceSubtle, clipPt: panelRect, layer: .glassChrome)
-                ctx.drawText(badge, xPt: Float(br.minX + 6), yPt: Float(br.midY - 6.5), role: .medium, sizePt: 11, color: ctx.palette.textSecondary, clipPt: panelRect, layer: .glassChrome)
+                let badgeY = ctx.centeredTextOriginY(centerYPt: br.midY, role: .medium, sizePt: 11, applyTextScale: false)
+                ctx.drawText(badge, xPt: Float(br.minX + 6), yPt: badgeY, role: .medium, sizePt: 11, color: ctx.palette.textSecondary, clipPt: panelRect, layer: .glassChrome)
             }
 
             ctx.registerHit(HitRegion(

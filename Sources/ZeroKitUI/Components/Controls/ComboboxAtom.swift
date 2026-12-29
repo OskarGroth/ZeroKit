@@ -54,7 +54,7 @@ public enum ComboboxAtom {
                 ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + headerH * 0.5), pointSize: 14, role: .medium, color: ctx.palette.textSecondary)
                 let fontSize: CGFloat = 15
                 let lh = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2)
-                let textY = Float(inputRect.midY) - lh * 0.5 + 1
+                let textY = ctx.centeredTextOriginY(centerYPt: inputRect.midY, role: .regular, sizePt: fontSize, applyTextScale: true)
                 if behavior.query.isEmpty {
                     ctx.drawText(placeholder, xPt: Float(inputRect.minX), yPt: textY, role: .regular, sizePt: fontSize, color: ctx.palette.textMuted, maxWidthPt: inputRect.width, clipPt: inputRect, applyTextScale: true)
                 } else {
@@ -85,10 +85,12 @@ public enum ComboboxAtom {
                             ctx.addRect(rowR, radiusPt: 10, fill: ctx.palette.accentSoft)
                         }
                         ctx.drawSymbol(opt.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: 13.5, role: .medium, color: active ? ctx.palette.accent : ctx.palette.textSecondary)
-                        ctx.drawText(opt.title, xPt: Float(rowR.minX + 38), yPt: Float(rowR.midY - 7.5), role: .medium, sizePt: 13.5, color: ctx.palette.textPrimary, maxWidthPt: max(40, rowR.width - 110))
+                        let rowTitleY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .medium, sizePt: 13.5, applyTextScale: false)
+                        ctx.drawText(opt.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: 13.5, color: ctx.palette.textPrimary, maxWidthPt: max(40, rowR.width - 110))
                         if !opt.shortcut.isEmpty {
-                            let sw = ctx.measureWidth(opt.shortcut, role: .mono, sizePt: 11.5)
-                            ctx.drawText(opt.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: Float(rowR.midY - 6.5), role: .mono, sizePt: 11.5, color: ctx.palette.textMuted, applyTextScale: true)
+                            let sw = ctx.measureWidth(opt.shortcut, role: .mono, sizePt: 11.5, applyTextScale: true)
+                            let shortY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .mono, sizePt: 11.5, applyTextScale: true)
+                            ctx.drawText(opt.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: shortY, role: .mono, sizePt: 11.5, color: ctx.palette.textMuted, applyTextScale: true)
                         }
                         if !entry.isDismissing {
                             ctx.registerHit(HitRegion(

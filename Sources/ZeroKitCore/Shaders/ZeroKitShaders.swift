@@ -2543,7 +2543,9 @@ fragment float4 uiSurfaceFragment(
         float barT = smoothstep(20.0, 28.0, minHalfPt);
         float refrT = max(cardT, barT * 0.34);
 
-        // Gradient ovalization (0.50 on cards): smoothly curves corner & side refraction normals
+        // Preserve exact un-ovalized SDF normal for `@2` specular rim (`CASDFKeyFillHighlightEffect`) & outer bevel;
+        // ovalization (`0.50` on cards) applies strictly to `@0` interior/outer refraction normals.
+        float2 sdfNrm = nrm;
         float2 ovalVec = float2(pPt.x, pPt.y * (halfPt.x / max(halfPt.y, 1.0)));
         float ovalLenSq = dot(ovalVec, ovalVec);
         float2 ovalNrm = (ovalLenSq > 1e-8) ? (ovalVec * rsqrt(ovalLenSq)) : nrm;
@@ -2570,12 +2572,10 @@ fragment float4 uiSurfaceFragment(
         float kfhBg = 0.0;
         if (dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLightTop = cos(1.850049);
-            float spBgLight = mix(spBgLightTop, cos(1.308997), step(0.5, in.params2.x));
-            float spBg = mix(cos(1.308997), spBgLight, lightMode);
+            float spBg = mix(cos(1.308997), cos(1.850049), lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
-            float l1 = saturate(( nrm.x - spBg) * invSpBg) * bmBg;
-            float l2 = saturate((-nrm.x - spBg) * invSpBg) * bmBg;
+            float l1 = saturate(( sdfNrm.x - spBg) * invSpBg) * bmBg;
+            float l2 = saturate((-sdfNrm.x - spBg) * invSpBg) * bmBg;
             kfhBg = (l1 / max(1.0 + 0.5 * (1.0 - l1), 1e-6) + l2 / max(1.0 + 0.5 * (1.0 - l2), 1e-6)) * gs;
         }
 
@@ -2691,7 +2691,9 @@ fragment float4 uiSurfaceFragment(
                 float ptm = pdl * pdl;
                 float pbw = (ptm * ptm) * mix(0.8, 0.5, lightMode);
                 float3 parentFace = saturate(mix(pFace, pbCm, pbw));
-                faceRGB = mix(faceRGB, parentFace, mix(1.0, 0.22, lightMode));
+                // Live macOS 27.2 nested `.glassEffect(.regular)` captures 100% of the composited parent glass card
+                // as its backdrop before applying its own FaceColorMatrix in BOTH Light Mode and Dark Mode.
+                faceRGB = parentFace;
             }
 
             // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
@@ -2833,7 +2835,7 @@ fragment float4 uiSurfaceFragment(
         float spDiff = cos(keySpreadRad * 0.65);
         float invSpSpec = 1.0 / max(1.0 - spSpec, 1e-6);
         float invSpDiff = 1.0 / max(1.0 - spDiff, 1e-6);
-        float ndotl = -nrm.y;
+        float ndotl = -sdfNrm.y;
 
         float tS = saturate(negDAll / 1.0);
         float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
@@ -2851,8 +2853,7 @@ fragment float4 uiSurfaceFragment(
         float dk = lkD / max(1.0 + 11.3333 * (1.0 - lkD), 1e-6);
         float df = lfD / max(1.0 + 11.3333 * (1.0 - lfD), 1e-6);
 
-        float isNestedPill = (1.0 - cardT) * step(0.5, in.params2.x);
-        float rimA = (sk + sf + dk + df) * mix(0.65, 1.0, gs) * mix(1.0, 1.42, isNestedPill) * (1.0 - hasFocusRing);
+        float rimA = (sk + sf + dk + df) * mix(0.65, 1.0, gs) * (1.0 - hasFocusRing);
 
         float bodyAlphaScale = (bgCoverage < 0.999)
             ? mix(saturate(max(translucentBodyA, rimA * 1.15)), 1.0, bgCoverage)
