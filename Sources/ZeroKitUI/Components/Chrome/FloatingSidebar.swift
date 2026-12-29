@@ -9,7 +9,7 @@ import simd
 /// and customize freely.
 /// Demonstrates:
 /// - Authentic macOS 27 `sidebarGlass` floating panel with smooth 120 Hz spring collapse
-/// - `ZeroKitMorphGroup` 120 Hz gliding active-row capsule
+/// - `MorphGroup` 120 Hz gliding active-row capsule
 /// - `HitRegion` + VoiceOver AX registration + keyboard focus ring discipline
 public final class FloatingSidebar {
     public struct NavItem: Equatable, Sendable {
@@ -34,7 +34,7 @@ public final class FloatingSidebar {
     public let expandedWidthPt: Float
 
     private var widthSpring: Spring1D
-    private let morph = ZeroKitMorphGroup(response: 0.24, dampingFraction: 0.88)
+    private let morph = MorphGroup(response: 0.24, dampingFraction: 0.88)
 
     public var currentSidebarClearancePt: CGFloat {
         let w = CGFloat(max(0, widthSpring.value))
@@ -42,17 +42,12 @@ public final class FloatingSidebar {
     }
 
     public init(
-        items: [NavItem] = [
-            NavItem(id: "home", title: "Home", symbol: "house"),
-            NavItem(id: "explore", title: "Explore", symbol: "sparkles"),
-            NavItem(id: "library", title: "Library", symbol: "square.grid.2x2", badge: "24"),
-            NavItem(id: "favorites", title: "Favorites", symbol: "heart"),
-            NavItem(id: "settings", title: "Settings", symbol: "gearshape")
-        ],
+        items: [NavItem],
+        selectedID: String? = nil,
         expandedWidthPt: Float = 224
     ) {
         self.items = items
-        self.selectedID = items.first?.id ?? "home"
+        self.selectedID = selectedID ?? items.first?.id ?? ""
         self.expandedWidthPt = expandedWidthPt
         self.widthSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: expandedWidthPt, epsilon: 0.1)
     }
@@ -182,6 +177,3 @@ public final class FloatingSidebar {
         return true
     }
 }
-
-/// Compatibility alias for `FloatingSidebar`.
-public typealias FloatingSidebarShellBlueprint = FloatingSidebar

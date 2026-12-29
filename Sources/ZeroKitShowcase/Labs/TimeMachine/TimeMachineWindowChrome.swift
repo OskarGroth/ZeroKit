@@ -3,7 +3,7 @@ import Foundation
 import Metal
 import QuartzCore
 import simd
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 
 extension Lab12TimeMachineDesktop {

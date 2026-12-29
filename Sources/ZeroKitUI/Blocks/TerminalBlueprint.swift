@@ -764,7 +764,7 @@ public final class TerminalBlueprint {
             let hitID = "term_preset_\(pid)"
             let isSel = (activePreset == pid)
             let fill = isSel ? pal.accent : (hoveredID == hitID ? pal.surfaceElevated : pal.surfaceSubtle)
-            let ink = isSel ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textPrimary
+            let ink = isSel ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
             ctx.addRect(r, radiusPt: ctx.themeRadius(7), fill: fill, border: isSel ? .zero : pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .baseChrome)
             ctx.drawText(label, xPt: Float(r.minX + 9), yPt: Float(r.minY + 6.5), role: .semibold, sizePt: 11, color: ink, maxWidthPt: r.width - 12, clipPt: r, layer: .baseChrome)
             ctx.registerHit(HitRegion(id: hitID, rectPt: r, clipRectPt: barRect, zOrder: 50, role: .button, label: "Terminal preset \(label)", isSelected: isSel, isFocused: focusedID == hitID, cursor: .pointingHand))

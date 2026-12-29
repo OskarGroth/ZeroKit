@@ -14,9 +14,9 @@ public struct MacOSControlMetrics: Sendable {
     public let isWindowActive: Bool
     public let increaseContrast: Bool
     public let accentOverride: SIMD4<Float>?
-    /// Optional resolved `ZeroKitPalette` from a custom `Theme` (e.g. `.monochrome`, `.graphite`, `.editorial`).
+    /// Optional resolved `ColorPalette` from a custom `Theme` (e.g. `.monochrome`, `.graphite`, `.editorial`).
     /// When `nil`, exact calibrated macOS 27 Dark/Light system surface tokens are used.
-    public let palette: ZeroKitPalette?
+    public let palette: ColorPalette?
     /// Optional per-token explicit overrides (highest priority over both `palette` and system defaults).
     public let surfaces: ControlSurfaceTokens?
 
@@ -25,7 +25,7 @@ public struct MacOSControlMetrics: Sendable {
         isWindowActive: Bool = true,
         increaseContrast: Bool = false,
         accentOverride: SIMD4<Float>? = nil,
-        palette: ZeroKitPalette? = nil,
+        palette: ColorPalette? = nil,
         surfaces: ControlSurfaceTokens? = nil
     ) {
         self.isLight = isLight
@@ -73,7 +73,7 @@ public struct MacOSControlMetrics: Sendable {
     public var accentBlue: SIMD4<Float> {
         if !isWindowActive {
             if let pal = palette {
-                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.28 : 0.24)
+                return OKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.28 : 0.24)
             }
             return isLight
                 ? SIMD4<Float>(189.0 / 255.0, 189.0 / 255.0, 191.0 / 255.0, 1.0)
@@ -99,9 +99,9 @@ public struct MacOSControlMetrics: Sendable {
             // Shift bright accents slightly darker and dark accents slightly lighter so press feedback stays crisp
             // even on white-on-obsidian or ink-on-opal monochrome themes, while never landing on the L≈0.18 WCAG saddle.
             let deltaL: Float = lum > 0.65 ? -0.09 : (isLight ? -0.06 : 0.06)
-            var shifted = ZeroKitOKLab.shiftLightness(custom, deltaL: deltaL)
+            var shifted = OKLab.shiftLightness(custom, deltaL: deltaL)
             if Theme.contrastRatio(Theme.accessibleForeground(on: shifted), shifted) < 4.5 {
-                shifted = ZeroKitOKLab.shiftLightness(shifted, deltaL: deltaL < 0 ? -0.04 : 0.04)
+                shifted = OKLab.shiftLightness(shifted, deltaL: deltaL < 0 ? -0.04 : 0.04)
             }
             return shifted
         }
@@ -119,7 +119,7 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.accentDisabled { return explicit }
         if !isWindowActive {
             if let pal = palette {
-                return ZeroKitOKLab.lerpRGBA(pal.surfaceSubtle, pal.surfaceElevated, t: 0.45)
+                return OKLab.lerpRGBA(pal.surfaceSubtle, pal.surfaceElevated, t: 0.45)
             }
             return isLight
                 ? SIMD4<Float>(218.0 / 255.0, 218.0 / 255.0, 221.0 / 255.0, 1.0)
@@ -127,7 +127,7 @@ public struct MacOSControlMetrics: Sendable {
         }
         if let custom = surfaces?.accent ?? accentOverride {
             let base = palette?.canvasBg ?? (isLight ? SIMD4<Float>(0.92, 0.92, 0.94, 1.0) : SIMD4<Float>(0.18, 0.18, 0.20, 1.0))
-            return ZeroKitOKLab.lerpRGBA(custom, base, t: 0.48)
+            return OKLab.lerpRGBA(custom, base, t: 0.48)
         }
         return isLight
             ? SIMD4<Float>(108.0 / 255.0, 153.0 / 255.0, 239.0 / 255.0, 1.0)
@@ -151,7 +151,7 @@ public struct MacOSControlMetrics: Sendable {
     public var checkboxOnFill: SIMD4<Float> {
         if !isWindowActive {
             if let pal = palette {
-                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.24 : 0.22)
+                return OKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.24 : 0.22)
             }
             return isLight
                 ? SIMD4<Float>(211.0 / 255.0, 211.0 / 255.0, 213.0 / 255.0, 1.0)
@@ -189,7 +189,7 @@ public struct MacOSControlMetrics: Sendable {
     public var destructiveRedPressed: SIMD4<Float> {
         if let explicit = surfaces?.destructivePressed { return explicit }
         if let pal = palette, !increaseContrast {
-            return ZeroKitOKLab.shiftLightness(pal.danger, deltaL: isLight ? -0.06 : 0.06)
+            return OKLab.shiftLightness(pal.danger, deltaL: isLight ? -0.06 : 0.06)
         }
         if increaseContrast {
             return isLight
@@ -205,8 +205,8 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.controlFill { return explicit }
         if let pal = palette {
             return isLight
-                ? ZeroKitOKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.03)
-                : ZeroKitOKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.025)
+                ? OKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.03)
+                : OKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.025)
         }
         return isLight
             ? SIMD4<Float>(227.0 / 255.0, 227.0 / 255.0, 229.0 / 255.0, 1.0)
@@ -216,7 +216,7 @@ public struct MacOSControlMetrics: Sendable {
     public var controlFillPressed: SIMD4<Float> {
         if let explicit = surfaces?.controlFillPressed { return explicit }
         if palette != nil || surfaces?.controlFill != nil {
-            return ZeroKitOKLab.shiftLightness(controlFill, deltaL: isLight ? -0.075 : 0.075)
+            return OKLab.shiftLightness(controlFill, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
             ? SIMD4<Float>(205.0 / 255.0, 205.0 / 255.0, 207.0 / 255.0, 1.0)
@@ -226,10 +226,10 @@ public struct MacOSControlMetrics: Sendable {
     public var controlFillDisabled: SIMD4<Float> {
         if let explicit = surfaces?.controlFillDisabled { return explicit }
         if let pal = palette {
-            return ZeroKitOKLab.lerpRGBA(controlFill, pal.canvasBg, t: 0.38)
+            return OKLab.lerpRGBA(controlFill, pal.canvasBg, t: 0.38)
         }
         if surfaces?.controlFill != nil {
-            return ZeroKitOKLab.shiftLightness(controlFill, deltaL: isLight ? 0.03 : -0.03)
+            return OKLab.shiftLightness(controlFill, deltaL: isLight ? 0.03 : -0.03)
         }
         return isLight
             ? SIMD4<Float>(235.0 / 255.0, 235.0 / 255.0, 237.0 / 255.0, 1.0)
@@ -240,8 +240,8 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.trackOff { return explicit }
         if let pal = palette {
             return isLight
-                ? ZeroKitOKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.05)
-                : ZeroKitOKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.04)
+                ? OKLab.shiftLightness(pal.surfaceSubtle, deltaL: -0.05)
+                : OKLab.shiftLightness(pal.surfaceElevated, deltaL: 0.04)
         }
         return isLight
             ? SIMD4<Float>(222.0 / 255.0, 222.0 / 255.0, 224.0 / 255.0, 1.0)
@@ -251,7 +251,7 @@ public struct MacOSControlMetrics: Sendable {
     public var trackOffPressed: SIMD4<Float> {
         if let explicit = surfaces?.trackOffPressed { return explicit }
         if palette != nil || surfaces?.trackOff != nil {
-            return ZeroKitOKLab.shiftLightness(trackOff, deltaL: isLight ? -0.075 : 0.075)
+            return OKLab.shiftLightness(trackOff, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
             ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 202.0 / 255.0, 1.0)
@@ -261,7 +261,7 @@ public struct MacOSControlMetrics: Sendable {
     public var switchTrackOn: SIMD4<Float> {
         if !isWindowActive {
             if let pal = palette {
-                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.30 : 0.28)
+                return OKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.30 : 0.28)
             }
             return isLight
                 ? SIMD4<Float>(186.0 / 255.0, 186.0 / 255.0, 190.0 / 255.0, 1.0)
@@ -280,7 +280,7 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.switchTrackOnPressed { return explicit }
         if surfaces?.switchTrackOn != nil {
             let lum = Theme.relativeLuminance(switchTrackOn)
-            return ZeroKitOKLab.shiftLightness(switchTrackOn, deltaL: lum > 0.65 ? -0.09 : (isLight ? -0.06 : 0.06))
+            return OKLab.shiftLightness(switchTrackOn, deltaL: lum > 0.65 ? -0.09 : (isLight ? -0.06 : 0.06))
         }
         if surfaces?.accent != nil || accentOverride != nil { return accentBluePressed }
         if increaseContrast { return accentBluePressed }
@@ -300,7 +300,7 @@ public struct MacOSControlMetrics: Sendable {
     public var switchTrackOffPressed: SIMD4<Float> {
         if let explicit = surfaces?.switchTrackOffPressed { return explicit }
         if palette != nil || surfaces?.switchTrackOff != nil {
-            return ZeroKitOKLab.shiftLightness(switchTrackOff, deltaL: isLight ? -0.075 : 0.075)
+            return OKLab.shiftLightness(switchTrackOff, deltaL: isLight ? -0.075 : 0.075)
         }
         return isLight
             ? SIMD4<Float>(197.0 / 255.0, 197.0 / 255.0, 199.0 / 255.0, 1.0)
@@ -331,7 +331,7 @@ public struct MacOSControlMetrics: Sendable {
     public var popUpFill: SIMD4<Float> {
         if let explicit = surfaces?.popUpFill { return explicit }
         if palette != nil || surfaces?.controlFill != nil {
-            return isLight ? controlFill : ZeroKitOKLab.shiftLightness(controlFill, deltaL: 0.03)
+            return isLight ? controlFill : OKLab.shiftLightness(controlFill, deltaL: 0.03)
         }
         return isLight
             ? controlFill
@@ -341,7 +341,7 @@ public struct MacOSControlMetrics: Sendable {
     public var popUpFillOpen: SIMD4<Float> {
         if let explicit = surfaces?.popUpFillOpen { return explicit }
         if palette != nil || surfaces?.popUpFill != nil || surfaces?.controlFill != nil {
-            return ZeroKitOKLab.shiftLightness(popUpFill, deltaL: isLight ? -0.075 : 0.065)
+            return OKLab.shiftLightness(popUpFill, deltaL: isLight ? -0.075 : 0.065)
         }
         return isLight
             ? controlFillPressed
@@ -357,7 +357,7 @@ public struct MacOSControlMetrics: Sendable {
 
     public var inactiveSelectedFill: SIMD4<Float> {
         if let pal = palette {
-            return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.22 : 0.20)
+            return OKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: isLight ? 0.22 : 0.20)
         }
         return isLight
             ? SIMD4<Float>(200.0 / 255.0, 200.0 / 255.0, 203.0 / 255.0, 1.0)
@@ -429,14 +429,14 @@ public struct MacOSControlMetrics: Sendable {
         if let explicit = surfaces?.selectionBg { return explicit }
         if !isWindowActive {
             if let pal = palette {
-                return ZeroKitOKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: 0.25)
+                return OKLab.lerpRGBA(pal.surfaceElevated, pal.textMuted, t: 0.25)
             }
             return isLight
                 ? SIMD4<Float>(212.0 / 255.0, 212.0 / 255.0, 214.0 / 255.0, 1.0)
                 : SIMD4<Float>(72.0 / 255.0, 72.0 / 255.0, 76.0 / 255.0, 1.0)
         }
         if let pal = palette {
-            return ZeroKitOKLab.lerpRGBA(pal.canvasBg, pal.accent, t: isLight ? 0.22 : 0.28)
+            return OKLab.lerpRGBA(pal.canvasBg, pal.accent, t: isLight ? 0.22 : 0.28)
         }
         return isLight
             ? SIMD4<Float>(186.0 / 255.0, 214.0 / 255.0, 251.0 / 255.0, 1.0)
@@ -503,17 +503,7 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        let col = color ?? (isLightMode
-            ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
-            : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
-        let inst = UIInstanceGPU(
-            rect: toPx(rectPt),
-            clipRect: toClipPx(clipPt),
-            fillColor: col,
-            params0: SIMD4<Float>(0, 0, 6.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, phaseSeconds, scale)
-        )
-        appendUIInstance(inst, layer: layer)
+        addActivitySpinner(rectPt, phaseSeconds: phaseSeconds, color: color, opacity: opacity, clipPt: clipPt, layer: layer)
     }
 
     /// Native macOS 27 push button (24pt height, 6pt continuous squircle, theme-aware surface fills,

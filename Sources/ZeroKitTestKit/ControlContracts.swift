@@ -2,7 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 
 /// Reusable executable interaction contracts ("Base UI + shadcn/ui verification gate").
@@ -12,7 +12,6 @@ import ZeroKitMac
 /// VoiceOver adjustment, Dynamic Type scaling, overlay focus restoration, and multiline wrapping
 /// remain intact.
 /// Compatibility alias for `ControlContracts`.
-public typealias ZeroKitControlContracts = ControlContracts
 
 @MainActor
 public enum ControlContracts {
@@ -34,7 +33,7 @@ public enum ControlContracts {
     /// 3. Keyboard arrow stepping (`Right` / `Left`) when focused
     /// 4. Pointer drag toward the trailing edge increasing value
     public static func verifySliderContract(
-        harness: ZeroKitTestHarness,
+        harness: TestHarness,
         id: String,
         readValue: () -> Float
     ) throws -> ContractReport {
@@ -111,7 +110,7 @@ public enum ControlContracts {
     /// - `FocusCoordinator.tabStops` collapses the entire group to exactly ONE Tab stop
     /// - `moveWithinFocusGroup` moves to a distinct sibling inside the group
     public static func verifyFocusGroupContract(
-        harness: ZeroKitTestHarness,
+        harness: TestHarness,
         focusGroupID: String
     ) throws -> ContractReport {
         var failures: [String] = []
@@ -150,7 +149,7 @@ public enum ControlContracts {
     /// Verifies Dynamic Type responsiveness across multiple text scales (e.g. `1.0` and `1.65`)
     /// with zero invariant violations and non-blank Metal output at every scale.
     public static func verifyDynamicTypeContract(
-        harness: ZeroKitTestHarness,
+        harness: TestHarness,
         scales: [Float] = [1.0, 1.65]
     ) throws -> ContractReport {
         var failures: [String] = []
@@ -181,7 +180,7 @@ public enum ControlContracts {
             if !audit.passed {
                 failures.append("Invariants failed at textScale=\(s): \(audit.violations.joined(separator: "; "))")
             }
-            if ZeroKitPixelOracle.averageLuminance(in: img) < 0.001 {
+            if PixelOracle.averageLuminance(in: img) < 0.001 {
                 failures.append("Blank framebuffer at textScale=\(s).")
             }
             glyphQuadsByScale.append(metrics.glyphQuads)
@@ -191,7 +190,7 @@ public enum ControlContracts {
         if glyphQuadsByScale.allSatisfy({ $0 == 0 }) {
             failures.append("Zero glyphs rendered across all Dynamic Type scales.")
         } else if imagesByScale.count >= 2, let firstScale = scales.first, let lastScale = scales.last, firstScale != lastScale {
-            let mae = ZeroKitPixelOracle.meanAbsoluteError(between: imagesByScale[0], and: imagesByScale[imagesByScale.count - 1]) ?? 0
+            let mae = PixelOracle.meanAbsoluteError(between: imagesByScale[0], and: imagesByScale[imagesByScale.count - 1]) ?? 0
             if mae < 1e-4 {
                 failures.append("Rendered pixels were identical across Dynamic Type scales \(firstScale) and \(lastScale) — textScale was ignored.")
             }

@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 import QuartzCore
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Deterministic 120 Hz Streaming Agent Transcript inside the Lists tab.
@@ -2453,7 +2454,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         let textColor: SIMD4<Float>
         switch style {
         case .accent:
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
+            let fill = isHovered ? ColorPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
             ctx.addRect(rect, radiusPt: radiusPt, fill: fill, clipPt: clipPt, layer: layer)
             textColor = SIMD4<Float>(1, 1, 1, 0.98)
         case .subtle:

@@ -54,10 +54,22 @@ private final class ZeroKitEmptyUnifiedToolbarDelegate: NSObject, NSToolbarDeleg
 /// Frameless modern macOS window hosting a single `ZeroKitCanvasView` with zero AppKit UI controls.
 @MainActor
 public final class ZeroKitWindow: NSWindow {
-    private var lastAppliedCornerRadius: Float = -1
-    private var lastAppliedNativeButtonsVisible: Bool?
     private var unifiedToolbarDelegate: ZeroKitEmptyUnifiedToolbarDelegate?
     private var isInterceptingTitlebarPointer: Bool = false
+
+    /// Controls whether macOS's native close/miniaturize/zoom traffic lights are visible.
+    public var nativeWindowButtonsVisible: Bool = true {
+        didSet {
+            guard nativeWindowButtonsVisible != oldValue else { return }
+            let alpha: CGFloat = nativeWindowButtonsVisible ? 1.0 : 0.0
+            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                if let btn = standardWindowButton(btnType) {
+                    btn.alphaValue = alpha
+                    btn.isHidden = !nativeWindowButtonsVisible
+                }
+            }
+        }
+    }
 
     /// Height in points of the top titlebar/toolbar interception band when `enableUnifiedToolbarChrome` is active.
     public var unifiedToolbarBandHeightPt: CGFloat = 0
@@ -181,10 +193,10 @@ public final class ZeroKitWindow: NSWindow {
                 isInterceptingTitlebarPointer = false
                 let effectiveBandH: CGFloat = hasUnifiedToolbarChrome
                     ? max(unifiedToolbarBandHeightPt, 28)
-                    : (lastAppliedNativeButtonsVisible == false ? 44 : 0)
+                    : (nativeWindowButtonsVisible == false ? 44 : 0)
                 if effectiveBandH > 0 {
                     let pt = cv.convert(event.locationInWindow, from: nil)
-                    let nativeButtonsVisible = (lastAppliedNativeButtonsVisible != false)
+                    let nativeButtonsVisible = nativeWindowButtonsVisible
                     let stoplights = nativeButtonsVisible ? nativeStoplightFrames(in: cv) : []
                     let isDrag = cv.controller?.isWindowDragRegion(pointPt: pt) ?? true
                     if Self.shouldInterceptTitlebarMouseDown(
@@ -227,56 +239,6 @@ public final class ZeroKitWindow: NSWindow {
             }
         }
         return result
-    }
-
-    /// Adapts the outer macOS `NSWindow` corner radius, corner curve, native traffic-light visibility,
-    /// and window opacity cleanly for custom window chrome or frameless skins.
-    public func applyWindowChrome(
-        cornerRadius: Float,
-        isContinuous: Bool = true,
-        showNativeButtons: Bool = true,
-        isOpaque: Bool = true
-    ) {
-        if lastAppliedNativeButtonsVisible != showNativeButtons {
-            lastAppliedNativeButtonsVisible = showNativeButtons
-            let alpha: CGFloat = showNativeButtons ? 1.0 : 0.0
-            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                if let btn = standardWindowButton(btnType) {
-                    btn.alphaValue = alpha
-                    btn.isHidden = !showNativeButtons
-                }
-            }
-        }
-
-        if abs(cornerRadius - lastAppliedCornerRadius) > 0.15 {
-            lastAppliedCornerRadius = cornerRadius
-            if isOpaque {
-                self.isOpaque = true
-                self.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
-                if let layer = contentView?.layer {
-                    layer.cornerRadius = 0
-                    layer.masksToBounds = false
-                }
-                if let frameLayer = contentView?.superview?.layer {
-                    frameLayer.cornerRadius = CGFloat(cornerRadius)
-                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
-                }
-            } else {
-                self.isOpaque = false
-                self.backgroundColor = .clear
-                if let layer = contentView?.layer {
-                    layer.cornerRadius = CGFloat(cornerRadius)
-                    layer.cornerCurve = isContinuous ? .continuous : .circular
-                    layer.masksToBounds = true
-                }
-                if let frameLayer = contentView?.superview?.layer {
-                    frameLayer.cornerRadius = CGFloat(cornerRadius)
-                    frameLayer.cornerCurve = isContinuous ? .continuous : .circular
-                    frameLayer.masksToBounds = true
-                }
-                self.invalidateShadow()
-            }
-        }
     }
 }
 #endif

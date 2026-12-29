@@ -1164,36 +1164,13 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
         return accessibilityFrame()
     }
 
-    public static func mapRole(_ role: AXRole) -> NSAccessibility.Role {
-        switch role {
-        case .button: return .button
-        case .toggle, .toggleChip: return .checkBox
-        case .tab, .radioButton, .pageDot: return .radioButton
-        case .disclosure: return .disclosureTriangle
-        case .carousel: return .incrementor
-        case .slider: return .slider
-        case .popUpButton: return .popUpButton
-        case .menu: return .menu
-        case .menuItem: return .menuItem
-        case .progressIndicator: return .progressIndicator
-        case .link: return .link
-        case .image: return .image
-        case .table: return .table
-        case .cell: return .cell
-        case .textField, .searchField: return .textField
-        case .textArea: return .textArea
-        case .card, .group: return .group
-        case .scrollArea: return .scrollArea
-        case .list: return .list
-        case .row: return .row
-        case .heading: return NSAccessibility.Role(rawValue: "AXHeading")
-        case .staticText: return .staticText
-        }
+    public nonisolated static func mapRole(_ role: AXRole) -> NSAccessibility.Role {
+        NSAccessibility.Role(rawValue: role.axRoleName)
     }
 
     /// Exact exported AppKit `NSAccessibility.Role` string (`AXRadioButton`, `AXTextArea`, etc.).
-    public static func exportedRoleName(for role: AXRole) -> String {
-        mapRole(role).rawValue
+    public nonisolated static func exportedRoleName(for role: AXRole) -> String {
+        role.axRoleName
     }
 
     public override func accessibilityIdentifier() -> String {

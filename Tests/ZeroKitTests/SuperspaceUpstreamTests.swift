@@ -3,7 +3,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import XCTest
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitTestKit
@@ -153,7 +153,7 @@ final class SuperspaceUpstreamTests: XCTestCase {
     // MARK: - 3. Live PID AXUIElement IPC Verification Helper
 
     func testAXProcessProbeGracefulUntrustedAndLiveIPCContract() throws {
-        let harness = try ZeroKitTestHarness(viewportPt: CGSize(width: 640, height: 420), scale: 2.0) { ctx, vp, hovered, focused, _ in
+        let harness = try TestHarness(viewportPt: CGSize(width: 640, height: 420), scale: 2.0) { ctx, vp, hovered, focused, _ in
             let r = CGRect(x: 24, y: 24, width: 160, height: 34)
             ctx.addRect(r, radiusPt: 8, fill: ctx.palette.accent)
             ctx.drawText("Save", xPt: 40, yPt: 34, role: .semibold, sizePt: 13, color: SIMD4(1, 1, 1, 1))
@@ -272,7 +272,7 @@ final class SuperspaceUpstreamTests: XCTestCase {
         XCTAssertTrue(jsonSpans.contains { $0.kind == .keyword && $0.text == "true" })
 
         let diff = DiffViewerBlueprint()
-        let harness = try ZeroKitTestHarness(viewportPt: CGSize(width: 1120, height: 700), scale: 2.0, buildScene: { ctx, vp, hovered, focused, _ in
+        let harness = try TestHarness(viewportPt: CGSize(width: 1120, height: 700), scale: 2.0, buildScene: { ctx, vp, hovered, focused, _ in
             diff.draw(into: ctx, rect: CGRect(origin: .zero, size: vp), hoveredID: hovered, focusedID: focused)
         }, onAction: { id in
             _ = diff.handleAction(id: id)
@@ -324,7 +324,7 @@ final class SuperspaceUpstreamTests: XCTestCase {
 
         // 2. Full TerminalBlueprint GPU render + preset switching + interactive command + 0 Hz idle settle
         let term = TerminalBlueprint()
-        let harness = try ZeroKitTestHarness(viewportPt: CGSize(width: 960, height: 600), scale: 2.0, buildScene: { ctx, vp, hovered, focused, _ in
+        let harness = try TestHarness(viewportPt: CGSize(width: 960, height: 600), scale: 2.0, buildScene: { ctx, vp, hovered, focused, _ in
             term.draw(into: ctx, rect: CGRect(origin: .zero, size: vp), hoveredID: hovered, focusedID: focused)
         }, onAction: { id in
             _ = term.handleAction(id: id)
@@ -463,8 +463,8 @@ final class SuperspaceUpstreamTests: XCTestCase {
 
         // Secure drawTextField masks both rendered text and HitRegion accessibility value
         let secretEditor = TextEditorState(text: "hunter2")
-        let harness = try ZeroKitTestHarness(viewportPt: CGSize(width: 400, height: 120), scale: 2.0) { ctx, _, hovered, focused, _ in
-            ZeroKitComponents.drawTextField(
+        let harness = try TestHarness(viewportPt: CGSize(width: 400, height: 120), scale: 2.0) { ctx, _, hovered, focused, _ in
+            Components.drawTextField(
                 into: ctx,
                 id: "sec_pin",
                 editor: secretEditor,

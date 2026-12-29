@@ -3,7 +3,7 @@ import Foundation
 import Metal
 import QuartzCore
 import simd
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 
 extension Lab12TimeMachineDesktop {
@@ -110,13 +110,10 @@ extension Lab12TimeMachineDesktop {
                 ? SIMD4<Float>(0.02, 0.03, 0.05, 0.34)
                 : SIMD4<Float>(0.96, 0.97, 0.99, 0.30)
             ctx.withLockedModernChrome {
-                ctx.addAppleWindowMaterial(
+                ctx.addMenuBarProgressiveScrim(
                     scrimR,
                     radiusPt: desktopCornerR,
-                    variant: .menuBarProgressiveScrim,
                     tint: scrimTint,
-                    border: .zero,
-                    borderWidthPt: 0,
                     continuous: false,
                     opacity: w26,
                     clipPt: scrimClip,

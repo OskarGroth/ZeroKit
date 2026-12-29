@@ -85,8 +85,8 @@ public extension ZeroKitIOSPageController {
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
 }
 
-/// Installs iOS native `UIFontDescriptor.withDesign` resolution into `ZeroKitFontRegistry`
-/// so `ZeroKitFontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
+/// Installs iOS native `UIFontDescriptor.withDesign` resolution into `FontRegistry`
+/// so `FontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
 /// Apple SF Mono, New York, and SF Pro Rounded while keeping `ZeroKitCore` 100% UIKit-free.
 public enum IOSFontResolver {
     private static func nearestUIFontWeight(_ weight: CGFloat) -> UIFont.Weight {
@@ -95,7 +95,7 @@ public enum IOSFontResolver {
     }
 
     public static func installIfNeeded() {
-        ZeroKitFontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
+        FontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
             let uiWeight = nearestUIFontWeight(weight)
             let base = UIFont.systemFont(ofSize: sizePt, weight: uiWeight)
             let uiDesign: UIFontDescriptor.SystemDesign
@@ -141,7 +141,7 @@ public enum IOSSymbolRasterizer {
         _ pointSize: CGFloat,
         _ role: FontRole,
         _ scale: CGFloat,
-        _ mode: ZeroKitSymbolRenderingMode
+        _ mode: CanvasSymbolRenderingMode
     ) -> CGImage? {
         let baseCfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: uiWeight(for: role), scale: .medium)
         let cfg: UIImage.SymbolConfiguration
@@ -283,7 +283,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
     public var followSystemAppearance: Bool = true
     public private(set) var lastScene: RenderScene?
-    public private(set) var lastMetrics: PerfMetrics = PerfMetrics()
+    public var lastMetrics: PerfMetrics { compositor.lastMetrics }
     public private(set) var currentFPS: Double = 0
     public private(set) var isIdleSuspended: Bool = false
     private var recentFrameTimestamps: [CFTimeInterval] = []
@@ -428,7 +428,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var isAppActive: Bool = true
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
-    public var sharedPool: ZeroKitSharedPool { compositor.resources }
+    public var sharedPool: CompositorSharedResources { compositor.resources }
 
     /// Convenience accessor for the cross-canvas shared `TexturePool` attached to `sharedPool`.
     public var sharedTexturePool: TexturePool { compositor.resources.sharedTexturePool() }
@@ -437,7 +437,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         frame: CGRect = .zero,
         device: MTLDevice? = nil,
         shaderOverride: ShaderLibraryOverride? = nil,
-        sharedPool: ZeroKitSharedPool? = nil
+        sharedPool: CompositorSharedResources? = nil
     ) throws {
         let comp: Compositor
         let dev: MTLDevice
@@ -779,7 +779,6 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             expectedVsyncMs: expectedVsyncMs
         )
         scene.releaseGeometryStorage()
-        lastMetrics = metrics
         guard metrics.wasSubmitted else {
             isDirty = true
             return false

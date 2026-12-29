@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
         .library(name: "ZeroKitUI", targets: ["ZeroKitUI"]),
         .library(name: "ZeroKitTestKit", targets: ["ZeroKitTestKit"]),
+        // Internal showcase/benchmark support library (required by Benchmarks/MarkdownBench; not public framework API).
         .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
         .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"]),
         .executable(name: "zerokit", targets: ["ZeroKitCLI"])

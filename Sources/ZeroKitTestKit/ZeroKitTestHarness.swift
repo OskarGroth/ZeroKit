@@ -8,11 +8,8 @@ import Metal
 @_exported import ZeroKitMac
 import simd
 
-/// Structured result of a headless invariant audit performed by `ZeroKitTestHarness`.
+/// Structured result of a headless invariant audit performed by `TestHarness`.
 /// Compatibility aliases for test harness types.
-public typealias ZeroKitInvariantReport = InvariantReport
-public typealias ZeroKitSyntheticClickResult = SyntheticClickResult
-public typealias ZeroKitTestHarness = TestHarness
 
 public struct InvariantReport: Sendable {
     public var passed: Bool { violations.isEmpty }
@@ -37,7 +34,7 @@ public struct InvariantReport: Sendable {
     }
 }
 
-/// Result of a synthetic semantic click inside `ZeroKitTestHarness`.
+/// Result of a synthetic semantic click inside `TestHarness`.
 public struct SyntheticClickResult: Sendable {
     public let targetID: String
     public let pointPt: CGPoint
@@ -55,7 +52,7 @@ public struct SyntheticClickResult: Sendable {
 @MainActor
 public final class TestHarness {
     public let canvasView: ZeroKitCanvasView
-    /// Strongly retains the active controller so inline `try ZeroKitTestHarness(controller: MyController())`
+    /// Strongly retains the active controller so inline `try TestHarness(controller: MyController())`
     /// never loses its controller on the canvas's `weak var controller` reference.
     private var retainedController: ZeroKitPageController?
     public var controller: ZeroKitPageController? {
@@ -183,7 +180,7 @@ public final class TestHarness {
         id targetID: String,
         clickCount: Int = 1,
         modifiers: KeyModifiers = []
-    ) throws -> ZeroKitSyntheticClickResult {
+    ) throws -> SyntheticClickResult {
         let scene: RenderScene
         if !sceneStale, let existing = lastScene {
             scene = existing
@@ -200,7 +197,7 @@ public final class TestHarness {
             targetIndex = idx
         case .notFound:
             let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: .zero, intendedTargetID: targetID)
-            return ZeroKitSyntheticClickResult(
+            return SyntheticClickResult(
                 targetID: targetID,
                 pointPt: .zero,
                 diagnostic: diag,
@@ -219,7 +216,7 @@ public final class TestHarness {
                 reason: "ambiguousElement",
                 candidateCount: count
             )
-            return ZeroKitSyntheticClickResult(
+            return SyntheticClickResult(
                 targetID: targetID,
                 pointPt: .zero,
                 diagnostic: diag,
@@ -239,7 +236,7 @@ public final class TestHarness {
                 reason: "clippedOutOfViewport",
                 candidateCount: 0
             )
-            return ZeroKitSyntheticClickResult(
+            return SyntheticClickResult(
                 targetID: target.id,
                 pointPt: target.screenCenterPt,
                 diagnostic: diag,
@@ -249,7 +246,7 @@ public final class TestHarness {
         }
         let diag = RenderScene.diagnoseClick(in: eligibleRegions, at: pt, intendedTargetIndex: targetIndex)
         guard diag.reachable else {
-            return ZeroKitSyntheticClickResult(
+            return SyntheticClickResult(
                 targetID: target.id,
                 pointPt: pt,
                 diagnostic: diag,
@@ -259,7 +256,7 @@ public final class TestHarness {
         }
         let dispatched = dispatchSyntheticClick(at: pt, scene: scene, clickCount: clickCount, modifiers: modifiers)
         sceneStale = true
-        return ZeroKitSyntheticClickResult(
+        return SyntheticClickResult(
             targetID: target.id,
             pointPt: pt,
             diagnostic: diag,
@@ -450,7 +447,7 @@ public final class TestHarness {
         maxCpuEncodeMs: Double = 8.33,
         checkAccessibilityLabels: Bool = true,
         ignoredOcclusionIDs: Set<String> = []
-    ) throws -> ZeroKitInvariantReport {
+    ) throws -> InvariantReport {
         let isCI = ProcessInfo.processInfo.environment["CI"] != nil
             || ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] != nil
         let effectiveMaxCpuMs = isCI ? max(maxCpuEncodeMs * 4.0, 33.3) : maxCpuEncodeMs
@@ -498,7 +495,7 @@ public final class TestHarness {
             }
         }
 
-        return ZeroKitInvariantReport(
+        return InvariantReport(
             violations: violations,
             ghostClickDiagnostics: ghostDiags,
             cpuEncodeMs: metrics.cpuEncodeMs,
@@ -531,20 +528,20 @@ public final class TestHarness {
     }
 }
 
-public extension ZeroKitTestHarness {
+public extension TestHarness {
     /// Renders one headless 2× Retina frame and verifies it against a golden PNG baseline, optionally writing
     /// a Display P3 diff heatmap PNG on failure.
     func verifyGoldenPNG(
         at goldenURL: URL,
-        recordPolicy: ZeroKitPixelOracle.GoldenRecordPolicy = .environment,
+        recordPolicy: PixelOracle.GoldenRecordPolicy = .environment,
         channelTolerance: UInt8 = 2,
         maxMAE: Float = 0.005,
         maxMismatchFraction: Float = 0.002,
         diffOutputURL: URL? = nil,
         stepDt: Float? = nil
-    ) throws -> ZeroKitPixelOracle.VisualDiffResult {
+    ) throws -> PixelOracle.VisualDiffResult {
         let (image, _, _) = try renderFrame(stepDt: stepDt)
-        return try ZeroKitPixelOracle.verifyGoldenPNG(
+        return try PixelOracle.verifyGoldenPNG(
             actual: image,
             goldenURL: goldenURL,
             recordPolicy: recordPolicy,

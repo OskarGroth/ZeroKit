@@ -1,11 +1,73 @@
 import CoreGraphics
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import simd
 
 /// Showcase-only benchmark & historical UI helper extensions (kept out of `ZeroKitCore` and `ZeroKitUI`).
 public extension RenderContext {
+    /// Showcase-only Mode 9 ray-traced 3D crystal glass sphere (rendered by `ShowcaseShaders.swift`).
+    func addCrystalSphere3D(
+        _ rectPt: CGRect,
+        morph3D: Float,
+        orbitYaw: Float = 0,
+        orbitPitch: Float = 0,
+        isHovered: Bool = false,
+        spinAngle: Float = 0,
+        materialTag: Float = 0,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
+        let rPx = toPx(rectPt)
+        let radPx = min(rPx.z, rPx.w) * 0.5
+        let clipPx = toClipPx(clipPt)
+        if !reduceTransparency {
+            guard appendClippedGlassBandPx(rPx, clipPx: clipPx) else { return }
+        }
+        let inst = UIInstanceGPU(
+            rect: rPx,
+            clipRect: clipPx,
+            fillColor: .zero,
+            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
+            borderColor: SIMD4<Float>(1, 1, 1, 0.45),
+            params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
+            params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
+            params3: SIMD4<Float>(spinAngle, materialTag, 0, 0),
+            params4: .zero
+        )
+        appendUIInstance(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+    }
+
+    /// Showcase-only Time Machine borderless top menu bar progressive blur & tonal scrim (Mode 8 variant 3 in `ShowcaseShaders.swift`).
+    func addMenuBarProgressiveScrim(
+        _ rectPt: CGRect,
+        radiusPt: Float = 0,
+        tint: SIMD4<Float> = .zero,
+        continuous: Bool = false,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
+        let rectPx = toPx(rectPt)
+        let clipPx = toClipPx(clipPt)
+        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
+        let inst = UIInstanceGPU(
+            rect: rectPx,
+            clipRect: clipPx,
+            fillColor: tint,
+            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
+            borderColor: .zero,
+            params0: SIMD4<Float>(radiusPt * scale, 0, 8.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
+            params2: SIMD4<Float>(continuous ? 1.0 : 0.0, 3.0, 1.0, 0)
+        )
+        appendUIInstance(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+    }
+
     /// Renders a live frame-time sparkline bar chart directly on GPU (for Metal vs SwiftUI benchmarks).
     func sparkline(
         rect: CGRect,
@@ -126,7 +188,7 @@ public extension RenderContext {
                 base += c14 * sw.w14
                 base += c26 * sw.w26
                 let deltaL: Float = isPressed ? -0.10 : (isHovered ? 0.05 : 0)
-                let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
                 let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
                 let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
                 addRect(rect, radiusPt: effR, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, materialTag: mat, bypassStyleTransform: sw.w01 < 0.45)
@@ -136,7 +198,7 @@ public extension RenderContext {
                 let effLight = palette.isLight
                 let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
                 let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
-                let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
                 if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                     addLiquidGlass(
                         rect,
@@ -175,7 +237,7 @@ public extension RenderContext {
                 textColor = isPressed ? SIMD4<Float>(0.0, 0.0, 0.0, 1.0) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
             } else {
                 let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
-                let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
+                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
                 if !isHistorical && layer.rawValue >= RenderLayer.glassChrome.rawValue {
                     addLiquidGlass(
                         rect,

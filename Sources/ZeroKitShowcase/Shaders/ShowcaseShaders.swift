@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Extended Showcase Metal Shading Language (MSL) shader suite (Core substrate + 40-year Apple UI Time Machine
@@ -2438,27 +2438,6 @@ fragment float4 uiSurfaceFragment(
         float alpha = gaussianShadowAlpha(in.localPos, innerHalf, radius, sigma);
         if (alpha <= 0.001) discard_fragment();
         return float4(in.fillColor.rgb, in.fillColor.a * alpha * opacity);
-    }
-
-    // Mode 2: Soft feathered Sky Smoke optical backdrop halo (Gaussian-windowed + luminance-adapted)
-    if (mode > 1.5 && mode < 2.5) {
-        float feather = max(in.params2.x, 24.0 * max(in.params1.w, 1.0));
-        float2 innerHalf = max(halfSize - float2(feather), float2(1.0));
-        float d = sdRoundedRect(in.localPos, innerHalf, radius);
-        float t = saturate(d / max(feather, 1.0));
-        float win = 1.0 - smoothstep(0.72, 1.0, t);
-        float mask = exp(-t * t * 3.8) * win;
-        if (mask <= 0.002) discard_fragment();
-        float2 minUV = float2(0.001);
-        float2 maxUV = max(in.uvScale - float2(0.001), float2(0.002));
-        float3 blurred = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.6)).rgb;
-        float rawLum = sqrt(max(dot(blurred * blurred, float3(0.2126, 0.7152, 0.0722)), 0.0));
-        float3 vibrant = saturate(mix(float3(rawLum), blurred, 1.32));
-        float3 darkBase = vibrant * min((0.26 * (1.0 - exp(-rawLum * 2.2)) + 0.04) / max(rawLum, 0.05), 1.0);
-        float3 smokeBase = mix(darkBase, vibrant, lightMode);
-        float3 tinted = mix(smokeBase, in.fillColor.rgb, saturate(in.fillColor.a));
-        float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) * (1.3 / 255.0);
-        return float4(saturate(tinted + dither), mask * opacity);
     }
 
     // Fast-path for unrounded borderless solid/gradient quads (hairlines, cells, backdrop scrims)

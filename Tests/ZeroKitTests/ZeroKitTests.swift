@@ -4,10 +4,10 @@ import Foundation
 import Metal
 import SwiftUI
 import XCTest
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
-@testable import ZeroKitShowcaseKit
+@_spi(ZeroKitGPU) @testable import ZeroKitShowcaseKit
 import simd
 
 final class ZeroKitTests: XCTestCase {
@@ -91,7 +91,15 @@ final class ZeroKitTests: XCTestCase {
             "addMorphingIconSprite",
             "reflectionFade",
             "invert1Bit",
-            "mediaMode > 4.5"
+            "mediaMode > 4.5",
+            "addCrystalSphere3D",
+            "addSkySmoke",
+            "menuBarProgressiveScrim",
+            "OHLCVSample",
+            "Calendar36kLab",
+            "MobileMarkdown100MBLab",
+            "StreamingTranscriptLab",
+            "ProcessTelemetry"
         ]
         let enumerator = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
         var checked = 0
@@ -109,7 +117,7 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 hand-written Swift files in ZeroKitCore")
     }
 
-    // 1b2. ZeroKitUI purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, and standalone single-file copy-and-own
+    // 1b2. ZeroKitUI purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, zero Showcase labs
     func testZeroKitUIPurity() throws {
         let testFile = URL(fileURLWithPath: #filePath)
         let uiDir = testFile
@@ -125,23 +133,14 @@ final class ZeroKitTests: XCTestCase {
             "eraProgress",
             "isEra1984",
             "is1984",
-            "MacOSControlsHistorical"
-        ]
-        let standaloneRecipes: Set<String> = [
-            "Calendar36kRecipe.swift",
-            "Markdown100MBRecipe.swift",
-            "StreamingTranscriptRecipe.swift"
-        ]
-        let forbiddenCrossRecipeCalls = [
-            "ctx.button(",
-            "ctx.scrollbar(",
-            "ctx.badge(",
-            "ctx.textEditor(",
-            ": ControlButtonStyle"
+            "MacOSControlsHistorical",
+            "lab14_canvas_hscroll",
+            "Calendar36kLab",
+            "MobileMarkdown100MBLab",
+            "StreamingTranscriptLab"
         ]
         let enumerator = FileManager.default.enumerator(at: uiDir, includingPropertiesForKeys: nil)!
         var checked = 0
-        var checkedStandalone = 0
         for case let url as URL in enumerator where url.pathExtension == "swift" {
             let content = try String(contentsOf: url, encoding: .utf8)
             checked += 1
@@ -151,18 +150,107 @@ final class ZeroKitTests: XCTestCase {
                     "\(url.lastPathComponent) in Sources/ZeroKitUI/ must not reference '\(token)'"
                 )
             }
-            if standaloneRecipes.contains(url.lastPathComponent) {
-                checkedStandalone += 1
-                for token in forbiddenCrossRecipeCalls {
-                    XCTAssertFalse(
-                        content.contains(token),
-                        "\(url.lastPathComponent) must be 100% standalone copy-and-own (found cross-recipe dependency '\(token)')"
-                    )
-                }
-            }
         }
         XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitUI")
-        XCTAssertEqual(checkedStandalone, 3, "Expected all 3 standalone copy-and-own recipes to be verified")
+        // Verify exact Apple AX role constants AND 1:1 parity between Inspector and VoiceOver AXBridge
+        let expectedRoles: [AXRole: String] = [
+            .button: "AXButton",
+            .toggle: "AXCheckBox",
+            .toggleChip: "AXCheckBox",
+            .tab: "AXRadioButton",
+            .radioButton: "AXRadioButton",
+            .pageDot: "AXRadioButton",
+            .disclosure: "AXDisclosureTriangle",
+            .carousel: "AXIncrementor",
+            .slider: "AXSlider",
+            .popUpButton: "AXPopUpButton",
+            .menu: "AXMenu",
+            .menuItem: "AXMenuItem",
+            .progressIndicator: "AXProgressIndicator",
+            .link: "AXLink",
+            .image: "AXImage",
+            .table: "AXTable",
+            .cell: "AXCell",
+            .textField: "AXTextField",
+            .searchField: "AXTextField",
+            .textArea: "AXTextArea",
+            .card: "AXGroup",
+            .group: "AXGroup",
+            .scrollArea: "AXScrollArea",
+            .list: "AXList",
+            .row: "AXRow",
+            .heading: "AXHeading",
+            .staticText: "AXStaticText"
+        ]
+        XCTAssertEqual(expectedRoles.count, AXRole.allCases.count, "Every AXRole must have an explicit Apple AX constant expectation")
+        for role in AXRole.allCases {
+            let expected = try XCTUnwrap(expectedRoles[role])
+            XCTAssertEqual(role.axRoleName, expected, "AXRole.\(role).axRoleName mismatch")
+            XCTAssertEqual(InspectorOverlay.axRoleName(for: role), expected, "InspectorOverlay role mismatch for \(role)")
+            XCTAssertEqual(ZeroKitAXElement.exportedRoleName(for: role), expected, "ZeroKitAXElement role mismatch for \(role)")
+        }
+    }
+
+    // 1b3. Verify standalone copy-and-own blueprints actually typecheck against ZeroKitCore alone
+    @MainActor
+    func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let standaloneBlocks = [
+            "Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
+            "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
+            "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift",
+            "Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
+            "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
+        ]
+        // Verify ZeroKitComponents companion exists on disk
+        let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ZeroKitComponents.swift must exist")
+
+        // Verify none of these standalone files reference ZeroKitUI-only extensions or Showcase labs
+        for rel in standaloneBlocks {
+            let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
+            XCTAssertFalse(content.contains("import ZeroKitUI"), "\(rel) must remain pure ZeroKitCore standalone")
+            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
+            XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        }
+        // Real compiler verification: typecheck DiffViewerBlueprint, TerminalBlueprint, and TradingChartBlueprint
+        // against the built ZeroKitCore.swiftmodule ALONE (zero ZeroKitUI module on search path)
+        let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
+        let productsDir = bundleURL.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
+            for rel in ["Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
+                        "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
+                        "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift"] {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+                proc.arguments = [
+                    "swiftc", "-typecheck",
+                    "-I", productsDir.path,
+                    root.appendingPathComponent(rel).path
+                ]
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                try proc.run()
+                proc.waitUntilExit()
+                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                XCTAssertEqual(proc.terminationStatus, 0, "Standalone blueprint \(rel) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+            }
+        }
+        // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
+        let cal = Calendar36kLab()
+        cal.startStressTest(now: 0)
+        cal.recordStressFrame(cpuMs: 1.5, gpuMs: nil)
+        cal.recordStressFrame(cpuMs: 2.0, gpuMs: 1.2)
+        cal.stopStressTest()
+        let summary = try XCTUnwrap(cal.lastStressSummary)
+        XCTAssertEqual(summary.frames, 2)
+        XCTAssertEqual(summary.gpuP50Ms, 1.2, accuracy: 0.001, "Missing GPU timing must not be recorded as 0 ms")
     }
 
     // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths
@@ -853,8 +941,8 @@ final class ZeroKitTests: XCTestCase {
         let scene = ctx.finishScene()
         XCTAssertFalse(scene.needsBlurPyramid, "Reduce Transparency must replace refractive glass with opaque high-legibility surface and skip blur pyramid")
 
-        let normalPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: false)
-        let hiContrastPal = ZeroKitPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: true)
+        let normalPal = ColorPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: false)
+        let hiContrastPal = ColorPalette.resolved(isLight: false, reduceTransparency: false, increaseContrast: true)
         XCTAssertGreaterThan(hiContrastPal.border.w, normalPal.border.w)
     }
 
@@ -942,7 +1030,7 @@ final class ZeroKitTests: XCTestCase {
         // Default opaque mode
         XCTAssertTrue(canvas.metalLayer.isOpaque)
         XCTAssertTrue(win.isOpaque)
-        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+        XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
 
         let sysReduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
@@ -953,13 +1041,13 @@ final class ZeroKitTests: XCTestCase {
             XCTAssertTrue(canvas.metalLayer.isOpaque)
             XCTAssertTrue(win.isOpaque)
             XCTAssertFalse(canvas.isUsingPrivateCABackdropLayer)
-            XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+            XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
         } else {
             XCTAssertFalse(canvas.metalLayer.isOpaque)
             XCTAssertFalse(win.isOpaque)
             if ZeroKitCABackdropFactory.isAvailable {
                 XCTAssertTrue(canvas.isUsingPrivateCABackdropLayer)
-                XCTAssertEqual(canvas.totalWindowNSViewCount(), 1, "CABackdropLayer must keep total window NSView count at 1")
+                XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1, "CABackdropLayer must keep total window NSView count at 1")
             }
         }
 
@@ -978,7 +1066,7 @@ final class ZeroKitTests: XCTestCase {
         canvas.behindWindowMode = .opaque
         XCTAssertTrue(canvas.metalLayer.isOpaque)
         XCTAssertTrue(win.isOpaque)
-        XCTAssertEqual(canvas.totalWindowNSViewCount(), 1)
+        XCTAssertEqual(ProcessTelemetry.totalWindowNSViewCount(for: canvas.window), 1)
     }
 
     // 23. 1:1 Metal NSScrollPocket blurs & softens top pocket band while leaving lower content crisp

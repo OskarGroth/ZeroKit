@@ -1,9 +1,7 @@
 import Foundation
 
-/// Single snapshot entry in a `ZeroKitUndoStack`.
+/// Single snapshot entry in a `UndoStack`.
 /// Compatibility aliases for undo stack types.
-public typealias ZeroKitUndoEntry<State: Equatable & Sendable> = UndoEntry<State>
-public typealias ZeroKitUndoStack<State: Equatable & Sendable> = UndoStack<State>
 
 public struct UndoEntry<State: Equatable & Sendable>: Equatable, Sendable {
     public var state: State
@@ -22,8 +20,8 @@ public struct UndoEntry<State: Equatable & Sendable>: Equatable, Sendable {
 /// Platform-pure bounded undo/redo history stack with time-window coalescing for continuous drags/sliders.
 public struct UndoStack<State: Equatable & Sendable>: Sendable {
     public private(set) var current: State
-    public private(set) var undoStack: [ZeroKitUndoEntry<State>] = []
-    public private(set) var redoStack: [ZeroKitUndoEntry<State>] = []
+    public private(set) var undoStack: [UndoEntry<State>] = []
+    public private(set) var redoStack: [UndoEntry<State>] = []
     public let maxDepth: Int
     public let coalesceWindowSeconds: Double
 
@@ -73,7 +71,7 @@ public struct UndoStack<State: Equatable & Sendable>: Sendable {
             return
         }
 
-        undoStack.append(ZeroKitUndoEntry(
+        undoStack.append(UndoEntry(
             state: current,
             label: label,
             timestamp: now,
@@ -98,7 +96,7 @@ public struct UndoStack<State: Equatable & Sendable>: Sendable {
         guard let entry = undoStack.popLast() else { return nil }
         // Seal the newly exposed top checkpoint so subsequent edits never coalesce across an undo boundary.
         sealCoalescingBoundary()
-        redoStack.append(ZeroKitUndoEntry(state: current, label: entry.label))
+        redoStack.append(UndoEntry(state: current, label: entry.label))
         current = entry.state
         return current
     }
@@ -107,7 +105,7 @@ public struct UndoStack<State: Equatable & Sendable>: Sendable {
     @discardableResult
     public mutating func redo() -> State? {
         guard let entry = redoStack.popLast() else { return nil }
-        undoStack.append(ZeroKitUndoEntry(state: current, label: entry.label))
+        undoStack.append(UndoEntry(state: current, label: entry.label))
         if undoStack.count > maxDepth {
             undoStack.removeFirst(undoStack.count - maxDepth)
         }

@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import QuartzCore
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Lab 13 — 36,500-Event / 12-Calendar / 365-Day Continuous Metal Calendar
@@ -776,11 +776,23 @@ public final class Calendar36kLab {
         }
     }
 
-    public func recordStressFrame(cpuMs: Double, gpuMs: Double) {
+    public func recordStressFrame(cpuMs: Double, gpuMs: Double?) {
         guard isStressTestRunning else { return }
         stressCPUSamples.append(cpuMs)
+        if let gpuMs, gpuMs.isFinite && gpuMs > 0 {
+            stressGPUSamples.append(gpuMs)
+            if max(cpuMs, gpuMs) > 8.33 {
+                stressOverBudget += 1
+            }
+        } else if cpuMs > 8.33 {
+            stressOverBudget += 1
+        }
+    }
+
+    public func recordStressGPUFrame(gpuMs: Double) {
+        guard isStressTestRunning, gpuMs.isFinite, gpuMs > 0 else { return }
         stressGPUSamples.append(gpuMs)
-        if max(cpuMs, gpuMs) > 8.33 {
+        if gpuMs > 8.33 {
             stressOverBudget += 1
         }
     }
@@ -2338,11 +2350,11 @@ public final class Calendar36kLab {
         case .primary:
             let effLight = ctx.palette.isLight
             let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
+            let fill = isHovered ? ColorPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
             ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
             textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
         case .accent:
-            let fill = isHovered ? ZeroKitPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
+            let fill = isHovered ? ColorPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
             ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
             textColor = SIMD4<Float>(1, 1, 1, 0.98)
         case .glass:

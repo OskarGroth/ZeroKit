@@ -5,14 +5,6 @@ import simd
 
 /// Apple system font design families resolved natively via CoreText (zero AppKit / UIKit imports).
 /// Compatibility aliases for typography and attributed text types.
-public typealias ZeroKitFontDesign = FontDesign
-public typealias ZeroKitFontDescriptor = FontDescriptor
-public typealias ZeroKitFontRegistry = FontRegistry
-public typealias ZeroKitSymbolRenderingMode = CanvasSymbolRenderingMode
-public typealias ZeroKitTextSpan = TextSpan
-public typealias ZeroKitAttributedText = AttributedText
-public typealias ZeroKitAttributedLinkRect = AttributedLinkRect
-public typealias ZeroKitAttributedLayout = AttributedLayout
 
 public enum FontDesign: Int, Hashable, Sendable, CaseIterable {
     case `default` = 0      // SF Pro
@@ -26,7 +18,7 @@ public enum FontDesign: Int, Hashable, Sendable, CaseIterable {
 /// and OpenType typographic features (`tnum` tabular figures, ligatures).
 public struct FontDescriptor: Hashable, Sendable {
     public var familyName: String?
-    public var design: ZeroKitFontDesign
+    public var design: FontDesign
     public var weight: CGFloat
     public var italic: Bool
     public var tabularDigits: Bool
@@ -36,7 +28,7 @@ public struct FontDescriptor: Hashable, Sendable {
 
     public init(
         familyName: String? = nil,
-        design: ZeroKitFontDesign = .default,
+        design: FontDesign = .default,
         weight: CGFloat = 0.0,
         italic: Bool = false,
         tabularDigits: Bool = false,
@@ -75,11 +67,11 @@ public struct FontDescriptor: Hashable, Sendable {
 
     public static func system(
         weight: CGFloat = 0.0,
-        design: ZeroKitFontDesign = .default,
+        design: FontDesign = .default,
         italic: Bool = false,
         tabularDigits: Bool = false
-    ) -> ZeroKitFontDescriptor {
-        ZeroKitFontDescriptor(
+    ) -> FontDescriptor {
+        FontDescriptor(
             familyName: nil,
             design: design,
             weight: weight,
@@ -94,8 +86,8 @@ public struct FontDescriptor: Hashable, Sendable {
         italic: Bool = false,
         tabularDigits: Bool = false,
         variationAxes: [UInt32: Float] = [:]
-    ) -> ZeroKitFontDescriptor {
-        ZeroKitFontDescriptor(
+    ) -> FontDescriptor {
+        FontDescriptor(
             familyName: family,
             design: .default,
             weight: weight,
@@ -105,7 +97,7 @@ public struct FontDescriptor: Hashable, Sendable {
         )
     }
 
-    /// Four-character OpenType variation axis tag helper (e.g. `ZeroKitFontDescriptor.axisTag("wght")`).
+    /// Four-character OpenType variation axis tag helper (e.g. `FontDescriptor.axisTag("wght")`).
     public static func axisTag(_ fourCC: String) -> UInt32 {
         let bytes = Array(fourCC.utf8.prefix(4))
         guard bytes.count == 4 else { return 0 }
@@ -136,7 +128,7 @@ public struct FontDescriptor: Hashable, Sendable {
                 font = CTFontCreateWithName(customFamily as CFString, clampedSize, nil)
             }
         } else {
-            if let platformFont = ZeroKitFontRegistry.resolvePlatformSystemFont(design: design, weight: weight, sizePt: clampedSize) {
+            if let platformFont = FontRegistry.resolvePlatformSystemFont(design: design, weight: weight, sizePt: clampedSize) {
                 font = platformFont
             } else {
                 let base = CTFontCreateUIFontForLanguage(.system, clampedSize, nil)
@@ -232,7 +224,7 @@ public struct FontDescriptor: Hashable, Sendable {
         return font
     }
 
-    private static func fallbackSystemDesignFont(design: ZeroKitFontDesign, weight: CGFloat, sizePt: CGFloat) -> CTFont {
+    private static func fallbackSystemDesignFont(design: FontDesign, weight: CGFloat, sizePt: CGFloat) -> CTFont {
         switch design {
         case .monospaced:
             // Try genuine SF Mono first, then Menlo
@@ -286,7 +278,7 @@ public enum FontRegistry {
     /// Platform-injected system font design resolver (installed by `ZeroKitMac` via `NSFontDescriptor.withDesign`
     /// and `ZeroKitIOS` via `UIFontDescriptor.withDesign`) so `ZeroKitCore` resolves real SF Mono, New York,
     /// and SF Pro Rounded while staying 100% AppKit/UIKit-free.
-    public typealias PlatformSystemFontResolver = @Sendable (_ design: ZeroKitFontDesign, _ weight: CGFloat, _ sizePt: CGFloat) -> CTFont?
+    public typealias PlatformSystemFontResolver = @Sendable (_ design: FontDesign, _ weight: CGFloat, _ sizePt: CGFloat) -> CTFont?
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var registeredFamilies: Set<String> = []
@@ -314,7 +306,7 @@ public enum FontRegistry {
         lock.unlock()
     }
 
-    internal static func resolvePlatformSystemFont(design: ZeroKitFontDesign, weight: CGFloat, sizePt: CGFloat) -> CTFont? {
+    internal static func resolvePlatformSystemFont(design: FontDesign, weight: CGFloat, sizePt: CGFloat) -> CTFont? {
         lock.lock()
         let r = _platformSystemFontResolver
         lock.unlock()
@@ -411,15 +403,15 @@ public typealias StyledSymbolRasterizer = @Sendable (
     _ pointSize: CGFloat,
     _ role: FontRole,
     _ scale: CGFloat,
-    _ mode: ZeroKitSymbolRenderingMode
+    _ mode: CanvasSymbolRenderingMode
 ) -> CGImage?
 
 // MARK: - Rich Attributed Text (Mixed Fonts, Colors, Underlines, Inline Pills & Links)
 
-/// A styled text run inside a `ZeroKitAttributedText` paragraph.
+/// A styled text run inside a `AttributedText` paragraph.
 public struct TextSpan: Sendable, Equatable {
     public var text: String
-    public var font: ZeroKitFontDescriptor
+    public var font: FontDescriptor
     public var sizePt: CGFloat
     public var color: SIMD4<Float>
     public var backgroundColor: SIMD4<Float>?
@@ -431,7 +423,7 @@ public struct TextSpan: Sendable, Equatable {
 
     public init(
         _ text: String,
-        font: ZeroKitFontDescriptor = .system(),
+        font: FontDescriptor = .system(),
         sizePt: CGFloat = 14,
         color: SIMD4<Float> = SIMD4(1, 1, 1, 1),
         backgroundColor: SIMD4<Float>? = nil,
@@ -465,7 +457,7 @@ public struct TextSpan: Sendable, Equatable {
     ) {
         self.init(
             text,
-            font: ZeroKitFontDescriptor(role: role),
+            font: FontDescriptor(role: role),
             sizePt: sizePt,
             color: color,
             backgroundColor: backgroundColor,
@@ -476,15 +468,15 @@ public struct TextSpan: Sendable, Equatable {
     }
 }
 
-/// Platform-pure multi-style rich-text document modeled as ordered `ZeroKitTextSpan` runs.
+/// Platform-pure multi-style rich-text document modeled as ordered `TextSpan` runs.
 public struct AttributedText: Sendable, Equatable {
-    public var spans: [ZeroKitTextSpan]
+    public var spans: [TextSpan]
 
-    public init(_ spans: [ZeroKitTextSpan] = []) {
+    public init(_ spans: [TextSpan] = []) {
         self.spans = spans
     }
 
-    public mutating func append(_ span: ZeroKitTextSpan) {
+    public mutating func append(_ span: TextSpan) {
         spans.append(span)
     }
 
@@ -497,7 +489,7 @@ public struct AttributedText: Sendable, Equatable {
     }
 }
 
-/// A positioned hit-testable link box or inline decoration produced by `ZeroKitAttributedLayout`.
+/// A positioned hit-testable link box or inline decoration produced by `AttributedLayout`.
 public struct AttributedLinkRect: Sendable, Equatable {
     public let linkID: String
     public let text: String
@@ -538,7 +530,7 @@ public struct AttributedLayout: Sendable {
     }
 
     public let lines: [Line]
-    public let links: [ZeroKitAttributedLinkRect]
+    public let links: [AttributedLinkRect]
     public let totalWidthPt: Float
     public let totalHeightPt: Float
 

@@ -4,11 +4,11 @@ import ZeroKitCore
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #13: Native macOS Settings / Preferences Window
-/// with Live `ZeroKitTheme` Preset Swatch Gallery.
+/// with Live `Theme` Preset Swatch Gallery.
 ///
 /// Built purely from `ZeroKitCore` (zero AppKit/UIKit/SwiftUI):
 /// - Translucent Liquid Glass category sidebar (`General`, `Appearance`, `Performance`, `Accessibility`)
-/// - Live `ZeroKitTheme` preset gallery rendered with `ctx.withTheme(preset)` so clicking any swatch
+/// - Live `Theme` preset gallery rendered with `ctx.withTheme(preset)` so clicking any swatch
 ///   immediately restyles the entire window's palette, corner radii, and glass strength
 /// - Grouped card sections with native switches, segmented controls, and draggable sliders
 /// - Responsive compact-viewport layout (auto-collapses sidebar into top pill bar on narrow screens)
@@ -31,7 +31,7 @@ public final class SettingsWindowBlueprint {
 
     public struct Preferences: Equatable, Sendable {
         public var selectedCategory: Category = .appearance
-        public var selectedTheme: ZeroKitTheme = .apple
+        public var selectedTheme: Theme = .apple
         public var launchAtLogin: Bool = false
         public var enableTelemetryHUD: Bool = true
         public var enableProMotion120Hz: Bool = true
@@ -48,14 +48,14 @@ public final class SettingsWindowBlueprint {
     /// When `nil`, follows macOS/iOS System Settings' live `ctx.glassTintAmount` (`0.0` Clear … `1.0` Tinted).
     /// Dragging the Liquid Glass Tint slider sets an explicit override; clicking "System" resets back to `nil`.
     public var glassTintOverride: Float? = nil
-    public var onThemeChanged: ((ZeroKitTheme) -> Void)? = nil
+    public var onThemeChanged: ((Theme) -> Void)? = nil
     public var onGlassTintChanged: ((Float?) -> Void)? = nil
     public var scrollY = ScrollAxisState()
 
     private var sliderRects: [String: CGRect] = [:]
     private var draggingSliderID: String? = nil
 
-    public init(initialTheme: ZeroKitTheme = .apple) {
+    public init(initialTheme: Theme = .apple) {
         self.prefs.selectedTheme = initialTheme
     }
 
@@ -76,7 +76,7 @@ public final class SettingsWindowBlueprint {
         }
         if id.hasPrefix("settings_theme_") {
             let tid = String(id.dropFirst("settings_theme_".count))
-            if let theme = ZeroKitTheme.allPresets.first(where: { $0.id == tid }) {
+            if let theme = Theme.allPresets.first(where: { $0.id == tid }) {
                 prefs.selectedTheme = theme
                 onThemeChanged?(theme)
                 return true
@@ -176,7 +176,7 @@ public final class SettingsWindowBlueprint {
                 if active {
                     ctx.addRect(r, radiusPt: ctx.themeRadius(8), fill: pal.accent, layer: .glassChrome)
                 }
-                let ink = active ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textSecondary
+                let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
                 ctx.drawText(cat.rawValue, xPt: Float(r.minX + 8), yPt: Float(r.minY + 8), role: .medium, sizePt: 11.5, color: ink, maxWidthPt: max(20, r.width - 12), clipPt: r, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: cid, rectPt: r, clipRectPt: barRect, zOrder: 50, role: .tab, label: cat.rawValue, isSelected: active, isFocused: focusedID == cid, cursor: .pointingHand))
             }
@@ -201,7 +201,7 @@ public final class SettingsWindowBlueprint {
                 } else if hovered {
                     ctx.addRect(rowR, radiusPt: ctx.themeRadius(9), fill: pal.surfaceElevated, layer: .glassChrome)
                 }
-                let ink = active ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textPrimary
+                let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
                 ctx.drawSymbol(cat.symbol, centerXPt: Float(rowR.minX + 16), centerYPt: Float(rowR.midY), pointSize: 13, role: .medium, color: active ? ink : pal.accent, layer: .glassChrome)
                 ctx.drawText(cat.rawValue, xPt: Float(rowR.minX + 32), yPt: Float(rowR.minY + 9), role: active ? .semibold : .medium, sizePt: 13, color: ink, clipPt: rowR, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: cid, rectPt: rowR, clipRectPt: sideRect, zOrder: 50, role: .tab, label: cat.rawValue, isSelected: active, isFocused: focusedID == cid, cursor: .pointingHand))
@@ -228,9 +228,9 @@ public final class SettingsWindowBlueprint {
 
         switch prefs.selectedCategory {
         case .appearance:
-            // Live ZeroKitTheme Swatch Gallery
-            y = drawSectionHeader("Design Token Theme (ZeroKitTheme)", at: y, in: contentClip, ctx: ctx)
-            let presets = ZeroKitTheme.allPresets
+            // Live Theme Swatch Gallery
+            y = drawSectionHeader("Design Token Theme (Theme)", at: y, in: contentClip, ctx: ctx)
+            let presets = Theme.allPresets
             let gap: CGFloat = 10
             let cols = (contentClip.width >= 600 && presets.count > 12) ? 5 : (contentClip.width >= 520 ? 4 : (contentClip.width >= 320 ? 3 : 2))
             let swatchW = max(72, (contentClip.width - CGFloat(cols - 1) * gap) / CGFloat(cols))
@@ -371,7 +371,7 @@ public final class SettingsWindowBlueprint {
             if active {
                 ctx.addRect(sr, radiusPt: ctx.themeRadius(6), fill: pal.accent, clipPt: clip, layer: .baseChrome)
             }
-            let ink = active ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textSecondary
+            let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
             ctx.drawText(label, xPt: Float(sr.minX + 6), yPt: Float(sr.minY + 5), role: .medium, sizePt: 11, color: ink, maxWidthPt: max(12, sr.width - 8), clipPt: sr.intersection(clip), layer: .baseChrome)
             let vis = sr.intersection(clip)
             if vis.height >= 10 {

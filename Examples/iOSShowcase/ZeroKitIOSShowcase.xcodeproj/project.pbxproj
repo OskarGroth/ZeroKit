@@ -12,6 +12,9 @@
 		AA0000030000000000000001 /* ShowcaseUIHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* ShowcaseUIHelpers.swift */; };
 		AA0000040000000000000001 /* ShowcaseShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* ShowcaseShaders.swift */; };
 		AA0000050000000000000001 /* ShowcaseCompiledShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* ShowcaseCompiledShaders.swift */; };
+		AA0000130000000000000001 /* Calendar36kRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* Calendar36kRecipe.swift */; };
+		AA0000140000000000000001 /* Markdown100MBRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000A0000000000000001 /* Markdown100MBRecipe.swift */; };
+		AA0000150000000000000001 /* StreamingTranscriptRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */; };
 		AA0000060000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Assets.xcassets */; };
 		AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* PrivacyInfo.xcprivacy */; };
 		AA0000100000000000000001 /* ZeroKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* ZeroKitCore */; };
@@ -29,6 +32,9 @@
 		BB0000060000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB0000070000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = ../../Sources/ZeroKitCore/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BB0000080000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Calendar36kRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Calendar36kRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/Calendar36kRecipe.swift; sourceTree = "<group>"; };
+		BB00000A0000000000000001 /* Markdown100MBRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Markdown100MBRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/Markdown100MBRecipe.swift; sourceTree = "<group>"; };
+		BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StreamingTranscriptRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/StreamingTranscriptRecipe.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -53,6 +59,9 @@
 				BB0000030000000000000001 /* ShowcaseUIHelpers.swift */,
 				BB0000040000000000000001 /* ShowcaseShaders.swift */,
 				BB0000050000000000000001 /* ShowcaseCompiledShaders.swift */,
+				BB0000090000000000000001 /* Calendar36kRecipe.swift */,
+				BB00000A0000000000000001 /* Markdown100MBRecipe.swift */,
+				BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */,
 				BB0000060000000000000001 /* Assets.xcassets */,
 				BB0000070000000000000001 /* PrivacyInfo.xcprivacy */,
 				BB0000080000000000000001 /* Info.plist */,
@@ -174,6 +183,9 @@
 				AA0000030000000000000001 /* ShowcaseUIHelpers.swift in Sources */,
 				AA0000040000000000000001 /* ShowcaseShaders.swift in Sources */,
 				AA0000050000000000000001 /* ShowcaseCompiledShaders.swift in Sources */,
+				AA0000130000000000000001 /* Calendar36kRecipe.swift in Sources */,
+				AA0000140000000000000001 /* Markdown100MBRecipe.swift in Sources */,
+				AA0000150000000000000001 /* StreamingTranscriptRecipe.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

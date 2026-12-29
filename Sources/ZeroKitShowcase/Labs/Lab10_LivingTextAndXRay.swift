@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Metal
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import ZeroKitMac
 import simd
@@ -34,7 +34,7 @@ public final class LivingTextAndXRayLab {
     private var orbitPitchSpring = Spring1D.apple(response: 0.44, dampingFraction: 0.88, initial: 0.0)
     private var cachedDevice: MTLDevice?
     private var arRoomTexture: MTLTexture?
-    public private(set) var activeStage3D: StagePerspective3D = .flat
+    @_spi(ZeroKitGPU) public private(set) var activeStage3D: StagePerspective3D = .flat
     public private(set) var lastProjectedOrbCenterPt: CGPoint = .zero
     public private(set) var lastProjectedOrbRadiusPt: Float = 52.0
     public var orbCenter = SIMD2<Float>(360, 260)

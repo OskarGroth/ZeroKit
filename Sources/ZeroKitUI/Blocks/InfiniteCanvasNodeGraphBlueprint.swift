@@ -6,10 +6,10 @@ import simd
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #9: Infinite-Canvas Node Graph.
 ///
 /// Combines five headless `ZeroKitCore` primitives into a 120 Hz Figma / Blender / Shader-Graph canvas:
-/// - `ZeroKitCanvasCamera`: cursor-anchored zoom, pan, 120 Hz spring fit-to-all (`⌘0`), adaptive LOD grid, viewport culling
-/// - `ZeroKitSelectionModel<String>`: click, `⌘`-toggle, world-space marquee lasso, `⌘A`, `⎋` cancel/clear
-/// - `ZeroKitUndoStack<[Node]>`: coalesced node-drag undo/redo (`⌘Z` / `⇧⌘Z`)
-/// - `ZeroKitShortcutRouter`: declarative keyboard shortcuts + badge introspection
+/// - `CanvasCamera`: cursor-anchored zoom, pan, 120 Hz spring fit-to-all (`⌘0`), adaptive LOD grid, viewport culling
+/// - `SelectionModel<String>`: click, `⌘`-toggle, world-space marquee lasso, `⌘A`, `⎋` cancel/clear
+/// - `UndoStack<[Node]>`: coalesced node-drag undo/redo (`⌘Z` / `⇧⌘Z`)
+/// - `ShortcutRouter`: declarative keyboard shortcuts + badge introspection
 /// - Mode 11 Analytical GPU Cubic Bezier wires (`ctx.addCubicBezier`) + Liquid Glass node cards
 public final class InfiniteCanvasNodeGraphBlueprint {
     public struct Node: Identifiable, Equatable, Sendable {
@@ -59,11 +59,11 @@ public final class InfiniteCanvasNodeGraphBlueprint {
         }
     }
 
-    public var camera = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: -40, y: -40), zoom: 1.0)
-    public var history: ZeroKitUndoStack<[Node]>
+    public var camera = CanvasCamera(originWorldPt: CGPoint(x: -40, y: -40), zoom: 1.0)
+    public var history: UndoStack<[Node]>
     public var edges: [Edge]
-    public var selection = ZeroKitSelectionModel<String>()
-    public let shortcuts = ZeroKitShortcutRouter()
+    public var selection = SelectionModel<String>()
+    public let shortcuts = ShortcutRouter()
 
     private enum DragMode {
         case none
@@ -96,7 +96,7 @@ public final class InfiniteCanvasNodeGraphBlueprint {
         nodes: [Node] = InfiniteCanvasNodeGraphBlueprint.sampleNodes(),
         edges: [Edge] = InfiniteCanvasNodeGraphBlueprint.sampleEdges()
     ) {
-        self.history = ZeroKitUndoStack(initial: Self.deduplicated(nodes))
+        self.history = UndoStack(initial: Self.deduplicated(nodes))
         self.edges = edges
         registerDefaultShortcuts()
     }
@@ -104,7 +104,7 @@ public final class InfiniteCanvasNodeGraphBlueprint {
     public static func sampleNodes() -> [Node] {
         [
             Node(id: "src_camera", title: "Camera Feed", subtitle: "420v · Display P3", positionWorldPt: CGPoint(x: 60, y: 120), accent: SIMD4(0.20, 0.72, 1.0, 1.0)),
-            Node(id: "compute_fft", title: "GPU Compute", subtitle: "ZeroKitComputeKernel", positionWorldPt: CGPoint(x: 340, y: 60), accent: SIMD4(0.95, 0.42, 0.68, 1.0)),
+            Node(id: "compute_fft", title: "GPU Compute", subtitle: "ComputeKernel", positionWorldPt: CGPoint(x: 340, y: 60), accent: SIMD4(0.95, 0.42, 0.68, 1.0)),
             Node(id: "glass_sdf", title: "Liquid Glass SDF", subtitle: "6-Mip Blur Pyramid", positionWorldPt: CGPoint(x: 340, y: 210), accent: SIMD4(0.32, 0.92, 0.66, 1.0)),
             Node(id: "edr_out", title: "EDR Compositor", subtitle: ".rgba16Float · 120 Hz", positionWorldPt: CGPoint(x: 640, y: 130), accent: SIMD4(1.0, 0.74, 0.24, 1.0))
         ]

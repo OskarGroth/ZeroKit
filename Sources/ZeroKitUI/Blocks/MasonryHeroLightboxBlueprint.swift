@@ -9,8 +9,8 @@ import simd
 /// Demonstrates:
 /// - `MasonryLayout` O(N) waterfall + O(log N + K) zero-allocation visible culling
 /// - `ScrollAxisState` Apple-calibrated macOS/iOS rubber-band scroll physics
-/// - `ZeroKitMorphGroup` 120 Hz shared-element card-to-lightbox zoom transition
-/// - `ZeroKitOverlayManager` modal backdrop, Z-order isolation, and Escape / click-outside dismiss
+/// - `MorphGroup` 120 Hz shared-element card-to-lightbox zoom transition
+/// - `OverlayManager` modal backdrop, Z-order isolation, and Escape / click-outside dismiss
 public final class MasonryHeroLightboxBlueprint {
     public struct CardModel: Sendable {
         public let id: String
@@ -28,10 +28,10 @@ public final class MasonryHeroLightboxBlueprint {
 
     public var cards: [CardModel]
     public var scroll = ScrollAxisState()
-    public var overlays = ZeroKitOverlayManager()
+    public var overlays = OverlayManager()
     private var masonry = MasonryLayout()
     private var lastLayoutWidth: Float = 0
-    private let morph = ZeroKitMorphGroup(response: 0.30, dampingFraction: 0.86)
+    private let morph = MorphGroup(response: 0.30, dampingFraction: 0.86)
     public private(set) var openCardIndex: Int? = nil
 
     public init(count: Int = 240) {
@@ -130,7 +130,7 @@ public final class MasonryHeroLightboxBlueprint {
             ))
         }
 
-        // Hero Lightbox overlay backed by ZeroKitOverlayManager
+        // Hero Lightbox overlay backed by OverlayManager
         if let idx = openCardIndex, cards.indices.contains(idx), let entry = overlays.entry(id: "lightbox") {
             let p = entry.progress
             let card = cards[idx]

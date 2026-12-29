@@ -257,18 +257,9 @@ public protocol ZeroKitPageController: AnyObject {
     /// Optional hook for macOS trackpad Force Click / 3-finger tap (`quickLook(with:)`) dictionary Look Up.
     func handleQuickLook(at pointPt: CGPoint) -> Bool
 
-    /// Optional hook called at the top of a `CADisplayLink` vblank tick *before* rendering,
-    /// allowing vblank-synced programmatic window geometry sweeps without re-entrancy.
-    /// Returns `true` if a synchronous resize frame was already presented for this tick.
-    func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool
-
     /// Optional hook to scroll a virtualized list / document so an accessibility element becomes fully visible.
     func scrollRegionToVisible(regionID: String) -> Bool
     func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool
-
-    /// Called immediately after a frame has finished `step + buildScene + finishScene + Metal encode`
-    /// so stress benchmarks record frame-matched total main-thread app work (independent of HUD visibility).
-    func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?)
 
     // MARK: - Optional Extended Desktop Shell, Modal, Overlay, Scrollbar & AX Hooks
 
@@ -365,12 +356,10 @@ public extension ZeroKitPageController {
     func copyReadOnlySelection() -> Bool { false }
     func contextMenu(at pointPt: CGPoint, hit: HitRegion?, defaultMenu: NSMenu?) -> NSMenu? { defaultMenu }
     func handleQuickLook(at pointPt: CGPoint) -> Bool { false }
-    func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool { false }
     func scrollRegionToVisible(regionID: String) -> Bool { false }
     func scrollRegionToVisible(regionID: String, viewportPt: CGSize) -> Bool {
         scrollRegionToVisible(regionID: regionID)
     }
-    func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?) {}
 
     var accessibilityPageTitle: String? { nil }
     var accessibilityContainerRole: NSAccessibility.Role { .group }
@@ -404,8 +393,8 @@ public extension ZeroKitPageController {
     func handlePerformDrop(urls: [URL], strings: [String], pointPt: CGPoint) -> Bool { false }
 }
 
-/// Installs macOS native `NSFontDescriptor.withDesign` resolution into `ZeroKitFontRegistry`
-/// so `ZeroKitFontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
+/// Installs macOS native `NSFontDescriptor.withDesign` resolution into `FontRegistry`
+/// so `FontDescriptor.system(design: .monospaced / .serif / .rounded)` resolves genuine
 /// Apple SF Mono, New York, and SF Pro Rounded while keeping `ZeroKitCore` 100% AppKit-free.
 public enum MacFontResolver {
     private static func nearestNSFontWeight(_ weight: CGFloat) -> NSFont.Weight {
@@ -414,7 +403,7 @@ public enum MacFontResolver {
     }
 
     public static func installIfNeeded() {
-        ZeroKitFontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
+        FontRegistry.installPlatformSystemFontResolver { design, weight, sizePt in
             let nsWeight = nearestNSFontWeight(weight)
             let base = NSFont.systemFont(ofSize: sizePt, weight: nsWeight)
             let nsDesign: NSFontDescriptor.SystemDesign
@@ -522,7 +511,7 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
-        let insets = ZeroKitEdgeInsets(
+        let insets = DirectionalInsets(
             top: ctx.topSafeAreaPt,
             leading: ctx.leadingSafeAreaPt,
             bottom: 0,
@@ -599,9 +588,9 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
         isPrecise: Bool,
         viewportPt: CGSize
     ) {
-        sceneController.handleScroll(
+        sceneController.handleHorizontalScroll(
+            zoneID: zoneID,
             deltaX: deltaX,
-            deltaY: 0,
             isGestureActive: phase == .began || phase == .changed,
             isGestureEnded: phase == .ended || phase == .cancelled,
             isMomentum: momentumPhase == .began || momentumPhase == .changed,
@@ -643,23 +632,6 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
                 sceneController.handleAccessibilityDecrement(id: sectionID)
             }
         }
-    }
-}
-
-/// Process resident memory (RSS) & Mach `phys_footprint` reader for live telemetry.
-public enum ProcessTelemetry {
-    public static func memoryUsageMB() -> (rssMB: Double, footprintMB: Double) {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
-        let kerr = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
-            }
-        }
-        guard kerr == KERN_SUCCESS else { return (0, 0) }
-        let rss = Double(info.resident_size) / (1024.0 * 1024.0)
-        let foot = Double(info.phys_footprint) / (1024.0 * 1024.0)
-        return (rss, foot)
     }
 }
 #endif

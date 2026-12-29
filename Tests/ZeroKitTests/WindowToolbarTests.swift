@@ -4,7 +4,7 @@ import ImageIO
 import Metal
 import UniformTypeIdentifiers
 import XCTest
-@testable import ZeroKitCore
+@testable @_spi(ZeroKitGPU) import ZeroKitCore
 @testable import ZeroKitMac
 @testable import ZeroKitUI
 @testable import ZeroKitShowcaseKit
@@ -65,9 +65,6 @@ final class WindowToolbarTests: XCTestCase {
         let ctx = RenderContext(atlas: comp.atlas)
         let toolbar = makeSampleToolbar()
         let vp = CGSize(width: 780, height: 120)
-
-        // Compatibility alias check
-        let _: WindowToolbarBlueprint = toolbar
 
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
         ctx.isWindowKey = true

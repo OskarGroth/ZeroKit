@@ -28,6 +28,9 @@ public final class Compositor {
         return _lastMetrics
     }
     public var onGpuCompleted: ((Double) -> Void)?
+    /// Fired when a submitted command buffer finishes on the GPU with its exact submission token
+    /// and GPU duration (`nil` if hardware timestamps were unavailable).
+    public var onFrameCompleted: ((_ submissionID: UInt64, _ gpuExecMs: Double?) -> Void)?
     /// When `true`, offscreen scene targets use 16-bit half-float (`.rgba16Float`) so Extended Dynamic Range
     /// (HDR) highlights and Liquid Glass specular gleams > 1.0 pass cleanly to EDR-enabled Metal drawables.
     public var enableEDR: Bool = false
@@ -117,7 +120,7 @@ public final class Compositor {
         self.resources.registerCompositor(self)
     }
 
-    /// Initializes a `Compositor` bound to an explicit `ZeroKitSharedPool` (`CompositorSharedResources`),
+    /// Initializes a `Compositor` bound to an explicit `CompositorSharedResources` (`CompositorSharedResources`),
     /// sharing one `GlyphAtlas`, `MTLCommandQueue`, PSO cache, and `TexturePool` across windows/popovers.
     public init(resources: CompositorSharedResources, symbolRasterizer: SymbolRasterizer? = nil) {
         if let r = symbolRasterizer {
@@ -496,15 +499,25 @@ public final class Compositor {
             if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
                 let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
                 self.metricsLock.lock()
-                self._lastMetrics.gpuExecMs = gpuMs
-                self._lastMetrics.gpuTimingValid = true
+                if timingSlot.generation >= self._lastMetrics.lastCompletedGpuSubmissionID {
+                    self._lastMetrics.lastCompletedGpuMs = gpuMs
+                    self._lastMetrics.lastCompletedGpuSubmissionID = timingSlot.generation
+                }
+                if self._lastMetrics.submissionID == timingSlot.generation {
+                    self._lastMetrics.gpuExecMs = gpuMs
+                    self._lastMetrics.gpuTimingValid = true
+                }
                 self.metricsLock.unlock()
                 self.timingRing.recordGpuExecution(slot: timingSlot, gpuMs: gpuMs)
                 self.onGpuCompleted?(gpuMs)
+                self.onFrameCompleted?(timingSlot.generation, gpuMs)
             } else {
                 self.metricsLock.lock()
-                self._lastMetrics.gpuTimingValid = false
+                if self._lastMetrics.submissionID == timingSlot.generation {
+                    self._lastMetrics.gpuTimingValid = false
+                }
                 self.metricsLock.unlock()
+                self.onFrameCompleted?(timingSlot.generation, nil)
             }
         }
 
@@ -524,23 +537,35 @@ public final class Compositor {
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
         metricsLock.lock()
-        var m = _lastMetrics
-        m.cpuEncodeMs = cpuMs
-        m.drawableWaitMs = drawableWaitMs
-        m.drawCalls = drawCalls
-        m.uiInstances = scene.totalUIInstances
-        m.cardCount = scene.totalCards
-        m.glyphQuads = scene.totalGlyphQuads
-        m.offscreenTargetAllocations = targetAllocationCount
-        m.ringBufferBytes = totalRingBufferBytes
-        m.cachedGlyphs = atlas.cachedGlyphCount
-        m.atlasResets = atlas.resetCount
-        m.atlasUploads = frameAtlasUploads
-        m.blurPyramidPasses = graph.blurPyramidPasses
-        m.offscreenAllocatedBytes = offscreenTargetAllocatedBytes
-        m.wasSubmitted = true
-        m.psoArchiveLoaded = resources.psoArchiveLoadedFromDisk
-        m.idlePurgeCount = idlePurgeCount
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
+        // Do not attribute a prior frame's GPU duration to this submission's `gpuExecMs`.
+        // `lastCompletedGpuMs` + `lastCompletedGpuSubmissionID` remain available for HUD readouts,
+        // while `gpuExecMs`/`gpuTimingValid` only populate once this exact `submissionID` completes.
+        let alreadyCompletedForThisSlot = (prevCompletedGpuID == timingSlot.generation && prevCompletedGpuMs > 0)
+        let m = PerfMetrics(
+            submissionID: timingSlot.generation,
+            cpuEncodeMs: cpuMs,
+            gpuExecMs: alreadyCompletedForThisSlot ? prevCompletedGpuMs : 0,
+            drawableWaitMs: drawableWaitMs,
+            gpuTimingValid: alreadyCompletedForThisSlot,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
+            drawCalls: drawCalls,
+            uiInstances: scene.totalUIInstances,
+            cardCount: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads,
+            offscreenTargetAllocations: targetAllocationCount,
+            ringBufferBytes: totalRingBufferBytes,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            atlasResets: atlas.resetCount,
+            atlasUploads: frameAtlasUploads,
+            blurPyramidPasses: graph.blurPyramidPasses,
+            offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
+            wasSubmitted: true,
+            psoArchiveLoaded: resources.psoArchiveLoadedFromDisk,
+            idlePurgeCount: idlePurgeCount
+        )
         _lastMetrics = m
         metricsLock.unlock()
         timingRing.finishSubmission(slot: timingSlot, cpuMs: cpuMs, drawableWaitMs: drawableWaitMs)
@@ -676,10 +701,16 @@ public final class Compositor {
         let currentUploads = atlas.uploadCount
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
+        metricsLock.lock()
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
         let metrics = PerfMetrics(
+            submissionID: _lastMetrics.submissionID,
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
             gpuTimingValid: validGPU,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
             drawCalls: drawCalls,
             uiInstances: scene.totalUIInstances,
             cardCount: scene.totalCards,
@@ -693,7 +724,6 @@ public final class Compositor {
             offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
             wasSubmitted: true
         )
-        metricsLock.lock()
         _lastMetrics = metrics
         metricsLock.unlock()
         return (cgImage, metrics)
@@ -777,10 +807,16 @@ public final class Compositor {
         let currentUploads = atlas.uploadCount
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
+        metricsLock.lock()
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
         let metrics = PerfMetrics(
+            submissionID: _lastMetrics.submissionID,
             cpuEncodeMs: cpuSubmitMs,
             gpuExecMs: gpuMs,
             gpuTimingValid: validGPU,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
             drawCalls: drawCalls,
             uiInstances: scene.totalUIInstances,
             cardCount: scene.totalCards,
@@ -794,7 +830,6 @@ public final class Compositor {
             offscreenAllocatedBytes: offscreenTargetAllocatedBytes + dstTex.allocatedSize,
             wasSubmitted: true
         )
-        metricsLock.lock()
         _lastMetrics = metrics
         metricsLock.unlock()
         return (out, pxW, pxH, metrics)
@@ -829,7 +864,7 @@ public final class Compositor {
     /// into `targetTexture`, optionally using a lazily-allocated `.depth32Float` depth buffer for 3D extrusion passes.
     /// Call from inside `CompositorRenderHooks` (`preGlass`, `postGlass`, or `overlay`).
     @discardableResult
-    public func encodeGlyphSlicePasses(
+    @_spi(ZeroKitGPU) public func encodeGlyphSlicePasses(
         commandBuffer: MTLCommandBuffer,
         targetTexture: MTLTexture,
         layer: RenderLayer,
@@ -1722,42 +1757,22 @@ public final class Compositor {
         //    When `suppressDefaultGlyphPass` is true on a 3D layer, the host owns glyph rendering via `renderHooks`.
         let pageBatches = staging.glyphRanges[layerIdx]
         let allowDefaultGlyphs = !(layerUses3D && s3d.suppressDefaultGlyphPass)
-        let extrudePx = (layerUses3D && s3d.glyphExtrudeDepthPt > 0.05) ? (s3d.glyphExtrudeDepthPt * scene.scale) : 0.0
         func encodeGlyphBatches(_ batches: [GlyphBatchRange]) {
             guard allowDefaultGlyphs && !batches.isEmpty else { return }
 
-            func drawGlyphPass(stage3D2: SIMD4<Float>, overrideVibrancy: GlyphVibrancy? = nil) {
-                var passU = layerFrameU
-                passU.stage3D2 = stage3D2
-                var activeVibrancy: GlyphVibrancy? = nil
-                enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                    let targetVib: GlyphVibrancy = overrideVibrancy ?? batch.vibrancy
-                    if activeVibrancy != targetVib {
-                        guard let glyphPSO = resources.glyphPipeline(for: pixelFormat, vibrancy: targetVib) else { continue }
-                        enc.setRenderPipelineState(glyphPSO)
-                        activeVibrancy = targetVib
-                    }
-                    let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
-                    enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
-                    enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
-                    draws += 1
+            var activeVibrancy: GlyphVibrancy? = nil
+            enc.setVertexBytes(&layerFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                if activeVibrancy != batch.vibrancy {
+                    guard let glyphPSO = resources.glyphPipeline(for: pixelFormat, vibrancy: batch.vibrancy) else { continue }
+                    enc.setRenderPipelineState(glyphPSO)
+                    activeVibrancy = batch.vibrancy
                 }
-            }
-
-            if extrudePx > 0.1 {
-                let t3D = s3d.amount
-                // Standard 3D letterpress extrusion (cast shadow + 12 side-wall slices + top face)
-                drawGlyphPass(stage3D2: SIMD4<Float>(0.0, -1.0, 1.8 * scene.scale * t3D, 2.6 * scene.scale * t3D), overrideVibrancy: GlyphVibrancy.none)
-                let sliceCount = 12
-                for sIdx in 0..<sliceCount {
-                    let h = Float(sIdx + 1) / Float(sliceCount + 1)
-                    drawGlyphPass(stage3D2: SIMD4<Float>(h * extrudePx, h, 0.0, 0.0), overrideVibrancy: GlyphVibrancy.none)
-                }
-                drawGlyphPass(stage3D2: SIMD4<Float>(extrudePx, 0.0, 0.0, 0.0), overrideVibrancy: nil)
-            } else {
-                drawGlyphPass(stage3D2: .zero, overrideVibrancy: nil)
+                let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                draws += 1
             }
         }
 

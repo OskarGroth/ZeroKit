@@ -384,7 +384,7 @@ public enum DiffSyntaxHighlighter {
 /// - Mode 5 GPU analytical cubic Bezier ribbons (`ctx.addBezierRibbon`) connecting split left/right hunks
 /// - 120 Hz velocity-preserving `Spring1D` Split ↔ Unified morph with draggable Liquid Glass zipper handle
 /// - Multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`)
-/// - Per-hunk Accept / Reject / Revert wired to `ZeroKitUndoStack` (`⌘Z` / `⇧⌘Z`)
+/// - Per-hunk Accept / Reject / Revert wired to `UndoStack` (`⌘Z` / `⇧⌘Z`)
 /// - Multi-file tabs, tabular line numbers, `+N / -M` badges, keyboard hunk jump (`J`/`K`, `Space`), and `0 Hz` idle settle.
 ///
 /// Copy into your project with `swift run zerokit add diff-viewer <DestDir>`.
@@ -818,7 +818,7 @@ public final class DiffViewerBlueprint {
         let ink: SIMD4<Float>
         if isActive {
             fill = isHovered ? SIMD4(min(1, pal.accent.x * 1.08 + 0.04), min(1, pal.accent.y * 1.08 + 0.04), min(1, pal.accent.z * 1.08 + 0.04), pal.accent.w) : pal.accent
-            ink = ZeroKitTheme.accessibleForeground(on: fill)
+            ink = Theme.accessibleForeground(on: fill)
         } else {
             fill = isHovered && enabled ? pal.surfaceElevated : pal.surfaceSubtle
             ink = enabled ? pal.textPrimary : pal.textMuted
@@ -840,7 +840,7 @@ public final class DiffViewerBlueprint {
     ) {
         let alpha: Float = isHovered ? 0.96 : 0.84
         let bg = SIMD4<Float>(fill.x, fill.y, fill.z, alpha)
-        let ink = ZeroKitTheme.accessibleForeground(on: fill)
+        let ink = Theme.accessibleForeground(on: fill)
         ctx.addRect(rect, radiusPt: 10, fill: bg, clipPt: clipPt, layer: .cardOverlays)
         ctx.drawText(label, xPt: Float(rect.minX + 9), yPt: Float(rect.minY + 4), role: .semibold, sizePt: 10, color: ink, maxWidthPt: rect.width - 12, clipPt: clipPt, layer: .cardOverlays)
         ctx.registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: 60, role: .button, label: label, isFocused: isFocused, cursor: .pointingHand))

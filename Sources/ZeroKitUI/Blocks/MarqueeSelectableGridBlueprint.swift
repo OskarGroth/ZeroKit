@@ -5,7 +5,7 @@ import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #7: Multi-Select & Lasso/Marquee Grid.
 ///
-/// Demonstrates `ZeroKitSelectionModel<String>` + `FlexLayout.computeAutoGrid` + GPU marquee glass selection box:
+/// Demonstrates `SelectionModel<String>` + `FlexLayout.computeAutoGrid` + GPU marquee glass selection box:
 /// - Click, `⌘`-click toggle, `⇧`-click contiguous range, `⇧⌘`-click union range
 /// - Drag on background to draw a live Liquid Glass / accent marquee lasso (supports plain, `⇧` union, `⌘` toggle)
 /// - Full 2D arrow-key traversal (`←/→/↑/↓` + `⇧`-Arrow range extension) & `⌘A` Select All / `⎋` Clear
@@ -25,7 +25,7 @@ public final class MarqueeSelectableGridBlueprint {
     }
 
     public var tiles: [Tile]
-    public var selection = ZeroKitSelectionModel<String>()
+    public var selection = SelectionModel<String>()
     public private(set) var lastColumns: Int = 4
     public private(set) var lastItemFrames: [(id: String, rectPt: CGRect)] = []
     public private(set) var lastGridRectPt: CGRect = .zero
@@ -83,11 +83,11 @@ public final class MarqueeSelectableGridBlueprint {
 
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
-        if ZeroKitKeyChord.cmd("a").matches(event) {
+        if KeyChord.cmd("a").matches(event) {
             selection.selectAll(orderedIDs: orderedIDs)
             return true
         }
-        if ZeroKitKeyChord.escape.matches(event) {
+        if KeyChord.escape.matches(event) {
             if selection.isMarqueeActive {
                 selection.cancelMarquee()
                 return true
@@ -96,28 +96,28 @@ public final class MarqueeSelectableGridBlueprint {
             selection.clearSelection()
             return true
         }
-        if ZeroKitKeyChord.leftArrow.matches(event) {
+        if KeyChord.leftArrow.matches(event) {
             return selection.moveFocus(.left, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
         }
-        if ZeroKitKeyChord(trigger: .keyCode(123), modifiers: [.shift]).matches(event) {
+        if KeyChord(trigger: .keyCode(123), modifiers: [.shift]).matches(event) {
             return selection.moveFocus(.left, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
         }
-        if ZeroKitKeyChord.rightArrow.matches(event) {
+        if KeyChord.rightArrow.matches(event) {
             return selection.moveFocus(.right, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
         }
-        if ZeroKitKeyChord(trigger: .keyCode(124), modifiers: [.shift]).matches(event) {
+        if KeyChord(trigger: .keyCode(124), modifiers: [.shift]).matches(event) {
             return selection.moveFocus(.right, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
         }
-        if ZeroKitKeyChord.upArrow.matches(event) {
+        if KeyChord.upArrow.matches(event) {
             return selection.moveFocus(.up, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
         }
-        if ZeroKitKeyChord(trigger: .keyCode(126), modifiers: [.shift]).matches(event) {
+        if KeyChord(trigger: .keyCode(126), modifiers: [.shift]).matches(event) {
             return selection.moveFocus(.up, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
         }
-        if ZeroKitKeyChord.downArrow.matches(event) {
+        if KeyChord.downArrow.matches(event) {
             return selection.moveFocus(.down, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
         }
-        if ZeroKitKeyChord(trigger: .keyCode(125), modifiers: [.shift]).matches(event) {
+        if KeyChord(trigger: .keyCode(125), modifiers: [.shift]).matches(event) {
             return selection.moveFocus(.down, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
         }
         return false

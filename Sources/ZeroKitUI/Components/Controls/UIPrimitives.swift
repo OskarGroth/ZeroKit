@@ -51,7 +51,7 @@ public extension RenderContext {
             let effLight = palette.isLight
             let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
             let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
-            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+            let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
             if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                 addLiquidGlass(
                     rect,
@@ -72,7 +72,7 @@ public extension RenderContext {
 
         case .accent:
             let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
-            let fill = deltaL != 0 ? ZeroKitPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
+            let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
             if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                 addLiquidGlass(
                     rect,
@@ -321,7 +321,7 @@ public extension RenderContext {
                     let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
                     let y = Float(innerRect.minY) + line.yPt - state.scrollY
                     let r = CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(line.heightPt))
-                    addRect(r, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: effectiveClip, layer: layer, bypassStyleTransform: true)
+                    addRect(r, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: effectiveClip, layer: layer)
                 }
             }
 
@@ -452,76 +452,5 @@ public extension RenderContext {
         )
         drawText(text, xPt: xPt + 7, yPt: yPt + 3.5, role: .semibold, sizePt: fontSizePt, color: color, clipPt: clipPt, layer: layer)
         return w
-    }
-
-    /// Draggable macOS-style overlay scrollbar knob handle rendered directly on GPU.
-    /// When `id` is supplied, registers `ScrollbarGeometry` on `RenderScene.scrollbars` for 1:1 drag scrubbing.
-    func scrollbar(
-        id: String? = nil,
-        trackRect: CGRect,
-        contentExtent: Float,
-        viewportExtent: Float,
-        scrollOffset: Float,
-        isHorizontal: Bool = false,
-        isHovered: Bool = false,
-        isDragging: Bool = false,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer = .overlay
-    ) {
-        let maxOff = contentExtent - viewportExtent
-        guard maxOff > 1, contentExtent > 1 else { return }
-        let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
-        let frac = max(0, min(1, scrollOffset / maxOff))
-        let active = isHovered || isDragging
-        let trackFill = palette.isLight
-            ? SIMD4<Float>(0.08, 0.10, 0.14, active ? 0.10 : 0.04)
-            : SIMD4<Float>(1.0, 1.0, 1.0, active ? 0.10 : 0.04)
-        let thumbColor: SIMD4<Float>
-        if isDragging {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.72)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.72)
-        } else if isHovered {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.54)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.52)
-        } else {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.16, 0.36)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
-        }
-
-        let thick: CGFloat = active ? 9.0 : 7.0
-        let thumbRect: CGRect
-        let visualTrack: CGRect
-        let hitRect: CGRect
-        if isHorizontal {
-            visualTrack = CGRect(x: trackRect.minX, y: trackRect.maxY - thick, width: trackRect.width, height: thick)
-            let thumbW = max(34, Float(visualTrack.width) * ratio)
-            let travel = max(0, Float(visualTrack.width) - thumbW)
-            thumbRect = CGRect(x: visualTrack.minX + CGFloat(travel * frac), y: visualTrack.minY, width: CGFloat(thumbW), height: thick)
-            hitRect = CGRect(x: visualTrack.minX - 2, y: visualTrack.maxY - 16, width: visualTrack.width + 4, height: 18)
-        } else {
-            visualTrack = CGRect(x: trackRect.maxX - thick, y: trackRect.minY, width: thick, height: trackRect.height)
-            let thumbH = max(34, Float(visualTrack.height) * ratio)
-            let travel = max(0, Float(visualTrack.height) - thumbH)
-            thumbRect = CGRect(x: visualTrack.minX, y: visualTrack.minY + CGFloat(travel * frac), width: thick, height: CGFloat(thumbH))
-            hitRect = CGRect(x: visualTrack.maxX - 16, y: visualTrack.minY - 2, width: 18, height: visualTrack.height + 4)
-        }
-
-        addRect(visualTrack, radiusPt: Float(thick * 0.5), fill: trackFill, clipPt: clipPt, layer: layer)
-        addRect(thumbRect, radiusPt: Float(thick * 0.5), fill: thumbColor, border: SIMD4<Float>(1, 1, 1, active ? 0.25 : 0.10), borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
-
-        if let id {
-            registerScrollbar(ScrollbarGeometry(
-                id: id,
-                trackRectPt: visualTrack,
-                thumbRectPt: thumbRect,
-                hitRectPt: hitRect,
-                maxOffset: maxOff,
-                isHorizontal: isHorizontal
-            ))
-            registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: 160, role: .button, label: isHorizontal ? "Horizontal Scrollbar" : "Vertical Scrollbar"))
-        }
     }
 }

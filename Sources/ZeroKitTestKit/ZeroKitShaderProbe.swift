@@ -4,10 +4,8 @@ import Metal
 import ZeroKitCore
 import simd
 
-/// Errors thrown by `ZeroKitShaderProbe`.
+/// Errors thrown by `ShaderProbe`.
 /// Compatibility aliases for shader probe types.
-public typealias ZeroKitShaderProbeError = ShaderProbeError
-public typealias ZeroKitShaderProbe = ShaderProbe
 
 public enum ShaderProbeError: Error, CustomStringConvertible {
     case noMetalDevice
@@ -71,8 +69,8 @@ public final class ShaderProbe {
     """
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
-        guard let dev = device else { throw ZeroKitShaderProbeError.noMetalDevice }
-        guard let queue = dev.makeCommandQueue() else { throw ZeroKitShaderProbeError.commandQueueCreationFailed }
+        guard let dev = device else { throw ShaderProbeError.noMetalDevice }
+        guard let queue = dev.makeCommandQueue() else { throw ShaderProbeError.commandQueueCreationFailed }
         self.device = dev
         self.commandQueue = queue
     }
@@ -112,14 +110,14 @@ public final class ShaderProbe {
             opts.fastMathEnabled = false // Exact IEEE-754 math for deterministic numerical verification
             library = try device.makeLibrary(source: fullSource, options: opts)
         } catch {
-            throw ZeroKitShaderProbeError.libraryCompilationFailed(error.localizedDescription)
+            throw ShaderProbeError.libraryCompilationFailed(error.localizedDescription)
         }
 
         guard let vFn = library.makeFunction(name: "_zkProbeFullscreenVertex") else {
-            throw ZeroKitShaderProbeError.missingFunction("_zkProbeFullscreenVertex")
+            throw ShaderProbeError.missingFunction("_zkProbeFullscreenVertex")
         }
         guard let fFn = library.makeFunction(name: fragmentFunction) else {
-            throw ZeroKitShaderProbeError.missingFunction(fragmentFunction)
+            throw ShaderProbeError.missingFunction(fragmentFunction)
         }
 
         let pDesc = MTLRenderPipelineDescriptor()
@@ -130,7 +128,7 @@ public final class ShaderProbe {
         do {
             pso = try device.makeRenderPipelineState(descriptor: pDesc)
         } catch {
-            throw ZeroKitShaderProbeError.pipelineCreationFailed(error.localizedDescription)
+            throw ShaderProbeError.pipelineCreationFailed(error.localizedDescription)
         }
 
         let texDesc = MTLTextureDescriptor.texture2DDescriptor(
@@ -142,11 +140,11 @@ public final class ShaderProbe {
         texDesc.usage = [.renderTarget, .shaderRead]
         texDesc.storageMode = .shared
         guard let tex = device.makeTexture(descriptor: texDesc) else {
-            throw ZeroKitShaderProbeError.textureCreationFailed
+            throw ShaderProbeError.textureCreationFailed
         }
 
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
-            throw ZeroKitShaderProbeError.commandBufferFailed
+            throw ShaderProbeError.commandBufferFailed
         }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = tex
@@ -155,7 +153,7 @@ public final class ShaderProbe {
         rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
 
         guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: rp) else {
-            throw ZeroKitShaderProbeError.commandBufferFailed
+            throw ShaderProbeError.commandBufferFailed
         }
         enc.setRenderPipelineState(pso)
         if var u = uniforms {
@@ -188,7 +186,7 @@ public final class ShaderProbe {
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {
-            throw ZeroKitShaderProbeError.commandBufferFailed
+            throw ShaderProbeError.commandBufferFailed
         }
 
         var result = [SIMD4<Float>](repeating: .zero, count: w * h)
@@ -267,7 +265,7 @@ public final class ShaderProbe {
         return max(max(d.x, d.y), max(d.z, d.w))
     }
 
-    /// Throws a descriptive `ZeroKitShaderProbeError.assertionFailed` if any channel in `actual` or `expected`
+    /// Throws a descriptive `ShaderProbeError.assertionFailed` if any channel in `actual` or `expected`
     /// is non-finite, `tolerance` is negative/non-finite, or any channel differs by more than `tolerance`.
     public static func assertClose(
         _ actual: SIMD4<Float>,
@@ -276,17 +274,17 @@ public final class ShaderProbe {
         label: String = "probe"
     ) throws {
         guard tolerance.isFinite && tolerance >= 0 else {
-            throw ZeroKitShaderProbeError.assertionFailed("\(label): invalid tolerance \(tolerance)")
+            throw ShaderProbeError.assertionFailed("\(label): invalid tolerance \(tolerance)")
         }
         guard expected.x.isFinite && expected.y.isFinite && expected.z.isFinite && expected.w.isFinite else {
-            throw ZeroKitShaderProbeError.assertionFailed("\(label): non-finite expected reference \(expected)")
+            throw ShaderProbeError.assertionFailed("\(label): non-finite expected reference \(expected)")
         }
         guard actual.x.isFinite && actual.y.isFinite && actual.z.isFinite && actual.w.isFinite else {
-            throw ZeroKitShaderProbeError.assertionFailed("\(label): non-finite GPU output \(actual)")
+            throw ShaderProbeError.assertionFailed("\(label): non-finite GPU output \(actual)")
         }
         let err = maxAbsDiff(actual, expected)
         if err > tolerance || !err.isFinite {
-            throw ZeroKitShaderProbeError.assertionFailed(
+            throw ShaderProbeError.assertionFailed(
                 "\(label): expected \(expected), got \(actual) (maxAbsDiff=\(err) > tolerance=\(tolerance))"
             )
         }

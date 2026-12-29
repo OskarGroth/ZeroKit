@@ -86,12 +86,10 @@ public enum OKLab {
 }
 
 /// Compatibility alias for `OKLab`.
-public typealias ZeroKitOKLab = OKLab
 /// Compatibility alias for `Theme`.
-public typealias ZeroKitTheme = Theme
 
 /// Optional fine-grained surface, track, border, and foreground overrides for native control
-/// primitives. Leave any field `nil` to inherit from the active `Theme`'s resolved `ZeroKitPalette`
+/// primitives. Leave any field `nil` to inherit from the active `Theme`'s resolved `ColorPalette`
 /// (or calibrated macOS 27 defaults under `Theme.apple`).
 public struct ControlSurfaceTokens: Sendable, Equatable {
     public var controlFill: SIMD4<Float>?
@@ -233,9 +231,9 @@ public struct Theme: Sendable, Equatable {
     public let glassStrength: Float
     /// Optional fixed brand accent color (`nil` = inherit live macOS/iOS System Accent automatically).
     public let accentOverride: SIMD4<Float>?
-    /// Optional custom dark/light base palettes (`nil` = use calibrated `ZeroKitPalette.resolved(...)`).
-    public let darkPalette: ZeroKitPalette?
-    public let lightPalette: ZeroKitPalette?
+    /// Optional custom dark/light base palettes (`nil` = use calibrated `ColorPalette.resolved(...)`).
+    public let darkPalette: ColorPalette?
+    public let lightPalette: ColorPalette?
     /// Optional explicit control surface token overrides for dark and light modes.
     public let darkControlSurfaces: ControlSurfaceTokens?
     public let lightControlSurfaces: ControlSurfaceTokens?
@@ -250,8 +248,8 @@ public struct Theme: Sendable, Equatable {
         radiusScale: Float = 1.0,
         glassStrength: Float = 1.0,
         accentOverride: SIMD4<Float>? = nil,
-        darkPalette: ZeroKitPalette? = nil,
-        lightPalette: ZeroKitPalette? = nil,
+        darkPalette: ColorPalette? = nil,
+        lightPalette: ColorPalette? = nil,
         darkControlSurfaces: ControlSurfaceTokens? = nil,
         lightControlSurfaces: ControlSurfaceTokens? = nil,
         respectsSystemAccent: Bool? = nil
@@ -327,19 +325,19 @@ public struct Theme: Sendable, Equatable {
         return max(safeMin, outerPt - safeInset)
     }
 
-    /// Resolves the concrete `ZeroKitPalette` for the current appearance & accessibility flags.
+    /// Resolves the concrete `ColorPalette` for the current appearance & accessibility flags.
     public func resolvePalette(
         isLight: Bool,
         reduceTransparency: Bool = false,
         increaseContrast: Bool = false
-    ) -> ZeroKitPalette {
-        var pal: ZeroKitPalette
+    ) -> ColorPalette {
+        var pal: ColorPalette
         if isLight, let customLight = lightPalette {
             pal = customLight
         } else if !isLight, let customDark = darkPalette {
             pal = customDark
         } else {
-            pal = ZeroKitPalette.resolved(
+            pal = ColorPalette.resolved(
                 isLight: isLight,
                 reduceTransparency: reduceTransparency,
                 increaseContrast: increaseContrast
@@ -353,7 +351,7 @@ public struct Theme: Sendable, Equatable {
 
         if increaseContrast || reduceTransparency {
             // Preserve crisp WCAG contrast guarantees even on custom themes when OS accessibility flags are on.
-            let fallback = ZeroKitPalette.resolved(
+            let fallback = ColorPalette.resolved(
                 isLight: isLight,
                 reduceTransparency: reduceTransparency,
                 increaseContrast: increaseContrast
@@ -361,7 +359,7 @@ public struct Theme: Sendable, Equatable {
             let hcPrimary: SIMD4<Float> = isLight ? SIMD4(0.0, 0.0, 0.0, 1.0) : SIMD4(1.0, 1.0, 1.0, 1.0)
             let hcSecondary: SIMD4<Float> = isLight ? SIMD4(0.10, 0.11, 0.14, 1.0) : SIMD4(0.92, 0.94, 0.98, 1.0)
             let hcMuted: SIMD4<Float> = isLight ? SIMD4(0.22, 0.24, 0.29, 1.0) : SIMD4(0.76, 0.79, 0.85, 1.0)
-            return ZeroKitPalette(
+            return ColorPalette(
                 isLight: pal.isLight,
                 light: pal.light,
                 canvasBg: pal.canvasBg,
@@ -370,9 +368,9 @@ public struct Theme: Sendable, Equatable {
                 surfaceSubtle: pal.surfaceSubtle,
                 border: increaseContrast ? fallback.border : pal.border,
                 borderStrong: increaseContrast ? fallback.borderStrong : pal.borderStrong,
-                textPrimary: increaseContrast ? (ZeroKitTheme.contrastRatio(pal.textPrimary, pal.canvasBg) >= 7.0 ? pal.textPrimary : hcPrimary) : pal.textPrimary,
-                textSecondary: increaseContrast ? (ZeroKitTheme.contrastRatio(pal.textSecondary, pal.canvasBg) >= 7.0 ? pal.textSecondary : hcSecondary) : pal.textSecondary,
-                textMuted: increaseContrast ? (ZeroKitTheme.contrastRatio(pal.textMuted, pal.canvasBg) >= 7.0 ? pal.textMuted : hcMuted) : pal.textMuted,
+                textPrimary: increaseContrast ? (Theme.contrastRatio(pal.textPrimary, pal.canvasBg) >= 7.0 ? pal.textPrimary : hcPrimary) : pal.textPrimary,
+                textSecondary: increaseContrast ? (Theme.contrastRatio(pal.textSecondary, pal.canvasBg) >= 7.0 ? pal.textSecondary : hcSecondary) : pal.textSecondary,
+                textMuted: increaseContrast ? (Theme.contrastRatio(pal.textMuted, pal.canvasBg) >= 7.0 ? pal.textMuted : hcMuted) : pal.textMuted,
                 accent: pal.accent,
                 accentSoft: pal.accentSoft,
                 good: pal.good,
@@ -389,7 +387,7 @@ public struct Theme: Sendable, Equatable {
     // MARK: - Curated Built-In Presets
 
     /// All curated built-in theme presets in display order.
-    public static let allPresets: [ZeroKitTheme] = [
+    public static let allPresets: [Theme] = [
         .apple,
         .graphite,
         .editorial,
@@ -406,7 +404,7 @@ public struct Theme: Sendable, Equatable {
     ]
 
     /// Default macOS 26 / iOS 26 calibrated Apple Liquid Glass theme.
-    public static let apple = ZeroKitTheme(
+    public static let apple = Theme(
         id: "apple",
         displayName: "Apple Glass",
         radiusScale: 1.0,
@@ -414,13 +412,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// Ceramic monochrome Obsidian Dark / Opal Light theme (zero chromatic noise; crisp neutral accents).
-    public static let monochrome = ZeroKitTheme(
+    public static let monochrome = Theme(
         id: "monochrome",
         displayName: "Monochrome Ceramic",
         radiusScale: 0.85,
         glassStrength: 0.90,
         accentOverride: nil,
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.055, 0.056, 0.060, 1.0),
             surface:         SIMD4(0.102, 0.104, 0.110, 1.0),
@@ -439,7 +437,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.11, 0.112, 0.118, 0.56),
             glassBorder:     SIMD4(1.0, 1.0, 1.0, 0.15)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.958, 0.958, 0.962, 1.0),
             surface:         SIMD4(0.996, 0.996, 0.998, 1.0),
@@ -461,13 +459,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// Crisp neutral slate pro-tool theme (Linear / Raycast / Xcode feel).
-    public static let graphite = ZeroKitTheme(
+    public static let graphite = Theme(
         id: "graphite",
         displayName: "Graphite Pro",
         radiusScale: 0.72,
         glassStrength: 0.82,
         accentOverride: SIMD4(0.38, 0.56, 1.00, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.068, 0.072, 0.082, 1.0),
             surface:         SIMD4(0.105, 0.110, 0.124, 1.0),
@@ -486,7 +484,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.14, 0.15, 0.17, 0.52),
             glassBorder:     SIMD4(1.0, 1.0, 1.0, 0.16)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.965, 0.968, 0.975, 1.0),
             surface:         SIMD4(1.000, 1.000, 1.000, 1.0),
@@ -508,13 +506,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// Warm paper & espresso editorial theme (Craft / iA Writer / reading apps).
-    public static let editorial = ZeroKitTheme(
+    public static let editorial = Theme(
         id: "editorial",
         displayName: "Warm Paper",
         radiusScale: 0.90,
         glassStrength: 0.72,
         accentOverride: SIMD4(0.84, 0.42, 0.22, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.092, 0.085, 0.078, 1.0),
             surface:         SIMD4(0.132, 0.122, 0.112, 1.0),
@@ -533,7 +531,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.18, 0.16, 0.14, 0.56),
             glassBorder:     SIMD4(0.96, 0.90, 0.82, 0.16)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.976, 0.964, 0.942, 1.0),
             surface:         SIMD4(0.996, 0.990, 0.978, 1.0),
@@ -555,13 +553,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// True `#000000` pure-black OLED canvas with electric sapphire accents (XDR / ProMotion showcase).
-    public static let midnightOLED = ZeroKitTheme(
+    public static let midnightOLED = Theme(
         id: "midnight_oled",
         displayName: "Midnight OLED",
         radiusScale: 1.05,
         glassStrength: 1.15,
         accentOverride: SIMD4(0.26, 0.64, 1.00, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.000, 0.000, 0.000, 1.0),
             surface:         SIMD4(0.055, 0.058, 0.070, 1.0),
@@ -583,12 +581,12 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// Crisp WCAG AAA High-Contrast theme (>= 7:1 text contrast across primary, secondary & muted tokens).
-    public static let highContrast = ZeroKitTheme(
+    public static let highContrast = Theme(
         id: "high_contrast",
         displayName: "High Contrast",
         radiusScale: 0.85,
         glassStrength: 0.40,
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.000, 0.000, 0.000, 1.0),
             surface:         SIMD4(0.070, 0.074, 0.086, 1.0),
@@ -607,7 +605,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.08, 0.09, 0.10, 0.96),
             glassBorder:     SIMD4(1.0, 1.0, 1.0, 0.72)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(1.000, 1.000, 1.000, 1.0),
             surface:         SIMD4(0.975, 0.978, 0.985, 1.0),
@@ -631,13 +629,13 @@ public struct Theme: Sendable, Equatable {
     // MARK: - macOS System Accent Inspired Themes
 
     /// macOS Purple accent theme — deep indigo-plum obsidian surfaces & airy lavender-mist light canvas.
-    public static let irisPurple = ZeroKitTheme(
+    public static let irisPurple = Theme(
         id: "iris_purple",
         displayName: "Iris Purple",
         radiusScale: 1.0,
         glassStrength: 1.04,
         accentOverride: SIMD4(0.58, 0.26, 0.88, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.064, 0.056, 0.088, 1.0),
             surface:         SIMD4(0.104, 0.092, 0.140, 1.0),
@@ -656,7 +654,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.15, 0.12, 0.22, 0.54),
             glassBorder:     SIMD4(0.86, 0.78, 1.0, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.966, 0.958, 0.988, 1.0),
             surface:         SIMD4(0.996, 0.992, 1.000, 1.0),
@@ -678,13 +676,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Pink accent theme — velvety rose-obsidian dark canvas & blush-porcelain light canvas.
-    public static let sakuraPink = ZeroKitTheme(
+    public static let sakuraPink = Theme(
         id: "sakura_pink",
         displayName: "Sakura Pink",
         radiusScale: 1.04,
         glassStrength: 1.04,
         accentOverride: SIMD4(0.84, 0.16, 0.42, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.082, 0.056, 0.072, 1.0),
             surface:         SIMD4(0.128, 0.092, 0.114, 1.0),
@@ -703,7 +701,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.20, 0.12, 0.16, 0.54),
             glassBorder:     SIMD4(1.0, 0.80, 0.88, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.988, 0.958, 0.970, 1.0),
             surface:         SIMD4(1.000, 0.992, 0.996, 1.0),
@@ -725,13 +723,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Red accent theme — warm ruby-charcoal dark canvas & alabaster-rose light canvas.
-    public static let crimsonRed = ZeroKitTheme(
+    public static let crimsonRed = Theme(
         id: "crimson_red",
         displayName: "Crimson Red",
         radiusScale: 0.92,
         glassStrength: 0.96,
         accentOverride: SIMD4(0.85, 0.18, 0.18, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.082, 0.058, 0.060, 1.0),
             surface:         SIMD4(0.126, 0.094, 0.096, 1.0),
@@ -750,7 +748,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.19, 0.12, 0.12, 0.54),
             glassBorder:     SIMD4(1.0, 0.84, 0.82, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.986, 0.960, 0.958, 1.0),
             surface:         SIMD4(1.000, 0.993, 0.992, 1.0),
@@ -772,13 +770,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Orange accent theme — smoked bronze-espresso dark canvas & sunlit ivory-apricot light canvas.
-    public static let amberOrange = ZeroKitTheme(
+    public static let amberOrange = Theme(
         id: "amber_orange",
         displayName: "Amber Orange",
         radiusScale: 0.96,
         glassStrength: 0.96,
         accentOverride: SIMD4(0.98, 0.58, 0.12, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.082, 0.066, 0.052, 1.0),
             surface:         SIMD4(0.126, 0.104, 0.084, 1.0),
@@ -797,7 +795,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.19, 0.15, 0.11, 0.54),
             glassBorder:     SIMD4(1.0, 0.88, 0.74, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.988, 0.968, 0.942, 1.0),
             surface:         SIMD4(1.000, 0.994, 0.986, 1.0),
@@ -819,13 +817,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Yellow accent theme — deep obsidian-ochre dark canvas & warm champagne-cream light canvas.
-    public static let solarGold = ZeroKitTheme(
+    public static let solarGold = Theme(
         id: "solar_gold",
         displayName: "Solar Gold",
         radiusScale: 0.98,
         glassStrength: 0.94,
         accentOverride: SIMD4(0.98, 0.82, 0.14, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.076, 0.070, 0.050, 1.0),
             surface:         SIMD4(0.118, 0.110, 0.082, 1.0),
@@ -844,7 +842,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.17, 0.15, 0.10, 0.54),
             glassBorder:     SIMD4(1.0, 0.94, 0.70, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.988, 0.978, 0.938, 1.0),
             surface:         SIMD4(1.000, 0.996, 0.984, 1.0),
@@ -866,13 +864,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Green accent theme — deep pine-slate dark canvas & crisp sage-alabaster light canvas.
-    public static let emeraldGreen = ZeroKitTheme(
+    public static let emeraldGreen = Theme(
         id: "emerald_green",
         displayName: "Emerald Green",
         radiusScale: 0.96,
         glassStrength: 1.0,
         accentOverride: SIMD4(0.22, 0.84, 0.44, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.052, 0.078, 0.066, 1.0),
             surface:         SIMD4(0.086, 0.124, 0.106, 1.0),
@@ -891,7 +889,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.10, 0.18, 0.14, 0.54),
             glassBorder:     SIMD4(0.76, 1.0, 0.86, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.946, 0.980, 0.960, 1.0),
             surface:         SIMD4(0.990, 1.000, 0.994, 1.0),
@@ -913,13 +911,13 @@ public struct Theme: Sendable, Equatable {
     )
 
     /// macOS Teal accent theme — abyssal ocean-slate dark canvas & cool glacier-mist light canvas.
-    public static let pacificTeal = ZeroKitTheme(
+    public static let pacificTeal = Theme(
         id: "pacific_teal",
         displayName: "Pacific Teal",
         radiusScale: 1.0,
         glassStrength: 1.08,
         accentOverride: SIMD4(0.22, 0.80, 0.88, 1.0),
-        darkPalette: ZeroKitPalette(
+        darkPalette: ColorPalette(
             isLight: false, light: 0,
             canvasBg:        SIMD4(0.048, 0.072, 0.084, 1.0),
             surface:         SIMD4(0.082, 0.116, 0.136, 1.0),
@@ -938,7 +936,7 @@ public struct Theme: Sendable, Equatable {
             glassTint:       SIMD4(0.10, 0.17, 0.20, 0.54),
             glassBorder:     SIMD4(0.74, 0.96, 1.0, 0.18)
         ),
-        lightPalette: ZeroKitPalette(
+        lightPalette: ColorPalette(
             isLight: true, light: 1,
             canvasBg:        SIMD4(0.944, 0.978, 0.986, 1.0),
             surface:         SIMD4(0.990, 0.998, 1.000, 1.0),

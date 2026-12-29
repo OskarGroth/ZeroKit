@@ -8,9 +8,9 @@ import simd
 /// Pure `ZeroKitCore` (zero AppKit/UIKit/SwiftUI) — copy this file into your app (`zerokit add command-palette`)
 /// and customize freely.
 /// Demonstrates:
-/// - `ZeroKitOverlayManager` monotonic modal stack + `anchoredPopoverRect` auto-flip/shrink + focus restoration
+/// - `OverlayManager` monotonic modal stack + `anchoredPopoverRect` auto-flip/shrink + focus restoration
 /// - `ComboboxBehavior` backed by `TextEditorState` (IME-safe editing, scored fuzzy+substring search, scrollable results)
-/// - `ZeroKitShortcutRouter` (`⌘K`) + pure-Metal Liquid Glass surface + VoiceOver modal Z-order gating
+/// - `ShortcutRouter` (`⌘K`) + pure-Metal Liquid Glass surface + VoiceOver modal Z-order gating
 public final class CommandPalette {
     public struct Command: Identifiable, Equatable, Sendable {
         public let id: String
@@ -26,10 +26,14 @@ public final class CommandPalette {
         }
     }
 
-    public var overlays = ZeroKitOverlayManager()
+    public var overlays = OverlayManager()
     public var combobox: ComboboxBehavior<Command>
-    public let shortcuts = ZeroKitShortcutRouter()
+    public let shortcuts = ShortcutRouter()
     public var popoverAnchorRectPt: CGRect? = nil
+    public var popoverTitle: String = ""
+    public var popoverBody: String = ""
+    public var popoverSizePt: CGSize = CGSize(width: 240, height: 118)
+    public var popoverContent: ((RenderContext, CGRect) -> Void)?
     public var onExecute: ((Command) -> Void)?
     public var onRestoreFocus: ((String) -> Void)?
 
@@ -61,16 +65,10 @@ public final class CommandPalette {
     public var modalMinZOrder: Int? { overlays.activeModalMinZOrder }
     public var filteredCommands: [Command] { combobox.filteredItems }
 
-    public init(commands: [Command] = [
-        Command(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
-        Command(id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "⌥⌘S", symbol: "sidebar.leading"),
-        Command(id: "toggle_theme", title: "Toggle Appearance", shortcut: "⇧⌘L", symbol: "circle.lefthalf.filled"),
-        Command(id: "export_png", title: "Export Retina Snapshot", shortcut: "⇧⌘E", symbol: "camera"),
-        Command(id: "preferences", title: "Open Preferences", shortcut: "⌘,", symbol: "gearshape")
-    ]) {
+    public init(commands: [Command] = []) {
         self.combobox = ComboboxBehavior(items: commands, maxVisibleRows: 7) { $0.title }
         self.shortcuts.register(
-            ZeroKitShortcutDescriptor(
+            ShortcutDescriptor(
                 id: "toggle_palette",
                 title: "Toggle Command Palette",
                 chord: .cmd("k"),
@@ -200,10 +198,9 @@ public final class CommandPalette {
         // 1. Anchored Popover (auto-flips cleanly within viewport bounds)
         if let pop = overlays.entry(id: "popover"), let anchor = popoverAnchorRectPt {
             let p = pop.progress
-            let popSize = CGSize(width: 240, height: 118)
-            let placement = ZeroKitOverlayManager.anchoredPopoverRect(
+            let placement = OverlayManager.anchoredPopoverRect(
                 anchor: anchor,
-                size: popSize,
+                size: popoverSizePt,
                 viewport: viewportPt,
                 preferredEdge: .bottom
             )
@@ -211,9 +208,17 @@ public final class CommandPalette {
             overlays.updateContentRect(id: "popover", rectPt: popRect)
             ctx.addSoftShadow(popRect, radiusPt: 14, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), layer: .overlay)
             ctx.addLiquidGlass(popRect, radiusPt: 14, opacity: p, layer: .overlay)
-            let label = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            ctx.drawText("Anchored Liquid Glass Popover", xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, color: label.color, layer: .overlay, vibrancy: label.vibrancy)
-            ctx.drawText("Auto-flips near window edges and dismisses cleanly on Escape or click-outside.", xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: popRect.width - 28, layer: .overlay)
+            if let popoverContent {
+                popoverContent(ctx, popRect)
+            } else {
+                let label = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                if !popoverTitle.isEmpty {
+                    ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, color: label.color, layer: .overlay, vibrancy: label.vibrancy)
+                }
+                if !popoverBody.isEmpty {
+                    ctx.drawText(popoverBody, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, color: ctx.palette.textSecondary, maxWidthPt: popRect.width - 28, layer: .overlay)
+                }
+            }
         }
 
         // 2. Centered Command Palette
@@ -267,6 +272,3 @@ public final class CommandPalette {
         return true
     }
 }
-
-/// Compatibility alias for `CommandPalette`.
-public typealias CommandPalettePopoverBlueprint = CommandPalette

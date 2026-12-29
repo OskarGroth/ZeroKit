@@ -3,11 +3,8 @@ import Foundation
 import Metal
 import simd
 
-/// Live 120 Hz morphed geometry snapshot produced by `ZeroKitMorphGroup`.
+/// Live 120 Hz morphed geometry snapshot produced by `MorphGroup`.
 /// Compatibility aliases for morph and hero transition types.
-public typealias ZeroKitMorphedFrame = MorphedFrame
-public typealias ZeroKitMorphGroup = MorphGroup
-public typealias ZeroKitHeroTransition = HeroTransition
 
 public struct MorphedFrame: Equatable, Sendable {
     public let rect: CGRect
@@ -108,7 +105,7 @@ public final class MorphGroup {
         targetOpacity: Float = 1.0,
         seedFrom fromID: String? = nil,
         reduceMotion: Bool = false
-    ) -> ZeroKitMorphedFrame {
+    ) -> MorphedFrame {
         let tx = Float(targetRect.origin.x)
         let ty = Float(targetRect.origin.y)
         let tw = Float(max(0, targetRect.width))
@@ -131,7 +128,7 @@ public final class MorphGroup {
             }
             t.lastTouchedFrame = frameCounter
             tracks[id] = t
-            return ZeroKitMorphedFrame(
+            return MorphedFrame(
                 rect: CGRect(x: CGFloat(t.x.value), y: CGFloat(t.y.value), width: CGFloat(max(0, t.w.value)), height: CGFloat(max(0, t.h.value))),
                 radiusPt: max(0, t.r.value),
                 opacity: max(0, min(1, t.a.value))
@@ -184,7 +181,7 @@ public final class MorphGroup {
             t.a.snap(to: targetOpacity)
         }
         tracks[id] = t
-        return ZeroKitMorphedFrame(
+        return MorphedFrame(
             rect: CGRect(x: CGFloat(t.x.value), y: CGFloat(t.y.value), width: CGFloat(max(0, t.w.value)), height: CGFloat(max(0, t.h.value))),
             radiusPt: max(0, t.r.value),
             opacity: max(0, min(1, t.a.value))
@@ -268,10 +265,10 @@ public final class MorphGroup {
 /// scrubbing, optional Pass 0 outgoing scene snapshots (`Compositor.snapshotSceneTexture()`), and
 /// automatic cleanup once dismissing flights settle.
 ///
-/// Typical usage with `RenderContext.withOrderedGroup(layer: .pageTransition)`:
+/// Typical usage with `RenderContext.withOrderedGroup(layer: .overlay)`:
 /// ```swift
 /// for flight in hero.activeFlights {
-///     ctx.withOrderedGroup(layer: .pageTransition) {
+///     ctx.withOrderedGroup(layer: .overlay) {
 ///         // Draw dimming veil -> hero card at `flight.rect` / `flight.radiusPt` -> title/chrome
 ///     }
 /// }

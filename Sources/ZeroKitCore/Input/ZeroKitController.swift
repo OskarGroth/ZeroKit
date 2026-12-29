@@ -28,12 +28,11 @@ public struct DirectionalInsets: Equatable, Sendable {
 }
 
 /// Compatibility alias for `DirectionalInsets`.
-public typealias ZeroKitEdgeInsets = DirectionalInsets
 
 /// Platform-neutral per-frame input state passed to `ZeroKitSceneController.buildScene(ctx:input:)`.
 public struct ZeroKitFrameInput: Sendable {
     public let viewportPt: CGSize
-    public let safeArea: ZeroKitEdgeInsets
+    public let safeArea: DirectionalInsets
     public let scale: Float
     public let isLightMode: Bool
     public let hoveredID: String?
@@ -43,7 +42,7 @@ public struct ZeroKitFrameInput: Sendable {
 
     public init(
         viewportPt: CGSize,
-        safeArea: ZeroKitEdgeInsets = .zero,
+        safeArea: DirectionalInsets = .zero,
         scale: Float = 2.0,
         isLightMode: Bool = false,
         hoveredID: String? = nil,
@@ -67,7 +66,7 @@ public struct ZeroKitFrameInput: Sendable {
 /// Write your UI scene controller ONCE conforming to `ZeroKitSceneController` and attach it directly to:
 /// - macOS: `canvasView.setSceneController(myController)` (`ZeroKitMac`)
 /// - iOS / iPadOS: `iosCanvasView.setSceneController(myController)` (`ZeroKitIOS`)
-/// - Headless tests: `ZeroKitTestHarness(controller: ZeroKitMacSceneControllerAdapter(myController))`
+/// - Headless tests: `TestHarness(controller: ZeroKitMacSceneControllerAdapter(myController))`
 @MainActor
 public protocol ZeroKitSceneController: AnyObject {
     /// Advances animations/physics by `dt` seconds. Return `false` once settled so the display link drops to `0 Hz`.
@@ -92,6 +91,10 @@ public protocol ZeroKitSceneController: AnyObject {
 
     /// Optional platform-neutral scroll delta (trackpad, wheel, or touch scroll).
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize)
+
+    /// Optional zoned horizontal scroll delta (forwarded when the pointer is over a registered horizontal `ScrollZone`).
+    /// Defaults to forwarding `(deltaX, 0)` to `handleScroll(...)`.
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize)
 
     /// Optional semantic scroll-offset query (`CGPoint(x: scrollX.semanticTargetOffset, y: scrollY.semanticTargetOffset)`)
     /// used by VoiceOver `accessibilityScroll` to detect clamped boundaries and return `false` at limits.
@@ -120,6 +123,17 @@ public extension ZeroKitSceneController {
     func handleHover(id: String?, pointerPt: CGPoint?) {}
     func handleKeyDown(_ event: KeyEvent) -> Bool { false }
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {}
+    func handleHorizontalScroll(zoneID: String, deltaX: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+        handleScroll(
+            deltaX: deltaX,
+            deltaY: 0,
+            isGestureActive: isGestureActive,
+            isGestureEnded: isGestureEnded,
+            isMomentum: isMomentum,
+            isDiscrete: isDiscrete,
+            viewportPt: viewportPt
+        )
+    }
     func currentScrollOffsetPt() -> CGPoint? { nil }
     func handleAccessibilityScroll(deltaX: Float, deltaY: Float, viewportPt: CGSize) -> Bool {
         let before = currentScrollOffsetPt()

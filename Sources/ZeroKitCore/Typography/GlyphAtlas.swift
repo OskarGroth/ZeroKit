@@ -236,12 +236,12 @@ public final class GlyphAtlas {
         let subpixelPhase: UInt8
     }
     private struct DescriptorFontKey: Hashable {
-        let descriptor: ZeroKitFontDescriptor
+        let descriptor: FontDescriptor
         let sizeTenths: Int
     }
     private struct DescriptorLineKey: Hashable {
         let text: UTF16ExactStringKey
-        let descriptor: ZeroKitFontDescriptor
+        let descriptor: FontDescriptor
         let sizeTenths: Int
         let scaleTenths: Int
         let isRTL: Bool
@@ -262,7 +262,7 @@ public final class GlyphAtlas {
         let role: FontRole
         let sizeTenths: Int
         let scaleTenths: Int
-        let renderingMode: ZeroKitSymbolRenderingMode
+        let renderingMode: CanvasSymbolRenderingMode
     }
     private struct LineKey: Hashable {
         let text: UTF16ExactStringKey
@@ -308,7 +308,7 @@ public final class GlyphAtlas {
     private var fontIDByIdentity: [FontIdentityKey: UInt32] = [:]
     private var fontMetaByObjectID: [ObjectIdentifier: FontMeta] = [:]
     private var nextFontID: UInt32 = 1
-    private var observedFontRegistrationGen: UInt64 = ZeroKitFontRegistry.registrationGeneration
+    private var observedFontRegistrationGen: UInt64 = FontRegistry.registrationGeneration
     private var isMarkedVolatile: Bool = false
     public private(set) var volatilePurgeRecoveries: Int = 0
     private struct ShelfCursor {
@@ -476,7 +476,7 @@ public final class GlyphAtlas {
     }
 
     private func syncFontRegistrationGenerationIfNeeded() {
-        let gen = ZeroKitFontRegistry.registrationGeneration
+        let gen = FontRegistry.registrationGeneration
         guard gen != observedFontRegistrationGen else { return }
         observedFontRegistrationGen = gen
         fontCache.removeAll(keepingCapacity: true)
@@ -513,7 +513,7 @@ public final class GlyphAtlas {
         fontIDByIdentity.removeAll(keepingCapacity: true)
         fontMetaByObjectID.removeAll(keepingCapacity: true)
         nextFontID = 1
-        observedFontRegistrationGen = ZeroKitFontRegistry.registrationGeneration
+        observedFontRegistrationGen = FontRegistry.registrationGeneration
         generation &+= 1
         resetCount += 1
         pendingRecycle = false
@@ -539,14 +539,14 @@ public final class GlyphAtlas {
         let key = FontKey(role: role, sizeTenths: Int((scaledSize * 10).rounded()))
         if let cached = fontCache[key] { return cached }
 
-        let created = ZeroKitFontDescriptor(role: role).makeCTFont(sizePt: scaledSize)
+        let created = FontDescriptor(role: role).makeCTFont(sizePt: scaledSize)
         fontCache[key] = created
         return created
     }
 
-    /// Resolves a cached `CTFont` for any `ZeroKitFontDescriptor` (custom `.ttf`/`.otf` family,
+    /// Resolves a cached `CTFont` for any `FontDescriptor` (custom `.ttf`/`.otf` family,
     /// real SF Mono, real New York, SF Pro Rounded, variable-font axes, or tabular numerals).
-    public func font(descriptor: ZeroKitFontDescriptor, sizePt: CGFloat) -> CTFont {
+    public func font(descriptor: FontDescriptor, sizePt: CGFloat) -> CTFont {
         syncFontRegistrationGenerationIfNeeded()
         let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
         let key = DescriptorFontKey(descriptor: descriptor, sizeTenths: Int((scaledSize * 10).rounded()))
@@ -559,7 +559,7 @@ public final class GlyphAtlas {
         return created
     }
 
-    public func lineHeight(descriptor: ZeroKitFontDescriptor, sizePt: CGFloat, multiplier: CGFloat = 1.32) -> Float {
+    public func lineHeight(descriptor: FontDescriptor, sizePt: CGFloat, multiplier: CGFloat = 1.32) -> Float {
         let scaledSize = Self.clampedScaledFontSize(sizePt, textScale: systemTextScale)
         let mult = multiplier.isFinite ? max(0.5, min(4.0, multiplier)) : 1.32
         let ctFont = font(descriptor: descriptor, sizePt: sizePt)
@@ -567,7 +567,7 @@ public final class GlyphAtlas {
         return Float(max(natural, scaledSize * mult).rounded(.up))
     }
 
-    public func measureWidth(text: String, descriptor: ZeroKitFontDescriptor, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
+    public func measureWidth(text: String, descriptor: FontDescriptor, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let ctFont = font(descriptor: descriptor, sizePt: sizePt)
         var attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): ctFont]
@@ -582,7 +582,7 @@ public final class GlyphAtlas {
 
     public func shapeLine(
         text: String,
-        descriptor: ZeroKitFontDescriptor,
+        descriptor: FontDescriptor,
         sizePt: CGFloat,
         scale: Float,
         isRTL: Bool = false,
@@ -689,17 +689,17 @@ public final class GlyphAtlas {
         )
     }
 
-    /// Lays out a multi-style `ZeroKitAttributedText` paragraph using CoreText `CTFramesetter`,
+    /// Lays out a multi-style `AttributedText` paragraph using CoreText `CTFramesetter`,
     /// preserving mixed fonts, weights, colors, inline background pills, underlines, strikethroughs, and links.
     public func layoutAttributedText(
-        _ attributed: ZeroKitAttributedText,
+        _ attributed: AttributedText,
         maxWidthPt: CGFloat,
         scale: Float,
         lineSpacingPt: Float = 3.0,
         isRTL: Bool = false
-    ) -> ZeroKitAttributedLayout {
+    ) -> AttributedLayout {
         guard !attributed.isEmpty, maxWidthPt > 4 else {
-            return ZeroKitAttributedLayout(lines: [], links: [], totalWidthPt: 0, totalHeightPt: 0)
+            return AttributedLayout(lines: [], links: [], totalWidthPt: 0, totalHeightPt: 0)
         }
         if isMarkedVolatile {
             _ = setIdlePurgeable(false)
@@ -757,8 +757,8 @@ public final class GlyphAtlas {
         }
         let fullNSString = mutable.string as NSString
 
-        var outLines: [ZeroKitAttributedLayout.Line] = []
-        var outLinks: [ZeroKitAttributedLinkRect] = []
+        var outLines: [AttributedLayout.Line] = []
+        var outLinks: [AttributedLinkRect] = []
         var cursorY: Float = 0
         var maxLineW: Float = 0
 
@@ -777,7 +777,7 @@ public final class GlyphAtlas {
             maxLineW = max(maxLineW, lineOriginX + lineW)
 
             let runs = CTLineGetGlyphRuns(ctLine) as NSArray
-            var outRuns: [ZeroKitAttributedLayout.RunDraw] = []
+            var outRuns: [AttributedLayout.RunDraw] = []
             for runAny in runs {
                 let run = runAny as! CTRun
                 let count = CTRunGetGlyphCount(run)
@@ -786,7 +786,7 @@ public final class GlyphAtlas {
                 guard let runFontAny = runAttrs[kCTFontAttributeName as String] else { continue }
                 let runFont = runFontAny as! CTFont
                 let spanIdx = (runAttrs[spanIndexKey] as? NSNumber)?.intValue ?? 0
-                let span = (spanIdx >= 0 && spanIdx < attributed.spans.count) ? attributed.spans[spanIdx] : ZeroKitTextSpan("")
+                let span = (spanIdx >= 0 && spanIdx < attributed.spans.count) ? attributed.spans[spanIdx] : TextSpan("")
                 let meta = fontMeta(for: runFont)
 
                 let glyphsPtr = CTRunGetGlyphsPtr(run)
@@ -827,7 +827,7 @@ public final class GlyphAtlas {
                     width: max(0, runW),
                     height: max(1, runAsc + runDesc)
                 )
-                outRuns.append(ZeroKitAttributedLayout.RunDraw(
+                outRuns.append(AttributedLayout.RunDraw(
                     glyphs: runGlyphs,
                     color: span.color,
                     sizePt: span.sizePt,
@@ -846,11 +846,11 @@ public final class GlyphAtlas {
                     let visibleText = clampedLen > 0
                         ? fullNSString.substring(with: NSRange(location: clampedLoc, length: clampedLen))
                         : ""
-                    outLinks.append(ZeroKitAttributedLinkRect(linkID: lid, text: visibleText, rectPt: runRect, utf16Range: runRange))
+                    outLinks.append(AttributedLinkRect(linkID: lid, text: visibleText, rectPt: runRect, utf16Range: runRange))
                 }
             }
 
-            outLines.append(ZeroKitAttributedLayout.Line(
+            outLines.append(AttributedLayout.Line(
                 baselineYPt: baselineY,
                 topYPt: cursorY,
                 heightPt: lineH,
@@ -861,7 +861,7 @@ public final class GlyphAtlas {
             cursorY += lineH + (lineIdx + 1 < ctLines.count ? max(0, lineSpacingPt) : 0)
         }
 
-        return ZeroKitAttributedLayout(
+        return AttributedLayout(
             lines: outLines,
             links: outLinks,
             totalWidthPt: maxLineW,
@@ -1459,7 +1459,7 @@ public final class GlyphAtlas {
         pointSize: CGFloat,
         role: FontRole = .medium,
         scale: Float,
-        renderingMode: ZeroKitSymbolRenderingMode = .monochrome
+        renderingMode: CanvasSymbolRenderingMode = .monochrome
     ) -> SymbolEntry? {
         if isMarkedVolatile {
             _ = setIdlePurgeable(false)
@@ -1467,7 +1467,7 @@ public final class GlyphAtlas {
         let scaledSize = max(6.0, pointSize * systemTextScale)
         let safeScale = max(1.0, scale)
         let styled = styledSymbolRasterizer
-        let effectiveMode: ZeroKitSymbolRenderingMode = (renderingMode.isColorSurface && styled != nil) ? renderingMode : .monochrome
+        let effectiveMode: CanvasSymbolRenderingMode = (renderingMode.isColorSurface && styled != nil) ? renderingMode : .monochrome
         let key = SymbolKey(
             name: name,
             role: role,

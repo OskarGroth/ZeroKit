@@ -91,7 +91,6 @@ public final class ControlStateStore {
 }
 
 /// Compatibility alias for `ControlStateStore`.
-public typealias ZeroKitControlStateStore = ControlStateStore
 
 /// Visual variant for `Components.drawButton`.
 public enum ButtonVariant: Sendable, Equatable {
@@ -103,7 +102,6 @@ public enum ButtonVariant: Sendable, Equatable {
 }
 
 /// Compatibility alias for `ButtonVariant`.
-public typealias ZKButtonVariant = ButtonVariant
 
 /// Ergonomic `FlexLayout` draw scope resolving named layout rects against `RenderContext` once per frame.
 public struct LayoutScope {
@@ -120,7 +118,6 @@ public struct LayoutScope {
 }
 
 /// Compatibility alias for `LayoutScope`.
-public typealias ZeroKitLayoutScope = LayoutScope
 
 /// Canonical, theme-tokenized, macOS 27 / iOS 27 Liquid Glass composable control kit (`shadcn/ui` for Metal).
 ///
@@ -129,7 +126,6 @@ public typealias ZeroKitLayoutScope = LayoutScope
 /// - Every control registers proper `HitRegion` + VoiceOver `AXRole` + labels + values + cursor hints.
 /// - Compatible with `ctx.drawsDefaultFocusRing = true` for automatic keyboard-only Tab focus rings.
 /// Compatibility alias for `Components`.
-public typealias ZeroKitComponents = Components
 
 public enum Components {
 
@@ -175,7 +171,7 @@ public enum Components {
         title: String,
         symbol: String? = nil,
         rectPt: CGRect,
-        variant: ZKButtonVariant = .secondary,
+        variant: ButtonVariant = .secondary,
         cornerRadiusPt: Float? = nil,
         isHovered: Bool = false,
         isPressed: Bool = false,
@@ -206,7 +202,7 @@ public enum Components {
 
         func filledButtonInk(for bg: SIMD4<Float>) -> SIMD4<Float> {
             // Apple HIG uses crisp white labels on saturated blue/red/purple fills, switching to dark ink on bright yellow/gold fills.
-            let lum = ZeroKitTheme.relativeLuminance(bg)
+            let lum = Theme.relativeLuminance(bg)
             return lum > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, alphaMul) : SIMD4<Float>(1.0, 1.0, 1.0, alphaMul)
         }
 
@@ -295,11 +291,11 @@ public enum Components {
 
     // MARK: - ZKSwitch
 
-    /// Draws a macOS 27 elongated capsule Liquid Glass toggle switch with `ZeroKitOKLab` perceptual color transition and 120 Hz spring thumb.
+    /// Draws a macOS 27 elongated capsule Liquid Glass toggle switch with `OKLab` perceptual color transition and 120 Hz spring thumb.
     @discardableResult
     public static func drawSwitch(
         into ctx: RenderContext,
-        state: ZeroKitControlStateStore,
+        state: ControlStateStore,
         id: String,
         label: String,
         subtitle: String? = nil,
@@ -343,7 +339,7 @@ public enum Components {
             ? SIMD4<Float>(0.78, 0.79, 0.82, 0.92 * alphaMul)
             : SIMD4<Float>(0.26, 0.27, 0.30, 0.92 * alphaMul)
         let onTrack = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, alphaMul)
-        let trackColor = ZeroKitOKLab.lerpRGBA(offTrack, onTrack, t: t)
+        let trackColor = OKLab.lerpRGBA(offTrack, onTrack, t: t)
         let trackBorder = isHovered && !isDisabled ? pal.borderStrong : pal.border
         ctx.addRect(trackRect, radiusPt: Float(switchH * 0.5), fill: trackColor, border: trackBorder, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)
 
@@ -470,7 +466,7 @@ public enum Components {
     /// Draws a spring-gliding concentric segmented control registering `AXRole.radioButton` per option (`"\(id)_\(index)"`).
     public static func drawSegmented(
         into ctx: RenderContext,
-        state: ZeroKitControlStateStore,
+        state: ControlStateStore,
         id: String,
         options: [String],
         selectedIndex: Int,
@@ -491,7 +487,7 @@ public enum Components {
 
         let outerR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(10))
         let pad: CGFloat = 2.5
-        let innerR = ZeroKitTheme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
+        let innerR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
         ctx.addRect(rectPt, radiusPt: outerR, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)
 
         let segW = max(1, (rectPt.width - pad * 2) / CGFloat(options.count))
@@ -611,7 +607,7 @@ public enum Components {
     @discardableResult
     public static func drawDisclosure(
         into ctx: RenderContext,
-        state: ZeroKitControlStateStore,
+        state: ControlStateStore,
         id: String,
         title: String,
         subtitle: String? = nil,

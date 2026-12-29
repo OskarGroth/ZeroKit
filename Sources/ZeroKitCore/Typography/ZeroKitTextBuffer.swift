@@ -11,7 +11,6 @@ import Foundation
 /// - Undo / redo snapshots store only the compact `[Piece]` table (`O(pieces)` bytes) rather than
 ///   duplicating multi-megabyte document text.
 /// Compatibility alias for `TextBuffer`.
-public typealias ZeroKitTextBuffer = TextBuffer
 
 public final class TextBuffer {
     public enum BufferSource: Sendable, Equatable {

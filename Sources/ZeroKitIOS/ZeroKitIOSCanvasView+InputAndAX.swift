@@ -585,7 +585,7 @@ public extension ZeroKitIOSCanvasView {
     }
 
     /// Maps iPadOS/iOS hardware `UIKeyboardHIDUsage` codes to canonical macOS virtual key codes
-    /// so `ZeroKitShortcutRouter` & pure-`ZeroKitCore` controllers handle hardware keyboards identically on both OSes.
+    /// so `ShortcutRouter` & pure-`ZeroKitCore` controllers handle hardware keyboards identically on both OSes.
     private static func mapUIKeyCode(_ uiKey: UIKey) -> UInt16 {
         switch uiKey.keyCode {
         case .keyboardReturnOrEnter, .keypadEnter: return 36
@@ -631,7 +631,7 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
         activeTouchPt: CGPoint?,
         pressedID: String?
     ) {
-        let insets = ZeroKitEdgeInsets(
+        let insets = DirectionalInsets(
             top: safeArea.top,
             leading: ctx.isRTL ? safeArea.right : safeArea.left,
             bottom: safeArea.bottom,

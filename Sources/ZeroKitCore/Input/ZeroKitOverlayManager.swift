@@ -1,14 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// Preferred anchor edge for `ZeroKitOverlayManager.anchoredPopoverRect(...)`.
+/// Preferred anchor edge for `OverlayManager.anchoredPopoverRect(...)`.
 /// Compatibility aliases for overlay types.
-public typealias ZeroKitPopoverEdge = PopoverEdge
-public typealias ZeroKitPopoverAlignment = PopoverAlignment
-public typealias ZeroKitOverlayKind = OverlayKind
-public typealias ZeroKitPopoverPlacement = PopoverPlacement
-public typealias ZeroKitOverlayEntry = OverlayEntry
-public typealias ZeroKitOverlayManager = OverlayManager
 
 public enum PopoverEdge: Equatable, Sendable {
     case bottom
@@ -17,14 +11,14 @@ public enum PopoverEdge: Equatable, Sendable {
     case leading
 }
 
-/// Preferred alignment along the cross-axis for `ZeroKitOverlayManager.anchoredPopoverRect(...)`.
+/// Preferred alignment along the cross-axis for `OverlayManager.anchoredPopoverRect(...)`.
 public enum PopoverAlignment: Equatable, Sendable {
     case start
     case center
     case end
 }
 
-/// Kind of overlay managed by `ZeroKitOverlayManager`.
+/// Kind of overlay managed by `OverlayManager`.
 public enum OverlayKind: Equatable, Sendable {
     case modal
     case sheet
@@ -37,13 +31,13 @@ public enum OverlayKind: Equatable, Sendable {
 /// available space for scrolling oversized popovers, and the arrow tip point along the popover edge.
 public struct PopoverPlacement: Equatable, Sendable {
     public var rectPt: CGRect
-    public var resolvedEdge: ZeroKitPopoverEdge
+    public var resolvedEdge: PopoverEdge
     public var arrowTipPt: CGPoint
     public var availableSizePt: CGSize
 
     public init(
         rectPt: CGRect,
-        resolvedEdge: ZeroKitPopoverEdge,
+        resolvedEdge: PopoverEdge,
         arrowTipPt: CGPoint,
         availableSizePt: CGSize? = nil
     ) {
@@ -54,10 +48,10 @@ public struct PopoverPlacement: Equatable, Sendable {
     }
 }
 
-/// Individual entry on a `ZeroKitOverlayManager` stack.
+/// Individual entry on a `OverlayManager` stack.
 public struct OverlayEntry: Sendable {
     public let id: String
-    public let kind: ZeroKitOverlayKind
+    public let kind: OverlayKind
     /// Base Z-order reserved for this overlay (content should render at `>= baseZOrder`).
     public let baseZOrder: Int
     /// Whether clicking outside `contentRectPt` dismisses this overlay.
@@ -79,7 +73,7 @@ public struct OverlayEntry: Sendable {
 
     public init(
         id: String,
-        kind: ZeroKitOverlayKind,
+        kind: OverlayKind,
         baseZOrder: Int,
         dismissOnClickOutside: Bool,
         dismissOnEscape: Bool,
@@ -117,7 +111,7 @@ public struct OverlayManager: Sendable {
     public static let baseModalZOrder: Int = 2000
     public static let zOrderStride: Int = 200
 
-    public private(set) var stack: [ZeroKitOverlayEntry] = []
+    public private(set) var stack: [OverlayEntry] = []
 
     public init() {}
 
@@ -130,12 +124,12 @@ public struct OverlayManager: Sendable {
     }
 
     /// Top-most active (non-dismissing) overlay, if any.
-    public var topActive: ZeroKitOverlayEntry? {
+    public var topActive: OverlayEntry? {
         stack.last(where: { !$0.isDismissing })
     }
 
     /// Top-most active focus-trapping modal overlay (modal, sheet, dialog, popover), if any.
-    public var topModal: ZeroKitOverlayEntry? {
+    public var topModal: OverlayEntry? {
         stack.last(where: { !$0.isDismissing && $0.trapsFocus })
     }
 
@@ -149,7 +143,7 @@ public struct OverlayManager: Sendable {
         stack.contains { $0.id == id && !$0.isDismissing }
     }
 
-    public func entry(id: String) -> ZeroKitOverlayEntry? {
+    public func entry(id: String) -> OverlayEntry? {
         stack.last(where: { $0.id == id })
     }
 
@@ -157,17 +151,17 @@ public struct OverlayManager: Sendable {
     @discardableResult
     public mutating func present(
         id: String,
-        kind: ZeroKitOverlayKind,
+        kind: OverlayKind,
         savedFocusID: String? = nil,
         dismissOnClickOutside: Bool? = nil,
         dismissOnEscape: Bool? = nil,
         trapsFocus: Bool? = nil,
         animated: Bool = true
-    ) -> ZeroKitOverlayEntry {
+    ) -> OverlayEntry {
         if let idx = stack.firstIndex(where: { $0.id == id }) {
             let existing = stack.remove(at: idx)
             let nextZ = (stack.map(\.baseZOrder).max() ?? (Self.baseModalZOrder - Self.zOrderStride)) + Self.zOrderStride
-            var refreshed = ZeroKitOverlayEntry(
+            var refreshed = OverlayEntry(
                 id: existing.id,
                 kind: kind,
                 baseZOrder: nextZ,
@@ -189,7 +183,7 @@ public struct OverlayManager: Sendable {
         let defaultOutside: Bool = (kind == .popover || kind == .modal || kind == .sheet)
         let defaultEscape: Bool = (kind != .toast)
         let defaultTraps: Bool = (kind != .toast)
-        let entry = ZeroKitOverlayEntry(
+        let entry = OverlayEntry(
             id: id,
             kind: kind,
             baseZOrder: nextZ,
@@ -314,12 +308,12 @@ public struct OverlayManager: Sendable {
         anchor: CGRect,
         size: CGSize,
         viewport: CGSize,
-        preferredEdge: ZeroKitPopoverEdge = .bottom,
+        preferredEdge: PopoverEdge = .bottom,
         alignment: PopoverAlignment = .center,
         gapPt: CGFloat = 8,
         edgeInsetPt: CGFloat = 12,
         shrinkToFit: Bool = true
-    ) -> ZeroKitPopoverPlacement {
+    ) -> PopoverPlacement {
         let availVPW = max(1, viewport.width - edgeInsetPt * 2)
         let availVPH = max(1, viewport.height - edgeInsetPt * 2)
         let effW = shrinkToFit ? min(size.width, availVPW) : size.width
@@ -343,7 +337,7 @@ public struct OverlayManager: Sendable {
             return max(edgeInsetPt, min(max(edgeInsetPt, viewport.height - height - edgeInsetPt), raw))
         }
 
-        func availableSpace(for edge: ZeroKitPopoverEdge) -> CGSize {
+        func availableSpace(for edge: PopoverEdge) -> CGSize {
             switch edge {
             case .bottom:
                 return CGSize(width: availVPW, height: max(1, (viewport.height - edgeInsetPt) - (anchor.maxY + gapPt)))
@@ -356,7 +350,7 @@ public struct OverlayManager: Sendable {
             }
         }
 
-        func candidateRect(for edge: ZeroKitPopoverEdge, width w: CGFloat, height h: CGFloat) -> CGRect {
+        func candidateRect(for edge: PopoverEdge, width w: CGFloat, height h: CGFloat) -> CGRect {
             switch edge {
             case .bottom:
                 return CGRect(x: alignedX(for: w), y: anchor.maxY + gapPt, width: w, height: h)
@@ -369,7 +363,7 @@ public struct OverlayManager: Sendable {
             }
         }
 
-        func fits(_ r: CGRect, edge: ZeroKitPopoverEdge) -> Bool {
+        func fits(_ r: CGRect, edge: PopoverEdge) -> Bool {
             switch edge {
             case .bottom: return r.maxY <= viewport.height - edgeInsetPt
             case .top: return r.minY >= edgeInsetPt
@@ -378,7 +372,7 @@ public struct OverlayManager: Sendable {
             }
         }
 
-        let order: [ZeroKitPopoverEdge] = switch preferredEdge {
+        let order: [PopoverEdge] = switch preferredEdge {
         case .bottom: [.bottom, .top, .trailing, .leading]
         case .top: [.top, .bottom, .trailing, .leading]
         case .trailing: [.trailing, .leading, .bottom, .top]
@@ -432,7 +426,7 @@ public struct OverlayManager: Sendable {
             CGPoint(x: chosenRect.maxX, y: max(chosenRect.minY + arrowPad, min(chosenRect.maxY - arrowPad, anchor.midY)))
         }
 
-        return ZeroKitPopoverPlacement(
+        return PopoverPlacement(
             rectPt: chosenRect,
             resolvedEdge: chosenEdge,
             arrowTipPt: arrowTip,

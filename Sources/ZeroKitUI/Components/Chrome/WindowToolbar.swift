@@ -15,7 +15,7 @@ import simd
 /// - Full 3-zone unified toolbar (`leadingGroups`, `center` gliding tab bar or window title, `trailingGroups`)
 /// - Automatic macOS traffic-light clearance (`96 pt` default; set to `16 pt` on iOS / chromeless windows)
 /// - Single-item circular/pill glass buttons and seamless multi-item grouped glass capsules
-/// - 120 Hz `ZeroKitMorphGroup` spring-gliding borderless selection pill with `0 Hz` idle settle
+/// - 120 Hz `MorphGroup` spring-gliding borderless selection pill with `0 Hz` idle settle
 /// - Deterministic overflow & finite-geometry clamping across arbitrary narrow/wide viewports
 /// - Native window ergonomics: background hit shield, `isWindowDragRegion(pointPt:)`, automatic
 ///   `ctx.setScrollEdgePocket(...)`, returned `Layout.contentTopInsetPt`, and `.toolbar` `AXContainer` landmark
@@ -144,7 +144,7 @@ public final class WindowToolbar {
 
     public private(set) var lastLayout: Layout = .empty
 
-    private let morph = ZeroKitMorphGroup(response: 0.22, dampingFraction: 0.86)
+    private let morph = MorphGroup(response: 0.22, dampingFraction: 0.86)
     private var lastTrackRect: CGRect = .zero
 
     public init(
@@ -519,7 +519,7 @@ public final class WindowToolbar {
         ctx: RenderContext
     ) -> SIMD4<Float> {
         if onProminent && isKey {
-            let fg = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+            let fg = Theme.accessibleForeground(on: ctx.palette.accent)
             return SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? 0.96 : 0.50)
         }
         if !isEnabled {
@@ -935,6 +935,3 @@ public final class WindowToolbar {
         return trackRect
     }
 }
-
-/// Compatibility alias for `WindowToolbar`.
-public typealias WindowToolbarBlueprint = WindowToolbar

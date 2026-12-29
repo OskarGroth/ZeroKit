@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
 import simd
@@ -9,7 +9,7 @@ import simd
 /// Interactive `shadcn/ui`-style Blueprints Gallery tab inside `ZeroKitShowcase`.
 ///
 /// Lets users and agents live-interact with 6 flagship pure-`ZeroKitCore` copy-and-own blueprints,
-/// switch `ZeroKitTheme` presets across the entire app, toggle the live `ZeroKitInspectorOverlay` (`⌥⌘I`),
+/// switch `Theme` presets across the entire app, toggle the live `InspectorOverlay` (`⌥⌘I`),
 /// and copy the exact `swift run zerokit add <slug>` CLI command to the clipboard in one click.
 @MainActor
 public final class BlueprintsGalleryLab {
@@ -79,7 +79,7 @@ public final class BlueprintsGalleryLab {
     public let editor = LargeTextEditorBlueprint(initialText: LargeTextEditorBlueprint.sampleDocument(lineCount: 25_000))
     public lazy var editorTextInputBridge = LargeEditorTextInputBridge(editor: editor)
     public let nodeGraph = InfiniteCanvasNodeGraphBlueprint()
-    public let splitInspector = SplitInspectorBlueprint()
+    public let splitInspector = SplitView()
     public let formControls = FormControlsBlueprint()
 
     public var onToggleInspector: (() -> Void)? = nil
@@ -181,7 +181,7 @@ public final class BlueprintsGalleryLab {
         let inspW: CGFloat = compact ? 74 : 104
         let inspRect = CGRect(x: rightCursor - inspW, y: barRect.minY + 8, width: inspW, height: 30)
         let inspFill = isInspectorEnabled ? pal.accent : (hoveredID == "bp_gal_inspect" ? pal.surfaceElevated : pal.surfaceSubtle)
-        let inspInk = isInspectorEnabled ? ZeroKitTheme.accessibleForeground(on: pal.accent) : pal.textPrimary
+        let inspInk = isInspectorEnabled ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
         ctx.addRect(inspRect, radiusPt: ctx.themeRadius(8), fill: inspFill, border: isInspectorEnabled ? .zero : pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .glassChrome)
         ctx.drawText(inspLabel, xPt: Float(inspRect.minX + 10), yPt: Float(inspRect.minY + 8), role: .semibold, sizePt: 11.5, color: inspInk, maxWidthPt: inspRect.width - 14, clipPt: inspRect, layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "bp_gal_inspect", rectPt: inspRect, clipRectPt: barRect, zOrder: 80, role: .toggle, label: "Toggle Metal Inspector Overlay", isSelected: isInspectorEnabled, isFocused: focusedID == "bp_gal_inspect", cursor: .pointingHand))
@@ -192,7 +192,7 @@ public final class BlueprintsGalleryLab {
         let copyRect = CGRect(x: rightCursor - copyW, y: barRect.minY + 8, width: copyW, height: 30)
         if copyRect.minX > barRect.minX + 260 {
             let copyFill = copiedFlashRemainingSec > 0 ? pal.good : (hoveredID == "bp_gal_copy_cli" ? pal.surfaceElevated : pal.surfaceSubtle)
-            let copyInk = copiedFlashRemainingSec > 0 ? ZeroKitTheme.accessibleForeground(on: pal.good) : pal.textSecondary
+            let copyInk = copiedFlashRemainingSec > 0 ? Theme.accessibleForeground(on: pal.good) : pal.textSecondary
             ctx.addRect(copyRect, radiusPt: ctx.themeRadius(8), fill: copyFill, border: pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .glassChrome)
             ctx.drawText(copyLabel, xPt: Float(copyRect.minX + 10), yPt: Float(copyRect.minY + 8), role: copiedFlashRemainingSec > 0 ? .semibold : .mono, sizePt: 11, color: copyInk, maxWidthPt: copyRect.width - 14, clipPt: copyRect, layer: .glassChrome)
             ctx.registerHit(HitRegion(id: "bp_gal_copy_cli", rectPt: copyRect, clipRectPt: barRect, zOrder: 80, role: .button, label: "Copy zerokit add command", isFocused: focusedID == "bp_gal_copy_cli", cursor: .pointingHand))
@@ -223,7 +223,7 @@ public final class BlueprintsGalleryLab {
                 ctx.addRect(pr, radiusPt: ctx.themeRadius(8), fill: pal.surfaceElevated, clipPt: barRect, layer: .glassChrome)
             }
             let ink = isSel
-                ? (ZeroKitTheme.relativeLuminance(pal.accent) > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, 1) : SIMD4<Float>(1, 1, 1, 1))
+                ? (Theme.relativeLuminance(pal.accent) > 0.50 ? SIMD4<Float>(0.08, 0.09, 0.11, 1) : SIMD4<Float>(1, 1, 1, 1))
                 : pal.textPrimary
             let lbl = (useShort || pillW < 92) ? bp.shortTitle : bp.title
             let estTextW = CGFloat(lbl.count) * 6.4

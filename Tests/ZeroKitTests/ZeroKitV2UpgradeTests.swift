@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import XCTest
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 @testable import ZeroKitMac
 import ZeroKitUI
 import ZeroKitShowcaseKit
@@ -10,10 +10,10 @@ import ZeroKitTestKit
 import simd
 
 /// End-to-end verification suite covering Tiers 1–5:
-/// - Tier 1: ZeroKitOverlayManager, ZeroKitTextFieldController, ZeroKitBackdropShare, ZKEdgeInsets
+/// - Tier 1: OverlayManager, ZeroKitTextFieldController, ZeroKitBackdropShare, LayoutInsets
 /// - Tier 2: System accent + inactive dimming, iOS vs macOS ScrollPhysicsProfile, modal tooltip gating
-/// - Tier 3: ZeroKitTestHarness (click/Tab/scroll/resize/invariants) + ZeroKitPixelOracle (WCAG/MAE)
-/// - Tier 4: ZeroKitMorphGroup, LiquidGlassMorphField, Mode 11 GPU vector paths/arcs, EDR rgba16Float, MasonryLayout
+/// - Tier 3: TestHarness (click/Tab/scroll/resize/invariants) + PixelOracle (WCAG/MAE)
+/// - Tier 4: MorphGroup, LiquidGlassMorphField, Mode 11 GPU vector paths/arcs, EDR rgba16Float, MasonryLayout
 /// - Tier 5: All 6 copy-and-own Agent Blueprints
 @MainActor
 final class ZeroKitV2UpgradeTests: XCTestCase {
@@ -27,7 +27,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     // MARK: - Tier 1: Headless Primitives
 
     func testOverlayManagerStackZOrderEscapeClickOutsideAndAutoFlipPopover() {
-        var mgr = ZeroKitOverlayManager()
+        var mgr = OverlayManager()
         XCTAssertFalse(mgr.hasAnyOverlay)
         XCTAssertNil(mgr.activeModalMinZOrder)
 
@@ -58,7 +58,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(mgr.hasAnyOverlay)
 
         // Anchored popover near bottom-right corner auto-flips above anchor and clamps horizontally inside viewport
-        let placement = ZeroKitOverlayManager.anchoredPopoverRect(
+        let placement = OverlayManager.anchoredPopoverRect(
             anchor: CGRect(x: 1180, y: 780, width: 80, height: 30),
             size: CGSize(width: 240, height: 140),
             viewport: CGSize(width: 1280, height: 820),
@@ -167,15 +167,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             trace.append(axis.offset)
         }
         XCTAssertEqual(axis.offset, 0, accuracy: 0.5)
-        let violations = ZeroKitTestHarness.auditRubberBandMonotonicity(recoveryOffsets: trace, toward: 0)
+        let violations = TestHarness.auditRubberBandMonotonicity(recoveryOffsets: trace, toward: 0)
         XCTAssertTrue(violations.isEmpty, "Unexpected iOS bounce stutter: \(violations)")
     }
 
-    // MARK: - Tier 3 + Tier 4 + Tier 5: ZeroKitTestHarness, Mode 11 Vectors, EDR, Morph, Masonry, Blueprints
+    // MARK: - Tier 3 + Tier 4 + Tier 5: TestHarness, Mode 11 Vectors, EDR, Morph, Masonry, Blueprints
 
     private final class TierVerificationController: ZeroKitPageController {
-        let sidebar = FloatingSidebarShellBlueprint()
-        let tabBar = LiquidGlassTabBarBlueprint(tabs: [
+        let sidebar = FloatingSidebar(items: [
+            .init(id: "home", title: "Home", symbol: "house"),
+            .init(id: "explore", title: "Explore", symbol: "sparkles"),
+            .init(id: "library", title: "Library", symbol: "square.grid.2x2", badge: "24"),
+            .init(id: "favorites", title: "Favorites", symbol: "heart"),
+            .init(id: "settings", title: "Settings", symbol: "gearshape")
+        ])
+        let tabBar = LiquidGlassTabBar(tabs: [
             .init(id: "inspector", title: "Inspector", symbol: "slider.horizontal.3"),
             .init(id: "masonry", title: "Masonry", symbol: "square.grid.2x2"),
             .init(id: "stream", title: "100k List", symbol: "list.bullet")
@@ -183,7 +189,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let masonry = MasonryHeroLightboxBlueprint(count: 64)
         let inspector = NativeInspectorFormBlueprint()
         let stream = StreamingList100kBlueprint(count: 10_000)
-        let palette = CommandPalettePopoverBlueprint()
+        let palette = CommandPalette(commands: [
+            .init(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
+            .init(id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "⌥⌘S", symbol: "sidebar.leading"),
+            .init(id: "toggle_theme", title: "Toggle Appearance", shortcut: "⇧⌘L", symbol: "circle.lefthalf.filled")
+        ])
         let liquidMorph = LiquidGlassMorphField(smoothKPt: 24, frost: 0.7)
 
         func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
@@ -251,7 +261,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     func testTestHarnessBlueprintsFocusDisciplineMode11VectorsAndEDR() throws {
         let ctrl = TierVerificationController()
-        let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 1180, height: 760), scale: 2.0, isLightMode: false)
+        let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 1180, height: 760), scale: 2.0, isLightMode: false)
 
         // 1. Render initial Inspector blueprint + Mode 11 vector gauges + LiquidGlassMorphField
         let report1 = try harness.auditInvariants(maxCpuEncodeMs: 25.0)
@@ -288,15 +298,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         harness.canvasView.enableEDR = true
         let edrSnap = try harness.renderFrame(stepDt: 1.0 / 120.0)
         XCTAssertEqual(edrSnap.image.width, 1180 * 2)
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: edrSnap.image), 0.01)
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: edrSnap.image), 0.01)
 
         // 5. WCAG contrast & PixelOracle sanity
-        let contrast = ZeroKitPixelOracle.wcagContrastRatio(
+        let contrast = PixelOracle.wcagContrastRatio(
             foreground: SIMD4(1, 1, 1, 1),
             background: SIMD4(0.05, 0.05, 0.06, 1)
         )
         XCTAssertGreaterThan(contrast, 18.0)
-        XCTAssertEqual(ZeroKitPixelOracle.meanAbsoluteError(between: edrSnap.image, and: edrSnap.image) ?? 1, 0, accuracy: 1e-6)
+        XCTAssertEqual(PixelOracle.meanAbsoluteError(between: edrSnap.image, and: edrSnap.image) ?? 1, 0, accuracy: 1e-6)
     }
 
     func testMode11AnalyticalArcAndLineRasterizePixelsAndMasonry10kCulling() throws {
@@ -319,7 +329,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let vecScene = ctx.finishScene()
         let (vecImg, _) = try comp.encodeOffscreen(scene: vecScene)
 
-        let mae = ZeroKitPixelOracle.meanAbsoluteError(between: blankImg, and: vecImg) ?? 0
+        let mae = PixelOracle.meanAbsoluteError(between: blankImg, and: vecImg) ?? 0
         XCTAssertGreaterThan(mae, 0.02, "Mode 11 GPU vector arc + dashed line must rasterize visible pixels")
 
         // MasonryLayout O(log N + K) exact culling parity against brute force on 10,000 items
@@ -378,8 +388,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (dualImg, _) = try comp.encodeOffscreen(scene: dualScene)
         XCTAssertEqual(dualImg.width, 800)
 
-        // 3. ZeroKitSplitLayout clamping, dragging, collapse spring, and double-click reset
-        var split = ZeroKitSplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 160, maxLeadingPt: 480, minTrailingPt: 200)
+        // 3. SplitLayout clamping, dragging, collapse spring, and double-click reset
+        var split = SplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 160, maxLeadingPt: 480, minTrailingPt: 200)
         let b = CGRect(x: 0, y: 0, width: 900, height: 600)
         let f0 = split.resolve(in: b)
         XCTAssertEqual(f0.leadingRect.width, 260, accuracy: 0.1)
@@ -445,7 +455,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 5. Overlay Escape must NOT cross a protected modal boundary (`dismissOnEscape: false`)
         //    and dismissing an underlying modal must repair the upper modal's savedFocusID chain.
-        var ov = ZeroKitOverlayManager()
+        var ov = OverlayManager()
         ov.present(id: "modalA", kind: .modal, savedFocusID: "root_btn", dismissOnEscape: true, animated: false)
         ov.present(id: "dialogB", kind: .dialog, savedFocusID: "inside_A", dismissOnEscape: false, animated: false)
         let escBlocked = ov.handleEscape(animated: false)
@@ -457,8 +467,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let dismissedB = ov.dismiss(id: "dialogB", animated: false)
         XCTAssertEqual(dismissedB, "root_btn", "Closing dialogB after modalA disappeared must restore root_btn, not stale inside_A")
 
-        // 6. CommandPalettePopoverBlueprint must ignore Return when popover is on top of palette
-        let paletteBP = CommandPalettePopoverBlueprint()
+        // 6. CommandPalette must ignore Return when popover is on top of palette
+        let paletteBP = CommandPalette(commands: [
+            .init(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
+            .init(id: "prefs", title: "Preferences", shortcut: "⌘,", symbol: "gearshape")
+        ])
         var executedCmd: String?
         paletteBP.onExecute = { executedCmd = $0.title }
         paletteBP.togglePalette()
@@ -480,8 +493,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     }
 
     func testWave2ShortcutRouterSelectionModelUndoStackMode11V2AndEDRGlass() throws {
-        // 1. ZeroKitShortcutRouter: exact modifiers, Shift+symbol normalization, scope precedence, text-editing gating, conflicts & badges
-        let router = ZeroKitShortcutRouter()
+        // 1. ShortcutRouter: exact modifiers, Shift+symbol normalization, scope precedence, text-editing gating, conflicts & badges
+        let router = ShortcutRouter()
         var fired: [String] = []
         router.register(id: "undo", title: "Undo", chord: .cmd("z"), scope: "global") { fired.append("undo") }
         router.register(id: "redo", title: "Redo", chord: .cmdShift("z"), scope: "global") { fired.append("redo") }
@@ -492,8 +505,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         router.register(id: "bare_j", title: "Next", chord: .key("j"), scope: "global") { fired.append("bare_j") }
         router.register(id: "dup_undo", title: "Dup", chord: .cmd("z"), scope: "global", priority: -1) { fired.append("dup") }
 
-        XCTAssertEqual(ZeroKitKeyChord.cmdShift("z").displayBadge, "⇧⌘Z")
-        XCTAssertEqual(ZeroKitKeyChord.cmdOpt("s").displayBadge, "⌥⌘S")
+        XCTAssertEqual(KeyChord.cmdShift("z").displayBadge, "⇧⌘Z")
+        XCTAssertEqual(KeyChord.cmdOpt("s").displayBadge, "⌥⌘S")
         XCTAssertEqual(router.conflicts(inScope: "global").count, 1)
 
         // Cmd+Z vs Shift+Cmd+Z must never collide; Shift+Cmd+1 matches AppKit's "!" charactersIgnoringModifiers
@@ -516,9 +529,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(router.dispatch(evJ, isEditingText: false), "bare_j")
         XCTAssertEqual(fired, ["undo", "redo", "shift_1", "modal_esc", "cmd_k", "bare_j"])
 
-        // 2. ZeroKitSelectionModel: click, Cmd-toggle, Shift-range, 2D arrow traversal, 1D marquee & cancelMarquee rollback
+        // 2. SelectionModel: click, Cmd-toggle, Shift-range, 2D arrow traversal, 1D marquee & cancelMarquee rollback
         let ids = (0..<8).map { "i\($0)" }
-        var sel = ZeroKitSelectionModel<String>()
+        var sel = SelectionModel<String>()
         sel.handleClick(id: "i1", orderedIDs: ids)
         sel.handleClick(id: "i3", orderedIDs: ids, modifiers: [.shift])
         XCTAssertEqual(sel.selectedIDs, Set(["i1", "i2", "i3"]))
@@ -547,8 +560,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         sel.endMarquee()
         XCTAssertEqual(sel.selectedIDs, Set(["i0", "i1", "i2", "i4", "i5"]))
 
-        // 3. ZeroKitUndoStack: time-window coalescing, post-undo boundary sealing, undo/redo & default uptime timestamp
-        var undo = ZeroKitUndoStack(initial: 0, maxDepth: 20, coalesceWindowSeconds: 0.5)
+        // 3. UndoStack: time-window coalescing, post-undo boundary sealing, undo/redo & default uptime timestamp
+        var undo = UndoStack(initial: 0, maxDepth: 20, coalesceWindowSeconds: 0.5)
         undo.record(1, label: "Exposure", coalesceKey: "exp", timestamp: 1.0)
         undo.record(2, label: "Other", coalesceKey: "other", timestamp: 1.1)
         XCTAssertEqual(undo.undo(), 1)
@@ -556,7 +569,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(undo.undo(), 1, "Post-undo edit must never coalesce across an undo boundary into state 0")
         XCTAssertEqual(undo.undo(), 0)
 
-        var coalesced = ZeroKitUndoStack(initial: 10, maxDepth: 20, coalesceWindowSeconds: 0.5)
+        var coalesced = UndoStack(initial: 10, maxDepth: 20, coalesceWindowSeconds: 0.5)
         coalesced.record(20, label: "Drag", coalesceKey: "slider", timestamp: 1.0)
         coalesced.record(30, label: "Drag", coalesceKey: "slider", timestamp: 1.1)
         coalesced.record(40, label: "Drag", coalesceKey: "slider", timestamp: 1.2)
@@ -569,7 +582,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 4. New Blueprints #7 & #8 end-to-end interactions (including default-timestamp 120-update drag coalescing!)
         let gridBP = MarqueeSelectableGridBlueprint()
-        let splitBP = SplitInspectorBlueprint()
+        let splitBP = SplitView()
         XCTAssertTrue(splitBP.handleKeyDown(KeyEvent(keyCode: 1, characters: "s", charactersIgnoringModifiers: "s", modifiers: [.command, .option])))
         XCTAssertTrue(splitBP.state.sidebarCollapsed)
         XCTAssertTrue(splitBP.handleKeyDown(evCmdZ))
@@ -636,8 +649,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
         let vec2S = ctx.finishScene()
         let (vec2Img, _) = try comp.encodeOffscreen(scene: vec2S)
-        let mae = ZeroKitPixelOracle.meanAbsoluteError(between: blankImg, and: vec2Img) ?? 0
-        let diffFillDash = ZeroKitPixelOracle.meanAbsoluteError(between: lineOnlyImg, and: vec2Img) ?? 0
+        let mae = PixelOracle.meanAbsoluteError(between: blankImg, and: vec2Img) ?? 0
+        let diffFillDash = PixelOracle.meanAbsoluteError(between: lineOnlyImg, and: vec2Img) ?? 0
         XCTAssertGreaterThan(mae, 0.015, "Dashed arc + area-fill sparkline must rasterize visibly")
         XCTAssertGreaterThan(diffFillDash, 0.010, "Dashed arc + gradient area-fill must visibly differ from solid arc + line-only sparkline")
 
@@ -675,8 +688,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     func testWave3ShaderProbeFloat32MathOracleAndExplicitShaderEffect() throws {
         guard let dev = MTLCreateSystemDefaultDevice() else { return }
 
-        // 1. ZeroKitShaderProbe (.rgba32Float): directly execute live ZeroKitShaders.source helpers on GPU
-        let probe = try ZeroKitShaderProbe(device: dev)
+        // 1. ShaderProbe (.rgba32Float): directly execute live ZeroKitShaders.source helpers on GPU
+        let probe = try ShaderProbe(device: dev)
         let sdfOut = try probe.evaluate1D(sampleCount: 4, includeZeroKitCoreHelpers: true) {
             """
             float2 halfSz = float2(20.0, 20.0);
@@ -702,16 +715,16 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         }
         XCTAssertEqual(sdfOut.count, 4)
         XCTAssertEqual(sdfOut[0].x, -20.0, accuracy: 1e-3, "Supercircle SDF at center must be exact -20.0 (signed .rgba32Float)")
-        try ZeroKitShaderProbe.assertClose(sdfOut[1], expected: SIMD4(0.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_edge")
-        try ZeroKitShaderProbe.assertClose(sdfOut[2], expected: SIMD4(10.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_outside")
+        try ShaderProbe.assertClose(sdfOut[1], expected: SIMD4(0.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_edge")
+        try ShaderProbe.assertClose(sdfOut[2], expected: SIMD4(10.0, 1.0, 0.0, 1.0), tolerance: 1e-3, label: "supercircle_outside")
 
         // Independent Swift reference calculation for appleVibrantRimColor(0.5, 0.25, 0.1)
         let refR: Float = 0.5 * 1.1202 + 0.25 * (-0.1894) + 0.1 * (-0.0190) + 0.1471
         let refG: Float = 0.5 * (-0.0563) + 0.25 * 0.9871 + 0.1 * (-0.0191) + 0.1471
         let refB: Float = 0.5 * (-0.0563) + 0.25 * (-0.1893) + 0.1 * 1.1574 + 0.1471
-        try ZeroKitShaderProbe.assertClose(sdfOut[3], expected: SIMD4(refR, refG, refB, 1.0), tolerance: 1e-4, label: "vibrant_rim_matrix")
+        try ShaderProbe.assertClose(sdfOut[3], expected: SIMD4(refR, refG, refB, 1.0), tolerance: 1e-4, label: "vibrant_rim_matrix")
 
-        // 2. Explicit ZeroKitShaderEffect: user-declared Params struct, .rgba32Float probe + CompositorRenderHooks (SDR & EDR!)
+        // 2. Explicit ShaderEffect: user-declared Params struct, .rgba32Float probe + CompositorRenderHooks (SDR & EDR!)
         struct ExplicitEffectParams {
             var color: SIMD4<Float>
             var gain: Float
@@ -734,7 +747,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             return float4(params.color.rgb * params.gain, params.color.a);
         }
         """
-        let effect = try ZeroKitShaderEffect(device: dev, mslSource: effectMSL, fragmentFunction: "customWaveEffect", blendMode: .opaque)
+        let effect = try ShaderEffect(device: dev, mslSource: effectMSL, fragmentFunction: "customWaveEffect", blendMode: .opaque)
         let queue = try XCTUnwrap(dev.makeCommandQueue())
         let f32 = try effect.encodeOffscreenFloat32(
             commandQueue: queue,
@@ -743,7 +756,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             uniforms: ExplicitEffectParams(color: SIMD4(-0.5, 1.25, 0.75, 1.0), gain: 2.0)
         )
         XCTAssertEqual(f32.count, 8)
-        try ZeroKitShaderProbe.assertClose(f32[0], expected: SIMD4(-1.0, 2.5, 1.5, 1.0), tolerance: 1e-4, label: "explicit_shader_effect_f32")
+        try ShaderProbe.assertClose(f32[0], expected: SIMD4(-1.0, 2.5, 1.5, 1.0), tolerance: 1e-4, label: "explicit_shader_effect_f32")
 
         // Wire into CompositorRenderHooks.preGlass in EDR (.rgba16Float) mode and verify HDR output > 1.5!
         let comp = try Compositor(device: dev)
@@ -758,9 +771,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let hookScene = ctx.finishScene()
         let (hdrOut, _, _, _) = try comp.encodeOffscreenHalfFloat(scene: hookScene)
         let maxR = stride(from: 0, to: hdrOut.count, by: 4).map { hdrOut[$0] }.max() ?? 0
-        XCTAssertGreaterThan(maxR, 1.7, "ZeroKitShaderEffect in preGlass EDR hook must emit HDR R > 1.7 (got \(maxR))")
+        XCTAssertGreaterThan(maxR, 1.7, "ShaderEffect in preGlass EDR hook must emit HDR R > 1.7 (got \(maxR))")
 
-        // 3. Verify ZeroKitShaderEffect in multi-pass `.overlay` hook writes to targetTexture (visible above glass!)
+        // 3. Verify ShaderEffect in multi-pass `.overlay` hook writes to targetTexture (visible above glass!)
         //    AND unpadded struct (size < stride) copies safely without out-of-bounds reads, AND NaN expected fails assertClose.
         struct UnpaddedParams {
             var color: SIMD4<Float>
@@ -778,7 +791,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             return float4(params.color.rgb * params.gain, params.color.a);
         }
         """
-        let overlayEff = try ZeroKitShaderEffect(device: dev, mslSource: unpaddedMSL, fragmentFunction: "overlayBannerEffect", blendMode: .opaque)
+        let overlayEff = try ShaderEffect(device: dev, mslSource: unpaddedMSL, fragmentFunction: "overlayBannerEffect", blendMode: .opaque)
         comp.enableEDR = false
         comp.renderHooks = CompositorRenderHooks(overlay: { pass in
             overlayEff.encode(into: pass, uniforms: UnpaddedParams(color: SIMD4(0.2, 0.9, 0.3, 1.0), gain: 1.0))
@@ -790,17 +803,17 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.addLiquidGlass(CGRect(x: 8, y: 8, width: 48, height: 48), radiusPt: 10, layer: .glassChrome)
         let multiOverlayScene = ctx.finishScene()
         let (ovImg, _) = try comp.encodeOffscreen(scene: multiOverlayScene)
-        let ovLuma = ZeroKitPixelOracle.averageLuminance(in: ovImg)
+        let ovLuma = PixelOracle.averageLuminance(in: ovImg)
         XCTAssertGreaterThan(ovLuma, 0.45, "Multi-pass .overlay hook must render into targetTexture (not stale sceneTexture)")
 
         // assertClose must reject NaN expected or negative tolerance
-        XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(.nan, 0, 0, 1)))
-        XCTAssertThrowsError(try ZeroKitShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(1, 0, 0, 1), tolerance: -0.1))
+        XCTAssertThrowsError(try ShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(.nan, 0, 0, 1)))
+        XCTAssertThrowsError(try ShaderProbe.assertClose(SIMD4(1, 0, 0, 1), expected: SIMD4(1, 0, 0, 1), tolerance: -0.1))
     }
 
     func testWave4ComputeKernelCanvasCameraNodeGraphAndAXAnnouncements() throws {
-        // 1. ZeroKitCanvasCamera: cursor-anchored zoom invariance, pan inertia -> 0 Hz idle, fitToWorldRect & LOD grid
-        var cam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 100, y: 50), zoom: 1.0)
+        // 1. CanvasCamera: cursor-anchored zoom invariance, pan inertia -> 0 Hz idle, fitToWorldRect & LOD grid
+        var cam = CanvasCamera(originWorldPt: CGPoint(x: 100, y: 50), zoom: 1.0)
         let pivot = CGPoint(x: 320, y: 180)
         let worldBefore = cam.screenToWorld(pivot)
         cam.zoom(by: 2.5, aroundScreenPt: pivot)
@@ -848,7 +861,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(graph.handleKeyDown(KeyEvent(keyCode: 6, characters: "Z", charactersIgnoringModifiers: "z", modifiers: [.command, .shift])))
         XCTAssertEqual(graph.nodes[0].positionWorldPt.x, origPos.x + 50, accuracy: 0.5)
 
-        // 3. ZeroKitComputeKernel + ZeroKitStorageBuffer: real 1D Metal GPU compute with unpadded struct (size < stride)
+        // 3. ComputeKernel + StorageBuffer: real 1D Metal GPU compute with unpadded struct (size < stride)
         struct ComputeParams {
             var bias: SIMD4<Float>
             var scale: Float // size=20, stride=32
@@ -868,10 +881,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             dst[gid] = src[gid] * p.scale + p.bias;
         }
         """
-        let kernel = try ZeroKitComputeKernel(device: dev, mslSource: computeMSL, kernelFunction: "affineVec4")
+        let kernel = try ComputeKernel(device: dev, mslSource: computeMSL, kernelFunction: "affineVec4")
         let inVals = (0..<1024).map { i in SIMD4<Float>(Float(i), -Float(i) * 0.5, 1.0, 2.0) }
-        let srcBuf = try ZeroKitStorageBuffer<SIMD4<Float>>(device: dev, elements: inVals)
-        let dstBuf = try ZeroKitStorageBuffer<SIMD4<Float>>(device: dev, count: 1024, repeating: .zero)
+        let srcBuf = try StorageBuffer<SIMD4<Float>>(device: dev, elements: inVals)
+        let dstBuf = try StorageBuffer<SIMD4<Float>>(device: dev, count: 1024, repeating: .zero)
         let queue = try XCTUnwrap(dev.makeCommandQueue())
         try kernel.runSync1D(
             commandQueue: queue,
@@ -881,10 +894,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
         let outVals = dstBuf.snapshot()
         XCTAssertEqual(outVals.count, 1024)
-        try ZeroKitShaderProbe.assertClose(outVals[0], expected: SIMD4(10, -2, 3.5, 6.0), tolerance: 1e-4, label: "compute_0")
-        try ZeroKitShaderProbe.assertClose(outVals[513], expected: SIMD4(513 * 3 + 10, -513 * 1.5 - 2, 3.5, 6.0), tolerance: 1e-3, label: "compute_513")
+        try ShaderProbe.assertClose(outVals[0], expected: SIMD4(10, -2, 3.5, 6.0), tolerance: 1e-4, label: "compute_0")
+        try ShaderProbe.assertClose(outVals[513], expected: SIMD4(513 * 3 + 10, -513 * 1.5 - 2, 3.5, 6.0), tolerance: 1e-3, label: "compute_513")
 
-        // 4. ZeroKitComputeKernel 2D texture generation inside CompositorRenderHooks.preGlass refracted by Liquid Glass
+        // 4. ComputeKernel 2D texture generation inside CompositorRenderHooks.preGlass refracted by Liquid Glass
         let texMSL = """
         kernel void fillGradientTex(
             texture2d<float, access::write> outTex [[texture(0)]],
@@ -895,12 +908,12 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             outTex.write(float4(uv.x, uv.y, 0.85, 1.0), gid);
         }
         """
-        let texKernel = try ZeroKitComputeKernel(device: dev, mslSource: texMSL, kernelFunction: "fillGradientTex")
+        let texKernel = try ComputeKernel(device: dev, mslSource: texMSL, kernelFunction: "fillGradientTex")
         let tDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 64, height: 64, mipmapped: false)
         tDesc.usage = [.shaderWrite, .shaderRead]
         tDesc.storageMode = .private
         let genTex = try XCTUnwrap(dev.makeTexture(descriptor: tDesc))
-        let blitEff = try ZeroKitShaderEffect(
+        let blitEff = try ShaderEffect(
             device: dev,
             mslSource: """
             fragment float4 sampleGen(ZeroKitEffectVertexOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {
@@ -920,7 +933,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.addLiquidGlass(CGRect(x: 8, y: 8, width: 48, height: 48), radiusPt: 12, layer: .glassChrome)
         let computeGlassScene = ctx.finishScene()
         let (cgImg, _) = try comp.encodeOffscreen(scene: computeGlassScene)
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: cgImg), 0.15)
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: cgImg), 0.15)
 
         // 5. VoiceOver live announcement hook on ZeroKitCanvasView
         let canvas = try ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
@@ -931,13 +944,13 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(announced?.1, .high)
 
         // 6. Wave 4 Astra hardening invariants: storage bounds, camera NaN/large-world precision,
-        //    duplicate node IDs, offscreen Bézier culling, and inline ZeroKitTestHarness initializer
-        XCTAssertThrowsError(try ZeroKitStorageBuffer<Float>(device: dev, count: -1, repeating: 0))
-        let zeroBuf = try ZeroKitStorageBuffer<Float>(device: dev, count: 0, repeating: 1.0)
+        //    duplicate node IDs, offscreen Bézier culling, and inline TestHarness initializer
+        XCTAssertThrowsError(try StorageBuffer<Float>(device: dev, count: -1, repeating: 0))
+        let zeroBuf = try StorageBuffer<Float>(device: dev, count: 0, repeating: 1.0)
         XCTAssertEqual(zeroBuf.count, 0)
         XCTAssertTrue(zeroBuf.snapshot().isEmpty)
 
-        var badCam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 100, y: 200), zoom: 1.0)
+        var badCam = CanvasCamera(originWorldPt: CGPoint(x: 100, y: 200), zoom: 1.0)
         badCam.pan(byScreenDelta: CGPoint(x: CGFloat.nan, y: 10))
         badCam.setZoom(.nan, aroundScreenPt: CGPoint(x: 50, y: 50), animated: true)
         badCam.animateTo(originWorldPt: CGPoint(x: CGFloat.infinity, y: 0), zoom: 2.0)
@@ -945,7 +958,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(badCam.originWorldPt.x, 100, accuracy: 1e-6)
 
         // Large-world Double-precision spring fit (would lose ~2pt precision if truncated to Float32!)
-        var bigCam = ZeroKitCanvasCamera(originWorldPt: CGPoint(x: 20_000_000, y: 20_000_000), zoom: 1.0)
+        var bigCam = CanvasCamera(originWorldPt: CGPoint(x: 20_000_000, y: 20_000_000), zoom: 1.0)
         let farTarget = CGRect(x: 20_000_500.25, y: 20_000_250.75, width: 200, height: 100)
         bigCam.fitToWorldRect(farTarget, viewportPt: CGSize(width: 800, height: 600), paddingPt: 40, animated: true)
         _ = bigCam.step(dt: 1.0 / 120.0, reduceMotion: true)
@@ -968,9 +981,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         // Only background rect + dot grid — ZERO Bézier segments (would be 200 * 24 = 4800 if unculled!)
         XCTAssertLessThan(culledScene.cachedTotalUIInstances, 1000, "Offscreen Bézier edges must be culled before 24-segment subdivision")
 
-        // Inline closure-based ZeroKitTestHarness convenience init
+        // Inline closure-based TestHarness convenience init
         var inlineClicked = ""
-        let inlineHarness = try ZeroKitTestHarness(
+        let inlineHarness = try TestHarness(
             viewportPt: CGSize(width: 320, height: 200),
             buildScene: { rctx, vp, _, _, _ in
                 rctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: rctx.palette.canvasBg, layer: .baseChrome)
@@ -989,8 +1002,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     @MainActor
     func testWave5TextBufferWhiteboardAndVoiceOverRotors() throws {
-        // 1. ZeroKitTextBuffer UTF-16 piece-table engine (insert, delete, replace, surrogate safety, line index, O(pieces) undo/redo, 5 MB speed)
-        let buf = ZeroKitTextBuffer("Hello\nWorld\nZeroKit 🚀")
+        // 1. TextBuffer UTF-16 piece-table engine (insert, delete, replace, surrogate safety, line index, O(pieces) undo/redo, 5 MB speed)
+        let buf = TextBuffer("Hello\nWorld\nZeroKit 🚀")
         XCTAssertEqual(buf.lineCount, 3)
         XCTAssertEqual(buf.lineText(forLine: 0), "Hello")
         XCTAssertEqual(buf.lineText(forLine: 1), "World")
@@ -1016,7 +1029,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         // 5 MB document O(1) load + 50 mid-file edits stay under 15 ms with compact piece table
         let bigLine = String(repeating: "ZeroKit Metal Piece Table 120Hz ", count: 4) + "\n"
         let bigDoc = String(repeating: bigLine, count: 40_000) // ~5.1 MB, 40,000 lines
-        let bigBuf = ZeroKitTextBuffer(bigDoc)
+        let bigBuf = TextBuffer(bigDoc)
         XCTAssertEqual(bigBuf.lineCount, 40_001)
         let t0 = CFAbsoluteTimeGetCurrent()
         for i in 0..<50 {
@@ -1028,7 +1041,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 2. Blueprint #10: tldraw-style InfiniteCanvasWhiteboardBlueprint (tools, bound arrows, resize, freehand ink, undo/redo, +500 culling)
         let wb = InfiniteCanvasWhiteboardBlueprint()
-        let harness = try ZeroKitTestHarness(
+        let harness = try TestHarness(
             viewportPt: CGSize(width: 1200, height: 760),
             buildScene: { ctx, vp, hoveredID, _, focusedID in
                 wb.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hoveredID, focusedID: focusedID)
@@ -1059,7 +1072,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertLessThan(stressMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // 3. macOS VoiceOver Custom Rotors (Headings + Links + filterString + next/previous)
-        let rotorHarness = try ZeroKitTestHarness(
+        let rotorHarness = try TestHarness(
             viewportPt: CGSize(width: 640, height: 400),
             buildScene: { ctx, vp, _, _, _ in
                 ctx.addRect(CGRect(origin: .zero, size: vp), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
@@ -1095,10 +1108,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 4. Wave 5 Astra hardening invariants: surrogate-safe edits, non-undo redo clear,
         //    provisional arrow cancel preserves redo, globally unique IDs across reloaded boards, stale rotor press rejection
-        let emoBuf = ZeroKitTextBuffer("🚀")
+        let emoBuf = TextBuffer("🚀")
         emoBuf.insert("x", atUTF16: 1) // splits surrogate -> snaps cleanly to 0
         XCTAssertEqual(emoBuf.fullString(), "x🚀")
-        let redoBuf = ZeroKitTextBuffer("a")
+        let redoBuf = TextBuffer("a")
         redoBuf.insert("b", atUTF16: 1)
         XCTAssertTrue(redoBuf.undo())
         redoBuf.insert("c", atUTF16: 1, recordUndo: false)
@@ -1131,21 +1144,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     @MainActor
     func testWave6SnapEngineMinimapJSONAndGPUWaveCanvas() throws {
-        // 1. ZeroKitSnapEngine magnetic move & edge resize alignment guides
+        // 1. SnapEngine magnetic move & edge resize alignment guides
         let sibling = CGRect(x: 300, y: 200, width: 160, height: 100) // minX=300, midX=380, maxX=460, minY=200, midY=250, maxY=300
         let moving = CGRect(x: 304, y: 410, width: 160, height: 80)   // 4pt away from sibling.minX=300
-        let snapRes = ZeroKitSnapEngine.snapMove(candidateRect: moving, targets: [sibling], thresholdWorldPt: 6.5)
+        let snapRes = SnapEngine.snapMove(candidateRect: moving, targets: [sibling], thresholdWorldPt: 6.5)
         XCTAssertEqual(snapRes.snappedRect.minX, 300, accuracy: 1e-4, "Moving shape must magnetically snap left edge to sibling")
         XCTAssertEqual(snapRes.guides.count, 1)
         XCTAssertEqual(snapRes.guides.first?.axis, .vertical)
         XCTAssertEqual(snapRes.guides.first?.positionWorldPt ?? -1, 300, accuracy: 1e-4)
 
-        let edgeSnap = ZeroKitSnapEngine.snapEdge(valueWorldPt: 457, axis: .vertical, targets: [sibling], thresholdWorldPt: 6.5, activeSpanMin: 400, activeSpanMax: 480)
+        let edgeSnap = SnapEngine.snapEdge(valueWorldPt: 457, axis: .vertical, targets: [sibling], thresholdWorldPt: 6.5, activeSpanMin: 400, activeSpanMax: 480)
         XCTAssertEqual(edgeSnap.snappedValue, 460, accuracy: 1e-4)
         XCTAssertNotNil(edgeSnap.guide)
 
         // Non-finite inputs must never produce NaN guides
-        let nanSnap = ZeroKitSnapEngine.snapMove(candidateRect: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 50), targets: [sibling], thresholdWorldPt: 6.5)
+        let nanSnap = SnapEngine.snapMove(candidateRect: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 50), targets: [sibling], thresholdWorldPt: 6.5)
         XCTAssertTrue(nanSnap.guides.isEmpty)
 
         // 2. Whiteboard JSON export/import roundtrip + Minimap interaction + GPU backdrop toggle
@@ -1160,7 +1173,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(wb2.importJSON("{invalid json"))
 
         // Minimap click jumps camera cleanly
-        let harness = try ZeroKitTestHarness(
+        let harness = try TestHarness(
             viewportPt: CGSize(width: 1200, height: 760),
             buildScene: { ctx, vp, hoveredID, _, focusedID in
                 wb.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hoveredID, focusedID: focusedID)
@@ -1181,11 +1194,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         gpuCtrl.activeTab = .infiniteCanvas
         gpuCtrl.lab14Canvas.gpuBackdropEnabled = true
         gpuCtrl.canvasGPUWave.time = 1.4
-        let gpuHarness = try ZeroKitTestHarness(controller: gpuCtrl, viewportPt: CGSize(width: 960, height: 600), scale: 1.0)
+        let gpuHarness = try TestHarness(controller: gpuCtrl, viewportPt: CGSize(width: 960, height: 600), scale: 1.0)
         gpuCtrl.canvasView = gpuHarness.canvasView
         // Warmed up on canvasView.didSet -> even Frame 1 encodes cleanly under 120 Hz budget!
         let (gpuImg, _, gpuMetrics) = try gpuHarness.renderFrame()
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: gpuImg), 0.08, "Live GPU compute wave backdrop must render visible wave field behind Liquid Glass cards")
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: gpuImg), 0.08, "Live GPU compute wave backdrop must render visible wave field behind Liquid Glass cards")
         XCTAssertLessThan(gpuMetrics.cpuEncodeMs, 8.33 * Self.ciTimeScale)
 
         // 4. Wave 6 Astra hardening: extreme coordinate & negative-size JSON rejection + cancelled gesture rollback + compact phone HUD non-overlap
@@ -1209,7 +1222,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // Compact 390pt iPhone viewport must have zero overlapping HUD buttons (0 ghost clicks!)
         let phoneWB = InfiniteCanvasWhiteboardBlueprint()
-        let phoneHarness = try ZeroKitTestHarness(
+        let phoneHarness = try TestHarness(
             viewportPt: CGSize(width: 390, height: 680),
             buildScene: { ctx, vp, hov, _, foc in
                 phoneWB.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hov, focusedID: foc)
@@ -1228,7 +1241,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let editor = LargeTextEditorBlueprint(initialText: doc)
         XCTAssertEqual(editor.buffer.lineCount, 25_000)
 
-        let edHarness = try ZeroKitTestHarness(
+        let edHarness = try TestHarness(
             viewportPt: CGSize(width: 840, height: 520),
             buildScene: { ctx, vp, _, _, _ in
                 editor.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp))
@@ -1289,8 +1302,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     @MainActor
     func testWave8ZeroKitThemeTokensAndLivePaletteSwitching() throws {
         // 1. All 13 built-in presets (6 core + 7 macOS accent themes) resolve cleanly across Dark/Light & Accessibility
-        XCTAssertEqual(ZeroKitTheme.allPresets.count, 13)
-        for preset in ZeroKitTheme.allPresets {
+        XCTAssertEqual(Theme.allPresets.count, 13)
+        for preset in Theme.allPresets {
             let dark = preset.resolvePalette(isLight: false)
             let light = preset.resolvePalette(isLight: true)
             XCTAssertFalse(dark.isLight)
@@ -1301,15 +1314,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
             let accessible = preset.resolvePalette(isLight: false, reduceTransparency: true, increaseContrast: true)
             XCTAssertEqual(accessible.surface.w, 1.0, accuracy: 1e-4, "Reduce Transparency must force opaque surface on \(preset.id)")
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textPrimary, accessible.canvasBg), 7.0)
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textSecondary, accessible.canvasBg), 7.0)
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(accessible.textMuted, accessible.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(accessible.textPrimary, accessible.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(accessible.textSecondary, accessible.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(accessible.textMuted, accessible.canvasBg), 7.0)
 
             // Accessible foreground on accent must guarantee >= 4.5:1 WCAG AA contrast across every preset
             for pal in [dark, light] {
-                let fg = ZeroKitTheme.accessibleForeground(on: pal.accent)
+                let fg = Theme.accessibleForeground(on: pal.accent)
                 XCTAssertGreaterThanOrEqual(
-                    ZeroKitTheme.contrastRatio(fg, pal.accent), 4.5,
+                    Theme.contrastRatio(fg, pal.accent), 4.5,
                     "Accessible foreground on \(preset.id) (\(pal.isLight ? "light" : "dark")) accent failed 4.5:1"
                 )
             }
@@ -1317,21 +1330,21 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // High-Contrast preset must strictly satisfy WCAG AAA (>= 7.0:1) across primary, secondary & muted text in Dark & Light
         for isLight in [false, true] {
-            let hc = ZeroKitTheme.highContrast.resolvePalette(isLight: isLight)
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textPrimary, hc.canvasBg), 7.0)
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textSecondary, hc.canvasBg), 7.0)
-            XCTAssertGreaterThanOrEqual(ZeroKitTheme.contrastRatio(hc.textMuted, hc.canvasBg), 7.0)
+            let hc = Theme.highContrast.resolvePalette(isLight: isLight)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(hc.textPrimary, hc.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(hc.textSecondary, hc.canvasBg), 7.0)
+            XCTAssertGreaterThanOrEqual(Theme.contrastRatio(hc.textMuted, hc.canvasBg), 7.0)
         }
 
         // Non-finite init parameters clamp cleanly
-        let weird = ZeroKitTheme(id: "weird", displayName: "Weird", radiusScale: .nan, glassStrength: -.infinity)
+        let weird = Theme(id: "weird", displayName: "Weird", radiusScale: .nan, glassStrength: -.infinity)
         XCTAssertEqual(weird.radiusScale, 1.0)
         XCTAssertEqual(weird.glassStrength, 1.0)
 
         // 2. Setting ctx.theme INSIDE buildScene immediately updates ctx.palette & rendered pixels on Frame 1!
-        var activeTheme: ZeroKitTheme = .midnightOLED
+        var activeTheme: Theme = .midnightOLED
         var previewRadius: Float = -1
-        let harness = try ZeroKitTestHarness(
+        let harness = try TestHarness(
             viewportPt: CGSize(width: 240, height: 160),
             buildScene: { ctx, vp, _, _, _ in
                 ctx.theme = activeTheme
@@ -1344,13 +1357,13 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
         harness.canvasView.isLightMode = false
         let (oledImg, _, _) = try harness.renderFrame()
-        XCTAssertEqual(previewRadius, 20.0 * ZeroKitTheme.graphite.radiusScale, accuracy: 1e-3)
-        XCTAssertLessThan(ZeroKitPixelOracle.averageLuminance(in: oledImg), 0.01, "Midnight OLED dark canvas must render pure black")
+        XCTAssertEqual(previewRadius, 20.0 * Theme.graphite.radiusScale, accuracy: 1e-3)
+        XCTAssertLessThan(PixelOracle.averageLuminance(in: oledImg), 0.01, "Midnight OLED dark canvas must render pure black")
 
         activeTheme = .editorial
         harness.canvasView.isLightMode = true
         let (paperImg, _, _) = try harness.renderFrame()
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperImg), 0.85, "Warm Paper light canvas must render warm bright paper")
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: paperImg), 0.85, "Warm Paper light canvas must render warm bright paper")
     }
 
     @MainActor
@@ -1360,7 +1373,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(table.rows.count, 100_000)
         XCTAssertEqual(table.filteredIndices.count, 100_000)
 
-        let dtHarness = try ZeroKitTestHarness(
+        let dtHarness = try TestHarness(
             viewportPt: CGSize(width: 960, height: 560),
             buildScene: { ctx, vp, hov, _, foc in
                 ctx.theme = .graphite
@@ -1420,12 +1433,12 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 53, characters: "", charactersIgnoringModifiers: "", modifiers: []))) // Esc
         XCTAssertTrue(table.selection.isEmpty)
 
-        // 2. Blueprint #13: SettingsWindowBlueprint (desktop + compact + live ZeroKitTheme switching + controls)
+        // 2. Blueprint #13: SettingsWindowBlueprint (desktop + compact + live Theme switching + controls)
         let settings = SettingsWindowBlueprint(initialTheme: .apple)
         var switchedThemes: [String] = []
         settings.onThemeChanged = { switchedThemes.append($0.id) }
 
-        let setHarness = try ZeroKitTestHarness(
+        let setHarness = try TestHarness(
             viewportPt: CGSize(width: 880, height: 560),
             buildScene: { ctx, vp, hov, _, foc in
                 settings.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hov, focusedID: foc)
@@ -1448,7 +1461,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(paperClick.dispatched)
         setHarness.canvasView.isLightMode = true
         let (paperSetImg, _, _) = try setHarness.renderFrame()
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: paperSetImg), ZeroKitPixelOracle.averageLuminance(in: oledSetImg) + 0.5)
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: paperSetImg), PixelOracle.averageLuminance(in: oledSetImg) + 0.5)
 
         // Switch to Performance category & toggle EDR switch
         XCTAssertNil(settings.glassTintOverride, "Settings Liquid Glass Tint must follow macOS System Settings by default")
@@ -1467,7 +1480,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // Compact 390pt viewport invariants
         let compactSettings = SettingsWindowBlueprint(initialTheme: .graphite)
-        let compactHarness = try ZeroKitTestHarness(
+        let compactHarness = try TestHarness(
             viewportPt: CGSize(width: 390, height: 680),
             buildScene: { ctx, vp, hov, _, foc in
                 compactSettings.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: hov, focusedID: foc)
@@ -1481,16 +1494,16 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     @MainActor
     func testWave10InspectorOverlayAndKanbanBoardBlueprint() throws {
-        // 1. ZeroKitInspectorOverlay: toggle via ⌥⌘I, live ghost-click occlusion alert, theme cycling, clean HUD invariants
-        let inspector = ZeroKitInspectorOverlay(isEnabled: false)
+        // 1. InspectorOverlay: toggle via ⌥⌘I, live ghost-click occlusion alert, theme cycling, clean HUD invariants
+        let inspector = InspectorOverlay(isEnabled: false)
         XCTAssertTrue(inspector.handleKeyDown(KeyEvent(keyCode: 34, characters: "i", charactersIgnoringModifiers: "i", modifiers: [.command, .option])))
         XCTAssertTrue(inspector.isEnabled)
 
-        var cycledTheme: ZeroKitTheme = .apple
+        var cycledTheme: Theme = .apple
         inspector.onThemeCycle = { cycledTheme = $0 }
         var emitBlocker = true
 
-        let inspHarness = try ZeroKitTestHarness(
+        let inspHarness = try TestHarness(
             viewportPt: CGSize(width: 720, height: 460),
             buildScene: { ctx, vp, hov, _, _ in
                 ctx.theme = cycledTheme
@@ -1526,7 +1539,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let initialBacklog = board.state.columns[0].cards.count
         let initialProgress = board.state.columns[1].cards.count
 
-        let kbHarness = try ZeroKitTestHarness(
+        let kbHarness = try TestHarness(
             viewportPt: CGSize(width: 1120, height: 640),
             buildScene: { ctx, vp, hov, _, foc in
                 ctx.theme = .graphite
@@ -1580,7 +1593,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let model = SwiftUIComparisonModel()
         let ctrl = ShowcaseController(swiftUIModel: model)
         ctrl.activeTab = .blueprints
-        let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
+        let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
 
         // Every interactive blueprint inside Showcase's Blueprints Gallery passes headless invariants cleanly
         for bp in BlueprintsGalleryLab.ActiveBlueprint.allCases {
@@ -1590,7 +1603,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             XCTAssertTrue(rep.passed, "Showcase Blueprints Gallery '\(bp.rawValue)' invariants failed: \(rep.violations)")
         }
 
-        // Clicking a ZeroKitTheme swatch inside Settings live-updates ShowcaseController.activeTheme
+        // Clicking a Theme swatch inside Settings live-updates ShowcaseController.activeTheme
         ctrl.lab15Blueprints.active = .settings
         _ = try harness.renderFrame()
         XCTAssertTrue(try harness.click(id: "settings_theme_midnight_oled").dispatched)
@@ -1609,7 +1622,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(ctrl.inspectorOverlay.isEnabled)
 
         // Wave 11 Astra regressions: narrow 840pt top nav bar must not overlap utility buttons, and Inspector is suppressed under Command Palette
-        let narrowHarness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
+        let narrowHarness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
         _ = try narrowHarness.renderFrame()
         let narrowRep = try narrowHarness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
         XCTAssertTrue(narrowRep.passed, "Narrow 840pt Showcase top bar invariants failed: \(narrowRep.violations)")
@@ -1625,28 +1638,28 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     func testWave12BackdropUpstreamPrimitivesAndHosts() throws {
         // --- Part A: Pure CPU & AppKit tests (run even without a Metal GPU) ---
 
-        // 1. ZeroKitOKLab round-trip, perceptual interpolation, shiftLightness, NaN safety & concentricRadius
+        // 1. OKLab round-trip, perceptual interpolation, shiftLightness, NaN safety & concentricRadius
         let coral = SIMD3<Float>(0.92, 0.34, 0.28)
-        let roundTrip = ZeroKitOKLab.okLabToSRGB(ZeroKitOKLab.sRGBToOKLab(coral))
+        let roundTrip = OKLab.okLabToSRGB(OKLab.sRGBToOKLab(coral))
         XCTAssertEqual(roundTrip.x, coral.x, accuracy: 0.002)
         XCTAssertEqual(roundTrip.y, coral.y, accuracy: 0.002)
         XCTAssertEqual(roundTrip.z, coral.z, accuracy: 0.002)
         let blue = SIMD3<Float>(0.08, 0.32, 0.96)
         let yellow = SIMD3<Float>(0.98, 0.86, 0.14)
-        let midOKLab = ZeroKitOKLab.lerpRGB(blue, yellow, t: 0.5)
+        let midOKLab = OKLab.lerpRGB(blue, yellow, t: 0.5)
         XCTAssertTrue(midOKLab.x.isFinite && midOKLab.y.isFinite && midOKLab.z.isFinite)
-        let midRGBA = ZeroKitOKLab.lerpRGBA(SIMD4(blue, 0.2), SIMD4(yellow, 0.8), t: 0.5)
+        let midRGBA = OKLab.lerpRGBA(SIMD4(blue, 0.2), SIMD4(yellow, 0.8), t: 0.5)
         XCTAssertEqual(midRGBA.w, 0.5, accuracy: 0.001)
-        let lighter = ZeroKitOKLab.shiftLightness(SIMD4(coral, 0.9), deltaL: 0.12)
-        XCTAssertGreaterThan(ZeroKitOKLab.sRGBToOKLab(SIMD3(lighter.x, lighter.y, lighter.z)).x,
-                             ZeroKitOKLab.sRGBToOKLab(coral).x)
+        let lighter = OKLab.shiftLightness(SIMD4(coral, 0.9), deltaL: 0.12)
+        XCTAssertGreaterThan(OKLab.sRGBToOKLab(SIMD3(lighter.x, lighter.y, lighter.z)).x,
+                             OKLab.sRGBToOKLab(coral).x)
         XCTAssertEqual(lighter.w, 0.9, accuracy: 0.001)
-        let nanSafe = ZeroKitOKLab.lerpRGBA(SIMD4(.nan, 0.5, 0.5, .nan), SIMD4(1, 1, 1, 1), t: .nan)
+        let nanSafe = OKLab.lerpRGBA(SIMD4(.nan, 0.5, 0.5, .nan), SIMD4(1, 1, 1, 1), t: .nan)
         XCTAssertTrue(nanSafe.x.isFinite && nanSafe.y.isFinite && nanSafe.z.isFinite && nanSafe.w.isFinite)
 
-        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: 18, insetPt: 8, minPt: 4), 10)
-        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: 6, insetPt: 8, minPt: 4), 4)
-        XCTAssertEqual(ZeroKitTheme.concentricRadius(outerPt: .nan, insetPt: 4, minPt: 4), 4)
+        XCTAssertEqual(Theme.concentricRadius(outerPt: 18, insetPt: 8, minPt: 4), 10)
+        XCTAssertEqual(Theme.concentricRadius(outerPt: 6, insetPt: 8, minPt: 4), 4)
+        XCTAssertEqual(Theme.concentricRadius(outerPt: .nan, insetPt: 4, minPt: 4), 4)
 
         // 2. IEEE-754 binary16 decoder (x86_64 Float16 fallback) — exact across normals, subnormals, HDR, ±0, ±Inf, NaN
         XCTAssertEqual(Compositor.decodeFloat16Bits(0x0000), 0.0)
@@ -2119,24 +2132,24 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let transparent = try makeSolidP3Image(width: 64, height: 64, r: 0, g: 0, b: 0, a: 0)
 
         // Record deterministically with .ifMissing (immune to ZEROKIT_RECORD_GOLDENS=1; Astra #5)
-        let rec = try ZeroKitPixelOracle.verifyGoldenPNG(actual: red, goldenURL: goldenURL, recordPolicy: .ifMissing)
+        let rec = try PixelOracle.verifyGoldenPNG(actual: red, goldenURL: goldenURL, recordPolicy: .ifMissing)
         XCTAssertTrue(rec.recordedGolden && rec.passed)
 
         // Astra #4: aliasing diffOutputURL == goldenURL must throw instead of clobbering baseline
-        XCTAssertThrowsError(try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: goldenURL))
+        XCTAssertThrowsError(try PixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: goldenURL))
 
         // Astra #2: truncated PNG must fail integrity check instead of silently rasterizing transparent & false-passing!
         let validPNG = try Data(contentsOf: goldenURL)
         let truncatedURL = tmpDir.appendingPathComponent("truncated.png")
         try validPNG.prefix(max(16, validPNG.count - 24)).write(to: truncatedURL)
-        XCTAssertFalse(ZeroKitPixelOracle.validatePNGIntegrity(Data(validPNG.prefix(max(16, validPNG.count - 24)))))
-        XCTAssertThrowsError(try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: truncatedURL, recordPolicy: .never))
+        XCTAssertFalse(PixelOracle.validatePNGIntegrity(Data(validPNG.prefix(max(16, validPNG.count - 24)))))
+        XCTAssertThrowsError(try PixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: truncatedURL, recordPolicy: .never))
 
         // Astra #3: Display P3 heatmap red channel must round-trip cleanly > 0.98
-        let diffRes = try ZeroKitPixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: diffURL)
+        let diffRes = try PixelOracle.verifyGoldenPNG(actual: transparent, goldenURL: goldenURL, recordPolicy: .never, diffOutputURL: diffURL)
         XCTAssertFalse(diffRes.passed)
-        let heatImg = try XCTUnwrap(ZeroKitPixelOracle.decodePNG(from: Data(contentsOf: diffURL)))
-        let px = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 32, y: 32))
+        let heatImg = try XCTUnwrap(PixelOracle.decodePNG(from: Data(contentsOf: diffURL)))
+        let px = try XCTUnwrap(PixelOracle.samplePixel(in: heatImg, x: 32, y: 32))
         XCTAssertGreaterThan(px.x, 0.98, "Display P3 diff heatmap changed pixel must round-trip with R > 0.98 (got \(px))")
     }
 
@@ -2146,7 +2159,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             throw XCTSkip("No Metal GPU available for golden PNG rendering")
         }
         var accentOverride = SIMD4<Float>(0.15, 0.55, 1.0, 1.0)
-        let harness = try ZeroKitTestHarness(
+        let harness = try TestHarness(
             viewportPt: CGSize(width: 200, height: 120),
             buildScene: { ctx, vp, _, _, _ in
                 ctx.skipDefaultBackdrop = true
@@ -2185,14 +2198,14 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(fail.mismatchedPixels, 10_000)
         XCTAssertTrue(FileManager.default.fileExists(atPath: diffURL.path), "Diff heatmap PNG must be exported on failure")
         let heatData = try Data(contentsOf: diffURL)
-        let heatImg = try XCTUnwrap(ZeroKitPixelOracle.decodePNG(from: heatData))
-        let changedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 200, y: 120))
-        let unchangedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: heatImg, x: 8, y: 8))
+        let heatImg = try XCTUnwrap(PixelOracle.decodePNG(from: heatData))
+        let changedPx = try XCTUnwrap(PixelOracle.samplePixel(in: heatImg, x: 200, y: 120))
+        let unchangedPx = try XCTUnwrap(PixelOracle.samplePixel(in: heatImg, x: 8, y: 8))
         XCTAssertGreaterThan(changedPx.x, 0.98, "Changed region in Display P3 diff heatmap must highlight bright red/magenta")
         XCTAssertLessThan(unchangedPx.x, 0.25, "Unchanged background in diff heatmap must stay dimmed grayscale")
 
         // 5. Dimension mismatch detected cleanly
-        let smallHarness = try ZeroKitTestHarness(
+        let smallHarness = try TestHarness(
             viewportPt: CGSize(width: 100, height: 80),
             buildScene: { ctx, _, _, _, _ in
                 ctx.skipDefaultBackdrop = true
@@ -2246,7 +2259,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     func testWave14FormControlsBlueprintPopoverBlurAndMenuBarStarter() throws {
         // 1. Pure-ZeroKitCore FormControlsBlueprint: Dark & Light mode + transparent backdrop invariants
         let form = FormControlsBlueprint(transparentBackdrop: false)
-        let harness = try ZeroKitTestHarness(
+        let harness = try TestHarness(
             viewportPt: CGSize(width: 420, height: 520),
             buildScene: { ctx, vp, _, _, _ in
                 form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: nil)
@@ -2324,7 +2337,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         form.onOpenPopUpMenu = nil
 
         // Short-viewport bounded scrolling & auto-scroll focused footer button into view
-        let shortHarness = try ZeroKitTestHarness(
+        let shortHarness = try TestHarness(
             viewportPt: CGSize(width: 360, height: 260),
             buildScene: { ctx, vp, _, _, _ in
                 form.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: "form.btn.apply")
@@ -2340,7 +2353,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // Light mode + transparent backdrop vibrancy invariants
         form.transparentBackdrop = true
-        let lightHarness = try ZeroKitTestHarness(
+        let lightHarness = try TestHarness(
             viewportPt: CGSize(width: 360, height: 520),
             isLightMode: true,
             buildScene: { ctx, vp, _, _, _ in
@@ -2380,7 +2393,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         guard let dev = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("No Metal GPU available")
         }
-        let pool = try ZeroKitSharedPool.makeIsolated(for: dev)
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
         XCTAssertEqual(pool.poolStats().registeredCanvases, 0)
 
         let canvasA = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), sharedPool: pool)
@@ -2462,7 +2475,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             id: "rtl_row",
             axis: .horizontal,
             gap: 8,
-            padding: ZKEdgeInsets(top: 6, right: 20, bottom: 6, left: 10),
+            padding: LayoutInsets(top: 6, right: 20, bottom: 6, left: 10),
             align: .center,
             justify: .start,
             children: [
@@ -2481,7 +2494,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let rtlCol = LayoutBox(
             id: "rtl_col",
             axis: .vertical,
-            padding: ZKEdgeInsets(top: 0, right: 20, bottom: 0, left: 10),
+            padding: LayoutInsets(top: 0, right: 20, bottom: 0, left: 10),
             align: .start,
             children: [
                 LayoutBox(id: "lead", width: 60, height: 20),
@@ -2504,7 +2517,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             axis: .horizontal,
             wrap: .wrap,
             gap: .nan,
-            padding: ZKEdgeInsets(top: .infinity, right: -5, bottom: .nan, left: 4),
+            padding: LayoutInsets(top: .infinity, right: -5, bottom: .nan, left: 4),
             children: [
                 LayoutBox(id: "a", width: .nan, height: .infinity, minWidth: 20, minHeight: 16, flexGrow: .nan)
             ]
@@ -2658,7 +2671,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         for seed in seeds {
             var rng = SplitMix64(state: seed)
             let ctrl = BehavioralFuzzController()
-            let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 640, height: 420))
+            let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 640, height: 420))
             _ = try harness.renderFrame()
             var trace: [String] = []
             func ctxMsg(_ detail: String) -> String {
@@ -2715,7 +2728,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                     )
                     XCTAssertTrue(harness.canvasView.hasMarkedText(), ctxMsg("IME marked text must be active"))
 
-                case 5: // Escape via ZeroKitTestHarness.pressKey (must verify IME-first + protected modal boundary!)
+                case 5: // Escape via TestHarness.pressKey (must verify IME-first + protected modal boundary!)
                     let hadIME = ctrl.isEditorFocused && harness.canvasView.hasMarkedText()
                     let stackBefore = ctrl.overlays.stack.map(\.id)
                     let protectedTop = ctrl.overlays.topModal?.id == "protected"
@@ -2896,15 +2909,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(nestedHit.screenBoundingRectPt.width, 25.0, accuracy: 1e-3)
 
         let (scaledImg, _) = try compositor.encodeOffscreen(scene: scaleScene)
-        let insidePx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 200, y: 150))
-        let outerClippedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 180, y: 150))
-        let outsideScaledPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: scaledImg, x: 240, y: 150))
+        let insidePx = try XCTUnwrap(PixelOracle.samplePixel(in: scaledImg, x: 200, y: 150))
+        let outerClippedPx = try XCTUnwrap(PixelOracle.samplePixel(in: scaledImg, x: 180, y: 150))
+        let outsideScaledPx = try XCTUnwrap(PixelOracle.samplePixel(in: scaledImg, x: 240, y: 150))
         XCTAssertGreaterThan(insidePx.x, 0.8, "Center of 0.5x scaled red rect must render red on GPU")
         XCTAssertLessThan(outerClippedPx.x, 0.1, "Outer screen clip must clip scaled rect pixels at x=180")
         XCTAssertLessThan(outsideScaledPx.x, 0.1, "Pixels at x=240 (inside unscaled 100x100, outside 0.5x 50x50) must stay black")
 
         // 4. ZeroKitCanvasView double-click zoom guard
-        let guardHarness = try ZeroKitTestHarness(
+        let guardHarness = try TestHarness(
             viewportPt: vp,
             scale: 1.0,
             buildScene: { ctx, size, _, _, _ in
@@ -2943,7 +2956,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 1)
         ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, rgbaTexture: fastSnap, layer: .cards)
         let replayImg = try compositor.encodeOffscreen(scene: ctx.finishScene()).image
-        let snapCenter = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: replayImg, x: 200, y: 150))
+        let snapCenter = try XCTUnwrap(PixelOracle.samplePixel(in: replayImg, x: 200, y: 150))
         XCTAssertGreaterThan(snapCenter.x, 0.7, "Pass 0 snapshot must preserve outgoing page content")
         XCTAssertLessThan(snapCenter.z, 0.25, "Pass 0 snapshot must exclude .overlay / shell chrome")
 
@@ -2960,7 +2973,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.skipDefaultBackdrop = true
         ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, rgbaTexture: fallbackSnap, layer: .cards)
         let fallbackImg = try compositor.encodeOffscreen(scene: ctx.finishScene()).image
-        let fbCenter = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: fallbackImg, x: 200, y: 150))
+        let fbCenter = try XCTUnwrap(PixelOracle.samplePixel(in: fallbackImg, x: 200, y: 150))
         XCTAssertGreaterThan(fbCenter.y, 0.7, "Single-pass fallback snapshot must render Pass 0 green page accurately")
 
         // ZeroKitCanvasView convenience wrapper automatically falls back to lastScene on single-pass pages,
@@ -3014,8 +3027,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(rotScene.hitTest(pointPt: CGPoint(x: 200, y: 175))?.id, "rot_clipped_hit", "Unclipped half of rotated hit region must hit")
         XCTAssertNil(rotScene.hitTest(pointPt: CGPoint(x: 200, y: 125)), "Clipped half of rotated hit region must miss")
         let (rotImg, _) = try compositor.encodeOffscreen(scene: rotScene)
-        let rotVisiblePx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: rotImg, x: 200, y: 175))
-        let rotClippedPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: rotImg, x: 200, y: 125))
+        let rotVisiblePx = try XCTUnwrap(PixelOracle.samplePixel(in: rotImg, x: 200, y: 175))
+        let rotClippedPx = try XCTUnwrap(PixelOracle.samplePixel(in: rotImg, x: 200, y: 125))
         XCTAssertGreaterThan(rotVisiblePx.z, 0.8, "Unclipped rotated half must render cyan on GPU")
         XCTAssertLessThan(rotClippedPx.z, 0.1, "Clipped rotated half must be discarded by local-space fragment clip")
 
@@ -3061,12 +3074,12 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(bezScene.layerUI[RenderLayer.baseChrome.rawValue].count, 1, "addCubicBezier must emit 1 single analytical GPU quad (zero segment overlap beads)")
         let (bezImg, _) = try compositor.encodeOffscreen(scene: bezScene)
         // Evaluate midpoint B(0.5) = 0.125*p0 + 0.375*p1 + 0.375*p2 + 0.125*p3 = (162.5, 150) -> px (325, 300)
-        let midPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: bezImg, x: 325, y: 300))
+        let midPx = try XCTUnwrap(PixelOracle.samplePixel(in: bezImg, x: 325, y: 300))
         XCTAssertGreaterThan(midPx.x, 0.45, "Midpoint of green->amber Bezier must smoothly blend red channel")
         XCTAssertGreaterThan(midPx.y, 0.65, "Midpoint of green->amber Bezier must stay bright green/yellow")
 
         // 8. Inspector overlap avoidance + AX audit + LargeTextEditorBlueprint CJK/IME lifecycle
-        let insp = ZeroKitInspectorOverlay(isEnabled: true)
+        let insp = InspectorOverlay(isEnabled: true)
         ctx.beginFrame(viewportPt: CGSize(width: 1100, height: 700), scale: 1.0, isLightMode: false)
         ctx.registerHit(HitRegion(id: "labeled_btn", rectPt: CGRect(x: 20, y: 20, width: 80, height: 28), role: .button, label: "Save"))
         ctx.registerHit(HitRegion(id: "unlabeled_btn", rectPt: CGRect(x: 120, y: 20, width: 80, height: 28), role: .button, label: ""))
@@ -3075,7 +3088,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         _ = ctx.finishScene()
         XCTAssertFalse(insp.lastHudRectPt.intersects(perfRect), "ZeroKit Inspector HUD must never overlap Performance & Power HUD")
         XCTAssertEqual(insp.lastUnlabeledAXIDs, ["unlabeled_btn"], "Inspector AX audit must detect unlabeled interactive controls")
-        XCTAssertEqual(ZeroKitInspectorOverlay.axRoleName(for: .slider), "AXSlider")
+        XCTAssertEqual(InspectorOverlay.axRoleName(for: .slider), "AXSlider")
 
         let cjkEd = LargeTextEditorBlueprint(initialText: "hello world")
         cjkEd.setSelection(utf16Range: 6..<11) // "world"
@@ -3124,8 +3137,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(ZeroKitDebug.scaledPhysicsDelta(raw120, viewScale: 1.0 / 3.0), raw120 / 6.0, accuracy: 1e-5)
         ZeroKitDebug.animationTimeScale = 1.0
 
-        // 2. ZeroKitMorphGroup.resolve(..., seedFrom:) preserves velocity across cross-ID handoffs
-        let morph = ZeroKitMorphGroup(response: 0.30, dampingFraction: 0.86)
+        // 2. MorphGroup.resolve(..., seedFrom:) preserves velocity across cross-ID handoffs
+        let morph = MorphGroup(response: 0.30, dampingFraction: 0.86)
         morph.beginFrame()
         _ = morph.resolve(id: "src", targetRect: CGRect(x: 0, y: 20, width: 100, height: 100), targetRadiusPt: 12)
         _ = morph.resolve(id: "src", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
@@ -3146,7 +3159,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(seeded.rect.origin.x, srcFrame.rect.origin.x, accuracy: 0.05)
 
         // Compare 1 step of velocity-seeded handoff vs a zero-velocity control starting at the exact same rect
-        let ctrlMorph = ZeroKitMorphGroup(response: 0.30, dampingFraction: 0.86)
+        let ctrlMorph = MorphGroup(response: 0.30, dampingFraction: 0.86)
         ctrlMorph.snap(id: "zero_vel", to: srcFrame.rect, radiusPt: srcFrame.radiusPt)
         _ = ctrlMorph.resolve(id: "zero_vel", targetRect: CGRect(x: 400, y: 220, width: 300, height: 240), targetRadiusPt: 24)
         _ = morph.step(dt: 1.0 / 60.0)
@@ -3160,8 +3173,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(rmFrame.rect.origin.x, 500, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(morph.velocity(for: "rm_dst")).dx, 0, accuracy: 0.001)
 
-        // 3. Bidirectional multi-flight interruptible ZeroKitHeroTransition
-        let hero = ZeroKitHeroTransition(response: 0.24, dampingFraction: 0.88)
+        // 3. Bidirectional multi-flight interruptible HeroTransition
+        let hero = HeroTransition(response: 0.24, dampingFraction: 0.88)
         let srcA = CGRect(x: 20, y: 40, width: 140, height: 100)
         let srcB = CGRect(x: 200, y: 40, width: 140, height: 100)
         let dest = CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -3293,17 +3306,17 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         )
         let pocketScene = ctx.finishScene()
         let (pocketImg, _) = try compositor.encodeOffscreen(scene: pocketScene)
-        let pxOutside = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 92, y: 20))
-        let pxFeatherStart = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 106, y: 20))
-        let pxFeatherMid = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 116, y: 20))
-        let pxInside = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: pocketImg, x: 160, y: 20))
+        let pxOutside = try XCTUnwrap(PixelOracle.samplePixel(in: pocketImg, x: 92, y: 20))
+        let pxFeatherStart = try XCTUnwrap(PixelOracle.samplePixel(in: pocketImg, x: 106, y: 20))
+        let pxFeatherMid = try XCTUnwrap(PixelOracle.samplePixel(in: pocketImg, x: 116, y: 20))
+        let pxInside = try XCTUnwrap(PixelOracle.samplePixel(in: pocketImg, x: 160, y: 20))
         let luma: (SIMD4<Float>) -> Float = { 0.2126 * $0.x + 0.7152 * $0.y + 0.0722 * $0.z }
         XCTAssertGreaterThan(luma(pxOutside), 0.90, "Pixels left of leadingInsetPt must stay un-darkened")
         XCTAssertGreaterThan(luma(pxFeatherStart), luma(pxFeatherMid) + 0.08, "Feather ramp must darken smoothly from inset edge toward midpoint")
         XCTAssertGreaterThan(luma(pxFeatherMid), luma(pxInside) + 0.08, "Feather midpoint must be brighter than full pocket interior")
         XCTAssertLessThan(luma(pxInside), 0.45, "Pocket interior must be darkened by scroll-edge pocket")
 
-        // 6. GPU pixel readback: .pageTransition sits between .overlay and .shellGlassChrome, AND
+        // 6. GPU pixel readback: .menuOverlay sits between .overlay and .shellGlassChrome, AND
         //    ctx.withOrderedGroup composites overlapping Card B surface strictly ON TOP OF Card A glyphs!
         func makeSolidTexture(rgba: (UInt8, UInt8, UInt8, UInt8)) throws -> MTLTexture {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
@@ -3322,32 +3335,32 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.beginFrame(viewportPt: CGSize(width: 280, height: 200), scale: 1.0, isLightMode: false)
         ctx.skipDefaultBackdrop = true
         ctx.addRect(CGRect(x: 0, y: 0, width: 280, height: 200), fill: SIMD4<Float>(0.05, 0.05, 0.06, 1.0), layer: .baseChrome)
-        // Layer 5 (.overlay): bright red background that .pageTransition must draw ABOVE
+        // Layer 5 (.overlay): bright red background that .menuOverlay must draw ABOVE
         ctx.addRect(CGRect(x: 20, y: 20, width: 240, height: 160), fill: SIMD4<Float>(0.95, 0.08, 0.08, 1.0), layer: .overlay)
 
-        // Layer 6 (.pageTransition) with two overlapping ordered groups:
+        // Layer 6 (.menuOverlay) with two overlapping ordered groups:
         // Group 1 (Card A, dismissing): blue card + dense bright green glyphs right across the center
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: blueCardTex)
             ctx.drawText("MMMMMM", xPt: 42, yPt: 55, role: .heavy, sizePt: 44, color: SIMD4<Float>(0.0, 1.0, 0.0, 1.0))
         }
         // Group 2 (Card B, presenting on top): solid orange card overlapping Card A's green glyphs
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: orangeCardTex)
         }
-        // Collapsed rigid body inside .pageTransition must prune cleanly without corrupting ordered groups
+        // Collapsed rigid body inside .menuOverlay must prune cleanly without corrupting ordered groups
         ctx.withRigidBody(pivotPt: CGPoint(x: 100, y: 100), scale: 0.0) {
-            ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.withOrderedGroup(layer: .menuOverlay) {
                 ctx.addRect(CGRect(x: 30, y: 30, width: 200, height: 130), fill: SIMD4<Float>(1, 0, 1, 1))
             }
         }
-        // Layer 8 (.shellGlassChrome): solid cyan badge that must draw ABOVE .pageTransition
+        // Layer 7 (.shellGlassChrome): solid cyan badge that must draw ABOVE .menuOverlay
         ctx.addRect(CGRect(x: 185, y: 115, width: 40, height: 40), fill: SIMD4<Float>(0.0, 0.92, 0.98, 1.0), layer: .shellGlassChrome)
 
         let ogScene1 = ctx.finishScene()
         let ogScene2 = ctx.finishScene() // idempotency check
-        XCTAssertEqual(ogScene1.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2)
-        XCTAssertEqual(ogScene2.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2, "finishScene() must remain idempotent for ordered groups")
+        XCTAssertEqual(ogScene1.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 2)
+        XCTAssertEqual(ogScene2.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 2, "finishScene() must remain idempotent for ordered groups")
         XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.baseChrome.rawValue].isEmpty, "Layers without withOrderedGroup must stay on zero-overhead fast path")
         XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.overlay.rawValue].isEmpty)
 
@@ -3355,37 +3368,37 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         // Sample across Card A's glyph area (x=55..155, y=65..95) — EVERY pixel must be Card B orange (zero green glyph bleed!)
         for sy in stride(from: 65, through: 95, by: 6) {
             for sx in stride(from: 55, through: 155, by: 10) {
-                let p = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: ogImg, x: sx, y: sy))
+                let p = try XCTUnwrap(PixelOracle.samplePixel(in: ogImg, x: sx, y: sy))
                 XCTAssertGreaterThan(p.x, 0.85, "Card B orange must fully occlude Card A green glyphs at (\(sx),\(sy)), got \(p)")
                 XCTAssertLessThan(p.y, 0.60, "Card A bright green glyph must NOT bleed over Card B card at (\(sx),\(sy)), got \(p)")
                 XCTAssertLessThan(p.z, 0.15, "Card A blue must NOT bleed over Card B card at (\(sx),\(sy)), got \(p)")
             }
         }
-        // Sample .shellGlassChrome cyan badge at (205, 135) -> must sit ABOVE .pageTransition
-        let shellPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: ogImg, x: 205, y: 135))
-        XCTAssertLessThan(shellPx.x, 0.15, ".shellGlassChrome cyan must render above .pageTransition, got \(shellPx)")
+        // Sample .shellGlassChrome cyan badge at (205, 135) -> must sit ABOVE .menuOverlay
+        let shellPx = try XCTUnwrap(PixelOracle.samplePixel(in: ogImg, x: 205, y: 135))
+        XCTAssertLessThan(shellPx.x, 0.15, ".shellGlassChrome cyan must render above .menuOverlay, got \(shellPx)")
         XCTAssertGreaterThan(shellPx.y, 0.80)
         XCTAssertGreaterThan(shellPx.z, 0.85)
 
         // Astra P0.1 + P0.2 regressions: first nested ordered group preserves outer boundary, and
         // unrelated cross-layer groups do NOT split another layer's open ordered group!
         ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
-        ctx.drawText("A", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 0, 0, 1), layer: .pageTransition) // ungrouped prefix
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.drawText("A", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 0, 0, 1), layer: .menuOverlay) // ungrouped prefix
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 60), fill: SIMD4(0, 1, 0, 1)) // outer slice
-            ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.withOrderedGroup(layer: .menuOverlay) {
                 ctx.addRect(CGRect(x: 20, y: 20, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1)) // inner slice
             }
         }
         let nestedScene = ctx.finishScene()
-        let nestedSlices = nestedScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue]
+        let nestedSlices = nestedScene.layerOrderedGroups[RenderLayer.menuOverlay.rawValue]
         XCTAssertEqual(nestedSlices.count, 3, "Ungrouped prefix + outer + inner must produce 3 separate slices (never merge prefix with outer)")
         XCTAssertEqual(nestedSlices[0].uiRange.count, 0)
         XCTAssertEqual(nestedSlices[1].uiRange, 0..<1)
         XCTAssertEqual(nestedSlices[2].uiRange, 1..<2)
 
         ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.drawText("T", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 1, 1, 1))
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.addRect(CGRect(x: 0, y: 0, width: 10, height: 10), fill: SIMD4(1, 0, 0, 1))
@@ -3393,7 +3406,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1))
         }
         let crossLayerScene = ctx.finishScene()
-        XCTAssertEqual(crossLayerScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 1, "Unrelated .overlay group must NOT split open .pageTransition group")
+        XCTAssertEqual(crossLayerScene.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 1, "Unrelated .overlay group must NOT split open .menuOverlay group")
 
         // Pre-existing P0 regression: passing a geometry-released RenderScene to encodeOffscreen throws cleanly instead of trapping OOB
         var released = ogScene1
@@ -3401,7 +3414,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertThrowsError(try compositor.encodeOffscreen(scene: released))
 
         // Wave 17b: withCardTransform focalPx parity (5.2 / 900.0 + maxTiltRad 0.085),
-        // ZeroKitHeroTransition reverseInPlace / recatchForward, addCard skipMediaFade + clock-epoch guard + tint.w,
+        // HeroTransition reverseInPlace / recatchForward, addCard skipMediaFade + clock-epoch guard + tint.w,
         // and ZeroKitBackdropBlurView live-resize lifecycle.
         ctx.beginFrame(viewportPt: CGSize(width: 400, height: 300), scale: 2.0, isLightMode: false)
         var capturedFocal: Float = 0
@@ -3413,7 +3426,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(capturedFocal, 1800.0, accuracy: 0.01, "withCardTransform focalPx must match cardSurfaceVertex max(5.2 * halfMax, 900 * scale)")
         XCTAssertEqual(capturedTiltX, 0.085, accuracy: 0.0001, "withCardTransform default maxTiltRad must match addCard (0.085)")
 
-        // reverseInPlace & recatchForward on ZeroKitHeroTransition
+        // reverseInPlace & recatchForward on HeroTransition
         hero.reset()
         hero.present(id: "revCard", fromRect: srcA, toRect: dest)
         for _ in 0..<6 { _ = hero.step(dt: 1.0 / 120.0) }
@@ -3451,7 +3464,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             layer: .cards
         )
         let (phImg, _) = try compositor.encodeOffscreen(scene: ctx.finishScene())
-        let phPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: phImg, x: 60, y: 60))
+        let phPx = try XCTUnwrap(PixelOracle.samplePixel(in: phImg, x: 60, y: 60))
         XCTAssertGreaterThan(phPx.x, 0.65, "addCard must honor tint.w=0.25 over white background (~0.75 gray), got \(phPx)")
         XCTAssertLessThan(phPx.x, 0.85, "addCard tint.w=0.25 must still darken white background, got \(phPx)")
 
@@ -3634,7 +3647,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(ambLog[1]["errorCode"] as? String, RenderScene.AgentRefusalCode.targetCovered.rawValue)
         XCTAssertEqual(ambLog[2]["errorCode"] as? String, RenderScene.AgentRefusalCode.targetCovered.rawValue)
 
-        let ambHarness = try ZeroKitTestHarness(controller: ambCtrl, viewportPt: CGSize(width: 640, height: 420))
+        let ambHarness = try TestHarness(controller: ambCtrl, viewportPt: CGSize(width: 640, height: 420))
         _ = try ambHarness.renderFrame()
         let dupClick = try ambHarness.click(id: "dup_btn")
         XCTAssertFalse(dupClick.dispatched)
@@ -3764,7 +3777,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
     func testWave19IndexedPieceBufferCorrectnessCPU() throws {
         var ref = "Line 0\nLine 1\nLine 2\nLine 3\n"
-        let buf = ZeroKitTextBuffer(ref)
+        let buf = TextBuffer(ref)
         var rng: UInt64 = 0x5EED_0400_C0DE
         func nextRand(_ bound: Int) -> Int {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
@@ -3813,12 +3826,12 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(buf.fullString(), ref)
 
         // Surrogate-pair empty-range safety & CRLF single-grapheme handling
-        let uniBuf = ZeroKitTextBuffer("A😀B")
+        let uniBuf = TextBuffer("A😀B")
         uniBuf.delete(utf16Range: 2..<2)
         XCTAssertEqual(uniBuf.fullString(), "A😀B", "Empty range inside surrogate pair must not delete emoji")
         uniBuf.replace(utf16Range: 2..<2, with: "X")
         XCTAssertEqual(uniBuf.fullString(), "AX😀B", "Empty replacement inside surrogate pair must insert at scalar boundary without deleting emoji")
-        let crlfBuf = ZeroKitTextBuffer("hello\r\nworld")
+        let crlfBuf = TextBuffer("hello\r\nworld")
         XCTAssertEqual(crlfBuf.lineText(forLine: 0), "hello", "lineText must strip trailing CR in CRLF files")
         XCTAssertEqual(crlfBuf.previousGraphemeBoundary(beforeUTF16: 7), 5, "Backward grapheme step after CRLF must step over both CR and LF")
     }
@@ -3850,14 +3863,14 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(solidScene.allowFastSolidUIPath)
         let (solidImg, solidMetrics) = try comp.encodeOffscreen(scene: solidScene)
         XCTAssertGreaterThan(solidMetrics.drawCalls, 0)
-        let centerPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: solidImg, x: 140, y: 100))
+        let centerPx = try XCTUnwrap(PixelOracle.samplePixel(in: solidImg, x: 140, y: 100))
         XCTAssertGreaterThan(centerPx.z, 0.7, "Specialized uiSolidFragment must render accurate solid blue fill, got \(centerPx)")
 
         // Verify exact framebuffer parity between specialized uiSolidFragment and general uiSurfaceFragment
         var generalScene = solidScene
         generalScene.allowFastSolidUIPath = false
         let (generalImg, _) = try comp.encodeOffscreen(scene: generalScene)
-        let parity = ZeroKitPixelOracle.diffImages(
+        let parity = PixelOracle.diffImages(
             reference: solidImg,
             actual: generalImg,
             channelTolerance: 1,
@@ -3879,7 +3892,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         }
         """
         let preLib = try device.makeLibrary(source: preLibSrc, options: nil)
-        let effect = try ZeroKitShaderEffect(device: device, library: preLib, fragmentFunction: "precompiledTint", blendMode: .opaque)
+        let effect = try ShaderEffect(device: device, library: preLib, fragmentFunction: "precompiledTint", blendMode: .opaque)
         let fxPixels = try effect.encodeOffscreenFloat32(commandQueue: comp.commandQueue, width: 8, height: 8, uniforms: SIMD4<Float>.zero)
         XCTAssertEqual(fxPixels[0].x, 0.25, accuracy: 0.01)
         XCTAssertEqual(fxPixels[0].y, 0.75, accuracy: 0.01)
@@ -3887,12 +3900,12 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         let emptyArchive = try device.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())
         XCTAssertThrowsError(
-            try ZeroKitComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble", binaryArchive: emptyArchive, strictBinaryArchive: true),
+            try ComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble", binaryArchive: emptyArchive, strictBinaryArchive: true),
             "strictBinaryArchive: true must throw on binary archive miss"
         )
 
-        let kernel = try ZeroKitComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble")
-        let storage = try ZeroKitStorageBuffer<Float>(device: device, elements: [1.5, 3.0, 4.5, 6.0])
+        let kernel = try ComputeKernel(device: device, library: preLib, kernelFunction: "precompiledDouble")
+        let storage = try StorageBuffer<Float>(device: device, elements: [1.5, 3.0, 4.5, 6.0])
         try kernel.runSync1D(commandQueue: comp.commandQueue, count: 4, buffers: [storage.buffer])
         XCTAssertEqual(storage.snapshot(), [3.0, 6.0, 9.0, 12.0])
 
@@ -3908,23 +3921,23 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let roundedPS = CTFontCopyPostScriptName(roundedFont) as String
         XCTAssertTrue(roundedPS.localizedCaseInsensitiveContains("Rounded"), "Expected real SF Pro Rounded face, got \(roundedPS)")
 
-        let tabDesc = ZeroKitFontDescriptor.system(weight: 0.0, design: .default, tabularDigits: true)
+        let tabDesc = FontDescriptor.system(weight: 0.0, design: .default, tabularDigits: true)
         let w1111 = comp.atlas.measureWidth(text: "1111", descriptor: tabDesc, sizePt: 16)
         let w8888 = comp.atlas.measureWidth(text: "8888", descriptor: tabDesc, sizePt: 16)
         XCTAssertEqual(w1111, w8888, accuracy: 0.5, "Tabular digits must align 1111 and 8888 to equal width")
 
         // RTL attributed layout must honor CTFrameGetLineOrigins (right-aligned inside 280pt box)
-        let rtlRich = ZeroKitAttributedText([
-            ZeroKitTextSpan("שלום", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1), linkID: "rtl_link")
+        let rtlRich = AttributedText([
+            TextSpan("שלום", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1), linkID: "rtl_link")
         ])
         let rtlLayout = comp.atlas.layoutAttributedText(rtlRich, maxWidthPt: 280, scale: 2.0, isRTL: true)
         XCTAssertEqual(rtlLayout.links.count, 1)
         XCTAssertGreaterThan(rtlLayout.links[0].rectPt.minX, 150, "RTL attributed paragraph must apply CoreText line origin X, got \(rtlLayout.links[0].rectPt)")
 
-        let rich = ZeroKitAttributedText([
-            ZeroKitTextSpan("Hello ", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1)),
-            ZeroKitTextSpan("Metal", font: .system(weight: 0.4, design: .rounded), sizePt: 14, color: SIMD4(0.3, 0.7, 1, 1), underline: true, linkID: "link_metal"),
-            ZeroKitTextSpan(" `code`", font: .system(design: .monospaced), sizePt: 13, color: SIMD4(0.9, 0.9, 0.6, 1), backgroundColor: SIMD4(1, 1, 1, 0.14))
+        let rich = AttributedText([
+            TextSpan("Hello ", font: .system(weight: 0.0), sizePt: 14, color: SIMD4(1, 1, 1, 1)),
+            TextSpan("Metal", font: .system(weight: 0.4, design: .rounded), sizePt: 14, color: SIMD4(0.3, 0.7, 1, 1), underline: true, linkID: "link_metal"),
+            TextSpan(" `code`", font: .system(design: .monospaced), sizePt: 13, color: SIMD4(0.9, 0.9, 0.6, 1), backgroundColor: SIMD4(1, 1, 1, 0.14))
         ])
         ctx.beginFrame(viewportPt: CGSize(width: 320, height: 140), scale: 2.0, isLightMode: false, time: 0)
         ctx.skipDefaultBackdrop = true
@@ -3964,7 +3977,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         }
 
         final class DemoUnifiedController: ZeroKitSceneController {
-            let state = ZeroKitControlStateStore()
+            let state = ControlStateStore()
             var toggled = false
             var sliderVal: Float = 0.45
             var segIndex = 0
@@ -3989,15 +4002,15 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                         LayoutBox(id: "tf", height: 32)
                     ])
                 ])
-                let scope = ZeroKitLayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
-                ZeroKitComponents.drawCard(into: ctx, rectPt: scope.rect("card"), layer: .baseChrome)
-                ZeroKitComponents.drawButton(into: ctx, id: "w20_btn", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("btn"), variant: .primary, isHovered: input.hoveredID == "w20_btn", layer: .baseChrome)
-                ZeroKitComponents.drawSwitch(into: ctx, state: state, id: "w20_sw", label: "EDR Headroom", isOn: toggled, rectPt: scope.rect("sw"), layer: .baseChrome)
-                ZeroKitComponents.drawSlider(into: ctx, id: "w20_sl", label: "Blur Radius", value: sliderVal, rectPt: scope.rect("sl"), layer: .baseChrome)
-                ZeroKitComponents.drawSegmented(into: ctx, state: state, id: "w20_seg", options: ["Auto", "Dark", "Light"], selectedIndex: segIndex, rectPt: scope.rect("seg"), hoveredID: input.hoveredID, layer: .baseChrome)
-                ZeroKitComponents.drawPopUp(into: ctx, id: "w20_pop", title: "GPU", selectedValue: "Apple Silicon", rectPt: scope.rect("pop"), layer: .baseChrome)
-                ZeroKitComponents.drawTextField(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
-                _ = ZeroKitComponents.drawDisclosure(
+                let scope = LayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
+                Components.drawCard(into: ctx, rectPt: scope.rect("card"), layer: .baseChrome)
+                Components.drawButton(into: ctx, id: "w20_btn", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("btn"), variant: .primary, isHovered: input.hoveredID == "w20_btn", layer: .baseChrome)
+                Components.drawSwitch(into: ctx, state: state, id: "w20_sw", label: "EDR Headroom", isOn: toggled, rectPt: scope.rect("sw"), layer: .baseChrome)
+                Components.drawSlider(into: ctx, id: "w20_sl", label: "Blur Radius", value: sliderVal, rectPt: scope.rect("sl"), layer: .baseChrome)
+                Components.drawSegmented(into: ctx, state: state, id: "w20_seg", options: ["Auto", "Dark", "Light"], selectedIndex: segIndex, rectPt: scope.rect("seg"), hoveredID: input.hoveredID, layer: .baseChrome)
+                Components.drawPopUp(into: ctx, id: "w20_pop", title: "GPU", selectedValue: "Apple Silicon", rectPt: scope.rect("pop"), layer: .baseChrome)
+                Components.drawTextField(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
+                _ = Components.drawDisclosure(
                     into: ctx,
                     state: state,
                     id: "w20_disc",
@@ -4029,10 +4042,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         let unified = DemoUnifiedController()
         let adapter = ZeroKitMacSceneControllerAdapter(unified)
-        let harness = try ZeroKitTestHarness(controller: adapter, viewportPt: CGSize(width: 720, height: 420))
+        let harness = try TestHarness(controller: adapter, viewportPt: CGSize(width: 720, height: 420))
         let (img, scene, _) = try harness.renderFrame()
         let report = try harness.auditInvariants()
-        XCTAssertTrue(report.passed, "ZeroKitComponents scene must pass all invariants: \(report.violations)")
+        XCTAssertTrue(report.passed, "Components scene must pass all invariants: \(report.violations)")
         XCTAssertTrue(ZeroKitAgentInspect.verifyNonBlankFramebuffer(img).passed)
         XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_btn" && $0.role == .button })
         XCTAssertNotNil(scene.hitRegions.first { $0.id == "w20_sw" && $0.role == .toggle })
@@ -4063,10 +4076,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         } else {
             XCTAssertGreaterThan(steppedFrames, 5, "Toggling switch & disclosure must animate over multiple frames before settling")
         }
-        XCTAssertFalse(stillMoving, "ZeroKitControlStateStore springs must settle cleanly to 0 Hz idle")
+        XCTAssertFalse(stillMoving, "ControlStateStore springs must settle cleanly to 0 Hz idle")
 
         // Deterministic Reduce-Motion=false spring verification independent of host OS accessibility settings
-        let detStore = ZeroKitControlStateStore()
+        let detStore = ControlStateStore()
         _ = detStore.spring(id: "det_sw", target: 0, reduceMotion: false)
         _ = detStore.spring(id: "det_sw", target: 1, reduceMotion: false)
         var detFrames = 0
@@ -4076,8 +4089,8 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             detMoving = detStore.step(dt: 1.0 / 120.0)
             if !detMoving { break }
         }
-        XCTAssertGreaterThan(detFrames, 5, "ZeroKitControlStateStore must animate over multiple frames when reduceMotion=false")
-        XCTAssertFalse(detMoving, "ZeroKitControlStateStore must settle cleanly to 0 Hz idle")
+        XCTAssertGreaterThan(detFrames, 5, "ControlStateStore must animate over multiple frames when reduceMotion=false")
+        XCTAssertFalse(detMoving, "ControlStateStore must settle cleanly to 0 Hz idle")
     }
 
     func testWave21FrameTimingRingExactMissedVSyncAccounting() {
@@ -4179,7 +4192,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctrl.activeTab = .blueprints
         XCTAssertEqual(ctrl.lab15Blueprints.active, .components, "Blueprints gallery should open on Components & Type by default")
 
-        let harness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
+        let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 820))
         let (darkImg, scene, _) = try harness.renderFrame()
         let darkRep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
         XCTAssertTrue(darkRep.passed, "ComponentsGalleryBlueprint Dark Mode invariants failed: \(darkRep.violations)")
@@ -4198,7 +4211,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         }
 
         // Verify non-standard intermediate weights (e.g. 0.10) resolve genuine New York serif via MacFontResolver
-        let intermediateSerif = ZeroKitFontDescriptor.system(weight: 0.10, design: .serif).makeCTFont(sizePt: 15)
+        let intermediateSerif = FontDescriptor.system(weight: 0.10, design: .serif).makeCTFont(sizePt: 15)
         let intermediateSerifFamily = CTFontCopyFamilyName(intermediateSerif) as String
         XCTAssertTrue(
             intermediateSerifFamily.localizedCaseInsensitiveContains("New York")
@@ -4249,9 +4262,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let (lightImg, _, _) = try harness.renderFrame()
         let lightRep = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
         XCTAssertTrue(lightRep.passed, "ComponentsGalleryBlueprint Light Mode invariants failed: \(lightRep.violations)")
-        XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: lightImg), ZeroKitPixelOracle.averageLuminance(in: darkImg) + 0.35)
+        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: lightImg), PixelOracle.averageLuminance(in: darkImg) + 0.35)
 
-        let narrowHarness = try ZeroKitTestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
+        let narrowHarness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 840, height: 640))
         _ = try narrowHarness.renderFrame()
         let narrowRep = try narrowHarness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
         XCTAssertTrue(narrowRep.passed, "ComponentsGalleryBlueprint narrow 840pt invariants failed: \(narrowRep.violations)")
@@ -4344,8 +4357,8 @@ private final class MinimalWave18InspectController: ZeroKitPageController {
 
 @MainActor
 private final class BehavioralFuzzController: ZeroKitPageController {
-    var overlays = ZeroKitOverlayManager()
-    let shortcuts = ZeroKitShortcutRouter()
+    var overlays = OverlayManager()
+    let shortcuts = ShortcutRouter()
     var editor = TextEditorState(text: "hello")
     var isEditorFocused: Bool = false
     var lastPreCompositionText: String = "hello"

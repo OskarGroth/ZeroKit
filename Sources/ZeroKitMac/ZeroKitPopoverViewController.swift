@@ -43,8 +43,8 @@ open class ZeroKitPopoverViewController: NSViewController {
     /// Optional callback invoked when `requestDismiss()` is called (e.g. close the owning `NSPopover`).
     public var onRequestDismiss: (() -> Void)?
 
-    /// Optional shared GPU pool (`ZeroKitSharedPool`) so popovers reuse the main window's `GlyphAtlas`, PSOs, and `TexturePool`.
-    public let sharedPool: ZeroKitSharedPool?
+    /// Optional shared GPU pool (`CompositorSharedResources`) so popovers reuse the main window's `GlyphAtlas`, PSOs, and `TexturePool`.
+    public let sharedPool: CompositorSharedResources?
 
     /// Optional factory to supply a custom-configured `ZeroKitCanvasView` (e.g. with domain shaders / `CompositorRenderHooks`).
     private let canvasFactory: ((NSRect) throws -> ZeroKitCanvasView)?
@@ -59,7 +59,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         behindWindowMode: ZeroKitBehindWindowMode = .transparentOverlay,
         hostingPopover: NSPopover? = nil,
         backdropBlurView: ZeroKitBackdropBlurView? = nil,
-        sharedPool: ZeroKitSharedPool? = nil,
+        sharedPool: CompositorSharedResources? = nil,
         canvasFactory: ((NSRect) throws -> ZeroKitCanvasView)? = nil,
         onPreferredContentSizeChanged: ((NSSize) -> Void)? = nil,
         onRequestDismiss: (() -> Void)? = nil

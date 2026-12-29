@@ -72,7 +72,7 @@ extension ZeroKitCLI {
         }
         if useRemote, let sem = parseSemver(remoteRef) {
             if sem.major == 0 && sem.minor < 2 {
-                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 0.2.0 (or --ref main) for ZeroKitTheme, ZeroKitInspectorOverlay & ZeroKitTestKit.\n", stderr)
+                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 0.2.0 (or --ref main) for Theme, InspectorOverlay & ZeroKitTestKit.\n", stderr)
                 return 2
             }
         }
@@ -760,8 +760,8 @@ extension ZeroKitCLI {
                 @MainActor
                 final class AppController: ZeroKitPageController {
                     let gallery = ComponentsGalleryBlueprint()
-                    let inspector = ZeroKitInspectorOverlay()
-                    var activeTheme: ZeroKitTheme = \(themeExpr)
+                    let inspector = InspectorOverlay()
+                    var activeTheme: Theme = \(themeExpr)
                     weak var canvasView: ZeroKitCanvasView?
 
                     init() {
@@ -829,8 +829,8 @@ extension ZeroKitCLI {
                 @MainActor
                 final class AppController: NSObject, ZeroKitPageController {
                     let form = FormControlsBlueprint()
-                    let inspector = ZeroKitInspectorOverlay()
-                    var activeTheme: ZeroKitTheme = \(themeExpr)
+                    let inspector = InspectorOverlay()
+                    var activeTheme: Theme = \(themeExpr)
                     weak var canvasView: ZeroKitCanvasView?
 
                     override init() {
@@ -901,8 +901,8 @@ extension ZeroKitCLI {
                 \(bpNote)@MainActor
                 final class AppController: ZeroKitPageController {
                     weak var canvasView: ZeroKitCanvasView?
-                    var activeTheme: ZeroKitTheme = \(themeExpr)
-                    let inspector = ZeroKitInspectorOverlay()
+                    var activeTheme: Theme = \(themeExpr)
+                    let inspector = InspectorOverlay()
                     var counter: Int = 0
 
                     init() {
@@ -924,7 +924,7 @@ extension ZeroKitCLI {
 
                         let btn = CGRect(x: card.minX + 24, y: card.minY + 112, width: 148, height: 36)
                         let btnR = ctx.themeRadius(10)
-                        let btnInk = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                        let btnInk = Theme.accessibleForeground(on: ctx.palette.accent)
                         ctx.addRect(btn, radiusPt: btnR, fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
                         ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
                         ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
@@ -954,8 +954,8 @@ extension ZeroKitCLI {
                     @MainActor
                     final class MenuBarPopoverController: NSObject, ZeroKitPageController {
                         let form = FormControlsBlueprint(transparentBackdrop: true)
-                        let inspector = ZeroKitInspectorOverlay()
-                        var activeTheme: ZeroKitTheme = \(themeExpr)
+                        let inspector = InspectorOverlay()
+                        var activeTheme: Theme = \(themeExpr)
                         weak var popoverVC: ZeroKitPopoverViewController?
 
                         override init() {
@@ -1035,8 +1035,8 @@ extension ZeroKitCLI {
                     menubarControllerBody = """
                     \(bpNote)@MainActor
                     final class MenuBarPopoverController: ZeroKitPageController {
-                        let inspector = ZeroKitInspectorOverlay()
-                        var activeTheme: ZeroKitTheme = \(themeExpr)
+                        let inspector = InspectorOverlay()
+                        var activeTheme: Theme = \(themeExpr)
                         weak var popoverVC: ZeroKitPopoverViewController?
                         var counter: Int = 0
 
@@ -1057,7 +1057,7 @@ extension ZeroKitCLI {
                             ctx.drawText(\(swiftStringLiteral(appName)), xPt: 18, yPt: 18, role: .semibold, sizePt: 16, color: ink.color, layer: .baseChrome, vibrancy: ink.vibrancy)
                             ctx.drawText("120 Hz Metal Menu Bar Popover · Clicks: \\(counter)", xPt: 18, yPt: 42, role: .regular, sizePt: 12, color: sec.color, layer: .baseChrome, vibrancy: sec.vibrancy)
                             let btn = CGRect(x: 18, y: 76, width: 140, height: 32)
-                            let btnInk = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                            let btnInk = Theme.accessibleForeground(on: ctx.palette.accent)
                             ctx.addRect(btn, radiusPt: ctx.themeRadius(8), fill: ctx.palette.accent, layer: .baseChrome)
                             ctx.drawText("Increment", xPt: Float(btn.minX + 34), yPt: Float(btn.minY + 8), role: .semibold, sizePt: 12.5, color: btnInk, layer: .baseChrome)
                             ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment", isFocused: focusedID == "btn_inc", cursor: .pointingHand))
@@ -1230,7 +1230,7 @@ extension ZeroKitCLI {
 
             /// Pure-`ZeroKitCore` shared scene module compiled on both macOS and iOS (zero AppKit/UIKit/SwiftUI).
             public final class \(appName)SharedScene {
-                public var activeTheme: ZeroKitTheme = \(themeExpr)
+                public var activeTheme: Theme = \(themeExpr)
                 public var counter: Int = 0
 
                 public init() {}
@@ -1246,7 +1246,7 @@ extension ZeroKitCLI {
                     ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
 
                     let btn = CGRect(x: card.minX + 22, y: card.minY + 110, width: 148, height: 36)
-                    let btnInk = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                    let btnInk = Theme.accessibleForeground(on: ctx.palette.accent)
                     ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
                     ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
                     ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
@@ -1464,7 +1464,7 @@ extension ZeroKitCLI {
                         ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
                         ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
                         let btn = CGRect(x: card.minX + 20, y: card.minY + 104, width: 148, height: 38)
-                        let ink = ZeroKitTheme.accessibleForeground(on: ctx.palette.accent)
+                        let ink = Theme.accessibleForeground(on: ctx.palette.accent)
                         ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, layer: .glassChrome)
                         ctx.drawText("Increment", xPt: Float(btn.minX + 36), yPt: Float(btn.minY + 10), role: .semibold, sizePt: 13, color: ink, layer: .glassChrome)
                         ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
@@ -1528,7 +1528,7 @@ extension ZeroKitCLI {
                 @MainActor
                 func testAppControllerHeadlessRenderInvariantsAndInteraction() throws {
                     \(testControllerInit)
-                    let harness = try ZeroKitTestHarness(
+                    let harness = try TestHarness(
                         controller: controller,
                         viewportPt: \(testViewportSize)
                     )
@@ -1537,7 +1537,7 @@ extension ZeroKitCLI {
                     let report = try harness.auditInvariants()
                     XCTAssertTrue(report.passed, "Invariant violations: \\(report.violations)")
                     XCTAssertLessThan(metrics.cpuEncodeMs, 8.33)
-                    XCTAssertGreaterThan(ZeroKitPixelOracle.averageLuminance(in: img), 0.001)
+                    XCTAssertGreaterThan(PixelOracle.averageLuminance(in: img), 0.001)
 
                     // Exercise a real interactive HitRegion emitted by the generated controller
                     let firstInteractive = try XCTUnwrap(
@@ -1579,7 +1579,7 @@ extension ZeroKitCLI {
             - **Project manifest:** `zerokit.json` tracks installed blueprints + SHA-256 hashes.
             - **Add copy-and-own blueprints:** `\(cliPrefix) add <slug...>` (auto-uses `blueprintsDir` from `zerokit.json`)
             - **Diff customized blueprints vs upstream:** `\(cliPrefix) diff`
-            - **Live Metal DevTools:** Press `⌥⌘I` (`ZeroKitInspectorOverlay`) for hit-region wireframes & ghost-click alerts.
+            - **Live Metal DevTools:** Press `⌥⌘I` (`InspectorOverlay`) for hit-region wireframes & ghost-click alerts.
             - **AI Headless Inspection:** `swift run \(appName) --agent-inspect --assert-invariants`
             - **Verify headless invariants:** `swift test` (exercises real `AppController`, 0 ghost clicks, VoiceOver AX, <= 8.33 ms 120 Hz encode).
             """

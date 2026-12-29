@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import UniformTypeIdentifiers
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import ZeroKitMac
 import simd

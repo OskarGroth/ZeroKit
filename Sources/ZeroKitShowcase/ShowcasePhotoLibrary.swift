@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import MetalKit
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 
 /// Shared curated photography library loaded from `Bundle.module` (or `.app` bundle `Resources/Photos`).

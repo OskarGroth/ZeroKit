@@ -5,7 +5,7 @@ import ImageIO
 import Metal
 import SwiftUI
 import UniformTypeIdentifiers
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitShowcaseKit
@@ -804,7 +804,7 @@ private func runAXSelfVerification() throws {
         fputs("FAIL: AXTextArea text protocol mismatch (chars=\(charCount), prefix='\(prefix)')\n", stderr)
         exit(1)
     }
-    let totalViews = canvas.totalWindowNSViewCount()
+    let totalViews = ProcessTelemetry.totalWindowNSViewCount(for: canvas.window)
     guard totalViews == 1 else {
         fputs("FAIL: Expected exactly 1 window NSView, found \(totalViews)\n", stderr)
         exit(1)

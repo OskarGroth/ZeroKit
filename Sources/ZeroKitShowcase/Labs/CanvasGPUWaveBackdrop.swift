@@ -1,13 +1,13 @@
 import CoreGraphics
 import Foundation
 import Metal
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Live 120 Hz Metal GPU compute wave/caustic backdrop for the Infinite Canvas lab.
 ///
-/// Demonstrates `ZeroKitComputeKernel` (2D compute shader writing a `.rgba16Float` field texture)
-/// paired with `ZeroKitShaderEffect` (explicit full-bleed fragment pass) inside `CompositorRenderHooks.background`,
+/// Demonstrates `ComputeKernel` (2D compute shader writing a `.rgba16Float` field texture)
+/// paired with `ShaderEffect` (explicit full-bleed fragment pass) inside `CompositorRenderHooks.background`,
 /// refracted in real time through the Canvas's floating Liquid Glass cards and toolbars.
 ///
 /// Resources are keyed by `device.registryID` so reattaching a controller to a different `MTLDevice`
@@ -26,8 +26,8 @@ public final class CanvasGPUWaveBackdrop {
     }
 
     private var cachedDeviceID: UInt64?
-    private var computeKernel: ZeroKitComputeKernel?
-    private var blitEffect: ZeroKitShaderEffect?
+    private var computeKernel: ComputeKernel?
+    private var blitEffect: ShaderEffect?
     private var fieldTexture: MTLTexture?
 
     public var time: Float = 0
@@ -112,8 +112,8 @@ public final class CanvasGPUWaveBackdrop {
         """
 
         do {
-            let k = try ZeroKitComputeKernel(device: device, mslSource: computeMSL, kernelFunction: "canvasWaveField")
-            let b = try ZeroKitShaderEffect(device: device, mslSource: blitMSL, fragmentFunction: "canvasWaveBlit", blendMode: .opaque)
+            let k = try ComputeKernel(device: device, mslSource: computeMSL, kernelFunction: "canvasWaveField")
+            let b = try ShaderEffect(device: device, mslSource: blitMSL, fragmentFunction: "canvasWaveBlit", blendMode: .opaque)
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 256, height: 160, mipmapped: false)
             desc.usage = [.shaderWrite, .shaderRead]
             desc.storageMode = .private

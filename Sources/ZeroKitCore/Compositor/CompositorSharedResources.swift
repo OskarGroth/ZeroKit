@@ -214,10 +214,14 @@ public final class FrameTimingRing {
 }
 
 public struct PerfMetrics: Sendable {
+    public var submissionID: UInt64 = 0
     public var cpuEncodeMs: Double = 0
     public var gpuExecMs: Double = 0
     public var drawableWaitMs: Double = 0
     public var gpuTimingValid: Bool = false
+    /// Most recently completed GPU command buffer execution time (may belong to an earlier `lastCompletedGpuSubmissionID`).
+    public var lastCompletedGpuMs: Double = 0
+    public var lastCompletedGpuSubmissionID: UInt64 = 0
     public var drawCalls: Int = 0
     public var uiInstances: Int = 0
     public var cardCount: Int = 0
@@ -234,10 +238,13 @@ public struct PerfMetrics: Sendable {
     public var idlePurgeCount: Int = 0
 
     public init(
+        submissionID: UInt64 = 0,
         cpuEncodeMs: Double = 0,
         gpuExecMs: Double = 0,
         drawableWaitMs: Double = 0,
         gpuTimingValid: Bool = false,
+        lastCompletedGpuMs: Double = 0,
+        lastCompletedGpuSubmissionID: UInt64 = 0,
         drawCalls: Int = 0,
         uiInstances: Int = 0,
         cardCount: Int = 0,
@@ -253,10 +260,13 @@ public struct PerfMetrics: Sendable {
         psoArchiveLoaded: Bool = false,
         idlePurgeCount: Int = 0
     ) {
+        self.submissionID = submissionID
         self.cpuEncodeMs = cpuEncodeMs
         self.gpuExecMs = gpuExecMs
         self.drawableWaitMs = drawableWaitMs
         self.gpuTimingValid = gpuTimingValid
+        self.lastCompletedGpuMs = lastCompletedGpuMs
+        self.lastCompletedGpuSubmissionID = lastCompletedGpuSubmissionID
         self.drawCalls = drawCalls
         self.uiInstances = uiInstances
         self.cardCount = cardCount
@@ -571,9 +581,8 @@ public struct CompositorRenderHooks {
 
 /// Ergonomic alias for sharing one `GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, binary archive,
 /// and `TexturePool` across multiple windows, sheets, and popovers.
-public typealias ZeroKitSharedPool = CompositorSharedResources
 
-/// Live snapshot of multi-window GPU resource sharing health across a `ZeroKitSharedPool`.
+/// Live snapshot of multi-window GPU resource sharing health across a `CompositorSharedResources`.
 public struct CompositorPoolStats: Sendable, Equatable {
     public let registeredCanvases: Int
     public let activeCanvases: Int
@@ -583,7 +592,6 @@ public struct CompositorPoolStats: Sendable, Equatable {
 }
 
 /// Compatibility alias for `CompositorPoolStats`.
-public typealias ZeroKitPoolStats = CompositorPoolStats
 
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
 /// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.
@@ -624,7 +632,7 @@ public final class CompositorSharedResources {
     }
 
     /// Registers a process-wide default shader library override (pass `nil` to restore pure `ZeroKitCore` shaders).
-    public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
+    @_spi(ZeroKitGPU) public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
         lock.lock()
         defaultShaderOverride = override
         lock.unlock()
@@ -672,14 +680,14 @@ public final class CompositorSharedResources {
     }
 
     /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
-    public func poolStats() -> ZeroKitPoolStats {
+    public func poolStats() -> CompositorPoolStats {
         psoLock.lock()
         let reg = registeredCompositorIDs.count
         let act = activeCompositorIDs.count
         let vol = _isAtlasVolatile
         let texPool = _sharedTexturePool
         psoLock.unlock()
-        return ZeroKitPoolStats(
+        return CompositorPoolStats(
             registeredCanvases: reg,
             activeCanvases: act,
             cachedGlyphs: atlas.cachedGlyphCount,

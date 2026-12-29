@@ -310,10 +310,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
-    /// Optional passive hardware telemetry hooks (zero extra CADisplayLink or CAMetalLayer).
+    /// Optional passive hardware telemetry & frame-lifecycle hooks (zero extra CADisplayLink or CAMetalLayer).
     public var onFramePresented: (@Sendable (_ presentedTime: CFTimeInterval, _ targetTimestamp: CFTimeInterval) -> Void)?
     public var onFrameCommitted: ((_ canvas: ZeroKitCanvasView, _ targetTimestamp: CFTimeInterval, _ willEnterIdle: Bool) -> Void)?
     public var onIdleStateChanged: ((_ isIdle: Bool) -> Void)?
+    /// Optional pre-frame vblank hook. Return `true` if a synchronous frame was already presented for this tick.
+    public var onBeforeFrameRender: ((_ now: CFTimeInterval) -> Bool)?
+    /// Optional post-commit metrics hook invoked after `step + buildScene + Metal encode`.
+    public var onDidCommitFrame: ((_ totalAppWorkMs: Double, _ metrics: PerfMetrics) -> Void)?
 
     public private(set) var reduceMotion: Bool = false
     public private(set) var reduceTransparency: Bool = false
@@ -567,7 +571,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
-    public var sharedPool: ZeroKitSharedPool { compositor.resources }
+    public var sharedPool: CompositorSharedResources { compositor.resources }
 
     /// Convenience accessor for the cross-window shared `TexturePool` attached to `sharedPool`.
     public var sharedTexturePool: TexturePool { compositor.resources.sharedTexturePool() }
@@ -642,7 +646,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         frame: NSRect = .zero,
         device: MTLDevice? = nil,
         shaderOverride: ShaderLibraryOverride? = nil,
-        sharedPool: ZeroKitSharedPool? = nil
+        sharedPool: CompositorSharedResources? = nil
     ) throws {
         let comp: Compositor
         let dev: MTLDevice
@@ -907,15 +911,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if leadingSafe > 0.5 && local.x < leadingSafe { return nil }
         }
         return super.hitTest(point)
-    }
-
-    /// Recursively counts all live `NSView` instances hosted inside this view's `window.contentView`.
-    public func totalWindowNSViewCount() -> Int {
-        guard let root = window?.contentView else { return 1 }
-        func countViews(_ v: NSView) -> Int {
-            1 + v.subviews.reduce(0) { $0 + countViews($1) }
-        }
-        return countViews(root)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -1789,9 +1784,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
 
-        // Allow vblank-synced programmatic window resize sweeps to present cleanly once per vblank
-        // (zero unaligned Timer drift, zero re-entrancy, zero double-render).
-        if controller?.prepareVBlankWindowFrame(now: now) == true {
+        if onBeforeFrameRender?(now) == true {
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             isDirty = false
             return
@@ -1998,12 +1991,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             inputContext?.invalidateCharacterCoordinates()
         }
         let totalAppWorkMs = lastStepMs + lastSceneBuildMs + m.cpuEncodeMs
-        ctrl.didCommitFrame(totalAppWorkMs: totalAppWorkMs, cpuEncodeMs: m.cpuEncodeMs, gpuExecMs: m.gpuTimingValid ? m.gpuExecMs : nil)
+        onDidCommitFrame?(totalAppWorkMs, m)
         let targetTs = displayLink?.targetTimestamp ?? (CACurrentMediaTime() + (vsyncMs / 1000.0))
         onFrameCommitted?(self, targetTs, isFinalIdleFrame)
         // Drawable-queue drain recovery: if nextDrawable() stalled > 0.5*vsync while frame work
         // was fast (< 0.7*vsync), skip 1 display-link tick to drain the 2-drawable queue immediately.
-        let frameWorkMs = m.cpuEncodeMs + (m.gpuTimingValid ? m.gpuExecMs : 0.0)
+        let latestGpuMs = m.gpuTimingValid ? m.gpuExecMs : m.lastCompletedGpuMs
+        let frameWorkMs = m.cpuEncodeMs + latestGpuMs
         if !presentsWithTransaction && !isFinalIdleFrame && drawableWaitMs > (0.5 * vsyncMs) && frameWorkMs < (0.7 * vsyncMs) {
             pendingDrawableDrainSkip = true
         }
@@ -2030,7 +2024,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return true
     }
 
-    /// Optional Dynamic Type text scale override (primarily for deterministic testing & `ZeroKitControlContracts`).
+    /// Optional Dynamic Type text scale override (primarily for deterministic testing & `ControlContracts`).
     public var textScaleOverride: Float? = nil
 
     /// Headless deterministic snapshot of the current controller at the current viewport & scale.

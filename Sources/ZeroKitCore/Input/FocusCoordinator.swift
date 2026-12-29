@@ -3,7 +3,7 @@ import Foundation
 
 /// Single canonical keyboard-focus, roving-group, and typeahead resolver shared identically across
 /// `ZeroKitMac` (`ZeroKitCanvasView`), `ZeroKitIOS` (`ZeroKitIOSCanvasView`), `ZeroKitTestKit`
-/// (`ZeroKitTestHarness`), and `ZeroKitAgentInspect`.
+/// (`TestHarness`), and `ZeroKitAgentInspect`.
 ///
 /// Guarantees that what passes headless contract tests and `--agent-inspect` behaves identically for
 /// live macOS and iOS/iPadOS keyboard users:
@@ -13,7 +13,6 @@ import Foundation
 /// - Case-insensitive prefix typeahead inside focus groups and menus
 /// - Modal Z-order trapping (`minZOrder`)
 /// Compatibility alias for `FocusCoordinator`.
-public typealias ZeroKitFocusCoordinator = FocusCoordinator
 
 public enum FocusCoordinator {
     /// Canonical interactive roles eligible for keyboard Tab focus.
