@@ -449,4 +449,27 @@ final class GlassParityAuditTests: XCTestCase {
             XCTAssertTrue(mode8.isEmpty, "addAppleWindowMaterial must fall back to matte Mode 0 when reduceTransparency=\(rt), isWindowKey=\(key)")
         }
     }
+
+    /// Regression test: Era Scrubber pill on Canvas tab must sit strictly above the Canvas bottom tool dock
+    /// and render on `.shellOverlay` so Canvas `.overlay` glyphs never bleed through the Era Scrubber pill.
+    func testEraScrubberOnCanvasClearsBottomDockAndRendersOnShellOverlay() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let ctrl = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        ctrl.activeTab = .infiniteCanvas
+        ctrl.showEraScrubber = true
+
+        let vp = CGSize(width: 1280, height: 800)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let scene = ctx.finishScene()
+
+        let eraHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "era_bar_bg" }))
+        let toolHit = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "wb_tool_select" }))
+        XCTAssertLessThan(eraHit.rectPt.maxY, toolHit.rectPt.minY, "Era Scrubber bar must sit strictly above the Canvas bottom tool dock with zero overlap")
+        XCTAssertFalse(scene.layerUI[RenderLayer.shellOverlay.rawValue].isEmpty, "Era Scrubber must render on .shellOverlay above tab-local .overlay HUDs")
+    }
 }
