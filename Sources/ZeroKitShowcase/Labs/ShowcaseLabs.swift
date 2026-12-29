@@ -3356,9 +3356,10 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     private func buildCommandPalette(ctx: RenderContext, viewportPt: CGSize, hoveredID: String?) {
+        let palLayer: RenderLayer = .shellOverlay
         // Soft backdrop scrim (dismisses palette on outside click)
         let fullRect = CGRect(origin: .zero, size: viewportPt)
-        ctx.addRect(fullRect, fill: SIMD4<Float>(0.015, 0.018, 0.024, ctx.isLightMode ? 0.20 : 0.48), layer: .overlay)
+        ctx.addRect(fullRect, fill: SIMD4<Float>(0.015, 0.018, 0.024, ctx.isLightMode ? 0.20 : 0.48), layer: palLayer)
         ctx.registerHit(HitRegion(id: "cmd_palette_scrim", rectPt: fullRect, zOrder: 190, role: .button, label: "Dismiss Command Palette"))
 
         let shown = filteredPaletteCommands()
@@ -3378,15 +3379,15 @@ public final class ShowcaseController: ZeroKitPageController {
         let palRect = CGRect(x: (viewportPt.width - palW) * 0.5, y: max(68, min(110, viewportPt.height * 0.12)), width: palW, height: palH)
 
         // Deep Gaussian drop shadow + frosted Liquid Glass (automatic largeCardFrost + darkMaxLum clamp)
-        ctx.addSoftShadow(palRect, radiusPt: 20, sigmaPt: 34, offsetYPt: 18, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.20 : 0.52), layer: .overlay)
+        ctx.addSoftShadow(palRect, radiusPt: 20, sigmaPt: 34, offsetYPt: 18, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.20 : 0.52), occluderOpaque: true, layer: palLayer)
         let frostedTint = ctx.palette.isLight
             ? SIMD4<Float>(0.98, 0.98, 0.985, 0.84)
             : SIMD4<Float>(0.145, 0.145, 0.153, 0.86)
-        ctx.addLiquidGlass(palRect, radiusPt: 20, tint: frostedTint, strength: 1.0, layer: .overlay)
+        ctx.addLiquidGlass(palRect, radiusPt: 20, tint: frostedTint, strength: 1.0, layer: palLayer)
         ctx.registerHit(HitRegion(id: "cmd_palette_card", rectPt: palRect, zOrder: 195, role: .group, label: "Command Palette"))
 
         // Borderless Spotlight-style search bar with leading magnifying glass
-        ctx.drawSymbol("magnifyingglass", centerXPt: Float(palRect.minX + 24), centerYPt: Float(palRect.minY + searchBarH * 0.5), pointSize: 14, role: .medium, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+        ctx.drawSymbol("magnifyingglass", centerXPt: Float(palRect.minX + 24), centerYPt: Float(palRect.minY + searchBarH * 0.5), pointSize: 14, role: .medium, color: ctx.palette.textMuted, clipPt: palRect, layer: palLayer)
         let inputR = CGRect(x: palRect.minX + 36, y: palRect.minY + 8, width: palRect.width - 50, height: searchBarH - 16)
         let innerInput = inputR.insetBy(dx: 8, dy: 6)
         let lh = ctx.atlas.lineHeight(role: .regular, sizePt: 14.5, multiplier: 1.35)
@@ -3407,7 +3408,7 @@ public final class ShowcaseController: ZeroKitPageController {
             multiline: false
         )
         if commandEditor.text.isEmpty {
-            ctx.drawText("Jump to any lab or run command…", xPt: Float(innerInput.minX), yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textMuted, maxWidthPt: innerInput.width, clipPt: innerInput, layer: .overlay)
+            ctx.drawText("Jump to any lab or run command…", xPt: Float(innerInput.minX), yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textMuted, maxWidthPt: innerInput.width, clipPt: innerInput, layer: palLayer)
         } else {
             if !commandEditor.selectionUTF16.isEmpty, let line = cmdLayout.lines.first {
                 let lo = max(line.utf16Range.lowerBound, commandEditor.selectionUTF16.lowerBound)
@@ -3415,28 +3416,28 @@ public final class ShowcaseController: ZeroKitPageController {
                 if hi > lo {
                     let x0 = Float(ctx.atlas.xOffset(in: line.text, utf16Index: lo, role: .regular, sizePt: 14.5))
                     let x1 = Float(ctx.atlas.xOffset(in: line.text, utf16Index: hi, role: .regular, sizePt: 14.5))
-                    ctx.addRect(CGRect(x: innerInput.minX + CGFloat(min(x0, x1) - commandEditor.scrollX), y: innerInput.minY, width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(lh)), radiusPt: 3, fill: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.30), clipPt: innerInput, layer: .overlay)
+                    ctx.addRect(CGRect(x: innerInput.minX + CGFloat(min(x0, x1) - commandEditor.scrollX), y: innerInput.minY, width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(lh)), radiusPt: 3, fill: SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.30), clipPt: innerInput, layer: palLayer)
                 }
             }
             if let line = cmdLayout.lines.first {
-                ctx.drawText(line.text, xPt: Float(innerInput.minX) - commandEditor.scrollX, yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textPrimary, clipPt: innerInput, layer: .overlay)
+                ctx.drawText(line.text, xPt: Float(innerInput.minX) - commandEditor.scrollX, yPt: Float(innerInput.minY), role: .regular, sizePt: 14.5, color: ctx.palette.textPrimary, clipPt: innerInput, layer: palLayer)
             }
         }
         if canvasView?.isCaretBlinkVisible ?? true {
             let c = cmdLayout.caretPoint(forUTF16: commandEditor.caretUTF16, atlas: ctx.atlas)
-            ctx.addRect(CGRect(x: innerInput.minX + CGFloat(c.xPt - commandEditor.scrollX), y: innerInput.minY + 1, width: 1.75, height: CGFloat(max(14, lh - 3))), radiusPt: 0.8, fill: ctx.palette.accent, clipPt: innerInput, layer: .overlay)
+            ctx.addRect(CGRect(x: innerInput.minX + CGFloat(c.xPt - commandEditor.scrollX), y: innerInput.minY + 1, width: 1.75, height: CGFloat(max(14, lh - 3))), radiusPt: 0.8, fill: ctx.palette.accent, clipPt: innerInput, layer: palLayer)
         }
         ctx.registerHit(HitRegion(id: "cmd_palette_input", rectPt: inputR, clipRectPt: palRect, zOrder: 200, role: .searchField, label: "Command Palette Search", value: commandEditor.text, isSelected: true))
         editorContexts["cmd_palette_input"] = ActiveTextInputContext(id: "cmd_palette_input", rectPt: inputR, layout: cmdLayout, multiline: false)
 
         // Crisp 0.5pt hairline divider under search bar
         let sepY = palRect.minY + searchBarH
-        ctx.addRect(CGRect(x: palRect.minX + 14, y: sepY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: .overlay)
+        ctx.addRect(CGRect(x: palRect.minX + 14, y: sepY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: palLayer)
 
         // Left-aligned command list (single source of truth: commandPaletteSelectedIndex drives BOTH visual highlight & Return!)
         if shown.isEmpty {
             commandPaletteSelectedIndex = 0
-            ctx.drawText("No matching labs or commands", xPt: Float(palRect.minX + 20), yPt: Float(sepY + 16), role: .regular, sizePt: 13, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+            ctx.drawText("No matching labs or commands", xPt: Float(palRect.minX + 20), yPt: Float(sepY + 16), role: .regular, sizePt: 13, color: ctx.palette.textMuted, clipPt: palRect, layer: palLayer)
         } else {
             commandPaletteSelectedIndex = max(0, min(shown.count - 1, commandPaletteSelectedIndex))
             let startIdx = max(0, min(shown.count - maxVisibleRows, commandPaletteSelectedIndex - maxVisibleRows + 1))
@@ -3450,19 +3451,23 @@ public final class ShowcaseController: ZeroKitPageController {
                     let hiFill = ctx.isLightMode
                         ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.14)
                         : SIMD4<Float>(1, 1, 1, 0.10)
-                    ctx.addRect(rowR, radiusPt: 9, fill: hiFill, clipPt: palRect, layer: .overlay)
-                    ctx.addRect(CGRect(x: rowR.minX + 3, y: rowR.minY + 7, width: 2.5, height: rowR.height - 14), radiusPt: 1.25, fill: ctx.palette.accent, clipPt: palRect, layer: .overlay)
+                    ctx.addRect(rowR, radiusPt: 9, fill: hiFill, clipPt: palRect, layer: palLayer)
+                    ctx.addRect(CGRect(x: rowR.minX + 3, y: rowR.minY + 7, width: 2.5, height: rowR.height - 14), radiusPt: 1.25, fill: ctx.palette.accent, clipPt: palRect, layer: palLayer)
                 }
                 let iconCol = isActive ? ctx.palette.accent : ctx.palette.textSecondary
                 let textCol = isActive ? ctx.palette.textPrimary : ctx.palette.textSecondary
-                ctx.drawSymbol(item.symbol, centerXPt: Float(rowR.minX + 22), centerYPt: Float(rowR.midY), pointSize: 13, role: .medium, color: iconCol, clipPt: palRect, layer: .overlay)
-                ctx.drawText(item.title, xPt: Float(rowR.minX + 38), yPt: Float(rowR.midY - 7.5), role: isActive ? .medium : .regular, sizePt: 13, color: textCol, maxWidthPt: rowR.width - 96, clipPt: palRect, layer: .overlay)
+                ctx.drawSymbol(item.symbol, centerXPt: Float(rowR.minX + 22), centerYPt: Float(rowR.midY), pointSize: 13, role: .medium, color: iconCol, clipPt: palRect, layer: palLayer)
+                let rowTitleY = ctx.centeredTextOriginY(text: item.title, centerYPt: rowR.midY, role: isActive ? .medium : .regular, sizePt: 13, applyTextScale: false)
+                ctx.drawText(item.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: isActive ? .medium : .regular, sizePt: 13, color: textCol, maxWidthPt: rowR.width - 96, clipPt: palRect, layer: palLayer)
 
                 // Right-aligned keycap shortcut badge
-                let scW = Float(ctx.atlas.measureWidth(text: item.shortcut, role: .monoMedium, sizePt: 10.5)) + 12
-                let scR = CGRect(x: rowR.maxX - CGFloat(scW) - 10, y: rowR.midY - 9.5, width: CGFloat(scW), height: 19)
-                ctx.addRect(scR, radiusPt: 5, fill: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.05) : SIMD4<Float>(1, 1, 1, 0.07), border: ctx.palette.border, borderWidthPt: 0.5, clipPt: palRect, layer: .overlay)
-                ctx.drawText(item.shortcut, xPt: Float(scR.minX + 6), yPt: Float(scR.minY + 3), role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+                if !item.shortcut.isEmpty {
+                    let scW = Float(ctx.atlas.measureWidth(text: item.shortcut, role: .monoMedium, sizePt: 10.5)) + 12
+                    let scR = CGRect(x: rowR.maxX - CGFloat(scW) - 10, y: rowR.midY - 9.5, width: CGFloat(scW), height: 19)
+                    ctx.addRect(scR, radiusPt: 5, fill: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.05) : SIMD4<Float>(1, 1, 1, 0.07), border: ctx.palette.border, borderWidthPt: 0.5, clipPt: palRect, layer: palLayer)
+                    let scY = ctx.centeredTextOriginY(text: item.shortcut, centerYPt: scR.midY, role: .monoMedium, sizePt: 10.5, applyTextScale: false)
+                    ctx.drawText(item.shortcut, xPt: Float(scR.minX + 6), yPt: scY, role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: palLayer)
+                }
 
                 ctx.registerHit(HitRegion(id: item.id, rectPt: rowR, clipRectPt: palRect, zOrder: 200, role: .button, label: item.title, isSelected: isActive))
                 y += rowH
@@ -3471,9 +3476,9 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Subtle footer hints
         let footY = palRect.maxY - footerH
-        ctx.addRect(CGRect(x: palRect.minX + 14, y: footY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: .overlay)
-        ctx.drawText("↑↓ Navigate   ·   ↵ Jump   ·   Esc Close", xPt: Float(palRect.minX + 18), yPt: Float(footY + 8), role: .regular, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
-        ctx.drawText("\(shown.count) commands", xPt: Float(palRect.maxX - 88), yPt: Float(footY + 8), role: .mono, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: .overlay)
+        ctx.addRect(CGRect(x: palRect.minX + 14, y: footY, width: palRect.width - 28, height: 0.75), fill: ctx.palette.border, clipPt: palRect, layer: palLayer)
+        ctx.drawText("↑↓ Navigate   ·   ↵ Jump   ·   Esc Close", xPt: Float(palRect.minX + 18), yPt: Float(footY + 8), role: .regular, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: palLayer)
+        ctx.drawText("\(shown.count) commands", xPt: Float(palRect.maxX - 88), yPt: Float(footY + 8), role: .mono, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: palRect, layer: palLayer)
     }
 
     // MARK: - Floating 40-Year Apple UI Era Time-Slider (1984 -> 2001 -> 2012 -> 2014 -> 2026)
@@ -3502,12 +3507,16 @@ public final class ShowcaseController: ZeroKitPageController {
             barRegionMaxX = viewportPt.width
         }
         let availW = max(320, barRegionMaxX - barRegionMinX)
-        let compact = availW < 580
-        let barW = min(716, max(320, availW - 24))
+        let canvasAvoidsMinimap = (activeTab == .infiniteCanvas && !hasRightSplitTwin && viewportPt.width >= 860)
+        let maxBarW: CGFloat = canvasAvoidsMinimap ? min(716, max(320, viewportPt.width - 384)) : 716
+        let barW = min(maxBarW, max(320, availW - 24))
+        let compact = barW < 560
         let barH: CGFloat = 54
+        // On Canvas, sit cleanly above the bottom tool dock (y = H - 102) so Era Scrubber never overlaps the tool dock or minimap!
+        let bottomOffset: CGFloat = (activeTab == .infiniteCanvas) ? 114 : 52
         let barR = CGRect(
             x: max(barRegionMinX + 8, barRegionMinX + (availW - barW) * 0.5),
-            y: viewportPt.height - barH - 52,
+            y: viewportPt.height - barH - bottomOffset,
             width: barW,
             height: barH
         )
@@ -3517,158 +3526,168 @@ public final class ShowcaseController: ZeroKitPageController {
         let isModernScrub = ctx.lockModernChrome || eraProgress > 4.5
         let isSnowScrub = !ctx.lockModernChrome && ksw.w07 > 0.45 && ksw.w07 > ksw.w14
         let isYosScrub = !ctx.lockModernChrome && ksw.w14 > 0.45 && ksw.w14 >= ksw.w07
-        ctx.addSoftShadow(barR, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), occluderOpaque: isModernScrub, layer: .overlay)
-        ctx.addLiquidGlass(
-            barR,
-            radiusPt: barRadius,
-            border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero,
-            borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0,
-            layer: .overlay
-        )
-        ctx.registerHit(HitRegion(id: "era_bar_bg", rectPt: barR, zOrder: 150, role: .group, label: "40-Year Apple UI Era Time-Slider"))
+        // Render on `.shellOverlay` inside an ordered group so tab-local `.overlay` HUDs (e.g. Canvas dock,
+        // Kanban floating cards, Trading Chart tooltips) can NEVER draw icons/text over the Era Scrubber pill!
+        let scrubLayer: RenderLayer = .shellOverlay
+        ctx.withOrderedGroup(layer: scrubLayer) {
+            ctx.addSoftShadow(barR, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.38), occluderOpaque: isModernScrub, layer: scrubLayer)
+            ctx.addLiquidGlass(
+                barR,
+                radiusPt: barRadius,
+                border: ctx.increaseContrast ? ctx.palette.borderStrong : .zero,
+                borderWidthPt: ctx.increaseContrast ? 1.0 : 0.0,
+                layer: scrubLayer
+            )
+            ctx.registerHit(HitRegion(id: "era_bar_bg", rectPt: barR, zOrder: 150, role: .group, label: "40-Year Apple UI Era Time-Slider"))
 
-        // Left: Auto-Tour play/stop button
-        let tourW: CGFloat = compact ? 34 : 78
-        let tourH: CGFloat = (isSnowScrub || isYosScrub) ? 24 : 30
-        let tourBtnR = CGRect(x: barR.minX + 10, y: barR.midY - tourH * 0.5, width: tourW, height: tourH)
-        ctx.eraButton(
-            id: "btn_era_tour",
-            rect: tourBtnR,
-            label: compact ? "" : (eraTour.isRunning ? "Stop" : "Tour"),
-            symbol: eraTour.isRunning ? "stop.fill" : "play.fill",
-            style: eraTour.isRunning ? .accent : (isModernScrub ? .glass : ((isSnowScrub || isYosScrub) ? .subtle : .primary)),
-            isSelected: eraTour.isRunning,
-            isHovered: hoveredID == "btn_era_tour",
-            accessibilityLabel: eraTour.isRunning ? "Stop Era Tour" : "Play 40-Year Era Tour",
-            fontSizePt: 11.5,
-            radiusPt: isSnowScrub ? Float(3.5) : (isYosScrub ? Float(4.0) : Float(15.0)),
-            isNestedGlass: isModernScrub && !eraTour.isRunning,
-            layer: .overlay,
-            zOrder: 165
-        )
+            // Left: Auto-Tour play/stop button
+            let tourW: CGFloat = compact ? 34 : 78
+            let tourH: CGFloat = (isSnowScrub || isYosScrub) ? 24 : 30
+            let tourBtnR = CGRect(x: barR.minX + 10, y: barR.midY - tourH * 0.5, width: tourW, height: tourH)
+            ctx.eraButton(
+                id: "btn_era_tour",
+                rect: tourBtnR,
+                label: compact ? "" : (eraTour.isRunning ? "Stop" : "Tour"),
+                symbol: eraTour.isRunning ? "stop.fill" : "play.fill",
+                style: eraTour.isRunning ? .accent : (isModernScrub ? .glass : ((isSnowScrub || isYosScrub) ? .subtle : .primary)),
+                isSelected: eraTour.isRunning,
+                isHovered: hoveredID == "btn_era_tour",
+                accessibilityLabel: eraTour.isRunning ? "Stop Era Tour" : "Play 40-Year Era Tour",
+                fontSizePt: 11.5,
+                radiusPt: isSnowScrub ? Float(3.5) : (isYosScrub ? Float(4.0) : Float(15.0)),
+                isNestedGlass: isModernScrub && !eraTour.isRunning,
+                layer: scrubLayer,
+                zOrder: 165
+            )
 
-        // Right: Close button + current era name badge
-        let closeBtnR = CGRect(x: barR.maxX - 36, y: barR.minY + 13, width: 28, height: 28)
-        ctx.eraButton(
-            id: "btn_era_close",
-            rect: closeBtnR,
-            label: "",
-            symbol: "xmark",
-            style: isModernScrub ? .glass : .subtle,
-            isHovered: hoveredID == "btn_era_close",
-            accessibilityLabel: "Close Era Time-Slider",
-            fontSizePt: 11,
-            radiusPt: isSnowScrub ? 3.5 : 14,
-            isNestedGlass: isModernScrub,
-            layer: .overlay,
-            zOrder: 165
-        )
+            // Right: Close button + current era name badge
+            let closeBtnR = CGRect(x: barR.maxX - 36, y: barR.minY + 13, width: 28, height: 28)
+            ctx.eraButton(
+                id: "btn_era_close",
+                rect: closeBtnR,
+                label: "",
+                symbol: "xmark",
+                style: isModernScrub ? .glass : .subtle,
+                isHovered: hoveredID == "btn_era_close",
+                accessibilityLabel: "Close Era Time-Slider",
+                fontSizePt: 11,
+                radiusPt: isSnowScrub ? Float(3.5) : Float(14.0),
+                isNestedGlass: isModernScrub,
+                layer: scrubLayer,
+                zOrder: 165
+            )
 
-        let eraInfo = AppleUIEra.nearest(to: eraProgress)
-        let labelW: CGFloat = compact ? 90 : 118
-        let labelX = closeBtnR.minX - labelW - 6
-        let sepX = labelX - 12
-        ctx.addRect(CGRect(x: sepX, y: barR.minY + 11, width: 1.0, height: barH - 22), fill: ctx.palette.borderStrong, layer: .overlay)
-        ctx.drawText(eraInfo.yearLabel, xPt: Float(labelX), yPt: Float(barR.minY + 10), role: .bold, sizePt: compact ? 12.5 : 13.5, color: ctx.palette.textPrimary, layer: .overlay)
-        ctx.drawText(eraInfo.shortName, xPt: Float(labelX), yPt: Float(barR.minY + 28), role: .medium, sizePt: compact ? 10 : 11, color: ctx.palette.textSecondary, maxWidthPt: labelW, layer: .overlay)
+            let eraInfo = AppleUIEra.nearest(to: eraProgress)
+            let labelW: CGFloat = compact ? 90 : 118
+            let labelX = closeBtnR.minX - labelW - 6
+            let sepX = labelX - 12
+            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let primInk = isModernScrub ? gPrim : (color: ctx.palette.textPrimary, vibrancy: GlyphVibrancy.none)
+            let secInk = isModernScrub ? gSec : (color: ctx.palette.textSecondary, vibrancy: GlyphVibrancy.none)
+            ctx.addRect(CGRect(x: sepX, y: barR.minY + 11, width: 1.0, height: barH - 22), fill: ctx.palette.borderStrong, layer: scrubLayer)
+            ctx.drawText(eraInfo.yearLabel, xPt: Float(labelX), yPt: Float(barR.minY + 10), role: .bold, sizePt: compact ? 12.5 : 13.5, color: primInk.color, layer: scrubLayer, vibrancy: primInk.vibrancy)
+            ctx.drawText(eraInfo.shortName, xPt: Float(labelX), yPt: Float(barR.minY + 28), role: .medium, sizePt: compact ? 10 : 11, color: secInk.color, maxWidthPt: labelW, layer: scrubLayer, vibrancy: secInk.vibrancy)
 
-        // Center: Continuous scrubber track + clickable 6-era tick labels
-        let trackPadL: CGFloat = tourBtnR.maxX + 20
-        let trackPadR: CGFloat = sepX - 24
-        let trackW = max(120, trackPadR - trackPadL)
-        let trackY = barR.minY + 18
-        let trackH: CGFloat = isSnowScrub ? 4.5 : (isYosScrub ? 3.0 : 6.0)
-        let trackR = CGRect(x: trackPadL, y: trackY - trackH * 0.5, width: trackW, height: trackH)
-        eraTrackRect = trackR
-        let displayEra: Float = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
-        let frac = CGFloat(max(0, min(1, displayEra / AppleUIEra.maxProgress)))
+            // Center: Continuous scrubber track + clickable 6-era tick labels
+            let trackPadL: CGFloat = tourBtnR.maxX + 20
+            let trackPadR: CGFloat = sepX - 24
+            let trackW = max(120, trackPadR - trackPadL)
+            let trackY = barR.minY + 18
+            let trackH: CGFloat = isSnowScrub ? 4.5 : (isYosScrub ? 3.0 : 6.0)
+            let trackR = CGRect(x: trackPadL, y: trackY - trackH * 0.5, width: trackW, height: trackH)
+            eraTrackRect = trackR
+            let displayEra: Float = eraProgress >= AppleUIEra.identityThreshold ? AppleUIEra.maxProgress : eraProgress
+            let frac = CGFloat(max(0, min(1, displayEra / AppleUIEra.maxProgress)))
 
-        if isSnowScrub {
-            // Authentic 10.6 recessed metallic groove NSSlider (ZERO blue track fill, etched ticks below!)
-            ctx.addRect(trackR.offsetBy(dx: 0, dy: 0.9), radiusPt: 2.25, fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .overlay, bypassStyleTransform: true)
-            ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, layer: .overlay, bypassStyleTransform: true)
-        } else if isYosScrub {
-            // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (no blue fill on macOS 10.10!)
-            let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
-            ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .overlay, bypassStyleTransform: true)
-        } else if !ctx.lockModernChrome && ksw.w84 > 0.45 {
-            // Authentic 1984 System 1 1-bit stippled slider track with crisp 1px black frame
-            ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: .overlay, materialTag: 1.0, bypassStyleTransform: true)
-            if frac > 0.005 {
-                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: .overlay, bypassStyleTransform: true)
-            }
-        } else {
-            ctx.addRect(trackR, radiusPt: 3, fill: ctx.palette.borderStrong, layer: .overlay)
-            let fillW = max(6, trackW * frac)
-            ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 6), radiusPt: 3, fill: ctx.palette.accent, layer: .overlay)
-        }
-
-        // 6 Era Tick Marks & Clickable Year Labels
-        for era in AppleUIEra.allCases {
-            let t = CGFloat(era.progress / AppleUIEra.maxProgress)
-            let tx = trackR.minX + t * trackW
-            let isNear = (era == eraInfo)
             if isSnowScrub {
-                ctx.addRect(CGRect(x: tx + 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 5.0), fill: SIMD4<Float>(1, 1, 1, 0.55), layer: .overlay, bypassStyleTransform: true)
-                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), layer: .overlay, bypassStyleTransform: true)
+                // Authentic 10.6 recessed metallic groove NSSlider (ZERO blue track fill, etched ticks below!)
+                ctx.addRect(trackR.offsetBy(dx: 0, dy: 0.9), radiusPt: 2.25, fill: SIMD4<Float>(1, 1, 1, 0.55), layer: scrubLayer, bypassStyleTransform: true)
+                ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, layer: scrubLayer, bypassStyleTransform: true)
             } else if isYosScrub {
-                let yosTick = ctx.isLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
-                ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, layer: .overlay, bypassStyleTransform: true)
+                // Authentic 2014 OS X Yosemite thin uniform grey NSSlider track (no blue fill on macOS 10.10!)
+                let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+                ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: scrubLayer, bypassStyleTransform: true)
+            } else if !ctx.lockModernChrome && ksw.w84 > 0.45 {
+                // Authentic 1984 System 1 1-bit stippled slider track with crisp 1px black frame
+                ctx.addRect(trackR, radiusPt: 0, fill: SIMD4<Float>(1, 1, 1, 1), border: SIMD4<Float>(0, 0, 0, 1), borderWidthPt: 1.0, layer: scrubLayer, materialTag: 1.0, bypassStyleTransform: true)
+                if frac > 0.005 {
+                    ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: max(4, trackW * frac), height: trackR.height), radiusPt: 0, fill: SIMD4<Float>(0, 0, 0, 1), layer: scrubLayer, bypassStyleTransform: true)
+                }
             } else {
-                ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 5, width: 2, height: 10), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, layer: .overlay)
+                ctx.addRect(trackR, radiusPt: 3, fill: ctx.palette.borderStrong, layer: scrubLayer)
+                let fillW = max(6, trackW * frac)
+                ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 6), radiusPt: 3, fill: ctx.palette.accent, layer: scrubLayer)
             }
-            let yr = era.yearLabel
-            let yw = Float(ctx.atlas.measureWidth(text: yr, role: isNear ? .semibold : .regular, sizePt: 10.5))
-            ctx.drawText(yr, xPt: Float(tx) - yw * 0.5, yPt: Float(barR.minY + 31), role: isNear ? .semibold : .regular, sizePt: 10.5, color: isNear ? ctx.palette.textPrimary : ctx.palette.textSecondary, layer: .overlay)
-            ctx.registerHit(HitRegion(id: "btn_era_\(era.rawValue)", rectPt: CGRect(x: tx - 22, y: barR.minY + 26, width: 44, height: 24), zOrder: 162, role: .button, label: era.fullLabel, isSelected: isNear))
-        }
 
-        // Draggable Knob (authentic macOS slider knob: square 0pt in 1984, 2pt bevel in 1997, downward tick thumb in 2009 Snow Leopard, circular h/2 elsewhere!)
-        let knobX = trackR.minX + frac * trackW
-        let knobW: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 26 : 18)
-        let knobH: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 20 : 18)
-        let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
-        let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
-        let effKnobEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : eraProgress
-        if isDraggingEraScrubber && effKnobEra > 4.5 {
-            // Era Scrubber sits on `.overlay` (post-sceneTex), so back the lifted glass knob with a soft
-            // frosted capsule + attenuated clear glass lens (matching MacOSControls post-scene LiftLayer)
-            // instead of opacity: 1.0 raw sceneTex refraction that punches a dark hole through the frosted bar.
-            let liftR = Float(knobH * 0.5)
-            ctx.addSoftShadow(
-                knobR,
-                radiusPt: liftR,
-                sigmaPt: ctx.isLightMode ? 5.0 : 4.6,
-                offsetYPt: 2.0,
-                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.36),
-                layer: .overlay
-            )
-            let frostedBack = ctx.isLightMode
-                ? SIMD4<Float>(1.0, 1.0, 1.0, 0.58)
-                : SIMD4<Float>(0.88, 0.90, 0.94, 0.36)
-            ctx.addRect(
-                knobR,
-                radiusPt: liftR,
-                fill: frostedBack,
-                continuous: true,
-                layer: .overlay,
-                bypassStyleTransform: true
-            )
-            ctx.addClearGlassLens(
-                knobR,
-                radiusPt: liftR,
-                strength: 0.9,
-                opacity: ctx.isLightMode ? 0.34 : 0.44,
-                layer: .overlay
-            )
-        } else if isSnowScrub {
-            ctx.drawSnowLeopardTickThumb(centerX: knobX, trackMidY: trackR.midY, isDragging: isDraggingEraScrubber, layer: .overlay)
-        } else {
-            let knobMat: Float = ksw.w97 > 0.45 ? 6.0 : 0.0
-            ctx.addSoftShadow(knobR, radiusPt: knobCornerR, sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30 * (1.0 - ksw.w84)), layer: .overlay)
-            ctx.addRect(knobR, radiusPt: knobCornerR, fill: SIMD4<Float>(1, 1, 1, 0.98), border: ksw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : ctx.palette.borderStrong, borderWidthPt: ksw.w84 > 0.5 ? 1.25 : 0.75, layer: .overlay, materialTag: knobMat, bypassStyleTransform: ksw.w01 < 0.45)
+            // 6 Era Tick Marks & Clickable Year Labels
+            for era in AppleUIEra.allCases {
+                let t = CGFloat(era.progress / AppleUIEra.maxProgress)
+                let tx = trackR.minX + t * trackW
+                let isNear = (era == eraInfo)
+                if isSnowScrub {
+                    ctx.addRect(CGRect(x: tx + 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 5.0), fill: SIMD4<Float>(1, 1, 1, 0.55), layer: scrubLayer, bypassStyleTransform: true)
+                    ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), layer: scrubLayer, bypassStyleTransform: true)
+                } else if isYosScrub {
+                    let yosTick = ctx.isLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
+                    ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, layer: scrubLayer, bypassStyleTransform: true)
+                } else {
+                    ctx.addRect(CGRect(x: tx - 1, y: trackR.midY - 5, width: 2, height: 10), radiusPt: 1, fill: isNear ? ctx.palette.accent : ctx.palette.textMuted, layer: scrubLayer)
+                }
+                let yr = era.yearLabel
+                let yw = Float(ctx.atlas.measureWidth(text: yr, role: isNear ? .semibold : .regular, sizePt: 10.5))
+                let yrInk = isNear ? primInk : secInk
+                ctx.drawText(yr, xPt: Float(tx) - yw * 0.5, yPt: Float(barR.minY + 31), role: isNear ? .semibold : .regular, sizePt: 10.5, color: yrInk.color, layer: scrubLayer, vibrancy: yrInk.vibrancy)
+                ctx.registerHit(HitRegion(id: "btn_era_\(era.rawValue)", rectPt: CGRect(x: tx - 22, y: barR.minY + 26, width: 44, height: 24), zOrder: 162, role: .button, label: era.fullLabel, isSelected: isNear))
+            }
+
+            // Draggable Knob (authentic macOS slider knob: square 0pt in 1984, 2pt bevel in 1997, downward tick thumb in 2009 Snow Leopard, circular h/2 elsewhere!)
+            let knobX = trackR.minX + frac * trackW
+            let knobW: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 26 : 18)
+            let knobH: CGFloat = isSnowScrub ? 15 : (isDraggingEraScrubber ? 20 : 18)
+            let knobR = CGRect(x: knobX - knobW * 0.5, y: trackR.midY - knobH * 0.5, width: knobW, height: knobH)
+            let knobCornerR = ksw.w84 * 0.0 + ksw.w97 * 2.0 + (ksw.w01 + ksw.w07 + ksw.w12 + ksw.w14 + ksw.w26) * Float(knobH * 0.5)
+            let effKnobEra = ctx.lockModernChrome ? AppleUIEra.maxProgress : eraProgress
+            if isDraggingEraScrubber && effKnobEra > 4.5 {
+                // Era Scrubber sits on `.shellOverlay` (post-sceneTex), so back the lifted glass knob with a soft
+                // frosted capsule + attenuated clear glass lens (matching MacOSControls post-scene LiftLayer)
+                // instead of opacity: 1.0 raw sceneTex refraction that punches a dark hole through the frosted bar.
+                let liftR = Float(knobH * 0.5)
+                ctx.addSoftShadow(
+                    knobR,
+                    radiusPt: liftR,
+                    sigmaPt: ctx.isLightMode ? 5.0 : 4.6,
+                    offsetYPt: 2.0,
+                    color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.36),
+                    layer: scrubLayer
+                )
+                let frostedBack = ctx.isLightMode
+                    ? SIMD4<Float>(1.0, 1.0, 1.0, 0.58)
+                    : SIMD4<Float>(0.88, 0.90, 0.94, 0.36)
+                ctx.addRect(
+                    knobR,
+                    radiusPt: liftR,
+                    fill: frostedBack,
+                    continuous: true,
+                    layer: scrubLayer,
+                    bypassStyleTransform: true
+                )
+                ctx.addClearGlassLens(
+                    knobR,
+                    radiusPt: liftR,
+                    strength: 0.9,
+                    opacity: ctx.isLightMode ? 0.34 : 0.44,
+                    layer: scrubLayer
+                )
+            } else if isSnowScrub {
+                ctx.drawSnowLeopardTickThumb(centerX: knobX, trackMidY: trackR.midY, isDragging: isDraggingEraScrubber, layer: scrubLayer)
+            } else {
+                let knobMat: Float = ksw.w97 > 0.45 ? 6.0 : 0.0
+                ctx.addSoftShadow(knobR, radiusPt: knobCornerR, sigmaPt: 4, offsetYPt: 1.5, color: SIMD4<Float>(0, 0, 0, 0.30 * (1.0 - ksw.w84)), layer: scrubLayer)
+                ctx.addRect(knobR, radiusPt: knobCornerR, fill: SIMD4<Float>(1, 1, 1, 0.98), border: ksw.w84 > 0.5 ? SIMD4(0, 0, 0, 1) : ctx.palette.borderStrong, borderWidthPt: ksw.w84 > 0.5 ? 1.25 : 0.75, layer: scrubLayer, materialTag: knobMat, bypassStyleTransform: ksw.w01 < 0.45)
+            }
+            ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .slider, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel, numericValue: Double(eraProgress), numericRange: 0...Double(AppleUIEra.maxProgress)))
         }
-        ctx.registerHit(HitRegion(id: "era_scrubber_track", rectPt: trackR.insetBy(dx: -12, dy: -11), zOrder: 164, role: .slider, label: "Apple UI Era Scrubber", value: eraInfo.fullLabel, numericValue: Double(eraProgress), numericRange: 0...Double(AppleUIEra.maxProgress)))
     }
 
     private func startResizeTorture(allowSimultaneousScroll: Bool = false) {
