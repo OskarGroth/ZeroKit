@@ -277,6 +277,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         CATransaction.setDisableActions(true)
         metalLayer.pixelFormat = enableEDR ? .rgba16Float : .bgra8Unorm
         metalLayer.wantsExtendedDynamicRangeContent = enableEDR
+        if #available(macOS 26.0, *) {
+            metalLayer.preferredDynamicRange = enableEDR ? .high : .standard
+        }
         metalLayer.colorspace = CGColorSpace(name: enableEDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
         CATransaction.commit()
     }

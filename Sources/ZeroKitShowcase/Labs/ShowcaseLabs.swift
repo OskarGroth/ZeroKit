@@ -2092,7 +2092,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 layer: .glassChrome
             )
         } else {
-            ctx.addLiquidGlass(deckRect, radiusPt: 24, strength: glassStrength, layer: .glassChrome)
+            ctx.addLiquidGlass(deckRect, radiusPt: 24, border: .zero, borderWidthPt: 0, strength: glassStrength, layer: .glassChrome)
         }
 
         let surfaceLetter = (glassBlindTest && glassBlindSwapped) ? "B" : "A"
