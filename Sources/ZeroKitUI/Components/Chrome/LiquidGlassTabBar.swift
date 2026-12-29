@@ -88,7 +88,6 @@ public final class LiquidGlassTabBar {
                 offsetYPt: 6.5,
                 color: SIMD4(0, 0, 0, isLight ? 0.022 : 0.060),
                 occluderOpaque: true,
-                occluderOffsetYPt: 6.5,
                 layer: .glassChrome
             )
             ctx.addLiquidGlass(
