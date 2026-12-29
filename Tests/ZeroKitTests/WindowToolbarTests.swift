@@ -580,11 +580,19 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertGreaterThan(greyTopRim, greyInterior + 0.065, "Light XDR top rim (\(greyTopRim)) must pop clearly over interior (\(greyInterior))")
         XCTAssertGreaterThanOrEqual(aboveTopMin, 0.892, "Downward-offset toolbar shadow must not paint a dark halo above the top edge (got \(aboveTopMin))")
 
-        // Verify exact macOS 27.2 active NSToolbar 106-degree outer bevel on both top edge (-21/255) and side cap (-66/255)
+        // Verify exact macOS 27.2 active NSToolbar outer bevel:
+        // - XDR (`headroom >= 1.2`): Spread = 96° (1.675516) -> gentler top contour (~0.866)
+        // - SDR (`headroom == 1.0`): SpreadSDR = 106° (1.850049) -> deeper -21/255 top contour (~0.82)
+        // - Side cap (`-66/255`, ~0.64) matches QuartzCore `colorBias = -0.25` in both modes.
         let topOuterOff = ((topYG - 1) * xdrGrey.width + topMidXG) * 4
         let topOuterVal = xdrGrey.rgba[topOuterOff]
-        XCTAssertLessThan(topOuterVal, 0.840, "Light 106° top outer bevel over 0.902 grey should darken by ~-21/255 (~0.82, got \(topOuterVal))")
-        XCTAssertGreaterThan(topOuterVal, 0.785, "Light 106° top outer bevel must stay crisp, not muddy (got \(topOuterVal))")
+        XCTAssertLessThan(topOuterVal, 0.885, "Light XDR 96° top outer bevel over 0.902 grey should gently darken (~0.866, got \(topOuterVal))")
+        XCTAssertGreaterThan(topOuterVal, 0.840, "Light XDR 96° top outer bevel must stay cleaner than SDR 106° (got \(topOuterVal))")
+        let sdrGrey = try renderHalfFloat(isLight: true, headroom: 1.0, backdrop: SIMD4(0.902, 0.902, 0.902, 1.0))
+        let sdrTopOuterOff = ((Int(sdrGrey.layout.centerRectPt.minY * 2) - 1) * sdrGrey.width + Int(sdrGrey.layout.centerRectPt.midX * 2)) * 4
+        let sdrTopOuterVal = sdrGrey.rgba[sdrTopOuterOff]
+        XCTAssertLessThan(sdrTopOuterVal, 0.840, "Light SDR 106° top outer bevel over 0.902 grey should darken by ~-21/255 (~0.82, got \(sdrTopOuterVal))")
+        XCTAssertGreaterThan(sdrTopOuterVal, 0.785, "Light SDR 106° top outer bevel must stay crisp, not muddy (got \(sdrTopOuterVal))")
         let leftCapX = Int(crG.minX * 2) - 1
         let leftOuterOff = (midYG * xdrGrey.width + leftCapX) * 4
         let leftOuterVal = xdrGrey.rgba[leftOuterOff]

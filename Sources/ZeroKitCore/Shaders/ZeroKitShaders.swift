@@ -925,22 +925,24 @@ inline float4 evaluateMode1LiquidGlass(
     float ovalAmt = mix(0.0, 0.50, max(cardT, barT * 0.25));
     nrm = normalize(mix(nrm, ovalNrm, ovalAmt));
 
-    // Exact macOS 27 QuartzCore `CA::OGL::GlassBackgroundFilter::render` + `render_vibrant_color_matrix` calibration:
-    // - Active: Light `1.06961^(1/2.2) = 1.0310`, Dark `1.308311^(1/2.2) = 1.1299`, Rim `1.2^(1/2.2) = 1.0864`.
-    // - Inactive: Light `inputClamp = 1.0`, Dark `1.308311^(1/2.2) = 1.1299`.
-    // - DesignLibrary sets `inputMaxHeadroom = 9999` on `@0`, keeping Light Mode `MaxLuma = 0.94` even on XDR.
+    // Exact macOS 27 QuartzCore `CA::OGL::GlassBackgroundFilter::render` + `render_vibrant_color_matrix` calibration
+    // (verified live on both headless SDR `headroom = 1.0` and MacBook Pro XDR `curEDR = 9.75`, `inputMaxHeadroom = 1.2`):
+    // - Active SDR (`xdrT = 0`): Light `MaxLumaSDR = 0.94`, `SpreadSDR = 106°`, clamps = `1.0`.
+    // - Active XDR (`xdrT = 1`): Light `MaxLuma = 1.0`, `Spread = 96°`, Light face clamp = `1.0310` (`1.06961^(1/2.2)`),
+    //   Dark face clamp = `1.1299` (`1.308311^(1/2.2)`), Rim matrix clamp = `1.0864` (`1.2^(1/2.2)`), maxOut = `1.20`.
+    // - Inactive: Light `inputClamp = 1.0`, Dark `1.1299`.
     float xdrT = useXDR ? saturate(in.params3.w) : 0.0;
     float lightFaceClamp = mix(mix(1.0, 1.0310, xdrT), 1.0, isInactive);
     float faceClamp = mix(mix(1.0, 1.1299, xdrT), lightFaceClamp, lightMode);
     float rimMatrixClamp = mix(1.0, 1.0864, xdrT);
     float maxOutClamp = mix(1.0, 1.20, xdrT);
-    float lightMaxLuma = 0.94;
+    float lightMaxLuma = mix(0.94, 1.0, xdrT);
     float lightFaceWhite = mix(1.03, 0.96, isInactive);
     float darkFaceBlackBase = mix(0.125, 0.115, isFloatingSidebar);
     float darkFaceBlack = mix(darkFaceBlackBase, 0.08, isInactive);
 
     // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt]:
-    // - Active: `amount = 0.4` (`p = 0.5`), `bias = -0.25`, `SpreadSDR = 106°` Light / `75°` Dark.
+    // - Active: `amount = 0.4` (`p = 0.5`), `bias = -0.25`, `Spread = 96°` (`1.675516`) XDR / `106°` (`1.850049`) SDR Light, `75°` Dark.
     // - Inactive: `amount = 0.5` (`p = 0.0`), `bias = -0.1875`, `Spread = 120°` (`2.0943951`) full-perimeter contour.
     float dOff = dPt - 0.5;
     float negDOff = -dOff;
@@ -948,7 +950,8 @@ inline float4 evaluateMode1LiquidGlass(
     float kfhBg = 0.0;
     if (isModernGlass && dOff < aaPt * 0.5 && coverage < 0.999) {
         float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-        float spBgActive = mix(cos(1.308997), cos(1.850049), lightMode);
+        float spBgLight = mix(cos(1.850049), cos(1.675516), xdrT);
+        float spBgActive = mix(cos(1.308997), spBgLight, lightMode);
         float spBg = mix(spBgActive, cos(2.0943951), isInactive);
         float schlickP = mix(0.5, 0.0, isInactive);
         float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
@@ -1070,7 +1073,7 @@ inline float4 evaluateMode1LiquidGlass(
                 float pfLuma = saturate(dot(pFace, float3(0.2125, 0.7154, 0.0721)));
                 float pdl = mix(1.0 - pfLuma, pfLuma, lightMode);
                 float ptm = pdl * pdl;
-                parentFace = saturate(mix(pFace, pbCm, (ptm * ptm) * parentBleedOp));
+                parentFace = clamp(mix(pFace, pbCm, (ptm * ptm) * parentBleedOp), float3(0.0), float3(faceClamp));
             }
             // Live macOS 27 nested `.glassEffect(.regular)` captures 100% of the composited parent glass card
             // and runs its own `BlurFill(r=8pt)` @scale=0.5 (sigma ~= 16pt) + Step 2 blend over the card's
@@ -1097,7 +1100,7 @@ inline float4 evaluateMode1LiquidGlass(
                             float qLuma = saturate(dot(qFace, float3(0.2125, 0.7154, 0.0721)));
                             float qdl = mix(1.0 - qLuma, qLuma, lightMode);
                             float qtm = qdl * qdl;
-                            qFace = saturate(mix(qFace, pbCm, (qtm * qtm) * parentBleedOp));
+                            qFace = clamp(mix(qFace, pbCm, (qtm * qtm) * parentBleedOp), float3(0.0), float3(faceClamp));
                         }
                     }
                     parentBf += qFace * w;

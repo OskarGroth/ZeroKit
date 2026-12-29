@@ -206,4 +206,61 @@ final class GlassParityAuditTests: XCTestCase {
         XCTAssertEqual(darkInactive.luma(560, 442), 106, accuracy: 4.0, "dark inactive pill2 x=560")
         XCTAssertEqual(darkInactive.luma(620, 442), 120, accuracy: 3.5, "dark inactive pill2 x=620")
     }
+
+    func testXDRHeadroomLiftsMaxLumaRimAndTightensBevel() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: device, symbolRasterizer: MacSymbolRasterizer.rasterizer, shaderOverride: ShowcaseShaderSource.libraryOverride)
+
+        func renderHalfFloat(edrHeadroom: Float, isActive: Bool) throws -> (rgba: [Float], width: Int) {
+            let ctx = RenderContext(atlas: comp.atlas)
+            comp.atlas.beginFrame(now: 0)
+            ctx.beginFrame(
+                viewportPt: Self.viewportPt,
+                scale: Self.scale,
+                isLightMode: true,
+                time: 0,
+                isWindowKey: isActive,
+                edrHeadroom: edrHeadroom
+            )
+            ctx.backdrop.style = .solid
+            ctx.backdropAuxParams = SIMD2<Float>(5.0, 1.0)
+            // Warm mountain midtone matching Lofoten highlight region behind nested pills
+            ctx.addRect(CGRect(origin: .zero, size: Self.viewportPt), fill: SIMD4<Float>(0.65, 0.57, 0.57, 1.0), layer: .baseChrome)
+            ctx.addLiquidGlass(Self.cardRect, radiusPt: 24, border: .zero, borderWidthPt: 0, strength: 1.0, layer: .glassChrome)
+            ctx.addLiquidGlass(Self.pill1, radiusPt: 17, border: .zero, borderWidthPt: 0, strength: 1.0, isNested: true, layer: .glassChrome)
+            let out = try comp.encodeOffscreenHalfFloat(scene: ctx.finishScene())
+            return (out.rgbaFloat, out.width)
+        }
+
+        func rgb(_ buf: (rgba: [Float], width: Int), _ x: Int, _ y: Int) -> (r: Float, g: Float, b: Float) {
+            let i = (y * buf.width + x) * 4
+            return (buf.rgba[i], buf.rgba[i + 1], buf.rgba[i + 2])
+        }
+
+        let sdr = try renderHalfFloat(edrHeadroom: 1.0, isActive: true)
+        let xdr = try renderHalfFloat(edrHeadroom: 2.0, isActive: true)
+        let xdrInactive = try renderHalfFloat(edrHeadroom: 2.0, isActive: false)
+
+        let sdrPx1 = rgb(sdr, 290, 408)
+        let xdrPx1 = rgb(xdr, 290, 408)
+        let sdrPx2 = rgb(sdr, 290, 409)
+        let xdrPx2 = rgb(xdr, 290, 409)
+        let sdrBevel = rgb(sdr, 290, 407)
+        let xdrBevel = rgb(xdr, 290, 407)
+        let xdrInactivePx1 = rgb(xdrInactive, 290, 408)
+        let xdrInactiveBody = rgb(xdrInactive, 290, 442)
+
+        // SDR remains clamped <= 1.0; XDR pushes all 3 channels of top specular rim cleanly above 1.0 HDR!
+        XCTAssertLessThanOrEqual(max(sdrPx1.r, max(sdrPx1.g, sdrPx1.b)), 1.005)
+        XCTAssertGreaterThan(xdrPx1.r, 1.04, "XDR pill px1 R must gleam > 1.0 HDR")
+        XCTAssertGreaterThan(xdrPx1.g, 1.01, "XDR pill px1 G must gleam > 1.0 HDR")
+        XCTAssertGreaterThan(xdrPx1.b, 1.01, "XDR pill px1 B must gleam > 1.0 HDR")
+        XCTAssertGreaterThan(xdrPx2.g, sdrPx2.g + 0.015, "XDR pill px2 must lift brighter than SDR")
+        // XDR tightens outer dark bevel spread from 106 deg -> 96 deg, keeping top bevel cleaner than SDR.
+        XCTAssertGreaterThan(xdrBevel.g, sdrBevel.g + 0.03, "XDR 96-deg top bevel must be cleaner than SDR 106-deg")
+        // Inactive XDR window still suppresses specular rim completely and clamps Light face <= 1.0.
+        XCTAssertLessThanOrEqual(abs(xdrInactivePx1.g - xdrInactiveBody.g), 0.01)
+    }
 }
