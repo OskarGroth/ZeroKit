@@ -204,6 +204,7 @@ public final class SplitView {
         let status = history.canUndo ? "Undo: \(history.undoLabel ?? "")" : "Drag sliders · ⌘Z to undo"
         let sw = ctx.atlas.measureWidth(text: status, role: .medium, sizePt: 12)
         let lbl = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-        ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: Float(pill.midY - 7), role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
+        let statusY = ctx.centeredTextOriginY(centerYPt: pill.midY, role: .medium, sizePt: 12, applyTextScale: false)
+        ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: statusY, role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
     }
 }

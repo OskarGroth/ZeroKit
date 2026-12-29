@@ -567,6 +567,13 @@ public final class GlyphAtlas {
         return Float(max(natural, scaledSize * mult).rounded(.up))
     }
 
+    /// Returns the offset from `yPt` to the optical cap-height vertical center (`ascent - capHeight * 0.5`),
+    /// so `yPt = centerYPt - centeredOriginYOffset(...)` centers single-line text optically to the subpixel.
+    public func centeredOriginYOffset(descriptor: FontDescriptor, sizePt: CGFloat) -> Float {
+        let ctFont = font(descriptor: descriptor, sizePt: sizePt)
+        return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
+    }
+
     public func measureWidth(text: String, descriptor: FontDescriptor, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let ctFont = font(descriptor: descriptor, sizePt: sizePt)
@@ -902,6 +909,13 @@ public final class GlyphAtlas {
         let ctFont = font(role: role, sizePt: sizePt)
         let natural = CTFontGetAscent(ctFont) + CTFontGetDescent(ctFont) + CTFontGetLeading(ctFont)
         return Float(max(natural, scaledSize * mult).rounded(.up))
+    }
+
+    /// Returns the offset from `yPt` to the optical cap-height vertical center (`ascent - capHeight * 0.5`),
+    /// so `yPt = centerYPt - centeredOriginYOffset(...)` centers single-line text optically to the subpixel.
+    public func centeredOriginYOffset(role: FontRole, sizePt: CGFloat) -> Float {
+        let ctFont = font(role: role, sizePt: sizePt)
+        return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
     }
 
     public func measureWidth(text: String, role: FontRole, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {

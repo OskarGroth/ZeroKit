@@ -68,7 +68,9 @@ public enum TextInputAtom {
         let scrollX = CGFloat(editor.scrollX.isFinite ? max(0, editor.scrollX) : 0)
         let scrollY = CGFloat(effectiveMultiline && editor.scrollY.isFinite ? max(0, editor.scrollY) : 0)
         let originX = innerRect.minX - scrollX
-        let originY: CGFloat = effectiveMultiline ? (innerRect.minY - scrollY) : (rectPt.midY - CGFloat(lineH) * 0.5 + 1)
+        let originY: CGFloat = effectiveMultiline
+            ? (innerRect.minY - scrollY)
+            : CGFloat(ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: fontRole, sizePt: fontSizePt, applyTextScale: true))
 
         if displayText.isEmpty && !placeholder.isEmpty {
             ctx.drawText(placeholder, xPt: Float(innerRect.minX), yPt: Float(originY), role: fontRole, sizePt: fontSizePt, color: pal.textMuted, maxWidthPt: innerRect.width, clipPt: textClip, layer: targetLayer, applyTextScale: true)

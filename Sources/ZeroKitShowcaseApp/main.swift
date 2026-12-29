@@ -611,12 +611,19 @@ private func runLiveWindowCaptures(outputDir: String) throws {
         let topBarH: CGFloat = 62
         let footerBarH: CGFloat = 40
         switch mode {
-        case .resizeDuelGrid, .feed10k, .collectionGrid, .controlsShowcase:
+        case .resizeDuelGrid, .feed10k, .collectionGrid:
             constraints = [
                 host.leadingAnchor.constraint(equalTo: canvas.centerXAnchor, constant: 1),
                 host.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
                 host.topAnchor.constraint(equalTo: canvas.topAnchor, constant: topBarH),
                 host.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -footerBarH)
+            ]
+        case .controlsShowcase:
+            constraints = [
+                host.leadingAnchor.constraint(equalTo: canvas.centerXAnchor, constant: BlueprintsGalleryLab.controlsSwiftUISplitCenterOffsetPt + 1),
+                host.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -12),
+                host.topAnchor.constraint(equalTo: canvas.topAnchor, constant: topBarH + 6),
+                host.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -footerBarH - 8)
             ]
         case .nativeGlassAB:
             // Exact shared responsive geometry matching ShowcaseLabs.swift:
@@ -1074,12 +1081,19 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
         let topBarH: CGFloat = 62
         let footerBarH: CGFloat = 40
         switch mode {
-        case .resizeDuelGrid, .feed10k, .collectionGrid, .controlsShowcase:
+        case .resizeDuelGrid, .feed10k, .collectionGrid:
             swiftUIConstraints = [
                 host.leadingAnchor.constraint(equalTo: canvas.centerXAnchor, constant: 1),
                 host.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
                 host.topAnchor.constraint(equalTo: canvas.topAnchor, constant: topBarH),
                 host.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -footerBarH)
+            ]
+        case .controlsShowcase:
+            swiftUIConstraints = [
+                host.leadingAnchor.constraint(equalTo: canvas.centerXAnchor, constant: BlueprintsGalleryLab.controlsSwiftUISplitCenterOffsetPt + 1),
+                host.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -12),
+                host.topAnchor.constraint(equalTo: canvas.topAnchor, constant: topBarH + 6),
+                host.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -footerBarH - 8)
             ]
         case .nativeGlassAB:
             // Exact shared responsive geometry matching ShowcaseLabs.swift:

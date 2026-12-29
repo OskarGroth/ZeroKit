@@ -40,9 +40,14 @@ public enum DisclosureAtom {
         }
         let alphaMul: Float = behavior.isDisabled ? 0.45 : 1.0
         let primaryCol = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
-        ctx.drawText(title, xPt: Float(headerRect.minX + 12), yPt: Float(headerRect.midY - (subtitle != nil ? 12 : 7)), role: .semibold, sizePt: 13, color: primaryCol, maxWidthPt: max(40, widthPt - 44), clipPt: clipPt, layer: targetLayer)
         if let sub = subtitle {
-            ctx.drawText(sub, xPt: Float(headerRect.minX + 12), yPt: Float(headerRect.midY + 2), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: max(40, widthPt - 44), clipPt: clipPt, layer: targetLayer)
+            let titleY = ctx.centeredTextOriginY(centerYPt: headerRect.midY - 7.5, role: .semibold, sizePt: 13, applyTextScale: false)
+            let subY = ctx.centeredTextOriginY(centerYPt: headerRect.midY + 7.5, role: .regular, sizePt: 11, applyTextScale: false)
+            ctx.drawText(title, xPt: Float(headerRect.minX + 12), yPt: titleY, role: .semibold, sizePt: 13, color: primaryCol, maxWidthPt: max(40, widthPt - 44), clipPt: clipPt, layer: targetLayer)
+            ctx.drawText(sub, xPt: Float(headerRect.minX + 12), yPt: subY, role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: max(40, widthPt - 44), clipPt: clipPt, layer: targetLayer)
+        } else {
+            let titleY = ctx.centeredTextOriginY(centerYPt: headerRect.midY, role: .semibold, sizePt: 13, applyTextScale: false)
+            ctx.drawText(title, xPt: Float(headerRect.minX + 12), yPt: titleY, role: .semibold, sizePt: 13, color: primaryCol, maxWidthPt: max(40, widthPt - 44), clipPt: clipPt, layer: targetLayer)
         }
         ctx.drawSymbol(
             behavior.isExpanded ? "chevron.down" : "chevron.right",

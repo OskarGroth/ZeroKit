@@ -167,23 +167,30 @@ public final class LiquidGlassTabBar {
                 inkCol = SIMD4<Float>(1, 1, 1, (isSel || isHov) ? 0.94 : 0.86)
             }
 
-            let textW = ctx.atlas.measureWidth(text: tab.title, role: .regular, sizePt: 13)
-            let symW: CGFloat = tab.symbol != nil ? 17 : 0
-            let contentW = textW + symW
+            let hasTitle = !tab.title.isEmpty
+            let textW = hasTitle ? ctx.atlas.measureWidth(text: tab.title, role: .regular, sizePt: 13) : 0
+            let rawSymW = tab.symbol.map { ctx.measureSymbolSize($0, pointSize: 12.5, role: .regular).width } ?? 0
+            let symW: CGFloat = rawSymW > 0 ? min(16, max(10, rawSymW)) : 0
+            let symGap: CGFloat = (symW > 0 && hasTitle) ? 5.0 : 0
+            let iconLeadW = symW + symGap
+            let contentW = iconLeadW + textW
             let startX = r.midX - contentW * 0.5
 
-            if let sym = tab.symbol {
-                ctx.drawSymbol(sym, centerXPt: Float(startX + 6.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: inkCol, layer: .glassChrome)
+            if let sym = tab.symbol, symW > 0 {
+                ctx.drawSymbol(sym, centerXPt: Float(startX + symW * 0.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: inkCol, layer: .glassChrome)
             }
-            ctx.drawText(
-                tab.title,
-                xPt: Float(startX + symW),
-                yPt: Float(r.midY - 7.5),
-                role: .regular,
-                sizePt: 13,
-                color: inkCol,
-                layer: .glassChrome
-            )
+            if hasTitle {
+                let tabTextY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .regular, sizePt: 13, applyTextScale: false)
+                ctx.drawText(
+                    tab.title,
+                    xPt: Float(startX + iconLeadW),
+                    yPt: tabTextY,
+                    role: .regular,
+                    sizePt: 13,
+                    color: inkCol,
+                    layer: .glassChrome
+                )
+            }
 
             ctx.registerHit(HitRegion(
                 id: hitID,

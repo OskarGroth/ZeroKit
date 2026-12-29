@@ -54,7 +54,6 @@ public enum ChoiceGroupAtom {
         ctx.addRect(pillRect, radiusPt: innerR, fill: pal.surfaceElevated, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: targetLayer)
 
         let fontSize: CGFloat = 12
-        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
         let axRole: AXRole = (style == .tabs) ? .tab : .radioButton
 
         for (i, item) in behavior.items.enumerated() {
@@ -66,14 +65,16 @@ public enum ChoiceGroupAtom {
             let baseCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
             let textCol = SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alphaMul)
             let availW = max(0, segRect.width - 8)
-            let tw = min(availW, ctx.measureWidth(item.label, role: isSel ? .semibold : .medium, sizePt: fontSize))
+            let role: FontRole = isSel ? .semibold : .medium
+            let tw = min(availW, ctx.measureWidth(item.label, role: role, sizePt: fontSize, applyTextScale: true))
             if availW >= 6 {
                 let segClip = clipPt.map { $0.intersection(segRect) } ?? segRect
+                let textY = ctx.centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: fontSize, applyTextScale: true)
                 ctx.drawText(
                     item.label,
                     xPt: Float(max(segRect.minX + 4, segRect.midX - tw * 0.5)),
-                    yPt: Float(segRect.midY - lineH * 0.5 + 1),
-                    role: isSel ? .semibold : .medium,
+                    yPt: textY,
+                    role: role,
                     sizePt: fontSize,
                     color: textCol,
                     maxWidthPt: availW,

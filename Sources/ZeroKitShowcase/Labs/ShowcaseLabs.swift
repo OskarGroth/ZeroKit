@@ -32,7 +32,6 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         .beyondCoreAnimation,
         .infiniteCanvas,
         .blueprints,
-        .macOSControls,
         .textImeAccessibility,
         .timeMachine,
         .idleAndAgent
@@ -53,7 +52,7 @@ public enum ShowcaseTab: Int, CaseIterable, Sendable {
         case .livingTextXRay: return "X-Ray"
         case .timeMachine: return "Time Machine"
         case .infiniteCanvas: return "Canvas"
-        case .blueprints: return "Blocks"
+        case .blueprints: return "UI Kit"
         }
     }
 
@@ -393,6 +392,12 @@ public final class ShowcaseController: ZeroKitPageController {
             self.lab11Controls.syncFromSwiftUI(model: self.swiftUIModel)
             self.canvasView?.requestRender()
         }
+        lab15Blueprints.controlsLab = lab11Controls
+        lab15Blueprints.onActiveChanged = { [weak self] in
+            guard let self else { return }
+            self.syncSwiftUITwin()
+            self.canvasView?.requestRender()
+        }
         lab15Blueprints.settings.onThemeChanged = { [weak self] nextTheme in
             guard let self else { return }
             self.activeTheme = nextTheme
@@ -627,6 +632,9 @@ public final class ShowcaseController: ZeroKitPageController {
         case .blueprints:
             let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if lab15Blueprints.step(dt: dt, reduceMotion: rm) { active = true }
+            if lab15Blueprints.active == .controls && AppleUIEra.semanticWeights(for: eraProgress, timeline: .macOS).w01 > 0.25 && !lab11Controls.effectiveReduceMotion {
+                active = true
+            }
         }
 
         if windowShatter.isActive {
@@ -814,8 +822,18 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             lab14Canvas.draw(into: ctx, boundsPt: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         case .blueprints:
+            let isKey = hostWindow?.isKeyWindow ?? true
             lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
-            lab15Blueprints.draw(into: ctx, rect: contentRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
+            lab15Blueprints.draw(
+                into: ctx,
+                rect: contentRect,
+                hoveredID: hoveredID,
+                focusedID: focusedID,
+                pointerPt: pointerPt,
+                showCaret: canvasView?.isCaretBlinkVisible ?? true,
+                isWindowActive: isKey,
+                isSplitWithSwiftUI: hostWindow != nil
+            )
         }
 
         // Top Floating Apple Liquid Glass Navigation Bar + Footer + Overlays
@@ -1103,7 +1121,7 @@ public final class ShowcaseController: ZeroKitPageController {
             }
             if !compactTop {
                 let txtX = Float(brandRect.minX + 32.0 * glassT + 26.0 * unifiedT)
-                let txtY = Float(brandRect.midY - (8.0 * glassT + 7.2 * unifiedT))
+                let txtY = ctx.centeredTextOriginY(centerYPt: brandRect.midY, role: .bold, sizePt: 13, applyTextScale: false)
                 if snowW > 0.02 {
                     ctx.drawText("ZeroKit", xPt: txtX, yPt: txtY + 1.0, role: .bold, sizePt: 13, color: SIMD4(1, 1, 1, 0.68 * snowW), layer: .glassChrome)
                 }
@@ -1316,7 +1334,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 let r = CGRect(x: curTabX, y: innerTabY, width: tw, height: innerTabH)
                 tabRects.append(r)
                 curTabX += tw + tabGap
-                if (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet) {
+                if (displayTab == tab) || (tab == .collectionGrid && displayTab == .millionCellSheet) || (tab == .blueprints && displayTab == .macOSControls) {
                     selectedIdx = i
                 }
             }
@@ -1490,7 +1508,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 let role: FontRole = !isHistoricalTop ? .regular : (isSelected ? .semibold : .medium)
                 let textW = Float(ctx.atlas.measureWidth(text: tab.title, role: role, sizePt: tabFontSize))
                 let tx = Float(r.midX) - textW * 0.5
-                let ty = Float(r.midY) - Float(7.5 * glassT + 7.0 * unifiedT)
+                let ty = ctx.centeredTextOriginY(centerYPt: r.midY, role: role, sizePt: tabFontSize, applyTextScale: false)
                 if snowW > 0.02 {
                     let sShad = isSelected ? SIMD4<Float>(0, 0, 0, 0.48 * snowW) : SIMD4<Float>(1, 1, 1, 0.68 * snowW)
                     let sDY: Float = isSelected ? -0.9 : 0.9
@@ -2961,7 +2979,7 @@ public final class ShowcaseController: ZeroKitPageController {
             (activeTab == .resizeDuel && showSwiftUIDuel)
             || (activeTab == .virtualFeedPinch && showSwiftUIFeedTwin)
             || (activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin)
-            || (activeTab == .macOSControls)
+            || isControlsActive
         )
 
         let stateLabel: String
@@ -3117,7 +3135,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
 
         if isSplitSideBySide {
-            let splitX = floor(winBounds.minX + winBounds.width * 0.5)
+            let splitOffset: CGFloat = (activeTab == .blueprints && lab15Blueprints.active == .controls)
+                ? BlueprintsGalleryLab.controlsSwiftUISplitCenterOffsetPt
+                : 0
+            let splitX = floor(winBounds.minX + winBounds.width * 0.5 + splitOffset)
             let leftClip = CGRect(x: winBounds.minX, y: barRect.minY, width: splitX - winBounds.minX - 8, height: barH)
             let rightClip = CGRect(x: splitX + 1, y: barRect.minY, width: max(60, inspectorBtnRect.minX - splitX - 10), height: barH)
 
@@ -3157,6 +3178,8 @@ public final class ShowcaseController: ZeroKitPageController {
             case .collectionGrid:
                 rightNote = isGridScrollTestRunning ? "Scrolling SwiftUI LazyVGrid…" : "SwiftUI ScrollView + LazyVGrid"
             case .macOSControls:
+                rightNote = "Native SwiftUI + AppKit Controls"
+            case .blueprints where lab15Blueprints.active == .controls:
                 rightNote = "Native SwiftUI + AppKit Controls"
             default:
                 rightNote = "NSHostingView (AppKit)"
@@ -3422,12 +3445,23 @@ public final class ShowcaseController: ZeroKitPageController {
         } else {
             hasRightSplitTwin = false
         }
-        let availW = hasRightSplitTwin ? max(320, floor(viewportPt.width * 0.5) - 2) : viewportPt.width
+        let barRegionMinX: CGFloat = (activeTab == .blueprints) ? (BlueprintsGalleryLab.sidebarWidthPt + 24) : 0
+        let barRegionMaxX: CGFloat
+        if hasRightSplitTwin {
+            if swiftUIModel.mode == .controlsShowcase && activeTab == .blueprints {
+                barRegionMaxX = floor(viewportPt.width * 0.5) + BlueprintsGalleryLab.controlsSwiftUISplitCenterOffsetPt - 2
+            } else {
+                barRegionMaxX = floor(viewportPt.width * 0.5) - 2
+            }
+        } else {
+            barRegionMaxX = viewportPt.width
+        }
+        let availW = max(320, barRegionMaxX - barRegionMinX)
         let compact = availW < 580
         let barW = min(716, max(320, availW - 24))
         let barH: CGFloat = 54
         let barR = CGRect(
-            x: (availW - barW) * 0.5,
+            x: max(barRegionMinX + 8, barRegionMinX + (availW - barW) * 0.5),
             y: viewportPt.height - barH - 52,
             width: barW,
             height: barH
@@ -3711,7 +3745,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let smoothEnv = env * env * (3.0 - 2.0 * env)
         let isSplitActive = (activeTab == .virtualFeedPinch && showSwiftUIFeedTwin)
             || (activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin)
-            || (activeTab == .macOSControls)
+            || isControlsActive
         let minSweepW: CGFloat = isSplitActive ? 680 : 600
         let maxW = max(920, resizeScreenVisible.width - 40)
         let maxH = max(560, resizeScreenVisible.height - 40)
@@ -3907,6 +3941,10 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
+    public var isControlsActive: Bool {
+        activeTab == .macOSControls || (activeTab == .blueprints && lab15Blueprints.active == .controls)
+    }
+
     public func syncSwiftUITwin() {
         guard hostWindow != nil else { return }
         let mode: SwiftUIComparisonModel.Mode
@@ -3922,7 +3960,7 @@ public final class ShowcaseController: ZeroKitPageController {
             mode = .feed10k
         } else if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin {
             mode = .collectionGrid
-        } else if activeTab == .macOSControls {
+        } else if isControlsActive {
             mode = .controlsShowcase
         } else {
             mode = .hidden
@@ -3976,7 +4014,12 @@ public final class ShowcaseController: ZeroKitPageController {
         if activeTab == .virtualFeedPinch && tab != .virtualFeedPinch {
             lab3Markdown.releaseHeavyBufferIfNeeded()
         }
-        activeTab = tab
+        if tab == .macOSControls {
+            activeTab = .blueprints
+            lab15Blueprints.active = .controls
+        } else {
+            activeTab = tab
+        }
         if tab == .textImeAccessibility {
             focusedEditorID = "lab4_main_editor"
         } else if tab == .livingTextXRay || (tab == .idleAndAgent && agentSubMode == .clickXRay) {
@@ -4574,6 +4617,15 @@ public final class ShowcaseController: ZeroKitPageController {
         case .infiniteCanvas:
             return lab14Canvas.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
         case .blueprints:
+            if lab15Blueprints.active == .controls {
+                return lab11Controls.handlePointerDown(
+                    pointPt: pointPt,
+                    scene: canvasView?.lastScene,
+                    clickCount: clickCount,
+                    modifiers: modifiers,
+                    atlas: canvasView?.compositor.atlas
+                )
+            }
             return lab15Blueprints.handlePointerDown(at: pointPt, clickCount: clickCount, modifiers: modifiers)
         default:
             return false
@@ -4650,7 +4702,11 @@ public final class ShowcaseController: ZeroKitPageController {
         case .infiniteCanvas:
             lab14Canvas.handlePointerDrag(to: pointPt)
         case .blueprints:
-            lab15Blueprints.handlePointerDrag(to: pointPt)
+            if lab15Blueprints.active == .controls {
+                lab11Controls.handlePointerDrag(pointPt: pointPt, scene: canvasView?.lastScene, atlas: canvasView?.compositor.atlas)
+            } else {
+                lab15Blueprints.handlePointerDrag(to: pointPt)
+            }
         default: break
         }
     }
@@ -4685,7 +4741,12 @@ public final class ShowcaseController: ZeroKitPageController {
         case .macOSControls: lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         case .timeMachine: _ = lab12TimeMachine.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
         case .infiniteCanvas: lab14Canvas.handlePointerUp()
-        case .blueprints: lab15Blueprints.handlePointerUp()
+        case .blueprints:
+            if lab15Blueprints.active == .controls {
+                lab11Controls.handlePointerUp(pointPt: pointPt, scene: canvasView?.lastScene)
+            } else {
+                lab15Blueprints.handlePointerUp()
+            }
         default: break
         }
     }
@@ -4693,6 +4754,8 @@ public final class ShowcaseController: ZeroKitPageController {
     public func handleSliderStep(actionID: String, delta: Int) {
         if activeTab == .blueprints && !showCommandPalette {
             _ = lab15Blueprints.handleSliderStep(actionID: actionID, delta: delta)
+        } else if activeTab == .macOSControls && !showCommandPalette {
+            _ = lab11Controls.handleSliderStep(actionID: actionID, delta: delta)
         }
     }
 
@@ -4980,7 +5043,7 @@ public final class ShowcaseController: ZeroKitPageController {
             if activeTab == .collectionGrid && lab6Grid.handleEscape() {
                 return true
             }
-            if activeTab == .macOSControls && lab11Controls.isPopUpMenuOpen {
+            if isControlsActive && lab11Controls.isPopUpMenuOpen {
                 lab11Controls.isPopUpMenuOpen = false
                 return true
             }
@@ -5214,7 +5277,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if showCommandPalette { return editorContexts["cmd_palette_input"] }
         if activeTab == .virtualFeedPinch, let sctx = lab3Markdown.activeSearchContext { return sctx }
         if isMillionCellsActive, let fctx = lab8Sheet.activeFormulaContext { return fctx }
-        if activeTab == .macOSControls, let cctx = lab11Controls.activeTextInputContext() { return cctx }
+        if isControlsActive, let cctx = lab11Controls.activeTextInputContext() { return cctx }
         if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)),
            let rctx = lab10Living.activeTextInputContext(atlas: canvasView?.compositor.atlas) { return rctx }
         if activeTab == .infiniteCanvas, let eid = lab14Canvas.editingShapeID, let rect = lab14Canvas.editingTextRectPt, let atlas = canvasView?.compositor.atlas {
@@ -5242,7 +5305,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if showCommandPalette { return commandEditor }
         if activeTab == .virtualFeedPinch && lab3Markdown.isSearchFocused { return lab3Markdown.searchEditor }
         if isMillionCellsActive && lab8Sheet.isEditingCell { return lab8Sheet.formulaEditor }
-        if activeTab == .macOSControls, let ed = lab11Controls.activeEditor { return ed }
+        if isControlsActive, let ed = lab11Controls.activeEditor { return ed }
         if ((activeTab == .beyondCoreAnimation && lab7Motion.mode == .reflow) || (activeTab == .livingTextXRay && lab10Living.subMode == .livingText)) && lab10Living.isTextFocused {
             return lab10Living.textEditor
         }
@@ -5273,7 +5336,7 @@ public final class ShowcaseController: ZeroKitPageController {
             mutate(&lab8Sheet.formulaEditor)
             return
         }
-        if activeTab == .macOSControls, let fid = lab11Controls.focusedFieldID {
+        if isControlsActive, let fid = lab11Controls.focusedFieldID {
             if fid == "ctrl_field_primary" {
                 mutate(&lab11Controls.primaryField)
             } else {
@@ -5313,6 +5376,18 @@ public final class ShowcaseController: ZeroKitPageController {
         } else if lab15Blueprints.components.isSpecimenFocused {
             lab15Blueprints.components.specimenEditor.unmarkText()
             lab15Blueprints.components.isSpecimenFocused = false
+        }
+        if isControlsActive {
+            let ctrlField = (elementID == "ctrl_field_primary" || elementID == "ctrl_field_search") ? elementID : nil
+            if lab11Controls.focusedFieldID != ctrlField {
+                lab11Controls.primaryField.unmarkText()
+                lab11Controls.searchField.unmarkText()
+                lab11Controls.focusedFieldID = ctrlField
+            }
+        } else if lab11Controls.focusedFieldID != nil {
+            lab11Controls.primaryField.unmarkText()
+            lab11Controls.searchField.unmarkText()
+            lab11Controls.focusedFieldID = nil
         }
     }
 

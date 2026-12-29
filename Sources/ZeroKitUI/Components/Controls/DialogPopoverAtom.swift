@@ -116,7 +116,8 @@ public enum DialogPopoverAtom {
         ctx.withLayer(.overlay) {
             ctx.addSoftShadow(r, radiusPt: 8, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.24))
             ctx.addLiquidGlass(r, radiusPt: 8, tint: ctx.palette.glassTint, border: ctx.palette.glassBorder, borderWidthPt: 0.6)
-            ctx.drawText(text, xPt: Float(r.minX + 9), yPt: Float(r.midY - lh * 0.5 + 1), role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: r.width - 18, applyTextScale: true)
+            let textY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
+            ctx.drawText(text, xPt: Float(r.minX + 9), yPt: textY, role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: r.width - 18, applyTextScale: true)
         }
         return r
     }
@@ -142,8 +143,8 @@ public enum DialogPopoverAtom {
                 ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.30))
                 ctx.addLiquidGlass(rect, radiusPt: 12, tint: ctx.palette.glassTint, border: ctx.palette.glassBorder, borderWidthPt: 0.75)
                 ctx.drawSymbol(symbol, centerXPt: Float(rect.minX + 18), centerYPt: Float(rect.midY), pointSize: 13.5, role: .semibold, color: ctx.palette.accent)
-                let lh = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
-                ctx.drawText(title, xPt: Float(rect.minX + 34), yPt: Float(rect.midY - lh * 0.5 + 1), role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: w - 44, applyTextScale: true)
+                let textY = ctx.centeredTextOriginY(centerYPt: rect.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
+                ctx.drawText(title, xPt: Float(rect.minX + 34), yPt: textY, role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: w - 44, applyTextScale: true)
             }
         }
         return rect

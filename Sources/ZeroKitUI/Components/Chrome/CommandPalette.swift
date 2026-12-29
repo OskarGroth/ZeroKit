@@ -238,7 +238,8 @@ public final class CommandPalette {
 
             ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + headerH * 0.5), pointSize: 14, role: .medium, color: ctx.palette.textSecondary, layer: .overlay)
             let qText = query.isEmpty ? "Type a command..." : query
-            ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: Float(rect.minY + 15), role: .regular, sizePt: 15, color: query.isEmpty ? ctx.palette.textMuted : ctx.palette.textPrimary, layer: .overlay)
+            let qTextY = ctx.centeredTextOriginY(centerYPt: rect.minY + headerH * 0.5, role: .regular, sizePt: 15, applyTextScale: false)
+            ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: qTextY, role: .regular, sizePt: 15, color: query.isEmpty ? ctx.palette.textMuted : ctx.palette.textPrimary, layer: .overlay)
             ctx.addRect(CGRect(x: rect.minX + 12, y: rect.minY + headerH, width: rect.width - 24, height: 0.75), fill: ctx.palette.border, layer: .overlay)
 
             for (localIdx, cmd) in slice.items.enumerated() {
@@ -250,10 +251,12 @@ public final class CommandPalette {
                     ctx.addRect(rowR, radiusPt: 10, fill: ctx.palette.accentSoft, layer: .overlay)
                 }
                 ctx.drawSymbol(cmd.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: 13.5, role: .medium, color: active ? ctx.palette.accent : ctx.palette.textSecondary, layer: .overlay)
-                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: Float(rowR.midY - 7.5), role: .medium, sizePt: 13.5, color: ctx.palette.textPrimary, layer: .overlay)
+                let rowTitleY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .medium, sizePt: 13.5, applyTextScale: false)
+                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: 13.5, color: ctx.palette.textPrimary, layer: .overlay)
                 if !cmd.shortcut.isEmpty {
-                    let sw = ctx.measureWidth(cmd.shortcut, role: .mono, sizePt: 11.5)
-                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: Float(rowR.midY - 6.5), role: .mono, sizePt: 11.5, color: ctx.palette.textMuted, layer: .overlay, applyTextScale: true)
+                    let sw = ctx.measureWidth(cmd.shortcut, role: .mono, sizePt: 11.5, applyTextScale: true)
+                    let shortY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .mono, sizePt: 11.5, applyTextScale: true)
+                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: shortY, role: .mono, sizePt: 11.5, color: ctx.palette.textMuted, layer: .overlay, applyTextScale: true)
                 }
                 if !pal.isDismissing {
                     ctx.registerHit(HitRegion(id: hitID, rectPt: rowR, zOrder: pal.baseZOrder + 20, role: .menuItem, label: cmd.title, groupID: "palette", isSelected: globalIdx == highlightedIndex, cursor: .pointingHand, focusGroupID: "palette"))

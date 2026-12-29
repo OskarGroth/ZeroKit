@@ -35,11 +35,13 @@ public enum ToggleAtom {
 
         if labelMaxW >= 8 {
             if let sub = subtitle, !sub.isEmpty {
-                ctx.drawText(label, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 14), role: .medium, sizePt: 13, color: primaryCol, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer)
-                ctx.drawText(sub, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY + 2), role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer)
+                let lblY = ctx.centeredTextOriginY(centerYPt: rectPt.midY - 7.5, role: .medium, sizePt: 13, applyTextScale: false)
+                let subY = ctx.centeredTextOriginY(centerYPt: rectPt.midY + 7.5, role: .regular, sizePt: 11, applyTextScale: false)
+                ctx.drawText(label, xPt: Float(rectPt.minX), yPt: lblY, role: .medium, sizePt: 13, color: primaryCol, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer)
+                ctx.drawText(sub, xPt: Float(rectPt.minX), yPt: subY, role: .regular, sizePt: 11, color: pal.textSecondary, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer)
             } else {
-                let lh = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: 13, multiplier: 1.15))
-                ctx.drawText(label, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - lh * 0.5 + 1), role: .medium, sizePt: 13, color: primaryCol, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer, applyTextScale: true)
+                let lblY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: true)
+                ctx.drawText(label, xPt: Float(rectPt.minX), yPt: lblY, role: .medium, sizePt: 13, color: primaryCol, maxWidthPt: labelMaxW, clipPt: clipPt, layer: targetLayer, applyTextScale: true)
             }
         }
 

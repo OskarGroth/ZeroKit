@@ -13,9 +13,8 @@ public enum ButtonAtom {
         case primary, secondary, destructive, ghost, glass
     }
 
-    public static func filledInk(for bg: SIMD4<Float>) -> SIMD4<Float> {
-        let luma = 0.2126 * bg.x + 0.7152 * bg.y + 0.0722 * bg.z
-        return luma > 0.50 ? SIMD4<Float>(0.06, 0.07, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+    public static func filledInk(for bg: SIMD4<Float>, increaseContrast: Bool = false) -> SIMD4<Float> {
+        Theme.filledForeground(on: bg, increaseContrast: increaseContrast)
     }
 
     @discardableResult
@@ -50,11 +49,15 @@ public enum ButtonAtom {
         let textColor: SIMD4<Float>
         switch variant {
         case .primary:
-            ctx.addRect(rectPt, radiusPt: radius, fill: shift(pal.accent, by: delta), clipPt: clipPt, layer: targetLayer)
-            textColor = filledInk(for: pal.accent)
+            let fill = shift(pal.accent, by: delta)
+            ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
+            let ink = Theme.filledForeground(on: fill, increaseContrast: ctx.increaseContrast)
+            textColor = SIMD4<Float>(ink.x, ink.y, ink.z, ink.w * alphaMul)
         case .destructive:
-            ctx.addRect(rectPt, radiusPt: radius, fill: shift(pal.danger, by: delta), clipPt: clipPt, layer: targetLayer)
-            textColor = filledInk(for: pal.danger)
+            let fill = shift(pal.danger, by: delta)
+            ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
+            let ink = Theme.filledForeground(on: fill, increaseContrast: ctx.increaseContrast)
+            textColor = SIMD4<Float>(ink.x, ink.y, ink.z, ink.w * alphaMul)
         case .secondary:
             let fill = shift(isHovered ? pal.surfaceElevated : pal.surfaceSubtle, by: delta * 0.5)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, border: pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
@@ -80,17 +83,22 @@ public enum ButtonAtom {
         }
 
         let fontSize: CGFloat = 12.5
-        let symW: CGFloat = symbol != nil ? 16 : 0
-        let availTextW = max(0, rectPt.width - 16 - symW)
-        let textW = min(availTextW, ctx.measureWidth(title, role: .medium, sizePt: fontSize))
-        let startX = max(rectPt.minX + 8, rectPt.midX - (textW + symW) * 0.5)
+        let symPt: CGFloat = 12.0
+        let rawSymW: CGFloat = symbol.map { ctx.measureSymbolSize($0, pointSize: symPt, role: .semibold).width } ?? 0
+        let symWidth: CGFloat = rawSymW > 0 ? min(18, max(8, rawSymW)) : 0
+        let symGap: CGFloat = (symWidth > 0 && !title.isEmpty) ? 5.0 : 0
+        let iconLeadW = symWidth + symGap
+        let availTextW = max(0, rectPt.width - 16 - iconLeadW)
+        let textW = title.isEmpty ? 0 : min(availTextW, ctx.measureWidth(title, role: .medium, sizePt: fontSize, applyTextScale: true))
+        let totalW = iconLeadW + textW
+        let startX = max(rectPt.minX + 8, rectPt.midX - totalW * 0.5)
         let btnClip = clipPt.map { $0.intersection(rectPt) } ?? rectPt
-        if let sym = symbol {
-            ctx.drawSymbol(sym, centerXPt: Float(startX + 6), centerYPt: Float(rectPt.midY), pointSize: 12, role: .semibold, color: textColor, clipPt: btnClip, layer: targetLayer)
+        if let sym = symbol, symWidth > 0 {
+            ctx.drawSymbol(sym, centerXPt: Float(startX + symWidth * 0.5), centerYPt: Float(rectPt.midY), pointSize: symPt, role: .semibold, color: textColor, clipPt: btnClip, layer: targetLayer)
         }
-        let lineH = CGFloat(ctx.lineHeightPt(role: .medium, sizePt: fontSize, multiplier: 1.15))
-        if availTextW >= 8 {
-            ctx.drawText(title, xPt: Float(startX + symW), yPt: Float(rectPt.midY - lineH * 0.5 + 1), role: .medium, sizePt: fontSize, color: textColor, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, applyTextScale: true)
+        if !title.isEmpty && availTextW >= 8 {
+            let textY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(startX + iconLeadW), yPt: textY, role: .medium, sizePt: fontSize, color: textColor, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, applyTextScale: true)
         }
 
         ctx.registerHit(HitRegion(

@@ -775,7 +775,8 @@ public final class FormControlsBlueprint {
     ) {
         _ = hoveredID
         let swW: CGFloat = 54
-        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - swW - 12), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
+        let swY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: false)
+        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: swY, role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - swW - 12), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
         let swRect = CGRect(x: rectPt.maxX - swW, y: rectPt.midY - 12, width: swW, height: 24)
         let visibleEnough = clipPt.map {
@@ -820,8 +821,10 @@ public final class FormControlsBlueprint {
         let valW = ctx.measureWidth(valueLabel, role: .medium, sizePt: 11.5)
         let titleW = min(max(68, rectPt.width * 0.34), 120)
 
-        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: titleW, clipPt: clipPt, layer: layer, vibrancy: vibrancy)
-        ctx.drawText(valueLabel, xPt: Float(rectPt.maxX - valW), yPt: Float(rectPt.midY - 7), role: .medium, sizePt: 11.5, color: secondaryColor, clipPt: clipPt, layer: layer, vibrancy: vibrancy)
+        let slTitleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: false)
+        let slValY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 11.5, applyTextScale: false)
+        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: slTitleY, role: .medium, sizePt: 13, color: textColor, maxWidthPt: titleW, clipPt: clipPt, layer: layer, vibrancy: vibrancy)
+        ctx.drawText(valueLabel, xPt: Float(rectPt.maxX - valW), yPt: slValY, role: .medium, sizePt: 11.5, color: secondaryColor, clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
         let trackLeft = rectPt.minX + titleW + 8
         let trackRight = rectPt.maxX - max(36, valW + 10)
@@ -865,7 +868,8 @@ public final class FormControlsBlueprint {
         let segH: CGFloat = 24
         let segR = CGRect(x: rectPt.maxX - segW, y: rectPt.midY - segH * 0.5, width: segW, height: segH)
 
-        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - segW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
+        let segTitleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: false)
+        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: segTitleY, role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - segW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
         _ = MacOSControls.drawSegmentedControl(
             into: ctx,
@@ -900,7 +904,8 @@ public final class FormControlsBlueprint {
         let btnH: CGFloat = 24
         let btnR = CGRect(x: rectPt.maxX - btnW, y: rectPt.midY - btnH * 0.5, width: btnW, height: btnH)
 
-        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: Float(rectPt.midY - 7.5), role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - btnW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
+        let popTitleY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: false)
+        ctx.drawText(title, xPt: Float(rectPt.minX), yPt: popTitleY, role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - btnW - 10), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
         return MacOSControls.drawPopUpButton(
             into: ctx,

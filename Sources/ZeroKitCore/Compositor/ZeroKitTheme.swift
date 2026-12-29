@@ -302,11 +302,36 @@ public struct Theme: Sendable, Equatable {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    /// Selects pure white or deep ink foreground text to maximize WCAG contrast on `background`.
+    /// Selects pure white or deep ink foreground text to maximize WCAG contrast on `background`
+    /// (falling back to pure black when deep ink is marginally below 4.5:1 on mid-luminance greys).
     public static func accessibleForeground(on background: SIMD4<Float>) -> SIMD4<Float> {
         let white = SIMD4<Float>(1, 1, 1, 1)
         let ink = SIMD4<Float>(0.04, 0.05, 0.07, 1)
-        return contrastRatio(white, background) >= contrastRatio(ink, background) ? white : ink
+        let wRatio = contrastRatio(white, background)
+        let iRatio = contrastRatio(ink, background)
+        if wRatio >= iRatio {
+            return white
+        }
+        if iRatio < 4.5 {
+            let pureBlack = SIMD4<Float>(0, 0, 0, 1)
+            if contrastRatio(pureBlack, background) > iRatio {
+                return pureBlack
+            }
+        }
+        return ink
+    }
+
+    /// Selects Apple HIG foreground ink for filled accent controls and buttons (`lum > 0.28` -> deep ink,
+    /// `lum <= 0.28` -> pure white, preserving Apple macOS System Blue white labels while flipping to dark ink
+    /// on light ceramic/monochrome/amber fills). Under `increaseContrast == true`, delegates to strict WCAG
+    /// `accessibleForeground(on:)`.
+    public static func filledForeground(on background: SIMD4<Float>, increaseContrast: Bool = false) -> SIMD4<Float> {
+        if increaseContrast {
+            return accessibleForeground(on: background)
+        }
+        return relativeLuminance(background) > 0.28
+            ? SIMD4<Float>(0.04, 0.05, 0.07, 0.98)
+            : SIMD4<Float>(1, 1, 1, 0.98)
     }
 
     /// Scales a nominal corner radius by `radiusScale` (never negative or non-finite).
