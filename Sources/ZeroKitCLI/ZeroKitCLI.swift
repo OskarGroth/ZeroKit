@@ -423,6 +423,12 @@ struct ZeroKitCLI {
               let canvas = try ZeroKitCanvasView(frame: rect)
               canvas.controller = myController
 
+            3-Tier Component Model (`ZeroKitCore` -> `ZeroKitUI` -> `ZeroKitBlocks`):
+              1. Share `ZeroKitCore` + `ZeroKitMac`/`ZeroKitIOS` via SwiftPM (compositor, shaders, focus/IME/AX, behaviors).
+              2. Use `ZeroKitUI` (14 controls & chrome: ButtonAtom, ToggleAtom, SliderAtom, MacOSControls, WindowToolbar, FloatingSidebar, SplitView...) either via `import ZeroKitUI` OR copy-and-own via `zerokit add` (auto-copies companions).
+              3. Copy full-screen blocks from `Sources/ZeroKitBlocks/` (internal target, NOT exported by `ZeroKitUI`) via `zerokit init --block` or `zerokit add`.
+              Liquid Glass rule: call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil`, and always pass BOTH `.color` and `.vibrancy` from `GlyphVibrancy.glassPrimary/Secondary(isLightMode:)`.
+
             Copy-and-own pure-ZeroKitCore components & blocks (`shadcn` workflow):
               swift run zerokit init MyApp ./MyApp --block whiteboard --theme graphite
               swift run zerokit add button window-toolbar sidebar ./MyApp/Sources/MyApp/Components

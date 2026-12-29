@@ -7,7 +7,7 @@ ARCHIVE="$ROOT/.build/ZeroKitIOSShowcase.xcarchive"
 EXPORT_DIR="$ROOT/.build/ios-testflight-export"
 BUNDLE_ID="${BUNDLE_ID:-com.cindori.zerokit.showcase}"
 TEAM_ID="${TEAM_ID:-ZQK6SX26CE}"
-VERSION="${VERSION:-1.3.0}"
+VERSION="${VERSION:-2.0.0}"
 BUILD_NUM="${BUILD_NUM:-1}"
 
 echo "=== 1. Precompiling multi-platform ZeroKit.metallib (macOS + iOS + iOS-Sim) ==="

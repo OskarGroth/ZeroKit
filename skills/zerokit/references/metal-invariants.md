@@ -21,7 +21,11 @@ Use this file only when the ZeroKit repository is not cloned locally. When ZeroK
 - **Vibrant glass labels (`GlyphVibrancy`):**
   - Dark mode: `MTLBlendOperation.add`, `rgb = (0.95, 0.95, 0.95)` primary / `(0.30, 0.30, 0.30)` secondary, `a = 1.0`.
   - Light mode: `MTLBlendOperation.reverseSubtract`, `rgb = (1.00, 1.00, 1.00)` primary / `(0.40, 0.40, 0.40)` secondary, `a = 1.0`.
-  - Fragment shader outputs `float4(in.color.rgb, cov * in.color.a)` with `srcAlpha` / `one` blend factors.
+  - Fragment shader outputs `float4(in.color.rgb, cov * in.color.a)` with `srcAlpha` / `one` blend factors (and clamps vibrant output to `[0, 1]` SDR on `.rgba16Float` via Apple Silicon tile-memory programmable blending).
+  - Always pass **both** `.color` and `.vibrancy` from `GlyphVibrancy.glassPrimary/Secondary` — omitting `.vibrancy` paints white `(1, 1, 1)` text with normal alpha in Light Mode.
+- **Discrete GPU & Offscreen Command-Buffer Hygiene (`Compositor.swift`):**
+  - Allocate CPU-read/write textures with `device.zkCPUAccessibleTextureStorageMode` (`.managed` on discrete macOS GPUs with `blit.synchronize(resource:)`, `.shared` on unified-memory Apple Silicon / iOS).
+  - After `cmdBuf.waitUntilCompleted()` in offscreen encoders, always verify `cmdBuf.status == .completed && cmdBuf.error == nil` before reading pixels or returning textures.
 
 ## 3. Idle Power & Memory (`Compositor.swift` + `ZeroKitCanvasView.swift`)
 - When `!isDirty && !ctrlAnimating && !scene.isAnimating`: pause `CADisplayLink` (true `0 Hz`).

@@ -9,8 +9,16 @@ In Base UI + shadcn/ui terms:
 
 Use it either way:
 
-1. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader.
-2. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI`.
+1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 14 reusable components, `ControlStateStore`, `LayoutScope`, `MacOSControls`, and `MarkdownStreamingSplitter` directly.
+2. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader. Companions declared in `BlueprintRegistry` (`ControlStateStore.swift`, `MacOSControls.swift`, `ButtonAtom.swift`) are copied automatically so every copied component compiles standalone against `ZeroKitCore` alone.
+
+### Component Usage Rules
+
+- **Reuse canonical primitives instead of hand-rolling controls:** Use `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `MacOSControls.draw*` (including `drawGlassToolbarButton` / `drawGlassToolbarGroup`), `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar.drawPanel`/`drawRow`, `CommandPalette`, and `SplitView`.
+- **Keep `ControlStateStore` stepped for `0 Hz` idle:** Drive spring animations by returning `controls.step(dt: dt)` from `step(dt:viewportPt:now:)`; once settled, `CADisplayLink` pauses automatically at `0 Hz`.
+- **Keep Liquid Glass pure:** Call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil` (macOS 27 analytical specular + outer bevel; `increaseContrast` border is added automatically).
+- **Always pair `.color` + `.vibrancy` on glass:** Whenever drawing text or SF Symbols on Liquid Glass with `GlyphVibrancy.glassPrimary(isLightMode:)` or `.glassSecondary(isLightMode:)`, pass **both** `.color` and `.vibrancy` to `ctx.drawText` / `ctx.drawSymbol` (never pass `.color` with `.none`, or Light Mode `.plusDarker` ink becomes white-on-white).
+- **Blocks are copy-and-own only:** `Sources/ZeroKitBlocks/` is an internal target and is NOT exported by `import ZeroKitUI`. Scaffold via `swift run zerokit init MyApp ./MyApp --block <slug>` or copy via `swift run zerokit add <slug> <DestDir>`.
 
 ## 14 Pure-`ZeroKitCore` Copy-and-Own Components
 
