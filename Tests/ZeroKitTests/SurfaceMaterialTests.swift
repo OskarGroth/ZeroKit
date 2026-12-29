@@ -385,6 +385,29 @@ final class SurfaceMaterialTests: XCTestCase {
         }
         XCTAssertTrue(menuHost.shouldUseNativeMenuFallback(for: tallMenu), "Tall menu exceeding viewport height must fall back to native NSMenu")
 
+        // Transparent overlay canvases have empty sceneTex over sibling views -> must fall back to native NSMenu
+        menuHost.behindWindowMode = .transparentOverlay
+        XCTAssertTrue(menuHost.shouldUseNativeMenuFallback(for: shallowMenu), "Transparent overlay canvas must fall back to native NSMenu")
+        XCTAssertFalse(menuHost.openPureMetalContextMenu(menu: shallowMenu, at: CGPoint(x: 40, y: 40)), "openPureMetalContextMenu must decline on transparent overlay canvas")
+        menuHost.behindWindowMode = .opaque
+        XCTAssertFalse(menuHost.shouldUseNativeMenuFallback(for: shallowMenu), "Opaque canvas should allow pure-Metal context menu again")
+
+        // Transparent last-frame clearColor (alpha < 0.5) must also fall back to native NSMenu
+        final class TransparentClearController: ZeroKitPageController {
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+                ctx.skipDefaultBackdrop = true
+                ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+        }
+        let transCtrl = TransparentClearController()
+        menuHost.controller = transCtrl
+        _ = try menuHost.captureHeadlessSnapshot(scaleOverride: 1.0)
+        XCTAssertTrue(menuHost.shouldUseNativeMenuFallback(for: shallowMenu), "Canvas clearing transparently (clearColor.w < 0.5) must fall back to native NSMenu")
+        XCTAssertFalse(menuHost.openPureMetalContextMenu(menu: shallowMenu, at: CGPoint(x: 40, y: 40)), "openPureMetalContextMenu must decline when last frame cleared transparently")
+        menuHost.controller = nil
+
         menuHost.reduceTransparencyOverride = false
         menuHost.behindWindowMode = .caBackdropLayer(blurRadius: 20, saturation: 1.5)
         menuHost.tracksBehindWindowLuma = true

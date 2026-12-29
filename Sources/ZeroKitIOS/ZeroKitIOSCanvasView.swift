@@ -184,9 +184,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     public let compositor: Compositor
     public let renderContext: RenderContext
-    /// Automatically enables 16-bit half-float EDR (`.rgba16Float` + `extendedDisplayP3`) on XDR iPhone/iPad Pro
-    /// displays (`potentialEDRHeadroom > 1.05`) unless `enableEDR` is explicitly overridden by the caller.
-    public var autoEnableEDROnXDRDisplays: Bool = true {
+    /// Opt-in automatic 16-bit half-float EDR on XDR iPhone/iPad Pro displays (`potentialEDRHeadroom > 1.05`).
+    /// Defaults to `false` on iOS because iOS `CAMetalLayer` treats `.rgba16Float` EDR drawables as linear-light,
+    /// whereas ZeroKit's UI shaders render gamma-encoded Display P3 (keeping `.bgra8Unorm` + `Display P3` avoids
+    /// double-gamma washout and halves framebuffer bandwidth at 120 Hz ProMotion).
+    public var autoEnableEDROnXDRDisplays: Bool = false {
         didSet {
             if autoEnableEDROnXDRDisplays != oldValue {
                 syncDisplayEDRHeadroom(requestRedraw: true)
@@ -205,7 +207,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         }
     }
 
-    /// Opt-in Extended Dynamic Range (`.rgba16Float` + `extendedDisplayP3`) for XDR highlights on iOS/iPadOS.
+    /// Opt-in Extended Dynamic Range (`.rgba16Float`) for custom linear-light HDR passes on iOS/iPadOS.
+    /// Defaults to `false` (`.bgra8Unorm` + `CGColorSpace.displayP3`) so gamma-encoded ZeroKit UI stays color-accurate.
     public var enableEDR: Bool = false {
         didSet {
             if !isSyncingAutoEDR {

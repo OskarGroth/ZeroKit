@@ -2549,8 +2549,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    private var isTransparentOverlayCanvas: Bool {
+        if behindWindowMode == .transparentOverlay { return true }
+        if let scene = lastScene, scene.clearColor.w < 0.5 { return true }
+        return false
+    }
+
     @discardableResult
     public func openPureMetalContextMenu(menu nsMenu: NSMenu, at pt: CGPoint, openedViaControlClick: Bool = false) -> Bool {
+        guard !isTransparentOverlayCanvas else { return false }
         guard let overlay = ZeroKitContextMenuOverlay(menu: nsMenu, anchorPt: pt, openedViaControlClick: openedViaControlClick) else {
             return false
         }
@@ -2610,10 +2617,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Returns `true` when `menu` should fall back to native AppKit `NSMenu` (window-escaping) because
-    /// submenu nesting exceeds 2 levels or the menu exceeds the current viewport height.
+    /// submenu nesting exceeds 2 levels, the menu exceeds the current viewport height, or the canvas is a
+    /// transparent overlay (`behindWindowMode == .transparentOverlay` or transparent `clearColor`) where
+    /// `sceneTex` contains no sibling-view backdrop pixels for pure-Metal Liquid Glass frosting.
     public func shouldUseNativeMenuFallback(for menu: NSMenu) -> Bool {
         let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
         guard fit.hasRows else { return false }
+        if isTransparentOverlayCanvas { return true }
         var visited = Set<ObjectIdentifier>()
         let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
         return tooDeep || !fit.fitsAllCommands
