@@ -242,12 +242,15 @@ final class ZeroKitTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let standaloneChromeComponents = [
-            "Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift",
-            "Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift",
-            "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift",
-            "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
-            "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
+        let standaloneChromeComponents: [(file: String, companions: [String])] = [
+            ("Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift", []),
+            ("Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift", []),
+            ("Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift", []),
+            ("Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift", []),
+            ("Sources/ZeroKitUI/Components/Chrome/SplitView.swift", [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ])
         ]
         let buttonComposedBlocks = [
             "Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift",
@@ -262,11 +265,11 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: buttonAtomPath), "Shared ButtonAtom.swift companion must exist")
 
         // Verify pure Chrome components stay ZeroKitCore-standalone and no block embeds Showcase lab IDs
-        for rel in standaloneChromeComponents {
-            let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
-            XCTAssertFalse(content.contains("import ZeroKitUI"), "\(rel) must remain pure ZeroKitCore standalone")
-            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
-            XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        for entry in standaloneChromeComponents {
+            let content = try String(contentsOf: root.appendingPathComponent(entry.file), encoding: .utf8)
+            XCTAssertFalse(content.contains("import ZeroKitUI"), "\(entry.file) must remain pure ZeroKitCore standalone")
+            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(entry.file) must not embed Showcase lab IDs")
+            XCTAssertFalse(content.contains("ctx.button("), "\(entry.file) must not rely on ZeroKitUI UIPrimitives.button")
         }
         for rel in buttonComposedBlocks {
             let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
@@ -274,25 +277,25 @@ final class ZeroKitTests: XCTestCase {
             XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
         }
         // Real compiler verification:
-        // (1) Pure Chrome components typecheck against ZeroKitCore.swiftmodule ALONE
+        // (1) Pure Chrome components (plus any BlueprintRegistry companions) typecheck against ZeroKitCore.swiftmodule ALONE
         // (2) ButtonAtom-composed Blocks typecheck cleanly against ZeroKitCore + ZeroKitUI
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
         if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
-            for rel in standaloneChromeComponents {
+            for entry in standaloneChromeComponents {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
                 proc.arguments = [
                     "swiftc", "-typecheck",
                     "-I", productsDir.path,
-                    root.appendingPathComponent(rel).path
-                ]
+                    root.appendingPathComponent(entry.file).path
+                ] + entry.companions.map { root.appendingPathComponent($0).path }
                 let errPipe = Pipe()
                 proc.standardError = errPipe
                 try proc.run()
                 proc.waitUntilExit()
                 let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                XCTAssertEqual(proc.terminationStatus, 0, "Standalone component \(rel) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+                XCTAssertEqual(proc.terminationStatus, 0, "Standalone component \(entry.file) failed to typecheck against ZeroKitCore alone:\n\(errText)")
             }
             for rel in buttonComposedBlocks {
                 let proc = Process()
@@ -4431,5 +4434,75 @@ final class ZeroKitTests: XCTestCase {
         scroll.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: t)
         for _ in 0..<120 { _ = scroll.step(dt: 1.0 / 120.0) }
         XCTAssertEqual(scroll.offset, 0, accuracy: 0.25, "Canceling mid-bounce hold must settle smoothly back to 0")
+    }
+
+    @MainActor
+    func testInfiniteCanvasWhiteboardHUDVibrancyContrastInLightAndDarkModes() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let wb = InfiniteCanvasWhiteboardBlueprint()
+        let vp = CGSize(width: 1280, height: 800)
+        let scale: CGFloat = 2.0
+
+        func lumaStats(in img: CGImage, rectPt: CGRect) -> (minLuma: Double, maxLuma: Double) {
+            let w = img.width
+            let h = img.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let bctx = CGContext(
+                data: &rgba,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return (1, 0) }
+            bctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let x0 = max(0, Int((rectPt.minX * scale).rounded(.down)))
+            let x1 = min(w - 1, Int((rectPt.maxX * scale).rounded(.up)))
+            let y0 = max(0, Int((rectPt.minY * scale).rounded(.down)))
+            let y1 = min(h - 1, Int((rectPt.maxY * scale).rounded(.up)))
+            var minL = 1.0
+            var maxL = 0.0
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    let off = (y * w + x) * 4
+                    let l = (0.2126 * Double(rgba[off]) + 0.7152 * Double(rgba[off + 1]) + 0.0722 * Double(rgba[off + 2])) / 255.0
+                    minL = min(minL, l)
+                    maxL = max(maxL, l)
+                }
+            }
+            return (minL, maxL)
+        }
+
+        for isLight in [true, false] {
+            ctx.beginFrame(viewportPt: vp, scale: Float(scale), isLightMode: isLight, time: 0)
+            wb.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp), hoveredID: nil, focusedID: nil)
+            let scene = ctx.finishScene()
+            let (img, _) = try comp.encodeOffscreen(scene: scene)
+
+            let zoomReset = try XCTUnwrap(scene.hitRegions.first { $0.id == "wb_zoom_reset" })
+            let fitBtn = try XCTUnwrap(scene.hitRegions.first { $0.id == "wb_fit_all" })
+            let handBtn = try XCTUnwrap(scene.hitRegions.first { $0.id == "wb_tool_hand" })
+            let handSublabelRect = CGRect(x: handBtn.rectPt.minX + 2, y: handBtn.rectPt.minY + 21, width: handBtn.rectPt.width - 4, height: handBtn.rectPt.height - 22)
+
+            let zoomStats = lumaStats(in: img, rectPt: zoomReset.rectPt)
+            let fitStats = lumaStats(in: img, rectPt: fitBtn.rectPt)
+            let subStats = lumaStats(in: img, rectPt: handSublabelRect)
+
+            if isLight {
+                XCTAssertLessThan(zoomStats.minLuma, 0.35, "Light Mode zoom % label must use .plusDarker vibrancy and stay clearly dark (got minLuma=\(zoomStats.minLuma))")
+                XCTAssertLessThan(fitStats.minLuma, 0.35, "Light Mode Fit label must use .plusDarker vibrancy and stay clearly dark (got minLuma=\(fitStats.minLuma))")
+                XCTAssertLessThan(subStats.minLuma, 0.45, "Light Mode dock sublabel must stay crisp and legible (got minLuma=\(subStats.minLuma))")
+            } else {
+                XCTAssertGreaterThan(zoomStats.maxLuma, 0.72, "Dark Mode zoom % label must stay bright over glass (got maxLuma=\(zoomStats.maxLuma))")
+                XCTAssertGreaterThan(fitStats.maxLuma, 0.72, "Dark Mode Fit label must stay bright over glass (got maxLuma=\(fitStats.maxLuma))")
+                XCTAssertGreaterThan(subStats.maxLuma, 0.58, "Dark Mode dock sublabel must use .plusLighter vibrancy and stay clearly readable (got maxLuma=\(subStats.maxLuma))")
+            }
+        }
     }
 }
