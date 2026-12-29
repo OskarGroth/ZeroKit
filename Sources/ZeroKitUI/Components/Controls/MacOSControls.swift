@@ -1251,84 +1251,6 @@ public extension RenderContext {
 /// `LiftLayer` glass layering so immediate-mode apps never need to duplicate control chrome or `addClearGlassLens`.
 public enum MacOSControls {
 
-    /// Lightweight ID-keyed spring store for immediate-mode `MacOSControls.drawSwitch` / `drawSlider` callers
-    /// that want silky 120 Hz toggle travel and `LiftLayer` glass lens inflation without owning per-control objects.
-    public final class SpringStateStore {
-        private var switchProgress: [String: Spring1D] = [:]
-        private var liftProgress: [String: Spring1D] = [:]
-
-        public init() {}
-
-        /// Resolves (or lazily seeds) the live `[0, 1]` toggle travel spring for `id`.
-        public func resolveSwitchProgress(id: String, isOn: Bool, reduceMotion: Bool = false) -> Float {
-            let target: Float = isOn ? 1.0 : 0.0
-            if var s = switchProgress[id] {
-                s.target = target
-                if reduceMotion { s.snap(to: target) }
-                switchProgress[id] = s
-                return max(0.0, min(1.0, s.value))
-            }
-            let s = Spring1D.apple(response: 0.24, dampingFraction: 0.84, initial: target, epsilon: 0.002)
-            switchProgress[id] = s
-            return max(0.0, min(1.0, s.value))
-        }
-
-        /// Resolves (or lazily seeds) the live `[0, 1]` `LiftLayer` glass-lens inflation spring for `id`.
-        public func resolveLift(id: String, isLifted: Bool, reduceMotion: Bool = false) -> Float {
-            let target: Float = isLifted ? 1.0 : 0.0
-            if var s = liftProgress[id] {
-                s.target = target
-                if reduceMotion { s.snap(to: target) }
-                liftProgress[id] = s
-                return max(0.0, min(1.0, s.value))
-            }
-            let s = Spring1D.apple(response: 0.18, dampingFraction: 0.86, initial: target, epsilon: 0.003)
-            liftProgress[id] = s
-            return max(0.0, min(1.0, s.value))
-        }
-
-        /// Steps all switch and lift springs by `dt`. Returns `true` while any spring is still animating.
-        @discardableResult
-        public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
-            var moving = false
-            for key in Array(switchProgress.keys) {
-                guard var s = switchProgress[key] else { continue }
-                if reduceMotion {
-                    s.snap(to: s.target)
-                } else if s.step(dt: dt) {
-                    moving = true
-                }
-                switchProgress[key] = s
-            }
-            for key in Array(liftProgress.keys) {
-                guard var s = liftProgress[key] else { continue }
-                if reduceMotion {
-                    s.snap(to: s.target)
-                } else if s.step(dt: dt) {
-                    moving = true
-                }
-                liftProgress[key] = s
-            }
-            return moving
-        }
-
-        /// `true` when every tracked control spring is settled (0 Hz idle).
-        public var isSettled: Bool {
-            switchProgress.values.allSatisfy(\.isSettled) && liftProgress.values.allSatisfy(\.isSettled)
-        }
-
-        /// Removes cached spring state for a single control `id`.
-        public func remove(id: String) {
-            switchProgress.removeValue(forKey: id)
-            liftProgress.removeValue(forKey: id)
-        }
-
-        public func reset() {
-            switchProgress.removeAll(keepingCapacity: true)
-            liftProgress.removeAll(keepingCapacity: true)
-        }
-    }
-
     /// Stateless immediate-mode macOS 27 push button.
     @discardableResult
     public static func drawPushButton(
@@ -1421,7 +1343,7 @@ public enum MacOSControls {
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
         differentiateWithoutColor: Bool = false,
-        state: SpringStateStore? = nil,
+        state: ControlStateStore? = nil,
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
@@ -1557,7 +1479,7 @@ public enum MacOSControls {
         )
     }
 
-    /// Stateless immediate-mode macOS 27 slider (optionally backed by `SpringStateStore` for automatic 120 Hz `LiftLayer` lens animation).
+    /// Stateless immediate-mode macOS 27 slider (optionally backed by `ControlStateStore` for automatic 120 Hz `LiftLayer` lens animation).
     @discardableResult
     public static func drawSlider(
         into ctx: RenderContext,
@@ -1571,7 +1493,7 @@ public enum MacOSControls {
         isFocused: Bool = false,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
-        state: SpringStateStore? = nil,
+        state: ControlStateStore? = nil,
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,

@@ -129,7 +129,7 @@ final class UpstreamPolishTests: XCTestCase {
         }
         let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
         let ctx = RenderContext(atlas: comp.atlas)
-        let store = MacOSControls.SpringStateStore()
+        let store = ControlStateStore()
         let vp = CGSize(width: 520, height: 340)
 
         // Frame 1: Draw all stateless MacOSControls including an `.overlay` popover switch + slider with active lift

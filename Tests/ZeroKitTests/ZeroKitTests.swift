@@ -209,9 +209,9 @@ final class ZeroKitTests: XCTestCase {
             "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
             "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
         ]
-        // Verify ZeroKitComponents companion exists on disk
-        let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift").path
-        XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ZeroKitComponents.swift must exist")
+        // Verify ControlStateStore companion exists on disk
+        let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ControlStateStore.swift must exist")
 
         // Verify none of these standalone files reference ZeroKitUI-only extensions or Showcase labs
         for rel in standaloneBlocks {
@@ -643,7 +643,7 @@ final class ZeroKitTests: XCTestCase {
             var pressedID: String?
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
             func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
-                ctx.button(id: "btn_test", rect: CGRect(x: 20, y: 20, width: 120, height: 34), label: "Click Me", style: .primary)
+                ButtonAtom.draw(into: ctx, id: "btn_test", title: "Click Me", variant: .primary, rectPt: CGRect(x: 20, y: 20, width: 120, height: 34))
             }
             func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
                 pressedID = id
@@ -691,7 +691,7 @@ final class ZeroKitTests: XCTestCase {
                 ctx.drawText("Card #\(c + 1)", xPt: Float(r.minX + 12), yPt: Float(r.maxY - 28), role: .semibold, sizePt: 12, color: SIMD4(1, 1, 1, 0.95), layer: .cardOverlays)
             }
             ctx.addLiquidGlass(CGRect(x: 40, y: 16, width: 1200, height: 44), radiusPt: 22, layer: .glassChrome)
-            ctx.button(id: "snap_btn", rect: CGRect(x: 540, y: 22, width: 200, height: 32), label: "Agent Verified", style: .glass, layer: .glassChrome)
+            ButtonAtom.draw(into: ctx, id: "snap_btn", title: "Agent Verified", variant: .glass, rectPt: CGRect(x: 540, y: 22, width: 200, height: 32), layer: .glassChrome)
             let scene = ctx.finishScene()
             if i == 0 {
                 firstJSON = scene.dumpSceneJSON()
@@ -812,7 +812,7 @@ final class ZeroKitTests: XCTestCase {
 
         // Buggy frame: invisible overlay with higher zOrder intercepts `checkout.submit`
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.button(id: "checkout.submit", rect: btnRect, label: "Checkout", zOrder: 10)
+        ButtonAtom.draw(into: ctx, id: "checkout.submit", title: "Checkout", rectPt: btnRect, zOrder: 10)
         ctx.registerHit(HitRegion(id: "overlay.blocker", rectPt: btnRect.insetBy(dx: -8, dy: -8), zOrder: 40, role: .group, label: "Blocker"))
         let diagBug = ctx.finishScene().diagnoseClick(at: probePt, intendedTargetID: "checkout.submit")
         XCTAssertFalse(diagBug.reachable)
@@ -821,7 +821,7 @@ final class ZeroKitTests: XCTestCase {
 
         // Fixed frame: blocker removed -> click succeeds
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.button(id: "checkout.submit", rect: btnRect, label: "Checkout", zOrder: 10)
+        ButtonAtom.draw(into: ctx, id: "checkout.submit", title: "Checkout", rectPt: btnRect, zOrder: 10)
         let diagFixed = ctx.finishScene().diagnoseClick(at: probePt, intendedTargetID: "checkout.submit")
         XCTAssertTrue(diagFixed.reachable)
         XCTAssertNil(diagFixed.interceptedBy)

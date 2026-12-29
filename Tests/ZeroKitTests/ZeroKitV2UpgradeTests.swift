@@ -3980,14 +3980,20 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         final class DemoUnifiedController: ZeroKitSceneController {
             let state = ControlStateStore()
             var toggled = false
-            var sliderVal: Float = 0.45
+            var slider = SliderBehavior(id: "w20_sl", value: 0.45, range: 0...1, step: 0.1)
             var segIndex = 0
-            var expanded = false
+            var disclosure = DisclosureBehavior(id: "w20_disc", isExpanded: false)
+            var expanded: Bool {
+                get { disclosure.isExpanded }
+                set { disclosure.isExpanded = newValue }
+            }
             var editor = TextEditorState(text: "Metal")
             var clicks = 0
 
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
-                state.step(dt: dt)
+                let s1 = state.step(dt: dt)
+                let s2 = disclosure.step(dt: dt)
+                return s1 || s2
             }
 
             func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
@@ -4004,19 +4010,20 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                     ])
                 ])
                 let scope = LayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
-                Components.drawCard(into: ctx, rectPt: scope.rect("card"), layer: .baseChrome)
-                Components.drawButton(into: ctx, id: "w20_btn", title: "Deploy", symbol: "bolt.fill", rectPt: scope.rect("btn"), variant: .primary, isHovered: input.hoveredID == "w20_btn", layer: .baseChrome)
-                Components.drawSwitch(into: ctx, state: state, id: "w20_sw", label: "EDR Headroom", isOn: toggled, rectPt: scope.rect("sw"), layer: .baseChrome)
-                Components.drawSlider(into: ctx, id: "w20_sl", label: "Blur Radius", value: sliderVal, rectPt: scope.rect("sl"), layer: .baseChrome)
-                Components.drawSegmented(into: ctx, state: state, id: "w20_seg", options: ["Auto", "Dark", "Light"], selectedIndex: segIndex, rectPt: scope.rect("seg"), hoveredID: input.hoveredID, layer: .baseChrome)
-                Components.drawPopUp(into: ctx, id: "w20_pop", title: "GPU", selectedValue: "Apple Silicon", rectPt: scope.rect("pop"), layer: .baseChrome)
-                Components.drawTextField(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
-                _ = Components.drawDisclosure(
+                ctx.addRect(scope.rect("card"), radiusPt: ctx.themeRadius(14), fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.75, layer: .baseChrome)
+                ButtonAtom.draw(into: ctx, id: "w20_btn", title: "Deploy", symbol: "bolt.fill", variant: .primary, rectPt: scope.rect("btn"), isHovered: input.hoveredID == "w20_btn", layer: .baseChrome)
+                let swP = state.resolveSwitchProgress(id: "w20_sw", isOn: toggled, reduceMotion: ctx.reduceMotion)
+                ToggleAtom.drawSwitch(into: ctx, behavior: ToggleBehavior(id: "w20_sw", state: toggled ? .on : .off), label: "EDR Headroom", rectPt: scope.rect("sw"), springProgress: swP, layer: .baseChrome)
+                SliderAtom.draw(into: ctx, behavior: slider, label: "Blur Radius", rectPt: scope.rect("sl"), layer: .baseChrome)
+                let segBeh = ChoiceGroupBehavior(groupID: "w20_seg", items: [ChoiceGroupBehavior.Item(id: "0", label: "Auto"), ChoiceGroupBehavior.Item(id: "1", label: "Dark"), ChoiceGroupBehavior.Item(id: "2", label: "Light")], selectedID: "\(segIndex)")
+                let segP = state.spring(id: "w20_seg", target: Float(segIndex), reduceMotion: ctx.reduceMotion)
+                ChoiceGroupAtom.draw(into: ctx, behavior: segBeh, rectPt: scope.rect("seg"), springIndex: segP, hoveredID: input.hoveredID, layer: .baseChrome)
+                MacOSControls.drawPopUpButton(into: ctx, id: "w20_pop", rect: scope.rect("pop"), selectedTitle: "Apple Silicon", layer: .baseChrome)
+                TextInputAtom.draw(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
+                _ = DisclosureAtom.draw(
                     into: ctx,
-                    state: state,
-                    id: "w20_disc",
+                    behavior: disclosure,
                     title: "Advanced",
-                    isExpanded: expanded,
                     originPt: CGPoint(x: 400, y: 20),
                     widthPt: 260,
                     expandedBodyHeightPt: 60,
@@ -4031,13 +4038,13 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                 case "w20_btn": clicks += 1
                 case "w20_sw": toggled.toggle()
                 case "w20_seg_1": segIndex = 1
-                case "w20_disc": expanded.toggle()
+                case "w20_disc": disclosure.toggle()
                 default: break
                 }
             }
 
             func handleAccessibilityIncrement(id: String) {
-                if id == "w20_sl" { sliderVal = min(1, sliderVal + 0.1) }
+                if id == "w20_sl" { _ = slider.stepBy(1) }
             }
         }
 

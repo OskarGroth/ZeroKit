@@ -532,7 +532,17 @@ extension ZeroKitCLI {
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")]
+            let root = repoRootURL()
+            return [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/ToggleAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/SliderAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/ChoiceGroupAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/DisclosureAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ].map { root.appendingPathComponent($0) }
         default:
             return []
         }
@@ -948,9 +958,9 @@ extension ZeroKitCLI {
         } else if let bp = resolveBlueprint(query: args[0], in: list) {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
-        } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")
-            upstreamFilename = "ZeroKitComponents.swift"
+        } else if args[0].lowercased() == "controlstatestore" || args[0].lowercased() == "controlstatestore.swift" {
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift")
+            upstreamFilename = "ControlStateStore.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2

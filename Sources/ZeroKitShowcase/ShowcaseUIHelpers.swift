@@ -5,6 +5,14 @@ import ZeroKitUI
 import simd
 
 /// Showcase-only benchmark & historical UI helper extensions (kept out of `ZeroKitCore` and `ZeroKitUI`).
+public enum ShowcaseButtonStyle: Sendable {
+    case primary
+    case subtle
+    case glass
+    case pill
+    case accent
+}
+
 public extension RenderContext {
     /// Showcase-only Mode 9 ray-traced 3D crystal glass sphere (rendered by `ShowcaseShaders.swift`).
     func addCrystalSphere3D(
@@ -123,7 +131,7 @@ public extension RenderContext {
         rect: CGRect,
         label: String,
         symbol: String? = nil,
-        style: ControlButtonStyle = .subtle,
+        style: ShowcaseButtonStyle = .subtle,
         isSelected: Bool = false,
         isHovered: Bool = false,
         isFocused: Bool = false,

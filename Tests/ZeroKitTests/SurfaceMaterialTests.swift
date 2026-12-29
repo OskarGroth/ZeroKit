@@ -252,9 +252,10 @@ final class SurfaceMaterialTests: XCTestCase {
         _ = HeroTransition.self
         _ = LayoutInsets.self
         _ = DirectionalInsets.self
-        _ = Components.self
-        _ = ButtonVariant.self
+        _ = ButtonAtom.self
+        _ = ButtonAtom.Variant.self
         _ = ControlStateStore.self
+        _ = LayoutScope.self
         _ = TestHarness.self
         _ = PixelOracle.self
         _ = ShaderProbe.self
