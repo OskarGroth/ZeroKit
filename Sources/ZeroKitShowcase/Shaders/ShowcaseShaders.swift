@@ -2456,436 +2456,88 @@ fragment float4 uiSurfaceFragment(
         return float4(fill.rgb, fill.a * opacity);
     }
 
-    // Mode 1: Calibrated macOS 26/27 Liquid Glass Shader (synced 1:1 with ZeroKitCore QuartzCore AIR calibration
+    // Mode 1: Calibrated macOS 27 Liquid Glass Shader (shared verbatim with ZeroKitCore via `evaluateMode1LiquidGlass`
     // + 40-Year Apple UI Era morph when `in.styleAux.x < 4.999 && in.params2.z < 0.5`)
     if (mode > 0.5 && mode < 1.5) {
+        bool isModernGlass = (in.styleAux.x >= 4.999 || in.params2.z >= 0.5 || glassStrength < -0.5);
+        if (isModernGlass) {
+            return evaluateMode1LiquidGlass(in, glassMipTex, true, in.styleAux.x >= 4.999);
+        }
+
+        // Historical Era Morph (1984..2014 blended with canonical modern Liquid Glass substrate)
+        float4 modernBase = evaluateMode1LiquidGlass(in, glassMipTex, false, false);
         float backing = max(in.params1.w, 1.0);
         float2 pPt = in.localPos / backing;
         float2 halfPt = halfSize / backing;
         float radiusPt = radius / backing;
-
-        float3 sdf = appleSupercircleSDF(pPt, halfPt, radiusPt);
-        float dPt = sdf.x;
-        float2 nrm = sdf.yz;
+        float dPt = appleSupercircleSDF(pPt, halfPt, radiusPt).x;
         float aaPt = max(fwidth(dPt), 1e-4);
         float coverage = saturate(0.5 - dPt / aaPt);
-
-        // Flat frosted-only mode (`glassStrength < -0.5`): blurred backdrop + tint + crisp hairline, zero specular rim
-        if (glassStrength < -0.5) {
-            if (coverage <= 0.001) discard_fragment();
-            float2 minUV = float2(0.0005);
-            float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
-            float4 rawBg = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.4));
-            float bgA = saturate(rawBg.a);
-            float3 fallbackBase = (lightMode > 0.5) ? float3(0.95, 0.95, 0.96) : float3(0.14, 0.14, 0.16);
-            float3 bgRGB = (bgA > 0.02) ? (rawBg.rgb / max(bgA, 1e-4)) : fallbackBase;
-            float3 col = mix(fallbackBase, bgRGB, bgA);
-            if (in.fillColor.a > 0.001) {
-                col = mix(col, in.fillColor.rgb, saturate(in.fillColor.a));
-            }
-            if (borderW > 0.05 && in.borderColor.a > 0.001) {
-                float bwPt = borderW / backing;
-                float strokeMask = smoothstep(-bwPt - aaPt * 0.5, -bwPt + aaPt * 0.5, dPt);
-                col = mix(col, in.borderColor.rgb, strokeMask * saturate(in.borderColor.a));
-            }
-            float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) / 255.0;
-            return float4(saturate(col + dither), coverage * opacity);
-        }
-
-        float gs = saturate(glassStrength);
-        bool isModernGlass = (in.styleAux.x >= 4.999 || in.params2.z >= 0.5);
-
-        // Smoothly interpolate between Pill (24-38pt), floating Bar/Capsule (54pt), and Card (196pt+)
-        float minHalfPt = max(min(halfPt.x, halfPt.y), 1.0);
-        float cardT = smoothstep(22.0, 64.0, minHalfPt);
-        float barT = smoothstep(20.0, 28.0, minHalfPt);
-        float refrT = max(cardT, barT * 0.34);
-
-        // Gradient ovalization (0.50 on cards): smoothly curves corner & side refraction normals
-        float2 ovalVec = float2(pPt.x, pPt.y * (halfPt.x / max(halfPt.y, 1.0)));
-        float ovalLenSq = dot(ovalVec, ovalVec);
-        float2 ovalNrm = (ovalLenSq > 1e-8) ? (ovalVec * rsqrt(ovalLenSq)) : nrm;
-        float ovalAmt = mix(0.0, 0.50, max(cardT, barT * 0.25));
-        nrm = normalize(mix(nrm, ovalNrm, ovalAmt));
-
-        // Exact macOS 27.2 QuartzCore `CA::OGL::GlassBackgroundFilter::render` + `render_vibrant_color_matrix` calibration
-        bool useXDR1 = (in.styleAux.x >= 4.999);
-        float xdrT = useXDR1 ? saturate(in.params3.w) : 0.0;
-        float faceClamp = mix(1.0, mix(1.1299, 1.0310, lightMode), xdrT);
-        float rimMatrixClamp = mix(1.0, 1.0864, xdrT);
-        float maxOutClamp = mix(1.0, 1.20, xdrT);
-        float lightMaxLuma = 0.94;
-
-        // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (modern 2026 Liquid Glass ONLY).
-        // Synced 1:1 with ZeroKitCore (`SpreadSDR = 106° / 1.850049` on Light Mode top-level glass).
-        float dOff = dPt - 0.5;
-        float negDOff = -dOff;
-        float kfhBg = 0.0;
-        if (isModernGlass && dOff < aaPt * 0.5 && coverage < 0.999) {
-            float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLightTop = cos(1.850049);
-            float spBgLight = mix(spBgLightTop, cos(1.308997), step(0.5, in.params2.x));
-            float spBg = mix(cos(1.308997), spBgLight, lightMode);
-            float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
-            float l1 = saturate(( nrm.x - spBg) * invSpBg) * bmBg;
-            float l2 = saturate((-nrm.x - spBg) * invSpBg) * bmBg;
-            kfhBg = (l1 / max(1.0 + 0.5 * (1.0 - l1), 1e-6) + l2 / max(1.0 + 0.5 * (1.0 - l2), 1e-6)) * gs;
-        }
-
-        if (coverage <= 0.001 && kfhBg <= 0.001) {
-            discard_fragment();
-        }
+        if (coverage <= 0.001) discard_fragment();
 
         float2 minUV = float2(0.0005);
         float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
-        float2 dispDir = nrm * backing * in.invRes;
-        float2 texSize0 = float2(float(max(1u, glassMipTex.get_width(0))), float(max(1u, glassMipTex.get_height(0))));
-        float2 quarterTexel = float2(0.25) / texSize0;
+        float w84, w97, w01, w07, w12, w14, w26;
+        appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+        float2 uvL = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+        float isAccentTint = smoothstep(0.12, 0.35, max(in.fillColor.r, max(in.fillColor.g, in.fillColor.b)) - min(in.fillColor.r, min(in.fillColor.g, in.fillColor.b))) * step(0.15, in.fillColor.a);
+        float fillLuma = dot(in.fillColor.rgb, float3(0.2126, 0.7152, 0.0722));
+        // Historical macOS eras (2001/2009/2014) are strictly Light Mode: never let a Dark-Mode neutral veil paint charcoal behind dark historical ink!
+        float3 lightSafeTint = (isAccentTint > 0.5 || fillLuma > 0.52) ? in.fillColor.rgb : float3(0.955, 0.960, 0.972);
 
-        float4 rawCenter = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
-        float dither = (interleavedGradientNoise(in.pixelPos) - 0.5) / 255.0;
-        float bgCoverage = smoothstep(0.08, 0.92, rawCenter.a);
-
-        // Behind-window transparent backdrop fallback (when Desktop Glass alpha cutout is active)
-        if (bgCoverage < 0.02) {
-            if (coverage <= 0.001) discard_fragment();
-            float baseA = (lightMode > 0.5) ? 0.44 : 0.28;
-            float3 baseRGB = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.11, 0.11, 0.13);
-            if (in.fillColor.a > 0.001) {
-                baseRGB = mix(baseRGB, in.fillColor.rgb, saturate(in.fillColor.a));
-                baseA = saturate(max(baseA, in.fillColor.a));
-            }
-            float negD = -dPt;
-            float tS = saturate(negD / 1.0);
-            float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
-            float aaS = saturate(negD / aaPt + 0.5) * saturate((1.0 - negD) / aaPt + 0.5);
-            float lkS = saturate(-nrm.y) * fS * aaS;
-            float lfS = saturate( nrm.y) * fS * aaS;
-            float rimA = saturate(lkS / (1.0 + 0.5 * (1.0 - lkS)) + lfS / (1.0 + 0.5 * (1.0 - lfS)));
-            baseRGB = mix(baseRGB, appleVibrantRimColor(baseRGB), rimA * gs);
-            return float4(saturate(baseRGB + dither), saturate(max(baseA, rimA * 0.7)) * coverage * opacity);
+        // 2014 OS X Yosemite (NSVisualEffectMaterial.light / .dark vibrancy) / iOS 7: Pure flat frosted Gaussian blur + crisp hairline
+        float4 flatBlurRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
+        float3 flatBlur = flatBlurRaw.rgb / max(flatBlurRaw.a, 1e-6);
+        float yosLight14 = lightMode;
+        float isMac14 = step(0.5, in.styleAux.y);
+        float3 darkVeil14 = mix(float3(0.13, 0.135, 0.150), float3(0.115, 0.122, 0.140), isMac14);
+        float3 ios7Veil = mix(darkVeil14, float3(0.945, 0.950, 0.965), yosLight14);
+        float veilMix14 = mix(mix(0.72, 0.56, isMac14), 0.72, yosLight14);
+        float3 col14 = mix(flatBlur, ios7Veil, veilMix14);
+        if (in.fillColor.a > 0.05) {
+            float3 t14 = (in.styleAux.y > 0.5 && yosLight14 > 0.5) ? lightSafeTint : in.fillColor.rgb;
+            col14 = mix(col14, t14, saturate(in.fillColor.a * (isMac14 > 0.5 && yosLight14 < 0.5 ? 0.55 : 0.75)));
         }
+        float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.45, 0.95, -dPt));
+        float hair14Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.18;
+        col14 = mix(col14, mix(float3(1.0), float3(0.0), yosLight14), hair14 * hair14Strength);
 
-        float3 faceRGB = float3(0.0);
-        if (coverage > 0.0) {
-            float negD = -dPt;
-            float refrScale = mix(0.35, 1.0, gs);
+        // 2012 iOS 6: Skeuomorphic curved top-half gloss + steel/silver/accent chrome + 1px bevel
+        float3 ios6Base = (in.fillColor.a > 0.25) ? in.fillColor.rgb : mix(float3(0.20, 0.225, 0.270), float3(0.76, 0.81, 0.87), lightMode);
+        float3 col12 = ios6GlossShade(ios6Base, uvL, in.pixelPos, lightMode, isAccentTint);
+        float rim12 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
+        float rim12Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.75;
+        col12 = mix(col12, mix(float3(0.05, 0.06, 0.08), float3(0.32, 0.37, 0.45), lightMode), rim12 * rim12Strength);
 
-            // Step 1: Inner Refraction + Distance-Varying Blur LOD (synced with ZeroKitCore)
-            float innerAmt = mix(-18.0, -60.0, refrT) * refrScale;
-            float innerH = mix(9.0, 20.0, refrT);
-            float innerDisp = appleRefractionOffset(negD, 1.0 / innerH, innerAmt);
-            float refrD = innerDisp + dPt;
+        // 2009 OS X Snow Leopard: Clean Unified Satin-Silver Bar / 2007 iPhone OS 1 Glossy Steel-Blue Bar!
+        float3 base07 = (in.fillColor.a > 0.25)
+            ? ((in.styleAux.y > 0.5) ? lightSafeTint : in.fillColor.rgb)
+            : ((in.styleAux.y > 0.5) ? float3(0.845, 0.848, 0.858) : float3(0.45, 0.54, 0.66));
+        float3 col07 = leopard2007Shade(base07, uvL, in.pixelPos, in.styleAux.y, isAccentTint);
+        float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
+        float3 rimCol07 = (in.styleAux.y > 0.5) ? float3(0.46, 0.47, 0.50) : float3(0.32, 0.32, 0.35);
+        col07 = mix(col07, rimCol07, rim07 * ((in.styleAux.y > 0.5) ? 0.72 : 0.82));
 
-            float bd0 = -minHalfPt;
-            float bd1 = -1.0;
-            float s0 = saturate((refrD - bd0) / max(bd1 - bd0, 1e-4));
-            float s1 = saturate((refrD - bd1) / 1.0);
-            float ba0 = mix(0.0, 0.8, max(cardT, barT * 0.55));
-            float ba1 = mix(0.0, 0.4, max(cardT, barT * 0.55));
-            float ba2 = 0.5;
-            float blurAlpha = ba0 - s0 * (ba0 - ba1) - s1 * (ba1 - ba2);
-            float effBlurR = blurAlpha * 5.0;
-            float lodInner = appleBlurRadiusToLod(effBlurR);
-            float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
+        // 2001 Mac OS X Aqua: Classic bright Cheetah pinstripes / lickable glowing Aqua gel pill!
+        float3 aquaBase = (in.fillColor.a > 0.25) ? lightSafeTint : float3(0.86, 0.90, 0.96);
+        float3 col01 = aquaGelShade(aquaBase, uvL, halfPt, max(isAccentTint, 0.35));
+        float stripe01 = step(0.5, fract(in.pixelPos.y / 6.0));
+        col01 = mix(col01, col01 * mix(0.95, 1.03, stripe01), (1.0 - isAccentTint) * 0.55);
+        float rim01 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.5, -dPt));
+        col01 = mix(col01, float3(0.42, 0.54, 0.72), rim01 * 0.65);
 
-            float4 baseRaw = glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
-            float3 baseRGB = baseRaw.rgb / max(baseRaw.a, 1e-6);
+        // 1997 Mac OS 8 Platinum: Clean chiseled 3D cool-gray chrome (no pinstripes bleeding through tab labels!)
+        float3 col97 = platinum1997Shade(float3(0.865, 0.865, 0.870), uvL, in.pixelPos, in.rect.zw, backing, 0.0);
+        float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.3, -dPt));
+        col97 = mix(col97, float3(0.18, 0.18, 0.20), rim97 * 0.90);
 
-            // Step 2: BlurFill (2-tap diagonal mip lookup at UNREFRACTED sampleUV, r=8)
-            float bfLod = appleBlurRadiusToLod(8.0);
-            float2 bfOff = float2(bfLod) * quarterTexel;
-            float4 bf0 = glassMipTex.sample(sMip, clamp(in.sampleUV + bfOff, minUV, maxUV), level(bfLod));
-            float4 bf1 = glassMipTex.sample(sMip, clamp(in.sampleUV - bfOff, minUV, maxUV), level(bfLod));
-            float4 bfAvg = (bf0 + bf1) * 0.5;
-            float3 bfRGB = bfAvg.rgb / max(bfAvg.a, 1e-6);
+        // 1984 System 1: Stark white paper + 1.5pt solid black outline (clean behind all tab labels!)
+        float3 col84 = (isAccentTint > 0.5) ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
+        float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.2, 1.8, -dPt));
+        col84 = mix(col84, float3(0.0), rim84);
 
-            float glassTintAmt = (in.params3.y > 0.5) ? saturate(in.params3.x) : 0.5;
-            float bfEdgeOp = mix(0.675, 0.9, saturate(glassTintAmt * 2.0));
-            float3 bfDark = bfEdgeOp * min(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
-            float3 bfLight = bfEdgeOp * max(baseRGB, bfRGB) + (1.0 - bfEdgeOp) * baseRGB;
-            faceRGB = mix(mix(bfDark, bfLight, lightMode), bfRGB, glassTintAmt);
-
-            float cardDarkMaxLuma = mix(0.45, 0.35, saturate(glassTintAmt * 2.0));
-            float darkFillA = max(0.0, glassTintAmt - 0.5);
-            float4 darkGlassFill = float4(float3(0.25 * darkFillA), darkFillA);
-            float lightFillA = (glassTintAmt <= 0.5) ? (glassTintAmt * 0.4) : (0.2 + (glassTintAmt - 0.5) * 0.6);
-            float4 lightGlassFill = float4(1.0, 1.0, 1.0, lightFillA);
-
-            // Step 3: Outer Refraction (Card: +49/39.2, Bar: +28/24, Pill: +16/16, opacity 0.6 on d in [-1, 0])
-            float outerAmt = mix(16.0, 49.0, refrT) * refrScale;
-            float outerH = mix(16.0, 39.2, refrT);
-            float outerDisp = appleRefractionOffset(negD, 1.0 / outerH, outerAmt);
-            float refrDo = outerDisp + dPt;
-            float so0 = saturate((refrDo - bd0) / max(bd1 - bd0, 1e-4));
-            float so1 = saturate((refrDo - bd1) / 1.0);
-            float blurAlphaO = ba0 - so0 * (ba0 - ba1) - so1 * (ba1 - ba2);
-            float lodOuter = appleBlurRadiusToLod(blurAlphaO * 5.0);
-            float2 outerUV = clamp(in.sampleUV + outerDisp * dispDir, minUV, maxUV);
-            float4 outerRaw = glassMipTex.sample(sMip, outerUV, level(lodOuter));
-            float3 outerRGB = outerRaw.rgb / max(outerRaw.a, 1e-6);
-            float rt = saturate(dPt + 1.0) * 0.6;
-            faceRGB = mix(faceRGB, outerRGB, rt);
-
-            // Nested Liquid Glass pill inside a parent Liquid Glass card/bar
-            if (in.params2.x > 0.5) {
-                float3 pDark = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - cardDarkMaxLuma), 1.125, 0.125, 1.3, darkGlassFill);
-                float3 pLight = appleApplyGlassMatrix(appleApplyMaxLuma(faceRGB, 1.0 - lightMaxLuma), 1.03, 0.40, 1.2, lightGlassFill);
-                float3 pFace = mix(pDark, pLight, lightMode);
-                float lodParentBleed = appleBlurRadiusToLod(68.6);
-                float4 pbRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(lodParentBleed));
-                float3 pbRGB = pbRaw.rgb / max(pbRaw.a, 1e-6);
-                float3 pbCmDark = appleApplyGlassMatrix(pbRGB, 0.5, 0.125, 1.0, float4(0.0));
-                float3 pbCmLight = appleApplyGlassMatrix(pbRGB, 1.0, 0.9, 1.2, float4(0.0));
-                float3 pbCm = mix(pbCmDark, pbCmLight, lightMode);
-                float pfLuma = saturate(dot(pFace, float3(0.2125, 0.7154, 0.0721)));
-                float pdl = mix(1.0 - pfLuma, pfLuma, lightMode);
-                float ptm = pdl * pdl;
-                float pbw = (ptm * ptm) * mix(0.8, 0.5, lightMode);
-                float3 parentFace = saturate(mix(pFace, pbCm, pbw));
-                faceRGB = mix(faceRGB, parentFace, mix(1.0, 0.22, lightMode));
-            }
-
-            // Step 4: MaxLuma Soft Compression + Decoupled Luma/Chroma FaceColorMatrix
-            float darkMaxLuma = mix(0.60, cardDarkMaxLuma, max(cardT, barT));
-            float3 darkPre = appleApplyMaxLuma(faceRGB, 1.0 - darkMaxLuma);
-            float3 darkFace = appleApplyGlassMatrix(darkPre, 1.125, 0.125, 1.3, darkGlassFill);
-
-            float3 lightPre = appleApplyMaxLuma(faceRGB, 1.0 - lightMaxLuma);
-            float3 lightFace = appleApplyGlassMatrix(lightPre, 1.03, 0.40, 1.2, lightGlassFill);
-
-            faceRGB = mix(darkFace, lightFace, lightMode);
-
-            // Step 5: Edge Bleed (active on Cards & softly on 54pt Bars)
-            float bleedOp = mix(0.0, mix(0.8, 0.5, lightMode), max(cardT, barT * 0.42));
-            if (bleedOp > 0.001) {
-                float bleedDisp = appleRefractionOffset(negD, 1.0 / 68.6, 68.6 * refrScale);
-                float lodBleed = appleBlurRadiusToLod(68.6);
-                float4 bRaw = glassMipTex.sample(sMip, clamp(in.sampleUV + bleedDisp * dispDir, minUV, maxUV), level(lodBleed));
-                float3 bRGB = bRaw.rgb / max(bRaw.a, 1e-6);
-                float3 bCmDark = appleApplyGlassMatrix(bRGB, 0.5, 0.125, 1.0, float4(0.0));
-                float3 bCmLight = appleApplyGlassMatrix(bRGB, 1.0, 0.9, 1.2, float4(0.0));
-                float3 bCm = mix(bCmDark, bCmLight, lightMode);
-                float bDist = saturate(1.0 - dPt);
-                float fLuma = saturate(dot(faceRGB, float3(0.2125, 0.7154, 0.0721)));
-                float dl = mix(1.0 - fLuma, fLuma, lightMode);
-                float tm = (dl * dl) * bDist;
-                float bw = (tm * tm) * bleedOp;
-                faceRGB = mix(faceRGB, bCm, bw);
-            }
-
-            // Step 6: Ring Shadow (offset +8pt down, stroke 4pt, blur 5pt, opacity 0.06)
-            float rsD = appleSupercircleSDF(pPt - float2(0.0, 8.0), halfPt, radiusPt).x;
-            float rd0 = rsD / 5.0;
-            float rsBand = saturate(appleApproxErfcHalf(rd0 * 0.7071) - appleApproxErfcHalf((rd0 + 0.8) * 0.7071));
-            faceRGB *= (1.0 - 0.06 * rsBand);
-
-            // Calibrated macOS 27.2 luminance-modulated Liquid Glass tint (`NSGlassEffectView.tintColor` / `.glassProminent`)
-            if (in.fillColor.a > 0.001) {
-                float tintA = saturate(in.fillColor.a);
-                float3 T = in.fillColor.rgb;
-                float cMax = max(T.r, max(T.g, T.b));
-                float cMin = min(T.r, min(T.g, T.b));
-                float chroma = smoothstep(0.12, 0.35, cMax - cMin);
-                float L = dot(faceRGB, float3(0.2126, 0.7152, 0.0722));
-                float3 chromDark = saturate((0.204 - 0.242 * T) * L + (1.037 * T - 0.031));
-                float3 chromLight = saturate(T * (0.60 + 0.40 * L));
-                float3 chromTint = mix(chromDark, chromLight, lightMode);
-                float promW = smoothstep(0.35, 0.75, tintA);
-                float isBrightNeutral = step(0.5, dot(T, float3(0.2126, 0.7152, 0.0722)));
-                float3 neutralProm = mix(
-                    saturate(0.32 * faceRGB + 0.88 * T),
-                    saturate(0.28 * faceRGB + 0.84 * T),
-                    isBrightNeutral
-                );
-                float3 targetTint = mix(mix(T, neutralProm, promW), chromTint, chroma);
-                faceRGB = mix(faceRGB, targetTint, tintA);
-            }
-
-            // Explicit keyboard focus ring (borderW >= 1.75pt) or subtle vertical-gradient rim hairline
-            if (borderW > 0.05 && in.borderColor.a > 0.001) {
-                float bwPt = borderW / backing;
-                float strokeMask = smoothstep(-bwPt - aaPt * 0.5, -bwPt + aaPt * 0.5, dPt);
-                if (borderW >= 1.75 * backing) {
-                    faceRGB = mix(faceRGB, in.borderColor.rgb, strokeMask * saturate(in.borderColor.a));
-                } else {
-                    float vertT = saturate((pPt.y + halfPt.y) / max(halfPt.y * 2.0, 1.0));
-                    float rimStrokeA = in.borderColor.a * mix(1.0, 0.3636, vertT);
-                    faceRGB = mix(faceRGB, in.borderColor.rgb, strokeMask * rimStrokeA);
-                }
-            }
-
-            faceRGB = clamp(faceRGB, float3(0.0), float3(faceClamp));
-        }
-
-        // Step 7: Exact macOS 27.2 `CASDFKeyFillHighlightEffect` (`sdf_diffuse_kf_highlight`)
-        float hasFocusRing = step(1.75 * backing, borderW) * step(0.001, in.borderColor.a);
-        float negDAll = -dPt;
-        float keySpreadRad = mix(1.3962634, 1.5707963, cardT);
-        float spSpec = cos(keySpreadRad);
-        float spDiff = cos(keySpreadRad * 0.65);
-        float invSpSpec = 1.0 / max(1.0 - spSpec, 1e-6);
-        float invSpDiff = 1.0 / max(1.0 - spDiff, 1e-6);
-        float ndotl = -nrm.y;
-
-        float tS = saturate(negDAll / 1.0);
-        float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;
-        float aaS = saturate(negDAll / aaPt + 0.5) * saturate((1.0 - negDAll) / aaPt + 0.5);
-        float lkS = saturate(( ndotl - spSpec) * invSpSpec) * fS * aaS;
-        float lfS = saturate((-ndotl - spSpec) * invSpSpec) * fS * aaS;
-        float sk = lkS;
-        float sf = lfS;
-
-        float tD = saturate(negDAll / 8.0);
-        float fD = 1.0 - tD;
-        float aaD = saturate(negDAll / aaPt + 0.5) * saturate((8.0 - negDAll) / aaPt + 0.5);
-        float lkD = saturate(( ndotl - spDiff) * invSpDiff) * fD * aaD;
-        float lfD = saturate((-ndotl - spDiff) * invSpDiff) * fD * aaD;
-        float dk = lkD / max(1.0 + 11.3333 * (1.0 - lkD), 1e-6);
-        float df = lfD / max(1.0 + 11.3333 * (1.0 - lfD), 1e-6);
-
-        float isNestedPill = (1.0 - cardT) * step(0.5, in.params2.x);
-        float rimA = (sk + sf + dk + df) * mix(0.65, 1.0, gs) * mix(1.0, 1.42, isNestedPill) * (1.0 - hasFocusRing);
-
-        // Step 8: Composite glass face + outer 0.5pt dark bevel (`inputKeyFillHighlightColorBias = -0.25`),
-        // then apply exact QuartzCore `vibrant_color_matrix_sover` with UNCLAMPED `rimA` extrapolation on XDR
-        float edrBoost1 = useXDR1 ? min(16.0, max(0.0, in.params3.z)) : 0.0;
-        float3 edrGlint1 = (edrBoost1 > 0.001)
-            ? float3(saturate((sk + sf) + (dk + df) * 0.15) * gs * (1.0 - hasFocusRing) * edrBoost1)
-            : float3(0.0);
-        float bevelBias = -0.25;
-        if (isModernGlass && kfhBg > 1e-5 && coverage < 0.999) {
-            if (in.params2.x > 0.5) {
-                float4 bgSRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.0));
-                float3 bgS = bgSRaw.rgb / max(bgSRaw.a, 1e-6);
-                float3 parentDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgS, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
-                float3 parentLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgS, 1.0 - lightMaxLuma), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
-                float3 parentEst = clamp(mix(parentDark, parentLight, lightMode), float3(0.0), float3(faceClamp));
-                float parentLum = saturate(dot(parentEst, float3(0.2126, 0.7152, 0.0722)));
-                float bevelDarkA = saturate((-bevelBias) * kfhBg * (3.0 - 2.0 * parentLum) * mix(0.55, 0.32, lightMode));
-                float outA = saturate(coverage + bevelDarkA * (1.0 - coverage));
-                if (outA <= 0.001) discard_fragment();
-                float3 bevelTint = parentEst * mix(0.55, 0.76, lightMode);
-                float3 outRGB = (faceRGB * coverage + bevelTint * bevelDarkA * (1.0 - coverage)) / max(outA, 1e-5);
-                float outClamp = faceClamp;
-                if (rimA > 1e-4) {
-                    float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);
-                    outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                    outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
-                }
-                if (edrBoost1 > 0.001) {
-                    return float4(clamp(outRGB + dither + edrGlint1, float3(0.0), float3(32.0)), outA * opacity);
-                }
-                return float4(clamp(outRGB + dither, float3(0.0), float3(outClamp)), outA * opacity);
-            } else {
-                float4 bgM0Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
-                float3 bgM0 = bgM0Raw.rgb / max(bgM0Raw.a, 1e-6);
-                float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
-                float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - lightMaxLuma), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
-                float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
-                float3 ext = mix(bgM0, bgCm, kfhBg);
-                float3 combined = faceRGB * coverage + ext * (1.0 - coverage);
-                float3 darkened = clamp(combined * (1.0 + (bevelBias * kfhBg) * (3.0 - 2.0 * combined)), float3(0.0), float3(faceClamp));
-                float outClamp = faceClamp;
-                if (rimA > 1e-4) {
-                    float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp);
-                    outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                    darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
-                }
-                float outA = saturate(coverage + (1.0 - coverage) * max(kfhBg, saturate(rimA)));
-                if (outA <= 0.001) discard_fragment();
-                float3 straightRGB = clamp((darkened - bgM0 * (1.0 - outA)) / max(outA, 1e-5), float3(0.0), float3(outClamp));
-                if (edrBoost1 > 0.001) {
-                    return float4(clamp(straightRGB + dither + edrGlint1, float3(0.0), float3(32.0)), outA * opacity);
-                }
-                return float4(clamp(straightRGB + dither, float3(0.0), float3(outClamp)), outA * opacity);
-            }
-        }
-
-        float outClamp = faceClamp;
-        if (rimA > 1e-4) {
-            float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp);
-            outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-            faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
-        }
-
-        // 40-Year Apple UI Era Morph for Liquid Glass chrome (exact identity at eraProgress >= 4.999 or locked modern chrome!)
-        if (!isModernGlass) {
-            float w84, w97, w01, w07, w12, w14, w26;
-            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
-            float2 uvL = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
-            float isAccentTint = smoothstep(0.12, 0.35, max(in.fillColor.r, max(in.fillColor.g, in.fillColor.b)) - min(in.fillColor.r, min(in.fillColor.g, in.fillColor.b))) * step(0.15, in.fillColor.a);
-            float fillLuma = dot(in.fillColor.rgb, float3(0.2126, 0.7152, 0.0722));
-            // Historical macOS eras (2001/2009/2014) are strictly Light Mode: never let a Dark-Mode neutral veil paint charcoal behind dark historical ink!
-            float3 lightSafeTint = (isAccentTint > 0.5 || fillLuma > 0.52) ? in.fillColor.rgb : float3(0.955, 0.960, 0.972);
-
-            // 2014 OS X Yosemite (NSVisualEffectMaterial.light / .dark vibrancy) / iOS 7: Pure flat frosted Gaussian blur + crisp hairline
-            float4 flatBlurRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
-            float3 flatBlur = flatBlurRaw.rgb / max(flatBlurRaw.a, 1e-6);
-            float yosLight14 = lightMode;
-            float isMac14 = step(0.5, in.styleAux.y);
-            float3 darkVeil14 = mix(float3(0.13, 0.135, 0.150), float3(0.115, 0.122, 0.140), isMac14);
-            float3 ios7Veil = mix(darkVeil14, float3(0.945, 0.950, 0.965), yosLight14);
-            float veilMix14 = mix(mix(0.72, 0.56, isMac14), 0.72, yosLight14);
-            float3 col14 = mix(flatBlur, ios7Veil, veilMix14);
-            if (in.fillColor.a > 0.05) {
-                float3 t14 = (in.styleAux.y > 0.5 && yosLight14 > 0.5) ? lightSafeTint : in.fillColor.rgb;
-                col14 = mix(col14, t14, saturate(in.fillColor.a * (isMac14 > 0.5 && yosLight14 < 0.5 ? 0.55 : 0.75)));
-            }
-            float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.45, 0.95, -dPt));
-            float hair14Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.18;
-            col14 = mix(col14, mix(float3(1.0), float3(0.0), yosLight14), hair14 * hair14Strength);
-
-            // 2012 iOS 6: Skeuomorphic curved top-half gloss + steel/silver/accent chrome + 1px bevel
-            float3 ios6Base = (in.fillColor.a > 0.25) ? in.fillColor.rgb : mix(float3(0.20, 0.225, 0.270), float3(0.76, 0.81, 0.87), lightMode);
-            float3 col12 = ios6GlossShade(ios6Base, uvL, in.pixelPos, lightMode, isAccentTint);
-            float rim12 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
-            float rim12Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.75;
-            col12 = mix(col12, mix(float3(0.05, 0.06, 0.08), float3(0.32, 0.37, 0.45), lightMode), rim12 * rim12Strength);
-
-            // 2009 OS X Snow Leopard: Clean Unified Satin-Silver Bar / 2007 iPhone OS 1 Glossy Steel-Blue Bar!
-            float3 base07 = (in.fillColor.a > 0.25)
-                ? ((in.styleAux.y > 0.5) ? lightSafeTint : in.fillColor.rgb)
-                : ((in.styleAux.y > 0.5) ? float3(0.845, 0.848, 0.858) : float3(0.45, 0.54, 0.66));
-            float3 col07 = leopard2007Shade(base07, uvL, in.pixelPos, in.styleAux.y, isAccentTint);
-            float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
-            float3 rimCol07 = (in.styleAux.y > 0.5) ? float3(0.46, 0.47, 0.50) : float3(0.32, 0.32, 0.35);
-            col07 = mix(col07, rimCol07, rim07 * ((in.styleAux.y > 0.5) ? 0.72 : 0.82));
-
-            // 2001 Mac OS X Aqua: Classic bright Cheetah pinstripes / lickable glowing Aqua gel pill!
-            float3 aquaBase = (in.fillColor.a > 0.25) ? lightSafeTint : float3(0.86, 0.90, 0.96);
-            float3 col01 = aquaGelShade(aquaBase, uvL, halfPt, max(isAccentTint, 0.35));
-            float stripe01 = step(0.5, fract(in.pixelPos.y / 6.0));
-            col01 = mix(col01, col01 * mix(0.95, 1.03, stripe01), (1.0 - isAccentTint) * 0.55);
-            float rim01 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.5, -dPt));
-            col01 = mix(col01, float3(0.42, 0.54, 0.72), rim01 * 0.65);
-
-            // 1997 Mac OS 8 Platinum: Clean chiseled 3D cool-gray chrome (no pinstripes bleeding through tab labels!)
-            float3 col97 = platinum1997Shade(float3(0.865, 0.865, 0.870), uvL, in.pixelPos, in.rect.zw, backing, 0.0);
-            float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.3, -dPt));
-            col97 = mix(col97, float3(0.18, 0.18, 0.20), rim97 * 0.90);
-
-            // 1984 System 1: Stark white paper + 1.5pt solid black outline (clean behind all tab labels!)
-            float3 col84 = (isAccentTint > 0.5) ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
-            float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.2, 1.8, -dPt));
-            col84 = mix(col84, float3(0.0), rim84);
-
-            faceRGB = saturate(col84 * w84 + col97 * w97 + col01 * w01 + col07 * w07 + col12 * w12 + col14 * w14 + faceRGB * w26);
-            return float4(faceRGB, coverage * opacity);
-        }
-
-        if (edrBoost1 > 0.001) {
-            if (bgCoverage < 0.98) {
-                float transA = saturate(max(lightMode > 0.5 ? 0.44 : 0.28, in.fillColor.a));
-                return float4(clamp(faceRGB + dither + edrGlint1, float3(0.0), float3(32.0)), mix(transA, 1.0, bgCoverage) * coverage * opacity);
-            }
-            return float4(clamp(faceRGB + dither + edrGlint1, float3(0.0), float3(32.0)), coverage * opacity);
-        }
-        if (bgCoverage < 0.98) {
-            float transA = saturate(max(lightMode > 0.5 ? 0.44 : 0.28, in.fillColor.a));
-            return float4(clamp(faceRGB + dither, float3(0.0), float3(outClamp)), mix(transA, 1.0, bgCoverage) * coverage * opacity);
-        }
-        return float4(clamp(faceRGB + dither, float3(0.0), float3(outClamp)), coverage * opacity);
+        float3 eraRGB = saturate(col84 * w84 + col97 * w97 + col01 * w01 + col07 * w07 + col12 * w12 + col14 * w14 + modernBase.rgb * w26);
+        return float4(eraRGB, coverage * opacity);
     }
 
     float backing0 = max(in.params1.w, 1.0);
@@ -3385,6 +3037,7 @@ fragment float4 glyphQuadFragment(
         ZeroKitShaderSource.sharedHeaderAndMath + "\n"
         + ZeroKitShaderSource.sharedCorePasses + "\n"
         + ZeroKitShaderSource.uiSolidFragmentSource + "\n"
+        + ZeroKitShaderSource.uiGlassFragmentSource + "\n"
         + extensionSource
 
 }

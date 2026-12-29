@@ -289,15 +289,15 @@ public extension RenderContext {
                     glassBorder = isFocused ? focusRing : (increaseContrast ? palette.glassBorder : .zero)
                     glassBorderW = isFocused ? 2.0 : (increaseContrast ? 1.0 : 0.0)
                 }
-                if isNestedGlass {
-                    // Matches live macOS 27.2 nested 32pt `.glassEffect(.regular)` pill shadow
-                    // (`inputShadowOpacity = 0.04 * 0.30 = 0.012`, `sigma = 4.0pt`, `offsetY = +6.5pt`, hollow occluder).
+                if isNestedGlass && isWindowKey {
+                    // Matches live macOS 27 nested 32pt `.glassEffect(.regular)` pill shadow
+                    // (`inputShadowOpacity = 0.04 * 0.30 = 0.012`, `sigma = 4.0pt`, `offsetY = +8.0pt`, hollow occluder).
                     addSoftShadow(
                         rect,
                         radiusPt: radius,
                         sigmaPt: 4.0,
-                        offsetYPt: 6.5,
-                        color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.012 : 0.036),
+                        offsetYPt: 8.0,
+                        color: SIMD4<Float>(0, 0, 0, 0.012),
                         occluderOpaque: true,
                         clipPt: clipPt,
                         layer: layer
