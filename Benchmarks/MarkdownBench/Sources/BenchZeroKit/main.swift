@@ -36,7 +36,7 @@ final class ZeroKitBenchController: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.backdrop.baseColor = ctx.palette.canvasBg
         lab.buildScene(
             ctx: ctx,
