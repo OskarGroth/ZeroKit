@@ -150,7 +150,7 @@ public final class TexturePool: @unchecked Sendable {
                 height: height,
                 mipmapped: false
             )
-            stagingDesc.storageMode = .shared
+            stagingDesc.storageMode = device.zkCPUAccessibleTextureStorageMode
             stagingDesc.usage = [.shaderRead]
 
             let privateDesc = MTLTextureDescriptor.texture2DDescriptor(
@@ -563,7 +563,7 @@ public final class TexturePool: @unchecked Sendable {
             mipmapped: false
         )
         stagingDesc.usage = [.shaderRead]
-        stagingDesc.storageMode = .shared
+        stagingDesc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let staging = device.makeTexture(descriptor: stagingDesc) else { return nil }
         staging.replace(
             region: MTLRegionMake2D(0, 0, w, h),
@@ -764,7 +764,7 @@ public final class TexturePool: @unchecked Sendable {
             mipmapped: false
         )
         desc.usage = [.shaderRead]
-        desc.storageMode = .shared
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         return device.makeTexture(descriptor: desc, iosurface: surface, plane: 0)
     }
 

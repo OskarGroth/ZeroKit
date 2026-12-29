@@ -408,7 +408,7 @@ public final class ShaderEffect {
         let h = max(1, height)
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: w, height: h, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = .shared
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let tex = device.makeTexture(descriptor: desc),
               let cmdBuf = commandQueue.makeCommandBuffer() else {
             throw ShaderEffectError.offscreenExecutionFailed
@@ -424,6 +424,12 @@ public final class ShaderEffect {
             loadAction: .clear
         )
         guard draws > 0 else { throw ShaderEffectError.offscreenExecutionFailed }
+        #if os(macOS)
+        if tex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: tex)
+            blit.endEncoding()
+        }
+        #endif
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {

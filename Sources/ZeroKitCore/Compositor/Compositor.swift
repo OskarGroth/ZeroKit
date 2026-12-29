@@ -321,6 +321,7 @@ public final class Compositor {
         if !offscreenTargetsVolatile {
             _ = sceneTex?.setPurgeableState(.volatile)
             _ = glassMipTex?.setPurgeableState(.volatile)
+            _ = depthTex?.setPurgeableState(.volatile)
             offscreenTargetsVolatile = true
         }
         resources.markCompositorIdle(self)
@@ -337,6 +338,10 @@ public final class Compositor {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
+            let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if dPrev == .empty {
+                depthTex = nil
+            }
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargets()
             }
@@ -350,6 +355,8 @@ public final class Compositor {
         let bH = bucketDimension(currentPxH)
         if bucketSizePx.0 - bW > 512 || bucketSizePx.1 - bH > 512 {
             releaseOffscreenTargets()
+        } else if let dTex = depthTex, (dTex.width != currentPxW || dTex.height != currentPxH) {
+            depthTex = nil
         }
     }
 
@@ -362,6 +369,10 @@ public final class Compositor {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
+            let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if dPrev == .empty {
+                depthTex = nil
+            }
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargets()
             }
@@ -588,7 +599,7 @@ public final class Compositor {
             mipmapped: false
         )
         desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = .shared
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let dstTex = device.makeTexture(descriptor: desc) else { return nil }
         guard let cmdBuf = commandQueue.makeCommandBuffer() else { return nil }
         let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
@@ -599,6 +610,12 @@ public final class Compositor {
         sceneTexPopulatedInLastFrame = false
         let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
         guard graph.succeeded else { return nil }
+        #if os(macOS)
+        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: dstTex)
+            blit.endEncoding()
+        }
+        #endif
         ringSlot = (ringSlot + 1) % 3
         let retainedRefs = collectRetainedRefs(scene)
         cmdBuf.addCompletedHandler { _ in
@@ -634,7 +651,7 @@ public final class Compositor {
                 mipmapped: false
             )
             desc.usage = [.renderTarget, .shaderRead]
-            desc.storageMode = .shared
+            desc.storageMode = device.zkCPUAccessibleTextureStorageMode
             guard let created = device.makeTexture(descriptor: desc) else {
                 throw CompositorError.failedToCreateOffscreenTarget
             }
@@ -659,6 +676,12 @@ public final class Compositor {
         guard graph.succeeded else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        #if os(macOS)
+        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: dstTex)
+            blit.endEncoding()
+        }
+        #endif
         ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
         let retainedRefs = collectRetainedRefs(scene)
@@ -745,7 +768,7 @@ public final class Compositor {
             mipmapped: false
         )
         desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = .shared
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let dstTex = device.makeTexture(descriptor: desc) else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
@@ -767,6 +790,12 @@ public final class Compositor {
         guard graph.succeeded else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        #if os(macOS)
+        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: dstTex)
+            blit.endEncoding()
+        }
+        #endif
         ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
         let retainedRefs = collectRetainedRefs(scene)
@@ -1260,7 +1289,11 @@ public final class Compositor {
             let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
             let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s))))
             let bandHPx = max(0, min(pxH, Int(ceilf(pocket.pocketExtentPt * s))))
-            let hasOverlappingCutout = scene.cutouts.contains { $0.rectPx.y < Float(bandHPx) }
+            let hasOverlappingCutout = scene.cutouts.contains { c in
+                c.rectPx.y < Float(bandHPx)
+                    && c.rectPx.x < Float(maxXPx)
+                    && (c.rectPx.x + c.rectPx.z) > Float(minXPx)
+            }
             if maxXPx > minXPx && bandHPx > 0 && !hasOverlappingCutout {
                 let pocketPass = makeLoadRenderPass(texture: sTex)
                 if let pEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pocketPass) {
@@ -1617,12 +1650,12 @@ public final class Compositor {
         let hasVibrancyRuns = vibs.count == uiRange.count && vibs.contains(where: { $0 != .none })
         let canUseSolidFastPath = scene.allowFastSolidUIPath
             && uiItems.count == uiRange.count
-            && resources.library.makeFunction(name: "uiSolidFragment") != nil
+            && resources.hasUISolidFragment
 
         @inline(__always)
         func isFastSolidCandidate(_ inst: UIInstanceGPU) -> Bool {
-            // Pure Mode 0 without custom material tags (`params2.y`) or extended radial/gradient modes (`params1.y > 2.5`)
-            return inst.params0.z <= 0.5 && inst.params2.y < 0.5 && inst.params1.y <= 2.5
+            // Pure Mode 0 without custom material tags (`params2.y`); `evaluateMode0SolidUI` handles gradient modes 0..4
+            return inst.params0.z <= 0.5 && inst.params2.y < 0.5 && inst.params1.y <= 4.5
         }
 
         func encodeUIRange(_ subRange: Range<Int>) {

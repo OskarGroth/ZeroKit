@@ -42,15 +42,26 @@ public extension RenderContext {
         )
         let effectiveClip = clipPt.map { $0.intersection(innerRect) } ?? innerRect
         let focusBorder = SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, 0.90)
+        let targetLayer: RenderLayer = (useGlass && layer.rawValue < RenderLayer.glassChrome.rawValue) ? .glassChrome : layer
 
         if useGlass {
+            addSoftShadow(
+                rect,
+                radiusPt: multiline ? 14 : Float(rect.height * 0.5),
+                sigmaPt: 10,
+                offsetYPt: 4,
+                color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.08 : 0.24),
+                occluderOpaque: true,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
             addLiquidGlass(
                 rect,
                 radiusPt: multiline ? 14 : Float(rect.height * 0.5),
                 border: isFocused ? focusBorder : nil,
                 borderWidthPt: isFocused ? 2.0 : 0.0,
                 clipPt: clipPt,
-                layer: layer
+                layer: targetLayer
             )
         } else {
             addRect(
@@ -60,7 +71,7 @@ public extension RenderContext {
                 border: isFocused ? focusBorder : palette.borderStrong,
                 borderWidthPt: isFocused ? 1.75 : 0.75,
                 clipPt: clipPt,
-                layer: layer
+                layer: targetLayer
             )
         }
 
@@ -85,7 +96,7 @@ public extension RenderContext {
                 color: palette.textMuted,
                 maxWidthPt: innerRect.width,
                 clipPt: effectiveClip,
-                layer: layer
+                layer: targetLayer
             )
         } else {
             // 1a. Live Search Match Highlights (when searchHighlightQuery is non-empty)
@@ -106,7 +117,7 @@ public extension RenderContext {
                         let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
                         let y = Float(innerRect.minY) + line.yPt - state.scrollY
                         let r = CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(line.heightPt))
-                        addRect(r, radiusPt: 3, fill: matchFill, clipPt: effectiveClip, layer: layer)
+                        addRect(r, radiusPt: 3, fill: matchFill, clipPt: effectiveClip, layer: targetLayer)
                     }
                     searchLoc = mHi
                 }
@@ -123,7 +134,7 @@ public extension RenderContext {
                     let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
                     let y = Float(innerRect.minY) + line.yPt - state.scrollY
                     let r = CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: CGFloat(line.heightPt))
-                    addRect(r, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: effectiveClip, layer: layer)
+                    addRect(r, radiusPt: selStyle.radiusPt, fill: selStyle.fill, clipPt: effectiveClip, layer: targetLayer)
                 }
             }
 
@@ -145,12 +156,13 @@ public extension RenderContext {
                         let x1 = Float(atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: role, sizePt: fontSizePt))
                         let y = Float(innerRect.minY) + line.yPt - state.scrollY + line.heightPt - Float(thick)
                         let r = CGRect(x: CGFloat(Float(innerRect.minX) + min(x0, x1) - state.scrollX), y: CGFloat(y), width: CGFloat(max(4, abs(x1 - x0))), height: thick)
-                        addRect(r, radiusPt: 1, fill: cColor, clipPt: effectiveClip, layer: layer)
+                        addRect(r, radiusPt: 1, fill: cColor, clipPt: effectiveClip, layer: targetLayer)
                     }
                 }
             }
 
             // 3. Draw visible lines (supporting optional inverted selection text from RenderStyleTransform)
+            let glassInk = useGlass ? GlyphVibrancy.glassPrimary(isLightMode: isLightMode) : (color: palette.textPrimary, vibrancy: GlyphVibrancy.none)
             for line in layout.lines {
                 let y = Float(innerRect.minY) + line.yPt - state.scrollY
                 if y + line.heightPt < Float(innerRect.minY) - 8 || y > Float(innerRect.maxY) + 8 { continue }
@@ -160,9 +172,10 @@ public extension RenderContext {
                     yPt: y,
                     role: role,
                     sizePt: fontSizePt,
-                    color: palette.textPrimary,
+                    color: glassInk.color,
                     clipPt: effectiveClip,
-                    layer: layer
+                    layer: targetLayer,
+                    vibrancy: glassInk.vibrancy
                 )
                 if selStyle.invertSelectedText && !state.selectionUTF16.isEmpty {
                     let lo = max(line.utf16Range.lowerBound, state.selectionUTF16.lowerBound)
@@ -180,7 +193,7 @@ public extension RenderContext {
                                 sizePt: fontSizePt,
                                 color: SIMD4<Float>(1, 1, 1, 1),
                                 clipPt: selClip,
-                                layer: layer
+                                layer: targetLayer
                             )
                         }
                     }
@@ -194,7 +207,7 @@ public extension RenderContext {
             let cx = Float(innerRect.minX) + caret.xPt - state.scrollX
             let cy = Float(innerRect.minY) + caret.yPt - state.scrollY
             let caretRect = CGRect(x: CGFloat(cx), y: CGFloat(cy + 1), width: 1.75, height: CGFloat(max(12, lh - 3)))
-            addRect(caretRect, radiusPt: 0.8, fill: palette.accent, clipPt: effectiveClip, layer: layer)
+            addRect(caretRect, radiusPt: 0.8, fill: palette.accent, clipPt: effectiveClip, layer: targetLayer)
         }
 
         // 5. Draggable macOS-style overlay scrollbar knob when multiline content overflows
@@ -208,7 +221,7 @@ public extension RenderContext {
                 scrollOffset: state.scrollY,
                 isHorizontal: false,
                 clipPt: clipPt,
-                layer: layer
+                layer: targetLayer
             )
         }
 

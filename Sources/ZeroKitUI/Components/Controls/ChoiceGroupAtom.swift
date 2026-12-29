@@ -28,7 +28,7 @@ public enum ChoiceGroupAtom {
     ) {
         guard !behavior.items.isEmpty, rectPt.width > 4, rectPt.height > 4 else { return }
         let pal = ctx.palette
-        let targetLayer = layer ?? ctx.activeLayer
+        let targetLayer = layer ?? (style == .tabs && ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let count = behavior.items.count
         let clampedSel = max(0, min(count - 1, behavior.selectedIndex))
         let indicatorPos = max(0, min(Float(count - 1), springIndex ?? Float(clampedSel)))
@@ -38,6 +38,16 @@ public enum ChoiceGroupAtom {
         let innerR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
 
         if style == .tabs {
+            ctx.addSoftShadow(
+                rectPt,
+                radiusPt: outerR,
+                sigmaPt: 10,
+                offsetYPt: 4,
+                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24),
+                occluderOpaque: true,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
             ctx.addLiquidGlass(rectPt, radiusPt: outerR, strength: ctx.themeGlassStrength(1.0), clipPt: clipPt, layer: targetLayer)
         } else {
             ctx.addRect(rectPt, radiusPt: outerR, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)

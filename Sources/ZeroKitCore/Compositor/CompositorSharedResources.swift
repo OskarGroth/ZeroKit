@@ -5,6 +5,19 @@ import Metal
 import QuartzCore
 import simd
 
+internal extension MTLDevice {
+    /// CPU-accessible `MTLTexture` storage mode: `.shared` on Apple Silicon / iOS unified memory,
+    /// `.managed` on discrete macOS GPUs (where `.shared` is illegal for `MTLTexture`).
+    @inline(__always)
+    var zkCPUAccessibleTextureStorageMode: MTLStorageMode {
+        #if os(macOS)
+        return hasUnifiedMemory ? .shared : .managed
+        #else
+        return .shared
+        #endif
+    }
+}
+
 /// Zero-allocation 128-frame rolling ring buffer tracking real `CAMetalDrawable.presentedTime`
 /// cadence, `nextDrawable()` wait stalls, CPU encode time, and GPU execution time.
 public struct FrameTimingSample: Sendable {
@@ -653,6 +666,7 @@ public final class CompositorSharedResources {
     public let atlas: GlyphAtlas
     public let fallbackTexture: MTLTexture
     public let library: MTLLibrary
+    public let hasUISolidFragment: Bool
     private let cardVertexFunctionName: String
     private let cardFragmentFunctionName: String
     private let psoLock = NSLock()
@@ -1001,7 +1015,7 @@ public final class CompositorSharedResources {
         // 2x2 zeroed fallback texture preventing Metal nil-binding & read/write aliasing hazards
         let fbDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
         fbDesc.usage = [.shaderRead]
-        fbDesc.storageMode = .shared
+        fbDesc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let fb = device.makeTexture(descriptor: fbDesc) else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
@@ -1050,6 +1064,7 @@ public final class CompositorSharedResources {
             }
         }
         self.library = library
+        self.hasUISolidFragment = (library.makeFunction(name: "uiSolidFragment") != nil)
         self.precompiledMetallibLoaded = usedPrecompiled
         if shaderOverride == nil && usedPrecompiled {
             Self.cachePrecompiledCoreLibrary(library, for: device)

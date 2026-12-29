@@ -267,7 +267,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
             guard enableEDR != oldValue else { return }
             applyEDRMetalLayerConfiguration()
-            requestRender(immediateWake: true)
+            if !isSyncingAutoEDR {
+                requestRender(immediateWake: true)
+            }
         }
     }
 
@@ -300,6 +302,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 isSyncingAutoEDR = true
                 enableEDR = shouldEnable
                 isSyncingAutoEDR = false
+                if requestRedraw {
+                    requestRender(immediateWake: true)
+                }
                 return
             }
         }
