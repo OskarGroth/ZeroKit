@@ -231,8 +231,9 @@ public final class WindowToolbar {
             let intensity = min(1.0, max(0.0, effScrollY / 28.0))
             ctx.setScrollEdgePocket(
                 barHeightPt: Float(effBarH),
-                pocketExtentPt: Float(effBarH + 44),
-                intensity: intensity
+                pocketExtentPt: Float(effBarH + 16),
+                intensity: intensity,
+                maskSigmaPt: 8.5
             )
         }
 

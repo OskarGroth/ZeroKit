@@ -1177,6 +1177,10 @@ public struct BehindWindowCutout: Sendable {
     /// and `BackdropUniformsGPU.pad0` / `.pad1`). Defaults to `.zero`.
     var shaderAuxParams: SIMD2<Float> { get }
 
+    /// When `true`, suppresses macOS 26/27 Liquid Glass `LiftLayer` press-inflation bubbles on controls
+    /// (e.g. historical UI eras prior to macOS 26). Defaults to `false`.
+    var disablesGlassLiftLens: Bool { get }
+
     func resolvePalette(
         isLight: Bool,
         reduceTransparency: Bool,
@@ -1224,6 +1228,7 @@ public struct BehindWindowCutout: Sendable {
 
 public extension RenderStyleTransform {
     var shaderAuxParams: SIMD2<Float> { .zero }
+    var disablesGlassLiftLens: Bool { false }
 
     func resolvePalette(
         isLight: Bool,

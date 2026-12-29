@@ -1646,7 +1646,7 @@ public final class ShowcaseController: ZeroKitPageController {
         if pocketIntensity > 0.002 {
             ctx.setScrollEdgePocket(
                 barHeightPt: topInset - 4,
-                pocketExtentPt: topInset + 56,
+                pocketExtentPt: topInset + 16,
                 trailingInsetPt: isSplit ? Float(rect.width - metalHalfW) : 0,
                 intensity: pocketIntensity
             )

@@ -905,6 +905,23 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
+        // Never steal hits from visible native close/miniaturize/zoom traffic lights in full-bleed windows
+        // (unless a modal overlay currently owns the window), even if mounted in a plain NSWindow.
+        if activeModalMinZOrder == nil,
+           let win = window,
+           win.styleMask.contains(.fullSizeContentView) {
+            for btnType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                if let btn = win.standardWindowButton(btnType),
+                   !btn.isHidden,
+                   btn.alphaValue > 0.05,
+                   let sup = btn.superview {
+                    let btnFrameLocal = convert(btn.frame, from: sup)
+                    if btnFrameLocal.insetBy(dx: -2, dy: -2).contains(local) {
+                        return nil
+                    }
+                }
+            }
+        }
         if let controller, !controller.hitTestContains(pointPt: local) {
             return nil
         }

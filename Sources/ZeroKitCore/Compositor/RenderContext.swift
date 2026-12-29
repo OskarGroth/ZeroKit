@@ -173,6 +173,11 @@ public final class RenderContext {
         styleTransformSuspended ? nil : styleTransform
     }
 
+    /// `true` when an active `RenderStyleTransform` disables macOS 26/27 Liquid Glass control lift lenses.
+    public var suppressesGlassLiftLens: Bool {
+        activeStyleTransform?.disablesGlassLiftLens == true
+    }
+
     public var backdrop = BackdropConfig()
     @_spi(ZeroKitGPU) public var backdropAuxParams: SIMD2<Float> = .zero
     public var aurora = AuroraBackgroundState()
@@ -311,12 +316,12 @@ public final class RenderContext {
     public private(set) var didConfigureScrollEdgeEffect: Bool = false
 
     public func setScrollEdgePocket(
-        barHeightPt: Float = 62,
-        pocketExtentPt: Float = 116,
+        barHeightPt: Float = 52,
+        pocketExtentPt: Float = 68,
         leadingInsetPt: Float = 0,
         trailingInsetPt: Float = 0,
         intensity: Float,
-        maskSigmaPt: Float = 16.0,
+        maskSigmaPt: Float = 8.5,
         horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>? = nil,
         isLightModeOverride: Bool? = nil
@@ -325,12 +330,11 @@ public final class RenderContext {
         let clamped = max(0, min(1, intensity))
         guard clamped > 0.002 else { return }
         let effectiveLight = isLightModeOverride ?? isLightMode
-        // Calibrated to live macOS 27.2 `NSScrollPocket` / `HardPocketBackgroundReplay`:
-        // luminous frosted window white in Light Mode so scrolled photos brighten cleanly behind
-        // floating Liquid Glass toolbars instead of darkening the glass interior.
+        // Calibrated to live macOS 27.2 `NSScrollPocket` (`66pt` total height on a `52pt` unified toolbar,
+        // `ThinFilmBackgroundReplay` opacity `0.50`, crisp ~14-16pt fade below the toolbar).
         let defaultTint = effectiveLight
-            ? SIMD4<Float>(0.965, 0.968, 0.976, 0.62)
-            : SIMD4<Float>(0.048, 0.052, 0.064, 0.52)
+            ? SIMD4<Float>(0.965, 0.968, 0.976, 0.46)
+            : SIMD4<Float>(0.048, 0.052, 0.064, 0.44)
         if reduceTransparency {
             // Respect Reduce Transparency with a crisp opaque gradient-free header scrim
             let bandW = max(1, Float(viewportPt.width) - leadingInsetPt - trailingInsetPt)

@@ -692,13 +692,13 @@ fragment float4 scrollEdgePocketFragment(
     blurredRGB = max(float3(0.0), float3(blurLuma + lumaLift) + (blurredRGB - float3(blurLuma)) * satBoost);
     blurAlpha *= contentAlpha;
 
-    // Smooth ambient luminance adaptation (LuminanceAdjustment + HardPocketBackgroundReplay)
+    // Smooth ambient luminance adaptation (ThinFilmBackgroundReplay + HardPocketBackgroundReplay)
     float3 lumaSample = mix(u.tintColor.rgb, blur16, saturate(b16.a));
     float luma = dot(lumaSample, float3(0.2126, 0.7152, 0.0722));
     float adaptiveBoost = u.isLightMode > 0.5
-        ? (1.0 - smoothstep(0.18, 0.78, luma)) * 0.24
-        : smoothstep(0.32, 0.85, luma) * 0.24;
-    float scrimAlpha = clamp(u.tintColor.a + adaptiveBoost, 0.0, 0.88) * pocketMask * u.intensity;
+        ? (1.0 - smoothstep(0.18, 0.78, luma)) * 0.14
+        : smoothstep(0.32, 0.85, luma) * 0.16;
+    float scrimAlpha = clamp(u.tintColor.a + adaptiveBoost, 0.0, 0.68) * pocketMask * u.intensity;
 
     float outAlpha = scrimAlpha + blurAlpha * (1.0 - scrimAlpha);
     if (outAlpha <= 0.002) {
@@ -1267,7 +1267,8 @@ inline float4 evaluateMode1LiquidGlass(
         : 1.0;
 
     // Step 8: Composite glass face + outer 0.5pt dark bevel, then exact QuartzCore `vibrant_color_matrix_sover`
-    // with UNCLAMPED `rimA` extrapolation on XDR displays.
+    // with UNCLAMPED `rimA` extrapolation + calibrated XDR 1pt specular rim luster (strictly 0.0 on SDR).
+    float xdrSpecLift = xdrT * activeW * (sk + sf) * gs * (1.0 - hasFocusRing) * mix(0.035, 0.095, lightMode);
     float edrBoost1 = useXDR ? (activeW * min(16.0, max(0.0, in.params3.z))) : 0.0;
     float3 edrGlint1 = (edrBoost1 > 0.001)
         ? float3(saturate((sk + sf) + (dk + df) * 0.15) * gs * (1.0 - hasFocusRing) * edrBoost1)
@@ -1309,7 +1310,7 @@ inline float4 evaluateMode1LiquidGlass(
             if (rimA > 1e-4) {
                 float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
+                outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
             }
             if (edrBoost1 > 0.001) {
                 return float4(clamp(outRGB + dither + edrGlint1, float3(0.0), float3(32.0)), outA * bodyAlphaScale * opacity);
@@ -1328,7 +1329,7 @@ inline float4 evaluateMode1LiquidGlass(
             if (rimA > 1e-4) {
                 float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-                darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
+                darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
             }
             float outA = saturate(coverage + (1.0 - coverage) * max(kfhBg, saturate(rimA)));
             if (outA <= 0.001) discard_fragment();
@@ -1344,7 +1345,7 @@ inline float4 evaluateMode1LiquidGlass(
     if (rimA > 1e-4) {
         float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp);
         outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
-        faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
+        faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA + float3(xdrSpecLift), float3(0.0), float3(outClamp));
     }
     if (edrBoost1 > 0.001) {
         return float4(clamp(faceRGB + dither + edrGlint1, float3(0.0), float3(32.0)), bodyAlphaScale * coverage * opacity);

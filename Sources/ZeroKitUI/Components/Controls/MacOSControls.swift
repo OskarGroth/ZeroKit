@@ -667,7 +667,7 @@ public extension RenderContext {
 
         let trackRect = CGRect(x: x, y: origin.y, width: switchW, height: switchH)
         let p = max(0, min(1, progress))
-        let lift = isEnabled ? max(0, min(1, liftProgress)) : 0
+        let lift = (isEnabled && !suppressesGlassLiftLens) ? max(0, min(1, liftProgress)) : 0
 
         if isFocused && isEnabled && isWindowActive {
             addRect(trackRect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 15.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
@@ -1080,7 +1080,7 @@ public extension RenderContext {
         let restThumb = CGRect(x: thumbX, y: rect.minY, width: thumbW, height: thumbH)
         let liftThumb = restThumb.insetBy(dx: -3.0, dy: -2.5) // exact 26x21pt measured from live AppKit LiftLayer!
         let rawLift = liftProgress >= 0 ? liftProgress : (isDragging ? 1.0 : 0.0)
-        let lift = isEnabled ? max(0, min(1, rawLift)) : 0
+        let lift = (isEnabled && !suppressesGlassLiftLens) ? max(0, min(1, rawLift)) : 0
         let l = CGFloat(lift)
         let curThumb = CGRect(
             x: restThumb.minX + (liftThumb.minX - restThumb.minX) * l,
