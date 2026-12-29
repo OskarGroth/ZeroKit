@@ -552,7 +552,33 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertLessThanOrEqual(lightTopRimMax, 1.15, "Light XDR top rim must stay subtly capped at Apple's inputClamp=1.2 math (got \(lightTopRimMax))")
         XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.02, "Light XDR top rim (\(lightTopRimMax)) must gleam slightly above glass face interior (\(lightInteriorMax))")
         XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.03, "Light XDR left/right bevel must stay dark/clean, never glowing HDR (got \(lightLeftEdgeMax))")
-        XCTAssertLessThanOrEqual(lightInteriorMax, 1.07, "Light XDR pill interior must respect Apple's 1.06961 face clamp (got \(lightInteriorMax))")
+        XCTAssertLessThanOrEqual(lightInteriorMax, 1.04, "Light XDR pill interior must respect QuartzCore gamma-encoded 1.0310 clamp (got \(lightInteriorMax))")
+
+        // 2b. Light Mode XDR over realistic #E6E6E6 (0.902) Finder/Safari toolbar grey:
+        //     - Interior stays softly below 1.0 SDR white (MaxLuma = 0.94 -> ~0.95)
+        //     - Top AND bottom 1pt rims extrapolate > 1.0 HDR via QuartzCore's unclamped rimA (1.528)
+        //     - Zero dark shadow bleed 3pt above the top edge (offsetY = +6.5pt downward hollow shadow)
+        let xdrGrey = try renderHalfFloat(isLight: true, headroom: 2.5, backdrop: SIMD4(0.902, 0.902, 0.902, 1.0))
+        let crG = xdrGrey.layout.centerRectPt
+        let topMidXG = Int(crG.midX * 2)
+        let topYG = Int(crG.minY * 2)
+        let botYG = Int(crG.maxY * 2)
+        let midYG = Int(crG.midY * 2)
+        let greyInterior = maxChannel(in: xdrGrey.rgba, width: xdrGrey.width, height: xdrGrey.height, xRange: (topMidXG - 4)..<(topMidXG + 4), yRange: (midYG - 2)..<(midYG + 2))
+        let greyTopRim = maxChannel(in: xdrGrey.rgba, width: xdrGrey.width, height: xdrGrey.height, xRange: (topMidXG - 10)..<(topMidXG + 10), yRange: (topYG - 1)..<(topYG + 4))
+        let greyBotRim = maxChannel(in: xdrGrey.rgba, width: xdrGrey.width, height: xdrGrey.height, xRange: (topMidXG - 10)..<(topMidXG + 10), yRange: (botYG - 4)..<(botYG + 1))
+        var aboveTopMin: Float = 10.0
+        for y in max(0, topYG - 7)..<max(0, topYG - 4) {
+            for x in (topMidXG - 8)..<(topMidXG + 8) {
+                let off = (y * xdrGrey.width + x) * 4
+                aboveTopMin = min(aboveTopMin, xdrGrey.rgba[off], xdrGrey.rgba[off + 1], xdrGrey.rgba[off + 2])
+            }
+        }
+        XCTAssertLessThanOrEqual(greyInterior, 0.985, "Light XDR interior over 0.902 grey must stay softly below 1.0 SDR white (got \(greyInterior))")
+        XCTAssertGreaterThan(greyTopRim, 1.02, "Light XDR top 1pt rim over 0.902 grey must extrapolate into HDR > 1.02 (got \(greyTopRim))")
+        XCTAssertGreaterThan(greyBotRim, 1.02, "Light XDR bottom 1pt rim over 0.902 grey must extrapolate into HDR > 1.02 (got \(greyBotRim))")
+        XCTAssertGreaterThan(greyTopRim, greyInterior + 0.065, "Light XDR top rim (\(greyTopRim)) must pop clearly over interior (\(greyInterior))")
+        XCTAssertGreaterThanOrEqual(aboveTopMin, 0.892, "Downward-offset toolbar shadow must not paint a dark halo above the top edge (got \(aboveTopMin))")
 
         // 3. Dark Mode XDR (headroom 2.5):
         //    Over dark #1E1E1E window background, rim stays subtle silvery SDR (<= 0.65, NEVER a neon white HDR ring!).

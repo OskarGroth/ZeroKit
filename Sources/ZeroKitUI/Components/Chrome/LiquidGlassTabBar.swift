@@ -81,7 +81,16 @@ public final class LiquidGlassTabBar {
                 : (isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
             ctx.addRect(trackRect, radiusPt: Float(barH * 0.5), fill: flatFill, border: flatBorder, borderWidthPt: ctx.increaseContrast ? 1.0 : 0.5, layer: .glassChrome)
         } else {
-            ctx.addSoftShadow(trackRect, radiusPt: Float(barH * 0.5), sigmaPt: 8.0, offsetYPt: 3.0, color: SIMD4(0, 0, 0, isLight ? 0.032 : 0.08), layer: .glassChrome)
+            ctx.addSoftShadow(
+                trackRect,
+                radiusPt: Float(barH * 0.5),
+                sigmaPt: 4.5,
+                offsetYPt: 6.5,
+                color: SIMD4(0, 0, 0, isLight ? 0.022 : 0.060),
+                occluderOpaque: true,
+                occluderOffsetYPt: 6.5,
+                layer: .glassChrome
+            )
             ctx.addLiquidGlass(
                 trackRect,
                 radiusPt: Float(barH * 0.5),

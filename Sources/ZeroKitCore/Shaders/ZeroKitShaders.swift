@@ -2542,23 +2542,25 @@ fragment float4 uiSurfaceFragment(
         float ovalAmt = mix(0.0, 0.50, max(cardT, barT * 0.25));
         nrm = normalize(mix(nrm, ovalNrm, ovalAmt));
 
-        // Exact macOS 27.2 QuartzCore XDR headroom ramp (`0.0` SDR, `1.0` XDR at `inputMaxHeadroom = 1.2`):
-        // - Light Mode `glassBackground`: `MaxLuma` 0.94 -> 1.0, `inputKeyFillHighlightSpread` 1.850049 -> 1.675516, `inputClamp` 1.0 -> 1.06961
-        // - Dark Mode `glassBackground`: `inputClamp` 1.0 -> 1.308311
-        // - `CASDFKeyFillHighlightEffect` + `vibrantColorMatrix`: `inputClamp` 1.0 -> 1.2
+        // Exact macOS 27.2 QuartzCore `CA::OGL::GlassBackgroundFilter::render` + `render_vibrant_color_matrix` calibration:
+        // - CPU renderer converts linear `inputClamp` into gamma-2.2 working space via `powf(clamp, 1.0 / 2.2)`:
+        //   Light `1.06961^(1/2.2) = 1.0310`, Dark `1.308311^(1/2.2) = 1.1299`, Rim `1.2^(1/2.2) = 1.0864`.
+        // - DesignLibrary sets `inputMaxHeadroom = 9999` on `@0`, keeping Light Mode `MaxLuma = 0.94` even on XDR
+        //   so the glass interior stays softly below 1.0 SDR white while the `@2` top/bottom specular rim gleams into HDR.
         float xdrT = saturate(in.params3.w);
-        float faceClamp = mix(1.0, mix(1.308311, 1.06961, lightMode), xdrT);
-        float rimClamp = mix(1.0, 1.2, xdrT);
-        float lightMaxLuma = mix(0.94, 1.0, xdrT);
+        float faceClamp = mix(1.0, mix(1.1299, 1.0310, lightMode), xdrT);
+        float rimMatrixClamp = mix(1.0, 1.0864, xdrT);
+        float maxOutClamp = mix(1.0, 1.20, xdrT);
+        float lightMaxLuma = 0.94;
 
         // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (Schlick bias p = 0.5 for amount = 0.4).
-        // Exact macOS 27.2 active NSToolbar calibration: `spreadSDR = 1.850049` (106°), `spread = 1.675516` (96°) on Light XDR, `1.308997` (75°) Dark.
+        // Exact macOS 27.2 active NSToolbar calibration: keep Light pills at 96° (`1.675516`) so top/bottom outer edge stays crisp & clean.
         float dOff = dPt - 0.5;
         float negDOff = -dOff;
         float kfhBg = 0.0;
         if (dOff < aaPt * 0.5 && coverage < 0.999) {
             float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
-            float spBgLight = cos(mix(1.850049, 1.675516, xdrT));
+            float spBgLight = cos(mix(1.675516, 1.850049, cardT * (1.0 - xdrT)));
             float spBg = mix(cos(1.308997), spBgLight, lightMode);
             float invSpBg = 1.0 / max(1.0 - spBg, 1e-6);
             float l1 = saturate(( nrm.x - spBg) * invSpBg) * bmBg;
@@ -2606,8 +2608,9 @@ fragment float4 uiSurfaceFragment(
             float refrScale = mix(0.35, 1.0, gs);
 
             // Step 1: Inner Refraction + Distance-Varying Blur LOD
-            float innerAmt = mix(-12.0, -60.0, refrT) * refrScale;
-            float innerH = mix(6.0, 20.0, refrT);
+            // Live macOS 27.2 active 36pt toolbar pills use `-18 / 9` (cards ramp to `-60 / 20`).
+            float innerAmt = mix(-18.0, -60.0, refrT) * refrScale;
+            float innerH = mix(9.0, 20.0, refrT);
             float innerDisp = appleRefractionOffset(negD, 1.0 / innerH, innerAmt);
             float refrD = innerDisp + dPt;
 
@@ -2844,7 +2847,9 @@ fragment float4 uiSurfaceFragment(
             : 1.0;
 
         // Step 8: Composite glass face + outer 0.5pt dark bevel (`inputKeyFillHighlightColorBias = -0.25`),
-        // then apply `vibrantColorMatrix` (`inputClamp = 1.0` SDR -> `1.2` XDR), optional explicit `edrSpecularBoost`, & IGN dither.
+        // then apply exact QuartzCore `vibrant_color_matrix_sover` with UNCLAMPED `rimA` (peaking at ~1.528
+        // on the 1.0pt top/bottom edge so `dst + rimA * (vDst - dst)` extrapolates into genuine HDR on XDR!),
+        // optional explicit `edrSpecularBoost`, & IGN dither.
         float edrBoost1 = min(16.0, max(0.0, in.params3.z));
         float3 edrGlint1 = (edrBoost1 > 0.001)
             ? float3(saturate((sk + sf) + (dk + df) * 0.15) * gs * (1.0 - hasFocusRing) * edrBoost1)
@@ -2861,10 +2866,9 @@ fragment float4 uiSurfaceFragment(
                 float3 outRGB = (faceRGB * coverage) / max(outA, 1e-5);
                 float outClamp = faceClamp;
                 if (rimA > 1e-4) {
-                    float rimBlend = saturate(rimA);
-                    float3 vDst = appleVibrantRimColor(outRGB, rimClamp);
-                    outClamp = mix(faceClamp, rimClamp, rimBlend);
-                    outRGB = clamp(outRGB * (1.0 - rimBlend) + vDst * rimBlend, float3(0.0), float3(outClamp));
+                    float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);
+                    outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
+                    outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
                 }
                 if (edrBoost1 > 0.001) {
                     return float4(clamp(outRGB + dither + edrGlint1, float3(0.0), float3(32.0)), outA * bodyAlphaScale * opacity);
@@ -2881,10 +2885,9 @@ fragment float4 uiSurfaceFragment(
                 float3 darkened = clamp(combined * (1.0 + (bevelBias * kfhBg) * (3.0 - 2.0 * combined)), float3(0.0), float3(faceClamp));
                 float outClamp = faceClamp;
                 if (rimA > 1e-4) {
-                    float rimBlend = saturate(rimA);
-                    float3 vDst = appleVibrantRimColor(darkened, rimClamp);
-                    outClamp = mix(faceClamp, rimClamp, rimBlend);
-                    darkened = clamp(darkened * (1.0 - rimBlend) + vDst * rimBlend, float3(0.0), float3(outClamp));
+                    float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp);
+                    outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
+                    darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
                 }
                 float outA = saturate(coverage + (1.0 - coverage) * max(kfhBg, saturate(rimA)));
                 if (outA <= 0.001) discard_fragment();
@@ -2898,10 +2901,9 @@ fragment float4 uiSurfaceFragment(
 
         float outClamp = faceClamp;
         if (rimA > 1e-4) {
-            float rimBlend = saturate(rimA);
-            float3 vDst = appleVibrantRimColor(faceRGB, rimClamp);
-            outClamp = mix(faceClamp, rimClamp, rimBlend);
-            faceRGB = clamp(faceRGB * (1.0 - rimBlend) + vDst * rimBlend, float3(0.0), float3(outClamp));
+            float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp);
+            outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
+            faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
         }
         if (edrBoost1 > 0.001) {
             return float4(clamp(faceRGB + dither + edrGlint1, float3(0.0), float3(32.0)), bodyAlphaScale * coverage * opacity);

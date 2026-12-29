@@ -464,13 +464,16 @@ public final class WindowToolbar {
         }
 
         // Active window macOS 27 Liquid Glass:
-        // Light mode shadow is whisper-faint (-3/255 max delta on #FFFFFF); Dark mode is subtle contact lift.
+        // Exact QuartzCore 36pt toolbar drop shadow: downward-offset hollow shadow (`offsetY = 6.5pt`, `sigma = 4.5pt`,
+        // zero bleed above top edge, whisper-faint below).
         ctx.addSoftShadow(
             rect,
             radiusPt: radiusPt,
-            sigmaPt: 8.0,
-            offsetYPt: 3.0,
-            color: SIMD4<Float>(0, 0, 0, isLight ? 0.032 : 0.08),
+            sigmaPt: 4.5,
+            offsetYPt: 6.5,
+            color: SIMD4<Float>(0, 0, 0, isLight ? 0.022 : 0.060),
+            occluderOpaque: true,
+            occluderOffsetYPt: 6.5,
             clipPt: clipPt,
             layer: .glassChrome
         )
