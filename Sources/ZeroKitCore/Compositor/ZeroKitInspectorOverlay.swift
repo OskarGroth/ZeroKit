@@ -342,11 +342,12 @@ public final class InspectorOverlay {
         for (i, spec) in btnSpecs.enumerated() {
             let br = CGRect(x: card.minX + 12 + CGFloat(i) * (btnW + gap), y: btnY, width: btnW, height: 26)
             let fill = spec.active ? pal.accent : pal.surfaceSubtle
-            let ink = spec.active ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
+            let ink = spec.active ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary
             ctx.addRect(br, radiusPt: ctx.themeRadius(7), fill: fill, border: spec.active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: card, layer: .overlay)
             let tw = ctx.atlas.measureWidth(text: spec.label, role: .medium, sizePt: 10.5)
             let tx = Float(br.minX + max(5, (br.width - tw) * 0.5))
-            ctx.drawText(spec.label, xPt: tx, yPt: Float(br.minY + 6), role: .medium, sizePt: 10.5, color: ink, maxWidthPt: max(12, br.width - 8), clipPt: br, layer: .overlay)
+            let ty = ctx.centeredTextOriginY(text: spec.label, centerYPt: br.midY, role: .medium, sizePt: 10.5, applyTextScale: false)
+            ctx.drawText(spec.label, xPt: tx, yPt: ty, role: .medium, sizePt: 10.5, color: ink, maxWidthPt: max(12, br.width - 8), clipPt: br, layer: .overlay)
             ctx.registerHit(HitRegion(id: spec.id, rectPt: br, clipRectPt: card, zOrder: hudBtnZ, role: .button, label: spec.label, isSelected: spec.active, cursor: .pointingHand))
         }
     }

@@ -227,16 +227,8 @@ public final class BlueprintsGalleryLab {
         )
         lastSidebarRect = sidebarRect
 
-        // Master-Detail Left Sidebar Panel
-        let sidebarR = ctx.themeRadius(14)
-        ctx.addRect(
-            sidebarRect,
-            radiusPt: sidebarR,
-            fill: pal.surface,
-            border: pal.border,
-            borderWidthPt: 0.75,
-            layer: .baseChrome
-        )
+        // Master-Detail Left Sidebar Panel (shared FloatingSidebar primitive)
+        FloatingSidebar.drawPanel(into: ctx, rect: sidebarRect, surface: .solid, radiusPt: 14, layer: .baseChrome)
 
         let footerH: CGFloat = 76
         let listRect = CGRect(
@@ -266,19 +258,7 @@ public final class BlueprintsGalleryLab {
             if sIdx > 0 { curY += sectionGap }
             let hdrRect = CGRect(x: listRect.minX + 12, y: curY, width: listRect.width - 24, height: sectionHeaderH)
             if hdrRect.maxY >= listRect.minY && hdrRect.minY <= listRect.maxY {
-                let hdrY = ctx.centeredTextOriginY(centerYPt: hdrRect.midY, role: .semibold, sizePt: 10, applyTextScale: false)
-                ctx.drawText(
-                    sec.rawValue,
-                    xPt: Float(hdrRect.minX + 2),
-                    yPt: hdrY,
-                    role: .semibold,
-                    sizePt: 10,
-                    trackingPt: 0.5,
-                    color: pal.textMuted,
-                    maxWidthPt: hdrRect.width - 4,
-                    clipPt: listRect,
-                    layer: .baseChrome
-                )
+                FloatingSidebar.drawSectionHeader(into: ctx, title: sec.rawValue, rect: hdrRect, clipPt: listRect, layer: .baseChrome)
             }
             curY += sectionHeaderH
 
@@ -288,53 +268,23 @@ public final class BlueprintsGalleryLab {
                 curY += rowH + rowGap
                 guard rowRect.maxY >= listRect.minY - 2 && rowRect.minY <= listRect.maxY + 2 else { continue }
                 let pid = "bp_gal_tab_\(bp.rawValue)"
-                let isSel = (active == bp)
-                let isHov = (hoveredID == pid)
-                if isSel {
-                    ctx.addRect(rowRect, radiusPt: ctx.themeRadius(8), fill: pal.accent, clipPt: listRect, layer: .baseChrome)
-                } else if isHov {
-                    ctx.addRect(rowRect, radiusPt: ctx.themeRadius(8), fill: pal.surfaceElevated, clipPt: listRect, layer: .baseChrome)
-                }
-                let selInk = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
-                let ink = isSel ? selInk : pal.textPrimary
-                let symInk = isSel ? selInk : pal.textSecondary
-                ctx.drawSymbol(
-                    bp.symbol,
-                    centerXPt: Float(rowRect.minX + 16),
-                    centerYPt: Float(rowRect.midY),
-                    pointSize: 12.5,
-                    role: isSel ? .semibold : .regular,
-                    color: symInk,
+                FloatingSidebar.drawRow(
+                    into: ctx,
+                    id: pid,
+                    title: bp.title,
+                    symbol: bp.symbol,
+                    rect: rowRect,
                     clipPt: listRect,
-                    layer: .baseChrome
+                    isSelected: active == bp,
+                    isHovered: hoveredID == pid,
+                    isFocused: focusedID == pid,
+                    selectionStyle: .accent,
+                    fontSizePt: 12.5,
+                    symbolSizePt: 12.5,
+                    radiusPt: 8,
+                    layer: .baseChrome,
+                    zOrder: 80
                 )
-                let role: FontRole = isSel ? .semibold : .medium
-                let labelY = ctx.centeredTextOriginY(centerYPt: rowRect.midY, role: role, sizePt: 12.5, applyTextScale: false)
-                ctx.drawText(
-                    bp.title,
-                    xPt: Float(rowRect.minX + 30),
-                    yPt: labelY,
-                    role: role,
-                    sizePt: 12.5,
-                    color: ink,
-                    maxWidthPt: max(20, rowRect.width - 38),
-                    clipPt: listRect,
-                    layer: .baseChrome
-                )
-                let visHit = rowRect.intersection(listRect)
-                if visHit.height >= 8 {
-                    ctx.registerHit(HitRegion(
-                        id: pid,
-                        rectPt: visHit,
-                        clipRectPt: listRect,
-                        zOrder: 80,
-                        role: .tab,
-                        label: bp.title,
-                        isSelected: isSel,
-                        isFocused: focusedID == pid,
-                        cursor: .pointingHand
-                    ))
-                }
             }
         }
 
@@ -669,10 +619,30 @@ public final class BlueprintsGalleryLab {
 
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil) -> Bool {
-        // Never leak Return/Space into the active detail blueprint when a sidebar tab/utility button has keyboard focus.
-        if let fid = focusedID, fid.hasPrefix("bp_gal_"),
-           event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
-            return false
+        // Support Up/Down keyboard navigation across all sidebar items (including scrolled-off rows on short windows)
+        // and never leak Return/Space into the active detail blueprint when a sidebar tab/utility button has focus.
+        if let fid = focusedID, fid.hasPrefix("bp_gal_") {
+            if event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
+                return false
+            }
+            if fid.hasPrefix("bp_gal_tab_"), event.keyCode == 125 || event.keyCode == 126 {
+                let all = ActiveBlueprint.allCases
+                if let idx = all.firstIndex(of: active) {
+                    let nextIdx = event.keyCode == 125 ? min(all.count - 1, idx + 1) : max(0, idx - 1)
+                    if nextIdx != idx {
+                        _ = handleAction(id: "bp_gal_tab_\(all[nextIdx].rawValue)")
+                        // Scroll sidebar smoothly to keep newly selected item visible
+                        let rowApproxY = Float(nextIdx) * 32.0 + 24.0
+                        let visH = max(40, sidebarScroll.viewportExtent)
+                        if rowApproxY < sidebarScroll.offset {
+                            sidebarScroll.snapTo(max(0, rowApproxY - 8))
+                        } else if rowApproxY + 32 > sidebarScroll.offset + visH {
+                            sidebarScroll.snapTo(min(sidebarScroll.maxOffset, rowApproxY + 40 - visH))
+                        }
+                        return true
+                    }
+                }
+            }
         }
         switch active {
         case .controls: return false

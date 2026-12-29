@@ -574,6 +574,17 @@ public final class GlyphAtlas {
         return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
     }
 
+    /// Text-aware optical vertical centering offset that accounts for CoreText fallback-font line ascent
+    /// expansion (e.g., CJK or Emoji mixed with Latin) while preserving a zero-cost fast path for ASCII.
+    public func centeredOriginYOffset(text: String, descriptor: FontDescriptor, sizePt: CGFloat, scale: Float = 2.0) -> Float {
+        let ctFont = font(descriptor: descriptor, sizePt: sizePt)
+        if text.isEmpty || text.utf8.allSatisfy({ $0 < 0x80 }) {
+            return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
+        }
+        let shaped = shapeLine(text: text, descriptor: descriptor, sizePt: sizePt, scale: scale)
+        return shaped.ascentPt - Float(CTFontGetCapHeight(ctFont)) * 0.5
+    }
+
     public func measureWidth(text: String, descriptor: FontDescriptor, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let ctFont = font(descriptor: descriptor, sizePt: sizePt)
@@ -916,6 +927,17 @@ public final class GlyphAtlas {
     public func centeredOriginYOffset(role: FontRole, sizePt: CGFloat) -> Float {
         let ctFont = font(role: role, sizePt: sizePt)
         return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
+    }
+
+    /// Text-aware optical vertical centering offset that accounts for CoreText fallback-font line ascent
+    /// expansion (e.g., CJK or Emoji mixed with Latin) while preserving a zero-cost fast path for ASCII.
+    public func centeredOriginYOffset(text: String, role: FontRole, sizePt: CGFloat, scale: Float = 2.0) -> Float {
+        let ctFont = font(role: role, sizePt: sizePt)
+        if text.isEmpty || text.utf8.allSatisfy({ $0 < 0x80 }) {
+            return Float(CTFontGetAscent(ctFont) - CTFontGetCapHeight(ctFont) * 0.5)
+        }
+        let shaped = shapeLine(text: text, role: role, sizePt: sizePt, scale: scale)
+        return shaped.ascentPt - Float(CTFontGetCapHeight(ctFont)) * 0.5
     }
 
     public func measureWidth(text: String, role: FontRole, sizePt: CGFloat, trackingPt: Float = 0) -> CGFloat {

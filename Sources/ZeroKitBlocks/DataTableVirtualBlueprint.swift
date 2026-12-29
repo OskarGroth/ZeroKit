@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #12: 100,000-Row Virtualized Multi-Column Data Table.
@@ -398,15 +399,18 @@ public final class DataTableVirtualBlueprint {
     ) {
         let pal = ctx.palette
         let cornerR = ctx.themeRadius(14)
-        ctx.addRect(boundsPt, radiusPt: cornerR, fill: pal.surface, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
+        ctx.addRect(boundsPt, radiusPt: cornerR, fill: pal.surface, layer: .baseChrome)
 
-        // 1. Top Toolbar (44pt): row count summary + status filter pills
+        // 1. Top Toolbar (44pt): rounded top corners matching container (zero sharp corner poke-through!) + filter ButtonAtoms
         let toolbarH: CGFloat = 44
         let toolbarRect = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: boundsPt.width, height: toolbarH)
-        ctx.addRect(toolbarRect, radiusPt: 0, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: boundsPt, layer: .baseChrome)
+        let topRoundedFill = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: boundsPt.width, height: toolbarH + CGFloat(cornerR))
+        ctx.addRect(topRoundedFill, radiusPt: cornerR, fill: pal.surfaceSubtle, clipPt: toolbarRect, layer: .baseChrome)
+        ctx.addRect(CGRect(x: toolbarRect.minX, y: toolbarRect.maxY - 0.75, width: toolbarRect.width, height: 0.75), fill: pal.border, clipPt: toolbarRect, layer: .baseChrome)
 
         let titleText = "Data Table · \(filteredIndices.count.formatted()) rows" + (selection.count > 0 ? " · \(selection.count) selected" : "")
-        ctx.drawText(titleText, xPt: Float(toolbarRect.minX + 16), yPt: Float(toolbarRect.minY + 14), role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(80, toolbarRect.width - 310), clipPt: toolbarRect, layer: .baseChrome)
+        let titleY = ctx.centeredTextOriginY(text: titleText, centerYPt: toolbarRect.midY, role: .semibold, sizePt: 13, applyTextScale: false)
+        ctx.drawText(titleText, xPt: Float(toolbarRect.minX + 16), yPt: titleY, role: .semibold, sizePt: 13, color: pal.textPrimary, maxWidthPt: max(80, toolbarRect.width - 310), clipPt: toolbarRect, layer: .baseChrome)
 
         let pillSpecs: [(id: String, label: String, active: Bool)] = [
             ("dt_filter_all", "All", statusFilter == nil),
@@ -415,34 +419,38 @@ public final class DataTableVirtualBlueprint {
             ("dt_filter_incident", "Incident", statusFilter == .incident)
         ]
         var pillX = toolbarRect.maxX - 14
-        let pillR = ctx.themeRadius(12)
         for spec in pillSpecs.reversed() {
-            let w: CGFloat = CGFloat(spec.label.count * 7 + 22)
+            let labelW = ctx.measureWidth(spec.label, role: .medium, sizePt: 11.5, applyTextScale: true)
+            let w: CGFloat = ceil(labelW) + 22
             pillX -= w
             guard pillX >= toolbarRect.minX + 180 else { break }
             let pr = CGRect(x: pillX, y: toolbarRect.minY + 9, width: w, height: 26)
-            let fill = spec.active ? pal.accent : (hoveredID == spec.id ? pal.surfaceElevated : pal.surface)
-            let ink = spec.active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
-            ctx.addRect(pr, radiusPt: pillR, fill: fill, border: spec.active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: toolbarRect, layer: .baseChrome)
-            ctx.drawText(spec.label, xPt: Float(pr.minX + 10), yPt: Float(pr.minY + 6), role: .medium, sizePt: 11.5, color: ink, clipPt: pr, layer: .baseChrome)
-            ctx.registerHit(HitRegion(
+            ButtonAtom.draw(
+                into: ctx,
                 id: spec.id,
+                title: spec.label,
+                variant: spec.active ? .primary : .secondary,
+                cornerRadiusPt: 12,
                 rectPt: pr,
-                clipRectPt: toolbarRect,
-                zOrder: 65,
-                role: .button,
-                label: "Filter \(spec.label)",
-                isSelected: spec.active,
+                isHovered: hoveredID == spec.id,
+                isPressed: ctx.pressedElementID == spec.id,
                 isFocused: focusedID == spec.id,
-                cursor: .pointingHand
-            ))
+                isSelected: spec.active,
+                fontSizePt: 11.5,
+                clipPt: toolbarRect,
+                layer: .baseChrome,
+                zOrder: 65
+            )
             pillX -= 6
         }
 
         // 2. Sticky Column Header (34pt)
         let headerH: CGFloat = 34
         let headerRect = CGRect(x: boundsPt.minX, y: toolbarRect.maxY, width: boundsPt.width, height: headerH)
-        ctx.addRect(headerRect, radiusPt: 0, fill: pal.surfaceElevated, border: pal.border, borderWidthPt: 0.75, clipPt: boundsPt, layer: .baseChrome)
+        ctx.addRect(headerRect, radiusPt: 0, fill: pal.surfaceElevated, clipPt: boundsPt, layer: .baseChrome)
+        ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 0.75, width: headerRect.width, height: 0.75), fill: pal.border, clipPt: boundsPt, layer: .baseChrome)
+        // Re-stroke rounded outer container border cleanly over top toolbar & header edges
+        ctx.addRect(boundsPt, radiusPt: cornerR, fill: .zero, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
 
         dividerRects.removeAll(keepingCapacity: true)
         columnStartXPt.removeAll(keepingCapacity: true)
@@ -496,12 +504,13 @@ public final class DataTableVirtualBlueprint {
             colX += w
         }
 
-        // 3. Virtualized Body (strictly O(visible rows) with non-overlapping clipRectPt)
+        // 3. Virtualized Body (strictly O(visible rows); inset inside rounded frame so rows never poke past bottom corners)
+        let bodyBottomPad: CGFloat = CGFloat(min(8, cornerR * 0.5))
         let bodyRect = CGRect(
-            x: boundsPt.minX,
+            x: boundsPt.minX + 1,
             y: headerRect.maxY,
-            width: boundsPt.width,
-            height: max(0, boundsPt.maxY - headerRect.maxY)
+            width: max(1, boundsPt.width - 2),
+            height: max(0, boundsPt.maxY - headerRect.maxY - bodyBottomPad)
         )
         lastBodyRectPt = bodyRect
         guard bodyRect.height > 1 else {

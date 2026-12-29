@@ -26,6 +26,197 @@ public final class FloatingSidebar {
         }
     }
 
+    public enum SurfaceStyle: Sendable {
+        /// Authentic macOS 27 `sidebarGlass` floating panel with soft shadow.
+        case sidebarGlass
+        /// Crisp matte surface panel (`palette.surface` + hairline border) for embedded master-detail panes.
+        case solid
+    }
+
+    public enum SelectionStyle: Sendable {
+        /// macOS accented selection pill (`palette.accent` + `Theme.filledForeground` ink).
+        case accent
+        /// Subtle translucent selection capsule (`0.085` dark / `0.13` light) with accented symbol.
+        case subtleGlass
+    }
+
+    /// Draws the canonical sidebar panel surface (`sidebarGlass` or `solid`) in `panelRect`.
+    public static func drawPanel(
+        into ctx: RenderContext,
+        rect panelRect: CGRect,
+        surface: SurfaceStyle = .sidebarGlass,
+        radiusPt: Float = 14,
+        opacity: Float = 1.0,
+        layer: RenderLayer? = nil
+    ) {
+        let r = ctx.themeRadius(radiusPt)
+        switch surface {
+        case .sidebarGlass:
+            let targetLayer = layer ?? .glassChrome
+            ctx.addSoftShadow(panelRect, radiusPt: r, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.12 : 0.30), opacity: opacity, occluderOpaque: true, layer: targetLayer)
+            ctx.addAppleWindowMaterial(
+                panelRect,
+                radiusPt: r,
+                variant: .sidebarGlass,
+                border: ctx.palette.glassBorder,
+                borderWidthPt: 0.75,
+                opacity: opacity,
+                layer: targetLayer
+            )
+        case .solid:
+            let targetLayer = layer ?? .baseChrome
+            ctx.addRect(
+                panelRect,
+                radiusPt: r,
+                fill: ctx.palette.surface,
+                border: ctx.palette.border,
+                borderWidthPt: 0.75,
+                opacity: opacity,
+                layer: targetLayer
+            )
+        }
+    }
+
+    /// Draws an uppercase section header inside a sidebar list.
+    public static func drawSectionHeader(
+        into ctx: RenderContext,
+        title: String,
+        rect: CGRect,
+        clipPt: CGRect,
+        layer: RenderLayer = .baseChrome
+    ) {
+        let hdrY = ctx.centeredTextOriginY(text: title, centerYPt: rect.midY, role: .semibold, sizePt: 10, applyTextScale: false)
+        ctx.drawText(
+            title,
+            xPt: Float(rect.minX + 2),
+            yPt: hdrY,
+            role: .semibold,
+            sizePt: 10,
+            trackingPt: 0.5,
+            color: ctx.palette.textMuted,
+            maxWidthPt: max(12, rect.width - 4),
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    /// Canonical selectable sidebar row primitive: unified selection fill, hover highlight,
+    /// `Theme.filledForeground` HIG ink contrast, SF Symbol alignment, `centeredTextOriginY`,
+    /// optional badge pill, focus ring, and semantic `.tab` `HitRegion`.
+    public static func drawRow(
+        into ctx: RenderContext,
+        id: String,
+        title: String,
+        symbol: String,
+        badge: String? = nil,
+        rect: CGRect,
+        clipPt: CGRect,
+        isSelected: Bool,
+        isHovered: Bool,
+        isFocused: Bool,
+        selectionStyle: SelectionStyle = .accent,
+        drawSelectionBackground: Bool = true,
+        accentUnselectedSymbol: Bool = false,
+        fontSizePt: CGFloat = 13,
+        symbolSizePt: CGFloat = 13,
+        radiusPt: Float = 9,
+        opacity: Float = 1.0,
+        layer: RenderLayer = .glassChrome,
+        zOrder: Int = 80
+    ) {
+        let pal = ctx.palette
+        let rowR = ctx.themeRadius(radiusPt)
+        if drawSelectionBackground && isSelected {
+            let selFill: SIMD4<Float>
+            switch selectionStyle {
+            case .accent:
+                selFill = pal.accent
+            case .subtleGlass:
+                selFill = ctx.isLightMode
+                    ? SIMD4<Float>(0, 0, 0, 0.085 * opacity)
+                    : SIMD4<Float>(1, 1, 1, 0.13 * opacity)
+            }
+            ctx.addRect(rect, radiusPt: rowR, fill: selFill, opacity: selectionStyle == .accent ? opacity : 1.0, clipPt: clipPt, layer: layer)
+        } else if !isSelected && isHovered {
+            let hoverFill = (layer == .glassChrome)
+                ? (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.045 * opacity) : SIMD4<Float>(1, 1, 1, 0.06 * opacity))
+                : pal.surfaceElevated
+            ctx.addRect(rect, radiusPt: rowR, fill: hoverFill, clipPt: clipPt, layer: layer)
+        }
+
+        if isFocused {
+            ctx.addRect(rect.insetBy(dx: -1.5, dy: -1.5), radiusPt: rowR + 1.5, fill: .zero, border: pal.accent, borderWidthPt: 2.0, clipPt: clipPt, layer: layer)
+        }
+
+        let role: FontRole = isSelected ? .semibold : .medium
+        let textInk: SIMD4<Float>
+        let symInk: SIMD4<Float>
+        if isSelected {
+            switch selectionStyle {
+            case .accent:
+                let fg = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
+                textInk = fg
+                symInk = fg
+            case .subtleGlass:
+                textInk = pal.textPrimary
+                symInk = pal.accent
+            }
+        } else {
+            textInk = (selectionStyle == .subtleGlass) ? pal.textSecondary : pal.textPrimary
+            symInk = accentUnselectedSymbol ? pal.accent : pal.textSecondary
+        }
+
+        ctx.drawSymbol(
+            symbol,
+            centerXPt: Float(rect.minX + 16),
+            centerYPt: Float(rect.midY),
+            pointSize: symbolSizePt,
+            role: role,
+            color: symInk,
+            clipPt: clipPt,
+            layer: layer
+        )
+
+        var badgeReserve: CGFloat = 0
+        if let badge, !badge.isEmpty {
+            let bw = ctx.atlas.measureWidth(text: badge, role: .medium, sizePt: 11) + 12
+            let br = CGRect(x: rect.maxX - bw - 6, y: rect.midY - 9, width: bw, height: 18)
+            ctx.addRect(br, radiusPt: 9, fill: pal.surfaceSubtle, clipPt: clipPt, layer: layer)
+            let badgeY = ctx.centeredTextOriginY(text: badge, centerYPt: br.midY, role: .medium, sizePt: 11, applyTextScale: false)
+            ctx.drawText(badge, xPt: Float(br.minX + 6), yPt: badgeY, role: .medium, sizePt: 11, color: pal.textSecondary, clipPt: clipPt, layer: layer)
+            badgeReserve = bw + 10
+        }
+
+        let titleY = ctx.centeredTextOriginY(text: title, centerYPt: rect.midY, role: role, sizePt: fontSizePt, applyTextScale: false)
+        ctx.drawText(
+            title,
+            xPt: Float(rect.minX + 32),
+            yPt: titleY,
+            role: role,
+            sizePt: fontSizePt,
+            color: textInk,
+            maxWidthPt: max(16, rect.width - 38 - badgeReserve),
+            clipPt: clipPt,
+            layer: layer
+        )
+
+        let visHit = rect.intersection(clipPt)
+        if visHit.height >= 8 {
+            ctx.registerHit(HitRegion(
+                id: id,
+                rectPt: visHit,
+                clipRectPt: clipPt,
+                zOrder: zOrder,
+                role: .tab,
+                label: title,
+                value: badge,
+                isSelected: isSelected,
+                isFocused: isFocused,
+                cursor: .pointingHand
+            ))
+        }
+    }
+
     public var items: [NavItem]
     public var selectedID: String
     public var isCollapsed: Bool = false {
@@ -95,16 +286,7 @@ public final class FloatingSidebar {
         )
         let opacity = Float(min(1.0, visW / max(1.0, CGFloat(expandedWidthPt) * 0.45)))
 
-        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.14 : 0.34), opacity: opacity)
-        ctx.addAppleWindowMaterial(
-            panelRect,
-            radiusPt: 18,
-            variant: .sidebarGlass,
-            border: ctx.palette.glassBorder,
-            borderWidthPt: 0.75,
-            opacity: opacity,
-            layer: .glassChrome
-        )
+        Self.drawPanel(into: ctx, rect: panelRect, surface: .sidebarGlass, radiusPt: 18, opacity: opacity, layer: .glassChrome)
 
         let rowH: CGFloat = 34
         let rowPadX: CGFloat = 10
@@ -124,47 +306,30 @@ public final class FloatingSidebar {
             ctx.addRect(morphed.rect, radiusPt: morphed.radiusPt, fill: pillFill, clipPt: panelRect, layer: .glassChrome)
         }
 
-        // Second pass: row labels, SF symbols, badges, and semantic HitRegions
+        // Second pass: canonical selectable rows (labels, SF symbols, badges, focus rings, semantic HitRegions)
         for item in items {
             let r = CGRect(x: panelRect.minX + rowPadX, y: y, width: panelRect.width - rowPadX * 2, height: rowH)
-            let isSel = (item.id == selectedID)
-            let isHov = (hoveredID == "sidebar.\(item.id)")
-            let isFoc = (focusedID == "sidebar.\(item.id)")
-
-            if !isSel && isHov {
-                let hoverFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.045 * opacity) : SIMD4<Float>(1, 1, 1, 0.06 * opacity)
-                ctx.addRect(r, radiusPt: 10, fill: hoverFill, clipPt: panelRect, layer: .glassChrome)
-            }
-            if isFoc {
-                ctx.addRect(r.insetBy(dx: -1.5, dy: -1.5), radiusPt: 11.5, fill: .zero, border: ctx.palette.accent, borderWidthPt: 2.0, clipPt: panelRect, layer: .glassChrome)
-            }
-
-            let fg = isSel ? ctx.palette.textPrimary : ctx.palette.textSecondary
-            let role: FontRole = isSel ? .semibold : .medium
-            ctx.drawSymbol(item.symbol, centerXPt: Float(r.minX + 18), centerYPt: Float(r.midY), pointSize: 13.5, role: role, color: isSel ? ctx.palette.accent : fg, clipPt: panelRect, layer: .glassChrome)
-            let titleY = ctx.centeredTextOriginY(centerYPt: r.midY, role: role, sizePt: 13, applyTextScale: false)
-            ctx.drawText(item.title, xPt: Float(r.minX + 34), yPt: titleY, role: role, sizePt: 13, color: fg, clipPt: panelRect, layer: .glassChrome)
-
-            if let badge = item.badge {
-                let bw = ctx.atlas.measureWidth(text: badge, role: .medium, sizePt: 11) + 12
-                let br = CGRect(x: r.maxX - bw - 6, y: r.midY - 9, width: bw, height: 18)
-                ctx.addRect(br, radiusPt: 9, fill: ctx.palette.surfaceSubtle, clipPt: panelRect, layer: .glassChrome)
-                let badgeY = ctx.centeredTextOriginY(centerYPt: br.midY, role: .medium, sizePt: 11, applyTextScale: false)
-                ctx.drawText(badge, xPt: Float(br.minX + 6), yPt: badgeY, role: .medium, sizePt: 11, color: ctx.palette.textSecondary, clipPt: panelRect, layer: .glassChrome)
-            }
-
-            ctx.registerHit(HitRegion(
-                id: "sidebar.\(item.id)",
-                rectPt: r,
-                clipRectPt: panelRect,
-                zOrder: 320,
-                role: .tab,
-                label: item.title,
-                value: item.badge,
-                isSelected: isSel,
-                isFocused: isFoc,
-                cursor: .pointingHand
-            ))
+            let pid = "sidebar.\(item.id)"
+            Self.drawRow(
+                into: ctx,
+                id: pid,
+                title: item.title,
+                symbol: item.symbol,
+                badge: item.badge,
+                rect: r,
+                clipPt: panelRect,
+                isSelected: item.id == selectedID,
+                isHovered: hoveredID == pid,
+                isFocused: focusedID == pid,
+                selectionStyle: .subtleGlass,
+                drawSelectionBackground: false,
+                fontSizePt: 13,
+                symbolSizePt: 13.5,
+                radiusPt: 10,
+                opacity: opacity,
+                layer: .glassChrome,
+                zOrder: 320
+            )
             y += rowH + 4
         }
 

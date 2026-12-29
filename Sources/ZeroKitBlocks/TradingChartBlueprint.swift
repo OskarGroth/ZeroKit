@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Compact OHLCV market/telemetry sample for dense GPU-instanced time-series visualization.
@@ -673,16 +674,34 @@ public final class TradingChartBlueprint {
             // Row 1 right: Live + Reset
             var rx1 = tbRect.maxX - 8
             func drawRow1Pill(id: String, label: String, active: Bool, accentColor: SIMD4<Float>? = nil, minW: CGFloat = 44) {
-                let w = max(minW, CGFloat(label.count) * 6.5 + 14)
+                let w = max(minW, ceil(ctx.measureWidth(label, role: .medium, sizePt: 10.5, applyTextScale: false)) + 16)
                 let pr = CGRect(x: rx1 - w, y: tbRect.minY + 7, width: w, height: 24)
                 guard pr.minX > lx + 2 else { return }
-                let tint = accentColor ?? pal.accent
-                let fillCol = active ? tint : (hoveredID == id ? pal.surfaceElevated : pal.surface)
-                let inkCol = active ? Theme.accessibleForeground(on: tint) : pal.textSecondary
-                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
-                let tx = pr.minX + max(5, (pr.width - CGFloat(label.count) * 6.0) * 0.5)
-                ctx.drawText(label, xPt: Float(tx), yPt: Float(pr.minY + 5), role: active ? .semibold : .medium, sizePt: 10.5, color: inkCol, clipPt: pr, layer: .baseChrome)
-                ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: active, isFocused: focusedID == id, cursor: .pointingHand))
+                if let customTint = accentColor, active {
+                    let inkCol = Theme.filledForeground(on: customTint, increaseContrast: ctx.increaseContrast)
+                    ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: customTint, clipPt: tbRect, layer: .baseChrome)
+                    let tw = ctx.measureWidth(label, role: .semibold, sizePt: 10.5, applyTextScale: false)
+                    let ty = ctx.centeredTextOriginY(text: label, centerYPt: pr.midY, role: .semibold, sizePt: 10.5, applyTextScale: false)
+                    ctx.drawText(label, xPt: Float(pr.midX - tw * 0.5), yPt: ty, role: .semibold, sizePt: 10.5, color: inkCol, clipPt: pr, layer: .baseChrome)
+                    ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: true, isFocused: focusedID == id, cursor: .pointingHand))
+                } else {
+                    ButtonAtom.draw(
+                        into: ctx,
+                        id: id,
+                        title: label,
+                        variant: active ? .primary : .secondary,
+                        cornerRadiusPt: 7,
+                        rectPt: pr,
+                        isHovered: hoveredID == id,
+                        isPressed: ctx.pressedElementID == id,
+                        isFocused: focusedID == id,
+                        isSelected: active,
+                        fontSizePt: 10.5,
+                        clipPt: tbRect,
+                        layer: .baseChrome,
+                        zOrder: 60
+                    )
+                }
                 rx1 = pr.minX - 5
             }
             drawRow1Pill(id: "tc_reset", label: "Reset", active: false, minW: 44)
@@ -705,39 +724,57 @@ public final class TradingChartBlueprint {
             var px2 = tbRect.minX + 8
             for (pid, lbl, isAct) in row2Specs {
                 let pr = CGRect(x: px2, y: tbRect.minY + 41, width: pillW2, height: 27)
-                let fillCol = isAct ? pal.accent : (hoveredID == pid ? pal.surfaceElevated : pal.surface)
-                let inkCol = isAct ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
-                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: isAct ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
                 let shortLbl = (pillW2 < 46 && lbl == "Candles") ? "OHLC" : lbl
-                let tx = pr.minX + max(3, (pr.width - CGFloat(shortLbl.count) * 5.8) * 0.5)
-                ctx.drawText(shortLbl, xPt: Float(tx), yPt: Float(pr.minY + 7), role: isAct ? .semibold : .medium, sizePt: 10.0, color: inkCol, clipPt: pr, layer: .baseChrome)
-                ctx.registerHit(HitRegion(id: pid, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: lbl, isSelected: isAct, isFocused: focusedID == pid, cursor: .pointingHand))
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: pid,
+                    title: shortLbl,
+                    variant: isAct ? .primary : .secondary,
+                    cornerRadiusPt: 7,
+                    rectPt: pr,
+                    isHovered: hoveredID == pid,
+                    isPressed: ctx.pressedElementID == pid,
+                    isFocused: focusedID == pid,
+                    isSelected: isAct,
+                    fontSizePt: 10.0,
+                    clipPt: tbRect,
+                    layer: .baseChrome,
+                    zOrder: 60
+                )
                 px2 += pillW2 + gap2
             }
         } else {
             // Right-aligned interactive control pills (single desktop row)
             var rx = tbRect.maxX - 8
             func drawPill(id: String, label: String, active: Bool, accentColor: SIMD4<Float>? = nil, minW: CGFloat = 46) {
-                let w = max(minW, CGFloat(label.count) * 6.8 + 18)
+                let w = max(minW, ceil(ctx.measureWidth(label, role: .medium, sizePt: 11, applyTextScale: true)) + 20)
                 let pr = CGRect(x: rx - w, y: tbRect.minY + 9, width: w, height: 26)
                 guard pr.minX > lx + 4 else { return }
-                let fillCol: SIMD4<Float>
-                let inkCol: SIMD4<Float>
-                let tint = accentColor ?? pal.accent
-                if active {
-                    fillCol = tint
-                    inkCol = Theme.accessibleForeground(on: tint)
-                } else if hoveredID == id {
-                    fillCol = pal.surfaceElevated
-                    inkCol = pal.textPrimary
+                if let customTint = accentColor, active {
+                    let inkCol = Theme.filledForeground(on: customTint, increaseContrast: ctx.increaseContrast)
+                    ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: customTint, clipPt: tbRect, layer: .baseChrome)
+                    let tw = ctx.measureWidth(label, role: .semibold, sizePt: 11, applyTextScale: false)
+                    let ty = ctx.centeredTextOriginY(text: label, centerYPt: pr.midY, role: .semibold, sizePt: 11, applyTextScale: false)
+                    ctx.drawText(label, xPt: Float(pr.midX - tw * 0.5), yPt: ty, role: .semibold, sizePt: 11, color: inkCol, clipPt: pr, layer: .baseChrome)
+                    ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: true, isFocused: focusedID == id, cursor: .pointingHand))
                 } else {
-                    fillCol = pal.surface
-                    inkCol = pal.textSecondary
+                    ButtonAtom.draw(
+                        into: ctx,
+                        id: id,
+                        title: label,
+                        variant: active ? .primary : .secondary,
+                        cornerRadiusPt: 7,
+                        rectPt: pr,
+                        isHovered: hoveredID == id,
+                        isPressed: ctx.pressedElementID == id,
+                        isFocused: focusedID == id,
+                        isSelected: active,
+                        fontSizePt: 11,
+                        clipPt: tbRect,
+                        layer: .baseChrome,
+                        zOrder: 60
+                    )
                 }
-                ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: fillCol, border: active ? .zero : pal.border, borderWidthPt: 0.5, clipPt: tbRect, layer: .baseChrome)
-                let tx = pr.minX + max(6, (pr.width - CGFloat(label.count) * 6.3) * 0.5)
-                ctx.drawText(label, xPt: Float(tx), yPt: Float(pr.minY + 6), role: active ? .semibold : .medium, sizePt: 11, color: inkCol, clipPt: pr, layer: .baseChrome)
-                ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: active, isFocused: focusedID == id, cursor: .pointingHand))
                 rx = pr.minX - 5
             }
 
@@ -996,7 +1033,10 @@ public final class TradingChartBlueprint {
             }
             let pillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, lastY - 10)), width: axisW - 6, height: 20)
             ctx.addRect(pillR, radiusPt: ctx.themeRadius(5), fill: lastCol, clipPt: priceAxisRect, layer: .baseChrome)
-            ctx.drawText(String(format: "%.2f", lastSample.close), xPt: Float(pillR.minX + (isCompact ? 4 : 6)), yPt: Float(pillR.minY + 3), font: monoBoldTnum, sizePt: isCompact ? 9.5 : 10.5, color: Theme.accessibleForeground(on: lastCol), clipPt: pillR, layer: .baseChrome)
+            let lastLabel = String(format: "%.2f", lastSample.close)
+            let lastSize: CGFloat = isCompact ? 9.5 : 10.5
+            let lastTextY = ctx.centeredTextOriginY(text: lastLabel, centerYPt: pillR.midY, font: monoBoldTnum, sizePt: lastSize, applyTextScale: false)
+            ctx.drawText(lastLabel, xPt: Float(pillR.minX + (isCompact ? 4 : 6)), yPt: lastTextY, font: monoBoldTnum, sizePt: lastSize, color: Theme.filledForeground(on: lastCol, increaseContrast: ctx.increaseContrast), clipPt: pillR, layer: .baseChrome)
         }
 
         // --- 10. Top-Left Legend Overlay (EMA values + Decimation Telemetry) ---
@@ -1037,7 +1077,10 @@ public final class TradingChartBlueprint {
             let hoveredPrice = yMax - Double((clampedPointerY - priceRect.minY) / max(1, priceRect.height)) * (yMax - yMin)
             let chPillR = CGRect(x: priceAxisRect.minX + 3, y: max(priceRect.minY, min(priceRect.maxY - 20, clampedPointerY - 10)), width: axisW - 6, height: 20)
             ctx.addRect(chPillR, radiusPt: ctx.themeRadius(5), fill: pal.accent, clipPt: priceAxisRect, layer: .overlay)
-            ctx.drawText(String(format: "%.2f", hoveredPrice), xPt: Float(chPillR.minX + (isCompact ? 4 : 6)), yPt: Float(chPillR.minY + 3), font: monoBoldTnum, sizePt: isCompact ? 9.5 : 10.5, color: Theme.accessibleForeground(on: pal.accent), clipPt: chPillR, layer: .overlay)
+            let chLabel = String(format: "%.2f", hoveredPrice)
+            let chSize: CGFloat = isCompact ? 9.5 : 10.5
+            let chTextY = ctx.centeredTextOriginY(text: chLabel, centerYPt: chPillR.midY, font: monoBoldTnum, sizePt: chSize, applyTextScale: false)
+            ctx.drawText(chLabel, xPt: Float(chPillR.minX + (isCompact ? 4 : 6)), yPt: chTextY, font: monoBoldTnum, sizePt: chSize, color: Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast), clipPt: chPillR, layer: .overlay)
 
             // Floating Liquid Glass OHLCV Tooltip (auto-flips left/right so it never clips)
             let tipW: CGFloat = 216

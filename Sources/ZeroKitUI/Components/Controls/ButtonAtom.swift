@@ -29,7 +29,9 @@ public enum ButtonAtom {
         isHovered: Bool = false,
         isPressed: Bool = false,
         isFocused: Bool = false,
+        isSelected: Bool = false,
         isDisabled: Bool = false,
+        fontSizePt: CGFloat = 12.5,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
@@ -82,8 +84,8 @@ public enum ButtonAtom {
             textColor = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
         }
 
-        let fontSize: CGFloat = 12.5
-        let symPt: CGFloat = 12.0
+        let fontSize: CGFloat = fontSizePt
+        let symPt: CGFloat = max(10.0, fontSizePt - 0.5)
         let rawSymW: CGFloat = symbol.map { ctx.measureSymbolSize($0, pointSize: symPt, role: .semibold).width } ?? 0
         let symWidth: CGFloat = rawSymW > 0 ? min(18, max(8, rawSymW)) : 0
         let symGap: CGFloat = (symWidth > 0 && !title.isEmpty) ? 5.0 : 0
@@ -97,7 +99,7 @@ public enum ButtonAtom {
             ctx.drawSymbol(sym, centerXPt: Float(startX + symWidth * 0.5), centerYPt: Float(rectPt.midY), pointSize: symPt, role: .semibold, color: textColor, clipPt: btnClip, layer: targetLayer)
         }
         if !title.isEmpty && availTextW >= 8 {
-            let textY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
+            let textY = ctx.centeredTextOriginY(text: title, centerYPt: rectPt.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
             ctx.drawText(title, xPt: Float(startX + iconLeadW), yPt: textY, role: .medium, sizePt: fontSize, color: textColor, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, applyTextScale: true)
         }
 
@@ -108,6 +110,7 @@ public enum ButtonAtom {
             zOrder: zOrder,
             role: .button,
             label: title,
+            isSelected: isSelected,
             isFocused: isFocused,
             isEnabled: !isDisabled,
             cursor: isDisabled ? .arrow : .pointingHand

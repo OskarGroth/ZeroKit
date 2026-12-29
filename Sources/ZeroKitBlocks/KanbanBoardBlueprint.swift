@@ -911,19 +911,23 @@ public final class KanbanBoardBlueprint {
         ctx.drawText(card.title, xPt: Float(cr.minX + 11), yPt: Float(cr.minY + 10), role: .semibold, sizePt: 12.5, color: pal.textPrimary, maxWidthPt: max(20, cr.width - 22), clipPt: clipPt, layer: layer)
 
         // Tag pill
-        let tagW = CGFloat(card.tag.count * 7 + 16)
+        let tagTextW = ctx.measureWidth(card.tag, role: .medium, sizePt: 10.5, applyTextScale: false)
+        let tagW = ceil(tagTextW) + 14
         let tagR = CGRect(x: cr.minX + 11, y: cr.maxY - 28, width: tagW, height: 19)
         ctx.addRect(tagR, radiusPt: ctx.themeRadius(6), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
-        ctx.drawText(card.tag, xPt: Float(tagR.minX + 7), yPt: Float(tagR.minY + 3), role: .medium, sizePt: 10.5, color: pal.textSecondary, clipPt: clipPt, layer: layer)
+        let tagY = ctx.centeredTextOriginY(text: card.tag, centerYPt: tagR.midY, role: .medium, sizePt: 10.5, applyTextScale: false)
+        ctx.drawText(card.tag, xPt: Float(tagR.midX - tagTextW * 0.5), yPt: tagY, role: .medium, sizePt: 10.5, color: pal.textSecondary, clipPt: clipPt, layer: layer)
 
         // Priority badge
         let priColor = priorityColor(card.priority, pal: pal)
-        let priW = CGFloat(card.priority.rawValue.count * 7 + 16)
+        let priTextW = ctx.measureWidth(card.priority.rawValue, role: .semibold, sizePt: 10.5, applyTextScale: false)
+        let priW = ceil(priTextW) + 14
         let priR = CGRect(x: cr.maxX - priW - 10, y: cr.maxY - 28, width: priW, height: 19)
         if priR.minX > tagR.maxX + 6 {
-            let priInk = Theme.accessibleForeground(on: priColor)
+            let priInk = Theme.filledForeground(on: priColor, increaseContrast: ctx.increaseContrast)
             ctx.addRect(priR, radiusPt: ctx.themeRadius(6), fill: priColor, clipPt: clipPt, layer: layer)
-            ctx.drawText(card.priority.rawValue, xPt: Float(priR.minX + 7), yPt: Float(priR.minY + 3), role: .semibold, sizePt: 10.5, color: priInk, clipPt: clipPt, layer: layer)
+            let priY = ctx.centeredTextOriginY(text: card.priority.rawValue, centerYPt: priR.midY, role: .semibold, sizePt: 10.5, applyTextScale: false)
+            ctx.drawText(card.priority.rawValue, xPt: Float(priR.midX - priTextW * 0.5), yPt: priY, role: .semibold, sizePt: 10.5, color: priInk, clipPt: clipPt, layer: layer)
         }
     }
 }
