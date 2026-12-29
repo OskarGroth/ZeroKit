@@ -2233,7 +2233,8 @@ public final class RenderContext {
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
-            params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor)
+            params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor),
+            params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, 0.0, 0.0, 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }

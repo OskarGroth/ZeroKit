@@ -104,6 +104,27 @@ public final class ShowcasePhotoLibrary {
         assets.first(where: { $0.filename == filename }) ?? assets.first
     }
 
+    /// Color-manages non-P3 images into Display P3 once on upload so ZeroKit Metal matches
+    /// SwiftUI `Image(nsImage:)` identically inside Display P3 drawables regardless of load path.
+    private func displayP3Image(from cgImage: CGImage) -> CGImage {
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+              cgImage.colorSpace?.name != CGColorSpace.displayP3,
+              let ctx = CGContext(
+                data: nil,
+                width: cgImage.width,
+                height: cgImage.height,
+                bitsPerComponent: 8,
+                bytesPerRow: cgImage.width * 4,
+                space: p3,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+              ) else {
+            return cgImage
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+        return ctx.makeImage() ?? cgImage
+    }
+
     public func texture(for asset: PhotoAsset, device: MTLDevice?) -> MTLTexture? {
         guard let device else { return nil }
         if cachedDevice !== device {
@@ -112,6 +133,7 @@ public final class ShowcasePhotoLibrary {
         }
         if let existing = textureCache[asset.id] { return existing }
 
+        let targetCG = displayP3Image(from: asset.cgImage)
         let loader = MTKTextureLoader(device: device)
         let options: [MTKTextureLoader.Option: Any] = [
             .SRGB: false,
@@ -119,7 +141,7 @@ public final class ShowcasePhotoLibrary {
             .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
             .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue)
         ]
-        guard let tex = try? loader.newTexture(cgImage: asset.cgImage, options: options) else { return nil }
+        guard let tex = try? loader.newTexture(cgImage: targetCG, options: options) else { return nil }
         textureCache[asset.id] = tex
         return tex
     }
@@ -150,6 +172,7 @@ public final class ShowcasePhotoLibrary {
               let cgImg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
         }
+        let targetCG = displayP3Image(from: cgImg)
         let loader = MTKTextureLoader(device: device)
         let options: [MTKTextureLoader.Option: Any] = [
             .SRGB: false,
@@ -157,7 +180,7 @@ public final class ShowcasePhotoLibrary {
             .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
             .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue)
         ]
-        guard let tex = try? loader.newTexture(cgImage: cgImg, options: options) else { return nil }
+        guard let tex = try? loader.newTexture(cgImage: targetCG, options: options) else { return nil }
         textureCache[filename] = tex
         return tex
     }

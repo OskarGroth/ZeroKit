@@ -29,6 +29,7 @@ def extract_named(text, name, path):
 shared_header = extract_named(core_text, "sharedHeaderAndMath", core_path)
 shared_passes = extract_named(core_text, "sharedCorePasses", core_path)
 ui_solid = extract_named(core_text, "uiSolidFragmentSource", core_path)
+ui_glass = extract_named(core_text, "uiGlassFragmentSource", core_path)
 
 if ext_path == "":
     body = extract_named(core_text, "coreBody", core_path)
@@ -38,7 +39,7 @@ else:
     body = extract_named(ext_text, "extensionSource", ext_path)
     src_label = ext_path.split("/")[-1]
 
-msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + body
+msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
 
 h = 14695981039346656037
 prime = 1099511628211

@@ -2069,7 +2069,9 @@ public final class ShowcaseController: ZeroKitPageController {
         lastGlassCardRect = deckRect
         ctx.recordNamedRect("lab2_liquid_glass_deck", rectPt: deckRect)
 
-        ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.22), layer: glassLabMode == .desktop ? .cardOverlays : .glassChrome)
+        if ctx.isWindowKey || glassLabMode == .desktop {
+            ctx.addSoftShadow(deckRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.12 : 0.18), layer: glassLabMode == .desktop ? .cardOverlays : .glassChrome)
+        }
         if glassLabMode == .desktop {
             ctx.addBehindWindowCutout(deckRect, radiusPt: 24, opacity: 1.0)
             let cutoutIsLight = ctx.isLightMode
