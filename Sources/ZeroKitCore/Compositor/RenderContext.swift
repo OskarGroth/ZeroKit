@@ -2228,13 +2228,27 @@ public final class RenderContext {
             safeEDRBoost = 0.0
             xdrFactor = appleGlassXDRFactor
         }
+        let resolvedBorderColor: SIMD4<Float>
+        let resolvedBorderWidthPt: Float
+        if let explicitBorder = border {
+            resolvedBorderColor = explicitBorder
+            resolvedBorderWidthPt = borderWidthPt
+        } else if increaseContrast {
+            resolvedBorderColor = palette.borderStrong
+            resolvedBorderWidthPt = max(1.0, borderWidthPt)
+        } else {
+            // Pure macOS 27 Liquid Glass uses the analytical directional specular + outer dark bevel
+            // with zero artificial uniform border stroke unless explicitly requested or Increase Contrast is enabled.
+            resolvedBorderColor = .zero
+            resolvedBorderWidthPt = 0.0
+        }
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: clipPx,
             fillColor: tint ?? SIMD4<Float>(0, 0, 0, 0),
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
-            borderColor: border ?? palette.glassBorder,
-            params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
+            borderColor: resolvedBorderColor,
+            params0: SIMD4<Float>(effRadius * scale, resolvedBorderWidthPt * scale, 1.0, opacity),
             params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
             params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor),

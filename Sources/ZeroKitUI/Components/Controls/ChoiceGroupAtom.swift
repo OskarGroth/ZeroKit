@@ -38,7 +38,7 @@ public enum ChoiceGroupAtom {
         let innerR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(pad))
 
         if style == .tabs {
-            ctx.addLiquidGlass(rectPt, radiusPt: outerR, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
+            ctx.addLiquidGlass(rectPt, radiusPt: outerR, strength: ctx.themeGlassStrength(1.0), clipPt: clipPt, layer: targetLayer)
         } else {
             ctx.addRect(rectPt, radiusPt: outerR, fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.6, clipPt: clipPt, layer: targetLayer)
         }

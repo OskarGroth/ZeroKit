@@ -408,6 +408,20 @@ inline float4 zkSanitize4(float4 v, float4 fallback = float4(0.0, 0.0, 0.0, 1.0)
     return select(fallback, v, finiteMask);
 }
 
+// Clamped programmable vibrant blend for `.rgba16Float` EDR drawables (Apple Silicon TBDR tile-memory readback):
+// Fixed-function Metal `.add` / `.reverseSubtract` never clamps on float targets, causing Dark Mode `.plusLighter`
+// vibrant text/icons on glass to blow past 1.0 into HDR (`1.30–1.60`) and Light Mode `.plusDarker` to go negative.
+// Matches CoreAnimation `vibrantColorMatrix` (`inputClamp = 1`): strictly clamps vibrant ink to `[0, 1]` while
+// preserving any pre-existing underlying HDR rim (`> 1.0`) smoothly at anti-aliased glyph edges (`a -> 0`).
+inline float4 zkClampedVibrantBlend(float4 src, float4 dst, bool isDarker) {
+    float a = saturate(src.a);
+    float3 ceiling = mix(max(dst.rgb, float3(1.0)), float3(1.0), a);
+    float3 sum = isDarker ? (dst.rgb - src.rgb * a) : (dst.rgb + src.rgb * a);
+    float3 rgb = clamp(sum, float3(0.0), ceiling);
+    float outA = saturate(a + dst.a * (1.0 - a));
+    return float4(rgb, outA);
+}
+
 // 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
 
 inline float appleBlurRadiusToLod(float rPt) {
@@ -846,6 +860,20 @@ fragment float4 uiSolidFragment(UIVertexOut in [[stage_in]]) {
         discard_fragment();
     }
     return evaluateMode0SolidUI(in);
+}
+
+fragment float4 uiSolidFragmentPlusLighter(UIVertexOut in [[stage_in]], float4 dst [[color(0)]]) {
+    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
+        discard_fragment();
+    }
+    return zkClampedVibrantBlend(evaluateMode0SolidUI(in), dst, false);
+}
+
+fragment float4 uiSolidFragmentPlusDarker(UIVertexOut in [[stage_in]], float4 dst [[color(0)]]) {
+    if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
+        discard_fragment();
+    }
+    return zkClampedVibrantBlend(evaluateMode0SolidUI(in), dst, true);
 }
 """#
 
@@ -1870,11 +1898,11 @@ inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
 // Calibrated Liquid Glass Optical Helpers (macOS 26/27 Visual Parity)
 // ============================================================================
 
-fragment float4 uiSurfaceFragment(
-    UIVertexOut in [[stage_in]],
-    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
-    texture2d<float> glassMipTex [[texture(0)]],
-    texture2d<float> sceneTex [[texture(1)]]
+inline float4 evaluateUISurfaceCore(
+    UIVertexOut in,
+    constant LiquidFieldUniforms& liquidField,
+    texture2d<float> glassMipTex,
+    texture2d<float> sceneTex
 ) {
     if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
@@ -3015,6 +3043,35 @@ fragment float4 uiSurfaceFragment(
     return evaluateMode0SolidUI(in);
 }
 
+fragment float4 uiSurfaceFragment(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]]
+) {
+    return evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex);
+}
+
+fragment float4 uiSurfaceFragmentPlusLighter(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex), dst, false);
+}
+
+fragment float4 uiSurfaceFragmentPlusDarker(
+    UIVertexOut in [[stage_in]],
+    constant LiquidFieldUniforms& liquidField [[buffer(0)]],
+    texture2d<float> glassMipTex [[texture(0)]],
+    texture2d<float> sceneTex [[texture(1)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateUISurfaceCore(in, liquidField, glassMipTex, sceneTex), dst, true);
+}
+
 // ============================================================================
 // Pass 3C: Retina CoreText, SF Symbols & Full-Color Emoji Atlas Renderer
 // ============================================================================
@@ -3122,9 +3179,9 @@ vertex GlyphVertexOut glyphQuadVertex(
     return out;
 }
 
-fragment float4 glyphQuadFragment(
-    GlyphVertexOut in [[stage_in]],
-    texture2d<float> atlasTex [[texture(0)]]
+inline float4 evaluateGlyphQuadCore(
+    GlyphVertexOut in,
+    texture2d<float> atlasTex
 ) {
     if (isClippedDual(in.position.xy, in.localPixelPos, in.clipRect)) {
         discard_fragment();
@@ -3161,6 +3218,29 @@ fragment float4 glyphQuadFragment(
         if (a <= 0.002) discard_fragment();
         return float4(in.color.rgb, a);
     }
+}
+
+fragment float4 glyphQuadFragment(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]]
+) {
+    return evaluateGlyphQuadCore(in, atlasTex);
+}
+
+fragment float4 glyphQuadFragmentPlusLighter(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateGlyphQuadCore(in, atlasTex), dst, false);
+}
+
+fragment float4 glyphQuadFragmentPlusDarker(
+    GlyphVertexOut in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    float4 dst [[color(0)]]
+) {
+    return zkClampedVibrantBlend(evaluateGlyphQuadCore(in, atlasTex), dst, true);
 }
 """#
 

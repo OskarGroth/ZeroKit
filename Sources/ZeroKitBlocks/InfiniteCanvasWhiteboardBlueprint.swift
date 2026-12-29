@@ -1949,7 +1949,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         // A. Bottom-Center Floating Liquid Glass Tool Dock (tldraw-style)
         let dock = dockRect(in: boundsPt)
         ctx.addSoftShadow(dock, radiusPt: 24, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, isLight ? 0.16 : 0.36), clipPt: boundsPt, layer: .overlay)
-        ctx.addLiquidGlass(dock, radiusPt: 24, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+        ctx.addLiquidGlass(dock, radiusPt: 24, clipPt: boundsPt, layer: .overlay)
 
         let tools = Tool.allCases
         let slotW = (dock.width - 12) / CGFloat(tools.count)
@@ -1990,7 +1990,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         // B. Top-Right Floating Liquid Glass Style & Action Bar (adapts cleanly on compact phone widths!)
         let bar = styleBarRect(in: boundsPt)
         ctx.addSoftShadow(bar, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
-        ctx.addLiquidGlass(bar, radiusPt: 20, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+        ctx.addLiquidGlass(bar, radiusPt: 20, clipPt: boundsPt, layer: .overlay)
 
         var x = bar.minX + 12
         let swatchLimit = isCompactStyleBar ? 4 : Self.swatches.count
@@ -2052,7 +2052,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         if showsZoomPill {
             let zp = zoomPillRect(in: boundsPt)
             ctx.addSoftShadow(zp, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
-            ctx.addLiquidGlass(zp, radiusPt: 20, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+            ctx.addLiquidGlass(zp, radiusPt: 20, clipPt: boundsPt, layer: .overlay)
 
             let zoomBtns: [(id: String, text: String, w: CGFloat, label: String)] = [
                 ("wb_zoom_out", "−", 24, "Zoom Out"),
@@ -2078,7 +2078,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         if showsMinimap {
             let mm = minimapRect(in: boundsPt)
             ctx.addSoftShadow(mm, radiusPt: 14, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.34), clipPt: boundsPt, layer: .overlay)
-            ctx.addLiquidGlass(mm, radiusPt: 14, border: ctx.palette.glassBorder, borderWidthPt: 0.75, clipPt: boundsPt, layer: .overlay)
+            ctx.addLiquidGlass(mm, radiusPt: 14, clipPt: boundsPt, layer: .overlay)
             let inner = mm.insetBy(dx: 8, dy: 8)
             let worldB = frozenMinimapWorldBounds ?? computeBoardWorldBounds()
             lastMinimapWorldBounds = worldB

@@ -528,8 +528,10 @@ public final class ZeroKitContextMenuOverlay {
         // 2. True optical Apple Liquid Glass panel (triggers scissored Pass-1 blur ONLY over `rect`!)
         // When `behindWindowMode == .transparentOverlay` (`sceneTex.a == 0` over AppKit video/CALayerHost),
         // deepen the fallback glass tint floor so menus remain crisply legible with zero washout.
-        let glassTint: SIMD4<Float>
-        let glassBorder: SIMD4<Float>
+        // In-window menus use pure canonical Apple Regular Liquid Glass (`tint: nil`, `border: nil`).
+        let glassTint: SIMD4<Float>?
+        let glassBorder: SIMD4<Float>?
+        let glassBorderW: Float
         if transparentOverlayBackdrop {
             glassTint = isLight
                 ? SIMD4<Float>(0.96, 0.965, 0.98, 0.80)
@@ -537,20 +539,18 @@ public final class ZeroKitContextMenuOverlay {
             glassBorder = isLight
                 ? SIMD4<Float>(0.0, 0.0, 0.0, 0.14)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.24)
+            glassBorderW = 0.75
         } else {
-            glassTint = isLight
-                ? SIMD4<Float>(0.97, 0.97, 0.985, 0.56)
-                : SIMD4<Float>(0.11, 0.11, 0.13, 0.52)
-            glassBorder = isLight
-                ? SIMD4<Float>(0.0, 0.0, 0.0, 0.10)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.18)
+            glassTint = nil
+            glassBorder = nil
+            glassBorderW = 0.0
         }
         ctx.addLiquidGlass(
             rect,
             radiusPt: radiusPt,
             tint: glassTint,
             border: glassBorder,
-            borderWidthPt: 0.75,
+            borderWidthPt: glassBorderW,
             strength: 1.0,
             opacity: alpha,
             layer: .shellMenuOverlay

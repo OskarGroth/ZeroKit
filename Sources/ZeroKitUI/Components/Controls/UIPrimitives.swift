@@ -47,8 +47,8 @@ public extension RenderContext {
             addLiquidGlass(
                 rect,
                 radiusPt: multiline ? 14 : Float(rect.height * 0.5),
-                border: isFocused ? focusBorder : palette.glassBorder,
-                borderWidthPt: isFocused ? 1.8 : 0.75,
+                border: isFocused ? focusBorder : nil,
+                borderWidthPt: isFocused ? 2.0 : 0.0,
                 clipPt: clipPt,
                 layer: layer
             )

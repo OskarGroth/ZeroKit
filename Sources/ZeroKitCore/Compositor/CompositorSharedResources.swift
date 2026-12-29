@@ -1097,8 +1097,26 @@ public final class CompositorSharedResources {
             psoLock.unlock()
             return existing
         }
-        guard let vf = library.makeFunction(name: vertex),
-              let ff = library.makeFunction(name: fragment) else {
+        guard let vf = library.makeFunction(name: vertex) else {
+            psoLock.unlock()
+            return nil
+        }
+        // On floating-point EDR targets (`.rgba16Float`), fixed-function `.add` / `.reverseSubtract` never clamps,
+        // allowing Dark Mode `.plusLighter` vibrant text on glass to exceed 1.0 HDR and Light Mode `.plusDarker` to
+        // underflow below 0.0. On Apple Silicon GPUs, bind the tile-memory programmable-blending variant (`[[color(0)]]`)
+        // which matches CoreAnimation `vibrantColorMatrix` (`inputClamp = 1`) with zero extra passes.
+        let useProgrammableVibrantClamp: Bool = {
+            guard pixelFormat == .rgba16Float, vibrantBlend != .none, device.supportsFamily(.apple1) else {
+                return false
+            }
+            let suffix = (vibrantBlend == .plusLighter) ? "PlusLighter" : "PlusDarker"
+            return library.makeFunction(name: fragment + suffix) != nil
+        }()
+        let resolvedFragmentName: String = {
+            guard useProgrammableVibrantClamp else { return fragment }
+            return fragment + ((vibrantBlend == .plusLighter) ? "PlusLighter" : "PlusDarker")
+        }()
+        guard let ff = library.makeFunction(name: resolvedFragmentName) else {
             psoLock.unlock()
             return nil
         }
@@ -1113,7 +1131,9 @@ public final class CompositorSharedResources {
             return nil
         }
         att.pixelFormat = pixelFormat
-        if eraseBlend {
+        if useProgrammableVibrantClamp {
+            att.isBlendingEnabled = false
+        } else if eraseBlend {
             att.isBlendingEnabled = true
             att.sourceRGBBlendFactor = .zero
             att.destinationRGBBlendFactor = .oneMinusSourceAlpha

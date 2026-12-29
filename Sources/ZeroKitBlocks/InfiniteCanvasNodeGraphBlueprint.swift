@@ -317,10 +317,13 @@ public final class InfiniteCanvasNodeGraphBlueprint {
             let isSel = selection.isSelected(node.id)
             let isHover = hoveredID == node.id
             let radius = Float(max(6, 14 * z))
-            let border = isSel ? ctx.palette.accent : (isHover ? ctx.palette.borderStrong : ctx.palette.glassBorder)
-            let bw: Float = isSel ? 2.0 : 0.75
+            let border: SIMD4<Float>? = isSel ? ctx.palette.accent : nil
+            let bw: Float = isSel ? 2.0 : 0.0
+            let hoverTint: SIMD4<Float>? = (!isSel && isHover)
+                ? (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06))
+                : nil
             ctx.addSoftShadow(rect, radiusPt: radius, sigmaPt: 14 * camera.zoom, offsetYPt: 6 * camera.zoom, color: SIMD4(0, 0, 0, 0.28), clipPt: boundsPt, layer: .glassChrome)
-            ctx.addLiquidGlass(rect, radiusPt: radius, border: border, borderWidthPt: bw, clipPt: boundsPt, layer: .glassChrome)
+            ctx.addLiquidGlass(rect, radiusPt: radius, tint: hoverTint, border: border, borderWidthPt: bw, clipPt: boundsPt, layer: .glassChrome)
             if z >= 0.45 {
                 let pad = 12 * z
                 let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)

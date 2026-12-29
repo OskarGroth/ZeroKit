@@ -918,7 +918,7 @@ extension ZeroKitCLI {
                         let card = CGRect(x: 40, y: 40, width: min(440, viewportPt.width - 80), height: 186)
                         let r = ctx.themeRadius(18)
                         ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
-                        ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+                        ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
                         ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
                         ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
 
@@ -1241,7 +1241,7 @@ extension ZeroKitCLI {
                     let card = CGRect(x: boundsPt.minX + 24, y: boundsPt.minY + 24, width: min(440, max(200, boundsPt.width - 48)), height: 186)
                     let r = ctx.themeRadius(18)
                     ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
-                    ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+                    ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
                     ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
                     ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
 
@@ -1460,7 +1460,7 @@ extension ZeroKitCLI {
                         ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
                         let card = CGRect(x: safeArea.left + 20, y: safeArea.top + 24, width: max(200, viewportPt.width - safeArea.left - safeArea.right - 40), height: 176)
                         let r = ctx.themeRadius(18)
-                        ctx.addLiquidGlass(card, radiusPt: r, border: ctx.palette.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+                        ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
                         ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: ctx.palette.textPrimary, layer: .glassChrome)
                         ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: ctx.palette.textSecondary, layer: .glassChrome)
                         let btn = CGRect(x: card.minX + 20, y: card.minY + 104, width: 148, height: 38)
