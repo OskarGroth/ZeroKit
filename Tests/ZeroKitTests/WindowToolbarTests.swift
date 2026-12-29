@@ -551,8 +551,8 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertGreaterThan(lightTopRimMax, 1.08, "Light XDR top rim should exhibit Apple's shining XDR specular sheen (~1.11, got \(lightTopRimMax))")
         XCTAssertLessThanOrEqual(lightTopRimMax, 1.14, "Light XDR top rim must stay tastefully capped (~1.11, never blazing > 1.14; got \(lightTopRimMax))")
         XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.06, "Light XDR top rim (\(lightTopRimMax)) must gleam clearly above unclipped glass face interior (\(lightInteriorMax))")
-        XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.005, "Light XDR left/right bevel must stay clean SDR, never glowing HDR (got \(lightLeftEdgeMax))")
-        XCTAssertLessThanOrEqual(lightInteriorMax, 0.998, "Light XDR pill interior over pure white must stay unclipped below 1.0 (MaxLuma=0.94 -> ~0.994, got \(lightInteriorMax))")
+        XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.032, "Light XDR left/right edge must stay within Apple faceClamp <= 1.0310 (got \(lightLeftEdgeMax))")
+        XCTAssertLessThanOrEqual(lightInteriorMax, 1.032, "Light XDR pill interior over pure white must stay within Apple faceClamp <= 1.0310 (MaxLuma=1.0 -> ~1.02, got \(lightInteriorMax))")
 
         // Verify sculpted Ring Shadow concavity inside the white-backdrop pill (upper +9pt trough clearly darker
         // than lower body ~+26pt, preventing flat uniform solid-white clipping) AND clean side-cap rim rolloff!
@@ -569,7 +569,7 @@ final class WindowToolbarTests: XCTestCase {
         let side70X = Int((capCenterX - capRimR * sin(angle70)).rounded())
         let side70Y = Int((capCenterY - capRimR * cos(angle70)).rounded())
         let side70Max = maxChannel(in: xdrShowcaseGrey.rgba, width: xdrShowcaseGrey.width, height: xdrShowcaseGrey.height, xRange: (side70X - 1)..<(side70X + 2), yRange: (side70Y - 1)..<(side70Y + 2))
-        XCTAssertLessThan(side70Max, 0.995, "Light XDR pill white rim must fade cleanly below 1.0 by 70° on the curved side cap (got \(side70Max))")
+        XCTAssertLessThan(side70Max, 1.032, "Light XDR pill white rim must roll off cleanly to faceClamp by 70° on the curved side cap (got \(side70Max))")
 
         // 2b. Light Mode XDR over realistic #E6E6E6 (0.902) Finder/Safari toolbar grey:
         //     - Interior stays softly below 1.0 SDR white (MaxLuma = 0.94 -> ~0.95)
@@ -597,12 +597,12 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertGreaterThan(greyTopRim, greyInterior + 0.065, "Light XDR top rim (\(greyTopRim)) must pop clearly over interior (\(greyInterior))")
         XCTAssertGreaterThanOrEqual(aboveTopMin, 0.892, "Downward-offset toolbar shadow must not paint a dark halo above the top edge (got \(aboveTopMin))")
 
-        // Verify exact macOS 27.2 active NSToolbar 106° crisp outer dark bevel across both XDR and SDR
-        // (framing the shining top/bottom white rim with ~-21/255 refractive contrast, side cap ~-66/255).
+        // Verify exact macOS 27.2 active NSToolbar outer dark bevel (`Spread = 96°` XDR -> ~0.866, `SpreadSDR = 106°` SDR -> ~0.818,
+        // side cap ~-66/255 across both).
         let topOuterOff = ((topYG - 1) * xdrGrey.width + topMidXG) * 4
         let topOuterVal = xdrGrey.rgba[topOuterOff]
-        XCTAssertLessThan(topOuterVal, 0.840, "Light XDR 106° top outer bevel over 0.902 grey should frame the rim crisply (~0.818, got \(topOuterVal))")
-        XCTAssertGreaterThan(topOuterVal, 0.785, "Light XDR 106° top outer bevel must stay crisp, not muddy (got \(topOuterVal))")
+        XCTAssertLessThan(topOuterVal, 0.885, "Light XDR 96° top outer bevel over 0.902 grey should frame the rim cleanly (~0.866, got \(topOuterVal))")
+        XCTAssertGreaterThan(topOuterVal, 0.840, "Light XDR 96° top outer bevel must stay cleaner than SDR 106° (~0.866, got \(topOuterVal))")
         let sdrGrey = try renderHalfFloat(isLight: true, headroom: 1.0, backdrop: SIMD4(0.902, 0.902, 0.902, 1.0))
         let sdrTopOuterOff = ((Int(sdrGrey.layout.centerRectPt.minY * 2) - 1) * sdrGrey.width + Int(sdrGrey.layout.centerRectPt.midX * 2)) * 4
         let sdrTopOuterVal = sdrGrey.rgba[sdrTopOuterOff]
