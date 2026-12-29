@@ -855,6 +855,19 @@ public final class RenderContext {
         return Float(centerYPt) - atlas.centeredOriginYOffset(role: role, sizePt: eff)
     }
 
+    /// Text-aware optical centering overload that accounts for CoreText fallback-font ascent expansion
+    /// (e.g., CJK or Emoji mixed with Latin) so mixed-script buttons stay dead-center vertically.
+    public func centeredTextOriginY(
+        text: String,
+        centerYPt: CGFloat,
+        role: FontRole = .regular,
+        sizePt: CGFloat,
+        applyTextScale: Bool = false
+    ) -> Float {
+        let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
+        return Float(centerYPt) - atlas.centeredOriginYOffset(text: text, role: role, sizePt: eff, scale: scale)
+    }
+
     /// Descriptor overload of `centeredTextOriginY` for custom `FontDescriptor` typography.
     public func centeredTextOriginY(
         centerYPt: CGFloat,
@@ -864,6 +877,18 @@ public final class RenderContext {
     ) -> Float {
         let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         return Float(centerYPt) - atlas.centeredOriginYOffset(descriptor: descriptor, sizePt: eff)
+    }
+
+    /// Text-aware descriptor overload of `centeredTextOriginY` for mixed-script/emoji runs.
+    public func centeredTextOriginY(
+        text: String,
+        centerYPt: CGFloat,
+        font descriptor: FontDescriptor,
+        sizePt: CGFloat,
+        applyTextScale: Bool = false
+    ) -> Float {
+        let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
+        return Float(centerYPt) - atlas.centeredOriginYOffset(text: text, descriptor: descriptor, sizePt: eff, scale: scale)
     }
 
     /// Measures the exact rasterized point size of an SF Symbol (for pixel-accurate icon + label centering).

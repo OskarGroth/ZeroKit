@@ -200,17 +200,17 @@ public final class SettingsWindowBlueprint {
                 if active {
                     ctx.addRect(r, radiusPt: ctx.themeRadius(8), fill: pal.accent, layer: .glassChrome)
                 }
-                let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textSecondary
-                ctx.drawText(cat.rawValue, xPt: Float(r.minX + 8), yPt: Float(r.minY + 8), role: .medium, sizePt: 11.5, color: ink, maxWidthPt: max(20, r.width - 12), clipPt: r, layer: .glassChrome)
+                let ink = active ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textSecondary
+                let tabY = ctx.centeredTextOriginY(text: cat.rawValue, centerYPt: r.midY, role: .medium, sizePt: 11.5, applyTextScale: false)
+                ctx.drawText(cat.rawValue, xPt: Float(r.minX + 8), yPt: tabY, role: .medium, sizePt: 11.5, color: ink, maxWidthPt: max(20, r.width - 12), clipPt: r, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: cid, rectPt: r, clipRectPt: barRect, zOrder: 50, role: .tab, label: cat.rawValue, isSelected: active, isFocused: focusedID == cid, cursor: .pointingHand))
             }
             detailRect = CGRect(x: boundsPt.minX + 12, y: barRect.maxY + 10, width: max(40, boundsPt.width - 24), height: max(40, boundsPt.maxY - barRect.maxY - 22))
         } else {
-            // Classic macOS floating Liquid Glass Sidebar
+            // Classic macOS floating Liquid Glass Sidebar (shared ZeroKitUI FloatingSidebar primitive)
             let sideW: CGFloat = 204
             let sideRect = CGRect(x: boundsPt.minX + 12, y: boundsPt.minY + 12, width: sideW, height: max(60, boundsPt.height - 24))
-            ctx.addSoftShadow(sideRect, radiusPt: ctx.themeRadius(14), sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, pal.isLight ? 0.12 : 0.30), layer: .glassChrome)
-            ctx.addLiquidGlass(sideRect, radiusPt: ctx.themeRadius(14), border: pal.glassBorder, borderWidthPt: 0.75, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
+            FloatingSidebar.drawPanel(into: ctx, rect: sideRect, surface: .sidebarGlass, radiusPt: 14, layer: .glassChrome)
 
             ctx.drawText("Settings", xPt: Float(sideRect.minX + 16), yPt: Float(sideRect.minY + 16), role: .semibold, sizePt: 15, color: pal.textPrimary, clipPt: sideRect, layer: .glassChrome)
 
@@ -218,17 +218,24 @@ public final class SettingsWindowBlueprint {
             for cat in Category.allCases {
                 let rowR = CGRect(x: sideRect.minX + 10, y: cy, width: sideRect.width - 20, height: 34)
                 let cid = "settings_cat_\(cat.rawValue)"
-                let active = (prefs.selectedCategory == cat)
-                let hovered = (hoveredID == cid)
-                if active {
-                    ctx.addRect(rowR, radiusPt: ctx.themeRadius(9), fill: pal.accent, layer: .glassChrome)
-                } else if hovered {
-                    ctx.addRect(rowR, radiusPt: ctx.themeRadius(9), fill: pal.surfaceElevated, layer: .glassChrome)
-                }
-                let ink = active ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
-                ctx.drawSymbol(cat.symbol, centerXPt: Float(rowR.minX + 16), centerYPt: Float(rowR.midY), pointSize: 13, role: .medium, color: active ? ink : pal.accent, layer: .glassChrome)
-                ctx.drawText(cat.rawValue, xPt: Float(rowR.minX + 32), yPt: Float(rowR.minY + 9), role: active ? .semibold : .medium, sizePt: 13, color: ink, clipPt: rowR, layer: .glassChrome)
-                ctx.registerHit(HitRegion(id: cid, rectPt: rowR, clipRectPt: sideRect, zOrder: 50, role: .tab, label: cat.rawValue, isSelected: active, isFocused: focusedID == cid, cursor: .pointingHand))
+                FloatingSidebar.drawRow(
+                    into: ctx,
+                    id: cid,
+                    title: cat.rawValue,
+                    symbol: cat.symbol,
+                    rect: rowR,
+                    clipPt: sideRect,
+                    isSelected: prefs.selectedCategory == cat,
+                    isHovered: hoveredID == cid,
+                    isFocused: focusedID == cid,
+                    selectionStyle: .accent,
+                    accentUnselectedSymbol: true,
+                    fontSizePt: 13,
+                    symbolSizePt: 13,
+                    radiusPt: 9,
+                    layer: .glassChrome,
+                    zOrder: 50
+                )
                 cy += 38
             }
 
@@ -236,7 +243,9 @@ public final class SettingsWindowBlueprint {
             let badgeR = CGRect(x: sideRect.minX + 12, y: sideRect.maxY - 46, width: sideRect.width - 24, height: 34)
             if badgeR.minY > cy + 8 {
                 ctx.addRect(badgeR, radiusPt: ctx.themeRadius(9), fill: pal.surfaceSubtle, border: pal.border, borderWidthPt: 0.5, clipPt: sideRect, layer: .glassChrome)
-                ctx.drawText("Theme: \(prefs.selectedTheme.displayName)", xPt: Float(badgeR.minX + 10), yPt: Float(badgeR.minY + 10), role: .medium, sizePt: 11.5, color: pal.textSecondary, maxWidthPt: badgeR.width - 20, clipPt: badgeR, layer: .glassChrome)
+                let themeLabel = "Theme: \(prefs.selectedTheme.displayName)"
+                let badgeY = ctx.centeredTextOriginY(text: themeLabel, centerYPt: badgeR.midY, role: .medium, sizePt: 11.5, applyTextScale: false)
+                ctx.drawText(themeLabel, xPt: Float(badgeR.minX + 10), yPt: badgeY, role: .medium, sizePt: 11.5, color: pal.textSecondary, maxWidthPt: badgeR.width - 20, clipPt: badgeR, layer: .glassChrome)
             }
 
             detailRect = CGRect(x: sideRect.maxX + 16, y: boundsPt.minY + 12, width: max(80, boundsPt.maxX - sideRect.maxX - 28), height: max(60, boundsPt.height - 24))

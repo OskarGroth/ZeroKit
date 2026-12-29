@@ -242,35 +242,44 @@ final class ZeroKitTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let standaloneBlocks = [
-            "Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
-            "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
-            "Sources/ZeroKitBlocks/TradingChartBlueprint.swift",
+        let standaloneChromeComponents = [
             "Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift",
             "Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift",
             "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift",
             "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
             "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
         ]
-        // Verify ControlStateStore companion exists on disk
+        let buttonComposedBlocks = [
+            "Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift",
+            "Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
+            "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
+            "Sources/ZeroKitBlocks/TradingChartBlueprint.swift"
+        ]
+        // Verify ControlStateStore and ButtonAtom companions exist on disk
         let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift").path
         XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ControlStateStore.swift must exist")
+        let buttonAtomPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift").path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: buttonAtomPath), "Shared ButtonAtom.swift companion must exist")
 
-        // Verify none of these standalone files reference ZeroKitUI-only extensions or Showcase labs
-        for rel in standaloneBlocks {
+        // Verify pure Chrome components stay ZeroKitCore-standalone and no block embeds Showcase lab IDs
+        for rel in standaloneChromeComponents {
             let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
             XCTAssertFalse(content.contains("import ZeroKitUI"), "\(rel) must remain pure ZeroKitCore standalone")
             XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
             XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
         }
-        // Real compiler verification: typecheck DiffViewerBlueprint, TerminalBlueprint, and TradingChartBlueprint
-        // against the built ZeroKitCore.swiftmodule ALONE (zero ZeroKitUI module on search path)
+        for rel in buttonComposedBlocks {
+            let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
+            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
+            XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        }
+        // Real compiler verification:
+        // (1) Pure Chrome components typecheck against ZeroKitCore.swiftmodule ALONE
+        // (2) ButtonAtom-composed Blocks typecheck cleanly against ZeroKitCore + ZeroKitUI
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
         if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
-            for rel in ["Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
-                        "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
-                        "Sources/ZeroKitBlocks/TradingChartBlueprint.swift"] {
+            for rel in standaloneChromeComponents {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
                 proc.arguments = [
@@ -283,7 +292,22 @@ final class ZeroKitTests: XCTestCase {
                 try proc.run()
                 proc.waitUntilExit()
                 let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                XCTAssertEqual(proc.terminationStatus, 0, "Standalone blueprint \(rel) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+                XCTAssertEqual(proc.terminationStatus, 0, "Standalone component \(rel) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+            }
+            for rel in buttonComposedBlocks {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+                proc.arguments = [
+                    "swiftc", "-typecheck",
+                    "-I", productsDir.path,
+                    root.appendingPathComponent(rel).path
+                ]
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                try proc.run()
+                proc.waitUntilExit()
+                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                XCTAssertEqual(proc.terminationStatus, 0, "Block \(rel) failed standalone typecheck:\n\(errText)")
             }
         }
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil

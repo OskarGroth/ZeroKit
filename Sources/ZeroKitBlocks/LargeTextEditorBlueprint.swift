@@ -548,10 +548,12 @@ public final class LargeTextEditorBlueprint {
         scrollY.contentExtent = Float(contentH)
         scrollY.viewportExtent = Float(bodyRect.height)
 
-        // Background + Gutter
-        ctx.addRect(boundsPt, radiusPt: 14, fill: ctx.palette.surface, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: boundsPt, layer: .baseChrome)
+        // Background + Gutter (rounded top-left corner matches outer container; zero sharp corner poke-through)
+        let outerR = ctx.themeRadius(14)
+        ctx.addRect(boundsPt, radiusPt: outerR, fill: ctx.palette.surface, clipPt: boundsPt, layer: .baseChrome)
         let gutterRect = CGRect(x: bodyRect.minX, y: bodyRect.minY, width: lastGutterWidthPt, height: bodyRect.height)
-        ctx.addRect(gutterRect, radiusPt: 0, fill: ctx.palette.canvasBg, clipPt: bodyRect, layer: .baseChrome)
+        let gutterRounded = CGRect(x: gutterRect.minX, y: gutterRect.minY, width: gutterRect.width + CGFloat(outerR), height: gutterRect.height + CGFloat(outerR))
+        ctx.addRect(gutterRounded, radiusPt: outerR, fill: ctx.palette.canvasBg, clipPt: gutterRect, layer: .baseChrome)
         ctx.addRect(CGRect(x: gutterRect.maxX, y: bodyRect.minY, width: 1, height: bodyRect.height), radiusPt: 0, fill: ctx.palette.border, clipPt: bodyRect, layer: .baseChrome)
 
         let firstLine = max(0, min(buffer.lineCount, Int(floor(CGFloat(scrollY.offset) / max(1, lineHeightPt)))))
@@ -667,13 +669,16 @@ public final class LargeTextEditorBlueprint {
         }
         lastMatchCount = visibleMatches
 
-        // Status Footer
+        // Status Footer (rounded bottom corners match outer container)
         let footerRect = CGRect(x: boundsPt.minX, y: bodyRect.maxY, width: boundsPt.width, height: footerH)
-        ctx.addRect(footerRect, radiusPt: 0, fill: ctx.palette.canvasBg, clipPt: boundsPt, layer: .baseChrome)
-        ctx.addRect(CGRect(x: footerRect.minX, y: footerRect.minY, width: footerRect.width, height: 1), radiusPt: 0, fill: ctx.palette.border, clipPt: boundsPt, layer: .baseChrome)
+        let footerRounded = CGRect(x: footerRect.minX, y: footerRect.minY - CGFloat(outerR), width: footerRect.width, height: footerRect.height + CGFloat(outerR))
+        ctx.addRect(footerRounded, radiusPt: outerR, fill: ctx.palette.canvasBg, clipPt: footerRect, layer: .baseChrome)
+        ctx.addRect(CGRect(x: footerRect.minX, y: footerRect.minY, width: footerRect.width, height: 1), radiusPt: 0, fill: ctx.palette.border, clipPt: footerRect, layer: .baseChrome)
+        ctx.addRect(boundsPt, radiusPt: outerR, fill: .zero, border: ctx.palette.border, borderWidthPt: 0.75, clipPt: boundsPt, layer: .baseChrome)
         let imeTag = hasMarkedText ? "  ·  IME Active" : ""
         let status = "Ln \(caretLC.line + 1), Col \(caretLC.column + 1)  ·  \(buffer.lineCount) lines  ·  \(buffer.pieceCount) pieces  ·  UTF-16 (\(buffer.utf16Length))\(imeTag)"
-        ctx.drawText(status, xPt: Float(footerRect.minX + 12), yPt: Float(footerRect.minY + 7), role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: footerRect.width - 24, clipPt: footerRect, layer: .baseChrome)
+        let statusY = ctx.centeredTextOriginY(text: status, centerYPt: footerRect.midY, role: .mono, sizePt: 10.5, applyTextScale: false)
+        ctx.drawText(status, xPt: Float(footerRect.minX + 12), yPt: statusY, role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: footerRect.width - 24, clipPt: footerRect, layer: .baseChrome)
 
         ctx.registerHit(HitRegion(
             id: "zk_large_editor",

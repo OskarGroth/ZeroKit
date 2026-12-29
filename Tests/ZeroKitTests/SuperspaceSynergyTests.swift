@@ -494,5 +494,16 @@ final class SuperspaceSynergyTests: XCTestCase {
         let fgMidYPt = CGFloat(minY + maxY) * 0.25
         XCTAssertEqual(fgMidXPt, btnRect.midX, accuracy: 1.25, "ButtonAtom icon+label must be horizontally centered inside btnRect")
         XCTAssertEqual(fgMidYPt, btnRect.midY, accuracy: 0.75, "ButtonAtom icon+label must be vertically centered inside btnRect")
+
+        // Text-aware optical centering keeps Latin baseline aligned even when CJK/Emoji fallback glyphs expand line ascent
+        let ct13 = NSFont.systemFont(ofSize: 13, weight: .medium) as CTFont
+        let cap13 = Float(CTFontGetCapHeight(ct13))
+        for sample in ["Deploy", "ABC漢", "ABC😃"] {
+            let shaped = compositor.atlas.shapeLine(text: sample, role: .medium, sizePt: 13, scale: 2.0)
+            let yOrigin = ctx.centeredTextOriginY(text: sample, centerYPt: btnRect.midY, role: .medium, sizePt: 13, applyTextScale: false)
+            let baselineY = yOrigin + shaped.ascentPt
+            let capMidY = baselineY - cap13 * 0.5
+            XCTAssertEqual(capMidY, Float(btnRect.midY), accuracy: 0.05, "Fallback-font sample '\(sample)' cap-height midpoint must match btnRect.midY")
+        }
     }
 }

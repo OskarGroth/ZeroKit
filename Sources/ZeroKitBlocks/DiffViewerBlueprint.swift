@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 // MARK: - Pure-Swift Zero-Regex Syntax Highlighter
@@ -813,19 +814,23 @@ public final class DiffViewerBlueprint {
         enabled: Bool = true,
         clipPt: CGRect
     ) {
-        let pal = ctx.palette
-        let fill: SIMD4<Float>
-        let ink: SIMD4<Float>
-        if isActive {
-            fill = isHovered ? SIMD4(min(1, pal.accent.x * 1.08 + 0.04), min(1, pal.accent.y * 1.08 + 0.04), min(1, pal.accent.z * 1.08 + 0.04), pal.accent.w) : pal.accent
-            ink = Theme.accessibleForeground(on: fill)
-        } else {
-            fill = isHovered && enabled ? pal.surfaceElevated : pal.surfaceSubtle
-            ink = enabled ? pal.textPrimary : pal.textMuted
-        }
-        ctx.addRect(rect, radiusPt: ctx.themeRadius(7), fill: fill, border: isActive ? .zero : pal.border, borderWidthPt: 0.5, opacity: enabled ? 1.0 : 0.55, clipPt: clipPt, layer: .baseChrome)
-        ctx.drawText(label, xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 6.5), role: .semibold, sizePt: 11, color: ink, maxWidthPt: rect.width - 14, clipPt: rect, layer: .baseChrome)
-        ctx.registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: 50, role: .button, label: label, isFocused: isFocused, isEnabled: enabled, cursor: enabled ? .pointingHand : .arrow))
+        ButtonAtom.draw(
+            into: ctx,
+            id: id,
+            title: label,
+            variant: isActive ? .primary : .secondary,
+            cornerRadiusPt: 7,
+            rectPt: rect,
+            isHovered: isHovered,
+            isPressed: ctx.pressedElementID == id,
+            isFocused: isFocused,
+            isSelected: isActive,
+            isDisabled: !enabled,
+            fontSizePt: 11.5,
+            clipPt: clipPt,
+            layer: .baseChrome,
+            zOrder: 50
+        )
     }
 
     private func drawInlineAction(
@@ -840,9 +845,12 @@ public final class DiffViewerBlueprint {
     ) {
         let alpha: Float = isHovered ? 0.96 : 0.84
         let bg = SIMD4<Float>(fill.x, fill.y, fill.z, alpha)
-        let ink = Theme.accessibleForeground(on: fill)
+        let ink = Theme.filledForeground(on: fill, increaseContrast: ctx.increaseContrast)
         ctx.addRect(rect, radiusPt: 10, fill: bg, clipPt: clipPt, layer: .cardOverlays)
-        ctx.drawText(label, xPt: Float(rect.minX + 9), yPt: Float(rect.minY + 4), role: .semibold, sizePt: 10, color: ink, maxWidthPt: rect.width - 12, clipPt: clipPt, layer: .cardOverlays)
+        let textW = min(rect.width - 10, ctx.measureWidth(label, role: .semibold, sizePt: 10, applyTextScale: false))
+        let textX = Float(rect.midX - textW * 0.5)
+        let textY = ctx.centeredTextOriginY(text: label, centerYPt: rect.midY, role: .semibold, sizePt: 10, applyTextScale: false)
+        ctx.drawText(label, xPt: textX, yPt: textY, role: .semibold, sizePt: 10, color: ink, maxWidthPt: max(8, rect.width - 10), clipPt: rect, layer: .cardOverlays)
         ctx.registerHit(HitRegion(id: id, rectPt: rect, clipRectPt: clipPt, zOrder: 60, role: .button, label: label, isFocused: isFocused, cursor: .pointingHand))
     }
 

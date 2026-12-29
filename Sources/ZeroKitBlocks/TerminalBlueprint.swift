@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 // MARK: - Pure-Swift VT100 / xterm-256color / 24-bit TrueColor Terminal Emulator
@@ -754,20 +755,33 @@ public final class TerminalBlueprint {
         ctx.addRect(barRect, radiusPt: ctx.themeRadius(10), fill: pal.surface, border: pal.border, borderWidthPt: 0.6, clipPt: rect, layer: .baseChrome)
 
         let titleStr = "\(snap.title) · \(snap.cols)×\(snap.rows) · \(snap.commandBlocks.count) OSC-133 blocks"
-        ctx.drawText(titleStr, xPt: Float(barRect.minX + 12), yPt: Float(barRect.minY + 11), role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(80, barRect.width - 280), clipPt: barRect, layer: .baseChrome)
+        let titleY = ctx.centeredTextOriginY(text: titleStr, centerYPt: barRect.midY, role: .semibold, sizePt: 11.5, applyTextScale: false)
+        ctx.drawText(titleStr, xPt: Float(barRect.minX + 12), yPt: titleY, role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(80, barRect.width - 280), clipPt: barRect, layer: .baseChrome)
 
         let presets: [(String, String)] = [("agent", "Agent"), ("build", "Build"), ("colors", "256/RGB"), ("clear", "Clear")]
         var rx = barRect.maxX - 8
         for (pid, label) in presets.reversed() {
-            let w: CGFloat = pid == "colors" ? 68 : 56
+            let labelW = ctx.measureWidth(label, role: .medium, sizePt: 11, applyTextScale: true)
+            let w: CGFloat = max(52, ceil(labelW) + 20)
             let r = CGRect(x: rx - w, y: barRect.minY + 5, width: w, height: 26)
             let hitID = "term_preset_\(pid)"
             let isSel = (activePreset == pid)
-            let fill = isSel ? pal.accent : (hoveredID == hitID ? pal.surfaceElevated : pal.surfaceSubtle)
-            let ink = isSel ? Theme.accessibleForeground(on: pal.accent) : pal.textPrimary
-            ctx.addRect(r, radiusPt: ctx.themeRadius(7), fill: fill, border: isSel ? .zero : pal.border, borderWidthPt: 0.5, clipPt: barRect, layer: .baseChrome)
-            ctx.drawText(label, xPt: Float(r.minX + 9), yPt: Float(r.minY + 6.5), role: .semibold, sizePt: 11, color: ink, maxWidthPt: r.width - 12, clipPt: r, layer: .baseChrome)
-            ctx.registerHit(HitRegion(id: hitID, rectPt: r, clipRectPt: barRect, zOrder: 50, role: .button, label: "Terminal preset \(label)", isSelected: isSel, isFocused: focusedID == hitID, cursor: .pointingHand))
+            ButtonAtom.draw(
+                into: ctx,
+                id: hitID,
+                title: label,
+                variant: isSel ? .primary : .secondary,
+                cornerRadiusPt: 7,
+                rectPt: r,
+                isHovered: hoveredID == hitID,
+                isPressed: ctx.pressedElementID == hitID,
+                isFocused: focusedID == hitID,
+                isSelected: isSel,
+                fontSizePt: 11,
+                clipPt: barRect,
+                layer: .baseChrome,
+                zOrder: 50
+            )
             rx = r.minX - 5
         }
 

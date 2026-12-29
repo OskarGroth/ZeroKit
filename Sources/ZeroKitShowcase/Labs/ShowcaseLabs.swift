@@ -823,6 +823,15 @@ public final class ShowcaseController: ZeroKitPageController {
             lab14Canvas.draw(into: ctx, boundsPt: contentRect, hoveredID: hoveredID, focusedID: focusedID)
         case .blueprints:
             let isKey = hostWindow?.isKeyWindow ?? true
+            let controlsSplit = isControlsSplitActive(forViewportWidth: viewportPt.width)
+            if lab15Blueprints.active == .controls && hostWindow != nil && !showCommandPalette {
+                let expectedMode: SwiftUIComparisonModel.Mode = controlsSplit ? .controlsShowcase : .hidden
+                if swiftUIModel.mode != expectedMode {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.syncSwiftUITwin()
+                    }
+                }
+            }
             lab15Blueprints.isInspectorEnabled = inspectorOverlay.isEnabled
             lab15Blueprints.draw(
                 into: ctx,
@@ -832,7 +841,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 pointerPt: pointerPt,
                 showCaret: canvasView?.isCaretBlinkVisible ?? true,
                 isWindowActive: isKey,
-                isSplitWithSwiftUI: hostWindow != nil
+                isSplitWithSwiftUI: controlsSplit
             )
         }
 
@@ -3945,9 +3954,20 @@ public final class ShowcaseController: ZeroKitPageController {
         activeTab == .macOSControls || (activeTab == .blueprints && lab15Blueprints.active == .controls)
     }
 
+    private func isControlsSplitActive(forViewportWidth widthPt: CGFloat) -> Bool {
+        guard hostWindow != nil else { return false }
+        if activeTab == .blueprints && lab15Blueprints.active == .controls {
+            // Collapse SwiftUI comparison twin below 920pt so Metal Native Controls + 208pt sidebar
+            // never clip buttons or steppers on narrow windows.
+            return widthPt >= 920
+        }
+        return activeTab == .macOSControls
+    }
+
     public func syncSwiftUITwin() {
         guard hostWindow != nil else { return }
         let mode: SwiftUIComparisonModel.Mode
+        let viewportW = canvasView?.bounds.width ?? hostWindow?.contentView?.bounds.width ?? 1280
         if showCommandPalette {
             // Ensure NSHostingView never covers the centered Metal Command Palette!
             // Telemetry Popover anchors inside the Metal left half, so keep SwiftUI live while inspecting performance!
@@ -3960,7 +3980,7 @@ public final class ShowcaseController: ZeroKitPageController {
             mode = .feed10k
         } else if activeTab == .collectionGrid && lab6Grid.viewMode == .gallery && showSwiftUIGridTwin {
             mode = .collectionGrid
-        } else if isControlsActive {
+        } else if isControlsActive && isControlsSplitActive(forViewportWidth: viewportW) {
             mode = .controlsShowcase
         } else {
             mode = .hidden
