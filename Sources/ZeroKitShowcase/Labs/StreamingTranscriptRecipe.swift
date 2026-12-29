@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import QuartzCore
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Deterministic 120 Hz Streaming Agent Transcript inside the Lists tab.

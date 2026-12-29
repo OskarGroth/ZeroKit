@@ -207,6 +207,3 @@ public final class SplitView {
         ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: Float(pill.midY - 7), role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
     }
 }
-
-/// Compatibility alias for `SplitView`.
-public typealias SplitInspectorBlueprint = SplitView

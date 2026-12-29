@@ -4646,7 +4646,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
     public func didCommitFrame(totalAppWorkMs: Double, cpuEncodeMs: Double, gpuExecMs: Double?) {
         if isCalendarActive && lab13Calendar.isStressTestRunning {
-            lab13Calendar.recordStressFrame(cpuMs: totalAppWorkMs, gpuMs: gpuExecMs ?? 0)
+            lab13Calendar.recordStressFrame(cpuMs: totalAppWorkMs, gpuMs: gpuExecMs)
         }
     }
 
@@ -4793,7 +4793,7 @@ public final class ShowcaseController: ZeroKitPageController {
             let cancelled = (effPhase == .cancelled || effMom == .cancelled)
             let ended = (effPhase == .ended || effPhase == .cancelled || effMom == .ended || effMom == .cancelled)
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
-        } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
+        } else if zoneID == lab14Canvas.horizontalScrollZoneID && activeTab == .infiniteCanvas {
             lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         } else if activeTab == .blueprints {
             lab15Blueprints.handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, phase: effPhase, momentumPhase: effMom, isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)
@@ -4855,7 +4855,7 @@ public final class ShowcaseController: ZeroKitPageController {
             lab13Calendar.handleScrollX(deltaX: deltaX, isPrecise: isPrecise, began: began, ended: ended || cancelled)
         } else if zoneID == "lab7_swipe_hscroll" && activeTab == .beyondCoreAnimation && lab7Motion.mode == .springChoreography {
             _ = lab7Motion.handleSwipeHorizontalScroll(deltaX: deltaX, began: began, ended: ended, isMomentum: isMomentum, cancelled: cancelled, pointerPt: canvasView?.pointerPt)
-        } else if zoneID == "lab14_canvas_hscroll" && activeTab == .infiniteCanvas {
+        } else if zoneID == lab14Canvas.horizontalScrollZoneID && activeTab == .infiniteCanvas {
             lab14Canvas.handleScroll(deltaX: -deltaX, deltaY: 0, pointerPt: canvasView?.pointerPt, isCommandHeld: NSEvent.modifierFlags.contains(.command))
         } else if activeTab == .blueprints {
             lab15Blueprints.handleHorizontalScroll(zoneID: zoneID, deltaX: deltaX, phase: began ? .began : (ended ? .ended : .changed), momentumPhase: [], isPrecise: isPrecise, pointerPt: canvasView?.pointerPt)

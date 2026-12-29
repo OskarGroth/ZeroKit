@@ -93,30 +93,7 @@ public final class InspectorOverlay {
 
     /// Maps semantic `AXRole` to the exported macOS/VoiceOver accessibility role name.
     public static func axRoleName(for role: AXRole) -> String {
-        switch role {
-        case .button, .pageDot: return "AXButton"
-        case .toggle, .toggleChip: return "AXCheckBox"
-        case .tab, .radioButton: return "AXRadioButton"
-        case .disclosure: return "AXDisclosureTriangle"
-        case .slider: return "AXSlider"
-        case .popUpButton: return "AXPopUpButton"
-        case .menu: return "AXMenu"
-        case .menuItem: return "AXMenuItem"
-        case .progressIndicator: return "AXProgressIndicator"
-        case .link: return "AXLink"
-        case .image: return "AXImage"
-        case .table: return "AXTable"
-        case .cell: return "AXCell"
-        case .textField: return "AXTextField"
-        case .textArea: return "AXTextArea"
-        case .searchField: return "AXSearchField"
-        case .scrollArea: return "AXScrollArea"
-        case .list: return "AXList"
-        case .row: return "AXRow"
-        case .heading: return "AXHeading"
-        case .staticText: return "AXStaticText"
-        case .carousel, .card, .group: return "AXGroup"
-        }
+        role.axRoleName
     }
 
     private func roleColor(_ role: AXRole) -> SIMD4<Float> {

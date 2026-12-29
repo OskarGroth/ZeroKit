@@ -192,8 +192,11 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         XCTAssertNotNil(sliderDTO["numericValue"], "AgentInspect must export structured numericValue for sliders")
         XCTAssertNotNil(sliderDTO["numericRange"], "AgentInspect must export structured numericRange for sliders")
 
-        // 5. CommandPalettePopoverBlueprint uses real TextEditorState + focus restore on Escape
-        let palette = CommandPalettePopoverBlueprint()
+        // 5. CommandPalette uses real TextEditorState + focus restore on Escape
+        let palette = CommandPalette(commands: [
+            .init(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
+            .init(id: "prefs", title: "Preferences", shortcut: "⌘,", symbol: "gearshape")
+        ])
         var restoredFocus: String?
         palette.onRestoreFocus = { restoredFocus = $0 }
         palette.togglePalette(savedFocusID: "trigger_btn")

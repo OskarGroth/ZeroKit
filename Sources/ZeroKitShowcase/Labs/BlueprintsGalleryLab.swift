@@ -79,7 +79,7 @@ public final class BlueprintsGalleryLab {
     public let editor = LargeTextEditorBlueprint(initialText: LargeTextEditorBlueprint.sampleDocument(lineCount: 25_000))
     public lazy var editorTextInputBridge = LargeEditorTextInputBridge(editor: editor)
     public let nodeGraph = InfiniteCanvasNodeGraphBlueprint()
-    public let splitInspector = SplitInspectorBlueprint()
+    public let splitInspector = SplitView()
     public let formControls = FormControlsBlueprint()
 
     public var onToggleInspector: (() -> Void)? = nil

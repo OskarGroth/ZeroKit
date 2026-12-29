@@ -203,6 +203,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     /// Set by the host when its GPU compute backdrop is actually compiled and ready to draw.
     public var gpuBackdropReady: Bool = true
     public var showMinimap: Bool = true
+    public var horizontalScrollZoneID: String = "whiteboard_hscroll"
     public private(set) var activeSnapGuides: [ZeroKitSnapEngine.Guide] = []
 
     /// Inline double-click text editing state (pure ZeroKitCore `TextEditorState`).
@@ -1550,7 +1551,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         }
 
         // Register horizontal scroll zone covering the canvas so macOS 2-finger trackpad delivers both X and Y pan!
-        ctx.registerScrollZone(id: "lab14_canvas_hscroll", rectPt: boundsPt, isHorizontal: true)
+        ctx.registerScrollZone(id: horizontalScrollZoneID, rectPt: boundsPt, isHorizontal: true)
 
         // 1. Adaptive LOD infinite world dot grid (independently bounded X/Y loops with strict progress guards)
         let visWorld = camera.visibleWorldRect(viewportPt: boundsPt.size, overscanPt: 48)

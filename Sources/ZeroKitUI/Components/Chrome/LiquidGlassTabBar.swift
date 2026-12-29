@@ -203,6 +203,3 @@ public final class LiquidGlassTabBar {
         return true
     }
 }
-
-/// Compatibility alias for `LiquidGlassTabBar`.
-public typealias LiquidGlassTabBarBlueprint = LiquidGlassTabBar

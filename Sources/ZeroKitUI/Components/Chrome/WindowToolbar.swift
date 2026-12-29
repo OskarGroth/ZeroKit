@@ -935,6 +935,3 @@ public final class WindowToolbar {
         return trackRect
     }
 }
-
-/// Compatibility alias for `WindowToolbar`.
-public typealias WindowToolbarBlueprint = WindowToolbar

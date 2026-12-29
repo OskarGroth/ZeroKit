@@ -42,17 +42,12 @@ public final class FloatingSidebar {
     }
 
     public init(
-        items: [NavItem] = [
-            NavItem(id: "home", title: "Home", symbol: "house"),
-            NavItem(id: "explore", title: "Explore", symbol: "sparkles"),
-            NavItem(id: "library", title: "Library", symbol: "square.grid.2x2", badge: "24"),
-            NavItem(id: "favorites", title: "Favorites", symbol: "heart"),
-            NavItem(id: "settings", title: "Settings", symbol: "gearshape")
-        ],
+        items: [NavItem],
+        selectedID: String? = nil,
         expandedWidthPt: Float = 224
     ) {
         self.items = items
-        self.selectedID = items.first?.id ?? "home"
+        self.selectedID = selectedID ?? items.first?.id ?? ""
         self.expandedWidthPt = expandedWidthPt
         self.widthSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: expandedWidthPt, epsilon: 0.1)
     }
@@ -182,6 +177,3 @@ public final class FloatingSidebar {
         return true
     }
 }
-
-/// Compatibility alias for `FloatingSidebar`.
-public typealias FloatingSidebarShellBlueprint = FloatingSidebar

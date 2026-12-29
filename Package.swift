@@ -13,7 +13,6 @@ let package = Package(
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
         .library(name: "ZeroKitUI", targets: ["ZeroKitUI"]),
         .library(name: "ZeroKitTestKit", targets: ["ZeroKitTestKit"]),
-        .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
         .executable(name: "ZeroKitShowcase", targets: ["ZeroKitShowcase"]),
         .executable(name: "zerokit", targets: ["ZeroKitCLI"])
     ],

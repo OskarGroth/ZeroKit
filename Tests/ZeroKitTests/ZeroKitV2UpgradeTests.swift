@@ -174,8 +174,14 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
     // MARK: - Tier 3 + Tier 4 + Tier 5: ZeroKitTestHarness, Mode 11 Vectors, EDR, Morph, Masonry, Blueprints
 
     private final class TierVerificationController: ZeroKitPageController {
-        let sidebar = FloatingSidebarShellBlueprint()
-        let tabBar = LiquidGlassTabBarBlueprint(tabs: [
+        let sidebar = FloatingSidebar(items: [
+            .init(id: "home", title: "Home", symbol: "house"),
+            .init(id: "explore", title: "Explore", symbol: "sparkles"),
+            .init(id: "library", title: "Library", symbol: "square.grid.2x2", badge: "24"),
+            .init(id: "favorites", title: "Favorites", symbol: "heart"),
+            .init(id: "settings", title: "Settings", symbol: "gearshape")
+        ])
+        let tabBar = LiquidGlassTabBar(tabs: [
             .init(id: "inspector", title: "Inspector", symbol: "slider.horizontal.3"),
             .init(id: "masonry", title: "Masonry", symbol: "square.grid.2x2"),
             .init(id: "stream", title: "100k List", symbol: "list.bullet")
@@ -183,7 +189,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let masonry = MasonryHeroLightboxBlueprint(count: 64)
         let inspector = NativeInspectorFormBlueprint()
         let stream = StreamingList100kBlueprint(count: 10_000)
-        let palette = CommandPalettePopoverBlueprint()
+        let palette = CommandPalette(commands: [
+            .init(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
+            .init(id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "⌥⌘S", symbol: "sidebar.leading"),
+            .init(id: "toggle_theme", title: "Toggle Appearance", shortcut: "⇧⌘L", symbol: "circle.lefthalf.filled")
+        ])
         let liquidMorph = LiquidGlassMorphField(smoothKPt: 24, frost: 0.7)
 
         func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
@@ -457,8 +467,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let dismissedB = ov.dismiss(id: "dialogB", animated: false)
         XCTAssertEqual(dismissedB, "root_btn", "Closing dialogB after modalA disappeared must restore root_btn, not stale inside_A")
 
-        // 6. CommandPalettePopoverBlueprint must ignore Return when popover is on top of palette
-        let paletteBP = CommandPalettePopoverBlueprint()
+        // 6. CommandPalette must ignore Return when popover is on top of palette
+        let paletteBP = CommandPalette(commands: [
+            .init(id: "new_doc", title: "New Document", shortcut: "⌘N", symbol: "doc.badge.plus"),
+            .init(id: "prefs", title: "Preferences", shortcut: "⌘,", symbol: "gearshape")
+        ])
         var executedCmd: String?
         paletteBP.onExecute = { executedCmd = $0.title }
         paletteBP.togglePalette()
@@ -569,7 +582,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // 4. New Blueprints #7 & #8 end-to-end interactions (including default-timestamp 120-update drag coalescing!)
         let gridBP = MarqueeSelectableGridBlueprint()
-        let splitBP = SplitInspectorBlueprint()
+        let splitBP = SplitView()
         XCTAssertTrue(splitBP.handleKeyDown(KeyEvent(keyCode: 1, characters: "s", charactersIgnoringModifiers: "s", modifiers: [.command, .option])))
         XCTAssertTrue(splitBP.state.sidebarCollapsed)
         XCTAssertTrue(splitBP.handleKeyDown(evCmdZ))
@@ -3303,7 +3316,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(luma(pxFeatherMid), luma(pxInside) + 0.08, "Feather midpoint must be brighter than full pocket interior")
         XCTAssertLessThan(luma(pxInside), 0.45, "Pocket interior must be darkened by scroll-edge pocket")
 
-        // 6. GPU pixel readback: .pageTransition sits between .overlay and .shellGlassChrome, AND
+        // 6. GPU pixel readback: .menuOverlay sits between .overlay and .shellGlassChrome, AND
         //    ctx.withOrderedGroup composites overlapping Card B surface strictly ON TOP OF Card A glyphs!
         func makeSolidTexture(rgba: (UInt8, UInt8, UInt8, UInt8)) throws -> MTLTexture {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
@@ -3322,32 +3335,32 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.beginFrame(viewportPt: CGSize(width: 280, height: 200), scale: 1.0, isLightMode: false)
         ctx.skipDefaultBackdrop = true
         ctx.addRect(CGRect(x: 0, y: 0, width: 280, height: 200), fill: SIMD4<Float>(0.05, 0.05, 0.06, 1.0), layer: .baseChrome)
-        // Layer 5 (.overlay): bright red background that .pageTransition must draw ABOVE
+        // Layer 5 (.overlay): bright red background that .menuOverlay must draw ABOVE
         ctx.addRect(CGRect(x: 20, y: 20, width: 240, height: 160), fill: SIMD4<Float>(0.95, 0.08, 0.08, 1.0), layer: .overlay)
 
-        // Layer 6 (.pageTransition) with two overlapping ordered groups:
+        // Layer 6 (.menuOverlay) with two overlapping ordered groups:
         // Group 1 (Card A, dismissing): blue card + dense bright green glyphs right across the center
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: blueCardTex)
             ctx.drawText("MMMMMM", xPt: 42, yPt: 55, role: .heavy, sizePt: 44, color: SIMD4<Float>(0.0, 1.0, 0.0, 1.0))
         }
         // Group 2 (Card B, presenting on top): solid orange card overlapping Card A's green glyphs
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addCard(CGRect(x: 30, y: 30, width: 200, height: 130), radiusPt: 0, rgbaTexture: orangeCardTex)
         }
-        // Collapsed rigid body inside .pageTransition must prune cleanly without corrupting ordered groups
+        // Collapsed rigid body inside .menuOverlay must prune cleanly without corrupting ordered groups
         ctx.withRigidBody(pivotPt: CGPoint(x: 100, y: 100), scale: 0.0) {
-            ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.withOrderedGroup(layer: .menuOverlay) {
                 ctx.addRect(CGRect(x: 30, y: 30, width: 200, height: 130), fill: SIMD4<Float>(1, 0, 1, 1))
             }
         }
-        // Layer 8 (.shellGlassChrome): solid cyan badge that must draw ABOVE .pageTransition
+        // Layer 7 (.shellGlassChrome): solid cyan badge that must draw ABOVE .menuOverlay
         ctx.addRect(CGRect(x: 185, y: 115, width: 40, height: 40), fill: SIMD4<Float>(0.0, 0.92, 0.98, 1.0), layer: .shellGlassChrome)
 
         let ogScene1 = ctx.finishScene()
         let ogScene2 = ctx.finishScene() // idempotency check
-        XCTAssertEqual(ogScene1.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2)
-        XCTAssertEqual(ogScene2.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 2, "finishScene() must remain idempotent for ordered groups")
+        XCTAssertEqual(ogScene1.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 2)
+        XCTAssertEqual(ogScene2.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 2, "finishScene() must remain idempotent for ordered groups")
         XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.baseChrome.rawValue].isEmpty, "Layers without withOrderedGroup must stay on zero-overhead fast path")
         XCTAssertTrue(ogScene1.layerOrderedGroups[RenderLayer.overlay.rawValue].isEmpty)
 
@@ -3361,31 +3374,31 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                 XCTAssertLessThan(p.z, 0.15, "Card A blue must NOT bleed over Card B card at (\(sx),\(sy)), got \(p)")
             }
         }
-        // Sample .shellGlassChrome cyan badge at (205, 135) -> must sit ABOVE .pageTransition
+        // Sample .shellGlassChrome cyan badge at (205, 135) -> must sit ABOVE .menuOverlay
         let shellPx = try XCTUnwrap(ZeroKitPixelOracle.samplePixel(in: ogImg, x: 205, y: 135))
-        XCTAssertLessThan(shellPx.x, 0.15, ".shellGlassChrome cyan must render above .pageTransition, got \(shellPx)")
+        XCTAssertLessThan(shellPx.x, 0.15, ".shellGlassChrome cyan must render above .menuOverlay, got \(shellPx)")
         XCTAssertGreaterThan(shellPx.y, 0.80)
         XCTAssertGreaterThan(shellPx.z, 0.85)
 
         // Astra P0.1 + P0.2 regressions: first nested ordered group preserves outer boundary, and
         // unrelated cross-layer groups do NOT split another layer's open ordered group!
         ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
-        ctx.drawText("A", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 0, 0, 1), layer: .pageTransition) // ungrouped prefix
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.drawText("A", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 0, 0, 1), layer: .menuOverlay) // ungrouped prefix
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 60), fill: SIMD4(0, 1, 0, 1)) // outer slice
-            ctx.withOrderedGroup(layer: .pageTransition) {
+            ctx.withOrderedGroup(layer: .menuOverlay) {
                 ctx.addRect(CGRect(x: 20, y: 20, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1)) // inner slice
             }
         }
         let nestedScene = ctx.finishScene()
-        let nestedSlices = nestedScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue]
+        let nestedSlices = nestedScene.layerOrderedGroups[RenderLayer.menuOverlay.rawValue]
         XCTAssertEqual(nestedSlices.count, 3, "Ungrouped prefix + outer + inner must produce 3 separate slices (never merge prefix with outer)")
         XCTAssertEqual(nestedSlices[0].uiRange.count, 0)
         XCTAssertEqual(nestedSlices[1].uiRange, 0..<1)
         XCTAssertEqual(nestedSlices[2].uiRange, 1..<2)
 
         ctx.beginFrame(viewportPt: CGSize(width: 200, height: 200), scale: 1.0, isLightMode: false)
-        ctx.withOrderedGroup(layer: .pageTransition) {
+        ctx.withOrderedGroup(layer: .menuOverlay) {
             ctx.drawText("T", xPt: 20, yPt: 20, sizePt: 20, color: SIMD4(1, 1, 1, 1))
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.addRect(CGRect(x: 0, y: 0, width: 10, height: 10), fill: SIMD4(1, 0, 0, 1))
@@ -3393,7 +3406,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: SIMD4(0, 0, 1, 1))
         }
         let crossLayerScene = ctx.finishScene()
-        XCTAssertEqual(crossLayerScene.layerOrderedGroups[RenderLayer.pageTransition.rawValue].count, 1, "Unrelated .overlay group must NOT split open .pageTransition group")
+        XCTAssertEqual(crossLayerScene.layerOrderedGroups[RenderLayer.menuOverlay.rawValue].count, 1, "Unrelated .overlay group must NOT split open .menuOverlay group")
 
         // Pre-existing P0 regression: passing a geometry-released RenderScene to encodeOffscreen throws cleanly instead of trapping OOB
         var released = ogScene1

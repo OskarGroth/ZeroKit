@@ -718,7 +718,7 @@ public struct ColorPalette: Sendable, Equatable {
 // MARK: - Render Layers, Hit Regions, Scroll Zones & Semantic AX
 
 /// Strict painter-order Z-layers. Layers 0..2 render into `sceneTex` before Pass 1 blur;
-/// layers 3..10 render after Pass 1 blur so Liquid Glass refracts everything beneath it.
+/// layers 3..9 render after Pass 1 blur so Liquid Glass refracts everything beneath it.
 public enum RenderLayer: Int, CaseIterable, Sendable {
     case baseChrome = 0
     case cards = 1
@@ -726,11 +726,10 @@ public enum RenderLayer: Int, CaseIterable, Sendable {
     case glassChrome = 3
     case promotedCard = 4
     case overlay = 5
-    case pageTransition = 6
-    case menuOverlay = 7
-    case shellGlassChrome = 8
-    case shellOverlay = 9
-    case shellMenuOverlay = 10
+    case menuOverlay = 6
+    case shellGlassChrome = 7
+    case shellOverlay = 8
+    case shellMenuOverlay = 9
 }
 
 /// Atomic draw slice within a single `RenderLayer`, emitted by `RenderContext.withOrderedGroup`.
@@ -792,7 +791,7 @@ public enum CursorStyle: Int, Codable, Sendable {
     case resizeUpDown = 6
 }
 
-public enum AXRole: String, Codable, Sendable {
+public enum AXRole: String, CaseIterable, Codable, Sendable {
     case button
     case toggle
     case toggleChip
@@ -820,6 +819,35 @@ public enum AXRole: String, Codable, Sendable {
     case group
     case heading
     case staticText
+
+    /// Canonical exported macOS/VoiceOver accessibility role name (`NSAccessibility.Role.rawValue`).
+    /// Single source of truth shared by `ZeroKitAccessibilityBridge` and `InspectorOverlay`.
+    public var axRoleName: String {
+        switch self {
+        case .button: return "AXButton"
+        case .toggle, .toggleChip: return "AXCheckBox"
+        case .tab, .radioButton, .pageDot: return "AXRadioButton"
+        case .disclosure: return "AXDisclosureTriangle"
+        case .carousel: return "AXIncrementor"
+        case .slider: return "AXSlider"
+        case .popUpButton: return "AXPopUpButton"
+        case .menu: return "AXMenu"
+        case .menuItem: return "AXMenuItem"
+        case .progressIndicator: return "AXProgressIndicator"
+        case .link: return "AXLink"
+        case .image: return "AXImage"
+        case .table: return "AXTable"
+        case .cell: return "AXCell"
+        case .textField, .searchField: return "AXTextField"
+        case .textArea: return "AXTextArea"
+        case .card, .group: return "AXGroup"
+        case .scrollArea: return "AXScrollArea"
+        case .list: return "AXList"
+        case .row: return "AXRow"
+        case .heading: return "AXHeading"
+        case .staticText: return "AXStaticText"
+        }
+    }
 }
 
 public struct HitRegion: Sendable {
@@ -1027,13 +1055,11 @@ public struct ScrollZone: Sendable {
     public let id: String
     public let rectPt: CGRect
     public let isHorizontal: Bool
-    public let isHeroCarousel: Bool
 
-    public init(id: String, rectPt: CGRect, isHorizontal: Bool, isHeroCarousel: Bool = false) {
+    public init(id: String, rectPt: CGRect, isHorizontal: Bool) {
         self.id = id
         self.rectPt = rectPt
         self.isHorizontal = isHorizontal
-        self.isHeroCarousel = isHeroCarousel
     }
 }
 

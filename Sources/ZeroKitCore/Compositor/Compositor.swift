@@ -28,6 +28,9 @@ public final class Compositor {
         return _lastMetrics
     }
     public var onGpuCompleted: ((Double) -> Void)?
+    /// Fired when a submitted command buffer finishes on the GPU with its exact submission token
+    /// and GPU duration (`nil` if hardware timestamps were unavailable).
+    public var onFrameCompleted: ((_ submissionID: UInt64, _ gpuExecMs: Double?) -> Void)?
     /// When `true`, offscreen scene targets use 16-bit half-float (`.rgba16Float`) so Extended Dynamic Range
     /// (HDR) highlights and Liquid Glass specular gleams > 1.0 pass cleanly to EDR-enabled Metal drawables.
     public var enableEDR: Bool = false
@@ -496,15 +499,25 @@ public final class Compositor {
             if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
                 let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
                 self.metricsLock.lock()
-                self._lastMetrics.gpuExecMs = gpuMs
-                self._lastMetrics.gpuTimingValid = true
+                if timingSlot.generation >= self._lastMetrics.lastCompletedGpuSubmissionID {
+                    self._lastMetrics.lastCompletedGpuMs = gpuMs
+                    self._lastMetrics.lastCompletedGpuSubmissionID = timingSlot.generation
+                }
+                if self._lastMetrics.submissionID == timingSlot.generation {
+                    self._lastMetrics.gpuExecMs = gpuMs
+                    self._lastMetrics.gpuTimingValid = true
+                }
                 self.metricsLock.unlock()
                 self.timingRing.recordGpuExecution(slot: timingSlot, gpuMs: gpuMs)
                 self.onGpuCompleted?(gpuMs)
+                self.onFrameCompleted?(timingSlot.generation, gpuMs)
             } else {
                 self.metricsLock.lock()
-                self._lastMetrics.gpuTimingValid = false
+                if self._lastMetrics.submissionID == timingSlot.generation {
+                    self._lastMetrics.gpuTimingValid = false
+                }
                 self.metricsLock.unlock()
+                self.onFrameCompleted?(timingSlot.generation, nil)
             }
         }
 
@@ -524,23 +537,35 @@ public final class Compositor {
         let frameAtlasUploads = max(0, currentUploads - lastObservedAtlasUploadCount)
         lastObservedAtlasUploadCount = currentUploads
         metricsLock.lock()
-        var m = _lastMetrics
-        m.cpuEncodeMs = cpuMs
-        m.drawableWaitMs = drawableWaitMs
-        m.drawCalls = drawCalls
-        m.uiInstances = scene.totalUIInstances
-        m.cardCount = scene.totalCards
-        m.glyphQuads = scene.totalGlyphQuads
-        m.offscreenTargetAllocations = targetAllocationCount
-        m.ringBufferBytes = totalRingBufferBytes
-        m.cachedGlyphs = atlas.cachedGlyphCount
-        m.atlasResets = atlas.resetCount
-        m.atlasUploads = frameAtlasUploads
-        m.blurPyramidPasses = graph.blurPyramidPasses
-        m.offscreenAllocatedBytes = offscreenTargetAllocatedBytes
-        m.wasSubmitted = true
-        m.psoArchiveLoaded = resources.psoArchiveLoadedFromDisk
-        m.idlePurgeCount = idlePurgeCount
+        let prevCompletedGpuMs = _lastMetrics.lastCompletedGpuMs
+        let prevCompletedGpuID = _lastMetrics.lastCompletedGpuSubmissionID
+        // Do not attribute a prior frame's GPU duration to this submission's `gpuExecMs`.
+        // `lastCompletedGpuMs` + `lastCompletedGpuSubmissionID` remain available for HUD readouts,
+        // while `gpuExecMs`/`gpuTimingValid` only populate once this exact `submissionID` completes.
+        let alreadyCompletedForThisSlot = (prevCompletedGpuID == timingSlot.generation && prevCompletedGpuMs > 0)
+        let m = PerfMetrics(
+            submissionID: timingSlot.generation,
+            cpuEncodeMs: cpuMs,
+            gpuExecMs: alreadyCompletedForThisSlot ? prevCompletedGpuMs : 0,
+            drawableWaitMs: drawableWaitMs,
+            gpuTimingValid: alreadyCompletedForThisSlot,
+            lastCompletedGpuMs: prevCompletedGpuMs,
+            lastCompletedGpuSubmissionID: prevCompletedGpuID,
+            drawCalls: drawCalls,
+            uiInstances: scene.totalUIInstances,
+            cardCount: scene.totalCards,
+            glyphQuads: scene.totalGlyphQuads,
+            offscreenTargetAllocations: targetAllocationCount,
+            ringBufferBytes: totalRingBufferBytes,
+            cachedGlyphs: atlas.cachedGlyphCount,
+            atlasResets: atlas.resetCount,
+            atlasUploads: frameAtlasUploads,
+            blurPyramidPasses: graph.blurPyramidPasses,
+            offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
+            wasSubmitted: true,
+            psoArchiveLoaded: resources.psoArchiveLoadedFromDisk,
+            idlePurgeCount: idlePurgeCount
+        )
         _lastMetrics = m
         metricsLock.unlock()
         timingRing.finishSubmission(slot: timingSlot, cpuMs: cpuMs, drawableWaitMs: drawableWaitMs)

@@ -248,7 +248,7 @@ public final class RenderContext {
         switch base {
         case .baseChrome, .cards, .cardOverlays, .glassChrome, .promotedCard:
             return .shellGlassChrome
-        case .overlay, .pageTransition:
+        case .overlay:
             return .shellOverlay
         case .menuOverlay:
             return .shellMenuOverlay
@@ -395,11 +395,6 @@ public final class RenderContext {
     public var appleGlassXDRFactor: Float {
         guard edrHeadroom.isFinite, edrHeadroom > 1.001 else { return 0.0 }
         return min(1.0, max(0.0, (edrHeadroom - 1.0) / 0.2))
-    }
-
-    @available(*, deprecated, renamed: "appleGlassXDRFactor", message: "macOS 27.2 XDR glass uses vibrantColorMatrix inputClamp=1.2 via appleGlassXDRFactor instead of an additive specular boost.")
-    public func automaticGlassEDRSpecularBoost(isLight: Bool? = nil) -> Float {
-        0.0
     }
 
     public func beginFrame(
@@ -1316,15 +1311,85 @@ public final class RenderContext {
         scrollbars[geom.id] = geom
     }
 
-    public func registerScrollZone(id: String, rectPt: CGRect, isHorizontal: Bool = false, isHeroCarousel: Bool = false) {
+    public func registerScrollZone(id: String, rectPt: CGRect, isHorizontal: Bool = false) {
         let p = subCanvasActionPrefix ?? ""
         let shifted = (subCanvasOffsetPt == .zero) ? rectPt : rectPt.offsetBy(dx: subCanvasOffsetPt.x, dy: subCanvasOffsetPt.y)
         scrollZones.append(ScrollZone(
             id: p.isEmpty ? id : (p + id),
             rectPt: shifted,
-            isHorizontal: isHorizontal,
-            isHeroCarousel: isHeroCarousel
+            isHorizontal: isHorizontal
         ))
+    }
+
+    /// Draggable macOS-style overlay scrollbar knob handle rendered directly on GPU.
+    /// When `id` is supplied, registers `ScrollbarGeometry` on `RenderScene.scrollbars` for 1:1 drag scrubbing.
+    public func scrollbar(
+        id: String? = nil,
+        trackRect: CGRect,
+        contentExtent: Float,
+        viewportExtent: Float,
+        scrollOffset: Float,
+        isHorizontal: Bool = false,
+        isHovered: Bool = false,
+        isDragging: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer = .overlay
+    ) {
+        let maxOff = contentExtent - viewportExtent
+        guard maxOff > 1, contentExtent > 1 else { return }
+        let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
+        let frac = max(0, min(1, scrollOffset / maxOff))
+        let active = isHovered || isDragging
+        let trackFill = palette.isLight
+            ? SIMD4<Float>(0.08, 0.10, 0.14, active ? 0.10 : 0.04)
+            : SIMD4<Float>(1.0, 1.0, 1.0, active ? 0.10 : 0.04)
+        let thumbColor: SIMD4<Float>
+        if isDragging {
+            thumbColor = palette.isLight
+                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.72)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.72)
+        } else if isHovered {
+            thumbColor = palette.isLight
+                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.54)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.52)
+        } else {
+            thumbColor = palette.isLight
+                ? SIMD4<Float>(0.10, 0.12, 0.16, 0.36)
+                : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
+        }
+
+        let thick: CGFloat = active ? 9.0 : 7.0
+        let thumbRect: CGRect
+        let visualTrack: CGRect
+        let hitRect: CGRect
+        if isHorizontal {
+            visualTrack = CGRect(x: trackRect.minX, y: trackRect.maxY - thick, width: trackRect.width, height: thick)
+            let thumbW = max(34, Float(visualTrack.width) * ratio)
+            let travel = max(0, Float(visualTrack.width) - thumbW)
+            thumbRect = CGRect(x: visualTrack.minX + CGFloat(travel * frac), y: visualTrack.minY, width: CGFloat(thumbW), height: thick)
+            hitRect = CGRect(x: visualTrack.minX - 2, y: visualTrack.maxY - 16, width: visualTrack.width + 4, height: 18)
+        } else {
+            visualTrack = CGRect(x: trackRect.maxX - thick, y: trackRect.minY, width: thick, height: trackRect.height)
+            let thumbH = max(34, Float(visualTrack.height) * ratio)
+            let travel = max(0, Float(visualTrack.height) - thumbH)
+            thumbRect = CGRect(x: visualTrack.minX, y: visualTrack.minY + CGFloat(travel * frac), width: thick, height: CGFloat(thumbH))
+            hitRect = CGRect(x: visualTrack.maxX - 16, y: visualTrack.minY - 2, width: 18, height: visualTrack.height + 4)
+        }
+
+        addRect(visualTrack, radiusPt: Float(thick * 0.5), fill: trackFill, clipPt: clipPt, layer: layer)
+        addRect(thumbRect, radiusPt: Float(thick * 0.5), fill: thumbColor, border: SIMD4<Float>(1, 1, 1, active ? 0.25 : 0.10), borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
+
+        if let id {
+            registerScrollbar(ScrollbarGeometry(
+                id: id,
+                trackRectPt: visualTrack,
+                thumbRectPt: thumbRect,
+                hitRectPt: hitRect,
+                maxOffset: maxOff,
+                isHorizontal: isHorizontal
+            ))
+            registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: 160, role: .button, label: isHorizontal ? "Horizontal Scrollbar" : "Vertical Scrollbar"))
+        }
     }
 
     @inline(__always)
@@ -2138,31 +2203,6 @@ public final class RenderContext {
             params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
             params3: SIMD4<Float>(spinAngle, materialTag, 0, 0),
             params4: .zero
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
-    }
-
-    public func addSkySmoke(
-        _ rectPt: CGRect,
-        radiusPt: Float,
-        tint: SIMD4<Float>,
-        featherPt: Float = 28,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
-        let expanded = rectPt.insetBy(dx: CGFloat(-featherPt), dy: CGFloat(-featherPt))
-        let rectPx = toPx(expanded)
-        let clipPx = toClipPx(clipPt)
-        guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
-        let inst = UIInstanceGPU(
-            rect: rectPx,
-            clipRect: clipPx,
-            fillColor: tint,
-            params0: SIMD4<Float>(radiusPt * scale, 0, 2.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
-            params2: SIMD4<Float>(featherPt * scale, 0, 0, 0)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
     }

@@ -109,7 +109,7 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 8, "Expected at least 8 hand-written Swift files in ZeroKitCore")
     }
 
-    // 1b2. ZeroKitUI purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, and standalone single-file copy-and-own
+    // 1b2. ZeroKitUI purity: zero AppKit/UIKit/SwiftUI, zero historical era logic, zero Showcase labs
     func testZeroKitUIPurity() throws {
         let testFile = URL(fileURLWithPath: #filePath)
         let uiDir = testFile
@@ -125,23 +125,14 @@ final class ZeroKitTests: XCTestCase {
             "eraProgress",
             "isEra1984",
             "is1984",
-            "MacOSControlsHistorical"
-        ]
-        let standaloneRecipes: Set<String> = [
-            "Calendar36kRecipe.swift",
-            "Markdown100MBRecipe.swift",
-            "StreamingTranscriptRecipe.swift"
-        ]
-        let forbiddenCrossRecipeCalls = [
-            "ctx.button(",
-            "ctx.scrollbar(",
-            "ctx.badge(",
-            "ctx.textEditor(",
-            ": ControlButtonStyle"
+            "MacOSControlsHistorical",
+            "lab14_canvas_hscroll",
+            "Calendar36kLab",
+            "MobileMarkdown100MBLab",
+            "StreamingTranscriptLab"
         ]
         let enumerator = FileManager.default.enumerator(at: uiDir, includingPropertiesForKeys: nil)!
         var checked = 0
-        var checkedStandalone = 0
         for case let url as URL in enumerator where url.pathExtension == "swift" {
             let content = try String(contentsOf: url, encoding: .utf8)
             checked += 1
@@ -151,18 +142,16 @@ final class ZeroKitTests: XCTestCase {
                     "\(url.lastPathComponent) in Sources/ZeroKitUI/ must not reference '\(token)'"
                 )
             }
-            if standaloneRecipes.contains(url.lastPathComponent) {
-                checkedStandalone += 1
-                for token in forbiddenCrossRecipeCalls {
-                    XCTAssertFalse(
-                        content.contains(token),
-                        "\(url.lastPathComponent) must be 100% standalone copy-and-own (found cross-recipe dependency '\(token)')"
-                    )
-                }
-            }
         }
         XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitUI")
-        XCTAssertEqual(checkedStandalone, 3, "Expected all 3 standalone copy-and-own recipes to be verified")
+        // Verify 1:1 parity between AXRole.axRoleName (Inspector) and ZeroKitAXElement.mapRole (VoiceOver)
+        for role in AXRole.allCases {
+            XCTAssertEqual(
+                ZeroKitInspectorOverlay.axRoleName(for: role),
+                ZeroKitAXElement.exportedRoleName(for: role),
+                "Inspector and AXBridge role mapping drifted for AXRole.\(role)"
+            )
+        }
     }
 
     // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths

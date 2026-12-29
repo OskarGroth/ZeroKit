@@ -214,10 +214,14 @@ public final class FrameTimingRing {
 }
 
 public struct PerfMetrics: Sendable {
+    public var submissionID: UInt64 = 0
     public var cpuEncodeMs: Double = 0
     public var gpuExecMs: Double = 0
     public var drawableWaitMs: Double = 0
     public var gpuTimingValid: Bool = false
+    /// Most recently completed GPU command buffer execution time (may belong to an earlier `lastCompletedGpuSubmissionID`).
+    public var lastCompletedGpuMs: Double = 0
+    public var lastCompletedGpuSubmissionID: UInt64 = 0
     public var drawCalls: Int = 0
     public var uiInstances: Int = 0
     public var cardCount: Int = 0
@@ -234,10 +238,13 @@ public struct PerfMetrics: Sendable {
     public var idlePurgeCount: Int = 0
 
     public init(
+        submissionID: UInt64 = 0,
         cpuEncodeMs: Double = 0,
         gpuExecMs: Double = 0,
         drawableWaitMs: Double = 0,
         gpuTimingValid: Bool = false,
+        lastCompletedGpuMs: Double = 0,
+        lastCompletedGpuSubmissionID: UInt64 = 0,
         drawCalls: Int = 0,
         uiInstances: Int = 0,
         cardCount: Int = 0,
@@ -253,10 +260,13 @@ public struct PerfMetrics: Sendable {
         psoArchiveLoaded: Bool = false,
         idlePurgeCount: Int = 0
     ) {
+        self.submissionID = submissionID
         self.cpuEncodeMs = cpuEncodeMs
         self.gpuExecMs = gpuExecMs
         self.drawableWaitMs = drawableWaitMs
         self.gpuTimingValid = gpuTimingValid
+        self.lastCompletedGpuMs = lastCompletedGpuMs
+        self.lastCompletedGpuSubmissionID = lastCompletedGpuSubmissionID
         self.drawCalls = drawCalls
         self.uiInstances = uiInstances
         self.cardCount = cardCount

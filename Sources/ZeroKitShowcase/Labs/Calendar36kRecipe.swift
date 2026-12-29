@@ -776,11 +776,15 @@ public final class Calendar36kLab {
         }
     }
 
-    public func recordStressFrame(cpuMs: Double, gpuMs: Double) {
+    public func recordStressFrame(cpuMs: Double, gpuMs: Double?) {
         guard isStressTestRunning else { return }
         stressCPUSamples.append(cpuMs)
-        stressGPUSamples.append(gpuMs)
-        if max(cpuMs, gpuMs) > 8.33 {
+        if let gpuMs, gpuMs.isFinite && gpuMs > 0 {
+            stressGPUSamples.append(gpuMs)
+            if max(cpuMs, gpuMs) > 8.33 {
+                stressOverBudget += 1
+            }
+        } else if cpuMs > 8.33 {
             stressOverBudget += 1
         }
     }

@@ -66,9 +66,6 @@ final class WindowToolbarTests: XCTestCase {
         let toolbar = makeSampleToolbar()
         let vp = CGSize(width: 780, height: 120)
 
-        // Compatibility alias check
-        let _: WindowToolbarBlueprint = toolbar
-
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
         ctx.isWindowKey = true
         // Register an underlying content row at zOrder 10 to verify the toolbar hit shield blocks click-through
