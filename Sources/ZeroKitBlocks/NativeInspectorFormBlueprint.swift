@@ -23,6 +23,11 @@ public final class NativeInspectorFormBlueprint {
 
     public init() {}
 
+    @discardableResult
+    public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
+        controlState.step(dt: dt, reduceMotion: reduceMotion)
+    }
+
     public func draw(
         into ctx: RenderContext,
         boundsPt: CGRect,
@@ -69,7 +74,8 @@ public final class NativeInspectorFormBlueprint {
             )
             let pctText = "\(Int((gpuUtilization * 100).rounded()))%"
             let pw = ctx.atlas.measureWidth(text: pctText, role: .semibold, sizePt: 14)
-            ctx.drawText(pctText, xPt: Float(ringCenter.x - pw * 0.5), yPt: Float(ringCenter.y - 8), role: .semibold, sizePt: 14, color: ctx.palette.textPrimary)
+            let pctY = ctx.centeredTextOriginY(text: pctText, centerYPt: ringCenter.y, role: .semibold, sizePt: 14, applyTextScale: false)
+            ctx.drawText(pctText, xPt: Float(ringCenter.x - pw * 0.5), yPt: pctY, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary)
 
             // Live frame-time sparkline
             let sparkRect = CGRect(x: card.minX + 108, y: card.minY + 34, width: max(40, card.width - 126), height: 58)
@@ -106,7 +112,8 @@ public final class NativeInspectorFormBlueprint {
 
             func drawToggleRow(id: String, title: String, isOn: Bool, rect: CGRect) {
                 let hitID = "inspector.\(id)"
-                ctx.drawText(title, xPt: Float(rect.minX), yPt: Float(rect.midY - 7.5), role: .medium, sizePt: 13, color: ctx.palette.textPrimary)
+                let rowTextY = ctx.centeredTextOriginY(text: title, centerYPt: rect.midY, role: .medium, sizePt: 13, applyTextScale: false)
+                ctx.drawText(title, xPt: Float(rect.minX), yPt: rowTextY, role: .medium, sizePt: 13, color: ctx.palette.textPrimary, maxWidthPt: max(40, rect.width - 66))
                 let swR = CGRect(x: rect.maxX - 54, y: rect.midY - 12, width: 54, height: 24)
                 _ = MacOSControls.drawSwitch(
                     into: ctx,
@@ -114,7 +121,7 @@ public final class NativeInspectorFormBlueprint {
                     rect: swR,
                     isOn: isOn,
                     isFocused: focusedID == hitID,
-                    state: nil,
+                    state: controlState,
                     layer: .baseChrome,
                     zOrder: 60
                 )
@@ -127,8 +134,9 @@ public final class NativeInspectorFormBlueprint {
                 drawToggleRow(id: "edr", title: "EDR Specular Glow", isOn: enableEDRHeadroom, rect: r)
             }
             if let r = rows.rect("row_quality") {
-                ctx.drawText("Optical Quality", xPt: Float(r.minX), yPt: Float(r.midY - 7.5), role: .medium, sizePt: 13, color: ctx.palette.textPrimary)
-                let segW: CGFloat = 186
+                let segW: CGFloat = min(186, max(120, r.width * 0.54))
+                let qTextY = ctx.centeredTextOriginY(text: "Optical Quality", centerYPt: r.midY, role: .medium, sizePt: 13, applyTextScale: false)
+                ctx.drawText("Optical Quality", xPt: Float(r.minX), yPt: qTextY, role: .medium, sizePt: 13, color: ctx.palette.textPrimary, maxWidthPt: max(40, r.width - segW - 10))
                 let segR = CGRect(x: r.maxX - segW, y: r.minY + 5, width: segW, height: 24)
                 _ = MacOSControls.drawSegmentedControl(
                     into: ctx,

@@ -167,7 +167,8 @@ public final class MarqueeSelectableGridBlueprint {
             if isSel {
                 let badge = CGRect(x: rect.maxX - 24, y: rect.minY + 14, width: 16, height: 16)
                 ctx.addRect(badge, radiusPt: 8, fill: ctx.palette.accent, clipPt: boundsPt, layer: .baseChrome)
-                ctx.drawSymbol("checkmark", centerXPt: Float(badge.midX), centerYPt: Float(badge.midY), pointSize: 9, role: .bold, color: SIMD4(1, 1, 1, 1), clipPt: boundsPt, layer: .baseChrome)
+                let checkInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
+                ctx.drawSymbol("checkmark", centerXPt: Float(badge.midX), centerYPt: Float(badge.midY), pointSize: 9, role: .bold, color: checkInk, clipPt: boundsPt, layer: .baseChrome)
             }
             ctx.registerHit(HitRegion(id: tile.id, rectPt: rect, clipRectPt: boundsPt, zOrder: 20, role: .button, label: tile.title, value: isSel ? "selected" : "", isSelected: isSel))
         }

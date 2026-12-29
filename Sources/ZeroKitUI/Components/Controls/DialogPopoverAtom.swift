@@ -33,13 +33,15 @@ public enum DialogPopoverAtom {
 
         ctx.withLayer(.overlay) {
             ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4(0, 0, 0, 0.34 * p))
-            ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p))
+            ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true)
             ctx.addLiquidGlass(rect, radiusPt: ctx.themeRadius(18), opacity: p)
+            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
             ctx.withOpacity(p) {
-                ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, color: ctx.palette.textPrimary, maxWidthPt: rect.width - 36)
+                ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, color: gPrim.color, maxWidthPt: rect.width - 36, vibrancy: gPrim.vibrancy)
                 let bodyTop: CGFloat
                 if let sub = subtitle, !sub.isEmpty {
-                    ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, color: ctx.palette.textSecondary, maxWidthPt: rect.width - 36)
+                    ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, color: gSec.color, maxWidthPt: rect.width - 36, vibrancy: gSec.vibrancy)
                     bodyTop = rect.minY + 62
                 } else {
                     bodyTop = rect.minY + 46
@@ -79,7 +81,7 @@ public enum DialogPopoverAtom {
         )
         overlays.updateContentRect(id: id, rectPt: placement.rectPt)
         ctx.withLayer(.overlay) {
-            ctx.addSoftShadow(placement.rectPt, radiusPt: ctx.themeRadius(14), sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p))
+            ctx.addSoftShadow(placement.rectPt, radiusPt: ctx.themeRadius(14), sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.28 * p), occluderOpaque: true)
             ctx.addLiquidGlass(placement.rectPt, radiusPt: ctx.themeRadius(14), opacity: p)
             ctx.withOpacity(p) {
                 if entry.isDismissing {
@@ -114,10 +116,11 @@ public enum DialogPopoverAtom {
         )
         let r = placement.rectPt
         ctx.withLayer(.overlay) {
-            ctx.addSoftShadow(r, radiusPt: 8, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.24))
+            ctx.addSoftShadow(r, radiusPt: 8, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.24), occluderOpaque: true)
             ctx.addLiquidGlass(r, radiusPt: 8)
+            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
             let textY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
-            ctx.drawText(text, xPt: Float(r.minX + 9), yPt: textY, role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: r.width - 18, applyTextScale: true)
+            ctx.drawText(text, xPt: Float(r.minX + 9), yPt: textY, role: .medium, sizePt: fontSize, color: gPrim.color, maxWidthPt: r.width - 18, vibrancy: gPrim.vibrancy, applyTextScale: true)
         }
         return r
     }
@@ -140,11 +143,12 @@ public enum DialogPopoverAtom {
         let rect = CGRect(x: viewportPt.width - w - 18, y: viewportPt.height - h - 18 + slideY, width: w, height: h)
         ctx.withLayer(.overlay) {
             ctx.withOpacity(p) {
-                ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.30))
+                ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.30), occluderOpaque: true)
                 ctx.addLiquidGlass(rect, radiusPt: 12)
+                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
                 ctx.drawSymbol(symbol, centerXPt: Float(rect.minX + 18), centerYPt: Float(rect.midY), pointSize: 13.5, role: .semibold, color: ctx.palette.accent)
                 let textY = ctx.centeredTextOriginY(centerYPt: rect.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
-                ctx.drawText(title, xPt: Float(rect.minX + 34), yPt: textY, role: .medium, sizePt: fontSize, color: ctx.palette.textPrimary, maxWidthPt: w - 44, applyTextScale: true)
+                ctx.drawText(title, xPt: Float(rect.minX + 34), yPt: textY, role: .medium, sizePt: fontSize, color: gPrim.color, maxWidthPt: w - 44, vibrancy: gPrim.vibrancy, applyTextScale: true)
             }
         }
         return rect

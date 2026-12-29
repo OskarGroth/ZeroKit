@@ -547,7 +547,7 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
             ].map { root.appendingPathComponent($0) }
-        case "SliderAtom", "ToggleAtom":
+        case "SliderAtom", "ToggleAtom", "SplitView":
             let root = repoRootURL()
             return [
                 "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",

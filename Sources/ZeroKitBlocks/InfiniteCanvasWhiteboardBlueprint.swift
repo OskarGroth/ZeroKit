@@ -1942,13 +1942,16 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     }
 
     private func drawFloatingHUD(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?, focusedID: String?, isLight: Bool) {
-        let hudInk = ctx.palette.textPrimary
-        let hudSubInk = ctx.palette.textSecondary
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: isLight)
+        let gSec = GlyphVibrancy.glassSecondary(isLightMode: isLight)
+        let accentInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
+        let hudInk = gPrim.color
+        let hudSubInk = gSec.color
         let hoverFill = isLight ? SIMD4<Float>(0.0, 0.0, 0.0, 0.07) : SIMD4<Float>(1.0, 1.0, 1.0, 0.12)
 
         // A. Bottom-Center Floating Liquid Glass Tool Dock (tldraw-style)
         let dock = dockRect(in: boundsPt)
-        ctx.addSoftShadow(dock, radiusPt: 24, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, isLight ? 0.16 : 0.36), clipPt: boundsPt, layer: .overlay)
+        ctx.addSoftShadow(dock, radiusPt: 24, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, isLight ? 0.16 : 0.36), occluderOpaque: true, clipPt: boundsPt, layer: .overlay)
         ctx.addLiquidGlass(dock, radiusPt: 24, clipPt: boundsPt, layer: .overlay)
 
         let tools = Tool.allCases
@@ -1960,19 +1963,19 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             let isHov = (hoveredID == btnID)
             let isFoc = (focusedID == btnID)
             if isSel {
-                ctx.addRect(btnRect, radiusPt: 19, fill: ctx.palette.accent, border: isFoc ? SIMD4(1, 1, 1, 0.9) : .zero, borderWidthPt: isFoc ? 1.5 : 0, clipPt: dock, layer: .overlay)
+                ctx.addRect(btnRect, radiusPt: 19, fill: ctx.palette.accent, border: isFoc ? accentInk : .zero, borderWidthPt: isFoc ? 1.5 : 0, clipPt: dock, layer: .overlay)
             } else if isHov || isFoc {
                 ctx.addRect(btnRect, radiusPt: 19, fill: hoverFill, border: isFoc ? ctx.palette.accent : .zero, borderWidthPt: isFoc ? 1.5 : 0, clipPt: dock, layer: .overlay)
             }
-            let iconCol: SIMD4<Float> = isSel ? SIMD4(1, 1, 1, 1) : hudInk
-            ctx.drawSymbol(tool.symbol, centerXPt: Float(btnRect.midX), centerYPt: Float(btnRect.minY + 14), pointSize: 13.5, role: .medium, color: iconCol, clipPt: dock, layer: .overlay)
+            let iconCol: SIMD4<Float> = isSel ? accentInk : hudInk
+            ctx.drawSymbol(tool.symbol, centerXPt: Float(btnRect.midX), centerYPt: Float(btnRect.minY + 14), pointSize: 13.5, role: .medium, color: iconCol, clipPt: dock, layer: .overlay, vibrancy: isSel ? .none : gPrim.vibrancy)
             drawCenteredLabel(
                 "\(tool.title) \(tool.shortcutKey)",
                 in: btnRect,
                 yPt: btnRect.minY + 23,
                 role: .medium,
                 sizePt: 8.5,
-                color: isSel ? SIMD4(1, 1, 1, 0.94) : hudSubInk,
+                color: isSel ? SIMD4(accentInk.x, accentInk.y, accentInk.z, accentInk.w * 0.94) : hudSubInk,
                 clipPt: dock,
                 into: ctx
             )
@@ -1989,7 +1992,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
 
         // B. Top-Right Floating Liquid Glass Style & Action Bar (adapts cleanly on compact phone widths!)
         let bar = styleBarRect(in: boundsPt)
-        ctx.addSoftShadow(bar, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
+        ctx.addSoftShadow(bar, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), occluderOpaque: true, clipPt: boundsPt, layer: .overlay)
         ctx.addLiquidGlass(bar, radiusPt: 20, clipPt: boundsPt, layer: .overlay)
 
         var x = bar.minX + 12
@@ -2010,7 +2013,8 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 let r = CGRect(x: x, y: bar.midY - 12, width: 42, height: 24)
                 let isSel = (activeFillStyle == style)
                 ctx.addRect(r, radiusPt: 12, fill: isSel ? ctx.palette.accent : (hoveredID == fid ? hoverFill : SIMD4(0, 0, 0, 0)), clipPt: bar, layer: .overlay)
-                drawCenteredLabel(style.label, in: r, yPt: r.minY + 6, role: .medium, sizePt: 10.5, color: isSel ? SIMD4(1, 1, 1, 1) : hudInk, clipPt: bar, into: ctx)
+                let fillY = CGFloat(ctx.centeredTextOriginY(text: style.label, centerYPt: r.midY, role: .medium, sizePt: 10.5, applyTextScale: false))
+                drawCenteredLabel(style.label, in: r, yPt: fillY, role: .medium, sizePt: 10.5, color: isSel ? accentInk : hudInk, clipPt: bar, into: ctx)
                 ctx.registerHit(HitRegion(id: fid, rectPt: r, clipRectPt: bar, zOrder: 80, role: .button, label: "\(style.label) Fill Style", isSelected: isSel))
                 x += 44
             }
@@ -2034,7 +2038,8 @@ public final class InfiniteCanvasWhiteboardBlueprint {
         let stressRect = CGRect(x: x + 2, y: bar.midY - 12, width: 52, height: 24)
         if stressRect.maxX <= bar.maxX - 6 {
             ctx.addRect(stressRect, radiusPt: 12, fill: hoveredID == "wb_stress_500" ? ctx.palette.accent : SIMD4(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, isLight ? 0.16 : 0.24), clipPt: bar, layer: .overlay)
-            drawCenteredLabel("+500", in: stressRect, yPt: stressRect.minY + 6, role: .semibold, sizePt: 10.5, color: hoveredID == "wb_stress_500" ? SIMD4(1, 1, 1, 1) : (isLight ? ctx.palette.accent : hudInk), clipPt: bar, into: ctx)
+            let stressY = CGFloat(ctx.centeredTextOriginY(text: "+500", centerYPt: stressRect.midY, role: .semibold, sizePt: 10.5, applyTextScale: false))
+            drawCenteredLabel("+500", in: stressRect, yPt: stressY, role: .semibold, sizePt: 10.5, color: hoveredID == "wb_stress_500" ? accentInk : (isLight ? ctx.palette.accent : hudInk), clipPt: bar, into: ctx)
             ctx.registerHit(HitRegion(id: "wb_stress_500", rectPt: stressRect, clipRectPt: bar, zOrder: 80, role: .button, label: "Spawn 500 Shapes Stress Test"))
         }
 
@@ -2044,14 +2049,16 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 ? SIMD4(0.95, 0.34, 0.62, 1.0)
                 : (hoveredID == "wb_toggle_gpu" ? hoverFill : SIMD4(0.5, 0.5, 0.56, isLight ? 0.14 : 0.20))
             ctx.addRect(gpuRect, radiusPt: 12, fill: gpuFill, clipPt: bar, layer: .overlay)
-            drawCenteredLabel("GPU", in: gpuRect, yPt: gpuRect.minY + 6, role: .semibold, sizePt: 10.5, color: gpuBackdropEnabled ? SIMD4(1, 1, 1, 1) : hudInk, clipPt: bar, into: ctx)
+            let gpuInk = gpuBackdropEnabled ? Theme.filledForeground(on: gpuFill, increaseContrast: ctx.increaseContrast) : hudInk
+            let gpuY = CGFloat(ctx.centeredTextOriginY(text: "GPU", centerYPt: gpuRect.midY, role: .semibold, sizePt: 10.5, applyTextScale: false))
+            drawCenteredLabel("GPU", in: gpuRect, yPt: gpuY, role: .semibold, sizePt: 10.5, color: gpuInk, clipPt: bar, into: ctx)
             ctx.registerHit(HitRegion(id: "wb_toggle_gpu", rectPt: gpuRect, clipRectPt: bar, zOrder: 80, role: .toggle, label: "Live GPU Compute Backdrop", isSelected: gpuBackdropEnabled))
         }
 
         // C. Bottom-Left Zoom + Viewport Culling Telemetry Pill (desktop/iPad widths >= 860pt so it never overlaps dock!)
         if showsZoomPill {
             let zp = zoomPillRect(in: boundsPt)
-            ctx.addSoftShadow(zp, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), clipPt: boundsPt, layer: .overlay)
+            ctx.addSoftShadow(zp, radiusPt: 20, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.30), occluderOpaque: true, clipPt: boundsPt, layer: .overlay)
             ctx.addLiquidGlass(zp, radiusPt: 20, clipPt: boundsPt, layer: .overlay)
 
             let zoomBtns: [(id: String, text: String, w: CGFloat, label: String)] = [
@@ -2066,18 +2073,20 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                 if hoveredID == zb.id {
                     ctx.addRect(r, radiusPt: 12, fill: hoverFill, clipPt: zp, layer: .overlay)
                 }
-                drawCenteredLabel(zb.text, in: r, yPt: r.minY + 5.5, role: .semibold, sizePt: 11, color: hudInk, clipPt: zp, into: ctx)
+                let zbY = CGFloat(ctx.centeredTextOriginY(text: zb.text, centerYPt: r.midY, role: .semibold, sizePt: 11, applyTextScale: false))
+                drawCenteredLabel(zb.text, in: r, yPt: zbY, role: .semibold, sizePt: 11, color: hudInk, clipPt: zp, into: ctx)
                 ctx.registerHit(HitRegion(id: zb.id, rectPt: r, clipRectPt: zp, zOrder: 80, role: .button, label: zb.label))
                 zx += zb.w + 2
             }
             let cullText = "\(lastVisibleCount)/\(lastTotalCount) vis"
-            ctx.drawText(cullText, xPt: Float(zx + 6), yPt: Float(zp.midY - 6), role: .mono, sizePt: 10, color: hudSubInk, maxWidthPt: max(40, zp.maxX - zx - 10), clipPt: zp, layer: .overlay)
+            let cullY = ctx.centeredTextOriginY(text: cullText, centerYPt: zp.midY, role: .mono, sizePt: 10, applyTextScale: false)
+            ctx.drawText(cullText, xPt: Float(zx + 6), yPt: cullY, role: .mono, sizePt: 10, color: hudSubInk, maxWidthPt: max(40, zp.maxX - zx - 10), clipPt: zp, layer: .overlay, vibrancy: gSec.vibrancy)
         }
 
         // D. Bottom-Right Interactive Liquid Glass Minimap (desktop / iPad viewports >= 860pt; frozen transform during drag!)
         if showsMinimap {
             let mm = minimapRect(in: boundsPt)
-            ctx.addSoftShadow(mm, radiusPt: 14, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.34), clipPt: boundsPt, layer: .overlay)
+            ctx.addSoftShadow(mm, radiusPt: 14, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, isLight ? 0.14 : 0.34), occluderOpaque: true, clipPt: boundsPt, layer: .overlay)
             ctx.addLiquidGlass(mm, radiusPt: 14, clipPt: boundsPt, layer: .overlay)
             let inner = mm.insetBy(dx: 8, dy: 8)
             let worldB = frozenMinimapWorldBounds ?? computeBoardWorldBounds()

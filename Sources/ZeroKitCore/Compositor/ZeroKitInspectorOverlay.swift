@@ -267,7 +267,7 @@ public final class InspectorOverlay {
         let hudTint = pal.isLight
             ? SIMD4<Float>(0.98, 0.98, 0.985, 0.88)
             : SIMD4<Float>(0.145, 0.145, 0.153, 0.88)
-        ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, pal.isLight ? 0.18 : 0.46), layer: .overlay)
+        ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, pal.isLight ? 0.18 : 0.46), occluderOpaque: true, layer: .overlay)
         ctx.addLiquidGlass(card, radiusPt: r, tint: hudTint, strength: ctx.themeGlassStrength(1.0), layer: .overlay)
         // Full-card hit shield prevents clicks on HUD text/background from bleeding through to underlying app controls
         ctx.registerHit(HitRegion(id: "zk_insp_backdrop", rectPt: card, zOrder: hudBaseZ, role: .group, label: "ZeroKit Inspector Panel"))

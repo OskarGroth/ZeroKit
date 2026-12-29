@@ -27,6 +27,7 @@ public final class SplitView {
     public var split = SplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
     public var history = UndoStack(initial: InspectorState())
     public let shortcuts = ShortcutRouter()
+    public let controlState = ControlStateStore()
 
     private var sliderRects: [String: CGRect] = [:]
     private var draggingSliderKey: String? = nil
@@ -80,7 +81,9 @@ public final class SplitView {
 
     @discardableResult
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
-        split.step(dt: dt, reduceMotion: reduceMotion)
+        let splitActive = split.step(dt: dt, reduceMotion: reduceMotion)
+        let ctrlActive = controlState.step(dt: dt, reduceMotion: reduceMotion)
+        return splitActive || ctrlActive
     }
 
     @discardableResult
@@ -163,13 +166,21 @@ public final class SplitView {
                 let vw = ctx.atlas.measureWidth(text: valStr, role: .monoMedium, sizePt: 11)
                 ctx.drawText(valStr, xPt: Float(lead.maxX - 14 - vw), yPt: Float(y), role: .monoMedium, sizePt: 11, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
 
-                let track = CGRect(x: lead.minX + 14, y: y + 20, width: max(20, lead.width - 28), height: 4)
+                let track = CGRect(x: lead.minX + 14, y: y + 14, width: max(20, lead.width - 28), height: 18)
                 sliderRects[item.key] = track
-                ctx.addRect(track, radiusPt: 2, fill: ctx.palette.surfaceSubtle, clipPt: lead, layer: .baseChrome)
-                ctx.addRect(CGRect(x: track.minX, y: track.minY, width: track.width * CGFloat(item.value), height: 4), radiusPt: 2, fill: ctx.palette.accent, clipPt: lead, layer: .baseChrome)
-                let kx = track.minX + track.width * CGFloat(item.value)
-                ctx.addRect(CGRect(x: kx - 7, y: track.midY - 7, width: 14, height: 14), radiusPt: 7, fill: SIMD4(1, 1, 1, 1), border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: lead, layer: .baseChrome)
-                ctx.registerHit(HitRegion(id: "inspector_slider_\(item.key)", rectPt: track.insetBy(dx: -4, dy: -8), clipRectPt: lead, zOrder: 30, role: .slider, label: item.title, value: valStr))
+                let sliderID = "inspector_slider_\(item.key)"
+                _ = MacOSControls.drawSlider(
+                    into: ctx,
+                    id: sliderID,
+                    rect: track,
+                    value: item.value,
+                    label: item.title,
+                    isDragging: draggingSliderKey == item.key,
+                    state: controlState,
+                    clipPt: lead,
+                    layer: .baseChrome,
+                    zOrder: 30
+                )
                 y += 46
             }
 
@@ -182,7 +193,8 @@ public final class SplitView {
                 let bw = ctx.atlas.measureWidth(text: badge, role: .monoMedium, sizePt: 10.5)
                 let br = CGRect(x: lead.maxX - 14 - bw - 10, y: sy - 2, width: bw + 10, height: 18)
                 ctx.addRect(br, radiusPt: 5, fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.5, clipPt: lead, layer: .baseChrome)
-                ctx.drawText(badge, xPt: Float(br.minX + 5), yPt: Float(br.minY + 3), role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
+                let badgeY = ctx.centeredTextOriginY(text: badge, centerYPt: br.midY, role: .monoMedium, sizePt: 10.5, applyTextScale: false)
+                ctx.drawText(badge, xPt: Float(br.minX + 5), yPt: badgeY, role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
                 sy += 24
             }
         }
