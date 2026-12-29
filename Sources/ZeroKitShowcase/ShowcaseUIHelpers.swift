@@ -5,6 +5,14 @@ import ZeroKitUI
 import simd
 
 /// Showcase-only benchmark & historical UI helper extensions (kept out of `ZeroKitCore` and `ZeroKitUI`).
+public enum ShowcaseButtonStyle: Sendable {
+    case primary
+    case subtle
+    case glass
+    case pill
+    case accent
+}
+
 public extension RenderContext {
     /// Showcase-only Mode 9 ray-traced 3D crystal glass sphere (rendered by `ShowcaseShaders.swift`).
     func addCrystalSphere3D(
@@ -33,7 +41,7 @@ public extension RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: SIMD4<Float>(1, 1, 1, 0.45),
             params0: SIMD4<Float>(radPx, 1.0 * scale, 9.0, max(0, min(1, opacity))),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, isHovered ? 1.0 : 0.0, time, scale),
             params2: SIMD4<Float>(max(0, min(1, morph3D)), orbitYaw, orbitPitch, reduceTransparency ? 1.0 : 0.0),
             params3: SIMD4<Float>(spinAngle, materialTag, 0, 0),
             params4: .zero
@@ -62,7 +70,7 @@ public extension RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: .zero,
             params0: SIMD4<Float>(radiusPt * scale, 0, 8.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, 3.0, 1.0, 0)
         )
         appendUIInstance(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
@@ -123,7 +131,7 @@ public extension RenderContext {
         rect: CGRect,
         label: String,
         symbol: String? = nil,
-        style: ControlButtonStyle = .subtle,
+        style: ShowcaseButtonStyle = .subtle,
         isSelected: Bool = false,
         isHovered: Bool = false,
         isFocused: Bool = false,

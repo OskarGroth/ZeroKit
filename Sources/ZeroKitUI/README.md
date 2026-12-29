@@ -5,7 +5,7 @@
 In Base UI + shadcn/ui terms:
 - **`ZeroKitCore/Behaviors`** = headless primitives & state machines *(Base UI)*
 - **`ZeroKitUI/Components`** = reusable UI controls & window chrome *(shadcn `components/ui`)*
-- **`ZeroKitUI/Blocks`** = full-feature screen modules *(shadcn `blocks`)*
+- **`Sources/ZeroKitBlocks/`** = 16 copy-and-own full-feature screen modules *(shadcn `blocks`, internal target — copied via `zerokit add` / `zerokit init`, NOT exported by `import ZeroKitUI`)*
 
 Use it either way:
 
@@ -28,7 +28,7 @@ Use it either way:
 | 8 | **Combobox** | `combobox`, `select` | `Components/Controls/ComboboxAtom.swift` | Searchable Liquid Glass combobox with fuzzy search, scrollable results, and IME (`ComboboxBehavior`). |
 | 9 | **Programmable Material** | `material`, `materials`, `vibrancy` | `Components/Controls/MaterialAtom.swift` | Programmable optical `SurfaceMaterial` recipes (`NSVisualEffectView`, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing. |
 
-*(Shared composable helpers in `Components/Controls/`: `ZeroKitComponents.swift`, stateless immediate-mode `MacOSControls.draw*` + `MacOSControls.SpringStateStore` with popover-safe `LiftLayer` lenses in `MacOSControls.swift`, and `UIPrimitives.swift`.)*
+*(Shared helpers in `Components/Controls/`: unified `ControlStateStore` + `LayoutScope` in `ControlStateStore.swift`, stateless immediate-mode `MacOSControls.draw*` with popover-safe `LiftLayer` lenses in `MacOSControls.swift`, and `ctx.textEditor` / `ctx.badge` in `UIPrimitives.swift`.)*
 
 ### Window & Navigation Chrome (`Components/Chrome/`)
 
@@ -40,33 +40,31 @@ Use it either way:
 | 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration. |
 | 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag, double-click reset, and coalesced undo/redo. |
 
-## 16 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Blocks/`)
+## 16 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
 
 Full-feature screen modules you can copy into an app (`swift run zerokit add <slug> <DestDir>`) or scaffold directly (`swift run zerokit init MyApp ./MyApp --block <slug>`):
 
 | # | Block | Slug | Path | What It Gives You |
 |---|---|---|---|---|
-| 1 | **Masonry + Hero Lightbox** | `masonry` | `Blocks/MasonryHeroLightboxBlueprint.swift` | Zero-allocation `MasonryLayout` O(log N + K) waterfall grid + 120 Hz shared-element card-to-lightbox morph + `OverlayManager` modal dismiss. |
-| 2 | **Native Inspector Form** | `inspector` | `Blocks/NativeInspectorFormBlueprint.swift` | `FlexLayout` grouped macOS/iOS inspector card with toggles, segmented control, and Mode 11 analytical GPU `addArc` + `addSparkline` gauges. |
-| 3 | **100k Streaming List** | `streaming-list` | `Blocks/StreamingList100kBlueprint.swift` | `VirtualListLayout` O(log N) 100,000-row virtualized list with Apple rubber-band scroll physics and top scroll-edge glass pocket. |
-| 4 | **Marquee Selectable Grid** | `marquee-grid` | `Blocks/MarqueeSelectableGridBlueprint.swift` | Multi-select photo/file grid with rubber-band drag marquee (`SelectionModel`), `⌘A` / `Shift`-click range selection, and keyboard focus. |
-| 5 | **Infinite Canvas Node Graph** | `node-graph` | `Blocks/InfiniteCanvasNodeGraphBlueprint.swift` | Zoomable/pannable node editor (`CanvasCamera`) with Mode 11 analytical GPU Cubic Bezier wires, port wiring, and drag selection. |
-| 6 | **Infinite Canvas Whiteboard** | `whiteboard` | `Blocks/InfiniteCanvasWhiteboardBlueprint.swift` | tldraw-style infinite canvas with Select/Hand/Rect/Ellipse/Sticky/Arrow/Ink tools, magnetic smart alignment guides (`SnapEngine`), inline text editing, minimap, and JSON export. |
-| 7 | **Large Text Editor** | `editor` | `Blocks/LargeTextEditorBlueprint.swift` | 100k-line piece-table text editor (`TextBuffer`) with grapheme-cluster editing, CJK IME support, `⌘F` find bar, right-click menu, and virtualized viewport rendering. |
-| 8 | **Virtual Data Table** | `data-table` | `Blocks/DataTableVirtualBlueprint.swift` | 100,000-row sortable, filterable, multi-selectable virtualized table with sticky Liquid Glass header, column resizing, and keyboard navigation. |
-| 9 | **Settings Window & Themes** | `settings` | `Blocks/SettingsWindowBlueprint.swift` | macOS 27 System Settings layout with live 12-preset `Theme` switcher, Liquid Glass tint slider synced to macOS settings, and unified capsule controls. |
-| 10 | **Kanban Board** | `kanban` | `Blocks/KanbanBoardBlueprint.swift` | Multi-column drag-and-drop Kanban workspace with 120 Hz spring choreography, floating Liquid Glass dragged card, undo/redo (`UndoStack`), and horizontal scroll zone. |
-| 11 | **Form Controls Gallery** | `form-controls` | `Blocks/FormControlsBlueprint.swift` | Unified macOS 27 capsule toggles, sliders with Liquid Glass `LiftLayer` lenses, push buttons, segmented controls, pop-up menus, and grouped form cards. |
-| 12 | **Components & Typography Gallery** | `components` | `Blocks/ComponentsGalleryBlueprint.swift` | Full `Components` gallery (`Button`, `Switch`, `Slider`, `Segmented`, `PopUp`, `TextField`, `Disclosure`) + SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText` links, and multi-tone SF Symbols. |
-| 13 | **Programmable Material Studio** | `material-studio` | `Blocks/MaterialStudioBlueprint.swift` | Unboxed `NSVisualEffectView`, Control Center nested dual-rim modules, and refractive Liquid Glass driven by `SurfaceMaterial` (Mode 12 GPU + `CABackdropLayer`). |
-| 14 | **100k Real-Time Trading Chart** | `trading-chart` | `Blocks/TradingChartBlueprint.swift` | 100,000 OHLCV candles with 2-level exact min/max mip decimation (`SeriesDecimator`), GPU-instanced candles/volume, Mode 11 EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip. |
-| 15 | **Living Diff Viewer** | `diff-viewer` | `Blocks/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
-| 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Blocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
+| 1 | **Masonry + Hero Lightbox** | `masonry` | `Sources/ZeroKitBlocks/MasonryHeroLightboxBlueprint.swift` | Zero-allocation `MasonryLayout` O(log N + K) waterfall grid + 120 Hz shared-element card-to-lightbox morph + `OverlayManager` modal dismiss. |
+| 2 | **Native Inspector Form** | `inspector` | `Sources/ZeroKitBlocks/NativeInspectorFormBlueprint.swift` | `FlexLayout` grouped macOS/iOS inspector card with toggles, segmented control, and Mode 11 analytical GPU `addArc` + `addSparkline` gauges. |
+| 3 | **100k Streaming List** | `streaming-list` | `Sources/ZeroKitBlocks/StreamingList100kBlueprint.swift` | `VirtualListLayout` O(log N) 100,000-row virtualized list with Apple rubber-band scroll physics and top scroll-edge glass pocket. |
+| 4 | **Marquee Selectable Grid** | `marquee-grid` | `Sources/ZeroKitBlocks/MarqueeSelectableGridBlueprint.swift` | Multi-select photo/file grid with rubber-band drag marquee (`SelectionModel`), `⌘A` / `Shift`-click range selection, and keyboard focus. |
+| 5 | **Infinite Canvas Node Graph** | `node-graph` | `Sources/ZeroKitBlocks/InfiniteCanvasNodeGraphBlueprint.swift` | Zoomable/pannable node editor (`CanvasCamera`) with Mode 11 analytical GPU Cubic Bezier wires, port wiring, and drag selection. |
+| 6 | **Infinite Canvas Whiteboard** | `whiteboard` | `Sources/ZeroKitBlocks/InfiniteCanvasWhiteboardBlueprint.swift` | tldraw-style infinite canvas with Select/Hand/Rect/Ellipse/Sticky/Arrow/Ink tools, magnetic smart alignment guides (`SnapEngine`), inline text editing, minimap, and JSON export. |
+| 7 | **Large Text Editor** | `editor` | `Sources/ZeroKitBlocks/LargeTextEditorBlueprint.swift` | 100k-line piece-table text editor (`TextBuffer`) with grapheme-cluster editing, CJK IME support, `⌘F` find bar, right-click menu, and virtualized viewport rendering. |
+| 8 | **Virtual Data Table** | `data-table` | `Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift` | 100,000-row sortable, filterable, multi-selectable virtualized table with sticky Liquid Glass header, column resizing, and keyboard navigation. |
+| 9 | **Settings Window & Themes** | `settings` | `Sources/ZeroKitBlocks/SettingsWindowBlueprint.swift` | macOS 27 System Settings layout with live 12-preset `Theme` switcher, Liquid Glass tint slider synced to macOS settings, and unified capsule controls. |
+| 10 | **Kanban Board** | `kanban` | `Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift` | Multi-column drag-and-drop Kanban workspace with 120 Hz spring choreography, floating Liquid Glass dragged card, undo/redo (`UndoStack`), and horizontal scroll zone. |
+| 11 | **Form Controls Gallery** | `form-controls` | `Sources/ZeroKitBlocks/FormControlsBlueprint.swift` | Unified macOS 27 capsule toggles, sliders with Liquid Glass `LiftLayer` lenses, push buttons, segmented controls, pop-up menus, and grouped form cards. |
+| 12 | **Components & Typography Gallery** | `components` | `Sources/ZeroKitBlocks/ComponentsGalleryBlueprint.swift` | Full canonical Atoms gallery (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `MacOSControls.drawPopUpButton`, `TextInputAtom`, `DisclosureAtom`) + SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText` links, and multi-tone SF Symbols. |
+| 13 | **Programmable Material Studio** | `material-studio` | `Sources/ZeroKitBlocks/MaterialStudioBlueprint.swift` | Unboxed `NSVisualEffectView`, Control Center nested dual-rim modules, and refractive Liquid Glass driven by `SurfaceMaterial` (Mode 12 GPU + `CABackdropLayer`). |
+| 14 | **100k Real-Time Trading Chart** | `trading-chart` | `Sources/ZeroKitBlocks/TradingChartBlueprint.swift` | 100,000 OHLCV candles with 2-level exact min/max mip decimation (`SeriesDecimator`), GPU-instanced candles/volume, Mode 11 EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip. |
+| 15 | **Living Diff Viewer** | `diff-viewer` | `Sources/ZeroKitBlocks/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
+| 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 
-## Large Reference Engines
+## Streaming Utilities
 
-| Engine | Path | What It Gives You |
+| Utility | Path | What It Gives You |
 |---|---|---|
-| **120 Hz Streaming Transcript** | `StreamingTranscript/StreamingTranscriptRecipe.swift` | Zero-drift (`0.0 pt`) scroll-anchored streaming Markdown + tool-call + interactive diff transcript (`StreamingTranscriptLab`) + `MarkdownStreamingSplitter`. |
-| **100 MB Zero-Copy Markdown** | `Markdown100MB/Markdown100MBRecipe.swift` | Read-only `mmap` + `O(N/256)` prefix-sum chunk virtualizer for huge Markdown corpora with zero blank frames (`MobileMarkdown100MBLab`). |
-| **36.5k-Event Calendar** | `Calendar36k/Calendar36kRecipe.swift` | Continuous pan & `1D ↔ 14D` zoom 365-day / 12-calendar GPU schedule canvas with overlap lane layout and drag-to-reschedule (`Calendar36kLab`). |
+| **Streaming Markdown Splitter** | `StreamingTranscript/MarkdownStreamingSplitter.swift` | Zero-flicker incremental streaming Markdown block splitter (fences, tables, CRLF fallback). |

@@ -411,7 +411,33 @@ public enum BackdropStyle: Float, CaseIterable, Sendable {
     case vividPrism = 3
 }
 
-public struct BackdropUniformsGPU {
+/// High-level semantic backdrop configuration for `RenderContext.backdrop`.
+///
+/// Replaces raw GPU uniform structs in public API; `RenderContext.finishScene()` packs this
+/// into `@_spi(ZeroKitGPU) BackdropUniformsGPU` with viewport resolution, time, and light mode.
+public struct BackdropConfig: Equatable, Sendable {
+    public var style: BackdropStyle
+    public var intensity: Float
+    public var baseColor: SIMD4<Float>
+    public var accentA: SIMD4<Float>
+    public var accentB: SIMD4<Float>
+
+    public init(
+        style: BackdropStyle = .contours,
+        intensity: Float = 1.0,
+        baseColor: SIMD4<Float> = SIMD4<Float>(0.045, 0.048, 0.058, 1.0),
+        accentA: SIMD4<Float> = SIMD4<Float>(0.16, 0.34, 0.62, 1.0),
+        accentB: SIMD4<Float> = SIMD4<Float>(0.42, 0.22, 0.58, 1.0)
+    ) {
+        self.style = style
+        self.intensity = intensity
+        self.baseColor = baseColor
+        self.accentA = accentA
+        self.accentB = accentB
+    }
+}
+
+@_spi(ZeroKitGPU) public struct BackdropUniformsGPU {
     public var resolution: SIMD2<Float> = .zero
     public var time: Float = 0
     public var lightMode: Float = 0
@@ -1268,7 +1294,8 @@ public struct RenderScene {
     public let isLightMode: Bool
     public let styleAuxParams: SIMD2<Float>
     public var allowFastSolidUIPath: Bool
-    public let backdrop: BackdropUniformsGPU
+    public let backdropConfig: BackdropConfig
+    @_spi(ZeroKitGPU) public let backdrop: BackdropUniformsGPU
     public let aurora: AuroraBackgroundState
     public let clearColor: SIMD4<Float>
     @_spi(ZeroKitGPU) public private(set) var layerUI: [[UIInstanceGPU]]

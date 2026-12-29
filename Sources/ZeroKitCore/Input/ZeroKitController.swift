@@ -114,6 +114,11 @@ public protocol ZeroKitSceneController: AnyObject {
     /// Optional VoiceOver adjustable increment/decrement handlers (`AXRole.slider`, `AXRole.carousel`).
     func handleAccessibilityIncrement(id: String)
     func handleAccessibilityDecrement(id: String)
+
+    /// Optional multi-field `TextFieldGroup` hosted by this scene.
+    /// When non-nil, macOS (`ZeroKitMacSceneControllerAdapter`) automatically wires IME,
+    /// Tab/Shift-Tab focus routing, per-field VoiceOver text queries, and secure redaction.
+    var textFieldGroup: TextFieldGroup? { get }
 }
 
 public extension ZeroKitSceneController {
@@ -164,4 +169,5 @@ public extension ZeroKitSceneController {
     var modalMinZOrder: Int? { nil }
     func handleAccessibilityIncrement(id: String) {}
     func handleAccessibilityDecrement(id: String) {}
+    var textFieldGroup: TextFieldGroup? { nil }
 }

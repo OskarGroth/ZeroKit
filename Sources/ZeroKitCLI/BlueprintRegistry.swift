@@ -51,7 +51,11 @@ extension ZeroKitCLI {
         manifestURL: URL? = nil,
         manifest: ZeroKitManifest? = nil
     ) -> (regularFiles: [URL], unsupportedError: String?) {
-        guard let legacyNames = chromeCatalog[name]?.legacyNames else { return ([], nil) }
+        var legacyNames = chromeCatalog[name]?.legacyNames ?? []
+        if name == "ComponentsGalleryBlueprint" || name == "ControlStateStore" {
+            legacyNames.append("ZeroKitComponents")
+        }
+        guard !legacyNames.isEmpty else { return ([], nil) }
         var candidates: [URL] = []
         var seenPaths = Set<String>()
 
@@ -61,7 +65,7 @@ extension ZeroKitCLI {
             candidates.append(url)
         }
 
-        for legacy in legacyNames where legacy.hasSuffix("Blueprint") {
+        for legacy in legacyNames where legacy.hasSuffix("Blueprint") || legacy == "ZeroKitComponents" {
             appendCandidate(destDir.appendingPathComponent("\(legacy).swift"))
         }
 
@@ -256,7 +260,7 @@ extension ZeroKitCLI {
     ]
 
     static func discoverBlocks() -> [(name: String, url: URL, meta: BlueprintMeta)] {
-        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Blocks")
+        let dir = repoRootURL().appendingPathComponent("Sources/ZeroKitBlocks")
         guard let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
             return []
         }
@@ -532,7 +536,17 @@ extension ZeroKitCLI {
     static func companionSources(forBlueprintName name: String) -> [URL] {
         switch name {
         case "ComponentsGalleryBlueprint":
-            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")]
+            let root = repoRootURL()
+            return [
+                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
+                "Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/ToggleAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/SliderAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/ChoiceGroupAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/DisclosureAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
+                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
+            ].map { root.appendingPathComponent($0) }
         default:
             return []
         }
@@ -948,9 +962,12 @@ extension ZeroKitCLI {
         } else if let bp = resolveBlueprint(query: args[0], in: list) {
             upstreamURL = bp.url
             upstreamFilename = bp.meta.filename
-        } else if args[0].lowercased() == "zerokitcomponents" || args[0].lowercased() == "zerokitcomponents.swift" {
-            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ZeroKitComponents.swift")
-            upstreamFilename = "ZeroKitComponents.swift"
+        } else if args[0].lowercased() == "controlstatestore" || args[0].lowercased() == "controlstatestore.swift" {
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift")
+            upstreamFilename = "ControlStateStore.swift"
+        } else if args[0].lowercased() == "macoscontrols" || args[0].lowercased() == "macoscontrols.swift" {
+            upstreamURL = repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/MacOSControls.swift")
+            upstreamFilename = "MacOSControls.swift"
         } else {
             fputs("Component or block '\(args[0])' not found. Run `swift run zerokit components list` or `swift run zerokit blocks list`.\n", stderr)
             return 2

@@ -191,7 +191,7 @@ struct ZeroKitCLI {
     private static func isZeroKitRepoRoot(_ url: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: url.appendingPathComponent("Package.swift").path)
-            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitUI/Blocks").path)
+            && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitBlocks").path)
             && fm.fileExists(atPath: url.appendingPathComponent("Sources/ZeroKitUI/Components").path)
     }
 
@@ -329,7 +329,7 @@ struct ZeroKitCLI {
             detail: "\(comps.count) pure-ZeroKitCore components available (\(controlCount) controls, \(chromeCount) chrome)"
         ))
 
-        let blockDir = root.appendingPathComponent("Sources/ZeroKitUI/Blocks")
+        let blockDir = root.appendingPathComponent("Sources/ZeroKitBlocks")
         let blockFiles = (try? FileManager.default.contentsOfDirectory(atPath: blockDir.path))?.filter { $0.hasSuffix(".swift") }.sorted() ?? []
         checks.append(DoctorCheck(
             name: "blocks_registry",

@@ -6,6 +6,7 @@ import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 import ZeroKitTestKit
 
 @MainActor
@@ -464,7 +465,7 @@ final class SuperspaceUpstreamTests: XCTestCase {
         // Secure drawTextField masks both rendered text and HitRegion accessibility value
         let secretEditor = TextEditorState(text: "hunter2")
         let harness = try TestHarness(viewportPt: CGSize(width: 400, height: 120), scale: 2.0) { ctx, _, hovered, focused, _ in
-            Components.drawTextField(
+            TextInputAtom.draw(
                 into: ctx,
                 id: "sec_pin",
                 editor: secretEditor,

@@ -193,7 +193,7 @@ public extension RenderContext {
             tintColor: .zero,
             params0: SIMD4<Float>(0, 0, 0, opacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
-            params2: SIMD4<Float>(4.0, 1.0, 0, backdrop.time),
+            params2: SIMD4<Float>(4.0, 1.0, 0, time),
             params3: SIMD4<Float>(0, reflectionFade, nearestSampling ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(0, invert1Bit ? 1.0 : 0.0, 0, 0)
         )
@@ -227,7 +227,7 @@ public extension RenderContext {
             tintColor: .zero,
             params0: SIMD4<Float>(0, 0, 0, opacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
-            params2: SIMD4<Float>(5.0, max(0, min(1, morphT)), 0, backdrop.time),
+            params2: SIMD4<Float>(5.0, max(0, min(1, morphT)), 0, time),
             params3: SIMD4<Float>(0, reflectionFade, nearestA ? 1.0 : 0.0, scale),
             params4: SIMD4<Float>(invertB ? 1.0 : 0.0, invertA ? 1.0 : 0.0, nearestB ? 1.0 : 0.0, 0)
         )

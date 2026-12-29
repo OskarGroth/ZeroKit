@@ -369,7 +369,7 @@ public enum ZeroKitAgentInspect {
             if let activeCtx = controller.activeTextInputContext, activeCtx.isSecure || activeCtx.redactInInspector {
                 return true
             }
-            if let tf = controller.textInputDelegate as? ZeroKitTextFieldController, tf.isSecure {
+            if controller.textInputDelegate?.isSecure == true {
                 return true
             }
             if let delegateRegionID = controller.textInputDelegate?.activeTextRegionID,
@@ -609,12 +609,12 @@ public enum ZeroKitAgentInspect {
                     let dx = Float(finiteDouble(act["dx"]) ?? 0)
                     let zoneID = act["zoneID"] as? String ?? ""
                     if abs(dx) > 1e-4 {
-                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: dx, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
-                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
+                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: dx, phase: .began, momentumPhase: [], isPrecise: true, viewportPt: canvas.bounds.size)
+                        controller.handleHorizontalScroll(zoneID: zoneID, deltaX: 0, phase: .ended, momentumPhase: [], isPrecise: true, viewportPt: canvas.bounds.size)
                     }
                     if abs(dy) > 1e-4 || abs(dx) <= 1e-4 {
-                        controller.handleVerticalScroll(deltaY: dy, isPrecise: true, began: true, ended: false, viewportPt: canvas.bounds.size)
-                        controller.handleVerticalScroll(deltaY: 0, isPrecise: true, began: false, ended: true, viewportPt: canvas.bounds.size)
+                        controller.handleVerticalScroll(deltaY: dy, phase: .began, momentumPhase: [], isPrecise: true, viewportPt: canvas.bounds.size)
+                        controller.handleVerticalScroll(deltaY: 0, phase: .ended, momentumPhase: [], isPrecise: true, viewportPt: canvas.bounds.size)
                     }
                     actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     actionLog.append(["op": "scroll", "dx": Double(dx), "dy": Double(dy), "ok": true])

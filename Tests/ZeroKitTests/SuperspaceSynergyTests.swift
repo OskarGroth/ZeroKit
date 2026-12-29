@@ -311,10 +311,10 @@ final class SuperspaceSynergyTests: XCTestCase {
             focusedID: String?,
             pointerPt: CGPoint?
         ) {
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             var y: CGFloat = 20
             for f in group.fields {
-                Components.drawTextField(
+                TextInputAtom.draw(
                     into: ctx,
                     group: group,
                     id: f.id,
@@ -329,16 +329,9 @@ final class SuperspaceSynergyTests: XCTestCase {
             _ = group.handleAction(id: id)
         }
 
-        func handleAccessibilityFocusChanged(to elementID: String?) {
-            group.handleFocusChanged(to: elementID)
-        }
-
-        var activeTextInputContext: ActiveTextInputContext? { group.activeTextInputContext }
-        func readActiveTextEditor() -> TextEditorState? { group.readActiveEditor() }
-        func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) { group.mutateActiveEditor(mutate) }
-        func textEditorContext(forRegionID id: String) -> (state: TextEditorState, ctx: ActiveTextInputContext)? {
-            group.textEditorContext(forRegionID: id)
-        }
+        // Single-line ZeroKitTextInputHosting auto-wiring: activeTextInputContext, read/mutate,
+        // textEditorContext(forRegionID:), and handleAccessibilityFocusChanged all wire automatically!
+        var textFieldGroup: TextFieldGroup? { group }
         func handleTextInputSubmit() { group.submitFocused() }
     }
 

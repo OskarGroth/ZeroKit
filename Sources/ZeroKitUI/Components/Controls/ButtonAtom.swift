@@ -25,6 +25,7 @@ public enum ButtonAtom {
         title: String,
         symbol: String? = nil,
         variant: Variant = .secondary,
+        cornerRadiusPt: Float? = nil,
         rectPt: CGRect,
         isHovered: Bool = false,
         isPressed: Bool = false,
@@ -35,8 +36,9 @@ public enum ButtonAtom {
         zOrder: Int = 25
     ) -> CGRect {
         let pal = ctx.palette
-        let targetLayer = layer ?? ctx.activeLayer
-        let radius = min(Float(rectPt.height) * 0.5, ctx.themeRadius(9))
+        let targetLayer = layer ?? (variant == .glass && ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
+        let defaultR = min(Float(rectPt.height) * 0.5, ctx.themeRadius(9))
+        let radius = cornerRadiusPt.map { ctx.themeRadius($0) } ?? defaultR
         let alphaMul: Float = isDisabled ? 0.45 : 1.0
         let delta: Float = isDisabled ? 0 : (isPressed ? -0.07 : (isHovered ? 0.05 : 0))
 

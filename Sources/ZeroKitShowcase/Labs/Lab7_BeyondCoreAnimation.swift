@@ -648,7 +648,7 @@ public final class BeyondCoreAnimationLab {
     public func buildScene(ctx: RenderContext, rect: CGRect, hoveredID: String?, pointerPt: CGPoint?, device: MTLDevice? = nil) {
         latestPointerPt = pointerPt
         // Calm obsidian/studio backdrop (zero graph-paper grid distracting from motion physics!)
-        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.backdrop.style = .contours
         ctx.backdrop.intensity = 0.55
 
         let pad: CGFloat = 18

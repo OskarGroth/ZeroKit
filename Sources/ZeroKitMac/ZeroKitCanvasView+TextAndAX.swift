@@ -3,204 +3,137 @@ import AppKit
 import Foundation
 import ZeroKitCore
 
-extension ZeroKitCanvasView {
-    // MARK: - Pure-Metal NSTextInputClient (CJK IME, Dead Keys, Dictation, Emoji)
+/// Unified `ZeroKitTextInputDelegate` adapter wrapping a controller's `ActiveTextInputContext` + `TextEditorState`.
+/// Ensures `ZeroKitCanvasView`'s `NSTextInputClient` and Edit menu actions execute through ONE code path.
+@MainActor
+private final class ActiveTextEditorInputAdapter: ZeroKitTextInputDelegate {
+    private let ctx: ActiveTextInputContext?
+    private unowned let canvas: ZeroKitCanvasView
+    private let controller: ZeroKitPageController
+    private let secure: Bool
 
-    public func insertText(_ string: Any, replacementRange: NSRange) {
-        let str: String
-        if let attr = string as? NSAttributedString { str = attr.string }
-        else if let s = string as? String { str = s }
-        else { return }
+    init(ctx: ActiveTextInputContext?, canvas: ZeroKitCanvasView, controller: ZeroKitPageController, isSecure: Bool) {
+        self.ctx = ctx
+        self.canvas = canvas
+        self.controller = controller
+        self.secure = isSecure
+    }
 
-        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
-            textInput.insertText(str, replacementRange: replacementRange)
-            requestRender()
-            return
-        }
+    var activeTextRegionID: String? { ctx?.id }
+    var textFieldRectPt: CGRect? { ctx?.rectPt }
+    var currentText: String { controller.readActiveTextEditor()?.text ?? "" }
+    var isSecure: Bool { secure }
+
+    func insertText(_ string: String, replacementRange: NSRange) {
         let rep: Range<Int>? = (replacementRange.location != NSNotFound)
             ? replacementRange.location..<(replacementRange.location + replacementRange.length)
             : nil
-        controller?.mutateActiveTextEditor { editor in
-            editor.insertText(str, replacementRangeUTF16: rep)
+        controller.mutateActiveTextEditor { editor in
+            editor.insertText(string, replacementRangeUTF16: rep)
         }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        canvas.ensureActiveEditorCaretVisible()
     }
 
-    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        let str: String
-        var clauses: [MarkedClauseSpan] = []
-        if let attr = string as? NSAttributedString {
-            str = attr.string
-            attr.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: attr.length), options: []) { val, range, _ in
-                let style = (val as? Int) ?? 0
-                let isActive = (style & NSUnderlineStyle.thick.rawValue) != 0
-                clauses.append(MarkedClauseSpan(relativeUTF16Range: range.location..<(range.location + range.length), isActive: isActive))
-            }
-        } else if let s = string as? String {
-            str = s
-        } else {
-            return
-        }
+    func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange) {
+        setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange, clauses: [])
+    }
 
-        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
-            textInput.setMarkedText(str, selectedRange: selectedRange, replacementRange: replacementRange, clauses: clauses)
-            requestRender()
-            return
-        }
+    func setMarkedText(_ string: String, selectedRange: NSRange, replacementRange: NSRange, clauses: [MarkedClauseSpan]) {
         let selRel = selectedRange.location..<(selectedRange.location + selectedRange.length)
         let rep: Range<Int>? = (replacementRange.location != NSNotFound)
             ? replacementRange.location..<(replacementRange.location + replacementRange.length)
             : nil
-        controller?.mutateActiveTextEditor { editor in
-            editor.setMarkedText(str, selectedRangeRelative: selRel, replacementRangeUTF16: rep, clauses: clauses)
+        controller.mutateActiveTextEditor { editor in
+            editor.setMarkedText(string, selectedRangeRelative: selRel, replacementRangeUTF16: rep, clauses: clauses)
         }
-        ensureActiveEditorCaretVisible()
-        requestRender()
+        canvas.ensureActiveEditorCaretVisible()
     }
 
-    public func unmarkText() {
-        if let textInput = controller?.textInputDelegate, controller?.activeTextInputContext == nil {
-            textInput.unmarkText()
-            requestRender()
-            return
-        }
-        controller?.mutateActiveTextEditor { $0.unmarkText() }
-        requestRender()
+    func unmarkText() {
+        controller.mutateActiveTextEditor { $0.unmarkText() }
     }
 
-    public func selectedRange() -> NSRange {
-        // Never return NSNotFound when a text client is queried — third-party CJK IMEs
-        // (Sogou, WeType, Rime, Apple Pinyin) can abort candidate placement on NSNotFound.
-        if let ed = controller?.readActiveTextEditor() {
-            return NSRange(location: ed.selectionUTF16.lowerBound, length: ed.selectionUTF16.count)
-        }
-        return controller?.textInputDelegate?.selectedRange() ?? NSRange(location: 0, length: 0)
+    func discardMarkedText() {
+        controller.mutateActiveTextEditor { $0.setMarkedText("", selectedRangeRelative: 0..<0) }
     }
 
-    public func markedRange() -> NSRange {
-        if let mr = controller?.readActiveTextEditor()?.markedRangeUTF16 {
-            return NSRange(location: mr.lowerBound, length: mr.count)
-        }
-        return controller?.textInputDelegate?.markedRange() ?? NSRange(location: NSNotFound, length: 0)
+    func selectedRange() -> NSRange {
+        guard let ed = controller.readActiveTextEditor() else { return NSRange(location: 0, length: 0) }
+        return NSRange(location: ed.selectionUTF16.lowerBound, length: ed.selectionUTF16.count)
     }
 
-    public func hasMarkedText() -> Bool {
-        if let ed = controller?.readActiveTextEditor() {
-            return ed.hasMarkedText
+    func markedRange() -> NSRange {
+        guard let mr = controller.readActiveTextEditor()?.markedRangeUTF16 else {
+            return NSRange(location: NSNotFound, length: 0)
         }
-        return controller?.textInputDelegate?.hasMarkedText() ?? false
+        return NSRange(location: mr.lowerBound, length: mr.count)
     }
 
-    private var isActiveTextEditorSecure: Bool {
-        if controller?.activeTextInputContext?.isSecure == true { return true }
-        guard let activeID = controller?.activeTextInputContext?.id,
-              let regions = lastScene?.hitRegions else { return false }
-        if let exact = regions.first(where: { $0.id == activeID }) {
-            return exact.isSecure
-        }
-        // Fail closed if multiple regions share `actionID`: any secure match enforces protection.
-        return regions.contains(where: { $0.actionID == activeID && $0.isSecure })
+    func hasMarkedText() -> Bool {
+        controller.readActiveTextEditor()?.hasMarkedText ?? false
     }
 
-    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        if let ed = controller?.readActiveTextEditor() {
-            guard range.location != NSNotFound else { return nil }
-            let len = ed.utf16Length
-            let lo = max(0, min(len, range.location))
-            let hi = max(lo, min(len, range.location + range.length))
-            actualRange?.pointee = NSRange(location: lo, length: hi - lo)
-            if isActiveTextEditorSecure {
-                return NSAttributedString(string: String(repeating: "•", count: hi - lo))
-            }
-            return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        guard let ed = controller.readActiveTextEditor(), range.location != NSNotFound else { return nil }
+        let len = ed.utf16Length
+        let lo = max(0, min(len, range.location))
+        let hi = max(lo, min(len, range.location + range.length))
+        actualRange?.pointee = NSRange(location: lo, length: hi - lo)
+        if secure {
+            return NSAttributedString(string: String(repeating: "•", count: hi - lo))
         }
-        return controller?.textInputDelegate?.attributedSubstring(forProposedRange: range, actualRange: actualRange)
+        return NSAttributedString(string: ed.substring(inUTF16Range: lo..<hi))
     }
 
-    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
-        [.underlineStyle, .markedClauseSegment]
+    func firstRectInViewPt(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> CGRect {
+        guard let ctx, let ed = controller.readActiveTextEditor() else { return .zero }
+        let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
+        let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
+        let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: canvas.compositor.atlas)
+        let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: canvas.compositor.atlas)
+        let sameLine = (p0.lineIndex == p1.lineIndex)
+        let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
+        let minXPt = sameLine ? min(p0.xPt, p1.xPt) : p0.xPt
+        let maxXPt = sameLine ? max(p0.xPt, p1.xPt) : p0.xPt
+        let rawX = ctx.rectPt.minX + 12 + CGFloat(minXPt - ed.scrollX)
+        let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
+        let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
+        let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
+        let width = sameLine ? max(2, CGFloat(maxXPt - minXPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
+        actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
+        return CGRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
     }
 
-    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        guard let win = window else { return .zero }
-        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
-            let pos = max(0, min(ed.utf16Length, range.location == NSNotFound ? ed.caretUTF16 : range.location))
-            let endPos = max(pos, min(ed.utf16Length, pos + max(0, range.length)))
-            let p0 = ctx.layout.caretPoint(forUTF16: pos, atlas: compositor.atlas)
-            let p1 = ctx.layout.caretPoint(forUTF16: endPos, atlas: compositor.atlas)
-            let sameLine = (p0.lineIndex == p1.lineIndex)
-            let padY: CGFloat = ctx.multiline ? 10 : max(4, (ctx.rectPt.height - CGFloat(ctx.layout.lineHeightPt)) * 0.5)
-            // Use min(p0.xPt, p1.xPt) + abs(p1.xPt - p0.xPt) so RTL text runs (Arabic, Hebrew)
-            // produce accurate candidate-window rects instead of collapsing to 2pt width.
-            let minXPt = sameLine ? min(p0.xPt, p1.xPt) : p0.xPt
-            let maxXPt = sameLine ? max(p0.xPt, p1.xPt) : p0.xPt
-            let rawX = ctx.rectPt.minX + 12 + CGFloat(minXPt - ed.scrollX)
-            let rawY = ctx.rectPt.minY + padY + CGFloat(p0.yPt - ed.scrollY)
-            let clampedX = max(ctx.rectPt.minX + 4, min(ctx.rectPt.maxX - 4, rawX))
-            let clampedY = max(ctx.rectPt.minY + 2, min(ctx.rectPt.maxY - CGFloat(ctx.layout.lineHeightPt), rawY))
-            let width = sameLine ? max(2, CGFloat(maxXPt - minXPt)) : max(2, ctx.rectPt.maxX - clampedX - 8)
-            actualRange?.pointee = NSRange(location: pos, length: sameLine ? (endPos - pos) : 0)
-            let localRect = NSRect(x: clampedX, y: clampedY, width: width, height: CGFloat(ctx.layout.lineHeightPt))
-            let inWin = convert(localRect, to: nil)
-            return win.convertToScreen(inWin)
-        }
-        if let textInput = controller?.textInputDelegate {
-            let viewRect = textInput.firstRectInViewPt(forCharacterRange: range, actualRange: actualRange)
-            return win.convertToScreen(convert(viewRect, to: nil))
-        }
-        return .zero
+    func characterIndexInViewPt(for pointPt: CGPoint) -> Int {
+        guard let ctx, let ed = controller.readActiveTextEditor() else { return NSNotFound }
+        let localPt = CGPoint(x: pointPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: pointPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
+        return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: canvas.compositor.atlas)
     }
 
-    public func characterIndex(for point: NSPoint) -> Int {
-        guard let win = window else { return NSNotFound }
-        let winPt = win.convertPoint(fromScreen: point)
-        let viewPt = convert(winPt, from: nil)
-        if let ctx = controller?.activeTextInputContext, let ed = controller?.readActiveTextEditor() {
-            let localPt = CGPoint(x: viewPt.x - ctx.rectPt.minX - 12 + CGFloat(ed.scrollX), y: viewPt.y - ctx.rectPt.minY - 10 + CGFloat(ed.scrollY))
-            return ctx.layout.utf16Offset(atLocalPoint: localPt, atlas: compositor.atlas)
-        }
-        return controller?.textInputDelegate?.characterIndexInViewPt(for: viewPt) ?? NSNotFound
-    }
-
-    public override func doCommand(by selector: Selector) {
-        if controller?.activeTextInputContext == nil {
-            if let textInput = controller?.textInputDelegate, textInput.handleEditorCommand(selector) {
-                requestRender()
-                return
-            }
-            var nextFocus = focusedElementID
-            if controller?.handleCommandSelector(selector, focusedElementID: &nextFocus) == true {
-                focusedElementID = nextFocus
-                requestRender()
-                return
-            }
-            return
-        }
-        guard let ctx = controller?.activeTextInputContext else { return }
+    func handleEditorCommand(_ selector: Selector) -> Bool {
+        guard let ctx else { return false }
         if selector == #selector(NSResponder.insertNewline(_:)) {
             if ctx.multiline {
-                controller?.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: compositor.atlas) }
+                controller.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: canvas.compositor.atlas) }
             } else {
-                controller?.handleTextInputSubmit()
+                controller.handleTextInputSubmit()
             }
-            requestRender()
-            return
+            return true
         }
         if selector == #selector(NSResponder.cancelOperation(_:)) {
             if hasMarkedText() {
-                inputContext?.discardMarkedText()
-                controller?.mutateActiveTextEditor { $0.setMarkedText("", selectedRangeRelative: 0..<0) }
-                requestRender()
+                canvas.inputContext?.discardMarkedText()
+                discardMarkedText()
+                return true
             }
-            return
+            return false
         }
         if selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
             if ctx.multiline {
-                controller?.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: compositor.atlas) }
-                requestRender()
+                controller.mutateActiveTextEditor { $0.perform(.insertNewline, layout: ctx.layout, atlas: canvas.compositor.atlas) }
+                return true
             }
-            return
+            return false
         }
         let cmd: TextEditorCommand? = switch selector {
         case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveBackward(_:)): .moveLeft
@@ -238,8 +171,206 @@ extension ZeroKitCanvasView {
         case #selector(NSResponder.selectAll(_:)): .selectAll
         default: nil
         }
-        if let cmd {
-            controller?.mutateActiveTextEditor { $0.perform(cmd, layout: ctx.layout, atlas: compositor.atlas) }
+        guard let cmd else { return false }
+        controller.mutateActiveTextEditor { $0.perform(cmd, layout: ctx.layout, atlas: canvas.compositor.atlas) }
+        return true
+    }
+
+    func handleEditMenuAction(_ selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSText.copy(_:)):
+            guard !secure, let ed = controller.readActiveTextEditor(), !ed.selectedText.isEmpty else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ed.selectedText, forType: .string)
+            return true
+        case #selector(NSText.cut(_:)):
+            guard !secure, let ed = controller.readActiveTextEditor(), !ed.selectedText.isEmpty else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ed.selectedText, forType: .string)
+            controller.mutateActiveTextEditor { $0.perform(.deleteBackward) }
+            canvas.ensureActiveEditorCaretVisible()
+            return true
+        case #selector(NSText.paste(_:)):
+            guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return false }
+            let multiline = ctx?.multiline ?? true
+            let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            controller.mutateActiveTextEditor { $0.insertText(s) }
+            canvas.ensureActiveEditorCaretVisible()
+            return true
+        case #selector(NSResponder.selectAll(_:)):
+            controller.mutateActiveTextEditor { $0.perform(.selectAll) }
+            canvas.ensureActiveEditorCaretVisible()
+            return true
+        case #selector(UndoManager.undo):
+            controller.mutateActiveTextEditor { _ = $0.undo() }
+            canvas.ensureActiveEditorCaretVisible()
+            return true
+        case #selector(UndoManager.redo):
+            controller.mutateActiveTextEditor { _ = $0.redo() }
+            canvas.ensureActiveEditorCaretVisible()
+            return true
+        default:
+            return false
+        }
+    }
+
+    func canPerformEditMenuAction(_ selector: Selector) -> Bool {
+        guard let ed = controller.readActiveTextEditor() else { return false }
+        switch selector {
+        case #selector(NSText.copy(_:)), #selector(NSText.cut(_:)):
+            return !secure && !ed.selectedText.isEmpty
+        case #selector(NSText.paste(_:)):
+            return NSPasteboard.general.string(forType: .string) != nil
+        case #selector(UndoManager.undo):
+            return ed.canUndo
+        case #selector(UndoManager.redo):
+            return ed.canRedo
+        case #selector(NSResponder.selectAll(_:)):
+            return !ed.text.isEmpty
+        default:
+            return true
+        }
+    }
+
+    func setSelectedRange(_ range: NSRange) {
+        guard range.location != NSNotFound else { return }
+        controller.mutateActiveTextEditor { ed in
+            let lo = max(0, min(ed.utf16Length, range.location))
+            let hi = max(lo, min(ed.utf16Length, range.location + range.length))
+            ed.setSelection(utf16Range: lo..<hi)
+        }
+    }
+
+    func replaceAllText(_ text: String) {
+        controller.mutateActiveTextEditor { $0.setText(text) }
+    }
+
+    func handleSubmit() -> Bool {
+        controller.handleTextInputSubmit()
+        return true
+    }
+}
+
+extension ZeroKitCanvasView {
+    // MARK: - Unified Active Text Input Endpoint
+
+    private var isActiveTextEditorSecure: Bool {
+        if controller?.activeTextInputContext?.isSecure == true { return true }
+        guard let activeID = controller?.activeTextInputContext?.id,
+              let regions = lastScene?.hitRegions else { return false }
+        if let exact = regions.first(where: { $0.id == activeID }) {
+            return exact.isSecure
+        }
+        // Fail closed if multiple regions share `actionID`: any secure match enforces protection.
+        return regions.contains(where: { $0.actionID == activeID && $0.isSecure })
+    }
+
+    /// Resolves the single active text-input endpoint (`TextFieldGroup` / `ActiveTextInputContext` /
+    /// pre-layout `readActiveTextEditor` adapter, or custom `ZeroKitTextInputDelegate`) so IME and
+    /// Edit menu actions share one code path.
+    private func activeTextInputEndpoint() -> ZeroKitTextInputDelegate? {
+        guard let controller else { return nil }
+        if let ctx = controller.activeTextInputContext {
+            return ActiveTextEditorInputAdapter(ctx: ctx, canvas: self, controller: controller, isSecure: isActiveTextEditorSecure)
+        }
+        if let delegate = controller.textInputDelegate {
+            return delegate
+        }
+        if controller.readActiveTextEditor() != nil {
+            return ActiveTextEditorInputAdapter(ctx: nil, canvas: self, controller: controller, isSecure: isActiveTextEditorSecure)
+        }
+        return nil
+    }
+
+    // MARK: - Pure-Metal NSTextInputClient (CJK IME, Dead Keys, Dictation, Emoji)
+
+    public func insertText(_ string: Any, replacementRange: NSRange) {
+        let str: String
+        if let attr = string as? NSAttributedString { str = attr.string }
+        else if let s = string as? String { str = s }
+        else { return }
+
+        guard let endpoint = activeTextInputEndpoint() else { return }
+        endpoint.insertText(str, replacementRange: replacementRange)
+        requestRender()
+    }
+
+    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let str: String
+        var clauses: [MarkedClauseSpan] = []
+        if let attr = string as? NSAttributedString {
+            str = attr.string
+            attr.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: attr.length), options: []) { val, range, _ in
+                let style = (val as? Int) ?? 0
+                let isActive = (style & NSUnderlineStyle.thick.rawValue) != 0
+                clauses.append(MarkedClauseSpan(relativeUTF16Range: range.location..<(range.location + range.length), isActive: isActive))
+            }
+        } else if let s = string as? String {
+            str = s
+        } else {
+            return
+        }
+
+        guard let endpoint = activeTextInputEndpoint() else { return }
+        endpoint.setMarkedText(str, selectedRange: selectedRange, replacementRange: replacementRange, clauses: clauses)
+        requestRender()
+    }
+
+    public func unmarkText() {
+        guard let endpoint = activeTextInputEndpoint() else { return }
+        endpoint.unmarkText()
+        requestRender()
+    }
+
+    public func selectedRange() -> NSRange {
+        // Never return NSNotFound when a text client is queried — third-party CJK IMEs
+        // (Sogou, WeType, Rime, Apple Pinyin) can abort candidate placement on NSNotFound.
+        activeTextInputEndpoint()?.selectedRange() ?? NSRange(location: 0, length: 0)
+    }
+
+    public func markedRange() -> NSRange {
+        activeTextInputEndpoint()?.markedRange() ?? NSRange(location: NSNotFound, length: 0)
+    }
+
+    public func hasMarkedText() -> Bool {
+        activeTextInputEndpoint()?.hasMarkedText() ?? false
+    }
+
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        activeTextInputEndpoint()?.attributedSubstring(forProposedRange: range, actualRange: actualRange)
+    }
+
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        [.underlineStyle, .markedClauseSegment]
+    }
+
+    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard let win = window, let endpoint = activeTextInputEndpoint() else { return .zero }
+        let viewRect = endpoint.firstRectInViewPt(forCharacterRange: range, actualRange: actualRange)
+        return win.convertToScreen(convert(viewRect, to: nil))
+    }
+
+    public func characterIndex(for point: NSPoint) -> Int {
+        guard let win = window, let endpoint = activeTextInputEndpoint() else { return NSNotFound }
+        let winPt = win.convertPoint(fromScreen: point)
+        let viewPt = convert(winPt, from: nil)
+        return endpoint.characterIndexInViewPt(for: viewPt)
+    }
+
+    public override func doCommand(by selector: Selector) {
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.handleEditorCommand(selector) {
+                requestRender()
+                return
+            }
+            // When an `ActiveTextInputContext` is active, unhandled editor commands stay scoped to the field.
+            if controller?.activeTextInputContext != nil {
+                return
+            }
+        }
+        var nextFocus = focusedElementID
+        if controller?.handleCommandSelector(selector, focusedElementID: &nextFocus) == true {
+            focusedElementID = nextFocus
             requestRender()
         }
     }
@@ -247,59 +378,39 @@ extension ZeroKitCanvasView {
     // MARK: - Standard macOS Edit Menu Actions
 
     @objc public func copy(_ sender: Any?) {
-        if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
-            guard !isActiveTextEditorSecure else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(ed.selectedText, forType: .string)
-            return
-        }
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.copy(_:))) {
-            requestRender()
-            return
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.isSecure { return }
+            if endpoint.handleEditMenuAction(#selector(NSText.copy(_:))) {
+                requestRender()
+                return
+            }
         }
         _ = controller?.copyReadOnlySelection()
     }
 
     @objc public func cut(_ sender: Any?) {
-        if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
-            guard !isActiveTextEditorSecure else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(ed.selectedText, forType: .string)
-            controller?.mutateActiveTextEditor { $0.perform(.deleteBackward) }
-            ensureActiveEditorCaretVisible()
-            requestRender()
-            return
-        }
-        discardIMEIfNeeded()
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.cut(_:))) {
-            requestRender()
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.isSecure { return }
+            if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
+                discardIMEIfNeeded()
+            }
+            if endpoint.handleEditMenuAction(#selector(NSText.cut(_:))) {
+                requestRender()
+            }
         }
     }
 
     @objc public func paste(_ sender: Any?) {
-        if controller?.activeTextInputContext != nil {
-            guard let raw = NSPasteboard.general.string(forType: .string), !raw.isEmpty else { return }
-            let multiline = controller?.activeTextInputContext?.multiline ?? true
-            let s = multiline ? raw : raw.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-            controller?.mutateActiveTextEditor { $0.insertText(s) }
-            ensureActiveEditorCaretVisible()
-            requestRender()
-            return
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
+            discardIMEIfNeeded()
         }
-        discardIMEIfNeeded()
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSText.paste(_:))) {
+        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(NSText.paste(_:))) {
             requestRender()
         }
     }
 
     @objc public override func selectAll(_ sender: Any?) {
-        if controller?.activeTextInputContext != nil {
-            controller?.mutateActiveTextEditor { $0.perform(.selectAll) }
-            ensureActiveEditorCaretVisible()
-            requestRender()
-            return
-        }
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(NSResponder.selectAll(_:))) {
+        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(NSResponder.selectAll(_:))) {
             requestRender()
             return
         }
@@ -307,69 +418,46 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func undo(_ sender: Any?) {
-        if controller?.activeTextInputContext != nil {
-            controller?.mutateActiveTextEditor { _ = $0.undo() }
-            ensureActiveEditorCaretVisible()
-            requestRender()
-            return
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
+            inputContext?.discardMarkedText()
         }
-        if hasMarkedText() { inputContext?.discardMarkedText() }
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.undo)) {
+        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.undo)) {
             requestRender()
         }
     }
 
     @objc public func redo(_ sender: Any?) {
-        if controller?.activeTextInputContext != nil {
-            controller?.mutateActiveTextEditor { _ = $0.redo() }
-            ensureActiveEditorCaretVisible()
-            requestRender()
-            return
+        if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
+            inputContext?.discardMarkedText()
         }
-        if hasMarkedText() { inputContext?.discardMarkedText() }
-        if let ti = controller?.textInputDelegate, ti.handleEditMenuAction(#selector(UndoManager.redo)) {
+        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.redo)) {
             requestRender()
         }
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let action = menuItem.action else { return false }
+        let endpoint = activeTextInputEndpoint()
         if action == #selector(copy(_:)) {
-            if let ed = controller?.readActiveTextEditor(), !ed.selectedText.isEmpty {
-                return !isActiveTextEditorSecure
+            if let endpoint {
+                if endpoint.isSecure { return false }
+                if endpoint.canPerformEditMenuAction(#selector(NSText.copy(_:))) { return true }
             }
-            if let ti = controller?.textInputDelegate, ti.canPerformEditMenuAction(#selector(NSText.copy(_:))) { return true }
             return controller?.canCopyReadOnlySelection() ?? false
         }
-        if controller?.activeTextInputContext != nil, let ed = controller?.readActiveTextEditor() {
-            switch action {
-            case #selector(cut(_:)):
-                return !isActiveTextEditorSecure && !ed.selectedText.isEmpty
-            case #selector(paste(_:)):
-                return NSPasteboard.general.string(forType: .string) != nil
-            case #selector(undo(_:)):
-                return ed.canUndo
-            case #selector(redo(_:)):
-                return ed.canRedo
-            case #selector(selectAll(_:)):
-                return !ed.text.isEmpty
-            default:
-                return true
-            }
+        guard let endpoint else { return false }
+        switch action {
+        case #selector(cut(_:)):
+            return !endpoint.isSecure && endpoint.canPerformEditMenuAction(action)
+        case #selector(paste(_:)), #selector(selectAll(_:)):
+            return endpoint.canPerformEditMenuAction(action)
+        case #selector(undo(_:)), #selector(UndoManager.undo):
+            return endpoint.canPerformEditMenuAction(#selector(UndoManager.undo))
+        case #selector(redo(_:)), #selector(UndoManager.redo):
+            return endpoint.canPerformEditMenuAction(#selector(UndoManager.redo))
+        default:
+            return controller?.activeTextInputContext != nil
         }
-        if let ti = controller?.textInputDelegate {
-            switch action {
-            case #selector(cut(_:)), #selector(paste(_:)), #selector(selectAll(_:)):
-                return ti.canPerformEditMenuAction(action)
-            case #selector(undo(_:)), #selector(UndoManager.undo):
-                return ti.canPerformEditMenuAction(#selector(UndoManager.undo))
-            case #selector(redo(_:)), #selector(UndoManager.redo):
-                return ti.canPerformEditMenuAction(#selector(UndoManager.redo))
-            default:
-                break
-            }
-        }
-        return false
     }
 
     // MARK: - Lazy NSAccessibility Delegation

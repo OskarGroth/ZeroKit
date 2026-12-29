@@ -15,6 +15,10 @@
 		AA0000130000000000000001 /* Calendar36kRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* Calendar36kRecipe.swift */; };
 		AA0000140000000000000001 /* Markdown100MBRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000A0000000000000001 /* Markdown100MBRecipe.swift */; };
 		AA0000150000000000000001 /* StreamingTranscriptRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */; };
+		AA0000160000000000000001 /* InfiniteCanvasWhiteboardBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000C0000000000000001 /* InfiniteCanvasWhiteboardBlueprint.swift */; };
+		AA0000170000000000000001 /* MaterialStudioBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */; };
+		AA0000180000000000000001 /* KanbanBoardBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */; };
+		AA0000190000000000000001 /* TradingChartBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000F0000000000000001 /* TradingChartBlueprint.swift */; };
 		AA0000060000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Assets.xcassets */; };
 		AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* PrivacyInfo.xcprivacy */; };
 		AA0000100000000000000001 /* ZeroKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* ZeroKitCore */; };
@@ -35,6 +39,10 @@
 		BB0000090000000000000001 /* Calendar36kRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Calendar36kRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/Calendar36kRecipe.swift; sourceTree = "<group>"; };
 		BB00000A0000000000000001 /* Markdown100MBRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Markdown100MBRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/Markdown100MBRecipe.swift; sourceTree = "<group>"; };
 		BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StreamingTranscriptRecipe.swift; path = ../../Sources/ZeroKitShowcase/Labs/StreamingTranscriptRecipe.swift; sourceTree = "<group>"; };
+		BB00000C0000000000000001 /* InfiniteCanvasWhiteboardBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InfiniteCanvasWhiteboardBlueprint.swift; path = ../../Sources/ZeroKitBlocks/InfiniteCanvasWhiteboardBlueprint.swift; sourceTree = "<group>"; };
+		BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MaterialStudioBlueprint.swift; path = ../../Sources/ZeroKitBlocks/MaterialStudioBlueprint.swift; sourceTree = "<group>"; };
+		BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KanbanBoardBlueprint.swift; path = ../../Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift; sourceTree = "<group>"; };
+		BB00000F0000000000000001 /* TradingChartBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TradingChartBlueprint.swift; path = ../../Sources/ZeroKitBlocks/TradingChartBlueprint.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +70,10 @@
 				BB0000090000000000000001 /* Calendar36kRecipe.swift */,
 				BB00000A0000000000000001 /* Markdown100MBRecipe.swift */,
 				BB00000B0000000000000001 /* StreamingTranscriptRecipe.swift */,
+				BB00000C0000000000000001 /* InfiniteCanvasWhiteboardBlueprint.swift */,
+				BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */,
+				BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */,
+				BB00000F0000000000000001 /* TradingChartBlueprint.swift */,
 				BB0000060000000000000001 /* Assets.xcassets */,
 				BB0000070000000000000001 /* PrivacyInfo.xcprivacy */,
 				BB0000080000000000000001 /* Info.plist */,
@@ -186,6 +198,10 @@
 				AA0000130000000000000001 /* Calendar36kRecipe.swift in Sources */,
 				AA0000140000000000000001 /* Markdown100MBRecipe.swift in Sources */,
 				AA0000150000000000000001 /* StreamingTranscriptRecipe.swift in Sources */,
+				AA0000160000000000000001 /* InfiniteCanvasWhiteboardBlueprint.swift in Sources */,
+				AA0000170000000000000001 /* MaterialStudioBlueprint.swift in Sources */,
+				AA0000180000000000000001 /* KanbanBoardBlueprint.swift in Sources */,
+				AA0000190000000000000001 /* TradingChartBlueprint.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

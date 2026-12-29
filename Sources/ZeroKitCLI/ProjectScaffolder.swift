@@ -71,8 +71,8 @@ extension ZeroKitCLI {
             return 2
         }
         if useRemote, let sem = parseSemver(remoteRef) {
-            if sem.major == 0 && sem.minor < 2 {
-                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 0.2.0 (or --ref main) for Theme, InspectorOverlay & ZeroKitTestKit.\n", stderr)
+            if sem.major < 2 {
+                fputs("Incompatible ZeroKit release '\(remoteRef)': generated apps require ZeroKit >= 2.0.0 (or --ref main) for BackdropConfig, modular ZeroKitPageController, and unified Atoms.\n", stderr)
                 return 2
             }
         }
@@ -796,7 +796,7 @@ extension ZeroKitCLI {
 
                     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
                         ctx.theme = activeTheme
-                        ctx.backdrop.style = BackdropStyle.solid.rawValue
+                        ctx.backdrop.style = .solid
                         ctx.backdrop.baseColor = ctx.palette.canvasBg
                         gallery.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 12, dy: 12), hoveredID: hoveredID, focusedID: focusedID)
                         inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)

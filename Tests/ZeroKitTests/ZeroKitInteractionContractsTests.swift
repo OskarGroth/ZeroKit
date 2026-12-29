@@ -6,6 +6,7 @@ import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
+import ZeroKitBlocks
 import ZeroKitTestKit
 import simd
 
@@ -234,7 +235,7 @@ private final class CanonicalAtomsContractController: ZeroKitPageController {
     }
 
     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.backdrop.baseColor = ctx.palette.canvasBg
         ctx.drawsDefaultFocusRing = true
 
@@ -275,7 +276,7 @@ private final class ComponentsGalleryContractHost: ZeroKitPageController {
     let gallery = ComponentsGalleryBlueprint()
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { gallery.step(dt: dt, reduceMotion: true) }
     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.backdrop.baseColor = ctx.palette.canvasBg
         gallery.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 12, dy: 12), hoveredID: hoveredID, focusedID: focusedID)
     }
