@@ -955,8 +955,11 @@ vertex UIVertexOut uiSurfaceVertex(
         float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
     };
     float2 uv = corners[vid];
-    float isGlass = ((inst.params0.z > 0.5 && inst.params0.z < 1.5) || inst.params0.z > 6.5) ? 1.0 : 0.0;
-    float padPx = isGlass * 1.5 * max(inst.params1.w, 1.0);
+    float modeV = inst.params0.z;
+    float padPt = (modeV > 11.5)
+        ? (max(1.5, min(inst.params4.x, 6.0)) + 0.5)
+        : (((modeV > 0.5 && modeV < 1.5) || modeV > 6.5) ? 1.5 : 0.0);
+    float padPx = padPt * max(inst.params1.w, 1.0);
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);
     float2 px = inst.rect.xy + localTL;
@@ -1080,7 +1083,7 @@ inline float4 evaluateShowcaseUISurface(
         float aaPt = max(fwidth(dPt), 1.0 / backing);
         float innerCov = saturate(0.5 - dPt / aaPt);
 
-        float outerW = min(max(0.0, in.params4.x), 1.25);
+        float outerW = min(max(0.0, in.params4.x), 6.0);
         float outerMask = (outerW > 0.01 && in.params3.a > 0.001)
             ? (saturate((dPt + aaPt * 0.5) / aaPt) * saturate((outerW - dPt) / aaPt + 0.5))
             : 0.0;
@@ -1557,9 +1560,8 @@ inline float4 evaluateShowcaseUISurface(
             float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
             float cosSpread = mix(0.25881904, -0.10452846, lightMode);
             float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
-            float ndotlBg = -nrm.y;
-            float lkB = saturate(( ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
-            float lfB = saturate((-ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            float lkB = saturate(( nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
+            float lfB = saturate((-nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
             kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
         }
         if (coverage <= 0.002 && kfhBg <= 1e-5 && shadAlpha <= 0.002) discard_fragment();
@@ -1667,17 +1669,18 @@ inline float4 evaluateShowcaseUISurface(
                 float rimA = saturate((lkS + lfS + dk + df + menRim) * gs);
                 float3 vDst = appleVibrantRimColor(col);
                 col = saturate(col * (1.0 - rimA) + vDst * rimA);
-                float edrBoost10 = (in.styleAux.x >= 4.999) ? max(0.0, in.params2.z) : 0.0;
+                float edrBoost10 = (in.styleAux.x >= 4.999) ? min(16.0, max(0.0, in.params2.z)) : 0.0;
                 if (edrBoost10 > 0.001) {
-                    col += float3((lkS + lfS + menRim) * gs * edrBoost10);
+                    col = min(col + float3((lkS + lfS + menRim) * gs * edrBoost10), float3(32.0));
                 }
             }
         }
 
         // Step 8: Composite fused calibrated Liquid Glass + 0.5pt outer dark bevel + grounded shadow
         if (in.styleAux.x >= 4.999 && kfhBg > 1e-5 && coverage < 0.999) {
-            float4 bgM0Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
-            float3 bgM0 = bgM0Raw.rgb / max(bgM0Raw.a, 1e-6);
+            float3 ambientBg10 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
+            float4 bgM0Raw = zkSanitize4(glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0)));
+            float3 bgM0 = bgM0Raw.rgb + ambientBg10 * (1.0 - saturate(bgM0Raw.a));
             float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
             float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
             float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
@@ -2125,13 +2128,19 @@ inline float4 evaluateShowcaseUISurface(
             float2 uvG = clamp(in.sampleUV + baseDispPt * pxToUV, minUV, maxUV);
             float2 uvB = clamp(in.sampleUV + baseDispPt * (1.0 - dispSpread) * pxToUV, minUV, maxUV);
 
-            float3 refr;
-            refr.r = sceneTex.sample(s, uvR).r;
-            refr.g = sceneTex.sample(s, uvG).g;
-            refr.b = sceneTex.sample(s, uvB).b;
+            float3 ambientBg7 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
+            float4 sR = zkSanitize4(sceneTex.sample(s, uvR));
+            float4 sG = zkSanitize4(sceneTex.sample(s, uvG));
+            float4 sB = zkSanitize4(sceneTex.sample(s, uvB));
+            float3 refr = float3(
+                sR.r + ambientBg7.r * (1.0 - saturate(sR.a)),
+                sG.g + ambientBg7.g * (1.0 - saturate(sG.a)),
+                sB.b + ambientBg7.b * (1.0 - saturate(sB.a))
+            );
 
             // Subtle optical polish along curved meniscus wall
-            float3 softWall = glassMipTex.sample(sMip, uvG, level(0.50)).rgb;
+            float4 swRaw = zkSanitize4(glassMipTex.sample(sMip, uvG, level(0.50)));
+            float3 softWall = swRaw.rgb + ambientBg7 * (1.0 - saturate(swRaw.a));
             col = mix(refr, softWall, (rimT * rimT) * 0.20);
 
             // 2. Calibrated macOS 27 Clear LiftLayer glass face grading:
@@ -2272,9 +2281,8 @@ inline float4 evaluateShowcaseUISurface(
             float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
             float cosSpread = mix(0.25881904, -0.10452846, lightMode);
             float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
-            float ndotlBg = -nrm.y;
-            float lkB = saturate(( ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
-            float lfB = saturate((-ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            float lkB = saturate(( nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
+            float lfB = saturate((-nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
             kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
         }
         if (coverage <= 0.002 && kfhBg <= 1e-5) discard_fragment();
@@ -2432,28 +2440,19 @@ inline float4 evaluateShowcaseUISurface(
         if (in.params2.y > 0.5) {
             float offYPx = in.params2.z;
             float2 occPos = float2(in.localPos.x, in.localPos.y + offYPx);
-            float2 safeCore = max(innerHalf - float2(radius + 2.0), float2(0.0));
-            if (abs(occPos.x) < safeCore.x && abs(occPos.y) < safeCore.y) discard_fragment();
+            float backingS = max(in.params1.w, 1.0);
+            if (appleSupercircleSDF(occPos / backingS, innerHalf / backingS, radius / backingS).x <= 0.0) {
+                discard_fragment();
+            }
         }
         float alpha = gaussianShadowAlpha(in.localPos, innerHalf, radius, sigma);
         if (alpha <= 0.001) discard_fragment();
-        return float4(in.fillColor.rgb, in.fillColor.a * alpha * opacity);
+        return float4(max(in.fillColor.rgb, float3(0.0)), saturate(in.fillColor.a * alpha * opacity));
     }
 
-    // Fast-path for unrounded borderless solid/gradient quads (hairlines, cells, backdrop scrims)
+    // Fast-path for unrounded borderless solid/gradient quads (shared verbatim with `uiSolidFragment`)
     if (mode <= 0.5 && radius < 0.25 && borderW <= 0.05 && in.params2.y < 0.5) {
-        float gradMode = in.params1.y;
-        float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
-        float gradT = uvLocal.y;
-        if (gradMode > 2.5) {
-            gradT = saturate(length(uvLocal - float2(0.5)) * 1.414);
-        } else if (gradMode > 1.5) {
-            gradT = (uvLocal.x + uvLocal.y) * 0.5;
-        } else if (gradMode > 0.5) {
-            gradT = uvLocal.x;
-        }
-        float4 fill = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
-        return float4(fill.rgb, fill.a * opacity);
+        return evaluateMode0SolidUI(in);
     }
 
     // Mode 1: Calibrated macOS 27 Liquid Glass Shader (shared verbatim with ZeroKitCore via `evaluateMode1LiquidGlass`
@@ -2461,7 +2460,7 @@ inline float4 evaluateShowcaseUISurface(
     if (mode > 0.5 && mode < 1.5) {
         bool isModernGlass = (in.styleAux.x >= 4.999 || in.params2.z >= 0.5 || glassStrength < -0.5);
         if (isModernGlass) {
-            return evaluateMode1LiquidGlass(in, glassMipTex, true, in.styleAux.x >= 4.999);
+            return evaluateMode1LiquidGlass(in, glassMipTex, true, true);
         }
 
         // Historical Era Morph (1984..2014 blended with canonical modern Liquid Glass substrate)
@@ -2555,7 +2554,9 @@ inline float4 evaluateShowcaseUISurface(
     float gradMode = in.params1.y;
     float2 uvLocal = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
     float gradT = uvLocal.y;
-    if (gradMode > 2.5) {
+    if (gradMode > 3.5) {
+        gradT = uvLocal.y * uvLocal.y * (3.0 - 2.0 * uvLocal.y);
+    } else if (gradMode > 2.5) {
         gradT = saturate((uvLocal.y - 0.5) * 2.0);
     } else if (gradMode > 1.5) {
         gradT = saturate((uvLocal.x + uvLocal.y) * 0.5);
@@ -2820,7 +2821,11 @@ inline float4 evaluateShowcaseUISurface(
         alpha = outA;
     }
 
-    return float4(rgb, alpha * shapeMask * opacity);
+    if (in.fillColorBottom.a >= 0.0) {
+        rgb = max(rgb + tpdfDither3(in.position.xy), float3(0.0));
+    }
+
+    return float4(max(rgb, float3(0.0)), saturate(alpha * shapeMask * opacity));
 }
 
 fragment float4 uiSurfaceFragment(
@@ -2870,7 +2875,8 @@ vertex GlyphVertexOut glyphQuadVertex(
     float2 c = kCorners[vid];
     float2 localPos = g.rect.xy + c * g.rect.zw;
     float2 pos = localPos;
-    if (abs(g.xform.z) > 1e-5 || abs(g.xform.w - 1.0) > 1e-5) {
+    bool hasXform = (abs(g.xform.z) > 1e-5 || abs(g.xform.w - 1.0) > 1e-5);
+    if (hasXform && g.cardTransform1.x <= 0.01) {
         float2 rd = pos - g.xform.xy;
         pos = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
                                   rd.x * g.xform.z + rd.y * g.xform.w);
@@ -2963,7 +2969,34 @@ vertex GlyphVertexOut glyphQuadVertex(
         }
     }
     float2 screenPx;
-    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
+    float4 clipPos;
+    if (g.cardTransform1.x > 0.01) {
+        // Perspective-correct 3D card-attached glyph projection (matches tilting 3D cards 1:1 with ZeroKitCore!)
+        float2 centerPx = g.cardTransform0.xy;
+        float tiltX = g.cardTransform0.z;
+        float tiltY = g.cardTransform0.w;
+        float hoverScale = g.cardTransform1.x;
+        float focal = max(g.cardTransform1.y, 320.0);
+        float2 local = (pos - centerPx) * hoverScale;
+        float3 p3 = float3(local.x, local.y, 0.0);
+        float cy = cos(tiltY), sy = sin(tiltY);
+        p3 = float3(p3.x * cy + p3.z * sy, p3.y, -p3.x * sy + p3.z * cy);
+        float cx = cos(tiltX), sx = sin(tiltX);
+        p3 = float3(p3.x, p3.y * cx - p3.z * sx, p3.y * sx + p3.z * cx);
+        float clipW = max(focal - p3.z, 200.0) / focal;
+        float2 projected = centerPx + p3.xy / clipW;
+        if (hasXform) {
+            float2 rd = projected - g.xform.xy;
+            projected = g.xform.xy + float2(rd.x * g.xform.w - rd.y * g.xform.z,
+                                            rd.x * g.xform.z + rd.y * g.xform.w);
+        }
+        float2 ndc = (projected / resolution) * 2.0 - 1.0;
+        ndc.y = -ndc.y;
+        clipPos = float4(ndc * clipW, 0.0, clipW);
+        screenPx = projected;
+    } else {
+        clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
+    }
     GlyphVertexOut out;
     out.position = clipPos;
     out.uv = uv;

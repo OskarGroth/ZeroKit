@@ -57,7 +57,7 @@ public enum MaterialAtom {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) -> CGRect {
-        let targetLayer = layer ?? (ctx.activeLayer == .baseChrome ? .glassChrome : ctx.activeLayer)
+        let targetLayer = layer ?? (ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let r = ctx.themeRadius(radiusPt)
         if shadowSigmaPt > 0.1 {
             ctx.addSoftShadow(
@@ -67,6 +67,7 @@ public enum MaterialAtom {
                 offsetYPt: shadowOffsetYPt,
                 color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.34),
                 opacity: opacity,
+                occluderOpaque: true,
                 clipPt: clipPt,
                 layer: targetLayer
             )
@@ -103,7 +104,7 @@ public enum MaterialAtom {
         layer: RenderLayer? = nil,
         zOrder: Int = 35
     ) -> CGRect {
-        let targetLayer = layer ?? (ctx.activeLayer == .baseChrome ? .glassChrome : ctx.activeLayer)
+        let targetLayer = layer ?? (ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let pal = ctx.palette
         let innerR = Theme.concentricRadius(outerPt: ctx.themeRadius(outerRadiusPt), insetPt: insetPt)
         var resolved = material ?? SurfaceMaterial.controlCenterNested(isLight: ctx.isLightMode)

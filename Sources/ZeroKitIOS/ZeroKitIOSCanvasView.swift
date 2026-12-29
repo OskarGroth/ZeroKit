@@ -184,13 +184,38 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     public let compositor: Compositor
     public let renderContext: RenderContext
+    /// Automatically enables 16-bit half-float EDR (`.rgba16Float` + `extendedDisplayP3`) on XDR iPhone/iPad Pro
+    /// displays (`potentialEDRHeadroom > 1.05`) unless `enableEDR` is explicitly overridden by the caller.
+    public var autoEnableEDROnXDRDisplays: Bool = true {
+        didSet {
+            if autoEnableEDROnXDRDisplays != oldValue {
+                syncDisplayEDRHeadroom(requestRedraw: true)
+            }
+        }
+    }
+    private var isSyncingAutoEDR: Bool = false
+    private var hasExplicitEDROverride: Bool = false
+
+    /// Liquid Glass opacity / tint amount (`0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
+    public var glassTintAmount: Float = 0.5 {
+        didSet {
+            if abs(glassTintAmount - oldValue) > 0.001 {
+                requestRender(immediateWake: true)
+            }
+        }
+    }
+
     /// Opt-in Extended Dynamic Range (`.rgba16Float` + `extendedDisplayP3`) for XDR highlights on iOS/iPadOS.
-    /// Defaults to `false` (`.bgra8Unorm` Display P3) for optimal memory bandwidth.
     public var enableEDR: Bool = false {
         didSet {
+            if !isSyncingAutoEDR {
+                hasExplicitEDROverride = true
+            }
             if enableEDR != oldValue {
                 applyColorFormatConfiguration()
-                requestRender(immediateWake: true)
+                if !isSyncingAutoEDR {
+                    requestRender(immediateWake: true)
+                }
             }
         }
     }
@@ -507,13 +532,40 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
             #if !targetEnvironment(simulator)
             metalLayer.wantsExtendedDynamicRangeContent = true
+            if #available(iOS 26.0, *) {
+                metalLayer.preferredDynamicRange = .high
+            }
             #endif
         } else {
             metalLayer.pixelFormat = .bgra8Unorm
             metalLayer.colorspace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
             #if !targetEnvironment(simulator)
             metalLayer.wantsExtendedDynamicRangeContent = false
+            if #available(iOS 26.0, *) {
+                metalLayer.preferredDynamicRange = .standard
+            }
             #endif
+        }
+    }
+
+    private func syncDisplayEDRHeadroom(requestRedraw: Bool) {
+        #if !targetEnvironment(simulator)
+        if autoEnableEDROnXDRDisplays && !hasExplicitEDROverride {
+            let potEDR = Float(window?.screen.potentialEDRHeadroom ?? 1.0)
+            let shouldEnable = potEDR.isFinite && potEDR > 1.05
+            if shouldEnable != enableEDR {
+                isSyncingAutoEDR = true
+                enableEDR = shouldEnable
+                isSyncingAutoEDR = false
+                if requestRedraw {
+                    requestRender(immediateWake: true)
+                }
+                return
+            }
+        }
+        #endif
+        if requestRedraw {
+            requestRender(immediateWake: true)
         }
     }
 
@@ -584,6 +636,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             compositor.enterIdleMemoryReclaim()
         } else {
             syncAppearanceFromTraitCollection()
+            syncDisplayEDRHeadroom(requestRedraw: false)
             setupDisplayLinkIfNeeded()
             requestRender(immediateWake: true)
         }
@@ -734,6 +787,19 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             return cur.isFinite ? max(1.0, cur) : 1.0
             #endif
         }()
+        let iosWindowKey: Bool = {
+            guard isAppActive else { return false }
+            if let ws = window?.windowScene {
+                return ws.activationState == .foregroundActive
+            }
+            return true
+        }()
+        let iosSystemAccent: SIMD4<Float>? = {
+            guard let tc = tintColor?.resolvedColor(with: traitCollection) else { return nil }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard tc.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.01 else { return nil }
+            return SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
+        }()
         renderContext.beginFrame(
             viewportPt: bounds.size,
             scale: scale,
@@ -743,10 +809,13 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             leadingSafeAreaPt: isRTL ? safeAreaInsets.right : safeAreaInsets.left,
             trailingSafeAreaPt: isRTL ? safeAreaInsets.left : safeAreaInsets.right,
             topSafeAreaPt: safeAreaInsets.top,
+            isWindowKey: iosWindowKey,
             textScale: textScale,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast,
             reduceMotion: reduceMotion,
+            glassTintAmount: glassTintAmount,
+            systemAccentColor: iosSystemAccent,
             edrHeadroom: iosEDRHeadroom
         )
         renderContext.activeModalMinZOrder = controller?.modalMinZOrder

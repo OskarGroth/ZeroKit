@@ -388,4 +388,65 @@ final class GlassParityAuditTests: XCTestCase {
         XCTAssertEqual(toastGlass.fillColor.w, 0.0, accuracy: 0.001, "DialogPopoverAtom toast must not inject opaque pal.glassTint")
         XCTAssertEqual(toastGlass.borderColor.w, 0.0, accuracy: 0.001, "DialogPopoverAtom toast must not inject flat pal.glassBorder")
     }
+
+    /// Wave 1 regression guardrail:
+    /// - `scrollEdgePocketFragment` must never push SDR `[0, 1]` content (pure white or saturated blue) > 1.0 HDR on `.rgba16Float`.
+    /// - `ChoiceGroupAtom(.tabs)` and `textEditor(useGlass: true)` must promote glass out of pre-blur `.baseChrome` onto `.glassChrome`.
+    /// - `configureTopScrollEdgeEffect` tightens `pocketExtentPt` to `barHeightPt + 16` (`68pt` for `52pt` toolbar).
+    /// - `addAppleWindowMaterial` honors `reduceTransparency` and `!isWindowKey` with opaque Mode 0 fallback.
+    func testWave1ScrollPocketSDRClampPostBlurPromotionAndWindowMaterialFallbacks() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable")
+        }
+        let comp = try Compositor(device: device)
+        comp.enableEDR = true
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // 1. Scroll-edge pocket over SDR pure white + System Blue on `.rgba16Float` must stay <= 1.005
+        for isLight in [true, false] {
+            ctx.beginFrame(viewportPt: CGSize(width: 320, height: 180), scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: 4.0)
+            ctx.skipDefaultBackdrop = true
+            ctx.clearColor = SIMD4<Float>(1, 1, 1, 1)
+            ctx.addRect(CGRect(x: 0, y: 0, width: 160, height: 180), fill: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+            ctx.addRect(CGRect(x: 160, y: 0, width: 160, height: 180), fill: SIMD4<Float>(0.0, 0.478, 1.0, 1.0), layer: .baseChrome)
+            ctx.configureTopScrollEdgeEffect(scrollOffsetY: 120, barHeightPt: 52)
+            let scene = ctx.finishScene()
+            XCTAssertEqual(scene.scrollEdgePocket?.pocketExtentPt ?? 0, 68.0, accuracy: 0.01, "configureTopScrollEdgeEffect must tighten pocketExtentPt to barHeightPt + 16 (68pt)")
+            let out = try comp.encodeOffscreenHalfFloat(scene: scene)
+            var maxVal: Float = 0
+            for y in 0..<140 {
+                for x in 0..<out.width {
+                    let i = (y * out.width + x) * 4
+                    maxVal = max(maxVal, max(out.rgbaFloat[i], max(out.rgbaFloat[i + 1], out.rgbaFloat[i + 2])))
+                }
+            }
+            XCTAssertLessThanOrEqual(maxVal, 1.005, "Scroll-edge pocket must not blow SDR white/blue into HDR > 1.0 (isLight=\(isLight), got \(maxVal))")
+        }
+
+        // 2. Pre-blur layer promotion for ChoiceGroupAtom(.tabs) and textEditor(useGlass: true)
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 200), scale: 2.0, isLightMode: false, time: 0)
+        let choices = ChoiceGroupBehavior(groupID: "tabs_test", items: [
+            ChoiceGroupBehavior.Item(id: "a", label: "One"),
+            ChoiceGroupBehavior.Item(id: "b", label: "Two")
+        ], selectedID: "a")
+        ChoiceGroupAtom.draw(into: ctx, behavior: choices, rectPt: CGRect(x: 20, y: 20, width: 200, height: 34), style: .tabs)
+        let editorState = TextEditorState(text: "Hello glass")
+        _ = ctx.textEditor(id: "ed_glass", rect: CGRect(x: 20, y: 70, width: 240, height: 36), state: editorState, placeholder: "Type", multiline: false, useGlass: true)
+        let promotedScene = ctx.finishScene()
+        let preBlurGlassCount = (0..<RenderLayer.glassChrome.rawValue).reduce(0) { acc, l in
+            acc + promotedScene.layerUI[l].filter { abs($0.params0.z - 1.0) < 0.01 }.count
+        }
+        let postBlurGlassCount = promotedScene.layerUI[RenderLayer.glassChrome.rawValue].filter { abs($0.params0.z - 1.0) < 0.01 }.count
+        XCTAssertEqual(preBlurGlassCount, 0, "Glass controls must NEVER emit Mode 1 instances on pre-blur Pass 0 layers")
+        XCTAssertEqual(postBlurGlassCount, 2, "Both ChoiceGroupAtom(.tabs) and textEditor(useGlass: true) must promote to .glassChrome")
+
+        // 3. `addAppleWindowMaterial` reduceTransparency & inactive-window fallbacks
+        for (rt, key) in [(true, true), (false, false)] {
+            ctx.beginFrame(viewportPt: CGSize(width: 300, height: 200), scale: 2.0, isLightMode: false, time: 0, isWindowKey: key, reduceTransparency: rt)
+            ctx.addAppleWindowMaterial(CGRect(x: 10, y: 10, width: 200, height: 180), radiusPt: 14, variant: .sidebarGlass)
+            let s = ctx.finishScene()
+            let mode8 = s.layerUI.flatMap { $0 }.filter { abs($0.params0.z - 8.0) < 0.01 }
+            XCTAssertTrue(mode8.isEmpty, "addAppleWindowMaterial must fall back to matte Mode 0 when reduceTransparency=\(rt), isWindowKey=\(key)")
+        }
+    }
 }

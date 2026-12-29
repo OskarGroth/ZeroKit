@@ -263,6 +263,14 @@ public final class RenderContext {
         }
     }
 
+    /// Resolves a layer for post-blur glass/material primitives: never allows emission onto pre-blur
+    /// Pass 0 layers (`.baseChrome`, `.cards`, `.cardOverlays`) where `glassMipTex` is still unbound.
+    @inline(__always)
+    public func resolvedPostBlurLayer(_ explicit: RenderLayer? = nil) -> RenderLayer {
+        let base = resolvedLayer(explicit, defaultLayer: .glassChrome)
+        return base.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : base
+    }
+
     @inline(__always)
     /// Active scoped clip rectangle set by `withClip(_:_:)` (automatically intersected with explicit `clipPt:` and `HitRegion.clipRectPt`).
     public private(set) var activeClipPt: CGRect? = nil
@@ -1032,7 +1040,7 @@ public final class RenderContext {
         let resolvedLeading = leadingInsetPt ?? (floatingSidebar ? 0 : leadingSafeAreaPt)
         setScrollEdgePocket(
             barHeightPt: Float(barHeightPt),
-            pocketExtentPt: Float(barHeightPt) + 54,
+            pocketExtentPt: Float(barHeightPt) + 16,
             leadingInsetPt: Float(resolvedLeading),
             trailingInsetPt: Float(trailingInsetPt ?? trailingSafeAreaPt),
             intensity: intensity,
@@ -1843,6 +1851,33 @@ public final class RenderContext {
             }
         }
 
+        if cutoutStart < cutouts.count {
+            for i in cutoutStart..<cutouts.count {
+                let c = cutouts[i]
+                var r = c.rectPx
+                r.x += dxPx
+                r.y += dyPx
+                if hasLinearTransform {
+                    let cx = r.x + r.z * 0.5
+                    let cy = r.y + r.w * 0.5
+                    let rdx = cx - pivPx.x
+                    let rdy = cy - pivPx.y
+                    let ncx = pivPx.x + rdx * mCos - rdy * mSin
+                    let ncy = pivPx.y + rdx * mSin + rdy * mCos
+                    let bw = abs(r.z * mCos) + abs(r.w * mSin)
+                    let bh = abs(r.z * mSin) + abs(r.w * mCos)
+                    r = SIMD4<Float>(ncx - bw * 0.5, ncy - bh * 0.5, bw, bh)
+                }
+                cutouts[i] = BehindWindowCutout(
+                    rectPx: r,
+                    radiusPx: c.radiusPx * safeScale,
+                    opacity: c.opacity,
+                    bottomFadePx: c.bottomFadePx * safeScale,
+                    bottomCutoffPx: c.bottomCutoffPx * safeScale
+                )
+            }
+        }
+
         if hitStart < hitRegions.count || redactedStart < inspectorRedactedRegions.count {
             let scaleCG = CGFloat(safeScale)
             func transformRegion(_ h: HitRegion) -> HitRegion {
@@ -2131,7 +2166,7 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
-        let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
+        let targetLayer = resolvedPostBlurLayer(layer)
         if reduceTransparency {
             let opaqueFill = isLightMode
                 ? SIMD4<Float>(1.0, 1.0, 1.0, 0.96)
@@ -2174,7 +2209,7 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
-        let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
+        let targetLayer = resolvedPostBlurLayer(layer)
         let effectiveLight = (lightModeOverride ?? (isLightMode ? 1.0 : 0.0)) > 0.5
         if reduceTransparency {
             // System Reduce Transparency accessibility preference: crisp opaque surface + clear border
@@ -2191,7 +2226,7 @@ public final class RenderContext {
                     max(baseFill.w, a)
                 )
             } else {
-                resolvedFill = palette.surfaceElevated
+                resolvedFill = (effectiveLight == isLightMode) ? palette.surfaceElevated : baseFill
             }
             addRect(
                 rectPt,
@@ -2284,7 +2319,7 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
-        let targetLayer = resolvedLayer(layer, defaultLayer: .glassChrome)
+        let targetLayer = resolvedPostBlurLayer(layer)
         let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
 
         if reduceTransparency {
@@ -2354,20 +2389,48 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
+        let targetLayer = resolvedPostBlurLayer(layer)
+        if reduceTransparency || !isWindowKey {
+            let baseFill: SIMD4<Float>
+            switch variant {
+            case .sidebarGlass:
+                baseFill = isLightMode
+                    ? SIMD4<Float>(0.945, 0.948, 0.955, 0.98)
+                    : SIMD4<Float>(0.155, 0.158, 0.170, 0.98)
+            case .windowBackground, .underWindowBackground:
+                baseFill = palette.surface
+            }
+            let resolvedBorder = increaseContrast ? palette.borderStrong : (border ?? palette.border)
+            let resolvedBorderW = increaseContrast ? max(1.0, borderWidthPt) : max(0.5, borderWidthPt)
+            addRect(
+                rectPt,
+                radiusPt: radiusPt,
+                fill: baseFill,
+                border: resolvedBorder,
+                borderWidthPt: resolvedBorderW,
+                opacity: opacity,
+                continuous: continuous,
+                clipPt: clipPt,
+                layer: targetLayer
+            )
+            return
+        }
         let rectPx = toPx(rectPt)
         let clipPx = toClipPx(clipPt)
         guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
+        let resolvedBorder = border ?? (increaseContrast ? palette.borderStrong : .zero)
+        let resolvedBorderW = increaseContrast ? max(1.0, borderWidthPt) : borderWidthPt
         let inst = UIInstanceGPU(
             rect: rectPx,
             clipRect: clipPx,
             fillColor: tint ?? .zero,
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
-            borderColor: border ?? .zero,
-            params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, 8.0, opacity),
+            borderColor: resolvedBorder,
+            params0: SIMD4<Float>(radiusPt * scale, resolvedBorderW * scale, 8.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
         )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+        appendUI(inst, layer: targetLayer)
     }
 
     /// Mode 10: N-Body 3D Liquid-Crystal SDF Field (up to 10 capsules/orbs with velocity elongation,
@@ -2386,7 +2449,9 @@ public final class RenderContext {
         guard !shapes.isEmpty, boundsPt.width > 2, boundsPt.height > 2, (opacity * activeOpacity) > 0.002 else { return }
         let bboxPx = toPx(boundsPt)
         let clipPx = toClipPx(clipPt)
-        guard appendClippedGlassBandPx(bboxPx, clipPx: clipPx) else { return }
+        if !reduceTransparency {
+            guard appendClippedGlassBandPx(bboxPx, clipPx: clipPx) else { return }
+        }
 
         var lf = LiquidFieldUniformsGPU.empty
         let n = min(10, shapes.count)
@@ -2426,14 +2491,14 @@ public final class RenderContext {
             rect: bboxPx,
             clipRect: toClipPx(clipPt),
             fillColor: SIMD4<Float>(1, 1, 1, max(0, min(1, frost))),
-            borderColor: palette.glassBorder,
+            borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 10.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
-            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), max(0, edrSpecularBoost), 0),
+            params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), min(16.0, max(0, edrSpecularBoost)), 0),
             params3: .zero,
             params4: .zero
         )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+        appendUI(inst, layer: resolvedPostBlurLayer(layer))
     }
 
     /// Mode 4: Real-time SDF Liquid Glass Metaball Fusion (Core Animation cannot do this!).
@@ -2451,6 +2516,15 @@ public final class RenderContext {
         layer: RenderLayer? = nil
     ) {
         guard (opacity * activeOpacity) > 0.002 else { return }
+        let targetLayer = resolvedPostBlurLayer(layer)
+        if reduceTransparency {
+            let fill = palette.surfaceElevated
+            let border = increaseContrast ? palette.borderStrong : palette.border
+            let bw: Float = increaseContrast ? 1.25 : 0.75
+            addRect(rectA, radiusPt: radiusAPt, fill: fill, border: border, borderWidthPt: bw, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
+            addRect(rectB, radiusPt: radiusBPt, fill: fill, border: border, borderWidthPt: bw, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
+            return
+        }
         let unionRect = rectA.union(rectB).insetBy(dx: CGFloat(-smoothKPt * 0.85), dy: CGFloat(-smoothKPt * 0.85))
         let bboxPx = toPx(unionRect)
         let clipPx = toClipPx(clipPt)
@@ -2469,18 +2543,21 @@ public final class RenderContext {
             Float(rectB.height * 0.5) * scale
         )
         let p4 = SIMD4<Float>(radiusAPt * scale, radiusBPt * scale, smoothKPt * scale, 0)
+        // Mode 4 uses `fillColor.a` as optical frost amount (`0` = crystal lens, `1` = frosted regular glass);
+        // default to a theme-independent `0.18` crystal frost instead of `palette.glassTint.a`.
+        let metaballFrostFill = tint ?? SIMD4<Float>(0, 0, 0, 0.18)
         let inst = UIInstanceGPU(
             rect: bboxPx,
             clipRect: clipPx,
-            fillColor: tint ?? palette.glassTint,
-            borderColor: palette.glassBorder,
+            fillColor: metaballFrostFill,
+            borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 4.0, opacity),
             params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, time, scale),
             params2: pA,
             params3: pB,
             params4: p4
         )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+        appendUI(inst, layer: targetLayer)
     }
 
     /// Mode 5: Analytical GPU Cubic Bezier Ribbon connecting `(leftY0..leftY1)` to `(rightY0..rightY1)`

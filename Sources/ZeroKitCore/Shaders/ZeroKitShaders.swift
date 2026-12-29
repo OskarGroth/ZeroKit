@@ -701,11 +701,12 @@ fragment float4 scrollEdgePocketFragment(
     // Exact macOS 27.2 `NSScrollPocket` / `HardPocketContentBlur` vibrancy color matrix:
     // boosts scrolled content chroma (1.24x) + +0.030 Light Mode luminance lift so colorful
     // content stays vibrant and luminous behind floating Liquid Glass toolbars instead of muddying,
-    // while preserving >1.0 XDR highlight headroom instead of clipping via `saturate()`.
+    // while clamping SDR `[0, 1]` content <= 1.0 and preserving pre-existing `> 1.0` XDR headroom.
+    float3 preBoostCeiling = max(float3(1.0), blurredRGB);
     float blurLuma = dot(blurredRGB, float3(0.2126, 0.7152, 0.0722));
     float satBoost = u.isLightMode > 0.5 ? 1.24 : 1.18;
     float lumaLift = u.isLightMode > 0.5 ? 0.030 : 0.0;
-    blurredRGB = max(float3(0.0), float3(blurLuma + lumaLift) + (blurredRGB - float3(blurLuma)) * satBoost);
+    blurredRGB = clamp(float3(blurLuma + lumaLift) + (blurredRGB - float3(blurLuma)) * satBoost, float3(0.0), preBoostCeiling);
     blurAlpha *= contentAlpha;
 
     // Smooth ambient luminance adaptation (ThinFilmBackgroundReplay + HardPocketBackgroundReplay)
@@ -722,9 +723,10 @@ fragment float4 scrollEdgePocketFragment(
     }
     float3 outRGB = (scrimAlpha * u.tintColor.rgb + (1.0 - scrimAlpha) * blurAlpha * blurredRGB) / max(outAlpha, 1e-4);
 
-    // Interleaved gradient noise micro-dither prevents 8-bit banding across the Gaussian feather while preserving XDR headroom
+    // Interleaved gradient noise micro-dither prevents 8-bit banding across the Gaussian feather while clamping SDR <= 1.0
+    float3 outCeiling = max(float3(1.0), outRGB);
     float ign = fract(52.9829189 * fract(dot(px, float2(0.06711056, 0.00583715))));
-    outRGB = max(float3(0.0), outRGB + (ign - 0.5) / 255.0);
+    outRGB = clamp(outRGB + (ign - 0.5) / 255.0, float3(0.0), outCeiling);
     return float4(outRGB, saturate(outAlpha));
 }
 
@@ -810,7 +812,7 @@ inline float4 evaluateMode0SolidUI(UIVertexOut in) {
             fill.rgb = max(fill.rgb + dither, float3(0.0));
             fill.a = saturate(fill.a + dither);
         }
-        return float4(max(fill.rgb, float3(0.0)), fill.a * opacity);
+        return float4(max(fill.rgb, float3(0.0)), saturate(fill.a * opacity));
     }
 
     float backing0 = max(in.params1.w, 1.0);
@@ -852,7 +854,7 @@ inline float4 evaluateMode0SolidUI(UIVertexOut in) {
         rgb = max(rgb + tpdfDither3(in.position.xy), float3(0.0));
     }
 
-    return float4(rgb, alpha * shapeMask * opacity);
+    return float4(max(rgb, float3(0.0)), saturate(alpha * shapeMask * opacity));
 }
 
 fragment float4 uiSolidFragment(UIVertexOut in [[stage_in]]) {
@@ -1351,8 +1353,14 @@ inline float4 evaluateMode1LiquidGlass(
         } else {
             float4 bgM0Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
             float3 bgM0 = bgM0Raw.rgb + ambientBgRGB * (1.0 - saturate(bgM0Raw.a));
-            float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, darkFaceBlack, 1.3, float4(0.0));
-            float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - lightMaxLuma), lightFaceWhite, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
+            float bgGlassTint = (in.params3.y > 0.5) ? saturate(in.params3.x) : 0.5;
+            float bgDarkMaxLuma = mix(0.45, 0.35, saturate(bgGlassTint * 2.0));
+            float bgDarkFillA = max(0.0, bgGlassTint - 0.5);
+            float4 bgDarkFill = float4(float3(0.25 * bgDarkFillA), bgDarkFillA);
+            float bgLightFillA = (bgGlassTint <= 0.5) ? (bgGlassTint * 0.4) : (0.2 + (bgGlassTint - 0.5) * 0.6);
+            float4 bgLightFill = float4(1.0, 1.0, 1.0, bgLightFillA);
+            float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - bgDarkMaxLuma), 1.125, darkFaceBlack, 1.3, bgDarkFill);
+            float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - lightMaxLuma), lightFaceWhite, 0.40, 1.2, bgLightFill);
             float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
             float3 ext = mix(bgM0, bgCm, kfhBg);
             float3 combined = faceRGB * coverage + ext * (1.0 - coverage);
@@ -1709,7 +1717,8 @@ fragment float4 cardSurfaceFragment(
     if (shimmerActive > 0.5 && mediaFade < 0.99) {
         float diag = (in.cardUV.x * 0.72 + in.cardUV.y * 0.28) - fract(time * 0.55) * 2.2 + 0.6;
         float band = exp(-diag * diag * 16.0);
-        baseRGB += float3(0.065 * band);
+        float3 shimCeil = max(float3(1.0), baseRGB);
+        baseRGB = min(baseRGB + float3(0.065 * band), shimCeil);
     }
 
     if (mediaMode > 2.5) {
@@ -1772,7 +1781,8 @@ fragment float4 cardSurfaceFragment(
         float2 aspectDelta = (in.cardUV - specCenter) * float2(in.cardHalfPx.x / max(in.cardHalfPx.y, 1.0), 1.0);
         float distSpec = length(aspectDelta);
         float spec = exp(-distSpec * distSpec * 3.8) * 0.12 * hoverAmt;
-        baseRGB = saturate(baseRGB + float3(spec));
+        float3 specCeil = max(float3(1.0), baseRGB);
+        baseRGB = clamp(baseRGB + float3(spec), float3(0.0), specCeil);
     }
 
     // 5. Crisp hairline or focus selection ring
@@ -1789,9 +1799,9 @@ fragment float4 cardSurfaceFragment(
         : saturate(in.tintColor.a);
     float finalAlpha = opacity * surfaceAlpha * (1.0 - dimAmount * 0.6);
     float4 cardCol = float4(baseRGB, cardMask * finalAlpha);
-    float outA = cardCol.a + outColor.a * (1.0 - cardCol.a);
+    float outA = saturate(cardCol.a + outColor.a * (1.0 - cardCol.a));
     float3 outRGB = (cardCol.rgb * cardCol.a + outColor.rgb * outColor.a * (1.0 - cardCol.a)) / max(outA, 1e-5);
-    return float4(outRGB, outA);
+    return float4(max(outRGB, float3(0.0)), outA);
 }
 
 // ============================================================================
@@ -1811,8 +1821,11 @@ vertex UIVertexOut uiSurfaceVertex(
         float2(1.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
     };
     float2 uv = corners[vid];
-    float isGlass = ((inst.params0.z > 0.5 && inst.params0.z < 1.5) || inst.params0.z > 6.5) ? 1.0 : 0.0;
-    float padPx = isGlass * 1.5 * max(inst.params1.w, 1.0);
+    float modeV = inst.params0.z;
+    float padPt = (modeV > 11.5)
+        ? (max(1.5, min(inst.params4.x, 6.0)) + 0.5)
+        : (((modeV > 0.5 && modeV < 1.5) || modeV > 6.5) ? 1.5 : 0.0);
+    float padPx = padPt * max(inst.params1.w, 1.0);
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);
     float2 px = inst.rect.xy + localTL;
@@ -1936,7 +1949,7 @@ inline float4 evaluateUISurfaceCore(
         float aaPt = max(fwidth(dPt), 1.0 / backing);
         float innerCov = saturate(0.5 - dPt / aaPt);
 
-        float outerW = min(max(0.0, in.params4.x), 1.25);
+        float outerW = min(max(0.0, in.params4.x), 6.0);
         float outerMask = (outerW > 0.01 && in.params3.a > 0.001)
             ? (saturate((dPt + aaPt * 0.5) / aaPt) * saturate((outerW - dPt) / aaPt + 0.5))
             : 0.0;
@@ -2434,9 +2447,8 @@ inline float4 evaluateUISurfaceCore(
             float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
             float cosSpread = mix(0.25881904, -0.10452846, lightMode);
             float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
-            float ndotlBg = -nrm.y;
-            float lkB = saturate(( ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
-            float lfB = saturate((-ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            float lkB = saturate(( nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
+            float lfB = saturate((-nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
             kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
         }
         if (coverage <= 0.002 && kfhBg <= 1e-5 && shadAlpha <= 0.002) discard_fragment();
@@ -2544,17 +2556,18 @@ inline float4 evaluateUISurfaceCore(
                 float rimA = saturate((lkS + lfS + dk + df + menRim) * gs);
                 float3 vDst = appleVibrantRimColor(col);
                 col = saturate(col * (1.0 - rimA) + vDst * rimA);
-                float edrBoost10 = max(0.0, in.params2.z);
+                float edrBoost10 = min(16.0, max(0.0, in.params2.z));
                 if (edrBoost10 > 0.001) {
-                    col += float3((lkS + lfS + menRim) * gs * edrBoost10);
+                    col = min(col + float3((lkS + lfS + menRim) * gs * edrBoost10), float3(32.0));
                 }
             }
         }
 
         // Step 8: Composite fused calibrated Liquid Glass + 0.5pt outer dark bevel + grounded shadow
         if (kfhBg > 1e-5 && coverage < 0.999) {
-            float4 bgM0Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0));
-            float3 bgM0 = bgM0Raw.rgb / max(bgM0Raw.a, 1e-6);
+            float3 ambientBg10 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
+            float4 bgM0Raw = zkSanitize4(glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(0.0)));
+            float3 bgM0 = bgM0Raw.rgb + ambientBg10 * (1.0 - saturate(bgM0Raw.a));
             float3 bgCmDark = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.35), 1.125, 0.125, 1.3, float4(0.0));
             float3 bgCmLight = appleApplyGlassMatrix(appleApplyMaxLuma(bgM0, 1.0 - 0.94), 1.03, 0.40, 1.2, float4(1.0, 1.0, 1.0, 0.2));
             float3 bgCm = min(mix(bgCmDark, bgCmLight, lightMode), bgM0);
@@ -2732,13 +2745,19 @@ inline float4 evaluateUISurfaceCore(
             float2 uvG = clamp(in.sampleUV + baseDispPt * pxToUV, minUV, maxUV);
             float2 uvB = clamp(in.sampleUV + baseDispPt * (1.0 - dispSpread) * pxToUV, minUV, maxUV);
 
-            float3 refr;
-            refr.r = sceneTex.sample(s, uvR).r;
-            refr.g = sceneTex.sample(s, uvG).g;
-            refr.b = sceneTex.sample(s, uvB).b;
+            float3 ambientBg7 = (lightMode > 0.5) ? float3(0.96, 0.96, 0.97) : float3(0.04, 0.04, 0.048);
+            float4 sR = zkSanitize4(sceneTex.sample(s, uvR));
+            float4 sG = zkSanitize4(sceneTex.sample(s, uvG));
+            float4 sB = zkSanitize4(sceneTex.sample(s, uvB));
+            float3 refr = float3(
+                sR.r + ambientBg7.r * (1.0 - saturate(sR.a)),
+                sG.g + ambientBg7.g * (1.0 - saturate(sG.a)),
+                sB.b + ambientBg7.b * (1.0 - saturate(sB.a))
+            );
 
             // Subtle optical polish along curved meniscus wall
-            float3 softWall = glassMipTex.sample(sMip, uvG, level(0.50)).rgb;
+            float4 swRaw = zkSanitize4(glassMipTex.sample(sMip, uvG, level(0.50)));
+            float3 softWall = swRaw.rgb + ambientBg7 * (1.0 - saturate(swRaw.a));
             col = mix(refr, softWall, (rimT * rimT) * 0.20);
 
             // 2. Calibrated Clear Glass control lens face grading (Dark & Light mode)
@@ -2877,9 +2896,8 @@ inline float4 evaluateUISurfaceCore(
             float fallB = (tB < 1.0) ? (0.25 + 0.75 * (1.0 - tB)) : 0.0;
             float cosSpread = mix(0.25881904, -0.10452846, lightMode);
             float invSpread = 1.0 / max(1.0 - cosSpread, 1e-6);
-            float ndotlBg = -nrm.y;
-            float lkB = saturate(( ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
-            float lfB = saturate((-ndotlBg - cosSpread) * invSpread) * fallB * bgEdge;
+            float lkB = saturate(( nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
+            float lfB = saturate((-nrm.x - cosSpread) * invSpread) * fallB * bgEdge;
             kfhBg = (lkB / max(1.0 + 0.5 * (1.0 - lkB), 1e-6) + lfB / max(1.0 + 0.5 * (1.0 - lfB), 1e-6)) * gs;
         }
         if (coverage <= 0.002 && kfhBg <= 1e-5) discard_fragment();
@@ -3026,7 +3044,7 @@ inline float4 evaluateUISurfaceCore(
         }
         float alpha = gaussianShadowAlpha(in.localPos, innerHalf, radius, sigma);
         if (alpha <= 0.001) discard_fragment();
-        return float4(in.fillColor.rgb, in.fillColor.a * alpha * opacity);
+        return float4(max(in.fillColor.rgb, float3(0.0)), saturate(in.fillColor.a * alpha * opacity));
     }
 
     // Fast-path for unrounded borderless solid/gradient quads (shared verbatim with `uiSolidFragment`)

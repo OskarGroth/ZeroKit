@@ -421,7 +421,7 @@ public final class GlyphAtlas {
             mipmapped: false
         )
         desc.usage = [.shaderRead]
-        desc.storageMode = .shared
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let tex = device.makeTexture(descriptor: desc) else { return }
         let idx = pages.count
         pages.append(tex)
