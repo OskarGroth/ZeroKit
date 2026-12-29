@@ -1338,7 +1338,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public override func setFrameSize(_ newSize: NSSize) {
         let changed = (newSize != frame.size)
         super.setFrameSize(newSize)
-        if changed && window != nil {
+        guard changed, window != nil else { return }
+        if effectiveLiveResize {
+            // During active live resize (manual drag or programmatic sweep), AppKit calls `setFrameSize`
+            // BEFORE `NSThemeFrame` repositions `NSTitlebarContainerView` (so traffic lights are still at
+            // the previous window height). Deferring the synchronous `presentsWithTransaction` Metal frame
+            // to `updateLayer()` — which AppKit invokes right after `NSThemeFrame` finishes layout in the
+            // same CATransaction — keeps Metal and native stoplights locked together with 0.0 px jump.
+            _ = syncLayerGeometry()
+            needsDisplay = true
+        } else {
             presentAtomically(reason: .liveResize)
         }
     }
@@ -1351,6 +1360,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
+        lastSyncResizeSizePx = (0, 0)
         metalLayer.maximumDrawableCount = 3
         metalLayer.presentsWithTransaction = true
     }

@@ -471,7 +471,7 @@ public final class WindowToolbar {
             radiusPt: radiusPt,
             sigmaPt: 4.5,
             offsetYPt: 6.5,
-            color: SIMD4<Float>(0, 0, 0, isLight ? 0.022 : 0.060),
+            color: SIMD4<Float>(0, 0, 0, isLight ? 0.016 : 0.060),
             occluderOpaque: true,
             clipPt: clipPt,
             layer: .glassChrome

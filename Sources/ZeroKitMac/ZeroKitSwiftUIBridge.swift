@@ -92,6 +92,7 @@ public final class ZeroKitWindow: NSWindow {
         self.backgroundColor = .windowBackgroundColor
         self.minSize = NSSize(width: 600, height: 520)
         self.center()
+        self.ensureTitlebarContainerAboveContent()
     }
 
     /// Configures a full-bleed unified-toolbar macOS 26/27 window frame (empty `NSToolbar` with
@@ -118,6 +119,17 @@ public final class ZeroKitWindow: NSWindow {
         toolbar = tb
         unifiedToolbarBandHeightPt = max(28, bandHeightPt)
         hasUnifiedToolbarChrome = true
+        ensureTitlebarContainerAboveContent()
+    }
+
+    /// Keeps AppKit's `NSTitlebarContainerView` layer composited above full-bleed `CAMetalLayer`
+    /// content views so native close/miniaturize/zoom traffic lights never clip or flicker during resize.
+    private func ensureTitlebarContainerAboveContent() {
+        guard let titlebarContainer = standardWindowButton(.closeButton)?.superview?.superview else { return }
+        titlebarContainer.wantsLayer = true
+        if (titlebarContainer.layer?.zPosition ?? 0) < 100 {
+            titlebarContainer.layer?.zPosition = 100
+        }
     }
 
     /// Removes the empty unified `NSToolbar` installed by `enableUnifiedToolbarChrome`.
@@ -229,13 +241,31 @@ public final class ZeroKitWindow: NSWindow {
 
     /// Exact live frames of macOS's native close/miniaturize/zoom buttons converted into `view`'s coordinate space,
     /// so custom Metal traffic lights can align to 0.0 px with native macOS chrome.
+    /// Computes each button's top-anchored Y offset directly from its titlebar superview when `view` is flipped
+    /// and aligned to the window's top edge, avoiding mid-resize jumps before `NSThemeFrame` repositions
+    /// `NSTitlebarContainerView`.
     public func nativeStoplightFrames(in view: NSView) -> [CGRect] {
         let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         var result: [CGRect] = []
         result.reserveCapacity(3)
+        let viewTopInWin = view.isFlipped
+            ? view.convert(CGPoint.zero, to: nil).y
+            : view.convert(CGPoint(x: 0, y: view.bounds.maxY), to: nil).y
+        let rawTopGap = frame.height - viewTopInWin
+        let useTopAnchoredY = view.isFlipped
+            && abs(view.bounds.origin.y) < 0.01
+            && !styleMask.contains(.fullScreen)
+            && rawTopGap >= -1.5 && rawTopGap <= 1.5
         for t in types {
             if let btn = standardWindowButton(t), let sup = btn.superview {
-                result.append(view.convert(btn.frame, from: sup))
+                var converted = view.convert(btn.frame, from: sup)
+                if useTopAnchoredY && sup.bounds.height > 0 {
+                    let topInsetInTitlebar = sup.isFlipped
+                        ? btn.frame.minY
+                        : (sup.bounds.height - btn.frame.maxY)
+                    converted.origin.y = topInsetInTitlebar - rawTopGap
+                }
+                result.append(converted)
             }
         }
         return result
