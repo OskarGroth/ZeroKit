@@ -2,6 +2,28 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [2.0.0] — 2026-12-29
+
+ZeroKit `v2.0.0` completes the clean 3-tier architecture (`ZeroKitCore` → `ZeroKitUI` → copy-and-own `ZeroKitBlocks`), 1:1 macOS 27.2 XDR/SDR Liquid Glass calibration, unified macOS 27 chrome and controls, and cross-platform App Store / discrete-GPU hardening across **150** automated tests.
+
+- **Clean v2 3-Tier Architecture & Public API Surface:**
+  - Renamed `ZeroKitRecipes` → **`ZeroKitUI`** (14 reusable pure-`ZeroKitCore` components: 9 Controls + 5 Window Chrome, usable either as a SwiftPM library or copy-and-owned via `zerokit add`).
+  - Moved all 16 full-screen screen modules into an internal **`Sources/ZeroKitBlocks/`** target (copy-and-own via `zerokit init --block <slug>` or `zerokit add <slug> <DestDir>`, no longer bloating `import ZeroKitUI`).
+  - Gated low-level GPU ABI structs/helpers behind `@_spi(ZeroKitGPU)`, consolidated canvas backdrop state into `BackdropConfig` (`ctx.backdrop`), decomposed `ZeroKitPageController` into modular capability protocols (`ZeroKitMacSceneHost`, `ZeroKitPointerInputHandling`, `ZeroKitScrollInputHandling`, `ZeroKitKeyboardInputHandling`, `ZeroKitTextInputHosting`, `ZeroKitAccessibilityHosting`, `ZeroKitDesktopChromeHosting`, `ZeroKitDragDropHosting`), and added first-class `ctx.addTexture` (squircle clipping, content/alpha modes, command-buffer lifetime retention).
+  - Added cross-platform multi-field `TextFieldGroup` (macOS + iOS, `isSecure` + inspector-only `redactInInspector`), `Theme.monochrome` + `ControlSurfaceTokens` + `Theme.filledForeground`, and live `MorphGroup.setTiming` retuning + `isSettled(id:)`.
+- **1:1 macOS 27.2 Liquid Glass & Automatic XDR EDR Parity:**
+  - Calibrated `evaluateMode1LiquidGlass` (shared verbatim between `ZeroKitCore` and `ZeroKitShowcase`) to macOS 27.2 QuartzCore AIR: `MaxLuma` (`0.94 → 1.0` Light XDR), `CALayer.gain = 1.2` XDR scale, `glassBackground.inputClamp` (`1.06961` Light / `1.308311` Dark), `CASDFKeyFillHighlightEffect` + `vibrantColorMatrix` (`1.0 → 1.2` XDR clamp), `106°` SDR / `96°` Light XDR outer dark bevel, two-stage nested glass blur, and downward-offset toolbar shadows.
+  - Added automatic XDR EDR `.rgba16Float` display detection on both `ZeroKitCanvasView` (macOS) and `ZeroKitIOSCanvasView` (iOS, `preferredDynamicRange = .high`), clamped `.plusLighter`/`.plusDarker` vibrant text/UI blending to `[0, 1]` SDR via tile-memory programmable blending on Apple Silicon, tightened `ScrollEdgePocket` (`66pt`) with strict SDR clamping, and eliminated artificial `glassTint` / `glassBorder` drift across all controls, chrome, blocks, and Showcase labs (`addLiquidGlass` defaults `tint: nil, border: nil`, auto-enabling strong borders on `increaseContrast`).
+  - Fixed synchronous Metal live-resize presentation in `ZeroKitCanvasView.layout()` and stabilized window traffic lights across live resize.
+- **Unified `ZeroKitUI` Controls, Window Chrome & Master-Detail Showcase:**
+  - Added 1:1 macOS 27 window chrome primitives: **`WindowToolbar`** (3-zone traffic-light clearance, grouped glass buttons, gliding tab bar, inactive flattening, `isWindowDragRegion`, scroll-edge pocket), **`LiquidGlassTabBar`**, **`FloatingSidebar`** (120 Hz collapsible spring rail + gliding active row), **`CommandPalette`**, and **`SplitView`** (now powered by `MacOSControls.drawSlider` + `ControlStateStore`), alongside `ZeroKitWindow.enableUnifiedToolbarChrome(bandHeightPt:)`.
+  - Added stateless immediate-mode `MacOSControls.draw*` (including `drawGlassToolbarButton`, `drawGlassToolbarGroup`, and popover-safe `LiftLayer` glass knobs), unified focus-ring discipline (`suppressDefaultFocusRing`), and optical text/symbol centering across `ButtonAtom`, `ChoiceGroupAtom`, and `MacOSControls`.
+  - Unified `ZeroKitShowcase`'s Controls and Blocks into the single master-detail **`UI Kit`** tab (13 live demos under a macOS 27 `FloatingSidebar`: `Native Controls`, `Component Kit`, `Form Controls`, `Materials Studio`, `Split Inspector`, `Settings & Themes`, `Data Table 100k`, `Charts 100k`, `Kanban Board`, `Diff Viewer`, `Terminal`, `100k Editor`, and `Node Graph`), fixed Canvas Light/Dark HUD `GlyphVibrancy` legibility, and aligned Era Scrubber & Command Palette onto `.shellOverlay`.
+- **CLI Scaffolding, App Store Hygiene & Platform Hardening:**
+  - Fixed standalone `zerokit init` / `zerokit add` companion bundling (`ControlStateStore.swift`, `MacOSControls.swift`, `ButtonAtom.swift`), `--theme monochrome` scaffolding, and `#if canImport(ZeroKitUI)` portability guards across blocks.
+  - Added discrete Intel GPU `.managed` texture storage + blit synchronization (`MTLDevice.zkCPUAccessibleTextureStorageMode`) across all CPU-accessible Metal textures in `ZeroKitCore`.
+  - Removed the private CoreText `NSCTFontUIUsageAttribute` fallback from `ZeroKitTypography.swift` (zero private CoreText/QuartzCore strings in `ZeroKitCore` or `ZeroKitIOS`) and rejected errored Metal command buffers (`cmdBuf.status == .completed && cmdBuf.error == nil`) in `Compositor` offscreen encoders.
+
 ## [1.3.0] — 2026-12-27
 
 - **Live Luminance-Driven Liquid Glass Vibrancy (`tracksLuma` + `lumaSubrect` + Redesigned 3-Mode Glass Tab):**
