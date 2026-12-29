@@ -636,6 +636,10 @@ public struct AppleUIEraTour: Sendable {
         return SIMD2<Float>(retro, timeline.rawValue)
     }
 
+    public var disablesGlassLiftLens: Bool {
+        eraProgress < AppleUIEra.identityThreshold
+    }
+
     public func resolvePalette(
         isLight: Bool,
         reduceTransparency: Bool,

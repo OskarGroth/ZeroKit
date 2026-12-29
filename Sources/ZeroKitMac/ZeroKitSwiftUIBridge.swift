@@ -122,10 +122,20 @@ public final class ZeroKitWindow: NSWindow {
         ensureTitlebarContainerAboveContent()
     }
 
-    /// Keeps AppKit's `NSTitlebarContainerView` layer composited above full-bleed `CAMetalLayer`
-    /// content views so native close/miniaturize/zoom traffic lights never clip or flicker during resize.
+    public override var contentView: NSView? {
+        didSet {
+            ensureTitlebarContainerAboveContent()
+        }
+    }
+
+    /// Keeps AppKit's `NSTitlebarContainerView` both frontmost in `NSThemeFrame.subviews` (for mouse
+    /// hit-testing of native traffic lights) and composited above full-bleed `CAMetalLayer` content views
+    /// (so native close/miniaturize/zoom traffic lights never clip or flicker during live resize).
     private func ensureTitlebarContainerAboveContent() {
         guard let titlebarContainer = standardWindowButton(.closeButton)?.superview?.superview else { return }
+        if let themeFrame = titlebarContainer.superview, themeFrame.subviews.last !== titlebarContainer {
+            themeFrame.addSubview(titlebarContainer, positioned: .above, relativeTo: nil)
+        }
         titlebarContainer.wantsLayer = true
         if (titlebarContainer.layer?.zPosition ?? 0) < 100 {
             titlebarContainer.layer?.zPosition = 100

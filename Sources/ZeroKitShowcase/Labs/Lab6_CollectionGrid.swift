@@ -398,8 +398,8 @@ public final class CollectionGridLab {
         let pocketIntensity = min(1.0, max(0.0, scroll.offset / 28.0))
         if pocketIntensity > 0.002 {
             ctx.setScrollEdgePocket(
-                barHeightPt: topInset + (useTwoRowBar ? 18 : 6),
-                pocketExtentPt: topInset + (useTwoRowBar ? 74 : 56),
+                barHeightPt: topInset + (useTwoRowBar ? 14 : 2),
+                pocketExtentPt: topInset + (useTwoRowBar ? 30 : 18),
                 trailingInsetPt: (showSwiftUITwin && viewMode == .gallery) ? Float(rect.width - metalW) : 0,
                 intensity: pocketIntensity
             )

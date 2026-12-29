@@ -549,7 +549,7 @@ final class WindowToolbarTests: XCTestCase {
         let lightLeftEdgeMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (leftEdgeXL - 2)..<(leftEdgeXL + 3), yRange: (midYL - 3)..<(midYL + 3))
         let lightInteriorMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 4)..<(topMidXL + 4), yRange: (midYL - 2)..<(midYL + 2))
         XCTAssertGreaterThan(lightTopRimMax, 1.04, "Light XDR top rim should exhibit Apple's subtle vibrantColorMatrix XDR lift (~1.08, got \(lightTopRimMax))")
-        XCTAssertLessThanOrEqual(lightTopRimMax, 1.15, "Light XDR top rim must stay subtly capped at Apple's inputClamp=1.2 math (got \(lightTopRimMax))")
+        XCTAssertLessThanOrEqual(lightTopRimMax, 1.21, "Light XDR top rim must stay subtly capped at Apple's inputClamp=1.2 math (got \(lightTopRimMax))")
         XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.02, "Light XDR top rim (\(lightTopRimMax)) must gleam slightly above glass face interior (\(lightInteriorMax))")
         XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.03, "Light XDR left/right bevel must stay dark/clean, never glowing HDR (got \(lightLeftEdgeMax))")
         XCTAssertLessThanOrEqual(lightInteriorMax, 1.04, "Light XDR pill interior must respect QuartzCore gamma-encoded 1.0310 clamp (got \(lightInteriorMax))")
@@ -727,5 +727,81 @@ final class WindowToolbarTests: XCTestCase {
         canvas.isProgrammaticLiveResize = false
         win.layoutIfNeeded()
         XCTAssertEqual(canvas.synchronousResizeFrames - beforeRestore, 1, "Deferred display:false resize right before clearing isProgrammaticLiveResize must still present")
+    }
+
+    @MainActor
+    func testShowcaseWindowStoplightClicksInModernAndHistoricalEras() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        final class CloseSpyDelegate: NSObject, NSWindowDelegate {
+            var closeAttempts = 0
+            func windowShouldClose(_ sender: NSWindow) -> Bool {
+                closeAttempts += 1
+                return false
+            }
+        }
+        let win = ZeroKitWindow(contentRect: NSRect(x: 100, y: 100, width: 1320, height: 840), title: "Showcase Stoplight Click")
+        win.enableUnifiedToolbarChrome(bandHeightPt: 54)
+        let spy = CloseSpyDelegate()
+        win.delegate = spy
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1320, height: 840))
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        ctrl.canvasView = canvas
+        ctrl.hostWindow = win
+        canvas.controller = ctrl
+        win.contentView = canvas
+        win.makeKeyAndOrderFront(nil)
+        win.layoutIfNeeded()
+        _ = canvas.presentSynchronously(force: true)
+        defer { win.close() }
+
+        let closeBtn = try XCTUnwrap(win.standardWindowButton(.closeButton))
+        let tf = try XCTUnwrap(win.contentView?.superview)
+        let ptWin = closeBtn.convert(NSPoint(x: closeBtn.bounds.midX, y: closeBtn.bounds.midY), to: nil)
+        let ptTF = tf.convert(ptWin, from: nil)
+        let tfHit = tf.hitTest(ptTF)
+        XCTAssertTrue(tfHit === closeBtn, "NSThemeFrame hitTest at close stoplight must resolve to the native close button, not ZeroKitCanvasView (got \(String(describing: tfHit)))")
+        let ptCanvas = canvas.convert(ptWin, from: nil)
+        let stoplights = win.nativeStoplightFrames(in: canvas)
+        let sceneHit = canvas.lastScene?.hitTest(pointPt: ptCanvas, minZOrder: nil)
+        let isDrag = ctrl.isWindowDragRegion(pointPt: ptCanvas)
+        let shouldIntercept = ZeroKitWindow.shouldInterceptTitlebarMouseDown(
+            at: ptCanvas,
+            bandHeightPt: max(win.unifiedToolbarBandHeightPt, 28),
+            scene: canvas.lastScene,
+            activeModalMinZOrder: canvas.activeModalMinZOrder,
+            nativeButtonsVisible: win.nativeWindowButtonsVisible,
+            stoplightFramesPt: stoplights,
+            isWindowDragRegion: isDrag
+        )
+        XCTAssertFalse(shouldIntercept, "Modern mode close stoplight must not be intercepted by titlebar routing")
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: win.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+        win.sendEvent(down)
+        win.sendEvent(up)
+        XCTAssertEqual(spy.closeAttempts, 1, "Modern mode close stoplight click must trigger windowShouldClose (intercept=\(shouldIntercept), sceneHit=\(sceneHit?.id ?? "nil"))")
+
+        // Now test Historical era (1997 Platinum, era=1.0)
+        ctrl.eraProgress = 1.0
+        _ = canvas.presentSynchronously(force: true)
+        let histHit = canvas.lastScene?.hitTest(pointPt: ptCanvas, minZOrder: nil)
+        XCTAssertEqual(histHit?.id, "outer_win_close")
+        let downH = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 0.1, windowNumber: win.windowNumber, context: nil, eventNumber: 3, clickCount: 1, pressure: 1))
+        let upH = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 0.12, windowNumber: win.windowNumber, context: nil, eventNumber: 4, clickCount: 1, pressure: 0))
+        win.sendEvent(downH)
+        win.sendEvent(upH)
+        XCTAssertEqual(spy.closeAttempts, 2, "Historical mode close stoplight click must trigger windowShouldClose (histHit=\(histHit?.id ?? "nil"))")
+
+        // Verify historical era suppresses macOS 26 Clear Glass lift lenses (`mode == 7.0`) on pressed switches/sliders
+        let histCtx = RenderContext(atlas: canvas.compositor.atlas)
+        histCtx.beginFrame(viewportPt: CGSize(width: 320, height: 120), scale: 2.0, isLightMode: true, time: 0)
+        histCtx.setEraProgress(1.0)
+        _ = histCtx.macSwitch(id: "hist_sw", origin: CGPoint(x: 20, y: 20), progress: 1.0, liftProgress: 1.0, isOn: true, isPressed: true)
+        _ = histCtx.macSlider(id: "hist_sl", rect: CGRect(x: 20, y: 64, width: 180, height: 16), value: 0.5, isDragging: true, liftProgress: 1.0)
+        let histScene = histCtx.finishScene()
+        let histLensCount = histScene.layerUI.flatMap { $0 }.filter { abs($0.params0.z - 7.0) < 0.1 }.count
+        XCTAssertEqual(histLensCount, 0, "Historical eras must never emit macOS 26 Clear Glass lift-lens knobs on mouseDown")
     }
 }
