@@ -130,57 +130,16 @@ public struct FontDescriptor: Hashable, Sendable {
         } else {
             if let platformFont = FontRegistry.resolvePlatformSystemFont(design: design, weight: weight, sizePt: clampedSize) {
                 font = platformFont
+            } else if design != .default {
+                font = Self.fallbackSystemDesignFont(design: design, weight: weight, sizePt: clampedSize)
             } else {
                 let base = CTFontCreateUIFontForLanguage(.system, clampedSize, nil)
                     ?? CTFontCreateWithName("HelveticaNeue" as CFString, clampedSize, nil)
-                var baseDesc = CTFontCopyFontDescriptor(base)
-                // Apply official Apple system design (SF Mono, New York, SF Pro Rounded) via CoreText UI design attribute
-                let designKey = "NSCTFontUIUsageAttribute" as CFString
-                let designValue: CFString?
-                switch design {
-                case .default:
-                    designValue = nil
-                case .monospaced:
-                    designValue = "CTFontMonospacedUsage" as CFString
-                case .serif:
-                    designValue = "CTFontSerifUsage" as CFString
-                case .rounded:
-                    designValue = "CTFontRoundedUsage" as CFString
-                }
-                if let dv = designValue {
-                    let designed = CTFontDescriptorCreateCopyWithAttributes(baseDesc, [
-                        designKey: dv,
-                        kCTFontTraitsAttribute: [kCTFontWeightTrait: weight] as CFDictionary
-                    ] as CFDictionary)
-                    let candidate = CTFontCreateWithFontDescriptor(designed, clampedSize, nil)
-                    let fam = CTFontCopyFamilyName(candidate) as String
-                    let matchedDesign: Bool = {
-                        switch design {
-                        case .monospaced:
-                            return CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace)
-                                || fam.localizedCaseInsensitiveContains("Mono")
-                        case .serif:
-                            return fam.localizedCaseInsensitiveContains("New York")
-                                || fam.localizedCaseInsensitiveContains("Serif")
-                        case .rounded:
-                            return fam.localizedCaseInsensitiveContains("Rounded")
-                        case .default:
-                            return true
-                        }
-                    }()
-                    if matchedDesign {
-                        font = candidate
-                    } else {
-                        font = Self.fallbackSystemDesignFont(design: design, weight: weight, sizePt: clampedSize)
-                    }
-                } else {
-                    let weightedDesc = CTFontDescriptorCreateWithAttributes([
-                        kCTFontFamilyNameAttribute: CTFontCopyFamilyName(base),
-                        kCTFontTraitsAttribute: [kCTFontWeightTrait: weight] as CFDictionary
-                    ] as CFDictionary)
-                    baseDesc = weightedDesc
-                    font = CTFontCreateWithFontDescriptor(baseDesc, clampedSize, nil)
-                }
+                let weightedDesc = CTFontDescriptorCreateWithAttributes([
+                    kCTFontFamilyNameAttribute: CTFontCopyFamilyName(base),
+                    kCTFontTraitsAttribute: [kCTFontWeightTrait: weight] as CFDictionary
+                ] as CFDictionary)
+                font = CTFontCreateWithFontDescriptor(weightedDesc, clampedSize, nil)
             }
         }
 

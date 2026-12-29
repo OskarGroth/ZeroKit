@@ -625,7 +625,11 @@ public final class Compositor {
         sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         cmdBuf.waitUntilCompleted()
 
-        let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
+        guard cmdBuf.status == .completed, cmdBuf.error == nil else {
+            return nil
+        }
+
+        let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
         lastObservedAtlasUploadCount = atlas.uploadCount
         return (dstTex, gpuMs)
@@ -694,7 +698,11 @@ public final class Compositor {
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
 
-        let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
+        guard cmdBuf.status == .completed, cmdBuf.error == nil else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+
+        let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
 
         let bytesPerRow = pxW * 4
@@ -807,7 +815,11 @@ public final class Compositor {
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
 
-        let validGPU = (cmdBuf.status == .completed && cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
+        guard cmdBuf.status == .completed, cmdBuf.error == nil else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+
+        let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0
 
         let count = pxW * pxH * 4
