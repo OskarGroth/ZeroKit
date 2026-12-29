@@ -549,10 +549,27 @@ final class WindowToolbarTests: XCTestCase {
         let lightLeftEdgeMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (leftEdgeXL - 2)..<(leftEdgeXL + 3), yRange: (midYL - 3)..<(midYL + 3))
         let lightInteriorMax = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 4)..<(topMidXL + 4), yRange: (midYL - 2)..<(midYL + 2))
         XCTAssertGreaterThan(lightTopRimMax, 1.04, "Light XDR top rim should exhibit Apple's subtle vibrantColorMatrix XDR lift (~1.08, got \(lightTopRimMax))")
-        XCTAssertLessThanOrEqual(lightTopRimMax, 1.21, "Light XDR top rim must stay subtly capped at Apple's inputClamp=1.2 math (got \(lightTopRimMax))")
-        XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.02, "Light XDR top rim (\(lightTopRimMax)) must gleam slightly above glass face interior (\(lightInteriorMax))")
-        XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.03, "Light XDR left/right bevel must stay dark/clean, never glowing HDR (got \(lightLeftEdgeMax))")
-        XCTAssertLessThanOrEqual(lightInteriorMax, 1.04, "Light XDR pill interior must respect QuartzCore gamma-encoded 1.0310 clamp (got \(lightInteriorMax))")
+        XCTAssertLessThanOrEqual(lightTopRimMax, 1.11, "Light XDR top rim must stay subtly capped (~1.085 = 1.2x linear HDR, never blazing > 1.11; got \(lightTopRimMax))")
+        XCTAssertGreaterThan(lightTopRimMax, lightInteriorMax + 0.06, "Light XDR top rim (\(lightTopRimMax)) must gleam clearly above unclipped glass face interior (\(lightInteriorMax))")
+        XCTAssertLessThanOrEqual(lightLeftEdgeMax, 1.005, "Light XDR left/right bevel must stay clean SDR, never glowing HDR (got \(lightLeftEdgeMax))")
+        XCTAssertLessThanOrEqual(lightInteriorMax, 0.998, "Light XDR pill interior over pure white must stay unclipped below 1.0 (MaxLuma=0.94 -> ~0.994, got \(lightInteriorMax))")
+
+        // Verify sculpted Ring Shadow concavity inside the white-backdrop pill (upper +9pt trough clearly darker
+        // than lower body ~+26pt, preventing flat uniform solid-white clipping) AND clean side-cap rim rolloff!
+        let upperTroughL = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 4)..<(topMidXL + 4), yRange: (topYL + 16)..<(topYL + 22))
+        let lowerBodyL = maxChannel(in: xdrLight.rgba, width: xdrLight.width, height: xdrLight.height, xRange: (topMidXL - 4)..<(topMidXL + 4), yRange: (topYL + 48)..<(topYL + 56))
+        XCTAssertLessThan(upperTroughL, lowerBodyL - 0.012, "Light XDR pill upper Ring Shadow trough (\(upperTroughL)) must sculpt below lower body (\(lowerBodyL))")
+        // Verify curved side-cap white rim ends sooner on the sides (at ~70° on the 18pt radius cap over #F4F4F7 toolbar grey)
+        let xdrShowcaseGrey = try renderHalfFloat(isLight: true, headroom: 2.5, backdrop: SIMD4(0.957, 0.957, 0.969, 1.0))
+        let crS = xdrShowcaseGrey.layout.centerRectPt
+        let capCenterX = Float(crS.minX + crS.height * 0.5) * 2.0
+        let capCenterY = Float(crS.midY) * 2.0
+        let capRimR = Float(crS.height * 0.5 - 0.5) * 2.0
+        let angle70 = Float(70.0 * Double.pi / 180.0)
+        let side70X = Int((capCenterX - capRimR * sin(angle70)).rounded())
+        let side70Y = Int((capCenterY - capRimR * cos(angle70)).rounded())
+        let side70Max = maxChannel(in: xdrShowcaseGrey.rgba, width: xdrShowcaseGrey.width, height: xdrShowcaseGrey.height, xRange: (side70X - 1)..<(side70X + 2), yRange: (side70Y - 1)..<(side70Y + 2))
+        XCTAssertLessThan(side70Max, 0.995, "Light XDR pill white rim must fade cleanly below 1.0 by 70° on the curved side cap (got \(side70Max))")
 
         // 2b. Light Mode XDR over realistic #E6E6E6 (0.902) Finder/Safari toolbar grey:
         //     - Interior stays softly below 1.0 SDR white (MaxLuma = 0.94 -> ~0.95)
