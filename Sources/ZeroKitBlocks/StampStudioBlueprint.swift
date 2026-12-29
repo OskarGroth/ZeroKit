@@ -330,29 +330,29 @@ public final class StampStudioBlueprint {
             PlacedStamp(
                 design: .hello84,
                 finish: .vermilion,
-                posNorm: SIMD2(0.28, 0.42),
-                radiusNorm: 0.165,
+                posNorm: SIMD2(0.29, 0.34),
+                radiusNorm: 0.215,
                 rotation: -0.075,
-                wetness: 0.85,
-                peakWetness: 0.90,
+                wetness: 0.92,
+                peakWetness: 0.95,
                 pressProgress: 1.0,
                 isHeld: false,
-                holdDuration: 0.72,
-                inkTransfer: 0.90,
-                postLiftAge: 0.05,
-                ageSec: 0.80,
+                holdDuration: 0.85,
+                inkTransfer: 0.94,
+                postLiftAge: 0.02,
+                ageSec: 0.85,
                 seed: 1.37,
-                pressure: 0.96,
+                pressure: 0.98,
                 pressureAngle: 0.55,
                 notifiedSaturation: true
             ),
             PlacedStamp(
-                design: .applePark,
+                design: .aqua,
                 finish: .champagne,
-                posNorm: SIMD2(0.67, 0.36),
-                radiusNorm: 0.175,
+                posNorm: SIMD2(0.71, 0.35),
+                radiusNorm: 0.210,
                 rotation: 0.068,
-                wetness: 0.10,
+                wetness: 0.12,
                 peakWetness: 0.25,
                 pressProgress: 1.0,
                 isHeld: false,
@@ -368,8 +368,8 @@ public final class StampStudioBlueprint {
             PlacedStamp(
                 design: .silicon,
                 finish: .holoPrism,
-                posNorm: SIMD2(0.50, 0.72),
-                radiusNorm: 0.155,
+                posNorm: SIMD2(0.49, 0.72),
+                radiusNorm: 0.205,
                 rotation: -0.058,
                 wetness: 0.08,
                 peakWetness: 0.25,
@@ -412,7 +412,7 @@ public final class StampStudioBlueprint {
         let rotMag: Float = 0.052 + h1 * 0.053 // 3.0° .. 6.0°
         let rot = sign * rotMag
         let pressureAngle = h2 * Float.pi * 2.0
-        let baseRadius: Float = (stageRectPt.width < 420) ? 0.195 : 0.155
+        let baseRadius: Float = (stageRectPt.width < 420) ? 0.255 : 0.185
         let peakWet: Float = selectedFinish.isFoil ? 0.22 : wetnessSlider.value
 
         // Quick tap starts at crisp ~0.44 transfer (dry-spotted), hold saturates smoothly up to 1.0!
@@ -544,19 +544,19 @@ public final class StampStudioBlueprint {
                 }
                 animating = true
             } else {
-                // 3. Post-lift ~450ms drying settle: wet specular sheen eases down to velvety matte absorbed ink
+                // 3. Post-lift ~2.2s glossy-to-matte drying settle (long enough to see wet sheen & pooling after lifting thumb!)
                 placedStamps[i].postLiftAge += dt
                 if !placedStamps[i].finish.isFoil && placedStamps[i].wetness > 0.015 {
                     // Subtle residual dampness only if user explicitly pins Ink Wetness slider near 1.0
                     let floorWet = max(0.0, (wetnessSlider.value - 0.92) * 2.5)
-                    let targetW = max(floorWet, placedStamps[i].peakWetness * expf(-placedStamps[i].postLiftAge * 3.4))
-                    if abs(placedStamps[i].wetness - targetW) > 0.002 || placedStamps[i].postLiftAge < 0.65 {
+                    let targetW = max(floorWet, placedStamps[i].peakWetness * expf(-placedStamps[i].postLiftAge * 1.15))
+                    if abs(placedStamps[i].wetness - targetW) > 0.002 || placedStamps[i].postLiftAge < 2.2 {
                         placedStamps[i].wetness = reduceMotion ? floorWet : targetW
                         if !reduceMotion { animating = true }
                     } else {
                         placedStamps[i].wetness = floorWet
                     }
-                } else if placedStamps[i].postLiftAge < 0.55 && !reduceMotion {
+                } else if placedStamps[i].postLiftAge < 1.2 && !reduceMotion {
                     animating = true
                 }
             }
@@ -603,13 +603,15 @@ public final class StampStudioBlueprint {
 
         if isCompact {
             let gapY: CGFloat = 8
-            let stageH = max(170, min(boundsPt.height * 0.50, boundsPt.height - 196))
+            // Fit compact inspector tightly to its 4 control rows (~184pt) so the stamp canvas fills all remaining height with zero dead space!
+            let inspectorH = min(184, max(158, boundsPt.height * 0.36))
+            let stageH = max(170, boundsPt.height - inspectorH - gapY)
             stageRectPt = CGRect(x: boundsPt.minX, y: boundsPt.minY, width: max(200, boundsPt.width), height: stageH)
             inspectorRect = CGRect(
                 x: boundsPt.minX,
                 y: stageRectPt.maxY + gapY,
                 width: max(200, boundsPt.width),
-                height: max(150, boundsPt.maxY - stageRectPt.maxY - gapY)
+                height: max(144, boundsPt.maxY - stageRectPt.maxY - gapY)
             )
         } else {
             let inspectorW = min(312, max(258, boundsPt.width * 0.35))
@@ -841,13 +843,15 @@ public final class StampStudioBlueprint {
         ctx.addRect(rect, radiusPt: ctx.themeRadius(14), fill: pal.surface, border: pal.border, borderWidthPt: 0.75, layer: .cards)
         let ix = rect.minX + 10
         let iw = max(120, rect.width - 20)
-        var cy = rect.minY + 10
+        let tight = rect.height < 176
+        let padY: CGFloat = tight ? 8 : 10
+        let gap: CGFloat = 5
+        var cy = rect.minY + padY
 
         // Row 1: 6 Stamp Designs (3x2)
         let cols = 3
-        let gap: CGFloat = 5
         let btnW = (iw - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let btnH: CGFloat = 26
+        let btnH: CGFloat = tight ? 25 : 28
         for (idx, design) in StampDesign.allCases.enumerated() {
             let col = idx % cols
             let row = idx / cols
@@ -858,31 +862,31 @@ public final class StampStudioBlueprint {
             let ink = isSel ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary
             ctx.addRect(r, radiusPt: 8, fill: fill, border: isSel ? .zero : pal.border, borderWidthPt: 0.6, clipPt: rect, layer: .cards)
             let tw = min(r.width - 8, ctx.measureWidth(design.title, role: isSel ? .semibold : .medium, sizePt: 10.5))
-            ctx.drawText(design.title, xPt: Float(max(r.minX + 4, r.midX - tw * 0.5)), yPt: Float(r.minY + 6.5), role: isSel ? .semibold : .medium, sizePt: 10.5, color: ink, maxWidthPt: r.width - 8, clipPt: r, layer: .cards)
+            ctx.drawText(design.title, xPt: Float(max(r.minX + 4, r.midX - tw * 0.5)), yPt: Float(r.midY - 6.5), role: isSel ? .semibold : .medium, sizePt: 10.5, color: ink, maxWidthPt: r.width - 8, clipPt: r, layer: .cards)
             ctx.registerHit(HitRegion(id: id, rectPt: r, clipRectPt: rect, zOrder: 40, role: .radioButton, label: design.title, groupID: "stamp_designs", isSelected: isSel, isFocused: focusedID == id, cursor: .pointingHand))
         }
-        cy += 2 * (btnH + gap) + 4
+        cy += 2 * btnH + gap + (tight ? 5 : 6)
 
         // Row 2: 6 Wet Ink Swatches
         let inkCount = StampFinish.wetInks.count
         let inkW = (iw - gap * CGFloat(inkCount - 1)) / CGFloat(inkCount)
-        let inkH: CGFloat = 24
+        let inkH: CGFloat = tight ? 23 : 26
         for (i, finish) in StampFinish.wetInks.enumerated() {
             let r = CGRect(x: ix + CGFloat(i) * (inkW + gap), y: cy, width: inkW, height: inkH)
             let id = "stamp_finish_\(finish.rawValue)"
             let isSel = selectedFinish == finish
             ctx.addRect(r, radiusPt: 8, fill: finish.swatchRGBA, border: isSel ? pal.textPrimary : pal.border, borderWidthPt: isSel ? 2.0 : 0.7, clipPt: rect, layer: .cards)
             if isSel {
-                ctx.addRect(CGRect(x: r.midX - 2.5, y: r.midY - 2.5, width: 5, height: 5), radiusPt: 2.5, fill: SIMD4(1, 1, 1, 0.95), clipPt: r, layer: .cards)
+                ctx.addRect(CGRect(x: r.midX - 3, y: r.midY - 3, width: 6, height: 6), radiusPt: 3, fill: SIMD4(1, 1, 1, 0.95), clipPt: r, layer: .cards)
             }
             ctx.registerHit(HitRegion(id: id, rectPt: r, clipRectPt: rect, zOrder: 40, role: .radioButton, label: finish.title, groupID: "stamp_finishes", isSelected: isSel, cursor: .pointingHand))
         }
-        cy += inkH + 6
+        cy += inkH + (tight ? 5 : 6)
 
         // Row 3: 4 Gyro Foils
         let foilCount = StampFinish.metallicFoils.count
         let foilW = (iw - gap * CGFloat(foilCount - 1)) / CGFloat(foilCount)
-        let foilH: CGFloat = 26
+        let foilH: CGFloat = tight ? 25 : 28
         for (i, finish) in StampFinish.metallicFoils.enumerated() {
             let r = CGRect(x: ix + CGFloat(i) * (foilW + gap), y: cy, width: foilW, height: foilH)
             let id = "stamp_finish_\(finish.rawValue)"
@@ -890,15 +894,15 @@ public final class StampStudioBlueprint {
             ctx.addRect(r, radiusPt: 8, fill: isSel ? pal.surfaceElevated : pal.surfaceSubtle, border: isSel ? pal.accent : pal.border, borderWidthPt: isSel ? 1.5 : 0.65, clipPt: rect, layer: .cards)
             let dot = CGRect(x: r.minX + 5, y: r.midY - 5.5, width: 11, height: 11)
             ctx.addRect(dot, radiusPt: 5.5, fill: finish.swatchRGBA, fillBottom: finish.swatchSecondaryRGBA, clipPt: r, layer: .cards)
-            ctx.drawText(finish.shortTitle, xPt: Float(dot.maxX + 4), yPt: Float(r.minY + 6.5), role: isSel ? .semibold : .medium, sizePt: 10, color: pal.textPrimary, maxWidthPt: r.width - 22, clipPt: r, layer: .cards)
+            ctx.drawText(finish.shortTitle, xPt: Float(dot.maxX + 4), yPt: Float(r.midY - 6.0), role: isSel ? .semibold : .medium, sizePt: 10, color: pal.textPrimary, maxWidthPt: r.width - 22, clipPt: r, layer: .cards)
             ctx.registerHit(HitRegion(id: id, rectPt: r, clipRectPt: rect, zOrder: 40, role: .radioButton, label: "\(finish.title) Foil", groupID: "stamp_finishes", isSelected: isSel, cursor: .pointingHand))
         }
-        cy += foilH + 7
+        cy += foilH + (tight ? 5 : 6)
 
         // Row 4: Surface (Ticket / Obsidian / Photo) / Re-Wet / Undo / Clear
-        if cy + 24 <= rect.maxY - 4 {
+        let actH: CGFloat = tight ? 25 : 28
+        if cy + actH <= rect.maxY - 4 {
             let actW = (iw - gap * 3) * 0.25
-            let actH: CGFloat = 26
             let actions: [(String, String, String, Bool)] = [
                 ("stamp_toggle_paper", paperStock.title, "ticket", paperStock != .ticketGuilloche),
                 ("stamp_rewet", "Re-Wet", "drop.halffull", false),
@@ -1158,7 +1162,7 @@ public final class StampStudioBlueprint {
                 )
             )
         }
-        let previewRadius: Float = (stageSizePt.x < 420) ? 0.195 : 0.155
+        let previewRadius: Float = (stageSizePt.x < 420) ? 0.255 : 0.185
         return StampStageUniforms(
             stageSizePt: stageSizePt,
             tilt: currentTilt,
@@ -1252,10 +1256,10 @@ public final class StampStudioBlueprint {
                 drawStampStickerSilhouette(design, in: cgStick, size: CGFloat(tile))
             }
 
-            // G = Gaussian capillary bleed & hot-foil emboss distance field
-            let bleedBuf = gaussianBlurGrayscale(maskBuf, width: tile, height: tile, radius: 9)
-            // B = Morphologically eroded inner core (radius 3) -> `R - B` gives razor-sharp analog wet-edge pooling!
-            let erodedBuf = erodeGrayscale(maskBuf, width: tile, height: tile, radius: 3)
+            // G = Wide Gaussian capillary bleed & juicy liquid meniscus dome field
+            let bleedBuf = gaussianBlurGrayscale(maskBuf, width: tile, height: tile, radius: 14)
+            // B = Deep morphological erosion (radius 7) -> `R - B` gives unmistakable, chunky analog wet-edge pooling!
+            let erodedBuf = erodeGrayscale(maskBuf, width: tile, height: tile, radius: 7)
 
             let col = design.rawValue % cols
             let row = design.rawValue / cols
@@ -1373,21 +1377,23 @@ public final class StampStudioBlueprint {
         cg.setFillColor(gray: 1.0, alpha: 1.0)
         switch design {
         case .hello84:
-            cg.fillEllipse(in: CGRect(x: c.x - 238, y: c.y - 238, width: 476, height: 476))
+            cg.fillEllipse(in: CGRect(x: c.x - 244, y: c.y - 244, width: 488, height: 488))
         case .applePark:
-            cg.fillEllipse(in: CGRect(x: c.x - 242, y: c.y - 184, width: 484, height: 368))
+            cg.fillEllipse(in: CGRect(x: c.x - 244, y: c.y - 208, width: 488, height: 416))
         case .silicon:
-            fillRegularPolygon(cg, center: c, radius: 240, sides: 8, rotation: .pi / 8.0)
+            let r = CGRect(x: c.x - 232, y: c.y - 232, width: 464, height: 464)
+            cg.addPath(CGPath(roundedRect: r, cornerWidth: 96, cornerHeight: 96, transform: nil))
+            cg.fillPath()
         case .aqua:
-            let scallops = 24
-            let outerR: CGFloat = 216
+            let scallops = 14
+            let outerR: CGFloat = 212
             let path = CGMutablePath()
             for i in 0..<scallops {
                 let a0 = CGFloat(i) * (.pi * 2.0 / CGFloat(scallops))
                 let a1 = CGFloat(i + 1) * (.pi * 2.0 / CGFloat(scallops))
                 let am = (a0 + a1) * 0.5
                 let p0 = CGPoint(x: c.x + cos(a0) * outerR, y: c.y + sin(a0) * outerR)
-                let pc = CGPoint(x: c.x + cos(am) * (outerR + 28), y: c.y + sin(am) * (outerR + 28))
+                let pc = CGPoint(x: c.x + cos(am) * (outerR + 36), y: c.y + sin(am) * (outerR + 36))
                 let p1 = CGPoint(x: c.x + cos(a1) * outerR, y: c.y + sin(a1) * outerR)
                 if i == 0 { path.move(to: p0) }
                 path.addQuadCurve(to: p1, control: pc)
@@ -1395,24 +1401,29 @@ public final class StampStudioBlueprint {
             path.closeSubpath()
             cg.addPath(path); cg.fillPath()
         case .metalForge:
-            let r = CGRect(x: c.x - 224, y: c.y - 224, width: 448, height: 448)
-            cg.addPath(CGPath(roundedRect: r, cornerWidth: 46, cornerHeight: 46, transform: nil))
+            let r = CGRect(x: c.x - 230, y: c.y - 230, width: 460, height: 460)
+            cg.addPath(CGPath(roundedRect: r, cornerWidth: 68, cornerHeight: 68, transform: nil))
             cg.fillPath()
         case .cupertino:
-            let ptsN = 32
-            let starPath = CGMutablePath()
-            for i in 0..<ptsN {
-                let a = CGFloat(i) * (.pi * 2.0 / CGFloat(ptsN))
-                let r: CGFloat = (i % 2 == 0) ? 240 : 216
-                let p = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
-                if i == 0 { starPath.move(to: p) } else { starPath.addLine(to: p) }
+            let petals = 18
+            let baseR: CGFloat = 210
+            let path = CGMutablePath()
+            for i in 0..<petals {
+                let a0 = CGFloat(i) * (.pi * 2.0 / CGFloat(petals))
+                let a1 = CGFloat(i + 1) * (.pi * 2.0 / CGFloat(petals))
+                let am = (a0 + a1) * 0.5
+                let p0 = CGPoint(x: c.x + cos(a0) * baseR, y: c.y + sin(a0) * baseR)
+                let pc = CGPoint(x: c.x + cos(am) * (baseR + 36), y: c.y + sin(am) * (baseR + 36))
+                let p1 = CGPoint(x: c.x + cos(a1) * baseR, y: c.y + sin(a1) * baseR)
+                if i == 0 { path.move(to: p0) }
+                path.addQuadCurve(to: p1, control: pc)
             }
-            starPath.closeSubpath()
-            cg.addPath(starPath); cg.fillPath()
+            path.closeSubpath()
+            cg.addPath(path); cg.fillPath()
         }
     }
 
-    // MARK: - 6 High-Contrast Commemorative Stamp Designs (Bold Linework + Negative Space)
+    // MARK: - 6 Chunky, Chubby Cute Eki Rubber Stamp Designs (Solid Ink Relief + Carved Negative Space)
 
     private static func drawStampArtwork(_ design: StampDesign, in cg: CGContext, size: CGFloat) {
         let c = CGPoint(x: size * 0.5, y: size * 0.5)
@@ -1423,226 +1434,316 @@ public final class StampStudioBlueprint {
 
         switch design {
         case .hello84:
-            // Classic circular Japanese eki stamp: bold double border + crisp negative space + retro Mac CRT
-            drawCircle(cg, center: c, radius: 220, lineWidth: 13)
-            drawCircle(cg, center: c, radius: 200, lineWidth: 5.0)
-            drawCircle(cg, center: c, radius: 130, lineWidth: 5.0)
+            // Chubby Kawaii Happy Mac Eki Seal: fat outer ring, pearl beads, chunky arched lettering, solid-ink chubby CRT!
+            drawCircle(cg, center: c, radius: 224, lineWidth: 22)
             for i in 0..<24 {
                 let a = CGFloat(i) * (.pi * 2.0 / 24.0)
-                let p0 = CGPoint(x: c.x + cos(a) * 190, y: c.y + sin(a) * 190)
-                let p1 = CGPoint(x: c.x + cos(a) * 200, y: c.y + sin(a) * 200)
-                cg.setLineWidth(4.0)
-                cg.move(to: p0); cg.addLine(to: p1); cg.strokePath()
+                let p = CGPoint(x: c.x + cos(a) * 199, y: c.y + sin(a) * 199)
+                cg.fillEllipse(in: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12))
             }
-            drawArchedText("CUPERTINO · 1984", in: cg, center: c, radius: 164, top: true, fontSize: 32, tracking: 0.148)
-            drawArchedText("HELLO, WORLD", in: cg, center: c, radius: 167, top: false, fontSize: 32, tracking: 0.165)
-            drawFourPointStar(cg, center: CGPoint(x: c.x - 165, y: c.y), radius: 13)
-            drawFourPointStar(cg, center: CGPoint(x: c.x + 165, y: c.y), radius: 13)
+            drawArchedText("CUPERTINO · 84", in: cg, center: c, radius: 162, top: true, fontSize: 35, tracking: 0.145)
+            drawArchedText("HELLO!", in: cg, center: c, radius: 166, top: false, fontSize: 42, tracking: 0.21)
+            drawFourPointStar(cg, center: CGPoint(x: c.x - 160, y: c.y + 4), radius: 18)
+            drawFourPointStar(cg, center: CGPoint(x: c.x + 160, y: c.y + 4), radius: 18)
 
-            // Crisp retro CRT chassis + happy smile with generous negative space
-            let bodyR = CGRect(x: c.x - 58, y: c.y - 68, width: 116, height: 136)
-            cg.setLineWidth(10.0)
-            cg.addPath(CGPath(roundedRect: bodyR, cornerWidth: 18, cornerHeight: 18, transform: nil))
+            // Big chubby SOLID-INK Macintosh silhouette (huge juicy wet-ink surface!)
+            let footR = CGRect(x: c.x - 74, y: c.y + 52, width: 148, height: 34)
+            cg.addPath(CGPath(roundedRect: footR, cornerWidth: 16, cornerHeight: 16, transform: nil))
+            cg.fillPath()
+            let bodyR = CGRect(x: c.x - 84, y: c.y - 82, width: 168, height: 152)
+            cg.addPath(CGPath(roundedRect: bodyR, cornerWidth: 34, cornerHeight: 34, transform: nil))
+            cg.fillPath()
+
+            // Carved negative-space CRT screen + cute chin details
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            let scrR = CGRect(x: c.x - 62, y: c.y - 62, width: 124, height: 84)
+            cg.addPath(CGPath(roundedRect: scrR, cornerWidth: 20, cornerHeight: 20, transform: nil))
+            cg.fillPath()
+            // Floppy slot & cute apple badge cutout on chin
+            let slotR = CGRect(x: c.x + 4, y: c.y + 39, width: 54, height: 12)
+            cg.addPath(CGPath(roundedRect: slotR, cornerWidth: 6, cornerHeight: 6, transform: nil))
+            cg.fillPath()
+            cg.fillEllipse(in: CGRect(x: c.x - 58, y: c.y + 34, width: 22, height: 22))
+
+            // Chubby kawaii happy face inside the screen (back to solid ink)
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            cg.setStrokeColor(gray: 1.0, alpha: 1.0)
+            cg.fillEllipse(in: CGRect(x: c.x - 36, y: c.y - 44, width: 19, height: 23))
+            cg.fillEllipse(in: CGRect(x: c.x + 17, y: c.y - 44, width: 19, height: 23))
+            // Tiny white eye-sparkle glints!
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            cg.fillEllipse(in: CGRect(x: c.x - 31, y: c.y - 40, width: 6, height: 6))
+            cg.fillEllipse(in: CGRect(x: c.x + 22, y: c.y - 40, width: 6, height: 6))
+            // Cute cheeks & happy smile
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            cg.fillEllipse(in: CGRect(x: c.x - 48, y: c.y - 18, width: 14, height: 9))
+            cg.fillEllipse(in: CGRect(x: c.x + 34, y: c.y - 18, width: 14, height: 9))
+            cg.setLineWidth(9.0)
+            cg.addArc(center: CGPoint(x: c.x, y: c.y - 22), radius: 22, startAngle: 0.20 * .pi, endAngle: 0.80 * .pi, clockwise: false)
             cg.strokePath()
-            let scrR = CGRect(x: c.x - 40, y: c.y - 50, width: 80, height: 62)
-            cg.setLineWidth(7.0)
-            cg.addPath(CGPath(roundedRect: scrR, cornerWidth: 10, cornerHeight: 10, transform: nil))
-            cg.strokePath()
-            cg.fillEllipse(in: CGRect(x: c.x - 22, y: c.y - 32, width: 11, height: 14))
-            cg.fillEllipse(in: CGRect(x: c.x + 11, y: c.y - 32, width: 11, height: 14))
-            cg.setLineWidth(6.0)
-            cg.move(to: CGPoint(x: c.x, y: c.y - 25)); cg.addLine(to: CGPoint(x: c.x, y: c.y - 11)); cg.strokePath()
-            cg.addArc(center: CGPoint(x: c.x, y: c.y - 12), radius: 18, startAngle: 0.22 * .pi, endAngle: 0.78 * .pi, clockwise: false)
-            cg.strokePath()
-            cg.setLineWidth(7.0)
-            cg.move(to: CGPoint(x: c.x + 6, y: c.y + 36)); cg.addLine(to: CGPoint(x: c.x + 38, y: c.y + 36)); cg.strokePath()
-            cg.fillEllipse(in: CGRect(x: c.x - 36, y: c.y + 31, width: 11, height: 11))
 
         case .applePark:
-            let outerOval = CGRect(x: c.x - 224, y: c.y - 166, width: 448, height: 332)
-            let innerOval = CGRect(x: c.x - 202, y: c.y - 144, width: 404, height: 288)
-            cg.setLineWidth(13.0); cg.strokeEllipse(in: outerOval)
-            cg.setLineWidth(5.0); cg.strokeEllipse(in: innerOval)
-            drawCircle(cg, center: c, radius: 78, lineWidth: 20)
-            drawCircle(cg, center: c, radius: 50, lineWidth: 5.5)
+            // Chubby Kawaii Station Ticket Oval: thick plump oval, inverted solid-ink ribbons, super chunky donut ring!
+            let outerOval = CGRect(x: c.x - 224, y: c.y - 188, width: 448, height: 376)
+            let innerOval = CGRect(x: c.x - 196, y: c.y - 160, width: 392, height: 320)
+            cg.setLineWidth(22.0); cg.strokeEllipse(in: outerOval)
+            cg.setLineWidth(7.0); cg.strokeEllipse(in: innerOval)
+
+            // Top & bottom chunky solid-ink pill banners with knocked-out white lettering
+            drawInvertedBanner("APPLE PARK", in: cg, center: CGPoint(x: c.x, y: c.y - 118), width: 256, height: 48, fontSize: 33)
+            drawInvertedBanner("CUPERTINO", in: cg, center: CGPoint(x: c.x, y: c.y + 118), width: 236, height: 46, fontSize: 31)
+
+            // Super-fat chubby spaceship donut ring (solid 44px band!)
+            drawCircle(cg, center: c, radius: 74, lineWidth: 44)
+            // Carve 8 cute rounded panoramic window pills around the donut
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
             for i in 0..<8 {
-                let a = CGFloat(i) * (.pi * 2.0 / 8.0)
-                cg.setLineWidth(4.5)
-                cg.move(to: CGPoint(x: c.x + cos(a) * 56, y: c.y + sin(a) * 56))
-                cg.addLine(to: CGPoint(x: c.x + cos(a) * 86, y: c.y + sin(a) * 86))
-                cg.strokePath()
+                let a = CGFloat(i) * (.pi * 2.0 / 8.0) + .pi / 8.0
+                cg.saveGState()
+                cg.translateBy(x: c.x + cos(a) * 74, y: c.y + sin(a) * 74)
+                cg.rotate(by: a + .pi * 0.5)
+                let winR = CGRect(x: -14, y: -6, width: 28, height: 12)
+                cg.addPath(CGPath(roundedRect: winR, cornerWidth: 6, cornerHeight: 6, transform: nil))
+                cg.fillPath()
+                cg.restoreGState()
             }
-            let treePts: [(CGFloat, CGFloat, CGFloat)] = [(-16, -12, 9), (14, -14, 10), (16, 12, 8), (-14, 16, 9), (0, 2, 10)]
-            for (dx, dy, r) in treePts {
+
+            // Fluffy kawaii courtyard trees (solid ink puffs in the donut center!)
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            let treePuffs: [(CGFloat, CGFloat, CGFloat)] = [
+                (-16, -10, 18), (15, -12, 19), (0, -20, 17), (-14, 14, 17), (15, 13, 18), (0, 4, 20)
+            ]
+            for (dx, dy, r) in treePuffs {
                 cg.fillEllipse(in: CGRect(x: c.x + dx - r, y: c.y + dy - r, width: r * 2, height: r * 2))
             }
-            drawCenteredText("APPLE PARK", in: cg, center: CGPoint(x: c.x, y: c.y - 112), fontSize: 32, weight: .bold)
-            drawCenteredText("INFINITE LOOP · CA", in: cg, center: CGPoint(x: c.x, y: c.y + 114), fontSize: 26, weight: .bold)
-            drawStationBadge("AP", in: cg, center: CGPoint(x: c.x - 144, y: c.y))
-            drawStationBadge("01", in: cg, center: CGPoint(x: c.x + 144, y: c.y))
+            // Tiny carved kawaii smiley/leaf dots inside the courtyard canopy
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            cg.fillEllipse(in: CGRect(x: c.x - 14, y: c.y - 6, width: 8, height: 8))
+            cg.fillEllipse(in: CGRect(x: c.x + 8, y: c.y - 10, width: 7, height: 7))
+            cg.fillEllipse(in: CGRect(x: c.x - 2, y: c.y + 8, width: 8, height: 8))
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+
+            // Left & right chunky solid-ink station badges with knocked-out white labels
+            drawInvertedBanner("AP", in: cg, center: CGPoint(x: c.x - 144, y: c.y), width: 66, height: 50, fontSize: 30)
+            drawInvertedBanner("01", in: cg, center: CGPoint(x: c.x + 144, y: c.y), width: 66, height: 50, fontSize: 30)
 
         case .silicon:
-            drawRegularPolygon(cg, center: c, radius: 222, sides: 8, rotation: .pi / 8.0, lineWidth: 13)
-            drawRegularPolygon(cg, center: c, radius: 200, sides: 8, rotation: .pi / 8.0, lineWidth: 5.0)
-            let dieR = CGRect(x: c.x - 72, y: c.y - 72, width: 144, height: 144)
-            cg.setLineWidth(11.0)
-            cg.addPath(CGPath(roundedRect: dieR, cornerWidth: 22, cornerHeight: 22, transform: nil))
+            // Chubby Kawaii Squircle M-Chip Seal: plump rounded frame + big solid-ink chip with chubby stubby legs!
+            let outerR = CGRect(x: c.x - 214, y: c.y - 214, width: 428, height: 428)
+            let innerR = CGRect(x: c.x - 188, y: c.y - 188, width: 376, height: 376)
+            cg.setLineWidth(22.0)
+            cg.addPath(CGPath(roundedRect: outerR, cornerWidth: 88, cornerHeight: 88, transform: nil))
             cg.strokePath()
-            for k in -2...2 {
-                let off = CGFloat(k) * 24.0
-                cg.setLineWidth(7.5)
-                cg.move(to: CGPoint(x: c.x + off, y: dieR.minY - 6)); cg.addLine(to: CGPoint(x: c.x + off, y: dieR.minY - 26)); cg.strokePath()
-                cg.move(to: CGPoint(x: c.x + off, y: dieR.maxY + 6)); cg.addLine(to: CGPoint(x: c.x + off, y: dieR.maxY + 26)); cg.strokePath()
-                cg.move(to: CGPoint(x: dieR.minX - 6, y: c.y + off)); cg.addLine(to: CGPoint(x: dieR.minX - 26, y: c.y + off)); cg.strokePath()
-                cg.move(to: CGPoint(x: dieR.maxX + 6, y: c.y + off)); cg.addLine(to: CGPoint(x: dieR.maxX + 26, y: c.y + off)); cg.strokePath()
+            cg.setLineWidth(7.0)
+            cg.addPath(CGPath(roundedRect: innerR, cornerWidth: 70, cornerHeight: 70, transform: nil))
+            cg.strokePath()
+
+            // Fat stubby chubby pins on all 4 sides
+            cg.setLineWidth(18.0)
+            for k in -1...1 {
+                let off = CGFloat(k) * 44.0
+                cg.move(to: CGPoint(x: c.x + off, y: c.y - 82)); cg.addLine(to: CGPoint(x: c.x + off, y: c.y - 114)); cg.strokePath()
+                cg.move(to: CGPoint(x: c.x + off, y: c.y + 82)); cg.addLine(to: CGPoint(x: c.x + off, y: c.y + 114)); cg.strokePath()
+                cg.move(to: CGPoint(x: c.x - 86, y: c.y + off)); cg.addLine(to: CGPoint(x: c.x - 118, y: c.y + off)); cg.strokePath()
+                cg.move(to: CGPoint(x: c.x + 86, y: c.y + off)); cg.addLine(to: CGPoint(x: c.x + 118, y: c.y + off)); cg.strokePath()
             }
-            drawCenteredText("M", in: cg, center: CGPoint(x: c.x, y: c.y + 4), fontSize: 84, weight: .heavy)
-            drawFourPointStar(cg, center: CGPoint(x: c.x + 42, y: c.y - 40), radius: 13)
-            drawCenteredText("APPLE SILICON", in: cg, center: CGPoint(x: c.x, y: c.y - 142), fontSize: 29, weight: .bold)
-            drawCenteredText("120 HZ EXPRESS", in: cg, center: CGPoint(x: c.x, y: c.y + 144), fontSize: 26, weight: .bold)
+
+            // Big plump SOLID-INK chip package (huge juicy wet-ink area!)
+            let dieR = CGRect(x: c.x - 94, y: c.y - 90, width: 188, height: 180)
+            cg.addPath(CGPath(roundedRect: dieR, cornerWidth: 42, cornerHeight: 42, transform: nil))
+            cg.fillPath()
+
+            // Carved-out giant chunky white "M" + kawaii corner sparkle inside the solid chip!
+            drawCenteredText("M", in: cg, center: CGPoint(x: c.x - 6, y: c.y + 4), fontSize: 112, weight: .heavy, gray: 0.0)
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            drawFourPointStar(cg, center: CGPoint(x: c.x + 56, y: c.y - 48), radius: 20)
+            cg.fillEllipse(in: CGRect(x: c.x - 74, y: c.y - 70, width: 12, height: 12))
+            cg.fillEllipse(in: CGRect(x: c.x - 74, y: c.y + 58, width: 12, height: 12))
+            cg.fillEllipse(in: CGRect(x: c.x + 62, y: c.y + 58, width: 12, height: 12))
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+
+            drawCenteredText("SILICON", in: cg, center: CGPoint(x: c.x, y: c.y - 148), fontSize: 38, weight: .heavy)
+            drawCenteredText("120 HZ", in: cg, center: CGPoint(x: c.x, y: c.y + 150), fontSize: 36, weight: .heavy)
 
         case .aqua:
-            let scallops = 24
-            let outerR: CGFloat = 200
+            // Chubby Kawaii Mochi-Scallop Water Droplet Seal: 14 fat flower scallops + plump smiling jelly droplet!
+            let scallops = 14
+            let outerR: CGFloat = 198
             let path = CGMutablePath()
             for i in 0..<scallops {
                 let a0 = CGFloat(i) * (.pi * 2.0 / CGFloat(scallops))
                 let a1 = CGFloat(i + 1) * (.pi * 2.0 / CGFloat(scallops))
                 let am = (a0 + a1) * 0.5
                 let p0 = CGPoint(x: c.x + cos(a0) * outerR, y: c.y + sin(a0) * outerR)
-                let pc = CGPoint(x: c.x + cos(am) * (outerR + 24), y: c.y + sin(am) * (outerR + 24))
+                let pc = CGPoint(x: c.x + cos(am) * (outerR + 34), y: c.y + sin(am) * (outerR + 34))
                 let p1 = CGPoint(x: c.x + cos(a1) * outerR, y: c.y + sin(a1) * outerR)
                 if i == 0 { path.move(to: p0) }
                 path.addQuadCurve(to: p1, control: pc)
             }
             path.closeSubpath()
-            cg.setLineWidth(11.0)
+            cg.setLineWidth(20.0)
             cg.addPath(path); cg.strokePath()
-            drawCircle(cg, center: c, radius: 182, lineWidth: 5.0)
+            drawCircle(cg, center: c, radius: 178, lineWidth: 7.0)
 
+            // Giant plump SOLID-INK chubby water droplet (amazing wet ink surface!)
             let drop = CGMutablePath()
-            drop.move(to: CGPoint(x: c.x, y: c.y - 92))
-            drop.addCurve(to: CGPoint(x: c.x + 60, y: c.y + 8), control1: CGPoint(x: c.x + 26, y: c.y - 52), control2: CGPoint(x: c.x + 60, y: c.y - 20))
-            drop.addArc(center: CGPoint(x: c.x, y: c.y + 8), radius: 60, startAngle: 0, endAngle: .pi, clockwise: false)
-            drop.addCurve(to: CGPoint(x: c.x, y: c.y - 92), control1: CGPoint(x: c.x - 60, y: c.y - 20), control2: CGPoint(x: c.x - 26, y: c.y - 52))
+            drop.move(to: CGPoint(x: c.x, y: c.y - 102))
+            drop.addCurve(to: CGPoint(x: c.x + 82, y: c.y + 14), control1: CGPoint(x: c.x + 42, y: c.y - 54), control2: CGPoint(x: c.x + 82, y: c.y - 24))
+            drop.addArc(center: CGPoint(x: c.x, y: c.y + 14), radius: 82, startAngle: 0, endAngle: .pi, clockwise: false)
+            drop.addCurve(to: CGPoint(x: c.x, y: c.y - 102), control1: CGPoint(x: c.x - 82, y: c.y - 24), control2: CGPoint(x: c.x - 42, y: c.y - 54))
             drop.closeSubpath()
             cg.addPath(drop); cg.fillPath()
 
-            cg.setFillColor(gray: 0.0, alpha: 1.0)
-            let sheen = CGMutablePath()
-            sheen.addArc(center: CGPoint(x: c.x - 10, y: c.y + 8), radius: 37, startAngle: .pi * 1.12, endAngle: .pi * 1.52, clockwise: false)
-            sheen.addArc(center: CGPoint(x: c.x - 4, y: c.y + 14), radius: 26, startAngle: .pi * 1.52, endAngle: .pi * 1.12, clockwise: true)
-            sheen.closeSubpath()
-            cg.addPath(sheen); cg.fillPath()
-            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            // Two cute plump mini splash drops!
+            cg.fillEllipse(in: CGRect(x: c.x - 114, y: c.y - 26, width: 24, height: 24))
+            cg.fillEllipse(in: CGRect(x: c.x + 92, y: c.y - 14, width: 20, height: 20))
 
-            cg.setLineWidth(7.0)
-            cg.strokeEllipse(in: CGRect(x: c.x - 84, y: c.y + 52, width: 168, height: 32))
-            drawArchedText("MAC OS X · 2001", in: cg, center: c, radius: 148, top: true, fontSize: 29, tracking: 0.155)
-            drawArchedText("AQUA GEL", in: cg, center: c, radius: 152, top: false, fontSize: 29, tracking: 0.18)
+            // Carved smooth jelly-bean gloss highlight + adorable kawaii smiling face inside the droplet!
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            cg.setStrokeColor(gray: 0.0, alpha: 1.0)
+            cg.setLineCap(.round)
+            cg.setLineWidth(14.0)
+            cg.addArc(center: CGPoint(x: c.x - 4, y: c.y + 12), radius: 52, startAngle: .pi * 1.16, endAngle: .pi * 1.44, clockwise: false)
+            cg.strokePath()
+            cg.fillEllipse(in: CGRect(x: c.x - 58, y: c.y + 4, width: 14, height: 14))
+            // Kawaii eyes + cheeks + smile carved right into the plump droplet belly
+            cg.fillEllipse(in: CGRect(x: c.x - 36, y: c.y + 8, width: 20, height: 22))
+            cg.fillEllipse(in: CGRect(x: c.x + 16, y: c.y + 8, width: 20, height: 22))
+            cg.setLineWidth(9.0)
+            cg.addArc(center: CGPoint(x: c.x, y: c.y + 26), radius: 18, startAngle: 0.18 * .pi, endAngle: 0.82 * .pi, clockwise: false)
+            cg.strokePath()
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            cg.setStrokeColor(gray: 1.0, alpha: 1.0)
+
+            drawArchedText("AQUA · 01", in: cg, center: c, radius: 142, top: true, fontSize: 35, tracking: 0.175)
+            drawArchedText("GEL DROP", in: cg, center: c, radius: 145, top: false, fontSize: 35, tracking: 0.19)
 
         case .metalForge:
-            let outerSq = CGRect(x: c.x - 204, y: c.y - 204, width: 408, height: 408)
-            let innerSq = CGRect(x: c.x - 180, y: c.y - 180, width: 360, height: 360)
-            cg.setLineWidth(16.0)
-            cg.addPath(CGPath(roundedRect: outerSq, cornerWidth: 34, cornerHeight: 34, transform: nil))
+            // Chubby Kawaii Hanko Postage Frame + Bold Solid-Faceted 3D Gem Cube!
+            let outerSq = CGRect(x: c.x - 210, y: c.y - 210, width: 420, height: 420)
+            let innerSq = CGRect(x: c.x - 182, y: c.y - 182, width: 364, height: 364)
+            cg.setLineWidth(22.0)
+            cg.addPath(CGPath(roundedRect: outerSq, cornerWidth: 56, cornerHeight: 56, transform: nil))
             cg.strokePath()
-            cg.setLineWidth(5.5)
-            cg.addPath(CGPath(roundedRect: innerSq, cornerWidth: 22, cornerHeight: 22, transform: nil))
+            cg.setLineWidth(7.0)
+            cg.addPath(CGPath(roundedRect: innerSq, cornerWidth: 38, cornerHeight: 38, transform: nil))
             cg.strokePath()
 
-            for sx in [-1.0, 1.0] as [CGFloat] {
-                for sy in [-1.0, 1.0] as [CGFloat] {
-                    cg.fillEllipse(in: CGRect(x: c.x + sx * 148 - 8, y: c.y + sy * 148 - 8, width: 16, height: 16))
-                }
-            }
+            // Solid-ink chunky header & footer ribbons with carved white labels
+            drawInvertedBanner("METAL 3", in: cg, center: CGPoint(x: c.x, y: c.y - 134), width: 248, height: 50, fontSize: 35)
+            drawInvertedBanner("GPU FORGE", in: cg, center: CGPoint(x: c.x, y: c.y + 136), width: 256, height: 48, fontSize: 32)
 
-            let R: CGFloat = 82
+            // Big plump 3D Isometric Cube with SOLID-INK facets & thick carved white seam grooves!
+            let R: CGFloat = 92
             var pts: [CGPoint] = []
             for i in 0..<6 {
                 let a = CGFloat(i) * (.pi / 3.0) - .pi / 2.0
                 pts.append(CGPoint(x: c.x + cos(a) * R, y: c.y + sin(a) * R))
             }
-            cg.setLineWidth(11.5)
+            // Fill entire hexagon solid ink first with thick rounded outline for chubby corners!
+            cg.setLineWidth(22.0)
             cg.move(to: pts[0])
             for i in 1..<6 { cg.addLine(to: pts[i]) }
-            cg.closePath(); cg.strokePath()
-            cg.setLineWidth(9.5)
+            cg.closePath()
+            cg.drawPath(using: .fillStroke)
+
+            // Carve out the left facet interior so the 3D shading pops dramatically!
+            cg.setFillColor(gray: 0.0, alpha: 1.0)
+            cg.setStrokeColor(gray: 0.0, alpha: 1.0)
+            let insetScale: CGFloat = 0.72
+            func mixPt(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+                CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            }
+            let leftCenter = CGPoint(x: (c.x + pts[3].x + pts[4].x + pts[5].x) * 0.25, y: (c.y + pts[3].y + pts[4].y + pts[5].y) * 0.25)
+            cg.move(to: mixPt(leftCenter, c, insetScale))
+            cg.addLine(to: mixPt(leftCenter, pts[3], insetScale))
+            cg.addLine(to: mixPt(leftCenter, pts[4], insetScale))
+            cg.addLine(to: mixPt(leftCenter, pts[5], insetScale))
+            cg.closePath(); cg.fillPath()
+
+            // Thick carved white Y-seams separating the 3 chubby faces
+            cg.setLineWidth(12.0)
             for idx in [1, 3, 5] {
                 cg.move(to: c); cg.addLine(to: pts[idx]); cg.strokePath()
             }
-            cg.setLineWidth(6.0)
-            cg.move(to: CGPoint(x: c.x, y: c.y - 40))
-            cg.addLine(to: CGPoint(x: c.x + 35, y: c.y + 19))
-            cg.addLine(to: CGPoint(x: c.x - 35, y: c.y + 19))
-            cg.closePath(); cg.strokePath()
+            // Cute carved 4-point sparkle on top face + gloss stripes on right face!
+            drawFourPointStar(cg, center: CGPoint(x: c.x, y: c.y - 44), radius: 22)
+            cg.setLineWidth(9.0)
+            cg.move(to: CGPoint(x: c.x + 24, y: c.y + 8)); cg.addLine(to: CGPoint(x: c.x + 58, y: c.y - 12)); cg.strokePath()
+            cg.move(to: CGPoint(x: c.x + 24, y: c.y + 34)); cg.addLine(to: CGPoint(x: c.x + 58, y: c.y + 14)); cg.strokePath()
+            cg.setFillColor(gray: 1.0, alpha: 1.0)
+            cg.setStrokeColor(gray: 1.0, alpha: 1.0)
 
-            drawCenteredText("METAL 3.1", in: cg, center: CGPoint(x: c.x, y: c.y - 130), fontSize: 36, weight: .heavy)
-            drawCenteredText("ZERO DIFF · GPU", in: cg, center: CGPoint(x: c.x, y: c.y + 132), fontSize: 28, weight: .bold)
+            // Cute flanking sparkles
+            drawFourPointStar(cg, center: CGPoint(x: c.x - 134, y: c.y), radius: 18)
+            drawFourPointStar(cg, center: CGPoint(x: c.x + 134, y: c.y), radius: 18)
 
         case .cupertino:
-            let ptsN = 32
-            let starPath = CGMutablePath()
-            for i in 0..<ptsN {
-                let a = CGFloat(i) * (.pi * 2.0 / CGFloat(ptsN))
-                let r: CGFloat = (i % 2 == 0) ? 222 : 198
-                let p = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
-                if i == 0 { starPath.move(to: p) } else { starPath.addLine(to: p) }
+            // Chubby Kawaii Sunburst Petal Seal + Big Plump 5-Stripe Retro Apple/Peach Silhouette!
+            let petals = 18
+            let baseR: CGFloat = 198
+            let path = CGMutablePath()
+            for i in 0..<petals {
+                let a0 = CGFloat(i) * (.pi * 2.0 / CGFloat(petals))
+                let a1 = CGFloat(i + 1) * (.pi * 2.0 / CGFloat(petals))
+                let am = (a0 + a1) * 0.5
+                let p0 = CGPoint(x: c.x + cos(a0) * baseR, y: c.y + sin(a0) * baseR)
+                let pc = CGPoint(x: c.x + cos(am) * (baseR + 34), y: c.y + sin(am) * (baseR + 34))
+                let p1 = CGPoint(x: c.x + cos(a1) * baseR, y: c.y + sin(a1) * baseR)
+                if i == 0 { path.move(to: p0) }
+                path.addQuadCurve(to: p1, control: pc)
             }
-            starPath.closeSubpath()
-            cg.setLineWidth(10.0)
-            cg.addPath(starPath); cg.strokePath()
-            drawCircle(cg, center: c, radius: 180, lineWidth: 5.0)
-            drawCircle(cg, center: c, radius: 118, lineWidth: 4.5)
+            path.closeSubpath()
+            cg.setLineWidth(19.0)
+            cg.addPath(path); cg.strokePath()
+            drawCircle(cg, center: c, radius: 178, lineWidth: 7.0)
 
+            // Big plump retro 5-stripe fruit silhouette (huge chunky horizontal bars!)
             cg.saveGState()
-            let orbPath = CGMutablePath()
-            orbPath.addEllipse(in: CGRect(x: c.x - 62, y: c.y - 42, width: 124, height: 108))
-            cg.addPath(orbPath)
+            let fruitPath = CGMutablePath()
+            fruitPath.addEllipse(in: CGRect(x: c.x - 86, y: c.y - 54, width: 172, height: 146))
+            cg.addPath(fruitPath)
             cg.clip()
-            for band in 0..<6 {
-                let by = (c.y - 42) + CGFloat(band) * 18.5
-                cg.fill(CGRect(x: c.x - 68, y: by, width: 136, height: 12.5))
+            for band in 0..<5 {
+                let by = (c.y - 54) + CGFloat(band) * 30.0
+                cg.fill(CGRect(x: c.x - 94, y: by, width: 188, height: 22.0))
             }
             cg.restoreGState()
+
+            // Big chubby solid-ink leaf on top with carved white midrib vein!
             let leaf = CGMutablePath()
-            leaf.move(to: CGPoint(x: c.x - 2, y: c.y - 48))
-            leaf.addQuadCurve(to: CGPoint(x: c.x + 34, y: c.y - 92), control: CGPoint(x: c.x + 4, y: c.y - 88))
-            leaf.addQuadCurve(to: CGPoint(x: c.x - 2, y: c.y - 48), control: CGPoint(x: c.x + 32, y: c.y - 52))
+            leaf.move(to: CGPoint(x: c.x - 6, y: c.y - 56))
+            leaf.addQuadCurve(to: CGPoint(x: c.x + 48, y: c.y - 114), control: CGPoint(x: c.x + 2, y: c.y - 112))
+            leaf.addQuadCurve(to: CGPoint(x: c.x - 6, y: c.y - 56), control: CGPoint(x: c.x + 48, y: c.y - 60))
             leaf.closeSubpath()
             cg.addPath(leaf); cg.fillPath()
-            drawFourPointStar(cg, center: CGPoint(x: c.x - 82, y: c.y - 34), radius: 13)
-            drawFourPointStar(cg, center: CGPoint(x: c.x + 82, y: c.y + 18), radius: 12)
+            cg.setStrokeColor(gray: 0.0, alpha: 1.0)
+            cg.setLineWidth(5.5)
+            cg.move(to: CGPoint(x: c.x + 6, y: c.y - 68))
+            cg.addLine(to: CGPoint(x: c.x + 34, y: c.y - 98))
+            cg.strokePath()
+            cg.setStrokeColor(gray: 1.0, alpha: 1.0)
 
-            drawArchedText("DESIGNED IN CA", in: cg, center: c, radius: 148, top: true, fontSize: 29, tracking: 0.155)
-            drawArchedText("ZEROKIT STUDIO", in: cg, center: c, radius: 152, top: false, fontSize: 28, tracking: 0.155)
+            drawFourPointStar(cg, center: CGPoint(x: c.x - 104, y: c.y - 30), radius: 19)
+            drawFourPointStar(cg, center: CGPoint(x: c.x + 106, y: c.y + 22), radius: 17)
+
+            drawArchedText("CUPERTINO", in: cg, center: c, radius: 142, top: true, fontSize: 36, tracking: 0.195)
+            drawArchedText("ZEROKIT", in: cg, center: c, radius: 146, top: false, fontSize: 36, tracking: 0.21)
         }
+    }
+
+    private static func drawInvertedBanner(_ text: String, in cg: CGContext, center: CGPoint, width: CGFloat, height: CGFloat, fontSize: CGFloat) {
+        let r = CGRect(x: center.x - width * 0.5, y: center.y - height * 0.5, width: width, height: height)
+        cg.setFillColor(gray: 1.0, alpha: 1.0)
+        cg.addPath(CGPath(roundedRect: r, cornerWidth: height * 0.5, cornerHeight: height * 0.5, transform: nil))
+        cg.fillPath()
+        drawCenteredText(text, in: cg, center: CGPoint(x: center.x, y: center.y + 1), fontSize: fontSize, weight: .heavy, gray: 0.0)
+        cg.setFillColor(gray: 1.0, alpha: 1.0)
     }
 
     private static func drawCircle(_ cg: CGContext, center: CGPoint, radius: CGFloat, lineWidth: CGFloat) {
         cg.setLineWidth(lineWidth)
         cg.strokeEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-    }
-
-    private static func drawRegularPolygon(_ cg: CGContext, center: CGPoint, radius: CGFloat, sides: Int, rotation: CGFloat, lineWidth: CGFloat) {
-        cg.setLineWidth(lineWidth)
-        for i in 0..<sides {
-            let a = rotation + CGFloat(i) * (.pi * 2.0 / CGFloat(sides))
-            let p = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius)
-            if i == 0 { cg.move(to: p) } else { cg.addLine(to: p) }
-        }
-        cg.closePath()
-        cg.strokePath()
-    }
-
-    private static func fillRegularPolygon(_ cg: CGContext, center: CGPoint, radius: CGFloat, sides: Int, rotation: CGFloat) {
-        for i in 0..<sides {
-            let a = rotation + CGFloat(i) * (.pi * 2.0 / CGFloat(sides))
-            let p = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius)
-            if i == 0 { cg.move(to: p) } else { cg.addLine(to: p) }
-        }
-        cg.closePath()
-        cg.fillPath()
     }
 
     private static func drawFourPointStar(_ cg: CGContext, center: CGPoint, radius: CGFloat) {
@@ -1659,34 +1760,32 @@ public final class StampStudioBlueprint {
         cg.fillPath()
     }
 
-    private static func drawStationBadge(_ text: String, in cg: CGContext, center: CGPoint) {
-        let r = CGRect(x: center.x - 28, y: center.y - 22, width: 56, height: 44)
-        cg.setLineWidth(6.0)
-        cg.addPath(CGPath(roundedRect: r, cornerWidth: 10, cornerHeight: 10, transform: nil))
-        cg.strokePath()
-        drawCenteredText(text, in: cg, center: center, fontSize: 25, weight: .heavy)
-    }
-
     private enum StampTextWeight { case bold, heavy }
 
     private static func makeStampFont(size: CGFloat, weight: StampTextWeight) -> CTFont {
+        // Plump, rounded Japanese eki stamp lettering (built into both macOS and iOS)
         if weight == .heavy {
-            return CTFontCreateWithName("HelveticaNeue-CondensedBlack" as CFString, size, nil)
+            return CTFontCreateWithName("ArialRoundedMTBold" as CFString, size, nil)
         }
-        return CTFontCreateWithName("HelveticaNeue-Bold" as CFString, size, nil)
+        return CTFontCreateWithName("ArialRoundedMTBold" as CFString, size, nil)
     }
 
-    private static func drawCenteredText(_ text: String, in cg: CGContext, center: CGPoint, fontSize: CGFloat, weight: StampTextWeight) {
+    private static func drawCenteredText(_ text: String, in cg: CGContext, center: CGPoint, fontSize: CGFloat, weight: StampTextWeight, gray: CGFloat = 1.0) {
         let font = makeStampFont(size: fontSize, weight: weight)
+        let color = CGColor(gray: gray, alpha: 1.0)
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1.0, alpha: 1.0)
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
         ]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
         let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         cg.saveGState()
         cg.translateBy(x: center.x, y: center.y)
         cg.scaleBy(x: 1, y: -1)
+        cg.setFillColor(color)
+        cg.setStrokeColor(color)
+        cg.setLineWidth(weight == .heavy ? max(1.6, fontSize * 0.045) : max(1.0, fontSize * 0.03))
+        cg.setTextDrawingMode(.fillStroke)
         cg.textPosition = CGPoint(x: -bounds.midX, y: -bounds.midY)
         CTLineDraw(line, cg)
         cg.restoreGState()
@@ -1698,8 +1797,26 @@ public final class StampStudioBlueprint {
         let font = makeStampFont(size: fontSize, weight: .bold)
         let white = CGColor(gray: 1.0, alpha: 1.0)
 
+        // Proportional angular spacing so spaces, dots, and narrow letters ('I', '1') sit naturally on the arch
+        let weights: [CGFloat] = chars.map { ch in
+            switch ch {
+            case " ": return 0.45
+            case "·", ".", "!", "I", "1": return 0.58
+            case "M", "W": return 1.18
+            default: return 1.0
+            }
+        }
+        var centers: [CGFloat] = []
+        var cursor: CGFloat = 0
+        for w in weights {
+            centers.append(cursor + w * 0.5)
+            cursor += w
+        }
+        let mid = cursor * 0.5
+
         for (i, ch) in chars.enumerated() {
-            let frac = CGFloat(i) - CGFloat(chars.count - 1) * 0.5
+            if ch == " " { continue }
+            let frac = centers[i] - mid
             let angle: CGFloat = top ? (-.pi * 0.5 + frac * tracking) : (.pi * 0.5 - frac * tracking)
             let px = center.x + cos(angle) * radius
             let py = center.y + sin(angle) * radius
@@ -1713,6 +1830,10 @@ public final class StampStudioBlueprint {
             cg.translateBy(x: px, y: py)
             cg.rotate(by: top ? (angle + .pi * 0.5) : (angle - .pi * 0.5))
             cg.scaleBy(x: 1, y: -1)
+            cg.setFillColor(white)
+            cg.setStrokeColor(white)
+            cg.setLineWidth(max(1.4, fontSize * 0.042))
+            cg.setTextDrawingMode(.fillStroke)
             cg.textPosition = CGPoint(x: -bounds.midX, y: -bounds.midY)
             CTLineDraw(line, cg)
             cg.restoreGState()
@@ -2019,32 +2140,32 @@ public final class StampStudioBlueprint {
 
             if (finishKind < 0.5) {
                 // === BRANCH A: WATERCOLOR-INSPIRED KUBELKA-MUNK WET & SEEPING INK ===
-                // 1. Permeability-guided capillary seepage that visibly creeps and settles post-lift!
-                float settleProg = (isHeld > 0.5) ? (0.35 * press) : (0.35 + 0.65 * (1.0 - exp(-postLiftAge * 3.2)));
-                float holdSaturation = saturate((effTransfer - 0.40) / 0.65);
-                float seepRadius = press * (0.04 + 0.14 * holdSaturation + 0.11 * settleProg * (0.45 + 0.55 * wetness));
-                // Ink runs further where paper permeability is high & pins at dry cellulose barriers!
-                float permBias = (paperPerm - 0.5) * 0.30 * (0.35 + 0.65 * settleProg);
-                float capillarySeep = smoothstep(0.55 - seepRadius, 0.80 - seepRadius * 0.40, bleed + permBias);
-                float inkField = max(mask, capillarySeep * (0.55 + 0.35 * holdSaturation));
+                // 1. Permeability-guided capillary seepage that visibly blooms and settles into paper fibers post-lift!
+                float settleProg = (isHeld > 0.5) ? (0.40 * press) : (0.40 + 0.60 * (1.0 - exp(-postLiftAge * 1.65)));
+                float holdSaturation = saturate((effTransfer - 0.38) / 0.62);
+                float seepRadius = press * (0.045 + 0.12 * holdSaturation + 0.10 * settleProg * (0.45 + 0.55 * wetness));
+                // Ink runs visibly further along permeable paper fibers & pins at dry cellulose barriers!
+                float permBias = (paperPerm - 0.5) * 0.28 * (0.40 + 0.60 * settleProg);
+                float capillarySeep = smoothstep(0.58 - seepRadius, 0.84 - seepRadius * 0.38, bleed + permBias);
+                float inkField = max(mask, capillarySeep * (0.56 + 0.32 * holdSaturation));
                 if (inkField <= 0.008) {
                     continue;
                 }
 
                 // 2. Two-scale rubber transfer: quick tap (~0.44) shows dry-spotted guilloché paper; hold (~0.98) soaks deeply
-                float localPressure = effTransfer * dirRamp * (0.72 + 0.52 * lowFreqPadWear);
-                float voidThresh = mix(0.66, 0.08, saturate(localPressure * 0.88));
-                float toothTransfer = smoothstep(voidThresh, voidThresh + 0.30, highFreqTooth * 0.62 + paperHeight * 0.30 + mask * 0.42);
-                float inkCov = saturate(inkField * mix(1.0, toothTransfer, 0.84) * appear);
+                float localPressure = effTransfer * dirRamp * (0.74 + 0.50 * lowFreqPadWear);
+                float voidThresh = mix(0.64, 0.06, saturate(localPressure * 0.90));
+                float toothTransfer = smoothstep(voidThresh, voidThresh + 0.28, highFreqTooth * 0.62 + paperHeight * 0.30 + mask * 0.44);
+                float inkCov = saturate(inkField * mix(1.0, toothTransfer, 0.82) * appear);
 
-                // 3. True Eroded Inner-Edge Wet Pooling + Watercolor Valley Granulation!
-                float innerEdgePool = saturate((mask - erodedCore * 0.90) * 1.65);
-                float seepRim = saturate((capillarySeep - mask) * 1.4) * settleProg;
-                // Granulation settles gradually into paper valleys as water evaporates (watercolor.metal settle curve)
+                // 3. Chunky Eroded Inner-Edge Wet Pooling ("rubber-lip coffee ring") + Watercolor Valley Granulation!
+                float innerEdgePool = saturate((mask - erodedCore * 0.92) * 1.75);
+                float seepRim = saturate((capillarySeep - mask) * 1.65) * settleProg;
+                // Granulation settles gradually into paper valleys as liquid ink absorbs & dries
                 float dryFrac = 1.0 - wetness;
-                float gran = mix(1.0, granValleys, 0.28 + 0.72 * dryFrac);
-                float pigmentLoad = inkCov * (0.78 + 0.75 * holdSaturation) * gran * mottleFactor
-                                  * (1.0 + innerEdgePool * (0.65 + 0.45 * holdSaturation) + seepRim * 0.30);
+                float gran = mix(1.0, granValleys, 0.24 + 0.76 * dryFrac);
+                float pigmentLoad = inkCov * (0.74 + 0.84 * holdSaturation) * gran * mottleFactor
+                                  * (1.0 + innerEdgePool * (0.95 + 0.55 * holdSaturation) + seepRim * 0.42);
 
                 // 4. Kubelka-Munk optical absorption (`R = 1 + K/S - sqrt((K/S)^2 + 2 K/S)`)
                 float3 baseKS = _zkPigmentToKS(st.colorRGBA.rgb);
@@ -2063,21 +2184,22 @@ public final class StampStudioBlueprint {
                     kmCol = mix(col * _zkKMReflect(q * 0.45), bodyCol, saturate(cover * inkCov));
                 }
 
-                // 5. Wetness optics from watercolor.metal: wet areas slightly richer, darker & catch a liquid glint
+                // 5. Juicy Liquid Wetness Optics: deep glossy wet darkening + organic meniscus sheen (never plastic!)
                 if (wetness > 0.01) {
-                    float wetVis = smoothstep(0.02, 0.75, wetness * inkCov);
+                    float wetVis = smoothstep(0.02, 0.72, wetness * inkCov);
                     float lw = dot(kmCol, float3(0.2126, 0.7152, 0.0722));
-                    float3 wetRich = max(mix(float3(lw), kmCol, 1.24), float3(0.0)) * (1.0 - 0.15 * wetness);
+                    float3 wetRich = max(mix(float3(lw), kmCol, 1.30), float3(0.0)) * (1.0 - 0.20 * wetness);
                     kmCol = mix(kmCol, wetRich, wetVis);
 
+                    // Subtle liquid meniscus dome (grad * 4.8) + warm damp paper-ink specular sheen
                     float3 Nwet = normalize(float3(-grad * 4.8 + float2(paperBump, -paperBump) * 0.18, 1.0));
-                    float spec1 = pow(max(dot(Nwet, H1), 0.0), 34.0);
-                    float spec2 = pow(max(dot(Nwet, H2), 0.0), 22.0) * 0.45;
-                    float wetGlint = (spec1 + spec2) * wetVis * (0.40 + 0.60 * innerEdgePool);
-                    kmCol = saturate(kmCol + float3(1.0, 0.99, 0.96) * wetGlint * 0.55);
+                    float broadSheen = pow(max(dot(Nwet, H1), 0.0), 16.0) * 0.26;
+                    float crispMeniscus = pow(max(dot(Nwet, H1), 0.0), 38.0) * 0.70 + pow(max(dot(Nwet, H2), 0.0), 24.0) * 0.36;
+                    float wetGlint = (broadSheen * (0.45 + 0.55 * erodedCore) + crispMeniscus * (0.35 + 0.70 * innerEdgePool)) * wetVis;
+                    kmCol = saturate(kmCol + float3(1.0, 0.99, 0.96) * wetGlint * 0.54);
                 }
 
-                col = mix(col, saturate(kmCol), saturate(inkCov * 1.15));
+                col = mix(col, saturate(kmCol), saturate(inkCov * 1.18));
             } else {
                 // === BRANCH B: 120 HZ GYRO-DRIVEN CHAMPAGNE / ROSE / SILVER / HOLO FOIL ===
                 float debossMask = saturate(bleed * (1.0 - mask) * 1.65) * appear;
@@ -2095,49 +2217,57 @@ public final class StampStudioBlueprint {
                 float brushed = (_zkNoise2D(float2(local.x * 95.0, local.y * 18.0) + seed * 5.0) - 0.5) * 0.12;
                 float3 Nfoil = normalize(float3(-grad * 7.5 + float2(brushed, paperBump * 0.10), 1.0));
 
-                float sweepAxis = dot(local, float2(0.74, 0.67)) * 2.15 + tilt.x * 2.95 + tilt.y * 2.25;
+                // Broad, natural studio light sweep across the stamp (single silky reflection, zero zebra stripes!)
+                float sweepAxis = dot(local, float2(0.72, 0.68)) * 0.52 + tilt.x * 1.45 + tilt.y * 1.15;
                 float bandBroad = 0.5 + 0.5 * sin(sweepAxis * 3.14159);
-                float bandSharp = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 - 0.5)), 7.0);
-                float bandGlint = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 6.28318 + 1.1)), 18.0);
-                float specBevel = pow(max(dot(Nfoil, H1), 0.0), 26.0) + pow(max(dot(Nfoil, H2), 0.0), 18.0) * 0.55;
+                float bandSharp = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 - 0.35)), 5.0);
+                float bandGlint = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 + 0.75)), 14.0);
+                float specBevel = pow(max(dot(Nfoil, H1), 0.0), 24.0) + pow(max(dot(Nfoil, H2), 0.0), 18.0) * 0.55;
 
-                // Micro-glitter champagne facets that wink on/off as you tilt the device
-                float2 flakeGrid = pPt * 0.55 + float2(seed * 13.0, seed * 7.0);
+                // Micro-glitter champagne & prismatic foil facets that wink on/off as you tilt the device
+                float2 flakeGrid = pPt * 0.62 + float2(seed * 13.0, seed * 7.0);
                 float2 flakeID = floor(flakeGrid);
                 float2 rnd = _zkHash22(flakeID);
                 float3 flakeN = normalize(float3((rnd.x - 0.5) * 1.45, (rnd.y - 0.5) * 1.45, 0.65));
                 float flakeDot = max(dot(flakeN, H1), dot(flakeN, H2) * 0.92);
-                float sparkle = pow(saturate(flakeDot), 38.0) * smoothstep(0.32, 0.88, _zkHash21(flakeID + 19.3));
+                float sparkle = pow(saturate(flakeDot), 34.0) * smoothstep(0.30, 0.86, _zkHash21(flakeID + 19.3));
 
                 float3 foilCol;
                 if (finishKind < 1.5) {
-                    float3 darkGold = float3(0.66, 0.54, 0.35);
-                    float3 midChamp = float3(0.93, 0.84, 0.67);
+                    float3 darkGold = float3(0.50, 0.39, 0.22);
+                    float3 midChamp = float3(0.91, 0.81, 0.62);
                     float3 brightIvory = float3(1.00, 0.97, 0.88);
-                    foilCol = mix(darkGold, midChamp, saturate(0.30 + 0.70 * bandBroad));
-                    foilCol = mix(foilCol, brightIvory, saturate((bandSharp * 0.75 + specBevel * 0.60) * shimmerGain));
-                    foilCol += float3(1.00, 0.95, 0.80) * (bandGlint * 0.45 + sparkle * 1.15) * shimmerGain;
+                    foilCol = mix(darkGold, midChamp, saturate(0.20 + 0.80 * bandBroad));
+                    foilCol = mix(foilCol, brightIvory, saturate((bandSharp * 0.78 + specBevel * 0.62) * shimmerGain));
+                    foilCol += float3(1.00, 0.95, 0.80) * (bandGlint * 0.48 + sparkle * 1.15) * shimmerGain;
                 } else if (finishKind < 2.5) {
-                    float3 darkRose = float3(0.62, 0.35, 0.31);
-                    float3 midRose = float3(0.92, 0.66, 0.60);
+                    float3 darkRose = float3(0.49, 0.25, 0.22);
+                    float3 midRose = float3(0.90, 0.63, 0.57);
                     float3 brightPeach = float3(1.00, 0.89, 0.84);
-                    foilCol = mix(darkRose, midRose, saturate(0.28 + 0.72 * bandBroad));
+                    foilCol = mix(darkRose, midRose, saturate(0.20 + 0.80 * bandBroad));
                     foilCol = mix(foilCol, brightPeach, saturate((bandSharp * 0.78 + specBevel * 0.62) * shimmerGain));
-                    foilCol += float3(1.00, 0.87, 0.82) * (bandGlint * 0.45 + sparkle * 1.10) * shimmerGain;
+                    foilCol += float3(1.00, 0.87, 0.82) * (bandGlint * 0.48 + sparkle * 1.10) * shimmerGain;
                 } else if (finishKind < 3.5) {
-                    float3 darkChrome = float3(0.42, 0.46, 0.53);
-                    float3 midSilver = float3(0.86, 0.89, 0.94);
+                    float3 darkChrome = float3(0.30, 0.34, 0.42);
+                    float3 midSilver = float3(0.84, 0.87, 0.93);
                     float3 brightWhite = float3(0.99, 1.00, 1.00);
-                    foilCol = mix(darkChrome, midSilver, saturate(0.25 + 0.75 * bandBroad));
+                    foilCol = mix(darkChrome, midSilver, saturate(0.18 + 0.82 * bandBroad));
                     foilCol = mix(foilCol, brightWhite, saturate((bandSharp * 0.85 + specBevel * 0.72) * shimmerGain));
                     foilCol += float3(0.96, 0.98, 1.00) * (bandGlint * 0.55 + sparkle * 1.25) * shimmerGain;
                 } else {
-                    float phase = dot(local, float2(0.82, 0.57)) * 1.85 + tilt.x * 2.55 + tilt.y * 1.95 + paperFiber * 0.18;
-                    float3 rainbow = 0.56 + 0.44 * cos(6.28318 * (phase + float3(0.00, 0.33, 0.67)));
-                    float3 silverBase = mix(float3(0.58, 0.64, 0.74), float3(0.96, 0.98, 1.00), bandBroad);
-                    foilCol = mix(silverBase, rainbow * 1.12, saturate(0.58 + 0.32 * shimmerGain));
-                    foilCol = mix(foilCol, float3(1.0), saturate((bandSharp * 0.52 + specBevel * 0.55) * shimmerGain));
-                    foilCol += (rainbow * 0.7 + float3(0.55)) * (bandGlint * 0.55 + sparkle * 1.35) * shimmerGain;
+                    // Authentic stamp-scale diffraction-grating holo foil: smooth angle-driven iridescence + prismatic bevels & micro-glitter (no striped bands!)
+                    float radial = length(local) * 0.14;
+                    float bevelShift = dot(Nfoil.xy, float2(0.68, -0.73)) * 0.28;
+                    float phase = dot(local, float2(0.76, 0.65)) * 0.26 + radial + bevelShift + tilt.x * 0.92 + tilt.y * 0.74 + paperFiber * 0.08;
+                    float3 irid = 0.64 + 0.36 * cos(6.28318 * (phase + float3(0.00, 0.31, 0.64)));
+                    float3 silverBase = mix(float3(0.56, 0.61, 0.70), float3(0.94, 0.96, 0.99), bandBroad);
+                    // Diffraction sheen blooms smoothly where the overhead light catches the foil & along embossed bevels
+                    float holoSheen = saturate(0.35 + 0.65 * bandBroad + specBevel * 0.55);
+                    foilCol = mix(silverBase, irid * 1.06, saturate(holoSheen * (0.58 + 0.28 * shimmerGain)));
+                    foilCol = mix(foilCol, float3(0.99, 1.00, 1.00), saturate((bandSharp * 0.46 + specBevel * 0.52) * shimmerGain));
+                    float3 flakePrism = 0.58 + 0.42 * cos(6.28318 * (rnd.x + tilt.x * 0.9 + float3(0.00, 0.33, 0.67)));
+                    foilCol += (irid * 0.45 + float3(0.45)) * bandGlint * 0.45 * shimmerGain;
+                    foilCol += flakePrism * sparkle * 1.55 * shimmerGain;
                 }
 
                 float foilEdge = saturate((mask - erodedCore) * 1.4);
