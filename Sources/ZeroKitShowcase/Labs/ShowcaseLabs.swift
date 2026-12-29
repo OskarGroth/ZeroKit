@@ -277,7 +277,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
     // Lab 2: Liquid Glass (full-bleed real photography + default side-by-side macOS Glass A/B + randomized Blind Test)
     public var glassBackdropStyle: BackdropStyle = .vividPrism
-    public var glassSceneIndex: Int = 0 // 0: Reinefjord Twilight, 1: Optical Caustics, 2: Greenhouse Dew, 3: Yanaka Rain, 4: Live Motion
+    public var glassSceneIndex: Int = 0 // 0: Reinefjord Twilight, 1: Optical Caustics, 2: Greenhouse Dew, 3: Yanaka Rain, 4: Live Motion, 5: Parity Twin
     public var glassBlindTest: Bool = false
     public var glassBlindSwapped: Bool = false
     public var glassBlindRevealed: Bool = false
@@ -1796,7 +1796,8 @@ public final class ShowcaseController: ZeroKitPageController {
             ("Optical Caustics", "07_color_prism.jpg"),
             ("Greenhouse Dew", "04_botanical_macro.jpg"),
             ("Yanaka Rain", "01_tokyo_rain.jpg"),
-            ("Live Motion", nil)
+            ("Live Motion", nil),
+            ("Parity Twin", nil)
         ]
         let curScene = sceneSpec[glassSceneIndex % sceneSpec.count]
         let hasNativeLiquidGlass: Bool = {
@@ -1981,19 +1982,51 @@ public final class ShowcaseController: ZeroKitPageController {
 
         let dev = canvasView?.compositor.device
         if glassLabMode == .photo {
-            let photoTex = curScene.file.flatMap { ShowcasePhotoLibrary.shared.texture(named: $0, device: dev) }
-            ctx.addCard(
-                stage,
-                radiusPt: 22,
-                border: ctx.palette.borderStrong,
-                borderWidthPt: 0.75,
-                shadowStrength: 0.45,
-                rgbaTexture: photoTex,
-                videoFrame: curScene.file == nil ? cachedVideoFrame : nil,
-                proceduralSeed: (photoTex == nil && curScene.file != nil) ? (0.35 / 13.7) : nil,
-                clipPt: stage,
-                layer: .cards
-            )
+            if glassSceneIndex % sceneSpec.count == 5 {
+                // Identical twin static calibration backdrop: both Left (ZeroKit) and Right (Apple SwiftUI)
+                // halves render the exact same high-contrast neutral/color/edge geometry at identical offsets
+                // relative to each card so pixel-by-pixel 16-bit HDR diffs have zero backdrop mismatch.
+                let baseTone = ctx.palette.isLight
+                    ? SIMD4<Float>(0.18, 0.20, 0.24, 1.0)
+                    : SIMD4<Float>(0.08, 0.09, 0.11, 1.0)
+                ctx.addRect(stage, radiusPt: 22, fill: baseTone, border: ctx.palette.borderStrong, borderWidthPt: 0.75, clipPt: stage, layer: .cards)
+                let twinCardW = min(440, (stage.width - 56) * 0.48)
+                let twinCardH: CGFloat = 196
+                let twinBaseY = stage.midY - twinCardH * 0.5
+                let centersX: [CGFloat] = [stage.midX - 14 - twinCardW * 0.5, stage.midX + 14 + twinCardW * 0.5]
+                let halfClips: [CGRect] = [
+                    CGRect(x: stage.minX, y: stage.minY, width: stage.width * 0.5, height: stage.height),
+                    CGRect(x: stage.midX, y: stage.minY, width: stage.width * 0.5, height: stage.height)
+                ]
+                for idx in 0..<2 {
+                    let cx = centersX[idx]
+                    let hClip = halfClips[idx].intersection(stage)
+                    // 1. Top bright daylight band (0.90 neutral) crossing the card's upper rim (tests HDR > 1.0 rim!)
+                    ctx.addRect(CGRect(x: cx - twinCardW * 0.5 - 32, y: twinBaseY - 40, width: twinCardW + 64, height: 112), radiusPt: 0, fill: SIMD4<Float>(0.90, 0.90, 0.90, 1.0), clipPt: hClip, layer: .cards)
+                    // 2. Warm amber lamp orb crossing top-left edge (tests inner/outer refraction + edge bleed)
+                    ctx.addRect(CGRect(x: cx - twinCardW * 0.5 - 24, y: twinBaseY + 18, width: 118, height: 118), radiusPt: 59, fill: SIMD4<Float>(0.98, 0.76, 0.34, 1.0), fillBottom: SIMD4<Float>(0.88, 0.44, 0.14, 1.0), clipPt: hClip, layer: .cards)
+                    // 3. Mid-dark slate band (0.30 neutral) across center right
+                    ctx.addRect(CGRect(x: cx + 20, y: twinBaseY + 60, width: twinCardW * 0.5 + 32, height: 84), radiusPt: 0, fill: SIMD4<Float>(0.30, 0.30, 0.30, 1.0), clipPt: hClip, layer: .cards)
+                    // 4. Lower-left bright 0.65 neutral band behind nested pill #1 (tests nested pill HDR rim)
+                    ctx.addRect(CGRect(x: cx - twinCardW * 0.5 - 20, y: twinBaseY + 124, width: twinCardW * 0.5 + 20, height: 96), radiusPt: 0, fill: SIMD4<Float>(0.65, 0.65, 0.65, 1.0), clipPt: hClip, layer: .cards)
+                    // 5. Lower-right rich emerald/cyan band behind nested pill #2 (tests chroma preservation)
+                    ctx.addRect(CGRect(x: cx, y: twinBaseY + 124, width: twinCardW * 0.5 + 20, height: 96), radiusPt: 0, fill: SIMD4<Float>(0.18, 0.68, 0.46, 1.0), fillBottom: SIMD4<Float>(0.14, 0.42, 0.78, 1.0), clipPt: hClip, layer: .cards)
+                }
+            } else {
+                let photoTex = curScene.file.flatMap { ShowcasePhotoLibrary.shared.texture(named: $0, device: dev) }
+                ctx.addCard(
+                    stage,
+                    radiusPt: 22,
+                    border: ctx.palette.borderStrong,
+                    borderWidthPt: 0.75,
+                    shadowStrength: 0.45,
+                    rgbaTexture: photoTex,
+                    videoFrame: curScene.file == nil ? cachedVideoFrame : nil,
+                    proceduralSeed: (photoTex == nil && curScene.file != nil) ? (0.35 / 13.7) : nil,
+                    clipPt: stage,
+                    layer: .cards
+                )
+            }
         } else {
             // Desktop Glass mode: clean solid Metal canvas with subtle architectural dot grid so the
             // punched SDF cutout card starkly reveals live macOS behind-window desktop glass.
@@ -4192,7 +4225,7 @@ public final class ShowcaseController: ZeroKitPageController {
         case "glass_cycle_scene", "glass_pill_badge":
             glassLabMode = .photo
             applyDesktopBackdropPreset()
-            glassSceneIndex = (glassSceneIndex + 1) % 5
+            glassSceneIndex = (glassSceneIndex + 1) % 6
             syncSwiftUITwin()
         case "btn_glass_mode_photo":
             glassLabMode = .photo

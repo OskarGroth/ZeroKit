@@ -449,14 +449,16 @@ inline float3 appleApplyGlassMatrix(float3 rgb, float W, float B, float S, float
     return (1.0 - fa) * (float3(B + (W - B) * luma) + S * chroma) + fa * fill.rgb;
 }
 
-// Vibrant specular rim color matrix (exact macOS 27.2 QuartzCore `vibrant_color_matrix_sover`:
-// lower clamp -0.75, upper clamp 1.0 on SDR -> 1.2 on XDR displays).
-inline float3 appleVibrantRimColor(float3 dst, float upperClamp = 1.0) {
-    return clamp(float3(
+// Vibrant specular rim color matrix (exact macOS 27.2 QuartzCore `vibrant_color_matrix_sover` +
+// `CASDFLayer("@2").gain = 1.2` on XDR: `CA::OGL::render_vibrant_color_matrix` multiplies all 3 RGB rows
+// by `current_color.rgb / current_color.a = sqrt(1.2) = 1.0954451` on XDR before clamping to `[-0.75, upperClamp]`).
+inline float3 appleVibrantRimColor(float3 dst, float upperClamp = 1.0, float gainScale = 1.0) {
+    float3 m = float3(
         dot(dst, float3( 1.1202, -0.1894, -0.0190)) + 0.1471,
         dot(dst, float3(-0.0563,  0.9871, -0.0191)) + 0.1471,
         dot(dst, float3(-0.0563, -0.1893,  1.1574)) + 0.1471
-    ), float3(-0.75), float3(upperClamp));
+    ) * gainScale;
+    return clamp(m, float3(-0.75), float3(upperClamp));
 }
 
 struct LiquidFieldUniforms {
@@ -929,11 +931,13 @@ inline float4 evaluateMode1LiquidGlass(
     // (verified from ARM64 disassembly, Metal AIR, and live XDR MacBook Pro `curEDR = 9.75..11.43`, `inputMaxHeadroom = 1.2`):
     // - Active SDR (`xdrT = 0`): Light `MaxLumaSDR = 0.94`, `SpreadSDR = 106°`, clamps = `1.0`.
     // - Active XDR (`xdrT = 1`): Light `MaxLuma = 1.0`, `Spread = 96°`, Light face clamp = `1.0310` (`1.06961^(1/2.2)`),
-    //   Dark face clamp = `1.1299` (`1.308311^(1/2.2)`), Rim matrix clamp = `1.0864` (`1.2^(1/2.2)`), maxOut = `1.20`.
+    //   Dark face clamp = `1.1299` (`1.308311^(1/2.2)`), `@2` `CASDFLayer.gain = 1.2` (`rimGainScale = sqrt(1.2) = 1.0954451`),
+    //   Rim matrix clamp = `1.0864` (`1.2^(1/2.2)`), maxOut = `1.20`.
     // - Inactive: Light `inputClamp = 1.0`, Dark `1.1299`.
     float xdrT = useXDR ? saturate(in.params3.w) : 0.0;
     float lightFaceClamp = mix(mix(1.0, 1.0310, xdrT), 1.0, isInactive);
     float faceClamp = mix(mix(1.0, 1.1299, xdrT), lightFaceClamp, lightMode);
+    float rimGainScale = mix(1.0, 1.0954451, xdrT);
     float rimMatrixClamp = mix(1.0, 1.0864, xdrT);
     float maxOutClamp = mix(1.0, 1.20, xdrT);
     float lightMaxLuma = mix(0.94, 1.0, xdrT);
@@ -1308,7 +1312,7 @@ inline float4 evaluateMode1LiquidGlass(
             float3 outRGB = (faceRGB * coverage + bevelRGB * bevelA * (1.0 - coverage)) / max(outA, 1e-5);
             float outClamp = faceClamp;
             if (rimA > 1e-4) {
-                float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp);
+                float3 vDst = appleVibrantRimColor(outRGB, rimMatrixClamp, rimGainScale);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
                 outRGB = clamp(outRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
             }
@@ -1327,7 +1331,7 @@ inline float4 evaluateMode1LiquidGlass(
             float3 darkened = clamp(combined * (1.0 + (bevelBias * kfhBg) * (3.0 - 2.0 * combined)), float3(0.0), float3(faceClamp));
             float outClamp = faceClamp;
             if (rimA > 1e-4) {
-                float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp);
+                float3 vDst = appleVibrantRimColor(darkened, rimMatrixClamp, rimGainScale);
                 outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
                 darkened = clamp(darkened * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
             }
@@ -1343,7 +1347,7 @@ inline float4 evaluateMode1LiquidGlass(
 
     float outClamp = faceClamp;
     if (rimA > 1e-4) {
-        float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp);
+        float3 vDst = appleVibrantRimColor(faceRGB, rimMatrixClamp, rimGainScale);
         outClamp = mix(faceClamp, maxOutClamp, saturate(rimA));
         faceRGB = clamp(faceRGB * (1.0 - rimA) + vDst * rimA, float3(0.0), float3(outClamp));
     }

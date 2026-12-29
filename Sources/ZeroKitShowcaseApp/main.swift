@@ -863,6 +863,32 @@ private final class ShowcaseAppDelegate: NSObject, NSApplicationDelegate {
                 ctrl.eraProgress = parsedEra
                 ctrl.showEraScrubber = true
             }
+            if let tabIdx = CommandLine.arguments.firstIndex(of: "--tab"), tabIdx + 1 < CommandLine.arguments.count {
+                switch CommandLine.arguments[tabIdx + 1].lowercased() {
+                case "grid": ctrl.activeTab = .collectionGrid
+                case "lists": ctrl.activeTab = .virtualFeedPinch
+                case "glass": ctrl.activeTab = .liquidGlassMedia
+                case "motion": ctrl.activeTab = .beyondCoreAnimation
+                case "canvas": ctrl.activeTab = .infiniteCanvas
+                case "blueprints": ctrl.activeTab = .blueprints
+                case "controls", "uikit": ctrl.activeTab = .macOSControls
+                case "text": ctrl.activeTab = .textImeAccessibility
+                case "timemachine": ctrl.activeTab = .timeMachine
+                case "agent": ctrl.activeTab = .idleAndAgent
+                default: break
+                }
+            }
+            if let scIdx = CommandLine.arguments.firstIndex(of: "--glass-scene"), scIdx + 1 < CommandLine.arguments.count,
+               let scene = Int(CommandLine.arguments[scIdx + 1]) {
+                ctrl.glassSceneIndex = max(0, scene)
+            }
+            if CommandLine.arguments.contains("--light") {
+                win.appearance = NSAppearance(named: .aqua)
+                canvas.isLightMode = true
+            } else if CommandLine.arguments.contains("--dark") {
+                win.appearance = NSAppearance(named: .darkAqua)
+                canvas.isLightMode = false
+            }
             ctrl.canvasView = canvas
             ctrl.hostWindow = win
             ctrl.onSwiftUIModeChanged = { [weak self] mode in

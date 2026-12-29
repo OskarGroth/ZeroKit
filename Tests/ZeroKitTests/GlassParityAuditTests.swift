@@ -251,13 +251,14 @@ final class GlassParityAuditTests: XCTestCase {
         let xdrInactiveBody = rgb(xdrInactive, 290, 442)
 
         // SDR remains clamped <= 1.0; XDR lifts all 3 channels of the top 1pt specular rim cleanly above 1.0 HDR
-        // via QuartzCore's exact `MaxLuma = 1.0` + unclamped `rimA` + `rimMatrixClamp = 1.0864` (zero ad-hoc boost),
-        // while tightening the top outer dark bevel from `SpreadSDR = 106°` to `Spread = 96°` (`kfhBg`: 0.31 -> 0.13).
+        // via QuartzCore's exact `MaxLuma = 1.0` + `CASDFLayer("@2").gain = 1.2` (`sqrt(1.2) = 1.0954451` matrix scale)
+        // + unclamped `rimA` + `rimMatrixClamp = 1.0864` (zero ad-hoc boost), while tightening the top outer dark bevel
+        // from `SpreadSDR = 106°` to `Spread = 96°` (`kfhBg`: 0.31 -> 0.13).
         XCTAssertLessThanOrEqual(max(sdrPx1.r, max(sdrPx1.g, sdrPx1.b)), 1.005)
-        XCTAssertGreaterThan(xdrPx1.r, 1.06, "XDR pill px1 R must gleam > 1.06 HDR")
-        XCTAssertGreaterThan(xdrPx1.g, 1.02, "XDR pill px1 G must gleam > 1.02 HDR")
-        XCTAssertGreaterThan(xdrPx1.b, 1.02, "XDR pill px1 B must gleam > 1.02 HDR")
-        XCTAssertLessThanOrEqual(xdrPx1.r, 1.14, "XDR pill px1 R must stay tastefully capped (<= 1.14)")
+        XCTAssertGreaterThan(xdrPx1.r, 1.10, "XDR pill px1 R must gleam > 1.10 HDR with @2 gain = 1.2")
+        XCTAssertGreaterThan(xdrPx1.g, 1.06, "XDR pill px1 G must gleam > 1.06 HDR with @2 gain = 1.2")
+        XCTAssertGreaterThan(xdrPx1.b, 1.06, "XDR pill px1 B must gleam > 1.06 HDR with @2 gain = 1.2")
+        XCTAssertLessThanOrEqual(xdrPx1.r, 1.205, "XDR pill px1 R must stay capped at maxOutClamp = 1.20")
         XCTAssertGreaterThan(xdrBevel.g, sdrBevel.g + 0.03, "XDR 96-deg top outer bevel must be cleaner than SDR 106-deg bevel")
         // Inactive XDR window still suppresses specular rim completely and clamps Light face <= 1.0.
         XCTAssertLessThanOrEqual(abs(xdrInactivePx1.g - xdrInactiveBody.g), 0.01)
