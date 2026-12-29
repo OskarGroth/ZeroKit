@@ -25,6 +25,7 @@ public final class BlueprintsGalleryLab {
         case components = "components"
         case formControls = "form-controls"
         case materials = "material-studio"
+        case stamps = "stamp-studio"
         case splitInspector = "split-inspector"
         case settings = "settings"
         case dataTable = "data-table"
@@ -38,7 +39,7 @@ public final class BlueprintsGalleryLab {
         public var section: Section {
             switch self {
             case .controls: return .controls
-            case .components, .formControls, .materials, .splitInspector: return .components
+            case .components, .formControls, .materials, .stamps, .splitInspector: return .components
             case .settings, .dataTable, .charts, .kanban, .diffViewer, .terminal, .editor, .nodeGraph: return .blocks
             }
         }
@@ -48,6 +49,7 @@ public final class BlueprintsGalleryLab {
             case .controls: return "Native Controls"
             case .components: return "Component Kit"
             case .materials: return "Materials Studio"
+            case .stamps: return "Stamp Studio"
             case .charts: return "Charts 100k"
             case .diffViewer: return "Diff Viewer"
             case .terminal: return "Terminal"
@@ -66,6 +68,7 @@ public final class BlueprintsGalleryLab {
             case .controls: return "Controls"
             case .components: return "Kit"
             case .materials: return "Mat"
+            case .stamps: return "Stamps"
             case .charts: return "Charts"
             case .diffViewer: return "Diff"
             case .terminal: return "Term"
@@ -85,6 +88,7 @@ public final class BlueprintsGalleryLab {
             case .components: return "square.grid.2x2"
             case .formControls: return "slider.horizontal.3"
             case .materials: return "sparkles.rectangle.stack"
+            case .stamps: return "seal.fill"
             case .splitInspector: return "sidebar.left"
             case .settings: return "gearshape"
             case .dataTable: return "tablecells"
@@ -115,6 +119,7 @@ public final class BlueprintsGalleryLab {
     public weak var controlsLab: MacOSControlsLab? = nil
     public let components = ComponentsGalleryBlueprint()
     public let materials = MaterialStudioBlueprint()
+    public let stamps = StampStudioBlueprint()
     public let tradingChart = TradingChartBlueprint()
     public let diffViewer = DiffViewerBlueprint()
     public let terminal = TerminalBlueprint()
@@ -180,6 +185,8 @@ public final class BlueprintsGalleryLab {
             if components.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .materials:
             if materials.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .stamps:
+            if stamps.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .charts:
             if tradingChart.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .diffViewer:
@@ -338,6 +345,8 @@ public final class BlueprintsGalleryLab {
             components.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .materials:
             materials.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .stamps:
+            stamps.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
         case .charts:
             tradingChart.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID, pointerPt: pointerPt)
         case .diffViewer:
@@ -409,6 +418,8 @@ public final class BlueprintsGalleryLab {
             return components.handleAction(id: id)
         case .materials:
             return materials.handleAction(id: id)
+        case .stamps:
+            return stamps.handleAction(id: id)
         case .charts:
             return tradingChart.handleAction(id: id)
         case .diffViewer:
@@ -437,6 +448,8 @@ public final class BlueprintsGalleryLab {
             return components.handlePointerDown(at: pointPt)
         case .materials:
             return materials.handlePointerDown(at: pointPt)
+        case .stamps:
+            return stamps.handlePointerDown(at: pointPt)
         case .charts:
             return tradingChart.handlePointerDown(at: pointPt)
         case .diffViewer:
@@ -465,6 +478,7 @@ public final class BlueprintsGalleryLab {
         case .controls: break
         case .components: components.handlePointerDrag(to: pointPt)
         case .materials: _ = materials.handlePointerDragged(to: pointPt)
+        case .stamps: _ = stamps.handlePointerDragged(to: pointPt)
         case .charts: tradingChart.handlePointerDrag(to: pointPt)
         case .diffViewer: _ = diffViewer.handlePointerDrag(pointPt: pointPt)
         case .terminal: break
@@ -483,6 +497,7 @@ public final class BlueprintsGalleryLab {
         case .controls: break
         case .components: components.handlePointerUp()
         case .materials: materials.handlePointerUp()
+        case .stamps: stamps.handlePointerUp()
         case .charts: tradingChart.handlePointerUp()
         case .diffViewer: _ = diffViewer.handlePointerUp()
         case .terminal: break
@@ -500,6 +515,7 @@ public final class BlueprintsGalleryLab {
         controlsLab?.cancelTracking()
         components.handlePointerUp(cancelled: true)
         materials.handlePointerUp()
+        stamps.handlePointerUp()
         tradingChart.handlePointerUp()
         _ = diffViewer.handlePointerUp()
         dataTable.handlePointerUp()
@@ -530,7 +546,7 @@ public final class BlueprintsGalleryLab {
             controlsLab?.scroll.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         case .components:
             components.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
-        case .materials:
+        case .materials, .stamps:
             break
         case .charts:
             tradingChart.handleVerticalScroll(deltaY: deltaY, pointerPt: pointerPt)
@@ -611,6 +627,9 @@ public final class BlueprintsGalleryLab {
         if active == .materials {
             return materials.handleSliderStep(actionID: actionID, delta: delta)
         }
+        if active == .stamps {
+            return stamps.handleSliderStep(actionID: actionID, delta: delta)
+        }
         if active == .formControls {
             return formControls.handleSliderStep(id: actionID, delta: delta)
         }
@@ -648,6 +667,7 @@ public final class BlueprintsGalleryLab {
         case .controls: return false
         case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .materials: return materials.handleKeyDown(event, focusedID: focusedID)
+        case .stamps: return stamps.handleKeyDown(event, focusedID: focusedID)
         case .charts: return tradingChart.handleKeyDown(event)
         case .diffViewer:
             return diffViewer.handleKeyDown(

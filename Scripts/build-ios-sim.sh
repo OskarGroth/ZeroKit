@@ -44,6 +44,7 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     "$ROOT/Sources/ZeroKitShowcase/Labs/StreamingTranscriptRecipe.swift" \
     "$ROOT/Sources/ZeroKitBlocks/InfiniteCanvasWhiteboardBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/MaterialStudioBlueprint.swift" \
+    "$ROOT/Sources/ZeroKitBlocks/StampStudioBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/TradingChartBlueprint.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \

@@ -169,7 +169,7 @@ final class ZeroKitTests: XCTestCase {
                 XCTAssertFalse(content.contains(token), "\(url.lastPathComponent) in Sources/ZeroKitBlocks/ must not reference '\(token)'")
             }
         }
-        XCTAssertEqual(blocksChecked, 16, "Expected 16 copy-and-own Blocks in Sources/ZeroKitBlocks")
+        XCTAssertEqual(blocksChecked, 17, "Expected 17 copy-and-own Blocks in Sources/ZeroKitBlocks")
 
         // Verify 0 un-gated public *GPU structs leak in Sources/ZeroKitCore (all GPU ABI structs must be @_spi(ZeroKitGPU))
         let coreDir = testFile

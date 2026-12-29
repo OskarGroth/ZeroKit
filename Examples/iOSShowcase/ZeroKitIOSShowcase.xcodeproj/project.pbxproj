@@ -19,6 +19,7 @@
 		AA0000170000000000000001 /* MaterialStudioBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */; };
 		AA0000180000000000000001 /* KanbanBoardBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */; };
 		AA0000190000000000000001 /* TradingChartBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000F0000000000000001 /* TradingChartBlueprint.swift */; };
+		AA00001A0000000000000001 /* StampStudioBlueprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* StampStudioBlueprint.swift */; };
 		AA0000060000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Assets.xcassets */; };
 		AA0000070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* PrivacyInfo.xcprivacy */; };
 		AA0000100000000000000001 /* ZeroKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* ZeroKitCore */; };
@@ -43,6 +44,7 @@
 		BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MaterialStudioBlueprint.swift; path = ../../Sources/ZeroKitBlocks/MaterialStudioBlueprint.swift; sourceTree = "<group>"; };
 		BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KanbanBoardBlueprint.swift; path = ../../Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift; sourceTree = "<group>"; };
 		BB00000F0000000000000001 /* TradingChartBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TradingChartBlueprint.swift; path = ../../Sources/ZeroKitBlocks/TradingChartBlueprint.swift; sourceTree = "<group>"; };
+		BB0000100000000000000001 /* StampStudioBlueprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StampStudioBlueprint.swift; path = ../../Sources/ZeroKitBlocks/StampStudioBlueprint.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +76,7 @@
 				BB00000D0000000000000001 /* MaterialStudioBlueprint.swift */,
 				BB00000E0000000000000001 /* KanbanBoardBlueprint.swift */,
 				BB00000F0000000000000001 /* TradingChartBlueprint.swift */,
+				BB0000100000000000000001 /* StampStudioBlueprint.swift */,
 				BB0000060000000000000001 /* Assets.xcassets */,
 				BB0000070000000000000001 /* PrivacyInfo.xcprivacy */,
 				BB0000080000000000000001 /* Info.plist */,
@@ -202,6 +205,7 @@
 				AA0000170000000000000001 /* MaterialStudioBlueprint.swift in Sources */,
 				AA0000180000000000000001 /* KanbanBoardBlueprint.swift in Sources */,
 				AA0000190000000000000001 /* TradingChartBlueprint.swift in Sources */,
+				AA00001A0000000000000001 /* StampStudioBlueprint.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

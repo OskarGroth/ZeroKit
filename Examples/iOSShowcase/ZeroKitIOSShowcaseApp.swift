@@ -116,6 +116,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case shatter = 2
         case vector = 3
         case canvas = 4
+        case stamps = 5
     }
 
     enum ReflowMode: Int {
@@ -187,6 +188,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case canvasInteract
         case chartPan
         case materialSlider
+        case stampStage
         case kanbanCard
         case kanbanBoardScroll
     }
@@ -198,12 +200,15 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     var glassSubmode: GlassSubmode = .liquid
     let iosCanvas = InfiniteCanvasWhiteboardBlueprint()
     let iosMaterials = MaterialStudioBlueprint()
+    let iosStamps = StampStudioBlueprint()
+    private let iosStampSound = StampThudSound()
     let iosKanban = KanbanBoardBlueprint()
     private var iosKanbanStageRect: CGRect = .zero
     var reflowMode: ReflowMode = .flat2D
     private var tabIndicatorSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.82, initial: 0)
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
     private let hapticMedium = UIImpactFeedbackGenerator(style: .medium)
+    private let hapticHeavy = UIImpactFeedbackGenerator(style: .heavy)
     private let hapticSelection = UISelectionFeedbackGenerator()
 
     // CoreMotion Gyroscope (Reflow 3D/AR) + Accelerometer Gravity (Glass Shatter) — strictly stopped at idle/other tabs!
@@ -411,7 +416,23 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         rebuildShatterGrid(cardRect: .zero)
         hapticLight.prepare()
         hapticMedium.prepare()
+        hapticHeavy.prepare()
         hapticSelection.prepare()
+        iosStamps.onStampPressed = { [weak self] finish in
+            guard let self else { return }
+            self.iosStampSound.play(isFoil: finish.isFoil)
+            if finish.isFoil {
+                self.hapticMedium.impactOccurred()
+            } else {
+                self.hapticHeavy.impactOccurred()
+            }
+        }
+        iosStamps.onStampSaturated = { [weak self] in
+            self?.hapticLight.impactOccurred()
+        }
+        iosStamps.onStampReleased = { [weak self] _ in
+            self?.hapticSelection.selectionChanged()
+        }
     }
 
     deinit {
@@ -461,6 +482,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     func setGlassSubmode(_ mode: GlassSubmode) {
         guard glassSubmode != mode else { return }
         glassSubmode = mode
+        if mode == .stamps, let dev = canvasView?.compositor.device {
+            _ = iosStamps.warmUp(device: dev)
+        }
         syncMotionManager()
         canvasView?.requestRender(immediateWake: true)
     }
@@ -511,9 +535,11 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let isEligible = isViewVisible && isAppActive
         let wantReflowGyro = isEligible && activeTab == .reflow && reflowMode != .flat2D
         let wantShatterGravity = isEligible && activeTab == .glass && glassSubmode == .shatter && shatterState == .exploded
-        let wantMotion = (wantReflowGyro || wantShatterGravity) && motionManager.isDeviceMotionAvailable
+        let wantStampGyro = isEligible && activeTab == .glass && glassSubmode == .stamps
+        let wantMotion = (wantReflowGyro || wantShatterGravity || wantStampGyro) && motionManager.isDeviceMotionAvailable
 
         if !wantMotion {
+            iosStamps.isExternalGyroActive = false
             if isMotionRunning {
                 motionManager.stopDeviceMotionUpdates()
                 isMotionRunning = false
@@ -624,6 +650,51 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     motionManager.deviceMotionUpdateInterval = 1.0 / 8.0
                     isMotionLowPower = true
                 }
+            }
+            return
+        }
+
+        if activeTab == .glass && glassSubmode == .stamps {
+            let roll = motion.attitude.roll
+            let pitch = motion.attitude.pitch
+            if gyroRefRoll == nil || gyroRefPitch == nil {
+                gyroRefRoll = roll
+                gyroRefPitch = pitch
+                lastMotionChangeTime = now
+                return
+            }
+            let rawDRoll = Self.wrappedAngleDelta(roll, reference: gyroRefRoll ?? roll)
+            let rawDPitch = Self.wrappedAngleDelta(pitch, reference: gyroRefPitch ?? pitch)
+            let screenDRoll: Float
+            let screenDPitch: Float
+            switch orientation {
+            case .landscapeLeft:
+                screenDRoll = rawDPitch
+                screenDPitch = -rawDRoll
+            case .landscapeRight:
+                screenDRoll = -rawDPitch
+                screenDPitch = rawDRoll
+            case .portraitUpsideDown:
+                screenDRoll = -rawDRoll
+                screenDPitch = -rawDPitch
+            default:
+                screenDRoll = rawDRoll
+                screenDPitch = rawDPitch
+            }
+            let tx = max(-1.0, min(1.0, screenDRoll * 1.45))
+            let ty = max(-1.0, min(1.0, screenDPitch * 1.45))
+            let delta = hypotf(tx - iosStamps.currentTilt.x, ty - iosStamps.currentTilt.y)
+            iosStamps.setExternalTilt(x: tx, y: ty)
+            if delta > 0.012 {
+                lastMotionChangeTime = now
+                if isMotionLowPower {
+                    motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+                    isMotionLowPower = false
+                }
+                canvasView?.requestRender()
+            } else if !isMotionLowPower && (now - lastMotionChangeTime) > 1.2 {
+                motionManager.deviceMotionUpdateInterval = 1.0 / 8.0
+                isMotionLowPower = true
             }
             return
         }
@@ -1216,6 +1287,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 if iosCanvas.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
             case .materials:
                 if iosMaterials.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
+            case .stamps:
+                if iosStamps.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
             }
         case .reflow:
             if reflow3DSpring.step(dt: dt) { active = true }
@@ -2968,7 +3041,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let isCompactH = rect.height < 230
         let row1Y = rect.minY + 2
         let row1H: CGFloat = isCompactH ? 26 : 28
-        let segW: CGFloat = min(256, max(216, viewport.width - padL - padR))
+        let segW: CGFloat = min(312, max(246, viewport.width - padL - padR))
         let segR = CGRect(x: padL, y: row1Y, width: segW, height: row1H)
         drawEraSegmentedControl(
             ctx: ctx,
@@ -2978,7 +3051,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 ("ios_glass_sub_materials", "Mat"),
                 ("ios_glass_sub_shatter", "Shatter"),
                 ("ios_glass_sub_vector", "Vec"),
-                ("ios_glass_sub_canvas", "Draw")
+                ("ios_glass_sub_canvas", "Draw"),
+                ("ios_glass_sub_stamps", "Stamp")
             ],
             selectedIndex: glassSubmode.rawValue,
             pressedID: pressedID
@@ -3055,6 +3129,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             iosCanvas.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
         case .materials:
             iosMaterials.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
+        case .stamps:
+            iosStamps.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
         }
     }
 
@@ -4462,6 +4538,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                     return true
                 }
                 return false
+            case .stamps:
+                if iosStamps.handlePointerDown(at: pointPt) {
+                    touchAxis = .stampStage
+                    return true
+                }
+                return false
             }
         case .reflow:
             if !reflowPagerRect.isEmpty && reflowPagerRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
@@ -4619,6 +4701,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 iosCanvas.handlePointerDrag(to: pointPt, timestamp: time)
             } else if case .materialSlider = touchAxis {
                 _ = iosMaterials.handlePointerDragged(to: pointPt)
+            } else if case .stampStage = touchAxis {
+                _ = iosStamps.handlePointerDragged(to: pointPt)
             }
         case .reflow:
             if case .orbDrag = touchAxis {
@@ -4697,6 +4781,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             iosChartPointerPt = nil
         case .materialSlider:
             iosMaterials.handlePointerUp()
+        case .stampStage:
+            iosStamps.handlePointerUp()
         case .kanbanCard:
             if cancelled {
                 iosKanban.cancelDrag()
@@ -4847,6 +4933,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return
         }
         if activeTab == .glass && glassSubmode == .canvas && iosCanvas.handleAction(id: id) {
+            hapticLight.impactOccurred()
+            return
+        }
+        if id == "ios_glass_sub_stamps" {
+            setGlassSubmode(.stamps)
+            hapticSelection.selectionChanged()
+            return
+        }
+        if activeTab == .glass && glassSubmode == .stamps && iosStamps.handleAction(id: id) {
             hapticLight.impactOccurred()
             return
         }
@@ -5065,7 +5160,20 @@ final class ShowcaseViewController: UIViewController {
     override func loadView() {
         ShowcaseShaderSource.register()
         let canvas = try! ZeroKitIOSCanvasView(frame: UIScreen.main.bounds)
-        canvas.renderHooks = ShowcaseRenderHooks.makeARExtrusionHooks()
+        var hooks = ShowcaseRenderHooks.makeARExtrusionHooks()
+        let arPreGlass = hooks.preGlass
+        hooks.preGlass = { [weak controller] pass in
+            var draws = arPreGlass?(pass) ?? 0
+            if let ctrl = controller, ctrl.activeTab == .glass, ctrl.glassSubmode == .stamps {
+                if ctrl.iosStamps.paperStock == .photoMemory && ctrl.iosStamps.photoTexture == nil,
+                   let comp = ctrl.canvasView?.compositor {
+                    ctrl.iosStamps.photoTexture = IOSPhotoCache.shared.texture(named: "01_tokyo_rain.jpg", compositor: comp)
+                }
+                draws += ctrl.iosStamps.encode(into: pass)
+            }
+            return draws
+        }
+        canvas.renderHooks = hooks
         canvas.controller = controller
         controller.canvasView = canvas
         let args = ProcessInfo.processInfo.arguments
@@ -5101,6 +5209,9 @@ final class ShowcaseViewController: UIViewController {
             case "canvas", "whiteboard":
                 controller.setInitialTab(.glass)
                 controller.glassSubmode = .canvas
+            case "stamps", "stamp":
+                controller.setInitialTab(.glass)
+                controller.glassSubmode = .stamps
             case "reflow", "reflow-2d":
                 controller.setInitialTab(.reflow)
                 controller.setReflowMode(.flat2D, snap: true)

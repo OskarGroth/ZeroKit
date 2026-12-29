@@ -156,6 +156,18 @@ public final class ShowcaseController: ZeroKitPageController {
     public weak var canvasView: ZeroKitCanvasView? {
         didSet {
             var hooks = ShowcaseRenderHooks.makeARExtrusionHooks()
+            let arPreGlass = hooks.preGlass
+            hooks.preGlass = { [weak self] pass in
+                var draws = arPreGlass?(pass) ?? 0
+                if let self, self.activeTab == .blueprints, self.lab15Blueprints.active == .stamps {
+                    let stamps = self.lab15Blueprints.stamps
+                    if stamps.paperStock == .photoMemory && stamps.photoTexture == nil {
+                        stamps.photoTexture = ShowcasePhotoLibrary.shared.texture(named: "01_tokyo_rain.jpg", device: pass.commandBuffer.device)
+                    }
+                    draws += stamps.encode(into: pass)
+                }
+                return draws
+            }
             hooks.background = { [weak self] pass in
                 guard let self, self.activeTab == .infiniteCanvas,
                       self.lab14Canvas.gpuBackdropEnabled,
@@ -211,6 +223,7 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
     public let lab15Blueprints = BlueprintsGalleryLab()
+    private let stampThudSound = StampThudSound()
     public let inspectorOverlay = InspectorOverlay(isEnabled: false)
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
@@ -395,8 +408,15 @@ public final class ShowcaseController: ZeroKitPageController {
         lab15Blueprints.controlsLab = lab11Controls
         lab15Blueprints.onActiveChanged = { [weak self] in
             guard let self else { return }
+            if self.lab15Blueprints.active == .stamps, let dev = self.canvasView?.compositor.device {
+                _ = self.lab15Blueprints.stamps.warmUp(device: dev)
+            }
             self.syncSwiftUITwin()
             self.canvasView?.requestRender()
+        }
+        lab15Blueprints.stamps.onStampPressed = { [weak self] finish in
+            guard let self, self.hostWindow != nil else { return }
+            self.stampThudSound.play(isFoil: finish.isFoil)
         }
         lab15Blueprints.settings.onThemeChanged = { [weak self] nextTheme in
             guard let self else { return }
@@ -4887,6 +4907,11 @@ public final class ShowcaseController: ZeroKitPageController {
             lab7Motion.handleHover(pointerPt: pointerPt)
         case .infiniteCanvas:
             lab14Canvas.handleHover(at: pointerPt)
+        case .blueprints:
+            if lab15Blueprints.active == .stamps {
+                lab15Blueprints.stamps.updatePointer(pointerPt)
+                canvasView?.requestRender()
+            }
         default:
             break
         }
