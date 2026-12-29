@@ -314,7 +314,7 @@ final class WindowToolbarTests: XCTestCase {
                 increaseContrast: increaseContrast
             )
             ctx.isWindowKey = isKey
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             ctx.backdrop.baseColor = isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
             if colorful {
                 let cols: [SIMD4<Float>] = [
@@ -512,7 +512,7 @@ final class WindowToolbarTests: XCTestCase {
             let tb = makeSampleToolbar()
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, edrHeadroom: headroom)
             ctx.isWindowKey = true
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             ctx.backdrop.baseColor = backdrop ?? (isLight ? SIMD4(1, 1, 1, 1) : SIMD4(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1))
             let layout = tb.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: true)
             let scene = ctx.finishScene()
@@ -600,7 +600,7 @@ final class WindowToolbarTests: XCTestCase {
         let snapTB = makeSampleToolbar()
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
         ctx.isWindowKey = true
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.backdrop.baseColor = SIMD4(1, 1, 1, 1)
         _ = snapTB.draw(into: ctx, viewportPt: vp, hoveredID: nil, focusedID: nil, reduceMotion: true)
         let snapScene = ctx.finishScene()

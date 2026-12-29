@@ -311,7 +311,7 @@ final class SuperspaceSynergyTests: XCTestCase {
             focusedID: String?,
             pointerPt: CGPoint?
         ) {
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             var y: CGFloat = 20
             for f in group.fields {
                 TextInputAtom.draw(

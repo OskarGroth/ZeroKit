@@ -693,7 +693,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let lockOuterTimeMachineChrome = (activeTab == .timeMachine && !lab12TimeMachine.temporalVortexEnabled && !showEraScrubber && eraProgress >= AppleUIEra.identityThreshold)
         if lockOuterTimeMachineChrome {
             let modernBg = activeTheme.resolvePalette(isLight: isLightMode, reduceTransparency: ctx.reduceTransparency, increaseContrast: ctx.increaseContrast).canvasBg
-            ctx.backdrop.pad0 = 0.0
+            ctx.backdropAuxParams.x = 0.0
             ctx.backdrop.baseColor = modernBg
             ctx.clearColor = modernBg
         }
@@ -707,13 +707,13 @@ public final class ShowcaseController: ZeroKitPageController {
         // Configure calm, restrained macOS backdrop per lab (zero purple aurora behind reading/list views!)
         switch activeTab {
         case .virtualFeedPinch, .macOSControls, .timeMachine, .infiniteCanvas, .blueprints:
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             ctx.backdrop.intensity = 0.0
         case .collectionGrid:
-            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.backdrop.style = .contours
             ctx.backdrop.intensity = 0.22
         case .resizeDuel, .textImeAccessibility, .idleAndAgent, .millionCellSheet, .zipperDiff, .livingTextXRay, .beyondCoreAnimation, .liquidGlassMedia:
-            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.backdrop.style = .contours
             ctx.backdrop.intensity = 0.35
         }
 

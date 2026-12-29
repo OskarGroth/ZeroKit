@@ -162,7 +162,7 @@ public final class RenderContext {
     public private(set) var activeCardTransform: Card3DTransform? = nil
     private var attributedLinkCounter: Int = 0
 
-    public var time: Float { backdrop.time }
+    public private(set) var time: Float = 0
     public var contentOriginXPt: CGFloat { isRTL ? trailingSafeAreaPt : leadingSafeAreaPt }
     public var contentWidthPt: CGFloat { max(0, viewportPt.width - leadingSafeAreaPt - trailingSafeAreaPt) }
     public var contentBoundsPt: CGRect {
@@ -173,7 +173,8 @@ public final class RenderContext {
         styleTransformSuspended ? nil : styleTransform
     }
 
-    public var backdrop = BackdropUniformsGPU()
+    public var backdrop = BackdropConfig()
+    @_spi(ZeroKitGPU) public var backdropAuxParams: SIMD2<Float> = .zero
     public var aurora = AuroraBackgroundState()
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
     @_spi(ZeroKitGPU) public var stage3D: StagePerspective3D = .flat
@@ -508,19 +509,19 @@ public final class RenderContext {
         namedRectsPt.removeAll(keepingCapacity: true)
 
         let auxParams = styleTransform?.shaderAuxParams ?? .zero
-        backdrop = BackdropUniformsGPU()
-        backdrop.resolution = SIMD2<Float>(Float(viewportPt.width) * self.scale, Float(viewportPt.height) * self.scale)
-        backdrop.time = time
-        backdrop.lightMode = isLightMode ? 1.0 : 0.0
-        backdrop.pad0 = auxParams.x
-        backdrop.pad1 = auxParams.y
-        backdrop.baseColor = palette.canvasBg
-        backdrop.accentA = isLightMode
-            ? SIMD4<Float>(0.84, 0.89, 0.96, 1.0)
-            : SIMD4<Float>(0.10, 0.22, 0.38, 1.0)
-        backdrop.accentB = isLightMode
-            ? SIMD4<Float>(0.90, 0.90, 0.92, 1.0)
-            : SIMD4<Float>(0.16, 0.17, 0.20, 1.0)
+        self.time = time
+        backdropAuxParams = auxParams
+        backdrop = BackdropConfig(
+            style: .contours,
+            intensity: 1.0,
+            baseColor: palette.canvasBg,
+            accentA: isLightMode
+                ? SIMD4<Float>(0.84, 0.89, 0.96, 1.0)
+                : SIMD4<Float>(0.10, 0.22, 0.38, 1.0),
+            accentB: isLightMode
+                ? SIMD4<Float>(0.90, 0.90, 0.92, 1.0)
+                : SIMD4<Float>(0.16, 0.17, 0.20, 1.0)
+        )
         clearColor = palette.canvasBg
         liquidField = .empty
         liquidFields.removeAll(keepingCapacity: true)
@@ -915,7 +916,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: ringColor,
             params0: SIMD4<Float>((baseR + 2.5) * scale, 2.5 * scale, 0.0, 1.0),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0.0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0.0, time, scale),
             params2: SIMD4<Float>(1.0, 0.0, 0.0, 1.0)
         )
     }
@@ -1044,8 +1045,7 @@ public final class RenderContext {
         self.styleTransform = transform
         refreshResolvedPalette(updateBackdropAndClear: true)
         let auxParams = transform?.shaderAuxParams ?? .zero
-        backdrop.pad0 = auxParams.x
-        backdrop.pad1 = auxParams.y
+        backdropAuxParams = auxParams
     }
 
     /// Temporarily suspends any active `RenderStyleTransform` for enclosed UI draw calls,
@@ -1135,13 +1135,25 @@ public final class RenderContext {
             guard !target.isNull, target.width > 0.5, target.height > 0.5 else { return nil }
             return target
         }
+        var backdropGPU = BackdropUniformsGPU()
+        backdropGPU.resolution = SIMD2<Float>(Float(viewportPt.width) * scale, Float(viewportPt.height) * scale)
+        backdropGPU.time = time
+        backdropGPU.lightMode = isLightMode ? 1.0 : 0.0
+        backdropGPU.style = backdrop.style.rawValue
+        backdropGPU.intensity = backdrop.intensity
+        backdropGPU.pad0 = backdropAuxParams.x
+        backdropGPU.pad1 = backdropAuxParams.y
+        backdropGPU.baseColor = backdrop.baseColor
+        backdropGPU.accentA = backdrop.accentA
+        backdropGPU.accentB = backdrop.accentB
         return RenderScene(
             viewportPt: viewportPt,
             scale: scale,
             isLightMode: isLightMode,
             styleAuxParams: styleTransform?.shaderAuxParams ?? .zero,
             allowFastSolidUIPath: (activeStyleTransform == nil),
-            backdrop: backdrop,
+            backdropConfig: backdrop,
+            backdrop: backdropGPU,
             aurora: aurora,
             clearColor: clearColor,
             layerUI: outLayerUI,
@@ -2032,7 +2044,7 @@ public final class RenderContext {
             fillColorBottom: effFillBottom ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: borderAdj.border,
             params0: SIMD4<Float>(effRadius * scale, borderAdj.borderWidthPt * scale, 0.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, gradientAxis, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, gradientAxis, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, materialTag, skipTransform ? 1.0 : 0.0, materialStrength),
             params3: SIMD4<Float>(0, 0, 0, Float(vibrancy.rawValue))
         )
@@ -2071,7 +2083,7 @@ public final class RenderContext {
             fillColor: tint,
             borderColor: .zero,
             params0: SIMD4<Float>(radiusPt * scale, 0, 7.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, time, scale),
             params2: SIMD4<Float>(increaseContrast ? 1.0 : 0.0, 0, 0, 0)
         )
         appendUI(inst, layer: targetLayer)
@@ -2148,7 +2160,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: border ?? palette.glassBorder,
             params0: SIMD4<Float>(effRadius * scale, borderWidthPt * scale, 1.0, opacity),
-            params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, backdrop.time, scale),
+            params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
             params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor)
         )
@@ -2262,7 +2274,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: border ?? .zero,
             params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, 8.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
@@ -2290,7 +2302,7 @@ public final class RenderContext {
         let n = min(10, shapes.count)
         let rN = min(3, ripples.count)
         lf.meta = SIMD4<Float>(Float(n), max(2.0, smoothKPt), max(0.0, min(1.0, frost)), Float(rN))
-        lf.style = SIMD4<Float>(isLightMode ? 1.0 : 0.0, backdrop.time, 1.0, 1.0)
+        lf.style = SIMD4<Float>(isLightMode ? 1.0 : 0.0, time, 1.0, 1.0)
 
         let subOff = SIMD2<Float>(Float(subCanvasOffsetPt.x), Float(subCanvasOffsetPt.y))
         func packShape(_ idx: Int) -> (SIMD4<Float>, SIMD4<Float>) {
@@ -2326,7 +2338,7 @@ public final class RenderContext {
             fillColor: SIMD4<Float>(1, 1, 1, max(0, min(1, frost))),
             borderColor: palette.glassBorder,
             params0: SIMD4<Float>(0, 0, 10.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), max(0, edrSpecularBoost), 0),
             params3: .zero,
             params4: .zero
@@ -2373,7 +2385,7 @@ public final class RenderContext {
             fillColor: tint ?? palette.glassTint,
             borderColor: palette.glassBorder,
             params0: SIMD4<Float>(0, 0, 4.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, time, scale),
             params2: pA,
             params3: pB,
             params4: p4
@@ -2408,7 +2420,7 @@ public final class RenderContext {
             fillColor: fill,
             borderColor: rim,
             params0: SIMD4<Float>(0, 0, 5.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, backdrop.time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(nL0, nL1, nR0, nR1)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
@@ -2575,7 +2587,7 @@ public final class RenderContext {
             tintColor: tint,
             params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, effOpacity),
             params1: SIMD4<Float>(tiltNorm.x, tiltNorm.y, liftScale, shadowStrength),
-            params2: SIMD4<Float>(mediaMode, resolvedMediaFade, proceduralSeed ?? 0, backdrop.time),
+            params2: SIMD4<Float>(mediaMode, resolvedMediaFade, proceduralSeed ?? 0, time),
             params3: SIMD4<Float>(captionBlurHeightPt * scale, scrimStrength, 0.0, scale),
             params4: SIMD4<Float>(videoFrame != nil ? 1.0 : 0.0, selectionRingWidthPt * scale, 0.0, maxTiltRad)
         )
@@ -2682,7 +2694,7 @@ public final class RenderContext {
             tintColor: tint,
             params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, 0, effOpacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
-            params2: SIMD4<Float>(6.0, 1.0, alphaModeCode, backdrop.time),
+            params2: SIMD4<Float>(6.0, 1.0, alphaModeCode, time),
             params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
             params4: .zero
         )
@@ -2718,7 +2730,7 @@ public final class RenderContext {
             tintColor: .zero,
             params0: SIMD4<Float>(0, 0, 0, effOpacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
-            params2: SIMD4<Float>(4.0, 1.0, 0, backdrop.time),
+            params2: SIMD4<Float>(4.0, 1.0, 0, time),
             params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
             params4: .zero
         )

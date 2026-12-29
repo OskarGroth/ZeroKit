@@ -796,7 +796,7 @@ extension ZeroKitCLI {
 
                     func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
                         ctx.theme = activeTheme
-                        ctx.backdrop.style = BackdropStyle.solid.rawValue
+                        ctx.backdrop.style = .solid
                         ctx.backdrop.baseColor = ctx.palette.canvasBg
                         gallery.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 12, dy: 12), hoveredID: hoveredID, focusedID: focusedID)
                         inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)

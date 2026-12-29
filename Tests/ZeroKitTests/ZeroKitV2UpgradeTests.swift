@@ -216,7 +216,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             focusedID: String?,
             pointerPt: CGPoint?
         ) {
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             let contentRect = sidebar.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, focusedID: focusedID, topInsetPt: 14)
             let tabFrame = tabBar.draw(into: ctx, centerXPt: contentRect.midX, topYPt: 14, hoveredID: hoveredID, focusedID: focusedID)
             let bodyRect = CGRect(x: contentRect.minX, y: tabFrame.maxY + 12, width: contentRect.width, height: max(80, viewportPt.height - tabFrame.maxY - 24))

@@ -403,7 +403,7 @@ final class SurfaceMaterialTests: XCTestCase {
         let uvHarness = try TestHarness(
             viewportPt: CGSize(width: 300, height: 200),
             buildScene: { ctx, vp, _, _, _ in
-                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.backdrop.style = .solid
                 ctx.clearColor = SIMD4(0.1, 0.1, 0.12, 1)
                 ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 100, height: 60), radiusPt: 12)
             }
@@ -427,7 +427,7 @@ final class SurfaceMaterialTests: XCTestCase {
         let seamHarness = try TestHarness(
             viewportPt: CGSize(width: 200, height: 120),
             buildScene: { ctx, vp, _, _, _ in
-                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.backdrop.style = .solid
                 ctx.clearColor = SIMD4(0, 0, 0, 1)
                 ctx.addCard(CGRect(x: 0, y: 0, width: 100, height: vp.height), radiusPt: 0, border: .zero, borderWidthPt: 0, tint: SIMD4(1, 1, 1, 1), shadowStrength: 0, layer: .cards)
                 ctx.addCard(CGRect(x: 100, y: 0, width: 100, height: vp.height), radiusPt: 0, border: .zero, borderWidthPt: 0, tint: SIMD4(1, 1, 1, 1), shadowStrength: 0, layer: .cards)
@@ -536,7 +536,7 @@ final class SurfaceMaterialTests: XCTestCase {
         let harness = try TestHarness(
             viewportPt: CGSize(width: 1040, height: 600),
             buildScene: { ctx, vp, _, hovered, focused in
-                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.backdrop.style = .solid
                 ctx.clearColor = ctx.palette.canvasBg
                 chart.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: vp).insetBy(dx: 12, dy: 12), hoveredID: hovered, focusedID: focused, pointerPt: hoverPt)
             }
@@ -680,7 +680,7 @@ private final class MaterialProbeController: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.clearColor = SIMD4<Float>(0.10, 0.12, 0.18, 1.0)
 
         // High-contrast vertical bars on .cards so blur, blend modes, and refraction have crisp signal
@@ -722,7 +722,7 @@ private final class MaterialStudioTestHost: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.clearColor = ctx.palette.canvasBg
         studio.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID)
         _ = MaterialAtom.drawNestedModule(

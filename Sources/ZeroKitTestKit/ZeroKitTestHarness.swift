@@ -4,12 +4,11 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
-@_exported import ZeroKitCore
-@_exported import ZeroKitMac
+import ZeroKitCore
+import ZeroKitMac
 import simd
 
 /// Structured result of a headless invariant audit performed by `TestHarness`.
-/// Compatibility aliases for test harness types.
 
 public struct InvariantReport: Sendable {
     public var passed: Bool { violations.isEmpty }

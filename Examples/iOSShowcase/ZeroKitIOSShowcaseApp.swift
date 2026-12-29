@@ -1619,7 +1619,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         ctx.setEraProgress(effEra)
         notifyStatusBarStyleIfNeeded()
 
-        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.backdrop.style = .contours
         ctx.backdrop.intensity = 0.48
 
         let chrome = Self.chromeEra(for: effEra)

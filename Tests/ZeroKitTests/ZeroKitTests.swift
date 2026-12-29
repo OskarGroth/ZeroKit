@@ -153,6 +153,49 @@ final class ZeroKitTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(checked, 5, "Expected at least 5 Swift files in ZeroKitUI")
+
+        // Verify ZeroKitBlocks purity (0 AppKit/UIKit/SwiftUI)
+        let blocksDir = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitBlocks")
+        let blocksEnum = FileManager.default.enumerator(at: blocksDir, includingPropertiesForKeys: nil)!
+        var blocksChecked = 0
+        for case let url as URL in blocksEnum where url.pathExtension == "swift" {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            blocksChecked += 1
+            for token in ["import AppKit", "import UIKit", "import SwiftUI"] {
+                XCTAssertFalse(content.contains(token), "\(url.lastPathComponent) in Sources/ZeroKitBlocks/ must not reference '\(token)'")
+            }
+        }
+        XCTAssertEqual(blocksChecked, 16, "Expected 16 copy-and-own Blocks in Sources/ZeroKitBlocks")
+
+        // Verify 0 un-gated public *GPU structs leak in Sources/ZeroKitCore (all GPU ABI structs must be @_spi(ZeroKitGPU))
+        let coreDir = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitCore")
+        let coreEnum = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
+        for case let url as URL in coreEnum where url.pathExtension == "swift" {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            for line in content.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("public struct ") && trimmed.contains("GPU") && !trimmed.contains("@_spi(ZeroKitGPU)") {
+                    XCTFail("\(url.lastPathComponent) exposes un-gated GPU ABI struct: \(trimmed)")
+                }
+            }
+        }
+
+        // Verify ZeroKitTestKit does not use @_exported import
+        let harnessURL = testFile
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/ZeroKitTestKit/ZeroKitTestHarness.swift")
+        let harnessText = try String(contentsOf: harnessURL, encoding: .utf8)
+        XCTAssertFalse(harnessText.contains("@_exported import"), "ZeroKitTestKit must not leak @_exported imports")
         // Verify exact Apple AX role constants AND 1:1 parity between Inspector and VoiceOver AXBridge
         let expectedRoles: [AXRole: String] = [
             .button: "AXButton",
@@ -298,7 +341,7 @@ final class ZeroKitTests: XCTestCase {
             }
         )
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addLiquidGlass(CGRect(x: 40, y: 30, width: 160, height: 100), radiusPt: 20, layer: .glassChrome)
         let (imgMulti, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
         XCTAssertEqual(order, ["preGlass", "postGlass", "overlay"])
@@ -317,7 +360,7 @@ final class ZeroKitTests: XCTestCase {
             }
         )
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 12, layer: .glassChrome)
         // Layer 5 overlay rect in right half must sit ON TOP of postGlass magenta!
         ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.90, 0.25, 1.0), layer: .overlay)
@@ -351,7 +394,7 @@ final class ZeroKitTests: XCTestCase {
             }
         )
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addBehindWindowCutout(CGRect(x: 20, y: 20, width: 80, height: 80), radiusPt: 10)
         ctx.addRect(CGRect(x: 20, y: 20, width: 80, height: 80), fill: SIMD4(0.95, 0.95, 0.10, 1.0), layer: .glassChrome)
         ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.92, 0.25, 1.0), layer: .overlay)
@@ -376,7 +419,7 @@ final class ZeroKitTests: XCTestCase {
             }
         )
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addRect(CGRect(x: 140, y: 40, width: 80, height: 80), fill: SIMD4(0.10, 0.10, 0.90, 1.0), layer: .overlay)
         let (imgSingleOv, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
         let pxSingleOv = extractRGBA(imgSingleOv)
@@ -394,7 +437,7 @@ final class ZeroKitTests: XCTestCase {
 
         func avgCenterLuma(isLight: Bool) throws -> Double {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0.5)
-            ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+            ctx.backdrop.style = .vividPrism
             ctx.addLiquidGlass(CGRect(x: 120, y: 90, width: 240, height: 140), radiusPt: 24, layer: .glassChrome)
             let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
             let px = extractRGBA(img)
@@ -443,7 +486,7 @@ final class ZeroKitTests: XCTestCase {
 
         let vp = CGSize(width: 400, height: 320)
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addCard(
             CGRect(x: 80, y: 50, width: 240, height: 220),
             radiusPt: 16,
@@ -683,7 +726,7 @@ final class ZeroKitTests: XCTestCase {
         var firstJSON = ""
         for i in 0..<22 {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.5)
-            ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+            ctx.backdrop.style = .vividPrism
             for c in 0..<18 {
                 let col = c % 6, row = c / 6
                 let r = CGRect(x: 24 + CGFloat(col) * 204, y: 90 + CGFloat(row) * 220, width: 192, height: 200)
@@ -777,7 +820,7 @@ final class ZeroKitTests: XCTestCase {
         let vp = CGSize(width: 480, height: 320)
 
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.4)
-        ctx.backdrop.style = BackdropStyle.vividPrism.rawValue
+        ctx.backdrop.style = .vividPrism
         ctx.addBezierRibbon(
             in: CGRect(x: 40, y: 20, width: 120, height: 260),
             leftY0Pt: 60, leftY1Pt: 130,
@@ -1006,7 +1049,7 @@ final class ZeroKitTests: XCTestCase {
         let vp = CGSize(width: 400, height: 300)
 
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.addBehindWindowCutout(CGRect(x: 100, y: 80, width: 200, height: 120), radiusPt: 20, opacity: 1.0)
         let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
         let px = extractRGBA(img)
@@ -1078,7 +1121,7 @@ final class ZeroKitTests: XCTestCase {
         let vp = CGSize(width: 400, height: 300)
 
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         // High-contrast vertical stripes from y=0 to y=300
         for i in 0..<20 {
             let col: SIMD4<Float> = (i % 2 == 0) ? SIMD4(1, 1, 1, 1) : SIMD4(0.05, 0.05, 0.08, 1)
@@ -1107,7 +1150,7 @@ final class ZeroKitTests: XCTestCase {
         // Verify floating `.glassChrome` Liquid Glass pills sitting inside the top scroll pocket
         // refract the pocketed surface (not raw un-darkened full-contrast stripes punching through!).
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         for i in 0..<20 {
             let col: SIMD4<Float> = (i % 2 == 0) ? SIMD4(1, 1, 1, 1) : SIMD4(0.05, 0.05, 0.08, 1)
             ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 300), fill: col, layer: .cards)
@@ -1904,7 +1947,7 @@ final class ZeroKitTests: XCTestCase {
         // 1. Self-contained calibration assertions on synthetic ramps + color blocks (runs everywhere!)
         func renderRamp(isLight: Bool) throws -> [UInt8] {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0)
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             ctx.backdrop.baseColor = SIMD4<Float>(0, 0, 0, 1)
             // 6 vertical color/gray bands behind the glass card
             let bands: [SIMD4<Float>] = [
@@ -2003,7 +2046,7 @@ final class ZeroKitTests: XCTestCase {
                 }
 
                 ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: !isDark, time: 0)
-                ctx.backdrop.style = BackdropStyle.solid.rawValue
+                ctx.backdrop.style = .solid
                 ctx.addCard(CGRect(origin: .zero, size: vp), radiusPt: 0, borderWidthPt: 0, shadowStrength: 0, rgbaTexture: bgTex, layer: .cards)
                 ctx.addSoftShadow(cardRect, radiusPt: 24, sigmaPt: 24, offsetYPt: 8, color: SIMD4<Float>(0, 0, 0, isDark ? 0.18 : 0.12), layer: .glassChrome)
                 ctx.addLiquidGlass(cardRect, radiusPt: 24, layer: .glassChrome)
@@ -2082,7 +2125,7 @@ final class ZeroKitTests: XCTestCase {
         for (stepIdx, frac) in jumpFractions.enumerated() {
             lab.scroll.snapTo(lab.scroll.maxOffset * frac)
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: Float(stepIdx) * 0.016)
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             lab.buildScene(ctx: ctx, rect: stage, hoveredID: nil, showSwiftUITwin: false, isIdleSuspended: false, device: dev)
             let scene = ctx.finishScene()
             XCTAssertFalse(lab.lastVisibleBlockRange.isEmpty, "Teleport \(frac) must emit visible blocks")
@@ -2713,7 +2756,7 @@ final class ZeroKitTests: XCTestCase {
 
         func renderEra(_ era: Float) throws -> [UInt8] {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.25, eraProgress: era)
-            ctx.backdrop.style = BackdropStyle.contours.rawValue
+            ctx.backdrop.style = .contours
             ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
             ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
             let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
@@ -2722,7 +2765,7 @@ final class ZeroKitTests: XCTestCase {
 
         let pxDefault = try renderEra(AppleUIEra.maxProgress)
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0.25)
-        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.backdrop.style = .contours
         ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
         ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
         let (imgOmitted, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
@@ -2753,7 +2796,7 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertLessThan(yosPalDark.canvasBg.x, 0.25, "Yosemite Dark Mode canvasBg must be dark")
         XCTAssertGreaterThan(yosPalDark.textPrimary.x, 0.85, "Yosemite Dark Mode textPrimary must be bright")
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.25, eraProgress: 4.0)
-        ctx.backdrop.style = BackdropStyle.contours.rawValue
+        ctx.backdrop.style = .contours
         ctx.addLiquidGlass(CGRect(x: 40, y: 40, width: 240, height: 54), radiusPt: 27, layer: .glassChrome)
         ctx.drawText("ZeroKit", xPt: 60, yPt: 58, role: .semibold, sizePt: 14, color: ctx.palette.textPrimary, layer: .glassChrome)
         let (imgYosDark, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
@@ -4228,7 +4271,7 @@ final class ZeroKitTests: XCTestCase {
 
         func measureGlass(isLight: Bool, tintAmt: Float) throws -> (meanLuma: Double, contrast: Double) {
             ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: isLight, time: 0, glassTintAmount: tintAmt)
-            ctx.backdrop.style = BackdropStyle.solid.rawValue
+            ctx.backdrop.style = .solid
             // High-contrast vertical stripes behind the glass capsule so refraction clarity & frost tint are directly measurable
             for i in 0..<12 {
                 let c: SIMD4<Float> = (i % 2 == 0) ? SIMD4(0.95, 0.95, 0.98, 1) : SIMD4(0.06, 0.07, 0.10, 1)
