@@ -5,7 +5,7 @@ import ImageIO
 import Metal
 import SwiftUI
 import UniformTypeIdentifiers
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitShowcaseKit

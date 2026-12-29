@@ -3,7 +3,7 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import ZeroKitMac
 import simd

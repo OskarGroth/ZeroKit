@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import QuartzCore
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import simd
 

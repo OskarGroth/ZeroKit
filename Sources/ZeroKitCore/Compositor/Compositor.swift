@@ -854,7 +854,7 @@ public final class Compositor {
     /// into `targetTexture`, optionally using a lazily-allocated `.depth32Float` depth buffer for 3D extrusion passes.
     /// Call from inside `CompositorRenderHooks` (`preGlass`, `postGlass`, or `overlay`).
     @discardableResult
-    public func encodeGlyphSlicePasses(
+    @_spi(ZeroKitGPU) public func encodeGlyphSlicePasses(
         commandBuffer: MTLCommandBuffer,
         targetTexture: MTLTexture,
         layer: RenderLayer,

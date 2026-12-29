@@ -503,17 +503,7 @@ public extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        let col = color ?? (isLightMode
-            ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
-            : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
-        let inst = UIInstanceGPU(
-            rect: toPx(rectPt),
-            clipRect: toClipPx(clipPt),
-            fillColor: col,
-            params0: SIMD4<Float>(0, 0, 6.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, phaseSeconds, scale)
-        )
-        appendUIInstance(inst, layer: layer)
+        addActivitySpinner(rectPt, phaseSeconds: phaseSeconds, color: color, opacity: opacity, clipPt: clipPt, layer: layer)
     }
 
     /// Native macOS 27 push button (24pt height, 6pt continuous squircle, theme-aware surface fills,

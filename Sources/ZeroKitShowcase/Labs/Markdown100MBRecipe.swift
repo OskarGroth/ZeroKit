@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import QuartzCore
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Cross-platform (iOS + macOS tests) 100 MB Zero-Blanking Markdown Viewer.

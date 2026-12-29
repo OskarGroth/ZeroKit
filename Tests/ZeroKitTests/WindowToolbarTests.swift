@@ -4,7 +4,7 @@ import ImageIO
 import Metal
 import UniformTypeIdentifiers
 import XCTest
-@testable import ZeroKitCore
+@testable @_spi(ZeroKitGPU) import ZeroKitCore
 @testable import ZeroKitMac
 @testable import ZeroKitUI
 @testable import ZeroKitShowcaseKit

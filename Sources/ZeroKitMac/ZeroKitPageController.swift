@@ -588,9 +588,9 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
         isPrecise: Bool,
         viewportPt: CGSize
     ) {
-        sceneController.handleScroll(
+        sceneController.handleHorizontalScroll(
+            zoneID: zoneID,
             deltaX: deltaX,
-            deltaY: 0,
             isGestureActive: phase == .began || phase == .changed,
             isGestureEnded: phase == .ended || phase == .cancelled,
             isMomentum: momentumPhase == .began || momentumPhase == .changed,

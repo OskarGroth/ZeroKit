@@ -29,8 +29,8 @@ public final class RenderContext {
     public var activeModalMinZOrder: Int? = nil
     /// Global macOS Liquid Glass opacity / tint amount (`NSGlassTintAmount`, `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
     public var glassTintAmount: Float = 0.5
-    public private(set) var styleTransform: (any RenderStyleTransform)? = nil
-    public private(set) var styleTransformSuspended: Bool = false
+    @_spi(ZeroKitGPU) public private(set) var styleTransform: (any RenderStyleTransform)? = nil
+    @_spi(ZeroKitGPU) public private(set) var styleTransformSuspended: Bool = false
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
     /// When `true`, `finishScene()` automatically renders a macOS/iOS-calibrated keyboard focus ring on
@@ -176,9 +176,9 @@ public final class RenderContext {
     public var backdrop = BackdropUniformsGPU()
     public var aurora = AuroraBackgroundState()
     public var clearColor = SIMD4<Float>(0.048, 0.052, 0.064, 1.0)
-    public var stage3D: StagePerspective3D = .flat
-    public var liquidField: LiquidFieldUniformsGPU = .empty
-    public var liquidFields: [LiquidFieldUniformsGPU] = []
+    @_spi(ZeroKitGPU) public var stage3D: StagePerspective3D = .flat
+    @_spi(ZeroKitGPU) public var liquidField: LiquidFieldUniformsGPU = .empty
+    @_spi(ZeroKitGPU) public var liquidFields: [LiquidFieldUniformsGPU] = []
     public var isAnimating: Bool = false
     /// When `true`, `.promotedCard` renders into `sceneTex` before Pass 1 blur so floating shell glass refracts hovered cards in a single blur pyramid.
     public var compositePromotedCardIntoBlurPyramid: Bool = false
@@ -275,7 +275,7 @@ public final class RenderContext {
     }
 
     /// Registers a screen-space pixel rect that requires Pass 1's variable-blur pyramid (for host shader extensions).
-    public func registerGlassBandPx(_ rectPx: SIMD4<Float>) {
+    @_spi(ZeroKitGPU) public func registerGlassBandPx(_ rectPx: SIMD4<Float>) {
         rawGlassRectsPx.append(rectPx)
     }
 
@@ -416,8 +416,7 @@ public final class RenderContext {
         adaptiveGlassIsLight: Bool? = nil,
         systemAccentColor: SIMD4<Float>? = nil,
         pressedElementID: String? = nil,
-        edrHeadroom: Float = 1.0,
-        styleTransform: (any RenderStyleTransform)? = nil
+        edrHeadroom: Float = 1.0
     ) {
         self.viewportPt = viewportPt
         self.scale = max(1.0, scale)
@@ -444,7 +443,7 @@ public final class RenderContext {
         self.activeModalMinZOrder = nil
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.systemAccentColor = systemAccentColor
-        self.styleTransform = styleTransform
+        self.styleTransform = nil
         self.styleTransformSuspended = false
         self.pressedElementID = pressedElementID
         self.activeLayer = .baseChrome
@@ -464,16 +463,12 @@ public final class RenderContext {
         self.requiresOffscreenSceneTexture = false
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
-        let resolvedPalette = styleTransform?.resolvePalette(
-            isLight: isLightMode,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        ) ?? theme.resolvePalette(
+        let resolvedPalette = theme.resolvePalette(
             isLight: isLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
-        let shouldApplySysAccent = (styleTransform == nil && theme.respectsSystemAccent)
+        let shouldApplySysAccent = theme.respectsSystemAccent
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
 
         for i in 0..<layerUI.count {
@@ -1045,7 +1040,7 @@ public final class RenderContext {
 
     /// Dynamically updates the optional `RenderStyleTransform` inside a frame before emitting UI geometry,
     /// refreshing the resolved palette and backdrop custom uniforms.
-    public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
+    @_spi(ZeroKitGPU) public func setStyleTransform(_ transform: (any RenderStyleTransform)?) {
         self.styleTransform = transform
         refreshResolvedPalette(updateBackdropAndClear: true)
         let auxParams = transform?.shaderAuxParams ?? .zero
@@ -1055,7 +1050,7 @@ public final class RenderContext {
 
     /// Temporarily suspends any active `RenderStyleTransform` for enclosed UI draw calls,
     /// restoring the active `theme` palette inside `body`.
-    public func withoutStyleTransform(_ body: () -> Void) {
+    @_spi(ZeroKitGPU) public func withoutStyleTransform(_ body: () -> Void) {
         let prevSuspended = self.styleTransformSuspended
         let prevPalette = self.palette
         self.styleTransformSuspended = true
@@ -1912,10 +1907,115 @@ public final class RenderContext {
         continuous: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
+        vibrancy: GlyphVibrancy = .none
+    ) {
+        addRectInternal(
+            rectPt,
+            radiusPt: radiusPt,
+            fill: fill,
+            fillBottom: fillBottom,
+            gradientAxis: gradientAxis,
+            border: border,
+            borderWidthPt: borderWidthPt,
+            opacity: opacity,
+            continuous: continuous,
+            clipPt: clipPt,
+            layer: layer,
+            vibrancy: vibrancy,
+            materialTag: 0,
+            materialStrength: 1.0,
+            bypassStyleTransform: false
+        )
+    }
+
+    @_spi(ZeroKitGPU)
+    public func addRect(
+        _ rectPt: CGRect,
+        radiusPt: Float = 0,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>? = nil,
+        gradientAxis: Float = 0,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        continuous: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none,
-        materialTag: Float = 0,
+        materialTag: Float,
         materialStrength: Float = 1.0,
         bypassStyleTransform: Bool = false
+    ) {
+        addRectInternal(
+            rectPt,
+            radiusPt: radiusPt,
+            fill: fill,
+            fillBottom: fillBottom,
+            gradientAxis: gradientAxis,
+            border: border,
+            borderWidthPt: borderWidthPt,
+            opacity: opacity,
+            continuous: continuous,
+            clipPt: clipPt,
+            layer: layer,
+            vibrancy: vibrancy,
+            materialTag: materialTag,
+            materialStrength: materialStrength,
+            bypassStyleTransform: bypassStyleTransform
+        )
+    }
+
+    @_spi(ZeroKitGPU)
+    public func addRect(
+        _ rectPt: CGRect,
+        radiusPt: Float = 0,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>? = nil,
+        gradientAxis: Float = 0,
+        border: SIMD4<Float> = .zero,
+        borderWidthPt: Float = 0,
+        opacity: Float = 1.0,
+        continuous: Bool = false,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        vibrancy: GlyphVibrancy = .none,
+        bypassStyleTransform: Bool
+    ) {
+        addRectInternal(
+            rectPt,
+            radiusPt: radiusPt,
+            fill: fill,
+            fillBottom: fillBottom,
+            gradientAxis: gradientAxis,
+            border: border,
+            borderWidthPt: borderWidthPt,
+            opacity: opacity,
+            continuous: continuous,
+            clipPt: clipPt,
+            layer: layer,
+            vibrancy: vibrancy,
+            materialTag: 0,
+            materialStrength: 1.0,
+            bypassStyleTransform: bypassStyleTransform
+        )
+    }
+
+    private func addRectInternal(
+        _ rectPt: CGRect,
+        radiusPt: Float,
+        fill: SIMD4<Float>,
+        fillBottom: SIMD4<Float>?,
+        gradientAxis: Float,
+        border: SIMD4<Float>,
+        borderWidthPt: Float,
+        opacity: Float,
+        continuous: Bool,
+        clipPt: CGRect?,
+        layer: RenderLayer?,
+        vibrancy: GlyphVibrancy,
+        materialTag: Float,
+        materialStrength: Float,
+        bypassStyleTransform: Bool
     ) {
         guard rectPt.width > 0.1, rectPt.height > 0.1, opacity > 0.002 else { return }
         let skipTransform = bypassStyleTransform || styleTransformSuspended
@@ -2651,7 +2751,7 @@ public final class RenderContext {
     }
 
     /// Appends a custom pre-built `CardDrawCommand` directly into a render layer (used by custom shader extensions).
-    public func appendCardCommand(_ cmd: CardDrawCommand, layer: RenderLayer? = nil) {
+    @_spi(ZeroKitGPU) public func appendCardCommand(_ cmd: CardDrawCommand, layer: RenderLayer? = nil) {
         var inst = cmd.instance
         if activeOpacity < 0.9999 {
             inst.params0.w *= activeOpacity
@@ -2671,12 +2771,34 @@ public final class RenderContext {
     }
 
     /// Read-only view of cards emitted into `layer` during the current frame.
-    public func cards(in layer: RenderLayer) -> [CardDrawCommand] {
+    @_spi(ZeroKitGPU) public func cards(in layer: RenderLayer) -> [CardDrawCommand] {
         layerCards[layer.rawValue]
     }
 
+    /// Emits a native macOS 8-spoke indeterminate activity spinner (mode 6 GPU SDF).
+    public func addActivitySpinner(
+        _ rectPt: CGRect,
+        phaseSeconds: Float,
+        color: SIMD4<Float>? = nil,
+        opacity: Float = 1.0,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        let col = color ?? (isLightMode
+            ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
+            : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
+        let inst = UIInstanceGPU(
+            rect: toPx(rectPt),
+            clipRect: toClipPx(clipPt),
+            fillColor: col,
+            params0: SIMD4<Float>(0, 0, 6.0, opacity),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, phaseSeconds, scale)
+        )
+        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
+    }
+
     /// Appends a custom pre-built `UIInstanceGPU` directly into a render layer (used by extended control primitives).
-    public func appendUIInstance(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer? = nil) {
+    @_spi(ZeroKitGPU) public func appendUIInstance(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer? = nil) {
         var finalInst = inst
         if activeClipPt != nil {
             finalInst.clipRect = intersectExistingClipPx(finalInst.clipRect)

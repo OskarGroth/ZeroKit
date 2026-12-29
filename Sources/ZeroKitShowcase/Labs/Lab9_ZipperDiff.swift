@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 import ZeroKitMac
 import simd

@@ -5,7 +5,7 @@ import ImageIO
 import Metal
 import QuartzCore
 import UIKit
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitIOS
 import ZeroKitUI
 import simd

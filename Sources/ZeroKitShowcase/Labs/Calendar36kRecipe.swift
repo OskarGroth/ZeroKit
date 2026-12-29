@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import QuartzCore
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Lab 13 — 36,500-Event / 12-Calendar / 365-Day Continuous Metal Calendar

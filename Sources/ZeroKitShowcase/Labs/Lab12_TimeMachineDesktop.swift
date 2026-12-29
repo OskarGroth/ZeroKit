@@ -3,7 +3,7 @@ import Foundation
 import Metal
 import QuartzCore
 import simd
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 
 /// Lab 12: Interactive 40-Year Apple UI Time Machine Desktop

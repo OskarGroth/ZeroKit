@@ -19,9 +19,9 @@ ZeroKit = **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)**
 - Unified cross-platform scene controller (`ZeroKitSceneController`, `ZeroKitFrameInput`, bridged across macOS & iOS via `setSceneController(_:)`): `Sources/ZeroKitCore/Input/ZeroKitController.swift`
 - Shared interaction kernel (`FocusCoordinator` roving focus groups & typeahead shared identically across Mac, iOS, TestKit, and AgentInspect; pure-value headless `SliderBehavior`, `ToggleBehavior`, `ChoiceGroupBehavior`, `DisclosureBehavior`, `ComboboxBehavior`, `CheckState`, `ControlOrientation`; `OverlayManager` with `PopoverAlignment` + `availableSizePt` shrink): `Sources/ZeroKitCore/Input/FocusCoordinator.swift`, `ControlBehaviors.swift`, `ZeroKitOverlayManager.swift`
 - Zero-copy biplanar 420v NV12 hardware video bridge (seamless `AVPlayerLooper` slots + caller-owned `attachExternal` & non-looping `start(..., loop: false)`): `Sources/ZeroKitCore/Media/VideoTextureProvider.swift`
-- Declarative keyboard shortcut router (`ZeroKitShortcutRouter` / `ZeroKitKeyChord`), multi-select & marquee lasso engine (`ZeroKitSelectionModel`), and coalesced undo/redo history (`ZeroKitUndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `ZeroKitSelectionModel.swift`, `ZeroKitUndoStack.swift`
-- Headless resizable/collapsible split pane (`ZeroKitSplitLayout`), infinite-canvas camera (`ZeroKitCanvasCamera`), & magnetic alignment/smart-guide solver (`ZeroKitSnapEngine`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`, `ZeroKitCanvasCamera.swift`, `ZeroKitSnapEngine.swift`
-- First-class typography (`ZeroKitFontDescriptor`, custom `.ttf`/`.otf` `ZeroKitFontRegistry`, real SF Mono / New York / SF Pro Rounded, `tnum` tabular digits, `ZeroKitAttributedText` rich spans & clickable links, `ZeroKitSymbolRenderingMode` multi-tone RGBA SF Symbols) & `O(log P)` indexed UTF-16 piece-table (`ZeroKitTextBuffer`): `Sources/ZeroKitCore/Typography/ZeroKitTypography.swift`, `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`, `Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift`
+- Declarative keyboard shortcut router (`ShortcutRouter` / `KeyChord`), multi-select & marquee lasso engine (`SelectionModel`), and coalesced undo/redo history (`UndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `ZeroKitSelectionModel.swift`, `ZeroKitUndoStack.swift`
+- Headless resizable/collapsible split pane (`SplitLayout`), infinite-canvas camera (`CanvasCamera`), & magnetic alignment/smart-guide solver (`SnapEngine`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`, `ZeroKitCanvasCamera.swift`, `ZeroKitSnapEngine.swift`
+- First-class typography (`FontDescriptor`, custom `.ttf`/`.otf` `FontRegistry`, real SF Mono / New York / SF Pro Rounded, `tnum` tabular digits, `AttributedText` rich spans & clickable links, `CanvasSymbolRenderingMode` multi-tone RGBA SF Symbols) & `O(log P)` indexed UTF-16 piece-table (`TextBuffer`): `Sources/ZeroKitCore/Typography/ZeroKitTypography.swift`, `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`, `Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift`
 - Production iOS host view (1-`UIView` ProMotion, full `UITextInput` CJK IME + `UIEditMenuInteraction`, `.rgba16Float` EDR, iPadOS hover & hardware keyboard, background GPU-submission halt + memory-warning reclaim, haptics, Dynamic Type, persistent container-ordered VoiceOver): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`, `Sources/ZeroKitIOS/ZeroKitIOSCanvasView+InputAndAX.swift`
 - macOS controller protocol & font/symbol resolvers (`MacFontResolver`, `MacSymbolRasterizer`): `Sources/ZeroKitMac/ZeroKitPageController.swift`
 - Accessibility bridge (lazy AX tree, custom actions, `announce(_:)`, & macOS VoiceOver Custom Rotors `ZeroKitAXRotorKind`): `Sources/ZeroKitMac/ZeroKitAccessibilityBridge.swift`
@@ -39,8 +39,8 @@ ZeroKit = **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)**
 
 **Autonomous verification loop (`swift run zerokit` + `ZeroKitTestKit` + universal `ZeroKitAgentInspect` + MCP):** After editing any ZeroKit scene, shader, or control, verify deterministically without brittle pixel-only guesswork:
 - Offline CLI (`zerokit.json`-aware): `swift run zerokit init <App> <Dir> --blueprint <slug> --theme <preset>`, `swift run zerokit add <slug>`, `swift run zerokit diff`, `swift run zerokit doctor`, `swift run zerokit checklist`.
-- Shader math oracle (`ZeroKitShaderProbe`): render live `ZeroKitShaderSource.source` helpers or custom MSL into `.rgba32Float` and assert exact signed floats in XCTest.
-- Swift test harness (`import ZeroKitTestKit`): `ZeroKitTestHarness` drives headless Retina clicks, drags, phase-accurate trackpad scrolls, Tab focus cycling, IME text input, and built-in ghost-click / focus-ring / bounce-stutter / AX / 120 Hz encode invariant audits on ANY `ZeroKitPageController` or `ZeroKitSceneController`.
+- Shader math oracle (`ShaderProbe`): render live `ZeroKitShaderSource.source` helpers or custom MSL into `.rgba32Float` and assert exact signed floats in XCTest.
+- Swift test harness (`import ZeroKitTestKit`): `TestHarness` drives headless Retina clicks, drags, phase-accurate trackpad scrolls, Tab focus cycling, IME text input, and built-in ghost-click / focus-ring / bounce-stutter / AX / 120 Hz encode invariant audits on ANY `ZeroKitPageController` or `ZeroKitSceneController`.
 - Universal headless CLI (built into every app via `ZeroKitAgentInspect.runIfRequested` in `main`): `swift run MyApp --agent-inspect --assert-invariants --screenshot /tmp/out.png` (supports `--actions` JSON for `step`, `click`, `scroll`, `resize`, `type`, `key`, `diagnose_click`, `record`).
 - Universal MCP wrapper: `Scripts/zerokit-mcp.py` (`zerokit_inspect`, `zerokit_diagnose_click` — pass `binary` or set `ZEROKIT_APP_BINARY` to inspect any ZeroKit app, not just Showcase).
 
@@ -48,7 +48,7 @@ If this skill is installed standalone without the ZeroKit repo cloned, read `ref
 
 ---
 
-## Minimal Cross-Platform Controller (`ZeroKitSceneController` + `ZeroKitComponents`)
+## Minimal Cross-Platform Controller (`ZeroKitSceneController` + `Components`)
 
 ```swift
 import CoreGraphics
@@ -58,7 +58,7 @@ import simd
 
 @MainActor
 final class MyScene: ZeroKitSceneController {
-    let controls = ZeroKitControlStateStore()
+    let controls = ControlStateStore()
     var count = 0
     var enabled = true
 
@@ -76,9 +76,9 @@ final class MyScene: ZeroKitSceneController {
             ])
         ])
         let ui = ZeroKitLayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
-        ZeroKitComponents.drawCard(into: ctx, rectPt: ui.rect("card"), layer: .baseChrome)
-        ZeroKitComponents.drawSwitch(into: ctx, state: controls, id: "sw_en", label: "Enabled", isOn: enabled, rectPt: ui.rect("sw"), isFocused: input.focusedID == "sw_en", layer: .baseChrome)
-        ZeroKitComponents.drawButton(into: ctx, id: "btn_inc", title: "Clicks: \(count)", symbol: "bolt.fill", rectPt: ui.rect("btn"), variant: .primary, isHovered: input.hoveredID == "btn_inc", isFocused: input.focusedID == "btn_inc", isDisabled: !enabled, layer: .baseChrome)
+        Components.drawCard(into: ctx, rectPt: ui.rect("card"), layer: .baseChrome)
+        Components.drawSwitch(into: ctx, state: controls, id: "sw_en", label: "Enabled", isOn: enabled, rectPt: ui.rect("sw"), isFocused: input.focusedID == "sw_en", layer: .baseChrome)
+        Components.drawButton(into: ctx, id: "btn_inc", title: "Clicks: \(count)", symbol: "bolt.fill", rectPt: ui.rect("btn"), variant: .primary, isHovered: input.hoveredID == "btn_inc", isFocused: input.focusedID == "btn_inc", isDisabled: !enabled, layer: .baseChrome)
     }
 
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
@@ -125,5 +125,5 @@ Violating any of these causes frame drops, resize jitter, memory leaks, or broke
 10. **Precompiled `.metallib` + lazy PSOs + `MTLBinaryArchive`:** Precompile MSL at build time (`Scripts/compile-metallib.sh` → `ZeroKitCompiledShaders.swift`) and build `MTLRenderPipelineState` lazily backed by an on-disk `MTLBinaryArchive`. Never compile MSL from source on the main thread during cold launch.
 11. **O(N/256) virtualization for huge documents:** Partition variable-height lists/Markdown into 256-block summary chunks (`Sources/ZeroKitUI/Markdown100MB/Markdown100MBRecipe.swift`) so column reflow runs in sub-millisecond time and `0% ↔ 100%` teleports render visible blocks synchronously in the same command buffer.
 12. **Trackpad gesture isolation:** Preserve `scrollAxisLock` across `phase == .ended → momentumPhase`, ignore post-flick `momentumPhase` for discrete row swipe actions, propagate `.cancelled` without committing destructive actions, and never synthesize a zero-delta movement sample on terminal `.ended`.
-13. **macOS `Command` shortcuts, key precedence & IME hygiene:** Route `⌘` shortcuts in `performKeyEquivalent(with:)` (AppKit does not deliver `⌘` keys to `keyDown`), guard embedded SwiftUI/AppKit text responders, return a valid `NSRange` (never `NSNotFound`) from `selectedRange()` for CJK IMEs, cancel marked text via `setMarkedText("", selectedRangeRelative: 0..<0)` on Escape, and unmark outgoing editors before switching focus. **Exact end-to-end key precedence** (`ZeroKitCanvasView` + `ZeroKitOverlayManager` + `ZeroKitShortcutRouter`): active context menu → **IME-first Escape** (cancels marked text & restores pre-composition text before overlays/shortcuts) → `performKeyEquivalent` (`⌘`-chords) → `controller.handleKeyDown` (`ZeroKitOverlayManager.handleEscape` shielding protected modals, then `ZeroKitShortcutRouter.dispatch` with `isEditingText` gating) → `textInputDelegate` / `handleNativeKeyDown` → `Tab`/`Shift+Tab` focus loop (trapped to `zOrder >= activeModalMinZOrder`) → keyboard-focused `Space`/`Return` activation → `interpretKeyEvents` (active `TextEditorState`).
+13. **macOS `Command` shortcuts, key precedence & IME hygiene:** Route `⌘` shortcuts in `performKeyEquivalent(with:)` (AppKit does not deliver `⌘` keys to `keyDown`), guard embedded SwiftUI/AppKit text responders, return a valid `NSRange` (never `NSNotFound`) from `selectedRange()` for CJK IMEs, cancel marked text via `setMarkedText("", selectedRangeRelative: 0..<0)` on Escape, and unmark outgoing editors before switching focus. **Exact end-to-end key precedence** (`ZeroKitCanvasView` + `OverlayManager` + `ShortcutRouter`): active context menu → **IME-first Escape** (cancels marked text & restores pre-composition text before overlays/shortcuts) → `performKeyEquivalent` (`⌘`-chords) → `controller.handleKeyDown` (`OverlayManager.handleEscape` shielding protected modals, then `ShortcutRouter.dispatch` with `isEditingText` gating) → `textInputDelegate` / `handleNativeKeyDown` → `Tab`/`Shift+Tab` focus loop (trapped to `zOrder >= activeModalMinZOrder`) → keyboard-focused `Space`/`Return` activation → `interpretKeyEvents` (active `TextEditorState`).
 14. **Lazy, non-mutating `NSAccessibility`:** Build `ZeroKitAXElement` trees strictly on demand when VoiceOver queries `accessibilityChildren()`, cache per `sceneGeneration`, and ALWAYS call `super.setAccessibilityValue(...)` during internal sync (never the mutating override).

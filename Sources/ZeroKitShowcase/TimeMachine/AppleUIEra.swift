@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitUI
 #if os(macOS)
 import AppKit
@@ -622,7 +622,7 @@ public struct AppleUIEraTour: Sendable {
 
 /// Pluggable `RenderStyleTransform` implementing the 40-year Apple UI Time Machine morph
 /// completely outside `ZeroKitCore`.
-public struct AppleEraStyleTransform: RenderStyleTransform {
+@_spi(ZeroKitGPU) public struct AppleEraStyleTransform: RenderStyleTransform {
     public let eraProgress: Float
     public let timeline: AppleUIEraTimeline
 
@@ -785,9 +785,9 @@ public extension RenderContext {
             isLightMode: isLightMode,
             time: time,
             reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast,
-            styleTransform: transform
+            increaseContrast: increaseContrast
         )
+        setStyleTransform(transform)
     }
 
     func setEraProgress(_ progress: Float, timeline: AppleUIEraTimeline = .platformDefault) {

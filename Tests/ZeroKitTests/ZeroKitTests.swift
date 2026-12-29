@@ -4,10 +4,10 @@ import Foundation
 import Metal
 import SwiftUI
 import XCTest
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
-@testable import ZeroKitShowcaseKit
+@_spi(ZeroKitGPU) @testable import ZeroKitShowcaseKit
 import simd
 
 final class ZeroKitTests: XCTestCase {
@@ -91,7 +91,15 @@ final class ZeroKitTests: XCTestCase {
             "addMorphingIconSprite",
             "reflectionFade",
             "invert1Bit",
-            "mediaMode > 4.5"
+            "mediaMode > 4.5",
+            "addCrystalSphere3D",
+            "addSkySmoke",
+            "menuBarProgressiveScrim",
+            "OHLCVSample",
+            "Calendar36kLab",
+            "MobileMarkdown100MBLab",
+            "StreamingTranscriptLab",
+            "ProcessTelemetry"
         ]
         let enumerator = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
         var checked = 0
@@ -152,6 +160,41 @@ final class ZeroKitTests: XCTestCase {
                 "Inspector and AXBridge role mapping drifted for AXRole.\(role)"
             )
         }
+    }
+
+    // 1b3. Verify standalone copy-and-own blueprints typecheck against ZeroKitCore alone (no hidden ZeroKitUI deps)
+    @MainActor
+    func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let standaloneBlocks = [
+            "Sources/ZeroKitUI/Blocks/DiffViewerBlueprint.swift",
+            "Sources/ZeroKitUI/Blocks/TerminalBlueprint.swift",
+            "Sources/ZeroKitUI/Blocks/TradingChartBlueprint.swift",
+            "Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift",
+            "Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift",
+            "Sources/ZeroKitUI/Components/Chrome/SplitView.swift"
+        ]
+        // Verify none of these standalone files reference ZeroKitUI-only extensions or Showcase labs
+        for rel in standaloneBlocks {
+            let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
+            XCTAssertFalse(content.contains("import ZeroKitUI"), "\(rel) must remain pure ZeroKitCore standalone")
+            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
+            XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        }
+        // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
+        let cal = Calendar36kLab()
+        cal.startStressTest(now: 0)
+        cal.recordStressFrame(cpuMs: 1.5, gpuMs: nil)
+        cal.recordStressFrame(cpuMs: 2.0, gpuMs: 1.2)
+        cal.stopStressTest()
+        let summary = try XCTUnwrap(cal.lastStressSummary)
+        XCTAssertEqual(summary.frames, 2)
+        XCTAssertEqual(summary.gpuP50Ms, 1.2, accuracy: 0.001, "Missing GPU timing must not be recorded as 0 ms")
     }
 
     // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths

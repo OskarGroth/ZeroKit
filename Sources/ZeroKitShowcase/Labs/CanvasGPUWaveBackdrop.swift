@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import Metal
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Live 120 Hz Metal GPU compute wave/caustic backdrop for the Infinite Canvas lab.

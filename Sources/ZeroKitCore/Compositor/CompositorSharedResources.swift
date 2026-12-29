@@ -632,7 +632,7 @@ public final class CompositorSharedResources {
     }
 
     /// Registers a process-wide default shader library override (pass `nil` to restore pure `ZeroKitCore` shaders).
-    public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
+    @_spi(ZeroKitGPU) public static func registerShaderOverride(_ override: ShaderLibraryOverride?) {
         lock.lock()
         defaultShaderOverride = override
         lock.unlock()

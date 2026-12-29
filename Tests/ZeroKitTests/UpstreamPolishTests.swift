@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Metal
 import XCTest
-@testable import ZeroKitCore
+@testable @_spi(ZeroKitGPU) import ZeroKitCore
 @testable import ZeroKitMac
 @testable import ZeroKitUI
 

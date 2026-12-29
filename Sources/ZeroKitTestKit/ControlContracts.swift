@@ -2,7 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import ZeroKitCore
+@_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 
 /// Reusable executable interaction contracts ("Base UI + shadcn/ui verification gate").
