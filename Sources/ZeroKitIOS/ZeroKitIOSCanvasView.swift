@@ -303,33 +303,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let oldID = oldValue.map { ObjectIdentifier($0) }
             let newID = controller.map { ObjectIdentifier($0) }
             if oldID != newID {
-                let ts = CACurrentMediaTime()
-                for (tid, tr) in trackedTouches where tr.claimed {
-                    oldValue?.handleTouchEnded(id: tid, pointPt: tr.currentPt, time: ts, cancelled: true)
-                }
-                trackedTouches.removeAll()
-                primaryTouchID = nil
-                activeTouchPt = nil
-                pressedHitID = nil
-                hoveredElementID = nil
+                cancelActiveGestures(for: oldValue)
                 focusedElementID = nil
-                lastHoverPt = nil
-                if isPinchActive {
-                    isPinchActive = false
-                    pinchCancelledByModal = false
-                    lastPinchScale = 1.0
-                    oldValue?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
-                }
-                if directScrollTouchID != nil || isIndirectScrollActive {
-                    directScrollTouchID = nil
-                    isIndirectScrollActive = false
-                    ignoreIndirectScrollUntilBegan = true
-                    lastIndirectScrollTranslation = .zero
-                    oldValue?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
-                } else {
-                    ignoreIndirectScrollUntilBegan = true
-                    lastIndirectScrollTranslation = .zero
-                }
                 if let adapter = retainedSceneAdapter, controller !== adapter {
                     retainedSceneAdapter = nil
                 }
@@ -616,12 +591,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                     self.consecutiveCommandBufferErrors += 1
                     self.requestRender(immediateWake: true)
                 } else {
-                    // Retry budget exhausted: roll interaction & AX back to last GPU-completed scene (or nil)
-                    // so unrendered controls cannot receive phantom taps or VoiceOver actions.
-                    self.hoveredElementID = nil
-                    self.pressedHitID = nil
+                    // Retry budget exhausted: cancel all active touches/pinches/scrolls and suspend raw
+                    // interaction until a subsequent live GPU frame completes, preventing both stranded
+                    // touch tracking and interaction with unrendered controller geometry.
+                    self.cancelActiveGestures(for: self.controller)
                     self.lastScene = self.lastCompletedScene
-                    self.interactionSuspendedByGPUFailure = (self.lastCompletedScene == nil)
+                    self.interactionSuspendedByGPUFailure = true
                     self.sceneGeneration &+= 1
                     self.cachedAXElements = nil
                 }
@@ -1077,6 +1052,39 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             currentFPS = Double(recentFrameTimestamps.count - 1) / (last - first)
         }
         return true
+    }
+
+    private func cancelActiveGestures(for targetController: ZeroKitIOSPageController?) {
+        let ts = CACurrentMediaTime()
+        for (tid, tr) in trackedTouches where tr.claimed {
+            targetController?.handleTouchEnded(id: tid, pointPt: tr.currentPt, time: ts, cancelled: true)
+        }
+        trackedTouches.removeAll()
+        primaryTouchID = nil
+        activeTouchPt = nil
+        pressedHitID = nil
+        hoveredElementID = nil
+        lastHoverPt = nil
+        if isPinchActive {
+            isPinchActive = false
+            pinchCancelledByModal = false
+            lastPinchScale = 1.0
+            if let gr = pinchRecognizer, gr.isEnabled {
+                gr.isEnabled = false
+                gr.isEnabled = true
+            }
+            targetController?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
+        }
+        if directScrollTouchID != nil || isIndirectScrollActive {
+            directScrollTouchID = nil
+            isIndirectScrollActive = false
+            ignoreIndirectScrollUntilBegan = true
+            lastIndirectScrollTranslation = .zero
+            targetController?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+        } else {
+            ignoreIndirectScrollUntilBegan = true
+            lastIndirectScrollTranslation = .zero
+        }
     }
 
     // MARK: - Direct Single-UIView Simultaneous Multi-Touch & Pinch Routing

@@ -803,6 +803,7 @@ final class ZeroKitTests: XCTestCase {
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), sharedPool: isoPool)
         final class MinimalSceneCtrl: ZeroKitSceneController {
             var pointerDownCount = 0
+            var cancelCount = 0
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
             func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
                 ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 30), fill: SIMD4(0.2, 0.4, 0.8, 1))
@@ -812,20 +813,17 @@ final class ZeroKitTests: XCTestCase {
                 pointerDownCount += 1
                 return true
             }
+            func handlePointerUp(pointPt: CGPoint, cancelled: Bool) {
+                if cancelled { cancelCount += 1 }
+            }
         }
         let sc = MinimalSceneCtrl()
         canvas.setSceneController(sc)
         XCTAssertNotNil(canvas.controller)
         _ = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
         XCTAssertNotNil(canvas.lastScene)
-        let curSubID = canvas.compositor.lastMetrics.submissionID
-        for _ in 0..<5 {
-            canvas.compositor.onCommandBufferError?(curSubID, nil)
-        }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 3, "GPU retry counter must saturate at 3 errors and never reset before completion")
-        XCTAssertNil(canvas.lastScene, "Exhausted unrecoverable GPU failure with no prior completed scene must clear lastScene so invisible controls cannot receive clicks")
-        if let syntheticMouse = NSEvent.mouseEvent(
+        // Start an active pointer drag BEFORE GPU retries exhaust, and verify GPU-failure suspension cancels it cleanly
+        if let downEvt = NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: CGPoint(x: 20, y: 20),
             modifierFlags: [],
@@ -836,12 +834,49 @@ final class ZeroKitTests: XCTestCase {
             clickCount: 1,
             pressure: 1
         ) {
+            canvas.mouseDown(with: downEvt)
+            XCTAssertEqual(sc.pointerDownCount, 1)
+        }
+        let curSubID = canvas.compositor.lastMetrics.submissionID
+        for _ in 0..<5 {
+            canvas.compositor.onCommandBufferError?(curSubID, nil)
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 3, "GPU retry counter must saturate at 3 errors and never reset before completion")
+        XCTAssertNil(canvas.lastScene, "Exhausted unrecoverable GPU failure with no prior completed scene must clear lastScene so invisible controls cannot receive clicks")
+        XCTAssertEqual(sc.cancelCount, 1, "Entering GPU-failure suspension must cancel any in-flight drag gesture")
+        if let syntheticMouse = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 20, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 1
+        ) {
             canvas.mouseDown(with: syntheticMouse)
-            XCTAssertEqual(sc.pointerDownCount, 0, "Raw pointer events must be blocked while interaction is suspended after exhausted GPU failure")
+            XCTAssertEqual(sc.pointerDownCount, 1, "Raw pointer events must be blocked while interaction is suspended after exhausted GPU failure")
         }
         canvas.compositor.onLiveSubmissionCompleted?(curSubID &+ 1)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 0, "Confirmed GPU completion must reset consecutiveCommandBufferErrors")
+        // Verify interaction resumes cleanly after GPU recovery
+        if let recoverMouse = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 20, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 3,
+            clickCount: 1,
+            pressure: 1
+        ) {
+            canvas.mouseDown(with: recoverMouse)
+            XCTAssertEqual(sc.pointerDownCount, 2, "Pointer interaction must resume cleanly after GPU recovery")
+        }
         canvas.setSceneController(nil)
         XCTAssertNil(canvas.controller, "Detaching scene controller must clear controller cleanly")
     }
