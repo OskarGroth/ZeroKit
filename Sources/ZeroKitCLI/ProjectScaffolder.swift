@@ -162,7 +162,28 @@ extension ZeroKitCLI {
             }
             chosenBP = match
         }
-        let needsStarterButtonAtom = (chosenBP == nil) || (template == "menubar" && chosenBP?.name != "FormControlsBlueprint")
+        let includesMac = (platform == "macos" || platform == "both")
+        let includesIOS = (platform == "ios" || platform == "both")
+        let hasSharedCore = (platform == "both")
+
+        let specializedMacHosts: Set<String> = [
+            "InfiniteCanvasWhiteboardBlueprint", "LargeTextEditorBlueprint", "DataTableVirtualBlueprint",
+            "SettingsWindowBlueprint", "TradingChartBlueprint", "DiffViewerBlueprint",
+            "TerminalBlueprint", "KanbanBoardBlueprint", "ComponentsGalleryBlueprint", "FormControlsBlueprint"
+        ]
+        let specializedIOSHosts: Set<String> = [
+            "SettingsWindowBlueprint", "InfiniteCanvasWhiteboardBlueprint",
+            "ComponentsGalleryBlueprint", "FormControlsBlueprint"
+        ]
+        let macUsesStarterButton = includesMac && (
+            chosenBP == nil
+            || (template == "menubar" && chosenBP?.name != "FormControlsBlueprint")
+            || (template != "menubar" && !specializedMacHosts.contains(chosenBP!.name))
+        )
+        let iosUsesStarterButton = includesIOS && !hasSharedCore && (
+            chosenBP == nil || !specializedIOSHosts.contains(chosenBP!.name)
+        )
+        let needsStarterButtonAtom = hasSharedCore || macUsesStarterButton || iosUsesStarterButton
         let starterButtonAtom: (name: String, url: URL, meta: ComponentMeta)? = {
             guard needsStarterButtonAtom else { return nil }
             if let bp = chosenBP {
@@ -198,10 +219,6 @@ extension ZeroKitCLI {
             fputs("Refusing to scaffold app inside ZeroKit repository: \(canonDest)\n", stderr)
             return 1
         }
-
-        let includesMac = (platform == "macos" || platform == "both")
-        let includesIOS = (platform == "ios" || platform == "both")
-        let hasSharedCore = (platform == "both")
 
         let coreDir = destRoot.appendingPathComponent("Sources/\(appName)Core", isDirectory: true)
         let macSrcDir = destRoot.appendingPathComponent("Sources/\(appName)", isDirectory: true)

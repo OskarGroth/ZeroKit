@@ -850,7 +850,7 @@ public final class TerminalBlueprint {
 
         let titleStr = "\(snap.title) · \(snap.cols)×\(snap.rows) · \(snap.commandBlocks.count) OSC-133 blocks"
         let titleY = ctx.centeredTextOriginY(text: titleStr, centerYPt: barRect.midY, role: .semibold, sizePt: 11.5, applyTextScale: false)
-        ctx.drawText(titleStr, xPt: Float(barRect.minX + 12), yPt: titleY, role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(80, barRect.width - 280), clipPt: barRect, layer: .baseChrome)
+        ctx.drawText(titleStr, xPt: Float(barRect.minX + 12), yPt: titleY, role: .semibold, sizePt: 11.5, color: pal.textPrimary, maxWidthPt: max(80, barRect.width - 280), clipPt: barRect, layer: .baseChrome, applyTextScale: false)
 
         let presets: [(String, String)] = [("agent", "Agent"), ("build", "Build"), ("colors", "256/RGB"), ("clear", "Clear")]
         var rx = barRect.maxX - 8
@@ -927,7 +927,7 @@ public final class TerminalBlueprint {
                     if let code = blk.exitCode {
                         let badgeR = CGRect(x: gridClip.maxX - 42, y: CGFloat(rowY + 1), width: 34, height: 15)
                         ctx.addRect(badgeR, radiusPt: 4, fill: SIMD4(railColor.x, railColor.y, railColor.z, 0.22), clipPt: gridClip, layer: .baseChrome)
-                        ctx.drawText("✓ \(code)", xPt: Float(badgeR.minX + 5), yPt: rowY + 2.5, role: .monoMedium, sizePt: 9.5, color: railColor, clipPt: gridClip, layer: .baseChrome)
+                        ctx.drawText("✓ \(code)", xPt: Float(badgeR.minX + 5), yPt: rowY + 2.5, role: .monoMedium, sizePt: 9.5, color: railColor, clipPt: gridClip, layer: .baseChrome, applyTextScale: false)
                     }
                 }
 
@@ -997,7 +997,7 @@ public final class TerminalBlueprint {
                     while runStr.last == " " && !cell.underline { runStr.removeLast() }
                     if !runStr.isEmpty {
                         let xPt = Float(gridClip.minX) + Float(startCol) * cellW
-                        ctx.drawText(runStr, xPt: xPt, yPt: rowY + 2, role: role, sizePt: fontSize, color: fg, opacity: alpha, clipPt: gridClip, layer: .baseChrome)
+                        ctx.drawText(runStr, xPt: xPt, yPt: rowY + 2, role: role, sizePt: fontSize, color: fg, opacity: alpha, clipPt: gridClip, layer: .baseChrome, applyTextScale: false)
                         if cell.underline {
                             let uR = CGRect(x: CGFloat(xPt), y: CGFloat(rowY + lineH - 2), width: CGFloat(Float(runStr.count) * cellW), height: 1)
                             ctx.addRect(uR, radiusPt: 0, fill: fg, opacity: alpha, clipPt: gridClip, layer: .baseChrome)

@@ -67,6 +67,24 @@ final class ZeroKitIOSTests: XCTestCase {
 
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         XCTAssertFalse(texPool.isGPUWorkSuspended, "willEnterForeground must resume shared TexturePool GPU submissions")
+
+        // Pool-lifetime lifecycle observer must keep working even after the last canvas view is deallocated
+        let detachedPool = try CompositorSharedResources.makeIsolated(for: dev)
+        let detachedTexPool = detachedPool.sharedTexturePool()
+        do {
+            let tempCanvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), sharedPool: detachedPool)
+            XCTAssertFalse(tempCanvas.sharedTexturePool.isGPUWorkSuspended)
+        }
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertTrue(detachedPool.isGPUWorkSuspended && detachedTexPool.isGPUWorkSuspended, "Background suspension must still fire when all canvas views are released")
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertFalse(detachedPool.isGPUWorkSuspended || detachedTexPool.isGPUWorkSuspended, "Foreground resume must still fire when all canvas views are released")
+
+        // Attaching a fresh foreground canvas reconciles an already-suspended pool back to active
+        detachedPool.suspendGPUWork()
+        XCTAssertTrue(detachedPool.isGPUWorkSuspended)
+        _ = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), sharedPool: detachedPool)
+        XCTAssertFalse(detachedPool.isGPUWorkSuspended, "New foreground canvas must reconcile a previously suspended pool")
     }
 
     func testNonEditingKeyboardFocusModalDismissAndStaticAXScroll() throws {
@@ -169,6 +187,41 @@ final class ZeroKitIOSTests: XCTestCase {
         XCTAssertEqual(wrapFrags.count, 1, "Selection starting at a soft-wrap boundary must only emit a fragment on line 2, never a phantom fragment on line 1")
         XCTAssertTrue(wrapFrags[0].containsStart)
         XCTAssertTrue(wrapFrags[0].containsEnd)
+
+        // 4c. Hard-newline selections preserve UIKit containsStart & containsEnd markers (a\nb, newline-only, empty paragraph, trailing newline)
+        let hardText = "a\nb"
+        group.register(TextFieldDescriptor(id: "hard", label: "Hard", placeholder: "", multiline: true), initialText: hardText)
+        group.focus("hard")
+        let hardLayout = TextEditorLayout.compute(text: hardText, atlas: canvas.compositor.atlas, role: .regular, fontSizePt: 15, lineHeightPt: 20, maxWidthPt: 200, multiline: true)
+        group.recordRenderedLayout(id: "hard", rectPt: CGRect(x: 20, y: 40, width: 200, height: 120), layout: hardLayout)
+        let abNewline = bridge.selectionFragmentsInViewPt(forUTF16Range: NSRange(location: 0, length: 2))
+        XCTAssertEqual(abNewline.count, 1)
+        XCTAssertTrue(abNewline[0].containsStart)
+        XCTAssertTrue(abNewline[0].containsEnd, "Selection ending right after a hard newline must mark containsEnd on that line")
+        let nlOnly = bridge.selectionFragmentsInViewPt(forUTF16Range: NSRange(location: 1, length: 1))
+        XCTAssertEqual(nlOnly.count, 1)
+        XCTAssertTrue(nlOnly[0].containsStart)
+        XCTAssertTrue(nlOnly[0].containsEnd, "Newline-only selection must mark both containsStart and containsEnd")
+
+        let emptyParaText = "a\n\nb"
+        group.register(TextFieldDescriptor(id: "emptypara", label: "EP", placeholder: "", multiline: true), initialText: emptyParaText)
+        group.focus("emptypara")
+        let epLayout = TextEditorLayout.compute(text: emptyParaText, atlas: canvas.compositor.atlas, role: .regular, fontSizePt: 15, lineHeightPt: 20, maxWidthPt: 200, multiline: true)
+        group.recordRenderedLayout(id: "emptypara", rectPt: CGRect(x: 20, y: 40, width: 200, height: 120), layout: epLayout)
+        let epFrags = bridge.selectionFragmentsInViewPt(forUTF16Range: NSRange(location: 0, length: 3))
+        XCTAssertEqual(epFrags.count, 2)
+        XCTAssertTrue(epFrags.first?.containsStart == true)
+        XCTAssertTrue(epFrags.last?.containsEnd == true)
+
+        let trailText = "a\n"
+        group.register(TextFieldDescriptor(id: "trail", label: "Trail", placeholder: "", multiline: true), initialText: trailText)
+        group.focus("trail")
+        let trailLayout = TextEditorLayout.compute(text: trailText, atlas: canvas.compositor.atlas, role: .regular, fontSizePt: 15, lineHeightPt: 20, maxWidthPt: 200, multiline: true)
+        group.recordRenderedLayout(id: "trail", rectPt: CGRect(x: 20, y: 40, width: 200, height: 120), layout: trailLayout)
+        let trailFrags = bridge.selectionFragmentsInViewPt(forUTF16Range: NSRange(location: 0, length: 2))
+        XCTAssertEqual(trailFrags.count, 1)
+        XCTAssertTrue(trailFrags[0].containsStart)
+        XCTAssertTrue(trailFrags[0].containsEnd)
 
         // 5. Secure-field setMarkedText notifies inputDelegate cleanly without injecting provisional text
         group.focus("pin")

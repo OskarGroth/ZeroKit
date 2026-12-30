@@ -176,6 +176,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 focusedElementID = nil
                 focusIsKeyboardDriven = false
                 lastScene = nil
+                lastCompletedScene = nil
+                inFlightScenes.removeAll(keepingCapacity: true)
                 sceneGeneration &+= 1
                 axBridge.invalidateAll()
                 refreshDraggedTypes()
@@ -191,6 +193,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private var retainedSceneAdapter: ZeroKitMacSceneControllerAdapter?
     public private(set) var consecutiveCommandBufferErrors: Int = 0
+    private var lastCompletedScene: RenderScene?
+    private var inFlightScenes: [UInt64: RenderScene] = [:]
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
         let outgoingAdapter = retainedSceneAdapter
@@ -721,16 +725,41 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         compositor.onCommandBufferError = { [weak self] submissionID, _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.controller != nil else { return }
+                guard let self else { return }
+                self.inFlightScenes.removeValue(forKey: submissionID)
+                guard self.controller != nil else { return }
                 guard self.compositor.lastMetrics.submissionID == submissionID else { return }
-                guard self.consecutiveCommandBufferErrors < 3 else { return }
-                self.consecutiveCommandBufferErrors += 1
-                self.requestRender(immediateWake: true)
+                if self.consecutiveCommandBufferErrors < 3 {
+                    self.consecutiveCommandBufferErrors += 1
+                    self.requestRender(immediateWake: true)
+                } else {
+                    // Retry budget exhausted for this unrendered submission: roll interaction & AX back to the
+                    // last GPU-completed scene (or nil) so invisible failed controls cannot accept clicks.
+                    self.hoveredElementID = nil
+                    self.trackingHitID = nil
+                    self.trackingHitActionID = nil
+                    self.trackingHitRole = nil
+                    self.isTrackingHitInside = false
+                    self.lastScene = self.lastCompletedScene
+                    self.sceneGeneration &+= 1
+                    if let recovered = self.lastCompletedScene {
+                        self.axBridge.syncNotifications(for: recovered)
+                    } else {
+                        self.axBridge.invalidateAll()
+                    }
+                }
             }
         }
-        compositor.onLiveSubmissionCompleted = { [weak self] _ in
+        compositor.onLiveSubmissionCompleted = { [weak self] submissionID in
             DispatchQueue.main.async { [weak self] in
-                self?.consecutiveCommandBufferErrors = 0
+                guard let self else { return }
+                self.consecutiveCommandBufferErrors = 0
+                if let completed = self.inFlightScenes.removeValue(forKey: submissionID) {
+                    self.lastCompletedScene = completed
+                }
+                if !self.inFlightScenes.isEmpty {
+                    self.inFlightScenes = self.inFlightScenes.filter { $0.key > submissionID }
+                }
             }
         }
     }
@@ -2061,7 +2090,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         // Only publish `lastScene` and advance hit-testing / Accessibility AFTER GPU submission succeeds,
         // preventing ghost-click desync between what is rendered on screen and what handles pointer/AX events.
-        // (`consecutiveCommandBufferErrors` is reset strictly on GPU completion via `onLiveSubmissionCompleted`.)
+        // (`consecutiveCommandBufferErrors` and `lastCompletedScene` are committed strictly on GPU completion.)
+        inFlightScenes[m.submissionID] = scene
+        if inFlightScenes.count > 6 {
+            let minKeep = m.submissionID > 4 ? m.submissionID - 4 : 0
+            inFlightScenes = inFlightScenes.filter { $0.key >= minKeep }
+        }
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()

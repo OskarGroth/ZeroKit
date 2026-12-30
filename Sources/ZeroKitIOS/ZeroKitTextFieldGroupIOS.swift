@@ -274,8 +274,11 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
             let lineHi = line.utf16Range.upperBound
             let overlapLo = max(selStart, lineLo)
             let overlapHi = min(selEnd, lineHi)
-            let isSoftWrap = (lineIdx + 1 < layout.lines.count) && (layout.lines[lineIdx + 1].utf16Range.lowerBound == lineHi)
-            let includesNewline = !isSoftWrap && (selStart <= lineHi && selEnd > lineHi)
+            let nextLineLo = (lineIdx + 1 < layout.lines.count) ? layout.lines[lineIdx + 1].utf16Range.lowerBound : ed.utf16Length
+            let isSoftWrap = (lineIdx + 1 < layout.lines.count) && (nextLineLo == lineHi)
+            let hasHardNewline = !isSoftWrap && (nextLineLo > lineHi)
+            let lineEndWithNewline = hasHardNewline ? nextLineLo : lineHi
+            let includesNewline = hasHardNewline && (selStart <= lineHi && selEnd > lineHi)
             guard overlapLo < overlapHi || includesNewline else { continue }
             let localStart = max(0, overlapLo - lineLo)
             let localEnd = max(localStart, overlapHi - lineLo)
@@ -293,7 +296,9 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
             let clipped = rawRect.intersection(geom.rectPt)
             guard !clipped.isNull && !clipped.isEmpty else { continue }
             let containsStart = selStart >= lineLo && (isSoftWrap ? selStart < lineHi : selStart <= lineHi)
-            let containsEnd = isSoftWrap ? (selEnd > lineLo && selEnd <= lineHi) : (selEnd >= lineLo && selEnd <= lineHi)
+            let containsEnd = isSoftWrap
+                ? (selEnd > lineLo && selEnd <= lineHi)
+                : (selEnd >= lineLo && selEnd <= lineEndWithNewline)
             fragments.append(ZeroKitIOSTextSelectionFragment(
                 rect: clipped,
                 isRTL: isRTL,
