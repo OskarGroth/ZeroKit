@@ -285,6 +285,10 @@ extension ZeroKitCanvasView {
     // MARK: - Pure-Metal NSTextInputClient (CJK IME, Dead Keys, Dictation, Emoji)
 
     public func insertText(_ string: Any, replacementRange: NSRange) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         let str: String
         if let attr = string as? NSAttributedString { str = attr.string }
         else if let s = string as? String { str = s }
@@ -296,6 +300,10 @@ extension ZeroKitCanvasView {
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         let str: String
         var clauses: [MarkedClauseSpan] = []
         if let attr = string as? NSAttributedString {
@@ -358,6 +366,10 @@ extension ZeroKitCanvasView {
     }
 
     public override func doCommand(by selector: Selector) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if let endpoint = activeTextInputEndpoint() {
             if endpoint.handleEditorCommand(selector) {
                 requestRender()
@@ -378,6 +390,10 @@ extension ZeroKitCanvasView {
     // MARK: - Standard macOS Edit Menu Actions
 
     @objc public func copy(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if let endpoint = activeTextInputEndpoint() {
             if endpoint.isSecure { return }
             if endpoint.handleEditMenuAction(#selector(NSText.copy(_:))) {
@@ -389,6 +405,10 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func cut(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if let endpoint = activeTextInputEndpoint() {
             if endpoint.isSecure { return }
             if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
@@ -401,6 +421,10 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func paste(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil {
             discardIMEIfNeeded()
         }
@@ -410,6 +434,10 @@ extension ZeroKitCanvasView {
     }
 
     @objc public override func selectAll(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(NSResponder.selectAll(_:))) {
             requestRender()
             return
@@ -418,6 +446,10 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func undo(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
@@ -427,6 +459,10 @@ extension ZeroKitCanvasView {
     }
 
     @objc public func redo(_ sender: Any?) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
@@ -436,6 +472,7 @@ extension ZeroKitCanvasView {
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if interactionSuspendedByGPUFailure { return false }
         guard let action = menuItem.action else { return false }
         let endpoint = activeTextInputEndpoint()
         if action == #selector(copy(_:)) {

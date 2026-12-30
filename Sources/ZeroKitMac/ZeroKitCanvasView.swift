@@ -196,7 +196,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var consecutiveCommandBufferErrors: Int = 0
     private var lastCompletedScene: RenderScene?
     private var inFlightScenes: [UInt64: RenderScene] = [:]
-    private var interactionSuspendedByGPUFailure: Bool = false
+    internal var interactionSuspendedByGPUFailure: Bool = false
     private var lastGPURecoveryProbeTime: CFTimeInterval = 0
     private var isMagnificationActive: Bool = false
     private var ignoreMagnificationUntilBegan: Bool = false
@@ -3022,7 +3022,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
-    private func probeGPURecoveryIfNeeded() {
+    internal func probeGPURecoveryIfNeeded() {
         let now = CACurrentMediaTime()
         if now - lastGPURecoveryProbeTime >= 0.5 {
             lastGPURecoveryProbeTime = now
