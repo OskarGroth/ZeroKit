@@ -197,6 +197,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var lastCompletedScene: RenderScene?
     private var inFlightScenes: [UInt64: RenderScene] = [:]
     private var interactionSuspendedByGPUFailure: Bool = false
+    private var lastGPURecoveryProbeTime: CFTimeInterval = 0
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
         let outgoingAdapter = retainedSceneAdapter
@@ -3012,8 +3013,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    private func probeGPURecoveryIfNeeded() {
+        let now = CACurrentMediaTime()
+        if now - lastGPURecoveryProbeTime >= 0.5 {
+            lastGPURecoveryProbeTime = now
+            requestRender(immediateWake: true)
+        }
+    }
+
     public override func mouseDown(with event: NSEvent) {
-        guard !interactionSuspendedByGPUFailure else { return }
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -3296,6 +3308,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if let menu = activeContextMenu, !menu.isDismissing {
             if abs(event.scrollingDeltaY) > 1.0 || abs(event.scrollingDeltaX) > 1.0 {
                 dismissContextMenu()
@@ -3538,6 +3554,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     @objc private func handleMagnification(_ recognizer: NSMagnificationGestureRecognizer) {
+        guard !interactionSuspendedByGPUFailure else {
+            recognizer.magnification = 0
+            probeGPURecoveryIfNeeded()
+            return
+        }
         let phase: NSEvent.Phase
         switch recognizer.state {
         case .began: phase = .began
@@ -3623,7 +3644,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func keyDown(with event: NSEvent) {
-        guard !interactionSuspendedByGPUFailure else { return }
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu {
             if !menu.isDismissing {
                 applyContextMenuResult(menu.handleKeyDown(event))
