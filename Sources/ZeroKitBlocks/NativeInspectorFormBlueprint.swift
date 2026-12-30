@@ -118,7 +118,7 @@ public final class NativeInspectorFormBlueprint {
                 _ = MacOSControls.drawSwitch(
                     into: ctx,
                     id: hitID,
-                    rect: swR,
+                    rectPt: swR,
                     isOn: isOn,
                     isFocused: focusedID == hitID,
                     state: controlState,
@@ -141,7 +141,7 @@ public final class NativeInspectorFormBlueprint {
                 _ = MacOSControls.drawSegmentedControl(
                     into: ctx,
                     idPrefix: "inspector.quality",
-                    rect: segR,
+                    rectPt: segR,
                     segments: ["Eco", "Balanced", "Ultra"],
                     selectedIndex: qualityIndex,
                     idSeparator: ".",

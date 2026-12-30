@@ -542,22 +542,6 @@ public enum GlyphVibrancy: UInt8, Sendable {
     case none = 0
     case plusLighter = 1
     case plusDarker = 2
-
-    public static func glassPrimary(isLightMode: Bool) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        if isLightMode {
-            return (SIMD4<Float>(1.0, 1.0, 1.0, 1.0), .plusDarker)
-        } else {
-            return (SIMD4<Float>(0.95, 0.95, 0.95, 1.0), .plusLighter)
-        }
-    }
-
-    public static func glassSecondary(isLightMode: Bool) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        if isLightMode {
-            return (SIMD4<Float>(0.40, 0.40, 0.40, 1.0), .plusDarker)
-        } else {
-            return (SIMD4<Float>(0.30, 0.30, 0.30, 1.0), .plusLighter)
-        }
-    }
 }
 
 /// Atomic foreground ink pairing RGBA color and `GlyphVibrancy` as one indivisible value,
@@ -584,14 +568,20 @@ public struct Ink: Sendable, Equatable {
 
     @inline(__always)
     public static func glassPrimary(isLight: Bool) -> Ink {
-        let pair = GlyphVibrancy.glassPrimary(isLightMode: isLight)
-        return Ink(color: pair.color, vibrancy: pair.vibrancy)
+        if isLight {
+            return Ink(color: SIMD4<Float>(1.0, 1.0, 1.0, 1.0), vibrancy: .plusDarker)
+        } else {
+            return Ink(color: SIMD4<Float>(0.95, 0.95, 0.95, 1.0), vibrancy: .plusLighter)
+        }
     }
 
     @inline(__always)
     public static func glassSecondary(isLight: Bool) -> Ink {
-        let pair = GlyphVibrancy.glassSecondary(isLightMode: isLight)
-        return Ink(color: pair.color, vibrancy: pair.vibrancy)
+        if isLight {
+            return Ink(color: SIMD4<Float>(0.40, 0.40, 0.40, 1.0), vibrancy: .plusDarker)
+        } else {
+            return Ink(color: SIMD4<Float>(0.30, 0.30, 0.30, 1.0), vibrancy: .plusLighter)
+        }
     }
 
     /// Returns a copy with alpha scaled by `multiplier`, preserving blend/vibrancy semantics.
@@ -691,8 +681,6 @@ public enum LabelAlignment: Sendable, Equatable {
 }
 
 // MARK: - OKLab Perceptual Palette
-
-/// Compatibility alias for `ColorPalette`.
 
 public struct ColorPalette: Sendable, Equatable {
     public let isLight: Bool

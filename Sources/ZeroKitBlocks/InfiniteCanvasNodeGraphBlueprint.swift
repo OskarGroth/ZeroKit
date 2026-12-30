@@ -300,7 +300,6 @@ public final class InfiniteCanvasNodeGraphBlueprint {
                 control1: p1,
                 control2: p2,
                 to: p3,
-                segments: 24,
                 widthPt: strokeW,
                 color: a.accent,
                 endColor: b.accent,
@@ -326,10 +325,10 @@ public final class InfiniteCanvasNodeGraphBlueprint {
             ctx.addLiquidGlass(rect, radiusPt: radius, tint: hoverTint, border: border, borderWidthPt: bw, clipPt: boundsPt, layer: .glassChrome)
             if z >= 0.45 {
                 let pad = 12 * z
-                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-                let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
-                ctx.drawText(node.title, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad), role: .semibold, sizePt: max(9, 13 * z), color: gPrim.color, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome, vibrancy: gPrim.vibrancy)
-                ctx.drawText(node.subtitle, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad + 20 * z), role: .regular, sizePt: max(8, 10.5 * z), color: gSec.color, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome, vibrancy: gSec.vibrancy)
+                let gPrim = ctx.glassInk(.primary)
+                let gSec = ctx.glassInk(.secondary)
+                ctx.drawText(node.title, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad), role: .semibold, sizePt: max(9, 13 * z), ink: gPrim, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome)
+                ctx.drawText(node.subtitle, xPt: Float(rect.minX + pad), yPt: Float(rect.minY + pad + 20 * z), role: .regular, sizePt: max(8, 10.5 * z), ink: gSec, maxWidthPt: max(20, rect.width - pad * 2), clipPt: rect.intersection(boundsPt), layer: .glassChrome)
             }
             // Input / output port dots (sub-linear zoom cap so ports stay refined when deeply zoomed in)
             let portR = min(8.5, max(3.5, 5.0 * CGFloat(zoomSqrt)))

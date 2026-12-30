@@ -162,7 +162,7 @@ public extension RenderContext {
             }
 
             // 3. Draw visible lines (supporting optional inverted selection text from RenderStyleTransform)
-            let glassInk = useGlass ? GlyphVibrancy.glassPrimary(isLightMode: palette.isLight) : (color: palette.textPrimary, vibrancy: GlyphVibrancy.none)
+            let textInk = useGlass ? glassInk(.primary) : ink(.primary, on: .palette)
             for line in layout.lines {
                 let y = Float(innerRect.minY) + line.yPt - state.scrollY
                 if y + line.heightPt < Float(innerRect.minY) - 8 || y > Float(innerRect.maxY) + 8 { continue }
@@ -172,10 +172,9 @@ public extension RenderContext {
                     yPt: y,
                     role: role,
                     sizePt: fontSizePt,
-                    color: glassInk.color,
+                    ink: textInk,
                     clipPt: effectiveClip,
-                    layer: targetLayer,
-                    vibrancy: glassInk.vibrancy
+                    layer: targetLayer
                 )
                 if selStyle.invertSelectedText && !state.selectionUTF16.isEmpty {
                     let lo = max(line.utf16Range.lowerBound, state.selectionUTF16.lowerBound)

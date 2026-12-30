@@ -309,7 +309,7 @@ final class DesignGuardrailsTests: XCTestCase {
                     MacOSControls.drawPushButton(
                         into: ctx,
                         id: "card_push",
-                        rect: pushOnCard,
+                        rectPt: pushOnCard,
                         title: "Choose…",
                         layer: .baseChrome
                     )
@@ -334,7 +334,7 @@ final class DesignGuardrailsTests: XCTestCase {
                     MacOSControls.drawSlider(
                         into: ctx,
                         id: "card_slider",
-                        rect: CGRect(x: whiteCard.minX + 190, y: whiteCard.minY + 58, width: 114, height: 24),
+                        rectPt: CGRect(x: whiteCard.minX + 190, y: whiteCard.minY + 58, width: 114, height: 24),
                         value: self.sliderVal,
                         layer: .baseChrome
                     )
@@ -374,48 +374,6 @@ final class DesignGuardrailsTests: XCTestCase {
             .init(label: "Increase Contrast Inverted Dark", hostLight: true, theme: forcedDarkTheme, reduceTransparency: false, increaseContrast: true, textScale: 1.0),
             .init(label: "Dynamic Type 1.35x", hostLight: false, theme: .apple, reduceTransparency: false, increaseContrast: false, textScale: 1.35)
         ]
-
-        func regionLumaStats(in image: CGImage, rectPt: CGRect, scale: CGFloat) -> (minLuma: Float, maxLuma: Float, meanLuma: Float) {
-            let w = image.width
-            let h = image.height
-            var rgba = [UInt8](repeating: 0, count: w * h * 4)
-            let cs = CGColorSpaceCreateDeviceRGB()
-            guard let cg = CGContext(
-                data: &rgba,
-                width: w,
-                height: h,
-                bitsPerComponent: 8,
-                bytesPerRow: w * 4,
-                space: cs,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else {
-                return (0, 0, 0)
-            }
-            cg.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            let x0 = max(0, Int(floor(rectPt.minX * scale)))
-            let y0 = max(0, Int(floor(rectPt.minY * scale)))
-            let x1 = min(w, Int(ceil(rectPt.maxX * scale)))
-            let y1 = min(h, Int(ceil(rectPt.maxY * scale)))
-            var minL: Float = 1.0
-            var maxL: Float = 0.0
-            var sumL: Float = 0.0
-            var count = 0
-            for y in y0..<y1 {
-                let rowOff = y * w * 4
-                for x in x0..<x1 {
-                    let off = rowOff + x * 4
-                    let r = Float(rgba[off]) / 255.0
-                    let g = Float(rgba[off + 1]) / 255.0
-                    let b = Float(rgba[off + 2]) / 255.0
-                    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                    minL = min(minL, l)
-                    maxL = max(maxL, l)
-                    sumL += l
-                    count += 1
-                }
-            }
-            return (minL, maxL, count > 0 ? sumL / Float(count) : 0)
-        }
 
         let controller = CanonicalPanelController()
         let harness = try TestHarness(controller: controller, viewportPt: CGSize(width: 680, height: 340), scale: 2.0)
@@ -462,6 +420,98 @@ final class DesignGuardrailsTests: XCTestCase {
                 XCTAssertGreaterThan(cardLuma - fillLuma, 0.03, "Light push button on white card must remain visibly distinct from #FFFFFF card")
                 XCTAssertGreaterThan(fillLuma, 0.91, "Light push button on white card must use translucent fill (~0.94 luma), not muddy opaque 227/255 (~0.89)")
             }
+        }
+    }
+
+    private func regionLumaStats(in image: CGImage, rectPt: CGRect, scale: CGFloat) -> (minLuma: Float, maxLuma: Float, meanLuma: Float) {
+        let w = image.width
+        let h = image.height
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let cg = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return (0, 0, 0)
+        }
+        cg.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let x0 = max(0, Int(floor(rectPt.minX * scale)))
+        let y0 = max(0, Int(floor(rectPt.minY * scale)))
+        let x1 = min(w, Int(ceil(rectPt.maxX * scale)))
+        let y1 = min(h, Int(ceil(rectPt.maxY * scale)))
+        var minL: Float = 1.0
+        var maxL: Float = 0.0
+        var sumL: Float = 0.0
+        var count = 0
+        for y in y0..<y1 {
+            let rowOff = y * w * 4
+            for x in x0..<x1 {
+                let off = rowOff + x * 4
+                let r = Float(rgba[off]) / 255.0
+                let g = Float(rgba[off + 1]) / 255.0
+                let b = Float(rgba[off + 2]) / 255.0
+                let l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                minL = min(minL, l)
+                maxL = max(maxL, l)
+                sumL += l
+                count += 1
+            }
+        }
+        return (minL, maxL, count > 0 ? sumL / Float(count) : 0)
+    }
+
+    // MARK: - 4. PR 4 Regressions: withTheme BackdropConfig Isolation & Monochrome Secondary customFill Contrast
+
+    @MainActor
+    func testWithThemeRestoresEntireBackdropConfigAndSecondaryCustomFillContrast() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.theme = .apple
+        ctx.beginFrame(viewportPt: CGSize(width: 400, height: 200), scale: 2.0, isLightMode: false)
+        let beforeBackdrop = ctx.backdrop
+
+        // Entering a scoped theme with backdrop accent overrides (e.g. .graphite) must NOT leak accentA/accentB!
+        ctx.withTheme(.graphite) {
+            ctx.addRect(CGRect(x: 10, y: 10, width: 40, height: 40), fill: ctx.palette.accent)
+            ctx.withTheme(.monochrome) {
+                ctx.addRect(CGRect(x: 60, y: 10, width: 40, height: 40), fill: ctx.palette.accent)
+            }
+        }
+        XCTAssertEqual(ctx.backdrop.baseColor, beforeBackdrop.baseColor)
+        XCTAssertEqual(ctx.backdrop.accentA, beforeBackdrop.accentA, "withTheme must restore backdrop.accentA")
+        XCTAssertEqual(ctx.backdrop.accentB, beforeBackdrop.accentB, "withTheme must restore backdrop.accentB")
+        _ = ctx.finishScene()
+
+        // Secondary ButtonAtom with explicit customFill == palette.accent under Theme.monochrome must render contrasting text on GPU
+        for isLight in [false, true] {
+            ctx.theme = .monochrome
+            ctx.beginFrame(viewportPt: CGSize(width: 300, height: 100), scale: 2.0, isLightMode: isLight)
+            let fill = ctx.palette.accent
+            let btnRect = CGRect(x: 20, y: 20, width: 110, height: 32)
+            ButtonAtom.draw(
+                into: ctx,
+                id: "mono_sec",
+                title: "Active",
+                variant: .secondary,
+                customFill: fill,
+                rectPt: btnRect
+            )
+            let scene = ctx.finishScene()
+            let (img, _) = try comp.encodeOffscreen(scene: scene)
+            let stats = regionLumaStats(in: img, rectPt: btnRect.insetBy(dx: 12, dy: 4), scale: 2.0)
+            XCTAssertGreaterThan(
+                stats.maxLuma - stats.minLuma,
+                0.55,
+                "Monochrome secondary customFill button (isLight=\(isLight)) must render high-contrast text (min=\(stats.minLuma), max=\(stats.maxLuma))"
+            )
         }
     }
 }

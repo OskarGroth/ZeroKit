@@ -2065,7 +2065,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             ctx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 2.0, isLightMode: false, behindWindowLuma: 0.88)
             XCTAssertEqual(ctx.behindWindowLuma ?? -1, 0.88, accuracy: 0.001)
             XCTAssertTrue(ctx.adaptiveGlassIsLight)
-            XCTAssertEqual(ctx.adaptiveGlassVibrancy(primary: true).vibrancy, .plusDarker)
+            XCTAssertEqual(ctx.adaptiveGlassInk(.primary).vibrancy, .plusDarker)
             let brightTint = ctx.adaptiveGlassTint()
             _ = ctx.finishScene()
 
@@ -2078,7 +2078,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             // Light OS appearance, dark behind-window video (luma = 0.12) -> flips vibrancy to .plusLighter!
             ctx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 2.0, isLightMode: true, behindWindowLuma: 0.12)
             XCTAssertFalse(ctx.adaptiveGlassIsLight)
-            XCTAssertEqual(ctx.adaptiveGlassVibrancy(primary: true).vibrancy, .plusLighter)
+            XCTAssertEqual(ctx.adaptiveGlassInk(.primary).vibrancy, .plusLighter)
             let darkTint = ctx.adaptiveGlassTint()
             _ = ctx.finishScene()
             XCTAssertGreaterThan(brightTint.x, darkTint.x + 0.4, "adaptiveGlassTint must adapt smoothly across behindWindowLuma")
@@ -4027,7 +4027,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
                 let segBeh = ChoiceGroupBehavior(groupID: "w20_seg", items: [ChoiceGroupBehavior.Item(id: "0", label: "Auto"), ChoiceGroupBehavior.Item(id: "1", label: "Dark"), ChoiceGroupBehavior.Item(id: "2", label: "Light")], selectedID: "\(segIndex)")
                 let segP = state.spring(id: "w20_seg", target: Float(segIndex), reduceMotion: ctx.reduceMotion)
                 ChoiceGroupAtom.draw(into: ctx, behavior: segBeh, rectPt: scope.rect("seg"), springIndex: segP, hoveredID: input.hoveredID, layer: .baseChrome)
-                MacOSControls.drawPopUpButton(into: ctx, id: "w20_pop", rect: scope.rect("pop"), selectedTitle: "Apple Silicon", layer: .baseChrome)
+                MacOSControls.drawPopUpButton(into: ctx, id: "w20_pop", rectPt: scope.rect("pop"), selectedTitle: "Apple Silicon", layer: .baseChrome)
                 TextInputAtom.draw(into: ctx, id: "w20_tf", editor: editor, placeholder: "Name", rectPt: scope.rect("tf"), isFocused: input.focusedID == "w20_tf", layer: .baseChrome)
                 _ = DisclosureAtom.draw(
                     into: ctx,

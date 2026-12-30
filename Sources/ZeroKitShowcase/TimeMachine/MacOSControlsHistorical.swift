@@ -1375,7 +1375,7 @@ extension RenderContext {
         if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
             return drawHistoricalPushButton(id: id, rect: rect, title: title, symbol: symbol, style: style, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
         }
-        return macPushButton(id: id, rect: rect, title: title, symbol: symbol, style: style, isHovered: isHovered, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        return macPushButton(id: id, rect: rect, title: title, symbol: symbol, style: style, isPressed: isPressed, isFocused: isFocused, isEnabled: isEnabled, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
     @discardableResult
@@ -1459,7 +1459,7 @@ extension RenderContext {
         if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
             return drawHistoricalSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
         }
-        return macSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, animatedIndex: animatedIndex, hoveredIndex: hoveredIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        return macSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
     @discardableResult
@@ -1498,7 +1498,7 @@ extension RenderContext {
         if !lockModernChrome && eraProgress < AppleUIEra.identityThreshold {
             return drawHistoricalPopUpButton(id: id, rect: rect, selectedTitle: selectedTitle, isOpen: isOpen, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
         }
-        return macPopUpButton(id: id, rect: rect, selectedTitle: selectedTitle, isHovered: isHovered, isOpen: isOpen, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
+        return macPopUpButton(id: id, rect: rect, selectedTitle: selectedTitle, isOpen: isOpen, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
     @discardableResult

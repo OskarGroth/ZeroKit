@@ -698,7 +698,7 @@ public final class MacOSControlsLab {
                 )
             }
             let flatHistMenu = useSnowMenu || useYosMenu
-            let glassLabel = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+            let glassLabel = ctx.glassInk(.primary)
             for (i, option) in Self.popUpOptions.enumerated() {
                 let itemID = "ctrl_popup_item_\(i)"
                 let rowR = CGRect(x: popUpMenuRect.minX + (flatHistMenu ? 0 : menuPad), y: popUpMenuRect.minY + menuPad + CGFloat(i) * itemH, width: menuW - (flatHistMenu ? 0 : menuPad * 2), height: itemH)

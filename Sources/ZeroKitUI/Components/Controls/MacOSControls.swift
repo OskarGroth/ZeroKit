@@ -527,7 +527,6 @@ public extension RenderContext {
         title: String,
         symbol: String? = nil,
         style: MacPushButtonStyle = .bordered,
-        isHovered: Bool = false,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -582,7 +581,6 @@ public extension RenderContext {
             fontRole = .regular
             borderCol = m.highContrastBorder
         }
-        _ = isHovered
 
         addRect(rect, radiusPt: r, fill: fill, border: borderCol, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
@@ -946,8 +944,6 @@ public extension RenderContext {
         rect: CGRect,
         segments: [String],
         selectedIndex: Int,
-        animatedIndex: Float = -1, // retained for API compatibility; macOS 27 NSSegmentedControl switches directly
-        hoveredIndex: Int? = nil,
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool = true,
@@ -959,8 +955,6 @@ public extension RenderContext {
         zOrder: Int = 20
     ) -> CGRect {
         guard !segments.isEmpty else { return rect }
-        _ = animatedIndex
-        _ = hoveredIndex
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let n = segments.count
 
@@ -1183,7 +1177,6 @@ public extension RenderContext {
         id: String,
         rect: CGRect,
         selectedTitle: String,
-        isHovered: Bool = false,
         isOpen: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1193,7 +1186,6 @@ public extension RenderContext {
         layer: RenderLayer = .baseChrome,
         zOrder: Int = 20
     ) -> CGRect {
-        _ = isHovered
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         if isFocused && isEnabled && isWindowActive {
             addRect(rect.insetBy(dx: -3.0, dy: -3.0), radiusPt: 9.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
@@ -1307,11 +1299,10 @@ public enum MacOSControls {
     public static func drawPushButton(
         into ctx: RenderContext,
         id: String,
-        rect: CGRect,
+        rectPt: CGRect,
         title: String,
         symbol: String? = nil,
         style: MacPushButtonStyle = .bordered,
-        isHovered: Bool = false,
         isPressed: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1323,11 +1314,10 @@ public enum MacOSControls {
     ) -> CGRect {
         ctx.macPushButton(
             id: id,
-            rect: rect,
+            rect: rectPt,
             title: title,
             symbol: symbol,
             style: style,
-            isHovered: isHovered,
             isPressed: isPressed,
             isFocused: isFocused,
             isEnabled: isEnabled,
@@ -1395,12 +1385,12 @@ public enum MacOSControls {
         return fullRect
     }
 
-    /// Stateless immediate-mode macOS 27 toggle switch centered vertically inside `rect` (track right-aligned if wider than 54pt).
+    /// Stateless immediate-mode macOS 27 toggle switch centered vertically inside `rectPt` (track right-aligned if wider than 54pt).
     @discardableResult
     public static func drawSwitch(
         into ctx: RenderContext,
         id: String,
-        rect: CGRect,
+        rectPt: CGRect,
         isOn: Bool,
         progress: Float? = nil,
         liftProgress: Float = 0,
@@ -1425,8 +1415,8 @@ public enum MacOSControls {
             max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
         }
         let switchOrigin = CGPoint(
-            x: rect.width > 54.0 ? (rect.maxX - 54.0) : rect.minX,
-            y: round(rect.midY - 12.0)
+            x: rectPt.width > 54.0 ? (rectPt.maxX - 54.0) : rectPt.minX,
+            y: round(rectPt.midY - 12.0)
         )
         let fullRect = ctx.macSwitch(
             id: id,
@@ -1526,10 +1516,9 @@ public enum MacOSControls {
     public static func drawSegmentedControl(
         into ctx: RenderContext,
         idPrefix: String,
-        rect: CGRect,
+        rectPt: CGRect,
         segments: [String],
         selectedIndex: Int,
-        hoveredIndex: Int? = nil,
         pressedIndex: Int? = nil,
         isEnabled: Bool = true,
         isWindowActive: Bool? = nil,
@@ -1542,10 +1531,9 @@ public enum MacOSControls {
     ) -> CGRect {
         ctx.macSegmentedControl(
             idPrefix: idPrefix,
-            rect: rect,
+            rect: rectPt,
             segments: segments,
             selectedIndex: selectedIndex,
-            hoveredIndex: hoveredIndex,
             pressedIndex: pressedIndex,
             isEnabled: isEnabled,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
@@ -1563,7 +1551,7 @@ public enum MacOSControls {
     public static func drawSlider(
         into ctx: RenderContext,
         id: String,
-        rect: CGRect,
+        rectPt: CGRect,
         value: Float,
         label: String = "Slider",
         tickCount: Int = 0,
@@ -1590,7 +1578,7 @@ public enum MacOSControls {
         }
         return ctx.macSlider(
             id: id,
-            rect: rect,
+            rect: rectPt,
             value: value,
             label: label,
             tickCount: tickCount,
@@ -1613,9 +1601,8 @@ public enum MacOSControls {
     public static func drawPopUpButton(
         into ctx: RenderContext,
         id: String,
-        rect: CGRect,
+        rectPt: CGRect,
         selectedTitle: String,
-        isHovered: Bool = false,
         isOpen: Bool = false,
         isFocused: Bool = false,
         isEnabled: Bool = true,
@@ -1627,9 +1614,8 @@ public enum MacOSControls {
     ) -> CGRect {
         ctx.macPopUpButton(
             id: id,
-            rect: rect,
+            rect: rectPt,
             selectedTitle: selectedTitle,
-            isHovered: isHovered,
             isOpen: isOpen,
             isFocused: isFocused,
             isEnabled: isEnabled,
@@ -1673,7 +1659,7 @@ public enum MacOSControls {
     /// Stateless immediate-mode macOS 27 determinate progress bar.
     public static func drawProgressBar(
         into ctx: RenderContext,
-        rect: CGRect,
+        rectPt: CGRect,
         progress: Float,
         isWindowActive: Bool? = nil,
         surfaces: ControlSurfaceTokens? = nil,
@@ -1681,7 +1667,7 @@ public enum MacOSControls {
         layer: RenderLayer = .baseChrome
     ) {
         ctx.macProgressBar(
-            rect: rect,
+            rect: rectPt,
             progress: progress,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
             surfaces: surfaces,
@@ -1693,13 +1679,13 @@ public enum MacOSControls {
     /// Stateless immediate-mode macOS 27 indeterminate 8-spoke spinner.
     public static func drawSpinner(
         into ctx: RenderContext,
-        rect: CGRect,
+        rectPt: CGRect,
         phaseSeconds: Float,
         color: SIMD4<Float>? = nil,
         opacity: Float = 1.0,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        ctx.addMacSpinner(rect, phaseSeconds: phaseSeconds, color: color, opacity: opacity, clipPt: clipPt, layer: layer)
+        ctx.addMacSpinner(rectPt, phaseSeconds: phaseSeconds, color: color, opacity: opacity, clipPt: clipPt, layer: layer)
     }
 }

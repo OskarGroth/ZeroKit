@@ -1767,7 +1767,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let hudW = Float(ctx.atlas.measureWidth(text: hudStr, role: .monoMedium, sizePt: 10.5))
 
         // MARK: Top Navigation / Status Chrome
-        let gp = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
+        let gp = ctx.glassInk(.primary)
         let eraInfo = AppleUIEra.nearest(to: effEra)
 
         if isIOS1 || isIOS6 {
@@ -3225,7 +3225,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let p2 = CGPoint(x: bezBox.minX + CGFloat(iosVectorBezierP2.x) * bezBox.width, y: bezBox.minY + CGFloat(iosVectorBezierP2.y) * bezBox.height)
         ctx.addLine(from: p0, to: p1, widthPt: 1.25, color: ctx.palette.textMuted, dashPt: (5, 4, iosVectorTime * 16), clipPt: bezBox, layer: .baseChrome)
         ctx.addLine(from: p3, to: p2, widthPt: 1.25, color: ctx.palette.textMuted, dashPt: (5, 4, -iosVectorTime * 16), clipPt: bezBox, layer: .baseChrome)
-        ctx.addCubicBezier(from: p0, control1: p1, control2: p2, to: p3, segments: 28, widthPt: 3.0, color: SIMD4(0.98, 0.36, 0.72, 1.0), endColor: SIMD4(0.20, 0.80, 1.0, 1.0), glowRadiusPt: 3.5, clipPt: bezBox, layer: .baseChrome)
+        ctx.addCubicBezier(from: p0, control1: p1, control2: p2, to: p3, widthPt: 3.0, color: SIMD4(0.98, 0.36, 0.72, 1.0), endColor: SIMD4(0.20, 0.80, 1.0, 1.0), glowRadiusPt: 3.5, clipPt: bezBox, layer: .baseChrome)
         for pt in [p1, p2] {
             ctx.addRect(CGRect(x: pt.x - 9, y: pt.y - 9, width: 18, height: 18), radiusPt: 9, fill: ctx.palette.surface, border: ctx.palette.accent, borderWidthPt: 2.0, clipPt: bezBox, layer: .baseChrome)
         }
@@ -3258,8 +3258,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let expandedR = CGRect(x: glassRect.minX + 14, y: expTop, width: max(100, glassRect.width - 28), height: max(38, glassRect.maxY - expTop - 12))
         let morphed = iosVectorCardMorph.resolve(id: "ios_morph_card", targetRect: iosVectorMorphExpanded ? expandedR : compactR, targetRadiusPt: iosVectorMorphExpanded ? 18 : 13, reduceMotion: canvasView?.reduceMotion ?? false)
         ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, clipPt: glassRect, layer: .glassChrome)
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.hostIsLightMode)
-        ctx.drawText("MorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        let gPrim = ctx.glassInk(.primary)
+        ctx.drawText("MorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, ink: gPrim, clipPt: morphed.rect, layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "ios_vector_morph_card", actionID: "ios_vector_morph_toggle", rectPt: morphed.rect, clipRectPt: glassRect, zOrder: 52, role: .button, label: "Toggle Shared Morph"))
     }
 
@@ -3319,9 +3319,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let dragW = Float(ctx.atlas.measureWidth(text: "DRAG", role: .bold, sizePt: 10))
         if isFloatingModern {
             // High-contrast crisp glass cue on 2026 Liquid Glass metaball (4.5:1+ in BOTH Light & Dark!)
-            let gp = GlyphVibrancy.glassPrimary(isLightMode: ctx.hostIsLightMode)
-            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
-            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
+            let gp = ctx.glassInk(.primary)
+            ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, ink: gp, clipPt: fullStage, layer: .glassChrome)
+            ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, ink: gp, clipPt: fullStage, layer: .glassChrome)
         } else if isBlueOrbEra {
             // Crisp white embossed cue on deep royal-blue Aqua / iPhone OS 1 / iOS 6 metaball (5.0:1+ legible!)
             ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 7), pointSize: 16, role: .semibold, color: SIMD4(0, 0, 0, 0.58), clipPt: fullStage, layer: .glassChrome)

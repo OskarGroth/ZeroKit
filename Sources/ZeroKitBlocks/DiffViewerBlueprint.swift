@@ -792,8 +792,8 @@ public final class DiffViewerBlueprint {
         let pctLabel = "\(Int((zipT * 100).rounded()))%"
         let pctW = ctx.measureWidth(pctLabel, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
         let pctY = ctx.centeredTextOriginY(text: pctLabel, centerYPt: handleRect.midY + 11, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-        ctx.drawText(pctLabel, xPt: Float(handleRect.midX - pctW * 0.5), yPt: pctY, role: .monoMedium, sizePt: 9.5, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
+        let gPrim = ctx.glassInk(.primary)
+        ctx.drawText(pctLabel, xPt: Float(handleRect.midX - pctW * 0.5), yPt: pctY, role: .monoMedium, sizePt: 9.5, ink: gPrim, layer: .glassChrome)
         ctx.registerHit(HitRegion(id: "dv_zipper_handle", rectPt: handleRect, clipRectPt: stage, zOrder: 70, role: .slider, label: "Split to Unified Diff Zipper", value: "\(Int((zipT * 100).rounded()))%", isFocused: focusedID == "dv_zipper_handle", cursor: .resizeLeftRight))
     }
 

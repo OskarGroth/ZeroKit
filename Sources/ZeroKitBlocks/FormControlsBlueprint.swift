@@ -199,10 +199,12 @@ public final class FormControlsBlueprint {
         let outerR = ctx.themeRadius(metrics.cardCornerRadiusPt)
 
         // Adaptive card fill & ink when floating over behind-window WindowServer blur
-        let primaryText = transparentBackdrop ? ctx.adaptiveGlassVibrancy(primary: true).color : pal.textPrimary
-        let primaryVib: GlyphVibrancy = transparentBackdrop ? ctx.adaptiveGlassVibrancy(primary: true).vibrancy : .none
-        let secondaryText = transparentBackdrop ? ctx.adaptiveGlassVibrancy(primary: false).color : pal.textSecondary
-        let secondaryVib: GlyphVibrancy = transparentBackdrop ? ctx.adaptiveGlassVibrancy(primary: false).vibrancy : .none
+        let primaryInk = transparentBackdrop ? ctx.adaptiveGlassInk(.primary) : ctx.ink(.primary, on: .palette)
+        let secondaryInk = transparentBackdrop ? ctx.adaptiveGlassInk(.secondary) : ctx.ink(.secondary, on: .palette)
+        let primaryText = primaryInk.color
+        let primaryVib = primaryInk.vibrancy
+        let secondaryText = secondaryInk.color
+        let secondaryVib = secondaryInk.vibrancy
 
         let cardFill: SIMD4<Float> = {
             if transparentBackdrop {
@@ -786,7 +788,7 @@ public final class FormControlsBlueprint {
         _ = MacOSControls.drawSwitch(
             into: ctx,
             id: id,
-            rect: swRect,
+            rectPt: swRect,
             isOn: isOn,
             progress: springProgress,
             isFocused: focusedID == id,
@@ -833,7 +835,7 @@ public final class FormControlsBlueprint {
         _ = MacOSControls.drawSlider(
             into: ctx,
             id: id,
-            rect: sliderRect,
+            rectPt: sliderRect,
             value: t,
             label: title,
             isDragging: isDragging,
@@ -874,7 +876,7 @@ public final class FormControlsBlueprint {
         _ = MacOSControls.drawSegmentedControl(
             into: ctx,
             idPrefix: idPrefix,
-            rect: segR,
+            rectPt: segR,
             segments: options,
             selectedIndex: selectedIndex,
             idSeparator: ".",
@@ -910,9 +912,8 @@ public final class FormControlsBlueprint {
         return MacOSControls.drawPopUpButton(
             into: ctx,
             id: id,
-            rect: btnR,
+            rectPt: btnR,
             selectedTitle: selectedLabel,
-            isHovered: isHovered,
             isOpen: isPressed,
             isFocused: isFocused,
             clipPt: clipPt,
@@ -944,11 +945,10 @@ public final class FormControlsBlueprint {
         _ = MacOSControls.drawPushButton(
             into: ctx,
             id: id,
-            rect: btnR,
+            rectPt: btnR,
             title: title,
             symbol: symbol,
             style: macStyle,
-            isHovered: isHovered,
             isPressed: isPressed || ctx.pressedElementID == id,
             isFocused: isFocused,
             clipPt: clipPt,

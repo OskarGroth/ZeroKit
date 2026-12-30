@@ -134,19 +134,19 @@ final class UpstreamPolishTests: XCTestCase {
 
         // Frame 1: Draw all stateless MacOSControls including an `.overlay` popover switch + slider with active lift
         ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true, time: 0)
-        _ = MacOSControls.drawPushButton(into: ctx, id: "btn_ok", rect: CGRect(x: 20, y: 20, width: 96, height: 24), title: "Apply", style: .borderedProminent, isFocused: true)
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_base", rect: CGRect(x: 20, y: 60, width: 120, height: 28), isOn: true, isPressed: true, state: store, layer: .baseChrome)
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_popover", rect: CGRect(x: 20, y: 100, width: 120, height: 28), isOn: true, liftProgress: 0.9, isPressed: true, layer: .overlay)
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_menu", rect: CGRect(x: 20, y: 250, width: 120, height: 28), isOn: true, liftProgress: 0.85, isPressed: true, layer: .menuOverlay)
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_disabled", rect: CGRect(x: 20, y: 140, width: 120, height: 28), isOn: false, liftProgress: 1.0, isPressed: true, isEnabled: false, layer: .baseChrome)
+        _ = MacOSControls.drawPushButton(into: ctx, id: "btn_ok", rectPt: CGRect(x: 20, y: 20, width: 96, height: 24), title: "Apply", style: .borderedProminent, isFocused: true)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_base", rectPt: CGRect(x: 20, y: 60, width: 120, height: 28), isOn: true, isPressed: true, state: store, layer: .baseChrome)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_popover", rectPt: CGRect(x: 20, y: 100, width: 120, height: 28), isOn: true, liftProgress: 0.9, isPressed: true, layer: .overlay)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_menu", rectPt: CGRect(x: 20, y: 250, width: 120, height: 28), isOn: true, liftProgress: 0.85, isPressed: true, layer: .menuOverlay)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_disabled", rectPt: CGRect(x: 20, y: 140, width: 120, height: 28), isOn: false, liftProgress: 1.0, isPressed: true, isEnabled: false, layer: .baseChrome)
         _ = MacOSControls.drawCheckbox(into: ctx, id: "chk_1", origin: CGPoint(x: 20, y: 180), label: "Enable HDR", state: .on, isFocused: true)
         _ = MacOSControls.drawRadioButton(into: ctx, id: "rad_1", origin: CGPoint(x: 20, y: 210), label: "Auto", isSelected: true, groupID: "mode")
-        _ = MacOSControls.drawSegmentedControl(into: ctx, idPrefix: "seg", rect: CGRect(x: 180, y: 20, width: 200, height: 24), segments: ["One", "Two", "Three"], selectedIndex: 1)
-        _ = MacOSControls.drawSlider(into: ctx, id: "sld_popover", rect: CGRect(x: 180, y: 64, width: 200, height: 16), value: 0.6, isDragging: true, isFocused: true, layer: .overlay)
-        _ = MacOSControls.drawPopUpButton(into: ctx, id: "pop_1", rect: CGRect(x: 180, y: 100, width: 150, height: 24), selectedTitle: "Display P3", isOpen: true, isFocused: true)
+        _ = MacOSControls.drawSegmentedControl(into: ctx, idPrefix: "seg", rectPt: CGRect(x: 180, y: 20, width: 200, height: 24), segments: ["One", "Two", "Three"], selectedIndex: 1)
+        _ = MacOSControls.drawSlider(into: ctx, id: "sld_popover", rectPt: CGRect(x: 180, y: 64, width: 200, height: 16), value: 0.6, isDragging: true, isFocused: true, layer: .overlay)
+        _ = MacOSControls.drawPopUpButton(into: ctx, id: "pop_1", rectPt: CGRect(x: 180, y: 100, width: 150, height: 24), selectedTitle: "Display P3", isOpen: true, isFocused: true)
         _ = MacOSControls.drawStepper(into: ctx, idPrefix: "stp", origin: CGPoint(x: 180, y: 140), label: "Count", isEnabled: false)
-        MacOSControls.drawProgressBar(into: ctx, rect: CGRect(x: 180, y: 182, width: 160, height: 12), progress: 0.65)
-        MacOSControls.drawSpinner(into: ctx, rect: CGRect(x: 360, y: 180, width: 16, height: 16), phaseSeconds: 0.25)
+        MacOSControls.drawProgressBar(into: ctx, rectPt: CGRect(x: 180, y: 182, width: 160, height: 12), progress: 0.65)
+        MacOSControls.drawSpinner(into: ctx, rectPt: CGRect(x: 360, y: 180, width: 16, height: 16), phaseSeconds: 0.25)
         let scene = ctx.finishScene()
 
         // Hit regions registered cleanly with proper roles, focus, expansion, & enabled flags
@@ -201,7 +201,7 @@ final class UpstreamPolishTests: XCTestCase {
         ctx.clearColor = SIMD4(0.0, 0.1, 0.9, 1.0) // vivid blue sceneTex behind popover
         ctx.addRect(CGRect(x: 0, y: 0, width: 160, height: 100), fill: SIMD4(0.0, 0.1, 0.9, 1.0), layer: .baseChrome)
         ctx.addRect(CGRect(x: 20, y: 16, width: 120, height: 68), radiusPt: 12, fill: SIMD4(0.95, 0.15, 0.10, 1.0), layer: .overlay) // red popover surface
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_ov_px", rect: CGRect(x: 50, y: 36, width: 54, height: 24), isOn: false, liftProgress: 1.0, isPressed: true, layer: .overlay)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_ov_px", rectPt: CGRect(x: 50, y: 36, width: 54, height: 24), isOn: false, liftProgress: 1.0, isPressed: true, layer: .overlay)
         let ovScene = ctx.finishScene()
         let (ovImg, _) = try comp.encodeOffscreen(scene: ovScene)
         // Sample center of lifted switch thumb on red popover (encodeOffscreen produces BGRA8 bytes):
@@ -216,7 +216,7 @@ final class UpstreamPolishTests: XCTestCase {
         // Verify `.promotedCard` routes its lifted lens to `.glassChrome` when `compositePromotedCardIntoBlurPyramid == true`
         ctx.beginFrame(viewportPt: ovVP, scale: 2.0, isLightMode: true, time: 0)
         ctx.compositePromotedCardIntoBlurPyramid = true
-        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_promo", rect: CGRect(x: 50, y: 36, width: 54, height: 24), isOn: true, liftProgress: 1.0, isPressed: true, layer: .promotedCard)
+        _ = MacOSControls.drawSwitch(into: ctx, id: "sw_promo", rectPt: CGRect(x: 50, y: 36, width: 54, height: 24), isOn: true, liftProgress: 1.0, isPressed: true, layer: .promotedCard)
         let promoScene = ctx.finishScene()
         let promoGlassLenses = promoScene.layerUI[RenderLayer.glassChrome.rawValue].filter { Int($0.params0.z.rounded()) == 7 }
         XCTAssertEqual(promoGlassLenses.count, 1, ".promotedCard switch with compositePromotedCardIntoBlurPyramid must route LiftLayer lens to .glassChrome")
