@@ -1543,7 +1543,7 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             fitAll(animated: false)
         }
 
-        let isLight = ctx.isLightMode
+        let isLight = ctx.palette.isLight
         let z = CGFloat(camera.zoom)
         if !(gpuBackdropEnabled && gpuBackdropReady) {
             let canvasBg = isLight ? SIMD4<Float>(0.965, 0.968, 0.978, 1.0) : SIMD4<Float>(0.075, 0.082, 0.098, 1.0)

@@ -53,7 +53,7 @@ public final class FloatingSidebar {
         switch surface {
         case .sidebarGlass:
             let targetLayer = layer ?? .glassChrome
-            ctx.addSoftShadow(panelRect, radiusPt: r, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.12 : 0.30), opacity: opacity, occluderOpaque: true, layer: targetLayer)
+            ctx.addSoftShadow(panelRect, radiusPt: r, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.30), opacity: opacity, occluderOpaque: true, layer: targetLayer)
             ctx.addAppleWindowMaterial(
                 panelRect,
                 radiusPt: r,
@@ -132,14 +132,14 @@ public final class FloatingSidebar {
             case .accent:
                 selFill = pal.accent
             case .subtleGlass:
-                selFill = ctx.isLightMode
+                selFill = pal.isLight
                     ? SIMD4<Float>(0, 0, 0, 0.085 * opacity)
                     : SIMD4<Float>(1, 1, 1, 0.13 * opacity)
             }
             ctx.addRect(rect, radiusPt: rowR, fill: selFill, opacity: selectionStyle == .accent ? opacity : 1.0, clipPt: clipPt, layer: layer)
         } else if !isSelected && isHovered {
             let hoverFill = (layer == .glassChrome)
-                ? (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.045 * opacity) : SIMD4<Float>(1, 1, 1, 0.06 * opacity))
+                ? (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.045 * opacity) : SIMD4<Float>(1, 1, 1, 0.06 * opacity))
                 : pal.surfaceElevated
             ctx.addRect(rect, radiusPt: rowR, fill: hoverFill, clipPt: clipPt, layer: layer)
         }
@@ -301,7 +301,7 @@ public final class FloatingSidebar {
         }
         if let target = selectedRowRect {
             let morphed = morph.resolve(id: "sidebar_active_pill", targetRect: target, targetRadiusPt: 10, reduceMotion: reduceMotion)
-            let pillFill = ctx.isLightMode
+            let pillFill = ctx.palette.isLight
                 ? SIMD4<Float>(0, 0, 0, 0.085 * opacity)
                 : SIMD4<Float>(1, 1, 1, 0.13 * opacity)
             ctx.addRect(morphed.rect, radiusPt: morphed.radiusPt, fill: pillFill, clipPt: panelRect, layer: .glassChrome)

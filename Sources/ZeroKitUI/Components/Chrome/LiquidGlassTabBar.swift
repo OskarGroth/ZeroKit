@@ -57,7 +57,7 @@ public final class LiquidGlassTabBar {
         let segH: CGFloat = barH - inset * 2
         let segR: Float = Float(segH * 0.5)
         let padX: CGFloat = 14
-        let isLight = ctx.isLightMode
+        let isLight = ctx.palette.isLight
         let isKey = ctx.isWindowKey
         let isFlatChrome = !isKey || ctx.reduceTransparency
 

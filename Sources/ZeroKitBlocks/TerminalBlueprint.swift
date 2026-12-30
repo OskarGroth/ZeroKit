@@ -787,10 +787,10 @@ public final class TerminalBlueprint {
             rx = r.minX - 5
         }
 
-        // 2. Pure-Metal Terminal Canvas
+        // 2. Pure-Metal Terminal Canvas (adapts cleanly to Light Mode & Light historical eras like classic macOS Terminal.app!)
         let termRect = CGRect(x: rect.minX + pad, y: barRect.maxY + 10, width: max(200, rect.width - pad * 2), height: max(140, rect.maxY - barRect.maxY - 22))
         lastGridRect = termRect
-        let termBg = pal.isLight ? SIMD4<Float>(0.09, 0.10, 0.12, 1.0) : SIMD4<Float>(0.055, 0.060, 0.075, 1.0)
+        let termBg = pal.isLight ? pal.surface : SIMD4<Float>(0.055, 0.060, 0.075, 1.0)
         ctx.addRect(termRect, radiusPt: ctx.themeRadius(12), fill: termBg, border: pal.borderStrong, borderWidthPt: 0.75, clipPt: rect, layer: .baseChrome)
         ctx.registerHit(HitRegion(id: "term_canvas", rectPt: termRect, clipRectPt: rect, zOrder: 20, role: .textArea, label: "Pure-Metal VT100 Terminal", isFocused: focusedID == "term_canvas", cursor: .iBeam))
 
@@ -807,7 +807,7 @@ public final class TerminalBlueprint {
             emulator.resize(cols: fitCols, rows: fitRows)
         }
 
-        let totalH = Float(snap.lines.count) * lineH + 10
+        let totalH = Float(snap.lines.count) * lineH + (snap.scrollbackCount > 0 ? 10 : 0)
         scroll.updateExtents(content: totalH, viewport: Float(gridClip.height))
         if isAutoFollow {
             scroll.offset = max(0, totalH - Float(gridClip.height))
@@ -872,15 +872,27 @@ public final class TerminalBlueprint {
                         c += 1
                         continue
                     }
-                    let fg = cell.inverse ? termBg : cell.fg
-                    let alpha: Float = cell.dim ? 0.58 : 1.0
+                    let resolvedFg: (ZeroKitTerminalCell) -> SIMD4<Float> = { cell in
+                        if cell.inverse { return termBg }
+                        if !pal.isLight { return cell.fg }
+                        if cell.fg == ZeroKitTerminalCell.defaultFg { return pal.textPrimary }
+                        // Deepen bright dark-theme ANSI hues for crisp WCAG contrast on Light Mode / Light-Era paper
+                        let lum = 0.2126 * cell.fg.x + 0.7152 * cell.fg.y + 0.0722 * cell.fg.z
+                        if lum > 0.42 {
+                            let scale = max(0.32, 0.36 / max(lum, 0.01))
+                            return SIMD4<Float>(cell.fg.x * scale, cell.fg.y * scale, cell.fg.z * scale, cell.fg.w)
+                        }
+                        return cell.fg
+                    }
+                    let fg = resolvedFg(cell)
+                    let alpha: Float = cell.dim ? (pal.isLight ? 0.64 : 0.58) : 1.0
                     let role: FontRole = cell.bold ? .monoMedium : .mono
                     var runStr = cell.char
                     let startCol = c
                     c += 1
                     while c < row.count {
                         let nc = row[c]
-                        let nfg = nc.inverse ? termBg : nc.fg
+                        let nfg = resolvedFg(nc)
                         let nRole: FontRole = nc.bold ? .monoMedium : .mono
                         if nfg == fg && nc.dim == cell.dim && nRole == role && nc.underline == cell.underline {
                             runStr += nc.char

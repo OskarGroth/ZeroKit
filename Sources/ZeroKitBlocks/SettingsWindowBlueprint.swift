@@ -193,7 +193,7 @@ public final class SettingsWindowBlueprint {
             let barR = ctx.themeRadius(12)
             ctx.addSoftShadow(barRect, radiusPt: barR, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, pal.isLight ? 0.10 : 0.28), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(barRect, radiusPt: barR, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let gSec = GlyphVibrancy.glassSecondary(isLightMode: pal.isLight)
             let count = Category.allCases.count
             let segW = max(44, (barRect.width - 12) / CGFloat(count))
             for (idx, cat) in Category.allCases.enumerated() {

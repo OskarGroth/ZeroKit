@@ -228,11 +228,11 @@ public final class SplitView {
         ctx.addRect(orb3, radiusPt: 56, fill: SIMD4(min(1, 0.56 * con), min(1, 0.40 * exp), min(1, 0.98 * con), 0.72), clipPt: trail, layer: .baseChrome)
 
         let pill = CGRect(x: trail.midX - 110, y: trail.midY - 26, width: 220, height: 52)
-        ctx.addSoftShadow(pill, radiusPt: 26, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.10 : 0.30), occluderOpaque: true, clipPt: trail, layer: .glassChrome)
+        ctx.addSoftShadow(pill, radiusPt: 26, sigmaPt: 14, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.10 : 0.30), occluderOpaque: true, clipPt: trail, layer: .glassChrome)
         ctx.addLiquidGlass(pill, radiusPt: 26, strength: max(0.2, state.glassFrost), clipPt: trail, layer: .glassChrome)
         let status = history.canUndo ? "Undo: \(history.undoLabel ?? "")" : "Drag sliders · ⌘Z to undo"
         let sw = ctx.atlas.measureWidth(text: status, role: .medium, sizePt: 12)
-        let lbl = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        let lbl = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
         let statusY = ctx.centeredTextOriginY(centerYPt: pill.midY, role: .medium, sizePt: 12, applyTextScale: false)
         ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: statusY, role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
     }

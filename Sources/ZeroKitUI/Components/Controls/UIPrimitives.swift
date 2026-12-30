@@ -50,7 +50,7 @@ public extension RenderContext {
                 radiusPt: multiline ? 14 : Float(rect.height * 0.5),
                 sigmaPt: 10,
                 offsetYPt: 4,
-                color: SIMD4<Float>(0, 0, 0, isLightMode ? 0.08 : 0.24),
+                color: SIMD4<Float>(0, 0, 0, palette.isLight ? 0.08 : 0.24),
                 occluderOpaque: true,
                 clipPt: clipPt,
                 layer: targetLayer
@@ -162,7 +162,7 @@ public extension RenderContext {
             }
 
             // 3. Draw visible lines (supporting optional inverted selection text from RenderStyleTransform)
-            let glassInk = useGlass ? GlyphVibrancy.glassPrimary(isLightMode: isLightMode) : (color: palette.textPrimary, vibrancy: GlyphVibrancy.none)
+            let glassInk = useGlass ? GlyphVibrancy.glassPrimary(isLightMode: palette.isLight) : (color: palette.textPrimary, vibrancy: GlyphVibrancy.none)
             for line in layout.lines {
                 let y = Float(innerRect.minY) + line.yPt - state.scrollY
                 if y + line.heightPt < Float(innerRect.minY) - 8 || y > Float(innerRect.maxY) + 8 { continue }

@@ -211,8 +211,8 @@ public final class CommandPalette {
             if let popoverContent {
                 popoverContent(ctx, popRect)
             } else {
-                let label = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                let subLabel = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+                let label = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+                let subLabel = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
                 if !popoverTitle.isEmpty {
                     ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, color: label.color, layer: .overlay, vibrancy: label.vibrancy)
                 }
@@ -237,8 +237,8 @@ public final class CommandPalette {
             ctx.addSoftShadow(rect, radiusPt: 18, sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true, layer: .overlay)
             ctx.addLiquidGlass(rect, radiusPt: 18, opacity: p, layer: .overlay)
 
-            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
             ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + headerH * 0.5), pointSize: 14, role: .medium, color: gSec.color, layer: .overlay, vibrancy: gSec.vibrancy)
             let qText = query.isEmpty ? "Type a command..." : query
             let qTextY = ctx.centeredTextOriginY(centerYPt: rect.minY + headerH * 0.5, role: .regular, sizePt: 15, applyTextScale: false)
