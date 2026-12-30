@@ -245,5 +245,59 @@ public final class ZeroKitIOSTextFieldGroupDelegate: ZeroKitIOSMarkedTextInputDe
         )
         return geom.layout.utf16Offset(atLocalPoint: localPt, atlas: atlas)
     }
+
+    public func selectionRectsInViewPt(forUTF16Range range: NSRange) -> [CGRect] {
+        selectionFragmentsInViewPt(forUTF16Range: range).map(\.rect)
+    }
+
+    public func selectionFragmentsInViewPt(forUTF16Range range: NSRange) -> [ZeroKitIOSTextSelectionFragment] {
+        guard let id = group.focusedFieldID,
+              let geom = group.renderedGeometry(for: id),
+              let ed = group.editorState(for: id),
+              let atlas = canvasView?.compositor.atlas else {
+            return []
+        }
+        let safe = zkSafeScalarRange(range, in: ed.text)
+        guard safe.length > 0 else { return [] }
+        let selStart = safe.location
+        let selEnd = safe.location + safe.length
+        let padX: CGFloat = 10
+        let padY: CGFloat = (group.focusedDescriptor?.multiline == true)
+            ? 8
+            : max(2, (geom.rectPt.height - CGFloat(geom.layout.lineHeightPt)) * 0.5)
+        let layout = geom.layout
+        var fragments: [ZeroKitIOSTextSelectionFragment] = []
+
+        for line in layout.lines {
+            let lineLo = line.utf16Range.lowerBound
+            let lineHi = line.utf16Range.upperBound
+            let overlapLo = max(selStart, lineLo)
+            let overlapHi = min(selEnd, lineHi)
+            let includesLineBreak = (selStart <= lineHi && selEnd > lineHi)
+            guard overlapLo < overlapHi || includesLineBreak else { continue }
+            let localStart = max(0, overlapLo - lineLo)
+            let localEnd = max(localStart, overlapHi - lineLo)
+            let x0 = atlas.xOffset(in: line.text, utf16Index: localStart, role: layout.role, sizePt: layout.fontSizePt)
+            var x1 = atlas.xOffset(in: line.text, utf16Index: localEnd, role: layout.role, sizePt: layout.fontSizePt)
+            if includesLineBreak {
+                x1 = max(x1, x0 + 6)
+            }
+            let rawRect = CGRect(
+                x: geom.rectPt.minX + padX + x0 - CGFloat(ed.scrollX),
+                y: geom.rectPt.minY + padY + CGFloat(line.yPt - ed.scrollY),
+                width: max(2, x1 - x0),
+                height: max(12, CGFloat(line.heightPt))
+            )
+            let clipped = rawRect.intersection(geom.rectPt)
+            guard !clipped.isNull && !clipped.isEmpty else { continue }
+            fragments.append(ZeroKitIOSTextSelectionFragment(
+                rect: clipped,
+                isRTL: false,
+                containsStart: selStart >= lineLo && selStart <= lineHi,
+                containsEnd: selEnd >= lineLo && selEnd <= lineHi
+            ))
+        }
+        return fragments
+    }
 }
 #endif

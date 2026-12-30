@@ -50,6 +50,8 @@ public protocol ZeroKitIOSPageController: AnyObject {
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool)
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
+    func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize)
+    func handleModalOutsideTap(at pointPt: CGPoint) -> Bool
     var modalMinZOrder: Int? { get }
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { get }
     func handleHover(id: String?, pointerPt: CGPoint?)
@@ -75,6 +77,8 @@ public extension ZeroKitIOSPageController {
     }
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool { false }
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
+    func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {}
+    func handleModalOutsideTap(at pointPt: CGPoint) -> Bool { false }
     var modalMinZOrder: Int? { nil }
     var textInputDelegate: ZeroKitIOSTextInputDelegate? { nil }
     func handleHover(id: String?, pointerPt: CGPoint?) {}
@@ -366,7 +370,13 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     // MARK: - UIKeyInput (Native iOS Software & Hardware Keyboard Bridge)
 
-    public override var canBecomeFirstResponder: Bool { controller?.textInputDelegate != nil }
+    /// Allows hardware keyboard navigation (`Tab`, arrows, `Return`/`Space`) even on non-editing scenes,
+    /// while returning an empty `inputView` when no `textInputDelegate` is active so the software keyboard stays hidden.
+    public override var canBecomeFirstResponder: Bool { controller != nil }
+    private lazy var emptyKeyboardInputView = UIView(frame: .zero)
+    public override var inputView: UIView? {
+        controller?.textInputDelegate == nil ? emptyKeyboardInputView : nil
+    }
     public var hasText: Bool { controller?.textInputDelegate?.hasText ?? false }
     public var keyboardType: UIKeyboardType {
         get { controller?.textInputDelegate?.keyboardType ?? .default }
@@ -454,6 +464,24 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var sceneGeneration: UInt64 = 0
     private var isBackgrounded: Bool = false
     private var isAppActive: Bool = true
+    private var consecutiveCommandBufferErrors: Int = 0
+    private var lastIndirectScrollTranslation: CGPoint = .zero
+    private var directScrollTouchID: ObjectIdentifier? = nil
+    private var lastDirectScrollPt: CGPoint = .zero
+
+    /// App-extension-safe lookup of initial `UIApplication.State` without hard-crashing in `.appex` targets.
+    private static func currentAppLifecycleState() -> (isBackgrounded: Bool, isActive: Bool) {
+        if Bundle.main.bundleURL.pathExtension == "appex" {
+            return (false, true)
+        }
+        let sharedSel = NSSelectorFromString("sharedApplication")
+        guard UIApplication.responds(to: sharedSel),
+              let app = UIApplication.perform(sharedSel)?.takeUnretainedValue() as? UIApplication else {
+            return (false, true)
+        }
+        let st = app.applicationState
+        return (st == .background, st != .background && st != .inactive)
+    }
 
     /// Shared GPU pool (`GlyphAtlas`, `MTLCommandQueue`, compiled PSOs, and shared `TexturePool`) backing this canvas.
     public var sharedPool: CompositorSharedResources { compositor.resources }
@@ -506,11 +534,23 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(handleIOSAccessibilityChange), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-        let appState = UIApplication.shared.applicationState
-        isBackgrounded = (appState == .background)
-        isAppActive = (appState != .background && appState != .inactive)
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePowerStateChange), name: .NSProcessInfoPowerStateDidChange, object: nil)
+        let lifecycle = Self.currentAppLifecycleState()
+        isBackgrounded = lifecycle.isBackgrounded
+        isAppActive = lifecycle.isActive
+
+        compositor.onCommandBufferError = { [weak self] submissionID, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.controller != nil, self.isAppActive, !self.isBackgrounded else { return }
+                guard self.compositor.lastMetrics.submissionID == submissionID else { return }
+                guard self.consecutiveCommandBufferErrors < 3 else { return }
+                self.consecutiveCommandBufferErrors += 1
+                self.requestRender(immediateWake: true)
+            }
+        }
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
         pinch.delegate = self
@@ -519,6 +559,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         pinch.delaysTouchesEnded = false
         addGestureRecognizer(pinch)
         pinchRecognizer = pinch
+
+        let indirectScroll = UIPanGestureRecognizer(target: self, action: #selector(onIndirectScroll(_:)))
+        indirectScroll.allowedScrollTypesMask = .all
+        indirectScroll.allowedTouchTypes = []
+        indirectScroll.cancelsTouchesInView = false
+        addGestureRecognizer(indirectScroll)
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(onHover(_:)))
         addGestureRecognizer(hover)
@@ -584,7 +630,6 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         case .ended, .cancelled, .failed:
             if hoveredElementID != nil || lastHoverPt != nil {
                 hoveredElementID = nil
-                focusedElementID = nil
                 lastHoverPt = nil
                 controller?.handleHover(id: nil, pointerPt: nil)
                 requestRender(immediateWake: true)
@@ -617,14 +662,53 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         idleReclaimWorkItem?.cancel()
         idleReclaimWorkItem = nil
         compositor.enterIdleMemoryReclaim()
+        compositor.resources.suspendGPUWork()
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        isBackgrounded = false
+        compositor.resources.resumeGPUWork()
+        if window != nil {
+            setupDisplayLinkIfNeeded()
+            if isAppActive {
+                requestRender(immediateWake: true)
+            }
+        }
     }
 
     @objc private func handleAppDidBecomeActive() {
         isAppActive = true
         isBackgrounded = false
+        compositor.resources.resumeGPUWork()
         if window != nil {
             setupDisplayLinkIfNeeded()
             requestRender(immediateWake: true)
+        }
+    }
+
+    @objc private func handlePowerStateChange() {
+        displayLink?.preferredFrameRateRange = Self.preferredDisplayLinkRange()
+    }
+
+    @objc private func onIndirectScroll(_ gr: UIPanGestureRecognizer) {
+        let trans = gr.translation(in: self)
+        switch gr.state {
+        case .began:
+            lastIndirectScrollTranslation = trans
+        case .changed:
+            let dx = Float(trans.x - lastIndirectScrollTranslation.x)
+            let dy = Float(trans.y - lastIndirectScrollTranslation.y)
+            lastIndirectScrollTranslation = trans
+            if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                controller?.handleScroll(deltaX: -dx, deltaY: -dy, isGestureActive: true, isGestureEnded: false, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                requestRender(immediateWake: true)
+            }
+        case .ended, .cancelled, .failed:
+            lastIndirectScrollTranslation = .zero
+            controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+            requestRender(immediateWake: true)
+        default:
+            break
         }
     }
 
@@ -655,7 +739,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         requestRender(immediateWake: true)
     }
 
-    private func syncAppearanceFromTraitCollection() {
+    internal func syncAppearanceFromTraitCollection() {
         guard followSystemAppearance else { return }
         let light = (traitCollection.userInterfaceStyle == .light)
         if light != isLightMode {
@@ -856,6 +940,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             return false
         }
         // Only publish `lastScene` and invalidate AX after GPU submission succeeds, preventing ghost-click desync.
+        consecutiveCommandBufferErrors = 0
         lastScene = scene
         sceneGeneration &+= 1
         cachedAXElements = nil
@@ -889,6 +974,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             if originZ < mz {
                 if tr.claimed {
                     controller?.handleTouchEnded(id: tid, pointPt: tr.currentPt, time: timestamp, cancelled: true)
+                } else if directScrollTouchID == tid {
+                    directScrollTouchID = nil
+                    controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
                 }
                 cancelledIDs.append(tid)
             }
@@ -1001,14 +1089,23 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         focusedElementID = nil
+        if !isFirstResponder && controller != nil && controller?.textInputDelegate == nil {
+            _ = becomeFirstResponder()
+        }
         reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         let minZ = controller?.modalMinZOrder
         for touch in touches {
             let tid = ObjectIdentifier(touch)
             let pt = touch.location(in: self)
             let hit = lastScene?.hitTest(pointPt: pt, minZOrder: minZ)
-            let allowsRawTouch = (minZ == nil) || (hit != nil)
-            let claimed = allowsRawTouch ? (controller?.handleTouchBegan(id: tid, pointPt: pt, time: touch.timestamp) ?? false) : false
+            let claimed: Bool
+            if minZ != nil && hit == nil {
+                // Allow tapping a modal scrim to dismiss OverlayManager modals while isolating background controls.
+                _ = controller?.handleModalOutsideTap(at: pt)
+                claimed = false
+            } else {
+                claimed = controller?.handleTouchBegan(id: tid, pointPt: pt, time: touch.timestamp) ?? false
+            }
             trackedTouches[tid] = TrackedTouch(
                 downPt: pt,
                 currentPt: pt,
@@ -1031,6 +1128,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let tid = ObjectIdentifier(touch)
             guard var tr = trackedTouches[tid] else { continue }
             let pt = touch.location(in: self)
+            let prevPt = tr.currentPt
             tr.currentPt = pt
             if hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) > 8 {
                 tr.pressedID = nil
@@ -1043,6 +1141,19 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             }
             if tr.claimed {
                 controller?.handleTouchMoved(id: tid, pointPt: pt, time: touch.timestamp)
+            } else if tr.tapDisqualified, !isPinchActive, tr.modalMinZOrderAtBegan == nil, controller?.modalMinZOrder == nil, trackedTouches.count == 1 {
+                if directScrollTouchID == nil {
+                    directScrollTouchID = tid
+                    lastDirectScrollPt = prevPt
+                }
+                if directScrollTouchID == tid {
+                    let dx = Float(lastDirectScrollPt.x - pt.x)
+                    let dy = Float(lastDirectScrollPt.y - pt.y)
+                    lastDirectScrollPt = pt
+                    if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                        controller?.handleScroll(deltaX: dx, deltaY: dy, isGestureActive: true, isGestureEnded: false, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                    }
+                }
             }
         }
         requestRender(immediateWake: true)
@@ -1057,6 +1168,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let wasTap = hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) <= 8
             if tr.claimed {
                 controller?.handleTouchEnded(id: tid, pointPt: pt, time: touch.timestamp, cancelled: false)
+            } else if directScrollTouchID == tid {
+                directScrollTouchID = nil
+                controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
             }
             if !tr.tapDisqualified, !isPinchActive, wasTap, let id = tr.pressedID {
                 let minZ = controller?.modalMinZOrder
@@ -1081,6 +1195,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             let pt = touch.location(in: self)
             if tr.claimed {
                 controller?.handleTouchEnded(id: tid, pointPt: pt, time: touch.timestamp, cancelled: true)
+            } else if directScrollTouchID == tid {
+                directScrollTouchID = nil
+                controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
             }
             if tid == primaryTouchID {
                 primaryTouchID = trackedTouches.keys.first
@@ -1366,6 +1483,9 @@ public struct ZeroKitIOSCanvasRepresentable: UIViewRepresentable {
         if let light = isLightMode {
             canvas.followSystemAppearance = false
             canvas.isLightMode = light
+        } else if !canvas.followSystemAppearance {
+            canvas.followSystemAppearance = true
+            canvas.syncAppearanceFromTraitCollection()
         }
         canvas.requestRender()
     }

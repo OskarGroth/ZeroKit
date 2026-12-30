@@ -1,0 +1,176 @@
+#if os(iOS)
+import CoreGraphics
+import Foundation
+import Metal
+import SwiftUI
+import UIKit
+import XCTest
+@testable import ZeroKitCore
+@testable import ZeroKitIOS
+
+@MainActor
+final class ZeroKitIOSTests: XCTestCase {
+    private final class MockSceneController: ZeroKitSceneController {
+        var pointerDownPoints: [CGPoint] = []
+        var scrollDeltas: [(Float, Float, Bool)] = []
+        var modalZ: Int? = nil
+
+        var modalMinZOrder: Int? { modalZ }
+
+        func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+
+        func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
+            ctx.registerHit(HitRegion(
+                id: "btn_1",
+                rectPt: CGRect(x: 20, y: 20, width: 120, height: 44),
+                zOrder: 10,
+                role: .button,
+                label: "Action"
+            ))
+        }
+
+        func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+
+        func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+            pointerDownPoints.append(pointPt)
+            return false
+        }
+
+        func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+            scrollDeltas.append((deltaX, deltaY, isGestureEnded))
+        }
+    }
+
+    private final class SpyInputDelegate: NSObject, UITextInputDelegate {
+        var textWillChangeCount = 0
+        var textDidChangeCount = 0
+        var selectionWillChangeCount = 0
+        var selectionDidChangeCount = 0
+
+        func selectionWillChange(_ textInput: (any UITextInput)?) { selectionWillChangeCount += 1 }
+        func selectionDidChange(_ textInput: (any UITextInput)?) { selectionDidChangeCount += 1 }
+        func textWillChange(_ textInput: (any UITextInput)?) { textWillChangeCount += 1 }
+        func textDidChange(_ textInput: (any UITextInput)?) { textDidChangeCount += 1 }
+        @available(iOS 18.4, *)
+        func conversationContext(_ context: UIConversationContext?, didChange textInput: (any UITextInput)?) {}
+    }
+
+    func testLifecycleGPUSuspensionAndForegroundResume() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), sharedPool: pool)
+        let texPool = canvas.sharedTexturePool
+
+        XCTAssertFalse(texPool.isGPUWorkSuspended)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertTrue(texPool.isGPUWorkSuspended, "Entering background must suspend shared TexturePool GPU submissions")
+
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertFalse(texPool.isGPUWorkSuspended, "willEnterForeground must resume shared TexturePool GPU submissions")
+    }
+
+    func testNonEditingKeyboardFocusModalDismissAndStaticAXScroll() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), sharedPool: pool)
+        let sc = MockSceneController()
+        canvas.setSceneController(sc)
+
+        // Hardware keyboard navigation focus works without a textInputDelegate, and keeps software keyboard hidden
+        XCTAssertTrue(canvas.canBecomeFirstResponder)
+        XCTAssertNotNil(canvas.inputView, "Non-editing canvas must supply an empty inputView so software keyboard stays hidden")
+
+        // Static scene without currentScrollOffsetPt() must report false to VoiceOver accessibilityScroll
+        XCTAssertFalse(canvas.accessibilityScroll(.down), "Static scene must not falsely report VoiceOver scroll success")
+
+        // Modal outside-tap route reaches sceneController.handlePointerDown so OverlayManager can dismiss modals
+        sc.modalZ = 100
+        let adapter = try XCTUnwrap(canvas.controller as? ZeroKitIOSSceneControllerAdapter)
+        _ = adapter.handleModalOutsideTap(at: CGPoint(x: 10, y: 10))
+        XCTAssertEqual(sc.pointerDownPoints.count, 1)
+
+        // Scroll forwarding reaches cross-platform scene controller
+        adapter.handleScroll(deltaX: 0, deltaY: 42, isGestureActive: true, isGestureEnded: false, isMomentum: false, isDiscrete: false, viewportPt: canvas.bounds.size)
+        XCTAssertEqual(sc.scrollDeltas.count, 1)
+        XCTAssertEqual(sc.scrollDeltas[0].1, 42, accuracy: 0.01)
+    }
+
+    func testTextInputCharacterRangeVerticalNavMultilineSelectionAndSecureIME() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), sharedPool: pool)
+
+        let group = TextFieldGroup()
+        let notesText = "Hello 🚀\nSecond line\nThird line"
+        group.register(TextFieldDescriptor(id: "notes", label: "Notes", placeholder: "Notes", multiline: true), initialText: notesText)
+        group.register(TextFieldDescriptor(id: "pin", label: "PIN", placeholder: "PIN", isSecure: true))
+        group.focus("notes")
+
+        // Lay out the multiline field so layout.lines + renderedGeometry are populated
+        let layout = TextEditorLayout.compute(
+            text: notesText,
+            atlas: canvas.compositor.atlas,
+            role: .regular,
+            fontSizePt: 15,
+            lineHeightPt: 20,
+            maxWidthPt: 240,
+            multiline: true
+        )
+        group.recordRenderedLayout(id: "notes", rectPt: CGRect(x: 20, y: 40, width: 260, height: 120), layout: layout)
+
+        let bridge = ZeroKitIOSTextFieldGroupDelegate(group: group, canvasView: canvas)
+        final class TextHostCtrl: ZeroKitIOSPageController {
+            let delegate: ZeroKitIOSTextInputDelegate
+            init(delegate: ZeroKitIOSTextInputDelegate) { self.delegate = delegate }
+            var textInputDelegate: ZeroKitIOSTextInputDelegate? { delegate }
+            func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {}
+            func handleTap(id: String, pointPt: CGPoint) {}
+        }
+        let hostCtrl = TextHostCtrl(delegate: bridge)
+        canvas.controller = hostCtrl
+
+        // 1. Editing canvas returns nil inputView so UIKit presents the normal software keyboard
+        XCTAssertNil(canvas.inputView)
+
+        // 2. characterRange(at:) returns non-empty enclosing composed-character range (including 2-unit emoji)
+        let emojiCaret = bridge.caretRectInViewPt(forUTF16Offset: 6) // start of 🚀
+        let charRange = try XCTUnwrap(canvas.characterRange(at: CGPoint(x: emojiCaret.minX + 1, y: emojiCaret.midY)) as? ZeroKitIOSTextRange)
+        XCTAssertGreaterThan(charRange.nsRange.length, 0, "characterRange(at:) must return an enclosing non-empty composed range")
+
+        // 3. Vertical navigation moves to line 2 instead of shifting horizontally by 1 UTF-16 unit
+        let startPos = ZeroKitIOSTextPosition(offset: 1)
+        let downPos = try XCTUnwrap(canvas.position(from: startPos, in: .down, offset: 1) as? ZeroKitIOSTextPosition)
+        XCTAssertGreaterThan(downPos.offset, 8, "Moving .down 1 line must jump past the first line newline")
+
+        // 4. Multiline selectionRects(for:) emits per-line rectangles (one per visual line)
+        let multiRange = ZeroKitIOSTextRange(location: 2, length: 20)
+        let selRects = canvas.selectionRects(for: multiRange)
+        XCTAssertGreaterThanOrEqual(selRects.count, 2, "Multiline selection must emit distinct per-line rects")
+        XCTAssertGreaterThan(selRects[0].rect.width, 10, "Line 1 selection rect must span line text, not a 2pt caret strip")
+
+        // 5. Secure-field setMarkedText notifies inputDelegate cleanly without injecting provisional text
+        group.focus("pin")
+        canvas.refreshTextInputTraits()
+        let spy = SpyInputDelegate()
+        canvas.inputDelegate = spy
+        canvas.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(group.editorState(for: "pin")?.text, "", "Secure field must never store provisional marked text")
+        XCTAssertGreaterThan(spy.textWillChangeCount, 0)
+        XCTAssertGreaterThan(spy.textDidChangeCount, 0)
+    }
+
+    func testSwiftUIRepresentableRestoresSystemAppearanceOnNilOverride() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        let pool = try CompositorSharedResources.makeIsolated(for: dev)
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 200), sharedPool: pool)
+        XCTAssertTrue(canvas.followSystemAppearance)
+        canvas.followSystemAppearance = false
+        canvas.isLightMode = false
+        // Simulate representable transition back to nil override
+        canvas.followSystemAppearance = true
+        canvas.syncAppearanceFromTraitCollection()
+        XCTAssertTrue(canvas.followSystemAppearance)
+    }
+}
+#endif

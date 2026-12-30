@@ -457,10 +457,10 @@ final class SuperspaceUpstreamTests: XCTestCase {
         XCTAssertTrue(bounded.handleAccessibilityScroll(deltaX: 0, deltaY: -300, viewportPt: vp))
         XCTAssertEqual(bounded.scrollY.semanticTargetOffset, 200, accuracy: 0.01)
 
-        // Legacy controller implementing only handleScroll still receives accessibility scroll events!
-        let legacy = LegacyScrollScene()
-        XCTAssertTrue(legacy.handleAccessibilityScroll(deltaX: 0, deltaY: 250, viewportPt: vp))
-        XCTAssertEqual(legacy.receivedDeltaY, 250, accuracy: 0.01)
+        // Static / offset-less scene must NOT falsely tell VoiceOver that it scrolled
+        let staticScene = LegacyScrollScene()
+        XCTAssertFalse(staticScene.handleAccessibilityScroll(deltaX: 0, deltaY: 250, viewportPt: vp))
+        XCTAssertEqual(staticScene.receivedDeltaY, 0, accuracy: 0.01)
 
         // Secure drawTextField masks both rendered text and HitRegion accessibility value
         let secretEditor = TextEditorState(text: "hunter2")
