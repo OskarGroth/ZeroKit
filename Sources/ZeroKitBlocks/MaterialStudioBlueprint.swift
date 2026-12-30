@@ -111,7 +111,8 @@ public final class MaterialStudioBlueprint {
         hoveredID: String? = nil,
         focusedID: String? = nil
     ) {
-        lastIsLight = ctx.isLightMode
+        let isLight = ctx.palette.isLight
+        lastIsLight = isLight
         sliderTracks.removeAll(keepingCapacity: true)
         let pal = ctx.palette
         let isCompact = boundsPt.width < 600
@@ -132,7 +133,7 @@ public final class MaterialStudioBlueprint {
         drawOpticalTestBackdrop(into: ctx, rectPt: stageRect)
 
         // 2. Outer Control Center / Programmable SurfaceMaterial shell + Nested Dual-Rim Modules
-        let mat = activeMaterial(isLight: ctx.isLightMode)
+        let mat = activeMaterial(isLight: isLight)
         let shellW = min(380, max(220, stageRect.width - (isCompact ? 24 : 48)))
         let shellH = min(isCompact ? 220 : 304, max(154, stageRect.height - (isCompact ? 20 : 48)))
         let shellRect = CGRect(
@@ -142,13 +143,13 @@ public final class MaterialStudioBlueprint {
             height: shellH
         )
         let outerR = ctx.themeRadius(isCompact ? 20 : 24)
-        ctx.addSoftShadow(shellRect, radiusPt: outerR, sigmaPt: 24, offsetYPt: 12, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.16 : 0.42), clipPt: stageRect, layer: .glassChrome)
+        ctx.addSoftShadow(shellRect, radiusPt: outerR, sigmaPt: 24, offsetYPt: 12, color: SIMD4(0, 0, 0, isLight ? 0.16 : 0.42), clipPt: stageRect, layer: .glassChrome)
         ctx.addMaterial(shellRect, radiusPt: outerR, material: mat, clipPt: stageRect, layer: .glassChrome)
 
         let inset: CGFloat = isCompact ? 9 : 12
         let gap: CGFloat = isCompact ? 8 : 10
         let nestedR = Theme.concentricRadius(outerPt: outerR, insetPt: Float(inset))
-        let nestedMat = SurfaceMaterial.controlCenterNested(isLight: ctx.isLightMode)
+        let nestedMat = SurfaceMaterial.controlCenterNested(isLight: isLight)
         let colW = (shellRect.width - inset * 2 - gap) * 0.5
         let showWideBar = !isCompact || shellRect.height >= 198
         let topH: CGFloat = showWideBar ? min(136, shellRect.height - inset * 2 - gap - 48) : (shellRect.height - inset * 2)
@@ -170,10 +171,10 @@ public final class MaterialStudioBlueprint {
             let rr = CGRect(x: leftStackRect.minX + 8, y: leftStackRect.minY + 8 + CGFloat(i) * rowH, width: leftStackRect.width - 16, height: rowH - 2)
             let isHov = hoveredID == row.id
             if isHov {
-                ctx.addRect(rr, radiusPt: 9, fill: SIMD4(1, 1, 1, ctx.isLightMode ? 0.35 : 0.10), clipPt: leftStackRect, layer: .overlay)
+                ctx.addRect(rr, radiusPt: 9, fill: SIMD4(1, 1, 1, isLight ? 0.35 : 0.10), clipPt: leftStackRect, layer: .overlay)
             }
             let badgeR = CGRect(x: rr.minX + 4, y: rr.midY - 12, width: 24, height: 24)
-            let badgeCol = row.on ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
+            let badgeCol = row.on ? pal.accent : (isLight ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
             ctx.addRect(badgeR, radiusPt: 12, fill: badgeCol, clipPt: leftStackRect, layer: .overlay)
             ctx.drawSymbol(row.sym, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 11, role: .semibold, color: row.on ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary, clipPt: leftStackRect, layer: .overlay)
             let rowTitleH = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 11.5, multiplier: 1.15))
@@ -266,8 +267,9 @@ public final class MaterialStudioBlueprint {
 
     private func drawOpticalTestBackdrop(into ctx: RenderContext, rectPt: CGRect) {
         let r = ctx.themeRadius(16)
-        let bgTop = ctx.isLightMode ? SIMD4<Float>(0.90, 0.93, 0.98, 1) : SIMD4<Float>(0.08, 0.09, 0.14, 1)
-        let bgBot = ctx.isLightMode ? SIMD4<Float>(0.84, 0.87, 0.95, 1) : SIMD4<Float>(0.05, 0.06, 0.10, 1)
+        let isLight = ctx.palette.isLight
+        let bgTop = isLight ? SIMD4<Float>(0.90, 0.93, 0.98, 1) : SIMD4<Float>(0.08, 0.09, 0.14, 1)
+        let bgBot = isLight ? SIMD4<Float>(0.84, 0.87, 0.95, 1) : SIMD4<Float>(0.05, 0.06, 0.10, 1)
         ctx.addRect(rectPt, radiusPt: r, fill: bgTop, fillBottom: bgBot, border: ctx.palette.border, borderWidthPt: 0.75, layer: .cards)
 
         // Rich geometric chromatic ribbons + crisp typography behind the material so blur, saturation,
@@ -290,14 +292,14 @@ public final class MaterialStudioBlueprint {
                 ctx.addRect(orb, radiusPt: Float(min(s.w, s.h) * 0.48), fill: s.col, layer: .cards)
             }
             // High-frequency grid lines & big typography behind the lens to showcase refraction & blur falloff
-            let ink = ctx.isLightMode ? SIMD4<Float>(0.08, 0.10, 0.16, 0.28) : SIMD4<Float>(1, 1, 1, 0.22)
+            let ink = isLight ? SIMD4<Float>(0.08, 0.10, 0.16, 0.28) : SIMD4<Float>(1, 1, 1, 0.22)
             var gx = rectPt.minX + 24
             while gx < rectPt.maxX {
                 ctx.addRect(CGRect(x: gx, y: rectPt.minY, width: 1, height: rectPt.height), fill: ink, layer: .cards)
                 gx += 32
             }
-            ctx.drawText("OPTICAL", xPt: Float(rectPt.minX + 26), yPt: Float(rectPt.minY + 24), role: .bold, sizePt: 46, color: ctx.isLightMode ? SIMD4(0.1, 0.12, 0.2, 0.28) : SIMD4(1, 1, 1, 0.24), layer: .cards)
-            ctx.drawText("MATERIAL", xPt: Float(rectPt.minX + 26), yPt: Float(rectPt.maxY - 76), role: .bold, sizePt: 46, color: ctx.isLightMode ? SIMD4(0.1, 0.12, 0.2, 0.28) : SIMD4(1, 1, 1, 0.24), layer: .cards)
+            ctx.drawText("OPTICAL", xPt: Float(rectPt.minX + 26), yPt: Float(rectPt.minY + 24), role: .bold, sizePt: 46, color: isLight ? SIMD4(0.1, 0.12, 0.2, 0.28) : SIMD4(1, 1, 1, 0.24), layer: .cards)
+            ctx.drawText("MATERIAL", xPt: Float(rectPt.minX + 26), yPt: Float(rectPt.maxY - 76), role: .bold, sizePt: 46, color: isLight ? SIMD4(0.1, 0.12, 0.2, 0.28) : SIMD4(1, 1, 1, 0.24), layer: .cards)
         }
     }
 
@@ -318,11 +320,11 @@ public final class MaterialStudioBlueprint {
         let pal = ctx.palette
         var tileMat = material
         if hovered {
-            tileMat = tileMat.withBrightness(tileMat.brightness + (ctx.isLightMode ? -0.02 : 0.04))
+            tileMat = tileMat.withBrightness(tileMat.brightness + (pal.isLight ? -0.02 : 0.04))
         }
         ctx.addMaterial(rectPt, radiusPt: radiusPt, material: tileMat, clipPt: clipPt, layer: .overlay)
         let badgeR = CGRect(x: rectPt.minX + 10, y: rectPt.midY - 13, width: 26, height: 26)
-        let badgeCol = active ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
+        let badgeCol = active ? pal.accent : (pal.isLight ? SIMD4<Float>(0, 0, 0, 0.10) : SIMD4<Float>(1, 1, 1, 0.14))
         ctx.addRect(badgeR, radiusPt: 13, fill: badgeCol, clipPt: rectPt, layer: .overlay)
         ctx.drawSymbol(symbol, centerXPt: Float(badgeR.midX), centerYPt: Float(badgeR.midY), pointSize: 12, role: .semibold, color: active ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : pal.textPrimary, clipPt: rectPt, layer: .overlay)
         let tileTitleH = CGFloat(ctx.lineHeightPt(role: .semibold, sizePt: 11.5, multiplier: 1.15))

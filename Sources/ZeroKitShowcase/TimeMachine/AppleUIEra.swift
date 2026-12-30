@@ -225,7 +225,7 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         // 1997 Mac OS 8 Platinum: Always crisp Platinum cool gray + depressed charcoal active pills + lavender-indigo accents!
         if sw.w97 > 0.001 {
             let target97: SIMD4<Float>
-            if chroma > 0.22 && color.w > 0.55 {
+            if chroma > 0.22 && color.w > 0.55 && lum < 0.72 {
                 target97 = SIMD4<Float>(0.36, 0.36, 0.76, color.w)
             } else if isInvertedPrimaryPill {
                 target97 = SIMD4<Float>(0.36, 0.36, 0.40, color.w)
@@ -297,9 +297,11 @@ public enum AppleUIEra: Int, CaseIterable, Sendable {
         }
 
         // 1984 System 1: Stark 1-bit paper & ink!
+        // Only invert genuinely saturated medium/dark accent fills (`lum < 0.72`, which carry white ink);
+        // light pastel cards & sticky notes (`lum >= 0.72`, which carry black ink) stay crisp white paper!
         if sw.w84 > 0.001 {
             let target84: SIMD4<Float>
-            if chroma > 0.22 && color.w > 0.55 {
+            if chroma > 0.22 && color.w > 0.55 && lum < 0.72 {
                 target84 = SIMD4<Float>(0.0, 0.0, 0.0, color.w)
             } else if color.w >= 0.25 && color.w <= 0.68 && lum < 0.15 {
                 target84 = SIMD4<Float>(0.0, 0.0, 0.0, 0.86)

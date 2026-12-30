@@ -1046,6 +1046,63 @@ inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
 // Calibrated Liquid Glass Optical Helpers (macOS 26/27 Visual Parity)
 // ============================================================================
 
+// Era-aware styling for Mode 11 Analytical GPU Vectors (rings, sparklines, Bezier curves, Canvas arrows & freehand ink).
+// Exact identity when `era >= 4.999`.
+inline float4 applyEraToVector(
+    float4 col,
+    float coreAlpha,
+    float glowAlpha,
+    float2 pixelPos,
+    float backing,
+    float era,
+    float timeline,
+    float opacity,
+    bool isAreaFill
+) {
+    if (era >= 4.999) {
+        float alpha = saturate(max(coreAlpha, glowAlpha));
+        return float4(max(col.rgb, float3(0.0)), col.a * alpha * opacity);
+    }
+    float w84, w97, w01, w07, w12, w14, w26;
+    appleEraWeights(era, timeline, w84, w97, w01, w07, w12, w14, w26);
+
+    // Suppress futuristic HDR neon glow on historical eras (1984=0%, 1997=12%, 2001/2009=25%, 2014=45%, 2026=100%)
+    float glowScale = 0.0 * w84 + 0.12 * w97 + 0.25 * (w01 + w07 + w12) + 0.45 * w14 + 1.0 * w26;
+    float effGlow = glowAlpha * glowScale;
+    float alpha = saturate(max(coreAlpha, effGlow));
+
+    float3 sdrCol = saturate(col.rgb);
+    float3 modernRGB = max(col.rgb, float3(0.0));
+    float luma = dot(sdrCol, float3(0.2126, 0.7152, 0.0722));
+
+    // 1997 Mac OS 8 Platinum: grounded classic ink / lavender-cobalt / charcoal tones
+    float3 col97 = mix(float3(luma * 0.55), sdrCol * 0.72, 0.58);
+    // 2001 Aqua / 2009 Snow Leopard / 2012 iOS 6 / 2014 Yosemite: crisp SDR jewel/HIG vector tones
+    float3 colClassic = mix(sdrCol * 0.88, sdrCol, 0.65);
+
+    // 1984 System 1: crisp 1-bit MacPaint black ink + ordered 4x4 Bayer stipple for area fills & muted tracks!
+    float3 col84 = float3(0.0, 0.0, 0.0);
+    float alpha84 = col.a * alpha;
+    if (w84 > 0.001) {
+        float thresh = mac1984Bayer(pixelPos, backing);
+        if (isAreaFill) {
+            float stipple = step(thresh, saturate(col.a * 1.15)) * coreAlpha;
+            alpha84 = stipple * 0.78;
+        } else if (col.a < 0.42) {
+            // Subtle gauge tracks / secondary rings stay distinct via crisp 1-bit Bayer stipple!
+            float trackStipple = step(thresh, saturate(col.a * 1.45));
+            alpha84 = coreAlpha * trackStipple * 0.85;
+        } else {
+            alpha84 = coreAlpha * saturate(col.a * 1.15);
+        }
+    }
+
+    float3 outRGB = col84 * w84 + col97 * w97 + colClassic * (w01 + w07 + w12 + w14) + modernRGB * w26;
+    float baseAlpha = col.a * alpha;
+    float outAlpha = mix(baseAlpha, alpha84, w84) * opacity;
+    return float4((era >= 4.999) ? max(outRGB, float3(0.0)) : saturate(outRGB), saturate(outAlpha));
+}
+
 inline float4 evaluateShowcaseUISurface(
     UIVertexOut in,
     constant LiquidFieldUniforms& liquidField,
@@ -1168,7 +1225,28 @@ inline float4 evaluateShowcaseUISurface(
             discard_fragment();
         }
         float3 finalRGB = (col * effInnerA + in.params3.rgb * outRimA) / max(totalA, 1e-4);
-        return float4(saturate(finalRGB), totalA * opacity);
+        float outA = totalA * opacity;
+        if (in.styleAux.x < 4.999) {
+            float w84, w97, w01, w07, w12, w14, w26;
+            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            float2 uv12 = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+            float3 col97 = platinum1997Shade(float3(0.865, 0.865, 0.872), uv12, in.pixelPos, in.rect.zw, backing, 0.0);
+            float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
+            col97 = mix(col97, float3(0.22, 0.22, 0.25), rim97 * 0.85);
+            float3 col01 = aquaGelShade(float3(0.92, 0.94, 0.98), uv12, halfPt, 0.22);
+            float rim01 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
+            col01 = mix(col01, float3(0.46, 0.54, 0.66), rim01 * 0.62);
+            float3 col07 = leopard2007Shade(float3(0.90, 0.91, 0.93), uv12, in.pixelPos, in.styleAux.y, 0.12);
+            float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
+            col07 = mix(col07, float3(0.48, 0.49, 0.52), rim07 * 0.68);
+            float3 col12 = ios6GlossShade(in.params4.w > 0.5 ? float3(0.93, 0.94, 0.96) : float3(0.20, 0.22, 0.26), uv12, in.pixelPos, in.params4.w, 0.25);
+            float3 col14 = mix(finalRGB, in.params4.w > 0.5 ? float3(0.95, 0.955, 0.97) : float3(0.14, 0.145, 0.165), 0.35);
+            float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.2, 1.8, -dPt));
+            float3 col84 = mix(float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0), rim84);
+            finalRGB = col84 * w84 + col97 * w97 + col01 * w01 + col07 * w07 + col12 * w12 + col14 * w14 + finalRGB * w26;
+            outA = mix(outA, innerCov * opacity, saturate(w84 + w97 + w01 + w07));
+        }
+        return float4(saturate(finalRGB), saturate(outA));
     }
 
     // Mode 11: Analytical GPU Vector Capsule Stroke, Circular Arc (solid/dashed), Area Fill & Filled Triangle SDF
@@ -1265,10 +1343,10 @@ inline float4 evaluateShowcaseUISurface(
             float glowAlpha = (glowPx > 0.5 && dPx > 0.0)
                 ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42
                 : 0.0;
-            float alpha = saturate(max(coreAlpha, glowAlpha));
-            if (alpha <= 0.002) discard_fragment();
             float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, t) : in.fillColor;
-            return float4(max(col.rgb, float3(0.0)), col.a * alpha * opacity);
+            float4 outV = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+            if (outV.a <= 0.002) discard_fragment();
+            return outV;
         }
 
         // SubMode 3: Exact analytical 2D triangle SDF (filled + vertical gradient + inner border + zero-seam convex polygon edge mask)
@@ -1351,11 +1429,11 @@ inline float4 evaluateShowcaseUISurface(
                     : col.rgb;
                 col = float4(outRGB, outA);
             }
-            float finalA = col.a * cov * opacity;
-            if (finalA <= 0.002) {
+            float4 outTri = applyEraToVector(col, cov, 0.0, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+            if (outTri.a <= 0.002) {
                 discard_fragment();
             }
-            return float4(max(col.rgb, float3(0.0)), saturate(finalA));
+            return outTri;
         }
 
         // SubMode 2: Analytical trapezoid area-fill under/over a monotonic-X curve/sparkline
@@ -1389,7 +1467,9 @@ inline float4 evaluateShowcaseUISurface(
             if (mask <= 0.002) discard_fragment();
             float vT = saturate((evalPos.y - gradMinY) / (gradMaxY - gradMinY));
             float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, vT) : in.fillColor;
-            return float4(max(col.rgb, float3(0.0)), col.a * mask * opacity);
+            float4 outArea = applyEraToVector(col, mask, 0.0, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, true);
+            if (outArea.a <= 0.002) discard_fragment();
+            return outArea;
         }
 
         float dPx = 1e6;
@@ -1503,10 +1583,10 @@ inline float4 evaluateShowcaseUISurface(
         float glowAlpha = (glowPx > 0.5 && dPx > 0.0)
             ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42 * dashMask
             : 0.0;
-        float alpha = saturate(max(coreAlpha, glowAlpha));
-        if (alpha <= 0.002) discard_fragment();
         float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
-        return float4(max(col.rgb, float3(0.0)), col.a * alpha * opacity);
+        float4 outVec = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+        if (outVec.a <= 0.002) discard_fragment();
+        return outVec;
     }
 
     // Mode 10: N-Body Calibrated Apple Liquid Glass SDF Field (up to 10 live capsules + capillary ripple waves!)
@@ -2070,6 +2150,43 @@ inline float4 evaluateShowcaseUISurface(
             col = mix(col, in.fillColor.rgb, saturate(in.fillColor.a));
         }
 
+        // Historical Apple UI Era Adaptation for Mode 8 Sidebar / Window Materials (1984..2014)
+        if (in.styleAux.x < 4.999) {
+            float w84, w97, w01, w07, w12, w14, w26;
+            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            float2 uv8 = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
+
+            // 1984 System 1: Stark white paper + 1.5pt solid black outline
+            float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.2, 1.8, -dPt));
+            float3 col84 = mix(float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0), rim84);
+
+            // 1997 Mac OS 8 Platinum: Crisp #DDDDDD chiseled Platinum panel
+            float3 col97 = platinum1997Shade(float3(0.867, 0.867, 0.872), uv8, in.pixelPos, in.rect.zw, backing, 0.0);
+            float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.3, -dPt));
+            col97 = mix(col97, float3(0.20, 0.20, 0.22), rim97 * 0.85);
+
+            // 2001 OS X Aqua: Classic bright Aqua pinstripe / pale blue-white source list
+            float stripe01 = step(0.5, fract(in.pixelPos.y / 6.0));
+            float3 col01 = mix(float3(0.915, 0.935, 0.968), float3(0.965, 0.978, 0.995), stripe01);
+            float rim01 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.7, 1.3, -dPt));
+            col01 = mix(col01, float3(0.54, 0.60, 0.70), rim01 * 0.70);
+
+            // 2009 OS X Snow Leopard: Iconic pale blue-gray source-list sidebar (#DCE2EA -> #E6ECF2)
+            float3 col07 = mix(float3(0.862, 0.886, 0.918), float3(0.898, 0.918, 0.945), uv8.y);
+            float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.7, 1.3, -dPt));
+            col07 = mix(col07, float3(0.62, 0.65, 0.70), rim07 * 0.78);
+
+            // 2012 iOS 6: Clean linen-tinted grouped sidebar
+            float3 col12 = mix(float3(0.16, 0.175, 0.205), float3(0.91, 0.93, 0.96), lightMode);
+
+            // 2014 OS X Yosemite: Clean frosted vibrancy sidebar matching Light/Dark appearance
+            float4 b14Raw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
+            float3 b14 = (b14Raw.a > 1e-4) ? saturate(b14Raw.rgb / b14Raw.a) : float3(0.5);
+            float3 col14 = mix(b14, mix(float3(0.155, 0.160, 0.175), float3(0.935, 0.940, 0.955), lightMode), 0.74);
+
+            col = saturate(col84 * w84 + col97 * w97 + col01 * w01 + col07 * w07 + col12 * w12 + col14 * w14 + col * w26);
+        }
+
         // Crisp 1pt macOS 27 outer window rim when borderColor.a > 0
         if (borderW > 0.05 && in.borderColor.a > 0.001) {
             float bwPt = borderW / backing;
@@ -2530,8 +2647,10 @@ inline float4 evaluateShowcaseUISurface(
         float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.3, -dPt));
         col97 = mix(col97, float3(0.18, 0.18, 0.20), rim97 * 0.90);
 
-        // 1984 System 1: Stark white paper + 1.5pt solid black outline (clean behind all tab labels!)
-        float3 col84 = (isAccentTint > 0.5) ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
+        // 1984 System 1: Stark white paper + 1.5pt solid black outline (clean behind all labels & Canvas glass cards!)
+        // Only invert genuinely opaque/semi-opaque accent fills (`alpha >= 0.55`, where callers place white text on top).
+        float isOpaqueAccent84 = isAccentTint * step(0.55, in.fillColor.a);
+        float3 col84 = (isOpaqueAccent84 > 0.5) ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
         float rim84 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(1.2, 1.8, -dPt));
         col84 = mix(col84, float3(0.0), rim84);
 

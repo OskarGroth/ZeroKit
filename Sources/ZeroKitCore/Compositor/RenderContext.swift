@@ -2390,11 +2390,12 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
+        let effRadius = activeStyleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
         if reduceTransparency || !isWindowKey {
             let baseFill: SIMD4<Float>
             switch variant {
             case .sidebarGlass:
-                baseFill = isLightMode
+                baseFill = palette.isLight
                     ? SIMD4<Float>(0.945, 0.948, 0.955, 0.98)
                     : SIMD4<Float>(0.155, 0.158, 0.170, 0.98)
             case .windowBackground, .underWindowBackground:
@@ -2426,8 +2427,8 @@ public final class RenderContext {
             fillColor: tint ?? .zero,
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: resolvedBorder,
-            params0: SIMD4<Float>(radiusPt * scale, resolvedBorderW * scale, 8.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
+            params0: SIMD4<Float>(effRadius * scale, resolvedBorderW * scale, 8.0, opacity),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
         )
         appendUI(inst, layer: targetLayer)

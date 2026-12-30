@@ -1096,8 +1096,8 @@ public final class TradingChartBlueprint {
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.addSoftShadow(tipR, radiusPt: tipRadius, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, pal.isLight ? 0.14 : 0.36), occluderOpaque: true, layer: .overlay)
                 ctx.addLiquidGlass(tipR, radiusPt: tipRadius, strength: ctx.themeGlassStrength(1.0), layer: .overlay)
-                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+                let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
                 let bChg = b.open > 0.001 ? ((b.close - b.open) / b.open) * 100.0 : 0
                 let hdr = b.sampleCount > 1
                     ? "\(b.sampleCount)x Bars · #\(b.startIndex + 1)"

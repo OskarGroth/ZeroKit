@@ -782,7 +782,7 @@ public final class DiffViewerBlueprint {
         let pctLabel = "\(Int((zipT * 100).rounded()))%"
         let pctW = ctx.measureWidth(pctLabel, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
         let pctY = ctx.centeredTextOriginY(text: pctLabel, centerYPt: handleRect.midY + 11, role: .monoMedium, sizePt: 9.5, applyTextScale: false)
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
         ctx.drawText(pctLabel, xPt: Float(handleRect.midX - pctW * 0.5), yPt: pctY, role: .monoMedium, sizePt: 9.5, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "dv_zipper_handle", rectPt: handleRect, clipRectPt: stage, zOrder: 70, role: .slider, label: "Split to Unified Diff Zipper", value: "\(Int((zipT * 100).rounded()))%", isFocused: focusedID == "dv_zipper_handle", cursor: .resizeLeftRight))
     }
@@ -802,7 +802,7 @@ public final class DiffViewerBlueprint {
         let limitX = xPt + Float(maxWidthPt)
         for span in spans {
             if cursorX >= limitX { break }
-            let col = DiffSyntaxHighlighter.color(for: span.kind, isLight: ctx.isLightMode)
+            let col = DiffSyntaxHighlighter.color(for: span.kind, isLight: ctx.palette.isLight)
             let remain = CGFloat(limitX - cursorX)
             ctx.drawText(span.text, xPt: cursorX, yPt: yPt, role: .mono, sizePt: 11.5, color: col, opacity: opacity, maxWidthPt: remain, clipPt: clipPt, layer: .baseChrome)
             cursorX += Float(ctx.atlas.measureWidth(text: span.text, role: .mono, sizePt: 11.5))

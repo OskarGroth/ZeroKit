@@ -65,7 +65,7 @@ public enum MaterialAtom {
                 radiusPt: r,
                 sigmaPt: shadowSigmaPt,
                 offsetYPt: shadowOffsetYPt,
-                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.14 : 0.34),
+                color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.14 : 0.34),
                 opacity: opacity,
                 occluderOpaque: true,
                 clipPt: clipPt,
@@ -107,9 +107,9 @@ public enum MaterialAtom {
         let targetLayer = layer ?? (ctx.activeLayer.rawValue < RenderLayer.glassChrome.rawValue ? .glassChrome : ctx.activeLayer)
         let pal = ctx.palette
         let innerR = Theme.concentricRadius(outerPt: ctx.themeRadius(outerRadiusPt), insetPt: insetPt)
-        var resolved = material ?? SurfaceMaterial.controlCenterNested(isLight: ctx.isLightMode)
+        var resolved = material ?? SurfaceMaterial.controlCenterNested(isLight: ctx.palette.isLight)
         if isHovered {
-            resolved = resolved.withBrightness(resolved.brightness + (ctx.isLightMode ? -0.02 : 0.04))
+            resolved = resolved.withBrightness(resolved.brightness + (ctx.palette.isLight ? -0.02 : 0.04))
         }
         ctx.addMaterial(
             rectPt,
@@ -125,7 +125,7 @@ public enum MaterialAtom {
         if let sym = symbol {
             let badgeSize: CGFloat = 28
             let badgeRect = CGRect(x: rectPt.minX + pad, y: rectPt.midY - badgeSize * 0.5, width: badgeSize, height: badgeSize)
-            let badgeFill = isActive ? pal.accent : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
+            let badgeFill = isActive ? pal.accent : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14))
             let accentInk = Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast)
             let symCol = isActive ? accentInk : pal.textPrimary
             ctx.addRect(badgeRect, radiusPt: Float(badgeSize * 0.5), fill: badgeFill, clipPt: contentClip, layer: targetLayer)

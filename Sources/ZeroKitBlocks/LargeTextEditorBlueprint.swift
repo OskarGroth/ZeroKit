@@ -562,7 +562,7 @@ public final class LargeTextEditorBlueprint {
         lastVisibleLineRange = firstLine..<endLine
 
         let caretLC = buffer.lineAndColumn(forUTF16Offset: caretUTF16)
-        let activeLineFill = ctx.isLightMode ? SIMD4<Float>(0.20, 0.50, 1.0, 0.08) : SIMD4<Float>(0.45, 0.65, 1.0, 0.09)
+        let activeLineFill = ctx.palette.isLight ? SIMD4<Float>(0.20, 0.50, 1.0, 0.08) : SIMD4<Float>(0.45, 0.65, 1.0, 0.09)
         let selFill = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, 0.28)
         let matchFill = SIMD4<Float>(1.0, 0.78, 0.20, 0.32)
         let maxTextW = max(40, bodyRect.maxX - textStartX - 12)

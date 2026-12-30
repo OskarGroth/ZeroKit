@@ -1191,7 +1191,7 @@ public final class Calendar36kLab {
     ) {
         ensureDataLoaded()
         let pad: CGFloat = 18
-        let isLight = ctx.isLightMode
+        let isLight = ctx.palette.isLight
 
         // Parse hovered event ID once per frame (zero heap String interpolations inside the card loop!)
         var hoveredEventID: Int? = nil
@@ -1891,7 +1891,7 @@ public final class Calendar36kLab {
     ) {
         ensureDataLoaded()
 
-        let th = theme ?? .modern(isLightMode: ctx.isLightMode)
+        let th = theme ?? .modern(isLightMode: ctx.palette.isLight)
         let isMono = th.isMonochrome
         let cardIsLight = th.cardIsLight
         let cardBg = th.cardBg

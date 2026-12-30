@@ -8,6 +8,7 @@ import XCTest
 @testable import ZeroKitMac
 @testable import ZeroKitUI
 @testable import ZeroKitShowcaseKit
+import ZeroKitTestKit
 
 final class WindowToolbarTests: XCTestCase {
     private func makeSampleToolbar() -> WindowToolbar {
@@ -818,5 +819,113 @@ final class WindowToolbarTests: XCTestCase {
         let histScene = histCtx.finishScene()
         let histLensCount = histScene.layerUI.flatMap { $0 }.filter { abs($0.params0.z - 7.0) < 0.1 }.count
         XCTAssertEqual(histLensCount, 0, "Historical eras must never emit macOS 26 Clear Glass lift-lens knobs on mouseDown")
+    }
+
+    /// Regression test verifying historical era legibility & era adoption in Dark Mode across
+    /// Canvas (1984), Vector & EDR (1984), Settings Sidebar (2001 Aqua), Terminal (1984 & 2001),
+    /// and Materials Studio (2001 Aqua).
+    @MainActor
+    func testShowcaseHistoricalEraLegibilityAcrossCanvasVectorSettingsTerminalAndMaterials() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        ShowcaseShaderSource.register()
+        let model = SwiftUIComparisonModel()
+        let ctrl = ShowcaseController(swiftUIModel: model)
+        let harness = try TestHarness(controller: ctrl, viewportPt: CGSize(width: 1280, height: 800), scale: 2.0, isLightMode: false)
+
+        let dumpDir = ProcessInfo.processInfo.environment["ZK_DUMP_ERA_AUDIT"]
+        if let d = dumpDir {
+            try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        }
+        func capture(_ name: String) throws -> [UInt8] {
+            let snap = try harness.renderFrame()
+            let img = snap.image
+            if let d = dumpDir {
+                let url = URL(fileURLWithPath: d).appendingPathComponent("\(name).png")
+                let rep = NSBitmapImageRep(cgImage: img)
+                try rep.representation(using: .png, properties: [:])?.write(to: url)
+            }
+            let w = img.width, h = img.height
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpaceCreateDeviceRGB()
+            if let cg = CGContext(data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                cg.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            return rgba
+        }
+        let W = 2560
+        func lumaAndChroma(in rgba: [UInt8], xPt: Int, yPt: Int, wPt: Int, hPt: Int) -> (meanLuma: Double, brightFrac: Double, darkFrac: Double, highChromaFrac: Double) {
+            var sumL = 0.0
+            var bright = 0
+            var dark = 0
+            var chromaN = 0
+            var count = 0
+            for y in stride(from: yPt * 2, to: (yPt + hPt) * 2, by: 2) {
+                for x in stride(from: xPt * 2, to: (xPt + wPt) * 2, by: 2) {
+                    let i = (y * W + x) * 4
+                    let r = Double(rgba[i]) / 255.0
+                    let g = Double(rgba[i + 1]) / 255.0
+                    let b = Double(rgba[i + 2]) / 255.0
+                    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    let c = max(r, max(g, b)) - min(r, min(g, b))
+                    sumL += l
+                    if l > 0.78 { bright += 1 }
+                    if l < 0.22 { dark += 1 }
+                    if c > 0.18 { chromaN += 1 }
+                    count += 1
+                }
+            }
+            let denom = Double(max(1, count))
+            return (sumL / denom, Double(bright) / denom, Double(dark) / denom, Double(chromaN) / denom)
+        }
+
+        // 1. Canvas in 1984 System 1 (Dark Mode host): cards & sticky notes must be bright paper with black ink, zero neon arrows!
+        ctrl.activeTab = .infiniteCanvas
+        ctrl.eraProgress = 0.0
+        _ = try harness.renderFrame() // initial fitAll
+        let canvas84 = try capture("01_canvas_1984")
+        let canvasStats = lumaAndChroma(in: canvas84, xPt: 100, yPt: 120, wPt: 1080, hPt: 600)
+        XCTAssertGreaterThan(canvasStats.brightFrac, 0.72, "1984 Canvas cards & notes must stay bright 1-bit paper (not pitch black!), got brightFrac=\(canvasStats.brightFrac)")
+        XCTAssertLessThan(canvasStats.highChromaFrac, 0.01, "1984 Canvas Mode 11 arrows & strokes must adopt 1-bit monochrome ink (got highChromaFrac=\(canvasStats.highChromaFrac))")
+
+        // 2. Motion -> Vector & EDR in 1984 System 1: Mode 11 rings, sparkline & Bezier must adopt 1-bit ink + stipple!
+        ctrl.activeTab = .beyondCoreAnimation
+        ctrl.lab7Motion.mode = .vectorEDR
+        ctrl.eraProgress = 0.0
+        let vector84 = try capture("02_vector_1984")
+        let vecStats = lumaAndChroma(in: vector84, xPt: 40, yPt: 140, wPt: 600, hPt: 580)
+        XCTAssertLessThan(vecStats.highChromaFrac, 0.01, "1984 Vector & EDR Mode 11 primitives must adopt 1-bit ink/stipple with zero neon color (got highChromaFrac=\(vecStats.highChromaFrac))")
+        XCTAssertGreaterThan(vecStats.darkFrac, 0.015, "1984 Vector & EDR must render visible black ink strokes & stipple")
+
+        // 3. UI Kit -> Settings & Themes in 2001 OS X Aqua (Dark Mode host): Mode 8 Settings sidebar must be light Aqua, NOT dark charcoal!
+        ctrl.activeTab = .blueprints
+        ctrl.lab15Blueprints.active = .settings
+        ctrl.eraProgress = 2.0
+        let settings01 = try capture("03_settings_2001_aqua")
+        // Settings sidebar sits right of the main 208pt gallery sidebar (~x=250..420, y=260..660)
+        let sidebarStats = lumaAndChroma(in: settings01, xPt: 270, yPt: 340, wPt: 140, hPt: 240)
+        XCTAssertGreaterThan(sidebarStats.meanLuma, 0.78, "2001 Aqua Settings sidebar must be bright Aqua paper behind black ink (not dark charcoal!), got meanLuma=\(sidebarStats.meanLuma)")
+
+        // 4. UI Kit -> Terminal in 1984 System 1 & 2001 Aqua: light terminal with dark crisp text (zero white-on-white!)
+        ctrl.lab15Blueprints.active = .terminal
+        ctrl.eraProgress = 0.0
+        let term84 = try capture("04_terminal_1984")
+        let term84Stats = lumaAndChroma(in: term84, xPt: 250, yPt: 140, wPt: 520, hPt: 240)
+        XCTAssertGreaterThan(term84Stats.brightFrac, 0.80, "1984 Terminal must render on crisp white paper")
+        XCTAssertGreaterThan(term84Stats.darkFrac, 0.015, "1984 Terminal must render legible dark text (not white-on-white!), got darkFrac=\(term84Stats.darkFrac)")
+
+        ctrl.eraProgress = 2.0
+        let term01 = try capture("05_terminal_2001_aqua")
+        let term01Stats = lumaAndChroma(in: term01, xPt: 250, yPt: 140, wPt: 520, hPt: 240)
+        XCTAssertGreaterThan(term01Stats.brightFrac, 0.80, "2001 Aqua Terminal must render on crisp white paper")
+        XCTAssertGreaterThan(term01Stats.darkFrac, 0.010, "2001 Aqua Terminal must render high-contrast dark text, got darkFrac=\(term01Stats.darkFrac)")
+
+        // 5. UI Kit -> Materials Studio in 2001 Aqua: Mode 12 Control Center shell must adopt bright Aqua surface behind black text!
+        ctrl.lab15Blueprints.active = .materials
+        ctrl.eraProgress = 2.0
+        let mat01 = try capture("06_materials_2001_aqua")
+        let matStats = lumaAndChroma(in: mat01, xPt: 340, yPt: 260, wPt: 300, hPt: 260)
+        XCTAssertGreaterThan(matStats.meanLuma, 0.65, "2001 Aqua Materials Studio Mode 12 shell must adopt bright Aqua surface behind black text, got meanLuma=\(matStats.meanLuma)")
     }
 }

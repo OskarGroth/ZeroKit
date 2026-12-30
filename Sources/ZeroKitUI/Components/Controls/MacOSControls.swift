@@ -44,8 +44,9 @@ public struct MacOSControlMetrics: Sendable {
         surfaces: ControlSurfaceTokens? = nil
     ) -> MacOSControlMetrics {
         let theme = ctx.theme
-        let usePalette = theme.hasCustomControlAppearance(isLight: ctx.isLightMode)
-        let themeSurfaces = theme.controlSurfaces(isLight: ctx.isLightMode)
+        let effLight = ctx.palette.isLight
+        let usePalette = theme.hasCustomControlAppearance(isLight: effLight)
+        let themeSurfaces = theme.controlSurfaces(isLight: effLight)
         let mergedSurfaces: ControlSurfaceTokens? = if let base = themeSurfaces {
             base.merging(surfaces)
         } else {
@@ -59,7 +60,7 @@ public struct MacOSControlMetrics: Sendable {
             nil
         }
         return MacOSControlMetrics(
-            isLight: ctx.isLightMode,
+            isLight: effLight,
             isWindowActive: isWindowActive ?? ctx.isWindowKey,
             increaseContrast: ctx.increaseContrast,
             accentOverride: customAccent,
@@ -559,7 +560,7 @@ public extension RenderContext {
                 let fg = m.foregroundColor(on: fill)
                 textCol = SIMD4<Float>(fg.x, fg.y, fg.z, isEnabled ? fg.w : 0.65)
                 fontRole = .medium
-                borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+                borderCol = increaseContrast ? SIMD4<Float>(m.isLight ? 0 : 1, m.isLight ? 0 : 1, m.isLight ? 0 : 1, 0.55) : .zero
             }
         case .destructiveProminent:
             if !isWindowActive {
@@ -572,7 +573,7 @@ public extension RenderContext {
                 let fg = m.foregroundColor(on: fill)
                 textCol = isEnabled ? fg : m.labelDisabled
                 fontRole = .medium
-                borderCol = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+                borderCol = increaseContrast ? SIMD4<Float>(m.isLight ? 0 : 1, m.isLight ? 0 : 1, m.isLight ? 0 : 1, 0.55) : .zero
             }
         case .bordered:
             // macOS 27 native NSButton does NOT change fill on passive hover — ONLY on mouseDown press!
@@ -696,7 +697,7 @@ public extension RenderContext {
             }
             if p < 0.65 {
                 let ringA = (isEnabled ? 0.72 : 0.35) * min(1, (0.65 - p) / 0.35)
-                let ringCol = isLightMode ? SIMD4<Float>(0, 0, 0, ringA) : SIMD4<Float>(1, 1, 1, ringA)
+                let ringCol = m.isLight ? SIMD4<Float>(0, 0, 0, ringA) : SIMD4<Float>(1, 1, 1, ringA)
                 addRect(CGRect(x: trackRect.maxX - 15.0, y: trackRect.midY - 4.5, width: 9.0, height: 9.0), radiusPt: 4.5, fill: .zero, border: ringCol, borderWidthPt: 1.35, clipPt: clipPt, layer: layer)
             }
         }
@@ -735,9 +736,9 @@ public extension RenderContext {
             addSoftShadow(
                 curRect,
                 radiusPt: curR,
-                sigmaPt: isLightMode ? 2.6 : 2.2,
+                sigmaPt: m.isLight ? 2.6 : 2.2,
                 offsetYPt: 1.0,
-                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.28) * opaqueAlpha),
+                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.16 : 0.28) * opaqueAlpha),
                 clipPt: clipPt,
                 layer: layer
             )
@@ -749,9 +750,9 @@ public extension RenderContext {
                 let offThumb = m.thumbFill
                 let onThumb = m.thumbFillOn
                 let mixed = onThumb * p + offThumb * (1.0 - p)
-                thumbCol = SIMD4<Float>(mixed.x, mixed.y, mixed.z, isEnabled ? mixed.w : (isLightMode ? 0.92 : 0.78))
+                thumbCol = SIMD4<Float>(mixed.x, mixed.y, mixed.z, isEnabled ? mixed.w : (m.isLight ? 0.92 : 0.78))
             }
-            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.32 : 0.45) : .zero
+            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, m.isLight ? 0.32 : 0.45) : .zero
             addRect(curRect, radiusPt: curR, fill: thumbCol, border: thumbBorder, borderWidthPt: increaseContrast ? 0.75 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
 
@@ -762,9 +763,9 @@ public extension RenderContext {
             addSoftShadow(
                 curRect,
                 radiusPt: curR,
-                sigmaPt: isLightMode ? 5.5 : 5.0,
+                sigmaPt: m.isLight ? 5.5 : 5.0,
                 offsetYPt: 2.0,
-                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
+                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.16 : 0.42) * lift),
                 clipPt: clipPt,
                 layer: targetGlassLayer
             )
@@ -829,11 +830,11 @@ public extension RenderContext {
         } else {
             boxFill = isPressed ? m.trackOffPressed : m.trackOff
         }
-        let boxBorder = increaseContrast ? m.highContrastBorder : ((!isFilled && !isLightMode) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
-        let boxBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isFilled && !isLightMode) ? 0.75 : 0.0)
+        let boxBorder = increaseContrast ? m.highContrastBorder : ((!isFilled && !m.isLight) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
+        let boxBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isFilled && !m.isLight) ? 0.75 : 0.0)
         addRect(boxRect, radiusPt: 5.5, fill: boxFill, border: boxBorder, borderWidthPt: boxBorderW, continuous: true, clipPt: clipPt, layer: layer)
 
-        let activeSymCol: SIMD4<Float> = (!isWindowActive && isLightMode) ? m.labelPrimary : m.foregroundColor(on: boxFill)
+        let activeSymCol: SIMD4<Float> = (!isWindowActive && m.isLight) ? m.labelPrimary : m.foregroundColor(on: boxFill)
         if state == .on {
             let symCol = isEnabled ? activeSymCol : m.labelDisabled
             drawSymbol("checkmark", centerXPt: Float(boxRect.midX), centerYPt: Float(boxRect.midY + 0.25), pointSize: 10.0, role: .bold, color: symCol, clipPt: clipPt, layer: layer)
@@ -896,8 +897,8 @@ public extension RenderContext {
         } else {
             fill = isPressed ? m.trackOffPressed : m.trackOff
         }
-        let radBorder = increaseContrast ? m.highContrastBorder : ((!isSelected && !isLightMode) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
-        let radBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isSelected && !isLightMode) ? 0.75 : 0.0)
+        let radBorder = increaseContrast ? m.highContrastBorder : ((!isSelected && !m.isLight) ? SIMD4<Float>(1, 1, 1, 0.24) : .zero)
+        let radBorderW: Float = increaseContrast ? m.highContrastBorderWidth : ((!isSelected && !m.isLight) ? 0.75 : 0.0)
         addRect(circleRect, radiusPt: 8.0, fill: fill, border: radBorder, borderWidthPt: radBorderW, clipPt: clipPt, layer: layer)
 
         if isSelected {
@@ -905,7 +906,7 @@ public extension RenderContext {
             let dotCol: SIMD4<Float>
             if !isEnabled {
                 dotCol = m.labelDisabled
-            } else if !isWindowActive && isLightMode {
+            } else if !isWindowActive && m.isLight {
                 dotCol = m.labelPrimary
             } else {
                 let fg = m.foregroundColor(on: fill)
@@ -1006,7 +1007,7 @@ public extension RenderContext {
         } else {
             selFill = m.inactiveSelectedFill
         }
-        let selBorder = increaseContrast ? SIMD4<Float>(isLightMode ? 0 : 1, isLightMode ? 0 : 1, isLightMode ? 0 : 1, 0.55) : .zero
+        let selBorder = increaseContrast ? SIMD4<Float>(m.isLight ? 0 : 1, m.isLight ? 0 : 1, m.isLight ? 0 : 1, 0.55) : .zero
         addRect(selRect, radiusPt: 6.0, fill: selFill, border: selBorder, borderWidthPt: m.highContrastBorderWidth, continuous: true, clipPt: clipPt, layer: layer)
 
         for (i, title) in segments.enumerated() {
@@ -1085,8 +1086,8 @@ public extension RenderContext {
 
         // Optional discrete macOS 27 2x2pt tick dots directly beneath the 6pt track
         if tickCount >= 2 {
-            let tickA: Float = (increaseContrast ? 0.65 : (isLightMode ? 0.25 : 0.42)) * (isEnabled ? 1.0 : 0.5)
-            let tickCol = isLightMode ? SIMD4<Float>(0, 0, 0, tickA) : SIMD4<Float>(1, 1, 1, tickA)
+            let tickA: Float = (increaseContrast ? 0.65 : (m.isLight ? 0.25 : 0.42)) * (isEnabled ? 1.0 : 0.5)
+            let tickCol = m.isLight ? SIMD4<Float>(0, 0, 0, tickA) : SIMD4<Float>(1, 1, 1, tickA)
             let tickY = trackRect.maxY + 3.0
             for i in 0..<tickCount {
                 let frac = CGFloat(i) / CGFloat(tickCount - 1)
@@ -1121,15 +1122,15 @@ public extension RenderContext {
             addSoftShadow(
                 curThumb,
                 radiusPt: curR,
-                sigmaPt: isLightMode ? 3.0 : 2.6,
+                sigmaPt: m.isLight ? 3.0 : 2.6,
                 offsetYPt: 1.25,
-                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.20 : 0.34) * opaqueAlpha),
+                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.20 : 0.34) * opaqueAlpha),
                 clipPt: clipPt,
                 layer: layer
             )
             let baseThumb = m.thumbFill
-            let thumbFill = SIMD4<Float>(baseThumb.x, baseThumb.y, baseThumb.z, isEnabled ? baseThumb.w : (isLightMode ? 0.92 : 0.72))
-            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, isLightMode ? 0.36 : 0.48) : .zero
+            let thumbFill = SIMD4<Float>(baseThumb.x, baseThumb.y, baseThumb.z, isEnabled ? baseThumb.w : (m.isLight ? 0.92 : 0.72))
+            let thumbBorder = increaseContrast ? SIMD4<Float>(0, 0, 0, m.isLight ? 0.36 : 0.48) : .zero
             addRect(curThumb, radiusPt: curR, fill: thumbFill, border: thumbBorder, borderWidthPt: increaseContrast ? 0.85 : 0, opacity: opaqueAlpha, continuous: true, clipPt: clipPt, layer: layer)
         }
 
@@ -1140,9 +1141,9 @@ public extension RenderContext {
             addSoftShadow(
                 curThumb,
                 radiusPt: curR,
-                sigmaPt: isLightMode ? 4.5 : 4.2,
+                sigmaPt: m.isLight ? 4.5 : 4.2,
                 offsetYPt: 1.8,
-                color: SIMD4<Float>(0, 0, 0, (isLightMode ? 0.16 : 0.42) * lift),
+                color: SIMD4<Float>(0, 0, 0, (m.isLight ? 0.16 : 0.42) * lift),
                 clipPt: clipPt,
                 layer: targetGlassLayer
             )
@@ -1283,7 +1284,7 @@ public extension RenderContext {
         let h: CGFloat = 8.0
         let barRect = CGRect(x: rect.minX, y: rect.midY - h * 0.5, width: rect.width, height: h)
         let trackBorder = increaseContrast ? m.highContrastBorder : m.fieldBorder
-        let trackFill = (!isWindowActive && isLightMode && m.palette == nil && m.surfaces?.trackOff == nil)
+        let trackFill = (!isWindowActive && m.isLight && m.palette == nil && m.surfaces?.trackOff == nil)
             ? SIMD4<Float>(230.0 / 255.0, 230.0 / 255.0, 232.0 / 255.0, 1.0)
             : m.trackOff
         addRect(barRect, radiusPt: 4.0, fill: trackFill, border: trackBorder, borderWidthPt: increaseContrast ? 1.0 : 0.5, clipPt: clipPt, layer: layer)

@@ -153,7 +153,7 @@ public final class MarqueeSelectableGridBlueprint {
             let isHover = hoveredID == tile.id
 
             let fill = isSel
-                ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.isLightMode ? 0.16 : 0.24)
+                ? SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.16 : 0.24)
                 : (isHover ? ctx.palette.surfaceElevated : ctx.palette.surface)
             let border = isSel ? ctx.palette.accent : (isFocus ? ctx.palette.borderStrong : ctx.palette.border)
             let bw: Float = isSel ? 2.0 : (isHover ? 1.0 : 0.5)
