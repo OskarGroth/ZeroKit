@@ -2241,8 +2241,8 @@ public final class ShowcaseController: ZeroKitPageController {
 
         if !(isBlindActive && isLiveAB) {
             let isCutout = (glassLabMode == .desktop)
-            let glassPrimary = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-            let glassSecondary = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+            let glassPrimary = ctx.glassInk(.primary)
+            let glassSecondary = ctx.glassInk(.secondary)
             let primaryCol = isCutout ? ctx.palette.textPrimary : glassPrimary.color
             let primaryVib: GlyphVibrancy = isCutout ? .none : glassPrimary.vibrancy
             let secondaryCol = isCutout ? ctx.palette.textSecondary : glassSecondary.color
@@ -2559,8 +2559,8 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Hero Pill Title & Quiet Telemetry Subtitle (clean SF Pro + adaptive vibrancy)
         let useMetalGlyphVibrancy = lumaDemoAutoSweep && !exag
-        let adaptiveVib = ctx.adaptiveGlassVibrancy(primary: true)
-        let adaptiveSubVib = ctx.adaptiveGlassVibrancy(primary: false)
+        let adaptiveVib = ctx.adaptiveGlassInk(.primary)
+        let adaptiveSubVib = ctx.adaptiveGlassInk(.secondary)
         let heroTitleCol: SIMD4<Float> = useMetalGlyphVibrancy
             ? adaptiveVib.color
             : mix4(SIMD4<Float>(0.98, 0.99, 1.0, 0.97), SIMD4<Float>(0.06, 0.07, 0.10, 0.94), polT)
@@ -3659,13 +3659,11 @@ public final class ShowcaseController: ZeroKitPageController {
             let labelW: CGFloat = compact ? 90 : 118
             let labelX = closeBtnR.minX - labelW - 6
             let sepX = labelX - 12
-            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
-            let primInk = isModernScrub ? gPrim : (color: ctx.palette.textPrimary, vibrancy: GlyphVibrancy.none)
-            let secInk = isModernScrub ? gSec : (color: ctx.palette.textSecondary, vibrancy: GlyphVibrancy.none)
+            let primInk = isModernScrub ? ctx.glassInk(.primary) : ctx.ink(.primary, on: .palette)
+            let secInk = isModernScrub ? ctx.glassInk(.secondary) : ctx.ink(.secondary, on: .palette)
             ctx.addRect(CGRect(x: sepX, y: barR.minY + 11, width: 1.0, height: barH - 22), fill: ctx.palette.borderStrong, layer: scrubLayer)
-            ctx.drawText(eraInfo.yearLabel, xPt: Float(labelX), yPt: Float(barR.minY + 10), role: .bold, sizePt: compact ? 12.5 : 13.5, color: primInk.color, layer: scrubLayer, vibrancy: primInk.vibrancy)
-            ctx.drawText(eraInfo.shortName, xPt: Float(labelX), yPt: Float(barR.minY + 28), role: .medium, sizePt: compact ? 10 : 11, color: secInk.color, maxWidthPt: labelW, layer: scrubLayer, vibrancy: secInk.vibrancy)
+            ctx.drawText(eraInfo.yearLabel, xPt: Float(labelX), yPt: Float(barR.minY + 10), role: .bold, sizePt: compact ? 12.5 : 13.5, ink: primInk, layer: scrubLayer)
+            ctx.drawText(eraInfo.shortName, xPt: Float(labelX), yPt: Float(barR.minY + 28), role: .medium, sizePt: compact ? 10 : 11, ink: secInk, maxWidthPt: labelW, layer: scrubLayer)
 
             // Center: Continuous scrubber track + clickable 6-era tick labels
             let trackPadL: CGFloat = tourBtnR.maxX + 20

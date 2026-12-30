@@ -290,7 +290,7 @@ final class GlassParityAuditTests: XCTestCase {
                 let bg = isLightMode ? SIMD4<Float>(0.75, 0.75, 0.75, 1) : SIMD4<Float>(0.42, 0.42, 0.42, 1)
                 ctx.addRect(CGRect(x: 0, y: 0, width: 320, height: 140), fill: bg, layer: .baseChrome)
                 ctx.addLiquidGlass(CGRect(x: 20, y: 20, width: 280, height: 100), radiusPt: 24, border: .zero, borderWidthPt: 0, strength: 1.0, layer: .glassChrome)
-                let primary = GlyphVibrancy.glassPrimary(isLightMode: isLightMode)
+                let primary = Ink.glassPrimary(isLight: isLightMode)
                 ctx.drawText("HELLO WORLD", xPt: 40, yPt: 44, role: .bold, sizePt: 28, color: primary.color, layer: .glassChrome, vibrancy: primary.vibrancy)
                 ctx.addRect(CGRect(x: 40, y: 88, width: 140, height: 14), radiusPt: 4, fill: primary.color, layer: .glassChrome, vibrancy: primary.vibrancy)
                 let out = try comp.encodeOffscreenHalfFloat(scene: ctx.finishScene())

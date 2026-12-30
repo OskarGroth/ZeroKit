@@ -486,11 +486,6 @@ public final class TexturePool: @unchecked Sendable {
     public var maxBudgetBytes: Int
     /// Invoked on the main queue whenever a newly decoded texture arrives or fails so 0Hz idle canvases wake cleanly.
     public var onTextureReady: ((String) -> Void)?
-    /// Alias for `onTextureReady`.
-    public var onTextureAvailable: ((String) -> Void)? {
-        get { onTextureReady }
-        set { onTextureReady = newValue }
-    }
     /// Key prefixes exempt from `cancelPending(except:)` (e.g. shell-level ambient wallpaper decodes).
     public var protectedPendingPrefixes: [String] = []
 

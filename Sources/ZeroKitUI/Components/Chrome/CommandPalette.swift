@@ -211,13 +211,13 @@ public final class CommandPalette {
             if let popoverContent {
                 popoverContent(ctx, popRect)
             } else {
-                let label = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-                let subLabel = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+                let label = ctx.glassInk(.primary)
+                let subLabel = ctx.glassInk(.secondary)
                 if !popoverTitle.isEmpty {
-                    ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, color: label.color, layer: .overlay, vibrancy: label.vibrancy)
+                    ctx.drawText(popoverTitle, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 14), role: .semibold, sizePt: 13, ink: label, layer: .overlay)
                 }
                 if !popoverBody.isEmpty {
-                    ctx.drawText(popoverBody, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, color: subLabel.color, maxWidthPt: popRect.width - 28, layer: .overlay, vibrancy: subLabel.vibrancy)
+                    ctx.drawText(popoverBody, xPt: Float(popRect.minX + 14), yPt: Float(popRect.minY + 40), role: .regular, sizePt: 11.5, ink: subLabel, maxWidthPt: popRect.width - 28, layer: .overlay)
                 }
             }
         }
@@ -241,13 +241,13 @@ public final class CommandPalette {
             ctx.addSoftShadow(rect, radiusPt: 18, sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true, layer: .overlay)
             ctx.addLiquidGlass(rect, radiusPt: 18, opacity: p, layer: .overlay)
 
-            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
-            ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + headerH * 0.5), pointSize: 14, role: .medium, color: gSec.color, layer: .overlay, vibrancy: gSec.vibrancy)
+            let gPrim = ctx.glassInk(.primary)
+            let gSec = ctx.glassInk(.secondary)
+            ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + headerH * 0.5), pointSize: 14, role: .medium, ink: gSec, layer: .overlay)
             let qText = query.isEmpty ? "Type a command..." : query
             let qTextY = ctx.centeredTextOriginY(centerYPt: rect.minY + headerH * 0.5, role: .regular, sizePt: 15, applyTextScale: false)
             let qInk = query.isEmpty ? gSec : gPrim
-            ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: qTextY, role: .regular, sizePt: 15, color: qInk.color, layer: .overlay, vibrancy: qInk.vibrancy)
+            ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: qTextY, role: .regular, sizePt: 15, ink: qInk, layer: .overlay)
             ctx.addRect(CGRect(x: rect.minX + 12, y: rect.minY + headerH, width: rect.width - 24, height: 0.75), fill: ctx.palette.border, layer: .overlay)
 
             for (localIdx, cmd) in slice.items.enumerated() {
@@ -258,13 +258,13 @@ public final class CommandPalette {
                 if active {
                     ctx.addRect(rowR, radiusPt: 10, fill: ctx.palette.accentSoft, layer: .overlay)
                 }
-                ctx.drawSymbol(cmd.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: 13.5, role: .medium, color: active ? ctx.palette.accent : gSec.color, layer: .overlay, vibrancy: active ? .none : gSec.vibrancy)
+                ctx.drawSymbol(cmd.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: 13.5, role: .medium, ink: active ? ctx.ink(.accent) : gSec, layer: .overlay)
                 let rowTitleY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .medium, sizePt: 13.5, applyTextScale: false)
-                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: 13.5, color: gPrim.color, layer: .overlay, vibrancy: gPrim.vibrancy)
+                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: 13.5, ink: gPrim, layer: .overlay)
                 if !cmd.shortcut.isEmpty {
                     let sw = ctx.measureWidth(cmd.shortcut, role: .mono, sizePt: 11.5, applyTextScale: true)
                     let shortY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .mono, sizePt: 11.5, applyTextScale: true)
-                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: shortY, role: .mono, sizePt: 11.5, color: gSec.color, layer: .overlay, vibrancy: gSec.vibrancy, applyTextScale: true)
+                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: shortY, role: .mono, sizePt: 11.5, ink: gSec, layer: .overlay, applyTextScale: true)
                 }
                 if !pal.isDismissing {
                     ctx.registerHit(HitRegion(id: hitID, rectPt: rowR, zOrder: pal.baseZOrder + 20, role: .menuItem, label: cmd.title, groupID: "palette", isSelected: globalIdx == highlightedIndex, cursor: .pointingHand, focusGroupID: "palette"))

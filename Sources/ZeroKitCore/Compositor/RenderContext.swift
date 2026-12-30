@@ -134,15 +134,6 @@ public final class RenderContext {
         return max(0, 1.0 - d * d)
     }
 
-    /// Resolves foreground label/symbol vibrancy across the WindowServer composition gap using live
-    /// `behindWindowLuma` (`.plusLighter` over dark backdrops, `.plusDarker` over bright backdrops),
-    /// falling back cleanly to `palette.isLight` when opaque.
-    @inline(__always)
-    public func adaptiveGlassVibrancy(primary: Bool = true) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        let resolved = adaptiveGlassInk(primary ? .primary : .secondary)
-        return (resolved.color, resolved.vibrancy)
-    }
-
     /// Computes a perceptually interpolated OKLab glass surface tint driven by live `behindWindowLuma`
     /// (with subtle mid-tone contrast reinforcement around `luma ≈ 0.50`), keeping translucent Metal chrome
     /// legible over both dark and bright behind-window desktop content.
@@ -182,19 +173,19 @@ public final class RenderContext {
     }
 
     /// Temporarily applies `temporaryTheme` for enclosed draw calls (e.g., live theme swatch previews)
-    /// without permanently altering the frame's `theme`, `palette`, `backdrop.baseColor`, or `clearColor`.
+    /// without permanently altering the frame's `theme`, `palette`, `backdrop`, or `clearColor`.
     public func withTheme(_ temporaryTheme: Theme, _ body: () -> Void) {
         let prevTheme = self.theme
         let prevPalette = self.palette
-        let prevBackdropBase = self.backdrop.baseColor
+        let prevBackdrop = self.backdrop
         let prevClear = self.clearColor
         self.theme = temporaryTheme
-        self.backdrop.baseColor = prevBackdropBase
+        self.backdrop = prevBackdrop
         self.clearColor = prevClear
         defer {
             self.theme = prevTheme
             self.palette = prevPalette
-            self.backdrop.baseColor = prevBackdropBase
+            self.backdrop = prevBackdrop
             self.clearColor = prevClear
         }
         body()
@@ -3286,6 +3277,39 @@ public final class RenderContext {
 
     /// Draws a single line using an arbitrary `FontDescriptor` (custom `.ttf`/`.otf` family,
     /// real SF Mono / New York / SF Pro Rounded, tabular numerals, or variable-font axes).
+    /// Draws text using a `FontDescriptor` and an atomic `Ink` value.
+    @discardableResult
+    public func drawText(
+        _ text: String,
+        xPt: Float,
+        yPt: Float,
+        font descriptor: FontDescriptor,
+        sizePt: CGFloat = 13,
+        trackingPt: Float = 0,
+        ink: Ink,
+        opacity: Float = 1.0,
+        isRTL: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        applyTextScale: Bool = true
+    ) -> Float {
+        drawText(
+            text,
+            xPt: xPt,
+            yPt: yPt,
+            font: descriptor,
+            sizePt: sizePt,
+            trackingPt: trackingPt,
+            color: ink.color,
+            opacity: opacity,
+            isRTL: isRTL,
+            clipPt: clipPt,
+            layer: layer,
+            vibrancy: ink.vibrancy,
+            applyTextScale: applyTextScale
+        )
+    }
+
     @discardableResult
     public func drawText(
         _ text: String,

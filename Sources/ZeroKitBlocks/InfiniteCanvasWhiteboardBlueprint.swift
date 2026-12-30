@@ -1644,7 +1644,6 @@ public final class InfiniteCanvasWhiteboardBlueprint {
                     control1: p1,
                     control2: p2,
                     to: p3,
-                    segments: 20,
                     widthPt: isSel ? strokeW * 1.45 : strokeW,
                     color: col,
                     endColor: col,
@@ -1943,8 +1942,8 @@ public final class InfiniteCanvasWhiteboardBlueprint {
     }
 
     private func drawFloatingHUD(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?, focusedID: String?, isLight: Bool) {
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: isLight)
-        let gSec = GlyphVibrancy.glassSecondary(isLightMode: isLight)
+        let gPrim = ctx.glassInk(.primary)
+        let gSec = ctx.glassInk(.secondary)
         let accentInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
         let hudInk = gPrim.color
         let hudSubInk = gSec.color

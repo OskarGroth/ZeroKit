@@ -352,7 +352,6 @@ public final class MaterialStudioBlueprint {
             rectPt: rectPt,
             valueText: valueText,
             state: controlState,
-            isHovered: hovered,
             isFocused: focused,
             clipPt: clipPt,
             layer: .cards,

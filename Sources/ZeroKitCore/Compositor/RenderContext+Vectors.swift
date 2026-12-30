@@ -162,13 +162,11 @@ extension RenderContext {
 
     /// Emits a true single-quad analytical GPU Cubic Bezier SDF stroke (Mode 11 SubMode 4):
     /// zero segment overlap beads, silky continuous glow falloff, smooth start-to-end gradient, and zero faceting at any zoom.
-    /// (`segments` is retained for API compatibility; GPU evaluation is exact per-pixel.)
     public func addCubicBezier(
         from p0: CGPoint,
         control1 p1: CGPoint,
         control2 p2: CGPoint,
         to p3: CGPoint,
-        segments: Int = 20,
         widthPt: Float = 1.75,
         color: SIMD4<Float>,
         endColor: SIMD4<Float>? = nil,
@@ -177,7 +175,6 @@ extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        _ = segments
         guard widthPt.isFinite, widthPt > 0.05, opacity.isFinite, (opacity * activeOpacity) > 0.002 else { return }
         guard p0.x.isFinite, p0.y.isFinite, p1.x.isFinite, p1.y.isFinite,
               p2.x.isFinite, p2.y.isFinite, p3.x.isFinite, p3.y.isFinite else { return }

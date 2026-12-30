@@ -1080,20 +1080,20 @@ public final class TradingChartBlueprint {
             ctx.withOrderedGroup(layer: .overlay) {
                 ctx.addSoftShadow(tipR, radiusPt: tipRadius, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, pal.isLight ? 0.14 : 0.36), occluderOpaque: true, layer: .overlay)
                 ctx.addLiquidGlass(tipR, radiusPt: tipRadius, strength: ctx.themeGlassStrength(1.0), layer: .overlay)
-                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
-                let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+                let gPrim = ctx.glassInk(.primary)
+                let gSec = ctx.glassInk(.secondary)
                 let bChg = b.open > 0.001 ? ((b.close - b.open) / b.open) * 100.0 : 0
                 let hdr = b.sampleCount > 1
                     ? "\(b.sampleCount)x Bars · #\(b.startIndex + 1)"
                     : "Bar #\(b.startIndex + 1)"
-                ctx.drawText(hdr, xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 8), role: .semibold, sizePt: 11, color: gPrim.color, maxWidthPt: tipW - 76, clipPt: tipR, layer: .overlay, vibrancy: gPrim.vibrancy)
+                ctx.drawText(hdr, xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 8), role: .semibold, sizePt: 11, ink: gPrim, maxWidthPt: tipW - 76, clipPt: tipR, layer: .overlay)
                 let chgTxt = String(format: "%@%.2f%%", bChg >= 0 ? "+" : "", bChg)
                 ctx.drawText(chgTxt, xPt: Float(tipR.maxX - 60), yPt: Float(tipR.minY + 8), font: monoBoldTnum, sizePt: 10.5, color: bCol, clipPt: tipR, layer: .overlay)
 
-                ctx.drawText(String(format: "O  %.2f", b.open), xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, color: gSec.color, clipPt: tipR, layer: .overlay, vibrancy: gSec.vibrancy)
+                ctx.drawText(String(format: "O  %.2f", b.open), xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, ink: gSec, clipPt: tipR, layer: .overlay)
                 ctx.drawText(String(format: "H  %.2f", b.high), xPt: Float(tipR.minX + 114), yPt: Float(tipR.minY + 30), font: monoTnum, sizePt: 11, color: bullCol, clipPt: tipR, layer: .overlay)
                 ctx.drawText(String(format: "L  %.2f", b.low), xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 50), font: monoTnum, sizePt: 11, color: bearCol, clipPt: tipR, layer: .overlay)
-                ctx.drawText(String(format: "C  %.2f", b.close), xPt: Float(tipR.minX + 114), yPt: Float(tipR.minY + 50), font: monoBoldTnum, sizePt: 11, color: gPrim.color, clipPt: tipR, layer: .overlay, vibrancy: gPrim.vibrancy)
+                ctx.drawText(String(format: "C  %.2f", b.close), xPt: Float(tipR.minX + 114), yPt: Float(tipR.minY + 50), font: monoBoldTnum, sizePt: 11, ink: gPrim, clipPt: tipR, layer: .overlay)
                 ctx.drawText("Vol  \(Self.formatCompactNumber(b.volumeSum))", xPt: Float(tipR.minX + 10), yPt: Float(tipR.minY + 74), font: monoTnum, sizePt: 10.5, color: pal.textMuted, clipPt: tipR, layer: .overlay)
             }
         }

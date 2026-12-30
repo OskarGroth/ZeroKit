@@ -193,7 +193,7 @@ public final class SettingsWindowBlueprint {
             let barR = ctx.themeRadius(12)
             ctx.addSoftShadow(barRect, radiusPt: barR, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, pal.isLight ? 0.10 : 0.28), occluderOpaque: true, layer: .glassChrome)
             ctx.addLiquidGlass(barRect, radiusPt: barR, strength: ctx.themeGlassStrength(1.0), layer: .glassChrome)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: pal.isLight)
+            let gSec = ctx.glassInk(.secondary)
             let count = Category.allCases.count
             let segW = max(44, (barRect.width - 12) / CGFloat(count))
             for (idx, cat) in Category.allCases.enumerated() {
@@ -203,12 +203,11 @@ public final class SettingsWindowBlueprint {
                 if active {
                     ctx.addRect(r, radiusPt: ctx.themeRadius(8), fill: pal.accent, layer: .glassChrome)
                 }
-                let ink = active ? Theme.filledForeground(on: pal.accent, increaseContrast: ctx.increaseContrast) : gSec.color
-                let vib: GlyphVibrancy = active ? .none : gSec.vibrancy
+                let tabInk = active ? ctx.ink(.primary, on: .filled(pal.accent)) : gSec
                 let availW = max(20, r.width - 12)
                 let tw = min(availW, ctx.measureWidth(cat.rawValue, role: .medium, sizePt: 11.5, applyTextScale: false))
                 let tabY = ctx.centeredTextOriginY(text: cat.rawValue, centerYPt: r.midY, role: .medium, sizePt: 11.5, applyTextScale: false)
-                ctx.drawText(cat.rawValue, xPt: Float(r.midX - tw * 0.5), yPt: tabY, role: .medium, sizePt: 11.5, color: ink, maxWidthPt: availW, clipPt: r, layer: .glassChrome, vibrancy: vib)
+                ctx.drawText(cat.rawValue, xPt: Float(r.midX - tw * 0.5), yPt: tabY, role: .medium, sizePt: 11.5, ink: tabInk, maxWidthPt: availW, clipPt: r, layer: .glassChrome)
                 ctx.registerHit(HitRegion(id: cid, rectPt: r, clipRectPt: barRect, zOrder: 50, role: .tab, label: cat.rawValue, isSelected: active, isFocused: focusedID == cid, cursor: .pointingHand))
             }
             detailRect = CGRect(x: boundsPt.minX + 12, y: barRect.maxY + 10, width: max(40, boundsPt.width - 24), height: max(40, boundsPt.maxY - barRect.maxY - 22))
@@ -368,7 +367,7 @@ public final class SettingsWindowBlueprint {
         _ = MacOSControls.drawSwitch(
             into: ctx,
             id: id,
-            rect: swRect,
+            rectPt: swRect,
             isOn: isOn,
             isFocused: focusedID == id,
             state: visible ? controlState : nil,
@@ -404,7 +403,7 @@ public final class SettingsWindowBlueprint {
         _ = MacOSControls.drawSegmentedControl(
             into: ctx,
             idPrefix: cleanPrefix,
-            rect: segTrack,
+            rectPt: segTrack,
             segments: options,
             selectedIndex: selectedIndex,
             idSeparator: "_",
@@ -442,7 +441,7 @@ public final class SettingsWindowBlueprint {
             _ = MacOSControls.drawPushButton(
                 into: ctx,
                 id: resetID,
-                rect: rr,
+                rectPt: rr,
                 title: resetTitle,
                 style: .bordered,
                 isPressed: ctx.pressedElementID == resetID,
@@ -461,7 +460,7 @@ public final class SettingsWindowBlueprint {
         _ = MacOSControls.drawSlider(
             into: ctx,
             id: id,
-            rect: sliderRect,
+            rectPt: sliderRect,
             value: max(0, min(1, value)),
             label: title,
             isDragging: draggingSliderID == id,

@@ -2370,7 +2370,7 @@ public final class Calendar36kLab {
             if isSelected {
                 textColor = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.92) : SIMD4<Float>(1, 1, 1, 1)
             } else {
-                let vp = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+                let vp = ctx.glassInk(.primary)
                 textColor = vp.color
                 textVibrancy = vp.vibrancy
             }

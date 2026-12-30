@@ -375,7 +375,6 @@ public final class ComponentsGalleryBlueprint {
             subtitle: liveTabularCounter ? "Running at 120 Hz · compare tnum vs proportional" : "Paused · true 0 Hz idle at rest",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 38, width: innerW, height: 38),
             state: controlState,
-            isHovered: hoveredID == "zk_cg_sw_ticker",
             isFocused: focusedID == "zk_cg_sw_ticker",
             clipPt: clipRect,
             layer: .baseChrome
@@ -387,7 +386,6 @@ public final class ComponentsGalleryBlueprint {
             subtitle: "Verify accessible disabled alpha & hit gating",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 82, width: innerW, height: 38),
             state: controlState,
-            isHovered: hoveredID == "zk_cg_sw_disabled",
             isFocused: focusedID == "zk_cg_sw_disabled",
             clipPt: clipRect,
             layer: .baseChrome
@@ -401,7 +399,6 @@ public final class ComponentsGalleryBlueprint {
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 130, width: innerW, height: 42),
             valueText: String(format: "%.2fx", radiusScalePreview),
             state: controlState,
-            isHovered: hoveredID == "zk_cg_slider_radius",
             isFocused: focusedID == "zk_cg_slider_radius",
             clipPt: clipRect,
             layer: .baseChrome
@@ -410,7 +407,7 @@ public final class ComponentsGalleryBlueprint {
         _ = MacOSControls.drawSegmentedControl(
             into: ctx,
             idPrefix: "zk_cg_seg_density",
-            rect: CGRect(x: innerX, y: ctrlCard.minY + 188, width: innerW, height: 24),
+            rectPt: CGRect(x: innerX, y: ctrlCard.minY + 188, width: innerW, height: 24),
             segments: Self.densityOptions,
             selectedIndex: densityIndex,
             isEnabled: !disabled,
@@ -434,9 +431,8 @@ public final class ComponentsGalleryBlueprint {
         lastPopUpAnchorRectPt = MacOSControls.drawPopUpButton(
             into: ctx,
             id: "zk_cg_popup_backend",
-            rect: popRect,
+            rectPt: popRect,
             selectedTitle: Self.backendOptions[max(0, min(Self.backendOptions.count - 1, selectedBackendIndex))],
-            isHovered: hoveredID == "zk_cg_popup_backend",
             isFocused: focusedID == "zk_cg_popup_backend",
             isEnabled: !disabled,
             clipPt: clipRect,

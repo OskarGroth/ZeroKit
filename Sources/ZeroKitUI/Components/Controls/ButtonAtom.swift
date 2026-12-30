@@ -13,10 +13,6 @@ public enum ButtonAtom {
         case primary, secondary, destructive, ghost, glass
     }
 
-    public static func filledInk(for bg: SIMD4<Float>, increaseContrast: Bool = false) -> SIMD4<Float> {
-        Theme.filledForeground(on: bg, increaseContrast: increaseContrast)
-    }
-
     @discardableResult
     public static func draw(
         into ctx: RenderContext,
@@ -62,7 +58,11 @@ public enum ButtonAtom {
         case .secondary:
             let fill = shift(customFill ?? (isHovered ? pal.surfaceElevated : pal.surfaceSubtle), by: delta * 0.5)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, border: pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
-            labelInk = ctx.ink(.primary, on: .palette).withOpacity(alphaMul)
+            if customFill != nil {
+                labelInk = ctx.ink(.primary, on: .filled(fill)).withOpacity(alphaMul)
+            } else {
+                labelInk = ctx.ink(.primary, on: .palette).withOpacity(alphaMul)
+            }
         case .ghost:
             if isHovered || isPressed {
                 let baseA: Float = pal.surfaceSubtle.w < 0.5 ? (isPressed ? 0.14 : 0.08) : (isPressed ? 0.85 : 0.55)

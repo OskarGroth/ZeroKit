@@ -828,7 +828,6 @@ public final class StampStudioBlueprint {
                 rectPt: sr,
                 valueText: val,
                 state: controlState,
-                isHovered: hoveredID == beh.id,
                 isFocused: focusedID == beh.id,
                 clipPt: rect,
                 layer: .cards,

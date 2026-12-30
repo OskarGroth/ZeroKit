@@ -18,13 +18,11 @@ public enum ToggleAtom {
         rectPt: CGRect,
         springProgress: Float? = nil,
         state: ControlStateStore? = nil,
-        isHovered: Bool = false,
         isFocused: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
     ) -> CGRect {
-        _ = isHovered
         let pal = ctx.palette
         let targetLayer = layer ?? ctx.activeLayer
         let alphaMul: Float = behavior.isDisabled ? 0.45 : 1.0
@@ -50,7 +48,7 @@ public enum ToggleAtom {
         let trackRect = MacOSControls.drawSwitch(
             into: ctx,
             id: behavior.id,
-            rect: rectPt,
+            rectPt: rectPt,
             isOn: behavior.isOn,
             progress: resolvedProgress,
             isPressed: ctx.pressedElementID == behavior.id || isDragging,
@@ -86,13 +84,11 @@ public enum ToggleAtom {
         behavior: ToggleBehavior,
         label: String,
         rectPt: CGRect,
-        isHovered: Bool = false,
         isFocused: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
     ) -> CGRect {
-        _ = isHovered
         let targetLayer = layer ?? ctx.activeLayer
         let macState: MacCheckboxState = switch behavior.state {
         case .off: .off

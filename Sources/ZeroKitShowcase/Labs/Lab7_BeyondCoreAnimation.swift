@@ -787,7 +787,6 @@ public final class BeyondCoreAnimationLab {
             control1: p1,
             control2: p2,
             to: p3,
-            segments: 32,
             widthPt: 3.25,
             color: SIMD4(0.98 * hdrBoost, 0.34 * hdrBoost, 0.72 * hdrBoost, 1.0),
             endColor: SIMD4(0.18 * hdrBoost, 0.80 * hdrBoost, 1.0 * hdrBoost, 1.0),
@@ -821,7 +820,7 @@ public final class BeyondCoreAnimationLab {
         morphClusterA.addCapsule(pillA3)
         morphClusterA.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
 
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+        let gPrim = ctx.glassInk(.primary)
         ctx.drawText("Multi-Field SDF #1 · Click", xPt: Float(rightPane.midX - 74), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "lab7_vector_ripple_a", rectPt: lastMorphClusterARect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple on Field 1", cursor: .pointingHand))
 
@@ -890,7 +889,7 @@ public final class BeyondCoreAnimationLab {
         if sliderW >= 112 {
             let sliderBox = CGRect(x: sceneBtn.minX - sliderW - 6, y: bar.minY + 4, width: sliderW, height: 30)
             ctx.addLiquidGlass(sliderBox, radiusPt: 15, layer: .glassChrome)
-            let frostLbl = GlyphVibrancy.glassSecondary(isLightMode: ctx.palette.isLight)
+            let frostLbl = ctx.glassInk(.secondary)
             ctx.drawText("Frost", xPt: Float(sliderBox.minX + 11), yPt: Float(sliderBox.minY + 8), role: .semibold, sizePt: 10.5, color: frostLbl.color, layer: .glassChrome, vibrancy: frostLbl.vibrancy)
             let trackR = CGRect(x: sliderBox.minX + 46, y: sliderBox.midY - 2, width: sliderBox.width - 58, height: 4)
             frostSliderRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
@@ -963,7 +962,7 @@ public final class BeyondCoreAnimationLab {
         let useVibrantGlassLabels = (ctx.eraProgress >= 3.5)
         let isGelEra = (ctx.eraProgress >= 1.5 && ctx.eraProgress < 3.5)
         let isLightGlass = ctx.palette.isLight
-        let vibIcon = GlyphVibrancy.glassPrimary(isLightMode: isLightGlass)
+        let vibIcon = Ink.glassPrimary(isLight: isLightGlass)
         let vibLabelColor: SIMD4<Float> = isLightGlass
             ? SIMD4<Float>(0.70, 0.70, 0.70, 1.0)
             : SIMD4<Float>(0.76, 0.76, 0.76, 1.0)

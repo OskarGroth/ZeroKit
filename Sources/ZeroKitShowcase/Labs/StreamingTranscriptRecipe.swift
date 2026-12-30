@@ -2022,7 +2022,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
             ctx.addLiquidGlass(pillR, radiusPt: 14, clipPt: vp, layer: .glassChrome)
             let lbl = "Jump to live stream"
             let lw = Float(ctx.atlas.measureWidth(text: lbl, role: .semibold, sizePt: 11.5))
-            let vib = GlyphVibrancy.glassPrimary(isLightMode: isLight)
+            let vib = Ink.glassPrimary(isLight: isLight)
             ctx.drawText(lbl, xPt: Float(pillR.midX) - lw * 0.5 - 6, yPt: Float(pillR.midY - 6.8), role: .semibold, sizePt: 11.5, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.drawSymbol("arrow.down", centerXPt: Float(pillR.midX) + lw * 0.5 + 4, centerYPt: Float(pillR.midY), pointSize: 10, role: .bold, color: vib.color, clipPt: vp, layer: .glassChrome, vibrancy: vib.vibrancy)
             ctx.registerHit(HitRegion(id: "stream_jump_live", rectPt: pillR, clipRectPt: vp, zOrder: 80, role: .button, label: "Jump to live stream"))

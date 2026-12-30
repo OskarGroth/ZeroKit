@@ -17,13 +17,11 @@ public enum SliderAtom {
         rectPt: CGRect,
         valueText: String? = nil,
         state: ControlStateStore? = nil,
-        isHovered: Bool = false,
         isFocused: Bool = false,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         zOrder: Int = 25
     ) -> CGRect {
-        _ = isHovered
         let pal = ctx.palette
         let targetLayer = layer ?? ctx.activeLayer
         let norm = behavior.normalized
@@ -42,7 +40,7 @@ public enum SliderAtom {
         _ = MacOSControls.drawSlider(
             into: ctx,
             id: behavior.id,
-            rect: sliderRect,
+            rectPt: sliderRect,
             value: norm,
             label: label,
             isDragging: behavior.isDragging,

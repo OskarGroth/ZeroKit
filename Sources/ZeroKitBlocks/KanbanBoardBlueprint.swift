@@ -908,8 +908,8 @@ public final class KanbanBoardBlueprint {
 
     private func drawCardContents(_ card: Card, in cr: CGRect, clipPt: CGRect, ctx: RenderContext, layer: RenderLayer, isOnGlass: Bool = false) {
         let pal = ctx.palette
-        let titleInk = isOnGlass ? GlyphVibrancy.glassPrimary(isLightMode: pal.isLight) : (color: pal.textPrimary, vibrancy: GlyphVibrancy.none)
-        ctx.drawText(card.title, xPt: Float(cr.minX + 11), yPt: Float(cr.minY + 10), role: .semibold, sizePt: 12.5, color: titleInk.color, maxWidthPt: max(20, cr.width - 22), clipPt: clipPt, layer: layer, vibrancy: titleInk.vibrancy)
+        let titleInk = isOnGlass ? ctx.glassInk(.primary) : ctx.ink(.primary, on: .palette)
+        ctx.drawText(card.title, xPt: Float(cr.minX + 11), yPt: Float(cr.minY + 10), role: .semibold, sizePt: 12.5, ink: titleInk, maxWidthPt: max(20, cr.width - 22), clipPt: clipPt, layer: layer)
 
         // Tag pill
         let tagTextW = ctx.measureWidth(card.tag, role: .medium, sizePt: 10.5, applyTextScale: false)

@@ -172,7 +172,7 @@ public final class SplitView {
                 _ = MacOSControls.drawSlider(
                     into: ctx,
                     id: sliderID,
-                    rect: track,
+                    rectPt: track,
                     value: item.value,
                     label: item.title,
                     isDragging: draggingSliderKey == item.key,
@@ -232,8 +232,8 @@ public final class SplitView {
         ctx.addLiquidGlass(pill, radiusPt: 26, strength: max(0.2, state.glassFrost), clipPt: trail, layer: .glassChrome)
         let status = history.canUndo ? "Undo: \(history.undoLabel ?? "")" : "Drag sliders · ⌘Z to undo"
         let sw = ctx.atlas.measureWidth(text: status, role: .medium, sizePt: 12)
-        let lbl = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
+        let lbl = ctx.glassInk(.primary)
         let statusY = ctx.centeredTextOriginY(centerYPt: pill.midY, role: .medium, sizePt: 12, applyTextScale: false)
-        ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: statusY, role: .medium, sizePt: 12, color: lbl.color, clipPt: pill, layer: .glassChrome, vibrancy: lbl.vibrancy)
+        ctx.drawText(status, xPt: Float(pill.midX - sw * 0.5), yPt: statusY, role: .medium, sizePt: 12, ink: lbl, clipPt: pill, layer: .glassChrome)
     }
 }

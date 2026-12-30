@@ -295,11 +295,11 @@ final class SuperspaceSynergyTests: XCTestCase {
         // 5. Stateless MacOSControls.draw* emits cleanly under Theme.monochrome
         ctx.theme = .monochrome
         ctx.beginFrame(viewportPt: CGSize(width: 360, height: 220), scale: 2.0, isLightMode: false, time: 0)
-        MacOSControls.drawPushButton(into: ctx, id: "b1", rect: CGRect(x: 16, y: 16, width: 100, height: 24), title: "Apply", style: .borderedProminent)
+        MacOSControls.drawPushButton(into: ctx, id: "b1", rectPt: CGRect(x: 16, y: 16, width: 100, height: 24), title: "Apply", style: .borderedProminent)
         MacOSControls.drawSwitch(into: ctx, id: "sw1", origin: CGPoint(x: 16, y: 52), label: "Ceramic", isOn: true)
-        MacOSControls.drawSlider(into: ctx, id: "sl1", rect: CGRect(x: 16, y: 88, width: 160, height: 16), value: 0.65)
-        MacOSControls.drawSegmentedControl(into: ctx, idPrefix: "seg", rect: CGRect(x: 16, y: 118, width: 180, height: 24), segments: ["Obsidian", "Opal"], selectedIndex: 0)
-        MacOSControls.drawPopUpButton(into: ctx, id: "pop1", rect: CGRect(x: 16, y: 154, width: 140, height: 24), selectedTitle: "Monochrome")
+        MacOSControls.drawSlider(into: ctx, id: "sl1", rectPt: CGRect(x: 16, y: 88, width: 160, height: 16), value: 0.65)
+        MacOSControls.drawSegmentedControl(into: ctx, idPrefix: "seg", rectPt: CGRect(x: 16, y: 118, width: 180, height: 24), segments: ["Obsidian", "Opal"], selectedIndex: 0)
+        MacOSControls.drawPopUpButton(into: ctx, id: "pop1", rectPt: CGRect(x: 16, y: 154, width: 140, height: 24), selectedTitle: "Monochrome")
         let scene = ctx.finishScene()
         XCTAssertGreaterThanOrEqual(scene.hitRegions.count, 6)
     }
