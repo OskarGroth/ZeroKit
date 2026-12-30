@@ -877,6 +877,31 @@ final class ZeroKitTests: XCTestCase {
             canvas.mouseDown(with: recoverMouse)
             XCTAssertEqual(sc.pointerDownCount, 2, "Pointer interaction must resume cleanly after GPU recovery")
         }
+        // Verify active IME composition is cancelled cleanly on GPU suspension and unmarkText() cannot commit while suspended
+        final class IMESceneCtrl: ZeroKitPageController {
+            var editor = TextEditorState(text: "Hello")
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {}
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+            func readActiveTextEditor() -> TextEditorState? { editor }
+            func mutateActiveTextEditor(_ mutate: (inout TextEditorState) -> Void) { mutate(&editor) }
+        }
+        let imeCtrl = IMESceneCtrl()
+        imeCtrl.editor.setSelection(utf16Range: 0..<5)
+        imeCtrl.editor.setMarkedText("ni", selectedRangeRelative: 2..<2)
+        XCTAssertEqual(imeCtrl.editor.text, "ni")
+        canvas.controller = imeCtrl
+        let imeSubID = canvas.compositor.lastMetrics.submissionID
+        for _ in 0..<5 {
+            canvas.compositor.onCommandBufferError?(imeSubID, nil)
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertFalse(imeCtrl.editor.hasMarkedText, "Entering GPU suspension must cancel active IME composition")
+        XCTAssertEqual(imeCtrl.editor.text, "Hello", "Cancelling IME on GPU suspension must restore original replaced text instead of committing provisional text")
+        canvas.unmarkText()
+        XCTAssertEqual(imeCtrl.editor.text, "Hello")
+        canvas.compositor.onLiveSubmissionCompleted?(imeSubID &+ 1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         canvas.setSceneController(nil)
         XCTAssertNil(canvas.controller, "Detaching scene controller must clear controller cleanly")
     }

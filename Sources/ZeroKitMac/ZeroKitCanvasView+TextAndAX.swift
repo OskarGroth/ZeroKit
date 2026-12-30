@@ -325,6 +325,10 @@ extension ZeroKitCanvasView {
     }
 
     public func unmarkText() {
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         guard let endpoint = activeTextInputEndpoint() else { return }
         endpoint.unmarkText()
         requestRender()
