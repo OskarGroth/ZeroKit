@@ -75,7 +75,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) lazy var axBridge = ZeroKitAccessibilityBridge(hostView: self)
 
     /// Controls live behind-window desktop blending (`opaque`, public `NSGlassEffectView`/`NSVisualEffectView`,
-    /// or private QuartzCore `CABackdropLayer` + `CAFilter` keeping strictly `1 NSView`).
+    /// or private QuartzCore `CABackdropLayer` + `CAFilter` inside a single root `NSView`).
     public var behindWindowMode: ZeroKitBehindWindowMode = .opaque {
         didSet {
             if behindWindowMode != oldValue {
@@ -190,7 +190,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     private var retainedSceneAdapter: ZeroKitMacSceneControllerAdapter?
-    private var consecutiveCommandBufferErrors: Int = 0
+    public private(set) var consecutiveCommandBufferErrors: Int = 0
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
         let outgoingAdapter = retainedSceneAdapter
@@ -726,6 +726,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 guard self.consecutiveCommandBufferErrors < 3 else { return }
                 self.consecutiveCommandBufferErrors += 1
                 self.requestRender(immediateWake: true)
+            }
+        }
+        compositor.onLiveSubmissionCompleted = { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                self?.consecutiveCommandBufferErrors = 0
             }
         }
     }
@@ -2056,7 +2061,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         // Only publish `lastScene` and advance hit-testing / Accessibility AFTER GPU submission succeeds,
         // preventing ghost-click desync between what is rendered on screen and what handles pointer/AX events.
-        consecutiveCommandBufferErrors = 0
+        // (`consecutiveCommandBufferErrors` is reset strictly on GPU completion via `onLiveSubmissionCompleted`.)
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()

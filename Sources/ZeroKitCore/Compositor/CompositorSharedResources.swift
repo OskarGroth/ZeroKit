@@ -679,35 +679,67 @@ public final class CompositorSharedResources {
     private var registeredCompositorIDs: Set<ObjectIdentifier> = []
     private var _sharedTexturePool: TexturePool?
     private var _isAtlasVolatile: Bool = false
+    private var _isGPUWorkSuspended: Bool = false
+    private var _lastCommittedBuffer: MTLCommandBuffer?
 
     /// Returns a process/pool-shared `TexturePool` backed by this pool's `device` and `commandQueue`,
     /// avoiding duplicate decoded image textures across multiple windows and popovers.
     public func sharedTexturePool(maxBudgetMB: Int = 128) -> TexturePool {
         psoLock.lock()
-        defer { psoLock.unlock() }
         if let existing = _sharedTexturePool {
+            psoLock.unlock()
             return existing
         }
         let pool = TexturePool(device: device, commandQueue: commandQueue, maxBudgetMB: max(16, maxBudgetMB))
         _sharedTexturePool = pool
+        let suspended = _isGPUWorkSuspended
+        psoLock.unlock()
+        if suspended {
+            pool.suspendGPUWork()
+        }
         return pool
     }
 
-    /// Halts new async/sync GPU texture submissions on the shared pool and waits for any last committed
-    /// upload command buffer to be scheduled (required on iOS before entering background).
+    internal func recordCommittedCommandBuffer(_ cb: MTLCommandBuffer) {
+        psoLock.lock()
+        _lastCommittedBuffer = cb
+        psoLock.unlock()
+    }
+
+    internal func clearCommittedCommandBuffer(_ cb: MTLCommandBuffer) {
+        psoLock.lock()
+        if _lastCommittedBuffer === cb {
+            _lastCommittedBuffer = nil
+        }
+        psoLock.unlock()
+    }
+
+    /// Halts new async/sync GPU texture submissions on the shared pool (including any lazily created later)
+    /// and waits for both the last committed display/snapshot buffer and last upload buffer to be scheduled.
     public func suspendGPUWork() {
         psoLock.lock()
+        _isGPUWorkSuspended = true
         let pool = _sharedTexturePool
+        let lastCmd = _lastCommittedBuffer
         psoLock.unlock()
         pool?.suspendGPUWork()
+        lastCmd?.waitUntilScheduled()
     }
 
     /// Resumes queued GPU texture uploads on the shared pool when returning to foreground.
     public func resumeGPUWork() {
         psoLock.lock()
+        _isGPUWorkSuspended = false
         let pool = _sharedTexturePool
         psoLock.unlock()
         pool?.resumeGPUWork()
+    }
+
+    /// Returns `true` while shared GPU submissions are suspended for background execution.
+    public var isGPUWorkSuspended: Bool {
+        psoLock.lock()
+        defer { psoLock.unlock() }
+        return _isGPUWorkSuspended
     }
 
     /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
@@ -777,24 +809,6 @@ public final class CompositorSharedResources {
         texPool?.trim(toFraction: 0.5)
     }
 
-    private var _backdropPipeline: MTLRenderPipelineState?
-    private var _auroraPipeline: MTLRenderPipelineState?
-    private var _appleBlurCopyPipeline: MTLRenderPipelineState?
-    private var _appleBlurDownsamplePipeline: MTLRenderPipelineState?
-    private var _blitPipeline: MTLRenderPipelineState?
-    private var _scrollEdgePocketPipeline: MTLRenderPipelineState?
-    private var _cutoutPipeline: MTLRenderPipelineState?
-    private var _cardPipeline: MTLRenderPipelineState?
-    private var _uiPipeline: MTLRenderPipelineState?
-    private var _uiVibrantLighterPipeline: MTLRenderPipelineState?
-    private var _uiVibrantDarkerPipeline: MTLRenderPipelineState?
-    private var _uiSolidPipeline: MTLRenderPipelineState?
-    private var _uiSolidVibrantLighterPipeline: MTLRenderPipelineState?
-    private var _uiSolidVibrantDarkerPipeline: MTLRenderPipelineState?
-    private var _glyphPipeline: MTLRenderPipelineState?
-    private var _glyphDepthPipeline: MTLRenderPipelineState?
-    private var _glyphVibrantLighterPipeline: MTLRenderPipelineState?
-    private var _glyphVibrantDarkerPipeline: MTLRenderPipelineState?
     private var _glyphDepthStencilWrite: MTLDepthStencilState?
     private var formatPipelines: [String: MTLRenderPipelineState] = [:]
 
@@ -859,87 +873,97 @@ public final class CompositorSharedResources {
         blending: Bool,
         eraseBlend: Bool = false,
         vibrantBlend: GlyphVibrancy = .none,
-        pixelFormat: MTLPixelFormat,
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
         depthFormat: MTLPixelFormat = .invalid
     ) -> MTLRenderPipelineState? {
         let fullKey = "\(key)-fmt\(pixelFormat.rawValue)-d\(depthFormat.rawValue)"
+        // Double-checked locking over `formatPipelines` with zero `inout` shared storage
+        // so concurrent callers never violate Swift exclusive-access rules or hold `psoLock` across compile.
         psoLock.lock()
         if let existing = formatPipelines[fullKey] {
             psoLock.unlock()
             return existing
         }
+        let archiveSnapshot = loadedArchive
         psoLock.unlock()
-        var tmp: MTLRenderPipelineState? = nil
-        guard let pso = lazyPipeline(
-            &tmp,
-            key: fullKey,
+
+        guard let compiled = compilePipeline(
             vertex: vertex,
             fragment: fragment,
             blending: blending,
             eraseBlend: eraseBlend,
             vibrantBlend: vibrantBlend,
             pixelFormat: pixelFormat,
-            depthFormat: depthFormat
+            depthFormat: depthFormat,
+            archiveSnapshot: archiveSnapshot
         ) else {
             return nil
         }
+
         psoLock.lock()
         if let existing = formatPipelines[fullKey] {
             psoLock.unlock()
             return existing
         }
-        formatPipelines[fullKey] = pso
+        formatPipelines[fullKey] = compiled.pso
+        if let copyDesc = compiled.descriptor.copy() as? MTLRenderPipelineDescriptor {
+            copyDesc.binaryArchives = nil
+            compiledDescriptors[fullKey] = copyDesc
+        }
+        if compiled.missedArchive {
+            scheduleArchiveSaveLocked()
+        }
         psoLock.unlock()
-        return pso
+        return compiled.pso
     }
 
     public var backdropPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_backdropPipeline, key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
+        cachedFormatPipeline(key: "backdrop", vertex: "fullscreenVertex", fragment: "livingBackdropFragment", blending: false)
     }
     public var auroraPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_auroraPipeline, key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false)
+        cachedFormatPipeline(key: "aurora", vertex: "fullscreenVertex", fragment: "auroraBackgroundFragment", blending: false)
     }
     public var appleBlurCopyPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_appleBlurCopyPipeline, key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
+        cachedFormatPipeline(key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
     }
     public var appleBlurDownsamplePipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_appleBlurDownsamplePipeline, key: "appleBlurDownsample", vertex: "fullscreenVertex", fragment: "appleBlurDownsampleFragment", blending: false, pixelFormat: .rgba16Float)
+        cachedFormatPipeline(key: "appleBlurDownsample", vertex: "fullscreenVertex", fragment: "appleBlurDownsampleFragment", blending: false, pixelFormat: .rgba16Float)
     }
     public var blitPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_blitPipeline, key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false)
+        cachedFormatPipeline(key: "blit", vertex: "fullscreenVertex", fragment: "blitFragment", blending: false)
     }
     public var scrollEdgePocketPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_scrollEdgePocketPipeline, key: "scrollEdgePocket", vertex: "fullscreenVertex", fragment: "scrollEdgePocketFragment", blending: true)
+        cachedFormatPipeline(key: "scrollEdgePocket", vertex: "fullscreenVertex", fragment: "scrollEdgePocketFragment", blending: true)
     }
     public var cutoutPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_cutoutPipeline, key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true)
+        cachedFormatPipeline(key: "cutout", vertex: "fullscreenVertex", fragment: "liveCutoutFragment", blending: false, eraseBlend: true)
     }
     public var cardPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_cardPipeline, key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true)
+        cachedFormatPipeline(key: "card", vertex: cardVertexFunctionName, fragment: cardFragmentFunctionName, blending: true)
     }
     public var uiPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiPipeline, key: "ui", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true)
+        cachedFormatPipeline(key: "ui", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true)
     }
     public var uiVibrantLighterPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiVibrantLighterPipeline, key: "uiVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusLighter)
+        cachedFormatPipeline(key: "uiVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusLighter)
     }
     public var uiVibrantDarkerPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiVibrantDarkerPipeline, key: "uiVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusDarker)
+        cachedFormatPipeline(key: "uiVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSurfaceFragment", blending: true, vibrantBlend: .plusDarker)
     }
     public var uiSolidPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiSolidPipeline, key: "uiSolid", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true)
+        cachedFormatPipeline(key: "uiSolid", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true)
     }
     public var uiSolidVibrantLighterPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiSolidVibrantLighterPipeline, key: "uiSolidVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusLighter)
+        cachedFormatPipeline(key: "uiSolidVibrantLighter", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusLighter)
     }
     public var uiSolidVibrantDarkerPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_uiSolidVibrantDarkerPipeline, key: "uiSolidVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusDarker)
+        cachedFormatPipeline(key: "uiSolidVibrantDarker", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: .plusDarker)
     }
     public var glyphPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_glyphPipeline, key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
+        cachedFormatPipeline(key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
     }
     public var glyphDepthPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_glyphDepthPipeline, key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, depthFormat: .depth32Float)
+        cachedFormatPipeline(key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, depthFormat: .depth32Float)
     }
     public var glyphDepthStencilWrite: MTLDepthStencilState? {
         psoLock.lock()
@@ -953,10 +977,10 @@ public final class CompositorSharedResources {
         return state
     }
     public var glyphVibrantLighterPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_glyphVibrantLighterPipeline, key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
+        cachedFormatPipeline(key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
     }
     public var glyphVibrantDarkerPipeline: MTLRenderPipelineState? {
-        lazyPipeline(&_glyphVibrantDarkerPipeline, key: "glyphVibrantDarker", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusDarker)
+        cachedFormatPipeline(key: "glyphVibrantDarker", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusDarker)
     }
 
     public let psoArchiveLoadedFromDisk: Bool
@@ -1117,27 +1141,16 @@ public final class CompositorSharedResources {
         #endif
     }
 
-    private func lazyPipeline(
-        _ slot: inout MTLRenderPipelineState?,
-        key: String,
+    private func compilePipeline(
         vertex: String,
         fragment: String,
         blending: Bool,
-        eraseBlend: Bool = false,
-        vibrantBlend: GlyphVibrancy = .none,
-        pixelFormat: MTLPixelFormat = .bgra8Unorm,
-        depthFormat: MTLPixelFormat = .invalid
-    ) -> MTLRenderPipelineState? {
-        // Double-checked locking: never hold `psoLock` across `device.makeRenderPipelineState(...)`
-        // so concurrent windows/canvases never serialize behind a 10–200ms shader compile.
-        psoLock.lock()
-        if let existing = slot {
-            psoLock.unlock()
-            return existing
-        }
-        let archiveSnapshot = loadedArchive
-        psoLock.unlock()
-
+        eraseBlend: Bool,
+        vibrantBlend: GlyphVibrancy,
+        pixelFormat: MTLPixelFormat,
+        depthFormat: MTLPixelFormat,
+        archiveSnapshot: MTLBinaryArchive?
+    ) -> (pso: MTLRenderPipelineState, descriptor: MTLRenderPipelineDescriptor, missedArchive: Bool)? {
         guard let vf = library.makeFunction(name: vertex) else {
             return nil
         }
@@ -1221,58 +1234,46 @@ public final class CompositorSharedResources {
             }
             pso = compiled
         }
+        return (pso, desc, missedArchive)
+    }
 
-        psoLock.lock()
-        if let existing = slot {
-            psoLock.unlock()
-            return existing
-        }
-        slot = pso
-        if let copyDesc = desc.copy() as? MTLRenderPipelineDescriptor {
-            copyDesc.binaryArchives = nil
-            compiledDescriptors[key] = copyDesc
-        }
-        if missedArchive, let dstURL = archiveURL {
-            if !archiveSaveScheduled {
-                archiveSaveScheduled = true
-                let dev = device
-                archiveSaveQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    guard let self else { return }
-                    self.psoLock.lock()
-                    let descs = Array(self.compiledDescriptors.values)
-                    self.archiveSaveScheduled = false
-                    self.psoLock.unlock()
-                    guard !descs.isEmpty else { return }
-                    let bad = MTLBinaryArchiveDescriptor()
-                    if FileManager.default.isReadableFile(atPath: dstURL.path) {
-                        bad.url = dstURL
-                    }
-                    guard let arch = (try? dev.makeBinaryArchive(descriptor: bad))
-                            ?? (try? dev.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())) else { return }
-                    var addedAny = false
-                    for pd in descs {
-                        guard let copy = pd.copy() as? MTLRenderPipelineDescriptor else { continue }
-                        copy.binaryArchives = nil
-                        if (try? arch.addRenderPipelineFunctions(descriptor: copy)) != nil {
-                            addedAny = true
-                        }
-                    }
-                    guard addedAny else { return }
-                    let tmpURL = dstURL.appendingPathExtension("tmp.\(getpid()).\(UUID().uuidString.prefix(6))")
-                    do {
-                        try arch.serialize(to: tmpURL)
-                        _ = try FileManager.default.replaceItemAt(dstURL, withItemAt: tmpURL)
-                        self.psoLock.lock()
-                        self.loadedArchive = arch
-                        self.psoLock.unlock()
-                    } catch {
-                        try? FileManager.default.removeItem(at: tmpURL)
-                    }
+    private func scheduleArchiveSaveLocked() {
+        guard let dstURL = archiveURL, !archiveSaveScheduled else { return }
+        archiveSaveScheduled = true
+        let dev = device
+        archiveSaveQueue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            self.psoLock.lock()
+            let descs = Array(self.compiledDescriptors.values)
+            self.archiveSaveScheduled = false
+            self.psoLock.unlock()
+            guard !descs.isEmpty else { return }
+            let bad = MTLBinaryArchiveDescriptor()
+            if FileManager.default.isReadableFile(atPath: dstURL.path) {
+                bad.url = dstURL
+            }
+            guard let arch = (try? dev.makeBinaryArchive(descriptor: bad))
+                    ?? (try? dev.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())) else { return }
+            var addedAny = false
+            for pd in descs {
+                guard let copy = pd.copy() as? MTLRenderPipelineDescriptor else { continue }
+                copy.binaryArchives = nil
+                if (try? arch.addRenderPipelineFunctions(descriptor: copy)) != nil {
+                    addedAny = true
                 }
             }
+            guard addedAny else { return }
+            let tmpURL = dstURL.appendingPathExtension("tmp.\(getpid()).\(UUID().uuidString.prefix(6))")
+            do {
+                try arch.serialize(to: tmpURL)
+                _ = try FileManager.default.replaceItemAt(dstURL, withItemAt: tmpURL)
+                self.psoLock.lock()
+                self.loadedArchive = arch
+                self.psoLock.unlock()
+            } catch {
+                try? FileManager.default.removeItem(at: tmpURL)
+            }
         }
-        psoLock.unlock()
-        return pso
     }
 
     private static func shaderSourceFNV64() -> UInt64 {

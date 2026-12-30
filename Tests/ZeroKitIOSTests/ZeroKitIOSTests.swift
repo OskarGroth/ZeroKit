@@ -149,6 +149,27 @@ final class ZeroKitIOSTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(selRects.count, 2, "Multiline selection must emit distinct per-line rects")
         XCTAssertGreaterThan(selRects[0].rect.width, 10, "Line 1 selection rect must span line text, not a 2pt caret strip")
 
+        // 4b. Soft-wrapped line selection starting at wrap boundary must NOT emit a phantom fragment on the previous line
+        let wrappedText = "alpha beta gamma delta epsilon zeta eta theta"
+        group.register(TextFieldDescriptor(id: "wrap", label: "Wrap", placeholder: "", multiline: true), initialText: wrappedText)
+        group.focus("wrap")
+        let wrapLayout = TextEditorLayout.compute(
+            text: wrappedText,
+            atlas: canvas.compositor.atlas,
+            role: .regular,
+            fontSizePt: 15,
+            lineHeightPt: 20,
+            maxWidthPt: 90,
+            multiline: true
+        )
+        XCTAssertGreaterThanOrEqual(wrapLayout.lines.count, 2, "Narrow maxWidthPt must trigger soft wrapping")
+        group.recordRenderedLayout(id: "wrap", rectPt: CGRect(x: 20, y: 40, width: 120, height: 120), layout: wrapLayout)
+        let wrapBoundary = wrapLayout.lines[1].utf16Range.lowerBound
+        let wrapFrags = bridge.selectionFragmentsInViewPt(forUTF16Range: NSRange(location: wrapBoundary, length: 5))
+        XCTAssertEqual(wrapFrags.count, 1, "Selection starting at a soft-wrap boundary must only emit a fragment on line 2, never a phantom fragment on line 1")
+        XCTAssertTrue(wrapFrags[0].containsStart)
+        XCTAssertTrue(wrapFrags[0].containsEnd)
+
         // 5. Secure-field setMarkedText notifies inputDelegate cleanly without injecting provisional text
         group.focus("pin")
         canvas.refreshTextInputTraits()

@@ -283,8 +283,20 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
         }
     }
 
+    /// Explicitly flushes any trailing incomplete UTF-8 byte sequence at end-of-stream as `U+FFFD`.
+    public func flushPendingUTF8() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !pendingUTF8.isEmpty else { return }
+        let stray = String(decoding: pendingUTF8, as: UTF8.self)
+        pendingUTF8.removeAll(keepingCapacity: true)
+        for scalar in stray.unicodeScalars {
+            processScalar(scalar)
+        }
+    }
+
     /// Returns the index just past the last complete UTF-8 byte sequence, preserving any trailing
-    /// valid incomplete 1..3-byte multi-byte prefix for the next `feed(_ data:)` chunk.
+    /// valid incomplete 1..3-byte multi-byte prefix (including RFC 3629 second-byte bounds) for the next `feed(_ data:)` chunk.
     private static func completeUTF8PrefixEnd(in bytes: [UInt8]) -> Int {
         let count = bytes.count
         guard count > 0 else { return 0 }
@@ -310,6 +322,14 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
         guard expectedLen > 1 && avail < expectedLen else { return count }
         for i in (leadIdx + 1)..<count {
             if (bytes[i] & 0xC0) != 0x80 { return count }
+        }
+        // Validate RFC 3629 restricted second-byte ranges so already-invalid prefixes flush immediately.
+        if avail >= 2 {
+            let b1 = bytes[leadIdx + 1]
+            if lead == 0xE0 && b1 < 0xA0 { return count }
+            if lead == 0xED && b1 >= 0xA0 { return count }
+            if lead == 0xF0 && b1 < 0x90 { return count }
+            if lead == 0xF4 && b1 >= 0x90 { return count }
         }
         return leadIdx
     }
