@@ -233,13 +233,14 @@ public final class CommandPalette {
         // 2. Centered Command Palette
         if let pal = overlays.entry(id: "palette") {
             let p = pal.progress
-            let isUltraCompact = viewportPt.height < 120
+            let regularVMargin: CGFloat = min(12, max(0, floor(viewportPt.height * 0.08)))
+            let isUltraCompact = (viewportPt.height - regularVMargin * 2) < (48 + 6 + 38 + 14)
             let rowH: CGFloat = isUltraCompact ? 30 : 38
             let headerH: CGFloat = isUltraCompact ? 34 : 48
             let bottomPad: CGFloat = isUltraCompact ? 6 : 14
             let rowTopGap: CGFloat = isUltraCompact ? 2 : 6
             let hMargin: CGFloat = viewportPt.width >= 288 ? 24 : 8
-            let vMargin: CGFloat = isUltraCompact ? min(4, max(0, floor(viewportPt.height * 0.04))) : min(12, max(0, floor(viewportPt.height * 0.08)))
+            let vMargin: CGFloat = isUltraCompact ? min(4, max(0, floor(viewportPt.height * 0.04))) : regularVMargin
             let w: CGFloat = min(520, max(0, viewportPt.width - hMargin * 2))
             let maxPanelH: CGFloat = max(0, viewportPt.height - vMargin * 2)
             let availRowsH: CGFloat = max(0, maxPanelH - headerH - rowTopGap - bottomPad)

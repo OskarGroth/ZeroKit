@@ -36,13 +36,14 @@ public enum ComboboxAtom {
     ) -> (panelRectPt: CGRect, inputRectPt: CGRect)? {
         guard let entry = overlays.entry(id: overlayID) else { return nil }
         let p = entry.progress
-        let isUltraCompact = viewportPt.height < 120
+        let regularVMargin: CGFloat = min(12, max(0, floor(viewportPt.height * 0.08)))
+        let isUltraCompact = (viewportPt.height - regularVMargin * 2) < (48 + 6 + 38 + 14)
         let rowH: CGFloat = isUltraCompact ? 30 : 38
         let headerH: CGFloat = isUltraCompact ? 34 : 48
         let bottomPad: CGFloat = isUltraCompact ? 6 : 14
         let rowTopGap: CGFloat = isUltraCompact ? 2 : 6
         let hMargin: CGFloat = viewportPt.width >= 288 ? 24 : 8
-        let vMargin: CGFloat = isUltraCompact ? min(4, max(0, floor(viewportPt.height * 0.04))) : min(12, max(0, floor(viewportPt.height * 0.08)))
+        let vMargin: CGFloat = isUltraCompact ? min(4, max(0, floor(viewportPt.height * 0.04))) : regularVMargin
         let w: CGFloat = min(520, max(0, viewportPt.width - hMargin * 2))
         let maxPanelH: CGFloat = max(0, viewportPt.height - vMargin * 2)
         let availRowsH: CGFloat = max(0, maxPanelH - headerH - rowTopGap - bottomPad)
@@ -68,7 +69,7 @@ public enum ComboboxAtom {
             ctx.withOpacity(p) {
                 ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + effectiveHeaderH * 0.5), pointSize: isUltraCompact ? 13 : 14, role: .medium, ink: gSec)
                 let fontSize: CGFloat = isUltraCompact ? 13.5 : 15
-                let lh = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2)
+                let lh = ctx.lineHeightPt(role: .regular, sizePt: fontSize, multiplier: 1.2, applyTextScale: false)
                 let textY = ctx.centeredTextOriginY(centerYPt: inputRect.midY, role: .regular, sizePt: fontSize, applyTextScale: false)
                 if inputRect.width > 8 && inputRect.height > 8 {
                     if behavior.query.isEmpty {

@@ -694,7 +694,7 @@ public final class CompositorSharedResources {
         if _isGPUWorkSuspended {
             // Apply inherited suspension BEFORE publishing `_sharedTexturePool` while holding `psoLock`
             // so no concurrent caller or foreground resume can observe an unsuspended pool.
-            pool.suspendGPUWork()
+            _ = pool.beginSuspendGPUWork()
         }
         _sharedTexturePool = pool
         psoLock.unlock()
@@ -725,25 +725,26 @@ public final class CompositorSharedResources {
 
     /// Halts new async/sync GPU submissions on both this compositor pool and its shared `TexturePool`
     /// (including any lazily created later) and waits for all currently committed buffers to be scheduled.
+    /// Flag transitions are serialized under `psoLock`; all GPU waits occur outside the lock.
     public func suspendGPUWork() {
         psoLock.lock()
         _isGPUWorkSuspended = true
-        let pool = _sharedTexturePool
+        let pendingUploadCmd = _sharedTexturePool?.beginSuspendGPUWork()
         let pendingCmds = _inFlightBuffers
         psoLock.unlock()
-        pool?.suspendGPUWork()
+        pendingUploadCmd?.waitUntilScheduled()
         for cmd in pendingCmds {
             cmd.waitUntilScheduled()
         }
     }
 
     /// Resumes queued GPU submissions on both this compositor pool and its shared `TexturePool`.
+    /// Serialized under `psoLock` with `suspendGPUWork()` so concurrent calls cannot invert texture pool state.
     public func resumeGPUWork() {
         psoLock.lock()
         _isGPUWorkSuspended = false
-        let pool = _sharedTexturePool
+        _sharedTexturePool?.resumeGPUWork()
         psoLock.unlock()
-        pool?.resumeGPUWork()
     }
 
     /// Returns `true` while shared GPU submissions are suspended for background execution.

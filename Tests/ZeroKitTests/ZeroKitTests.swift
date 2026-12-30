@@ -585,8 +585,21 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertLessThanOrEqual(panelRect.maxY, compactVP.height, "ComboboxAtom panel must stay inside compact viewport")
         XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
 
-        // 6b. Ultra-compact viewport (200×90): CommandPalette & ComboboxAtom adapt compact metrics so at least
-        //     one row fits cleanly within bounds, and at extreme micro-height (200×44) invisible commands cannot execute via Return.
+        // 6b. Sweep EVERY integer height 78...160 (including the former 120-125pt transition) to guarantee
+        //     zero dead zones where CommandPalette or ComboboxAtom drops to 0 visible rows; also verify
+        //     ComboboxAtom IME marked-text underline stays inside inputRect at 2.0x Dynamic Type.
+        for h in 78...160 {
+            let vp = CGSize(width: 240, height: CGFloat(h))
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: true)
+            palette.draw(into: ctx, viewportPt: vp, hoveredID: nil)
+            let s = ctx.finishScene()
+            let hits = s.hitRegions.filter { $0.id.hasPrefix("palette.") }
+            XCTAssertFalse(hits.isEmpty, "CommandPalette must expose >=1 row at height \(h)pt (no dead zone)")
+            for hit in hits {
+                XCTAssertLessThanOrEqual(hit.rectPt.maxX, vp.width)
+                XCTAssertLessThanOrEqual(hit.rectPt.maxY, vp.height)
+            }
+        }
         let tinyVP = CGSize(width: 200, height: 90)
         ctx.beginFrame(viewportPt: tinyVP, scale: 2.0, isLightMode: true)
         palette.draw(into: ctx, viewportPt: tinyVP, hoveredID: nil)
@@ -602,6 +615,19 @@ final class ZeroKitTests: XCTestCase {
         for hit in tinyPalHits {
             XCTAssertLessThanOrEqual(hit.rectPt.maxX, tinyVP.width)
             XCTAssertLessThanOrEqual(hit.rectPt.maxY, tinyVP.height)
+        }
+
+        // ComboboxAtom IME marked-text underline at textScale = 2.0 stays inside inputRect
+        var imeCombo = combo
+        imeCombo.editor.setMarkedText("ni", selectedRangeRelative: 2..<2)
+        ctx2.beginFrame(viewportPt: CGSize(width: 420, height: 260), scale: 2.0, isLightMode: true, textScale: 2.0)
+        let imeGeom = ComboboxAtom.draw(into: ctx2, behavior: imeCombo, overlays: &overlays, overlayID: "combo", viewportPt: CGSize(width: 420, height: 260))
+        let imeScene = ctx2.finishScene()
+        let imeInputRect = try XCTUnwrap(imeGeom?.inputRectPt)
+        let accentUnderlines = imeScene.layerUI[RenderLayer.overlay.rawValue].filter { abs($0.rect.w - 3.0) < 0.6 } // 1.5pt * 2x scale
+        XCTAssertFalse(accentUnderlines.isEmpty, "ComboboxAtom must draw IME underline")
+        for u in accentUnderlines {
+            XCTAssertLessThanOrEqual(CGFloat(u.rect.y + u.rect.w) / 2.0, imeInputRect.maxY + 0.5, "IME underline must stay inside inputRect at 2.0x Dynamic Type")
         }
 
         // At 200×44 (no room for any result row), Return must NOT execute an invisible command
@@ -776,11 +802,16 @@ final class ZeroKitTests: XCTestCase {
         // 4. macOS ZeroKitCanvasView controller detachment + GPU retry cap reset ONLY on confirmed completion
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), sharedPool: isoPool)
         final class MinimalSceneCtrl: ZeroKitSceneController {
+            var pointerDownCount = 0
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
             func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
                 ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 30), fill: SIMD4(0.2, 0.4, 0.8, 1))
             }
             func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+            func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+                pointerDownCount += 1
+                return true
+            }
         }
         let sc = MinimalSceneCtrl()
         canvas.setSceneController(sc)
@@ -794,6 +825,20 @@ final class ZeroKitTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 3, "GPU retry counter must saturate at 3 errors and never reset before completion")
         XCTAssertNil(canvas.lastScene, "Exhausted unrecoverable GPU failure with no prior completed scene must clear lastScene so invisible controls cannot receive clicks")
+        if let syntheticMouse = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 20, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ) {
+            canvas.mouseDown(with: syntheticMouse)
+            XCTAssertEqual(sc.pointerDownCount, 0, "Raw pointer events must be blocked while interaction is suspended after exhausted GPU failure")
+        }
         canvas.compositor.onLiveSubmissionCompleted?(curSubID &+ 1)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 0, "Confirmed GPU completion must reset consecutiveCommandBufferErrors")

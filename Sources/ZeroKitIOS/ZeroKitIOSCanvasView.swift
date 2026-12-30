@@ -340,6 +340,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 lastScene = nil
                 lastCompletedScene = nil
                 inFlightScenes.removeAll(keepingCapacity: true)
+                interactionSuspendedByGPUFailure = false
                 sceneGeneration &+= 1
                 controllerEpoch &+= 1
                 cachedAXElements = nil
@@ -519,9 +520,10 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     public private(set) var consecutiveCommandBufferErrors: Int = 0
     private var lastCompletedScene: RenderScene?
     private var inFlightScenes: [UInt64: RenderScene] = [:]
+    private var interactionSuspendedByGPUFailure: Bool = false
     private var lastIndirectScrollTranslation: CGPoint = .zero
     private var isIndirectScrollActive: Bool = false
-    private var ignoreIndirectScrollUntilBegan: Bool = false
+    internal private(set) var ignoreIndirectScrollUntilBegan: Bool = false
     private var directScrollTouchID: ObjectIdentifier? = nil
     private var lastDirectScrollPt: CGPoint = .zero
 
@@ -619,6 +621,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                     self.hoveredElementID = nil
                     self.pressedHitID = nil
                     self.lastScene = self.lastCompletedScene
+                    self.interactionSuspendedByGPUFailure = (self.lastCompletedScene == nil)
                     self.sceneGeneration &+= 1
                     self.cachedAXElements = nil
                 }
@@ -628,6 +631,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.consecutiveCommandBufferErrors = 0
+                self.interactionSuspendedByGPUFailure = false
                 if let completed = self.inFlightScenes.removeValue(forKey: submissionID) {
                     self.lastCompletedScene = completed
                 }
@@ -776,6 +780,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func onIndirectScroll(_ gr: UIPanGestureRecognizer) {
+        guard !interactionSuspendedByGPUFailure else {
+            ignoreIndirectScrollUntilBegan = true
+            isIndirectScrollActive = false
+            lastIndirectScrollTranslation = .zero
+            return
+        }
         if controller?.modalMinZOrder != nil {
             ignoreIndirectScrollUntilBegan = true
             lastIndirectScrollTranslation = .zero
@@ -1110,6 +1120,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             }
             controller?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
         }
+        ignoreIndirectScrollUntilBegan = true
+        lastIndirectScrollTranslation = .zero
+        if isIndirectScrollActive {
+            isIndirectScrollActive = false
+            controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+        }
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -1140,6 +1156,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func onPinch(_ gr: UIPinchGestureRecognizer) {
+        guard !interactionSuspendedByGPUFailure else { return }
         reconcileModalTouchGating(timestamp: CACurrentMediaTime())
         let center = gr.location(in: self)
         switch gr.state {
@@ -1197,6 +1214,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !interactionSuspendedByGPUFailure else { return }
         focusedElementID = nil
         if !isFirstResponder && controller != nil && controller?.textInputDelegate == nil {
             _ = becomeFirstResponder()
@@ -1232,6 +1250,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !interactionSuspendedByGPUFailure else { return }
         reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         for touch in touches {
             let tid = ObjectIdentifier(touch)
@@ -1269,6 +1288,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !interactionSuspendedByGPUFailure else { return }
         reconcileModalTouchGating(timestamp: touches.first?.timestamp ?? CACurrentMediaTime())
         for touch in touches {
             let tid = ObjectIdentifier(touch)

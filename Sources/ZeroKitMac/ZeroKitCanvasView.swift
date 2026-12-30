@@ -178,6 +178,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 lastScene = nil
                 lastCompletedScene = nil
                 inFlightScenes.removeAll(keepingCapacity: true)
+                interactionSuspendedByGPUFailure = false
                 sceneGeneration &+= 1
                 axBridge.invalidateAll()
                 refreshDraggedTypes()
@@ -195,6 +196,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var consecutiveCommandBufferErrors: Int = 0
     private var lastCompletedScene: RenderScene?
     private var inFlightScenes: [UInt64: RenderScene] = [:]
+    private var interactionSuspendedByGPUFailure: Bool = false
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
         let outgoingAdapter = retainedSceneAdapter
@@ -735,12 +737,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 } else {
                     // Retry budget exhausted for this unrendered submission: roll interaction & AX back to the
                     // last GPU-completed scene (or nil) so invisible failed controls cannot accept clicks.
+                    self.dismissContextMenu(animated: false)
                     self.hoveredElementID = nil
                     self.trackingHitID = nil
                     self.trackingHitActionID = nil
                     self.trackingHitRole = nil
                     self.isTrackingHitInside = false
                     self.lastScene = self.lastCompletedScene
+                    self.interactionSuspendedByGPUFailure = (self.lastCompletedScene == nil)
                     self.sceneGeneration &+= 1
                     if let recovered = self.lastCompletedScene {
                         self.axBridge.syncNotifications(for: recovered)
@@ -754,6 +758,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.consecutiveCommandBufferErrors = 0
+                self.interactionSuspendedByGPUFailure = false
                 if let completed = self.inFlightScenes.removeValue(forKey: submissionID) {
                     self.lastCompletedScene = completed
                 }
@@ -3010,6 +3015,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func mouseDown(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else { return }
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -3113,6 +3119,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else { return }
         if !refusesFirstResponderOnMouseDown {
             window?.makeFirstResponder(self)
         }
@@ -3207,6 +3214,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else { return }
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -3245,6 +3253,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func mouseUp(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else { return }
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -3616,6 +3625,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func keyDown(with event: NSEvent) {
+        guard !interactionSuspendedByGPUFailure else { return }
         if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu {
             if !menu.isDismissing {
                 applyContextMenuResult(menu.handleKeyDown(event))
