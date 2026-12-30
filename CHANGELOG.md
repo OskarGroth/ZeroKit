@@ -2,6 +2,23 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [2.0.1] — 2026-12-30
+
+ZeroKit `v2.0.1` ships **Stamp Studio** (wet-ink + metallic/holo eki stamps with live MacBook lid-angle & iPhone gyro tilt sheen), atomic `Ink` + `zerokit lint` design guardrails, comprehensive macOS/iOS/Metal/CLI reliability hardening across **160** macOS tests + live iOS Simulator `ZeroKitIOSTests`, and cleaner single-view documentation.
+
+- **Stamp Studio (`StampStudioBlueprint` — macOS & iOS):**
+  - Added pure-Metal wet-ink & gyro/lid-tilt reactive eki stamp book (`StampStudioBlueprint`, 17th copy-and-own block) with chunky kawaii eki stamp designs, non-uniform dry-tap transfer physics with per-stamp grain variation, unified metallic inks + Holo Prism diffraction, expanded iOS canvas layout, and zero-permission `MacBookLidAngleSensor` (`IOKit.hid`) tilt sheen on MacBook.
+- **Atomic `Ink`, Design Guardrails & Clean-Cut API Consolidation:**
+  - Unified polarity & atomic `Ink` (`ctx.ink(...)`, `ctx.glassInk(...)`, `ctx.adaptiveGlassInk()`, `drawText(_:xPt:yPt:font:ink:)`), added `RenderScene` polarity/vibrancy audits, hostile appearance-matrix GPU tests, and the `swift run zerokit lint` static guardrail.
+  - Fixed `withTheme` full `BackdropConfig` restoration, monochrome `.secondary` `customFill` contrast, and standardized all `MacOSControls.draw*` labels to `rectPt:`.
+  - Clean-cut breaking API cleanup (no deprecated shims): removed legacy tuple factories (`GlyphVibrancy.glassPrimary/Secondary`, `adaptiveGlassVibrancy`), `ButtonAtom.filledInk`, `TexturePool.onTextureAvailable`, legacy `MacOSControls` `rect:` labels, and unused parameters (`addCubicBezier(segments:)`, `macSegmentedControl(animatedIndex:hoveredIndex:)`, unused `isHovered:` on `ToggleAtom`/`SliderAtom`/`MacOSControls`).
+- **Metal Engine, macOS & iOS Production Hardening:**
+  - **Compositor & `TexturePool`:** Centralized all live, snapshot, and offscreen Metal submissions behind a suspension-aware `CompositorSharedResources.commitCommandBufferIfActive` gate with full in-flight buffer drain on `suspendGPUWork()`, deferred live `ringSlot` advancement until commit succeeds, resolved Pass-2 blit PSO before opening encoders, unified all default & alternate-format PSO caches under double-checked locking, added `TexturePool` failure backoff (64 MiB cap, `requestCGImage` backoff guard, `updateCGImage` recovery, `deinit` cancellation), and added self-healing GPU-failure rollback + interaction/pinch/IME/Edit-menu suspension.
+  - **`ZeroKitIOS`:** Fixed iPhone XDR gamma washout by defaulting iOS to `.bgra8Unorm` Display P3 (`autoEnableEDROnXDRDisplays = false`), added app-extension-safe `UIApplication` lookup, pool-lifetime background/foreground GPU suspension observer surviving canvas deallocation, non-editing hardware keyboard focus, modal outside-tap & indirect scroll gating, hard-newline + soft-wrap + RTL multiline selection fragments, and a live `ZeroKitIOSTests` test target.
+  - **Blocks, Chrome, Eras & CLI:** Hardened `TerminalBlueprint` alt-screen resize & RFC 3629 streaming UTF-8 validation, `LargeTextEditorBlueprint` IME selection/redo preservation & fixed-grid Dynamic Type parity, `DiffViewerBlueprint` Swift 6 `SyntaxCacheStore`, monotonic compact viewport sizing & shortcut spacing in `CommandPalette`/`ComboboxAtom`, historical era legibility across Canvas/Vectors/Sidebar/Terminal/2009 Snow Leopard, automatic native `NSMenu` fallback on transparent overlay canvases, and `ProjectScaffolder` `ButtonAtom` inclusion + generated macOS/iOS host fixes (verified across a 62-job isolated Swift 5 & Swift 6 standalone compiler matrix).
+- **Documentation & Skill Polish:**
+  - Updated prose across `README.md`, `Docs/METAL_UI_GOTCHAS.md`, and `ZeroKitMac`/`ZeroKitIOS` doc comments to clear `"a single root NSView"` / `"a single Metal-backed UIView"` phrasing, and synchronized `skills/zerokit/` with the `v2.0.1` API.
+
 ## [2.0.0] — 2026-12-29
 
 ZeroKit `v2.0.0` completes the clean 3-tier architecture (`ZeroKitCore` → `ZeroKitUI` → copy-and-own `ZeroKitBlocks`), 1:1 macOS 27.2 XDR/SDR Liquid Glass calibration, unified macOS 27 chrome and controls, and cross-platform App Store / discrete-GPU hardening across **150** automated tests.
