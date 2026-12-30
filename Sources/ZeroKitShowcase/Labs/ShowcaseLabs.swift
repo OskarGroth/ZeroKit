@@ -289,6 +289,10 @@ public final class ShowcaseController: ZeroKitPageController {
 
     public var showSwiftUIGridTwin: Bool = true
     public var isGridScrollTestRunning: Bool = false
+    public var isSwiftUIGridScrollTestRunning: Bool = false
+    private var isResizeTortureSwiftUIOnly: Bool = false
+    private var swiftUIGridTestStart: CFTimeInterval = 0
+    private var swiftUIGridTestTicks: Int = 0
     private var gridScrollTestStart: CFTimeInterval = 0
     private var gridScrollTestStartFrames: Int = 0
     private var gridScrollTestGpuSumMs: Double = 0
@@ -416,6 +420,9 @@ public final class ShowcaseController: ZeroKitPageController {
             guard let self else { return }
             self.lab11Controls.syncFromSwiftUI(model: self.swiftUIModel)
             self.canvasView?.requestRender()
+        }
+        swiftUIModel.onToggleSwiftUIGridTest = { [weak self] in
+            self?.toggleSwiftUIGridTest()
         }
         lab15Blueprints.controlsLab = lab11Controls
         lab15Blueprints.onActiveChanged = { [weak self] in
@@ -655,8 +662,19 @@ public final class ShowcaseController: ZeroKitPageController {
                         stopGridScrollTest()
                     } else {
                         let frac = Float(0.5 - 0.5 * cos(elapsed * 2.2))
+                        // Isolated ZeroKit test: never drive SwiftUI on the shared main thread!
                         lab6Grid.scroll.snapTo(lab6Grid.scroll.maxOffset * frac)
-                        if showSwiftUIGridTwin {
+                        active = true
+                    }
+                }
+                if isSwiftUIGridScrollTestRunning {
+                    let elapsed = now - swiftUIGridTestStart
+                    if elapsed >= scrollTestDuration {
+                        stopSwiftUIGridTest()
+                    } else {
+                        swiftUIGridTestTicks += 1
+                        let frac = Float(0.5 - 0.5 * cos(elapsed * 2.2))
+                        if gridTestScrollEnabled || !gridTestResizeEnabled {
                             swiftUIModel.gridScrollTargetItem = Int(frac * 1999.0)
                         }
                         active = true
@@ -841,7 +859,7 @@ public final class ShowcaseController: ZeroKitPageController {
                 pointerPt: pointerPt,
                 showSwiftUITwin: gridSplit,
                 isScrollTestRunning: isGridScrollTestRunning,
-                isResizeTestRunning: isResizeTortureRunning,
+                isResizeTestRunning: isResizeTortureRunning && !isResizeTortureSwiftUIOnly,
                 testScrollEnabled: gridTestScrollEnabled,
                 testResizeEnabled: gridTestResizeEnabled,
                 device: canvasView?.compositor.device
@@ -3032,7 +3050,7 @@ public final class ShowcaseController: ZeroKitPageController {
         let fps: Double = isHeadless ? 0.0 : (canvasView?.liveFPS ?? 0)
 
         if m.gpuTimingValid && m.gpuExecMs > 0 {
-            if isResizeTortureRunning {
+            if isResizeTortureRunning && !isResizeTortureSwiftUIOnly {
                 resizeTortureGpuSumMs += m.gpuExecMs
                 resizeTortureGpuSamples += 1
             }
@@ -3094,13 +3112,14 @@ public final class ShowcaseController: ZeroKitPageController {
             || isControlsActive
         )
 
+        let isZeroKitResizeRunning = isResizeTortureRunning && !isResizeTortureSwiftUIOnly
         let stateLabel: String
         let stateCol: SIMD4<Float>
-        if isResizeTortureRunning && (isListsScrollTestRunning || isGridScrollTestRunning) {
+        if isZeroKitResizeRunning && (isListsScrollTestRunning || isGridScrollTestRunning) {
             let elapsed = min(resizeTortureDuration, max(0, nowWall - resizeTortureStart))
             stateLabel = String(format: "Resize + Scroll %.1f/%.1fs · %.0f FPS", elapsed, resizeTortureDuration, fps)
             stateCol = ctx.palette.accent
-        } else if isResizeTortureRunning {
+        } else if isZeroKitResizeRunning {
             let elapsed = min(resizeTortureDuration, max(0, nowWall - resizeTortureStart))
             stateLabel = String(format: "Resizing %.1f/%.1fs · %.0f FPS", elapsed, resizeTortureDuration, fps)
             stateCol = ctx.palette.accent
@@ -3137,7 +3156,7 @@ public final class ShowcaseController: ZeroKitPageController {
 
         // Compute post-test average result badge for the active benchmark lab!
         let avgBadgeText: String? = {
-            if !isResizeTortureRunning, lastResizeTab == activeTab, let avgFPS = lastResizeAvgFPS, let dur = lastResizeDurationSec {
+            if !isZeroKitResizeRunning, lastResizeTab == activeTab, let avgFPS = lastResizeAvgFPS, let dur = lastResizeDurationSec {
                 if let g = lastResizeAvgGpuMs { return String(format: "Resize Avg %.0f FPS · %.1f ms GPU (%.1fs)", avgFPS, g, dur) }
                 return String(format: "Resize Avg %.0f FPS (%.1fs)", avgFPS, dur)
             }
@@ -3288,7 +3307,19 @@ public final class ShowcaseController: ZeroKitPageController {
             case .virtualFeedPinch:
                 rightNote = isListsScrollTestRunning ? "Scrolling SwiftUI LazyVStack…" : "SwiftUI LazyVStack"
             case .collectionGrid:
-                rightNote = isGridScrollTestRunning ? "Scrolling SwiftUI LazyVGrid…" : "SwiftUI ScrollView + LazyVGrid"
+                if swiftUIModel.swiftUIGridPausedForZeroKitTest {
+                    rightNote = "Paused during ZeroKit test"
+                } else if isSwiftUIGridScrollTestRunning {
+                    let elapsed = min(scrollTestDuration, max(0, nowWall - swiftUIGridTestStart))
+                    let modeLabel = (gridTestResizeEnabled && gridTestScrollEnabled)
+                        ? "Resize + Scroll"
+                        : (gridTestResizeEnabled ? "Resizing" : "Scrolling")
+                    rightNote = String(format: "%@ SwiftUI %.1f/%.1fs…", modeLabel, elapsed, scrollTestDuration)
+                } else if let swFPS = swiftUIModel.lastSwiftUIGridAvgFPS {
+                    rightNote = String(format: "SwiftUI Avg %.0f FPS · ScrollView + LazyVStack", swFPS)
+                } else {
+                    rightNote = "SwiftUI ScrollView + LazyVStack"
+                }
             case .macOSControls:
                 rightNote = "Native SwiftUI + AppKit Controls"
             case .blueprints where lab15Blueprints.active == .controls:
@@ -3755,11 +3786,12 @@ public final class ShowcaseController: ZeroKitPageController {
         }
     }
 
-    private func startResizeTorture(allowSimultaneousScroll: Bool = false) {
+    private func startResizeTorture(allowSimultaneousScroll: Bool = false, swiftUIOnly: Bool = false) {
         guard let win = hostWindow else { return }
         if !allowSimultaneousScroll {
             if isListsScrollTestRunning { stopListsScrollTest() }
             if isGridScrollTestRunning { stopGridScrollTest() }
+            if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
         }
         resizeOriginFrame = win.frame
         resizeScreenVisible = win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -3767,11 +3799,14 @@ public final class ShowcaseController: ZeroKitPageController {
         resizeTortureStartFrames = canvasView?.renderedFrameCount ?? 0
         resizeTortureGpuSumMs = 0
         resizeTortureGpuSamples = 0
-        lastResizeAvgFPS = nil
-        lastResizeAvgGpuMs = nil
-        lastResizeDurationSec = nil
-        lastResizeTestSummary = nil
-        lastResizeTab = activeTab
+        isResizeTortureSwiftUIOnly = swiftUIOnly
+        if !swiftUIOnly {
+            lastResizeAvgFPS = nil
+            lastResizeAvgGpuMs = nil
+            lastResizeDurationSec = nil
+            lastResizeTestSummary = nil
+            lastResizeTab = activeTab
+        }
         resizeTortureHadShadow = win.hasShadow
         isResizeTortureRunning = true
         win.hasShadow = false
@@ -3781,8 +3816,16 @@ public final class ShowcaseController: ZeroKitPageController {
 
     private func stopResizeTorture(restoreFrame: Bool) {
         let wasRunning = isResizeTortureRunning
+        let wasSwiftUIOnly = isResizeTortureSwiftUIOnly
         isResizeTortureRunning = false
-        if wasRunning {
+        isResizeTortureSwiftUIOnly = false
+        if swiftUIModel.swiftUIGridPausedForZeroKitTest {
+            swiftUIModel.swiftUIGridPausedForZeroKitTest = false
+        }
+        if wasSwiftUIOnly && isSwiftUIGridScrollTestRunning {
+            stopSwiftUIGridTest()
+        }
+        if wasRunning && !wasSwiftUIOnly {
             let elapsed = max(0.1, CACurrentMediaTime() - resizeTortureStart)
             let frames = max(0, (canvasView?.renderedFrameCount ?? 0) - resizeTortureStartFrames)
             let avgFps = Double(frames) / elapsed
@@ -3839,6 +3882,7 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     private func startGridScrollTest(allowSimultaneousResize: Bool = false) {
+        if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
         if !allowSimultaneousResize && isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
         if lastResizeTab == .collectionGrid { lastResizeTab = nil }
         gridScrollTestStart = CACurrentMediaTime()
@@ -3860,8 +3904,57 @@ public final class ShowcaseController: ZeroKitPageController {
             lastGridAvgFPS = Double(frames) / elapsed
             lastGridAvgGpuMs = gridScrollTestGpuSamples > 0 ? (gridScrollTestGpuSumMs / Double(gridScrollTestGpuSamples)) : nil
         }
-        swiftUIModel.gridScrollTargetItem = nil
+        if !isResizeTortureRunning {
+            swiftUIModel.swiftUIGridPausedForZeroKitTest = false
+        }
         canvasView?.requestRender()
+    }
+
+    private func toggleSwiftUIGridTest() {
+        if isSwiftUIGridScrollTestRunning || (isResizeTortureRunning && isResizeTortureSwiftUIOnly) {
+            stopSwiftUIGridTest()
+            if isResizeTortureRunning && isResizeTortureSwiftUIOnly {
+                stopResizeTorture(restoreFrame: true)
+            }
+            return
+        }
+        guard activeTab == .collectionGrid, lab6Grid.viewMode == .gallery, showSwiftUIGridTwin else {
+            return
+        }
+        // Stop any ZeroKit-side test first so SwiftUI runs isolated
+        if isGridScrollTestRunning { stopGridScrollTest() }
+        if isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
+        swiftUIModel.swiftUIGridPausedForZeroKitTest = false
+        swiftUIModel.lastSwiftUIGridAvgFPS = nil
+        swiftUIModel.isSwiftUIGridTestRunning = true
+        swiftUIGridTestStart = CACurrentMediaTime()
+        swiftUIGridTestTicks = 0
+        isSwiftUIGridScrollTestRunning = true
+        if gridTestResizeEnabled {
+            startResizeTorture(allowSimultaneousScroll: true, swiftUIOnly: true)
+        }
+        canvasView?.requestRender()
+    }
+
+    private func stopSwiftUIGridTest() {
+        let wasRunning = isSwiftUIGridScrollTestRunning
+        isSwiftUIGridScrollTestRunning = false
+        swiftUIModel.isSwiftUIGridTestRunning = false
+        swiftUIModel.gridScrollTargetItem = nil
+        if wasRunning {
+            let elapsed = max(0.1, CACurrentMediaTime() - swiftUIGridTestStart)
+            if swiftUIGridTestTicks > 2 {
+                swiftUIModel.lastSwiftUIGridAvgFPS = Double(swiftUIGridTestTicks) / elapsed
+            }
+        }
+        if isResizeTortureRunning && isResizeTortureSwiftUIOnly {
+            stopResizeTorture(restoreFrame: true)
+        } else {
+            isResizeTortureSwiftUIOnly = false
+        }
+        if wasRunning {
+            canvasView?.requestRender()
+        }
     }
 
     public func prepareVBlankWindowFrame(now: CFTimeInterval) -> Bool {
@@ -4106,6 +4199,23 @@ public final class ShowcaseController: ZeroKitPageController {
         } else {
             mode = .hidden
         }
+        if mode != .collectionGrid {
+            if isSwiftUIGridScrollTestRunning {
+                stopSwiftUIGridTest()
+            }
+            if isResizeTortureRunning && isResizeTortureSwiftUIOnly {
+                stopResizeTorture(restoreFrame: true)
+            }
+            isResizeTortureSwiftUIOnly = false
+            if swiftUIModel.swiftUIGridPausedForZeroKitTest {
+                swiftUIModel.swiftUIGridPausedForZeroKitTest = false
+            }
+        } else {
+            let shouldPauseSwiftUI = isResizeTortureRunning && !isResizeTortureSwiftUIOnly
+            if swiftUIModel.swiftUIGridPausedForZeroKitTest != shouldPauseSwiftUI {
+                swiftUIModel.swiftUIGridPausedForZeroKitTest = shouldPauseSwiftUI
+            }
+        }
         swiftUIModel.mode = mode
         let light = canvasView?.isLightMode ?? false
         swiftUIModel.isLightMode = light
@@ -4147,6 +4257,13 @@ public final class ShowcaseController: ZeroKitPageController {
         }
         if isResizeTortureRunning {
             stopResizeTorture(restoreFrame: true)
+        }
+        if activeTab != tab {
+            if isGridScrollTestRunning { stopGridScrollTest() }
+            if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
+            if isListsScrollTestRunning { stopListsScrollTest() }
+            isResizeTortureSwiftUIOnly = false
+            swiftUIModel.swiftUIGridPausedForZeroKitTest = false
         }
         lab7Motion.cancelActiveSwipeGesture()
         if activeTab != tab {
@@ -4275,7 +4392,13 @@ public final class ShowcaseController: ZeroKitPageController {
             showSwiftUIDuel.toggle()
             syncSwiftUITwin()
         case "btn_toggle_grid_twin":
+            if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
+            if isResizeTortureRunning && isResizeTortureSwiftUIOnly {
+                stopResizeTorture(restoreFrame: true)
+            }
+            isResizeTortureSwiftUIOnly = false
             showSwiftUIGridTwin.toggle()
+            swiftUIModel.swiftUIGridPausedForZeroKitTest = showSwiftUIGridTwin && isResizeTortureRunning && !isResizeTortureSwiftUIOnly
             syncSwiftUITwin()
         case "btn_grid_opt_scroll":
             gridTestScrollEnabled.toggle()
@@ -4288,17 +4411,31 @@ public final class ShowcaseController: ZeroKitPageController {
                 gridTestScrollEnabled = true
             }
         case "btn_grid_start_test":
-            if isGridScrollTestRunning || isResizeTortureRunning {
+            let isZeroKitGridTestActive = isGridScrollTestRunning || (isResizeTortureRunning && !isResizeTortureSwiftUIOnly)
+            if isZeroKitGridTestActive {
                 stopGridScrollTest()
                 stopResizeTorture(restoreFrame: true)
             } else {
+                if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
+                if isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
                 let runScroll = gridTestScrollEnabled || !gridTestResizeEnabled
                 let runResize = gridTestResizeEnabled
                 if runScroll { startGridScrollTest(allowSimultaneousResize: runResize) }
-                if runResize { startResizeTorture(allowSimultaneousScroll: runScroll) }
+                if runResize && hostWindow != nil {
+                    if showSwiftUIGridTwin {
+                        // Pause SwiftUI's LazyVStack during ZeroKit live-resize so shared main-thread layout doesn't cap ZeroKit FPS
+                        swiftUIModel.swiftUIGridPausedForZeroKitTest = true
+                    }
+                    startResizeTorture(allowSimultaneousScroll: runScroll, swiftUIOnly: false)
+                }
             }
         case "btn_grid_scroll_test":
-            if isGridScrollTestRunning { stopGridScrollTest() } else { startGridScrollTest() }
+            if isGridScrollTestRunning {
+                stopGridScrollTest()
+            } else {
+                if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
+                startGridScrollTest()
+            }
         case "btn_lists_opt_scroll":
             listsTestScrollEnabled.toggle()
             if !listsTestScrollEnabled && !listsTestResizeEnabled {
@@ -4527,6 +4664,13 @@ public final class ShowcaseController: ZeroKitPageController {
                 return
             }
             if lab6Grid.handleAction(id: id) {
+                if lab6Grid.viewMode != .gallery {
+                    if isGridScrollTestRunning { stopGridScrollTest() }
+                    if isSwiftUIGridScrollTestRunning { stopSwiftUIGridTest() }
+                    if isResizeTortureRunning { stopResizeTorture(restoreFrame: true) }
+                    isResizeTortureSwiftUIOnly = false
+                    swiftUIModel.swiftUIGridPausedForZeroKitTest = false
+                }
                 syncSwiftUITwin()
                 return
             }

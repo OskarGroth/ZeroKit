@@ -249,10 +249,10 @@ public final class CollectionGridLab {
         rightX = twinR.minX - 6
 
         let isAnyTestRunning = isScrollTestRunning || isResizeTestRunning
-        let runLabel = isAnyTestRunning ? "Stop" : "Start 5s Test"
+        let runLabel = isAnyTestRunning ? "Stop" : (showSwiftUITwin ? "Test ZeroKit" : "Start 5s Test")
         let runW = ceil(CGFloat(ctx.atlas.measureWidth(text: runLabel, role: .semibold, sizePt: 11))) + 46
         let runBtnR = CGRect(x: rightX - runW, y: barRect.minY + 4, width: runW, height: 30)
-        ctx.eraButton(id: "btn_grid_start_test", rect: runBtnR, label: runLabel, symbol: isAnyTestRunning ? "stop.fill" : "play.fill", style: isAnyTestRunning ? .accent : .glass, isSelected: isAnyTestRunning, isHovered: hoveredID == "btn_grid_start_test", accessibilityLabel: isAnyTestRunning ? "Stop 5s test" : "Start 5s test", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
+        ctx.eraButton(id: "btn_grid_start_test", rect: runBtnR, label: runLabel, symbol: isAnyTestRunning ? "stop.fill" : "play.fill", style: isAnyTestRunning ? .accent : .glass, isSelected: isAnyTestRunning, isHovered: hoveredID == "btn_grid_start_test", accessibilityLabel: isAnyTestRunning ? "Stop ZeroKit 5s test" : "Start ZeroKit 5s test", fontSizePt: 11, radiusPt: 15, layer: .glassChrome, zOrder: 60)
         rightX = runBtnR.minX - 10
 
         let scrollCbW = ceil(CGFloat(ctx.atlas.measureWidth(text: "Scroll", role: .regular, sizePt: 13.0))) + 24

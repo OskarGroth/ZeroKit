@@ -17,10 +17,14 @@ public final class SwiftUIComparisonModel: ObservableObject {
     @Published public var gridScrollTargetItem: Int? = nil
     @Published public var gridThumbnailSizeNorm: Float = 0.45
     @Published public var gridCategory: CollectionGridLab.Category = .all
+    @Published public var isSwiftUIGridTestRunning: Bool = false
+    @Published public var swiftUIGridPausedForZeroKitTest: Bool = false
+    @Published public var lastSwiftUIGridAvgFPS: Double? = nil
     public weak var markdownLab: Markdown100MBLab?
     public var onBlindPickApple: (() -> Void)?
     public var onBlindPickZeroKit: (() -> Void)?
     public var onControlsChangedFromSwiftUI: (() -> Void)?
+    public var onToggleSwiftUIGridTest: (() -> Void)?
 
     // Shared Controls Showcase state (synced bidirectionally with Lab 11 Metal Controls when Sync is On)
     @Published public var ctrlButtonClicks: Int = 0
@@ -448,6 +452,22 @@ public struct SwiftUIComparisonView: View {
             }
         }
         return GeometryReader { geo in
+            if model.swiftUIGridPausedForZeroKitTest {
+                VStack(spacing: 10) {
+                    Image(systemName: "pause.circle.fill")
+                        .font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("SwiftUI paused during ZeroKit 5s test")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Isolates the shared main thread so SwiftUI layout doesn't cap ZeroKit's FPS.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(model.isLightMode ? Color(red: 0.961, green: 0.961, blue: 0.969) : Color(red: 0.118, green: 0.118, blue: 0.122))
+            } else {
             let pad: CGFloat = 14
             let innerW = max(160, geo.size.width - pad * 2)
             let maxFitCols = max(2, min(10, Int(floor((innerW + 10.0) / 86.0))))
@@ -542,15 +562,46 @@ public struct SwiftUIComparisonView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     HStack(spacing: 8) {
                         Image(systemName: "swift").foregroundStyle(.orange)
-                        Text("SwiftUI · Masonry Grid (\(cols) cols)")
+                        Text("SwiftUI · Masonry (\(cols) cols)")
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                         Spacer()
-                        Text("\(filteredIndices.count.formatted()) items")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        if let fps = model.lastSwiftUIGridAvgFPS, !model.isSwiftUIGridTestRunning {
+                            Text(String(format: "%.0f fps", fps))
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                                .fixedSize()
+                        } else {
+                            Text("\(filteredIndices.count.formatted()) items")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Button {
+                            model.onToggleSwiftUIGridTest?()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: model.isSwiftUIGridTestRunning ? "stop.fill" : "play.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(model.isSwiftUIGridTestRunning ? "Stop" : "Test SwiftUI")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .fixedSize()
+                            .foregroundStyle(model.isSwiftUIGridTestRunning ? .white : .primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                model.isSwiftUIGridTestRunning ? Color.orange : Color.primary.opacity(0.08),
+                                in: Capsule()
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 8)
                     .frame(height: 36)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
@@ -559,12 +610,14 @@ public struct SwiftUIComparisonView: View {
                     .padding(.horizontal, 14)
                 }
                 .onChange(of: model.gridScrollTargetItem) { _, target in
-                    if let target {
-                        proxy.scrollTo(target, anchor: .top)
+                    if let target, !filteredIndices.isEmpty {
+                        let mappedIdx = min(filteredIndices.count - 1, max(0, Int(Double(target) / 1999.0 * Double(filteredIndices.count - 1))))
+                        proxy.scrollTo(filteredIndices[mappedIdx], anchor: .top)
                     }
                 }
             }
             .background(model.isLightMode ? Color(red: 0.961, green: 0.961, blue: 0.969) : Color(red: 0.118, green: 0.118, blue: 0.122))
+            }
         }
     }
 
