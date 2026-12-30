@@ -32,7 +32,7 @@ For the past few years, the trend has been moving *up* the abstraction stack, wi
 
 1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching hacks just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D. That opens up a level of creative freedom you simply can't reach inside standard framework boxes.
 2. **You stop waiting on OS releases and official APIs.** Want Liquid Glass on macOS 14 and iOS 17, custom full-window chrome, or a 120 Hz canvas tuned to your exact data model? Own the pixels directly while still delegating to native OS services (IME, VoiceOver, file panels, Dictionary Look Up, Share sheets) and embedding inside SwiftUI or AppKit/UIKit views wherever hybrid hosting makes sense.
-3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs fell apart because you couldn't inspect hit targets in CI or tell when an invisible layer quietly swallowed a click. ZeroKit builds verification directly into the renderer: every app ships with a headless agent inspector (`--agent-inspect` and MCP), live Metal DevTools (`⌥⌘I`), Retina pixel diffing, real macOS accessibility checks, and an automated test suite for clicks, layout, and shaders. Coding agents can scaffold components, inspect their own output, and keep the UI healthy without guessing from screenshots.
+3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs fell apart because you couldn't inspect hit targets in CI or tell when an invisible layer quietly swallowed a click. ZeroKit builds verification and design guardrails directly into the renderer: every app ships with a headless agent inspector (`--agent-inspect` and MCP), live Metal DevTools (`⌥⌘I`), `zerokit lint` polarity/contrast guardrails, Retina pixel diffing, real macOS accessibility checks, and `160` automated tests covering clicks, layout, optics, IME, and shaders. Coding agents can scaffold components, inspect their own output, and keep the UI healthy without guessing from screenshots.
 
 ### Not a Black-Box Framework — A Copy-and-Own Metal Stack
 
@@ -81,7 +81,7 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 | **[`ZeroKitMac`](Sources/ZeroKitMac/) & [`ZeroKitIOS`](Sources/ZeroKitIOS/)** | Thin single-`NSView` / single-`UIView` platform hosts | ProMotion & synchronous live resize, behind-window macOS blur & live desktop luminance tracking, single & multiline CJK IME, drag-and-drop, popovers & glass context menus, lazy VoiceOver projection, SwiftUI/AppKit embedding, and built-in `--agent-inspect` support |
 | **[`ZeroKitUI`](Sources/ZeroKitUI/)** | Reusable UI library **or** copy-and-own components (zero AppKit/UIKit/SwiftUI) | **14 reusable pure-`ZeroKitCore` components** (9 controls: `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom` + 5 window chrome: `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`), unified `ControlStateStore`, stateless `MacOSControls.draw*`, and `MarkdownStreamingSplitter` |
 | **[`ZeroKitBlocks`](Sources/ZeroKitBlocks/)** | Copy-and-own full-screen blocks (internal target, NOT exported by `ZeroKitUI`) | **17 full-screen modules** (Material Studio, 100k Trading Chart, Living Diff Viewer, VT100 Terminal, Kanban, Infinite Canvas Whiteboard, 100k Table & Editor, Settings & Themes, Node Graph, Stamp Studio, etc.) scaffolded directly into your app via `zerokit init --block` or `zerokit add` |
-| **[`ZeroKitTestKit`](Sources/ZeroKitTestKit/) & [`ZeroKitCLI`](Sources/ZeroKitCLI/)** | Headless verification & `shadcn`-style CLI | Headless test harness, reusable control interaction contracts, live macOS Accessibility IPC checks, Retina pixel diffing with heatmaps, floating-point GPU shader unit tests, and the `zerokit` CLI (`init`, `add`, `diff`, `components`, `blocks`, `verify`, `doctor`, `docs`, `checklist`) |
+| **[`ZeroKitTestKit`](Sources/ZeroKitTestKit/) & [`ZeroKitCLI`](Sources/ZeroKitCLI/)** | Headless verification & `shadcn`-style CLI | Headless test harness, `RenderScene` polarity/contrast audits, reusable control interaction contracts, live macOS Accessibility IPC checks, Retina pixel diffing with heatmaps, floating-point GPU shader unit tests, and the `zerokit` CLI (`init`, `add`, `diff`, `components`, `blocks`, `verify`, `lint`, `doctor`, `docs`, `checklist`) |
 
 #### How Components & Blocks Are Meant to Be Used
 
@@ -96,7 +96,7 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 - **`ZeroKitCore`:** `Compositor` (`0 Hz` idle, specialized solid PSO, exact macOS 27.2 XDR `.rgba16Float` glass, `CompositorRenderHooks` with bucket-safe `validMaxUV`, `activePixelFormat`, `CompositorFormatPipelineCache`, & `CompositorFormatTextureCache`), `RenderContext`, `SurfaceMaterial` & `MaterialBlendMode`, analytical GPU vectors, `ShaderEffect`, `ComputeKernel`, `StorageBuffer`, `SeriesDecimator`, `VirtualListLayout` (`O(log N)` Fenwick BIT + concurrent-scroll-safe anchor), `TrackpadSwipeBackRecognizer`, `ForceTouchStageLatch`, `Theme` & `OKLab`, `FontRegistry` & `AttributedText`, `FocusCoordinator` + headless `*Behavior` state machines, `OverlayManager`, `ShortcutRouter`, `SelectionModel`, `UndoStack`, `TextBuffer`, `MorphGroup` (live `setTiming` retuning + `isSettled(id:)`) & `HeroTransition`, `FlexLayout` v2, `TexturePool`, zero-copy 420v `VideoTextureProvider`.
 - **`ZeroKitMac` & `ZeroKitIOS`:** `ZeroKitCanvasView` (auto-XDR `.rgba16Float` detection), `ZeroKitWindow` (`enableUnifiedToolbarChrome(bandHeightPt:)` full-bleed unified toolbar & titlebar interception), `ZeroKitIOSCanvasView`, `ZeroKitBackdropBlurView` (`CABackdropLayer` + `tracksLuma` + `lumaSubrect`), `ZeroKitAgentInspect` (`runIfRequested` + multi-scene `runScenes`), `ZeroKitTextFieldController` & `UITextInput`, `ZeroKitContextMenuOverlay` & `openAnchoredGlassMenu`, `ZeroKitFileDropDelegate`, `ZeroKitPopoverViewController`, `NSAccessibility` / `UIAccessibility` projection + VoiceOver rotors, `ZeroKitCanvasRepresentable` & `ZeroKitIOSCanvasRepresentable`.
 - **`ZeroKitUI`:** 14 reusable components (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`), unified `ControlStateStore` + `LayoutScope`, stateless immediate-mode `MacOSControls.draw*`, and `MarkdownStreamingSplitter` (plus 17 copy-and-own full-screen blocks in `Sources/ZeroKitBlocks/`, cataloged in [`Sources/ZeroKitUI/README.md`](Sources/ZeroKitUI/README.md)).
-- **`ZeroKitTestKit` & `ZeroKitCLI`:** `TestHarness`, `ZeroKitControlContracts`, `ZeroKitAXProcessProbe`, `PixelOracle.verifyGoldenPNG`, `ShaderProbe`, and `zerokit.json`-driven CLI (`init | add | diff | components | blocks | verify | docs | doctor | checklist`).
+- **`ZeroKitTestKit` & `ZeroKitCLI`:** `TestHarness`, `RenderSceneAudit` (polarity, opaque-vibrancy & contrast checks), `ZeroKitControlContracts`, `ZeroKitAXProcessProbe`, `PixelOracle.verifyGoldenPNG`, `ShaderProbe`, and `zerokit.json`-driven CLI (`init | add | diff | components | blocks | verify | lint | docs | doctor | checklist`).
 
 </details>
 
@@ -114,8 +114,9 @@ swift run zerokit blocks list
 swift run zerokit add button window-toolbar sidebar material ../MyStudio/Sources/MyStudioCore/Components --dry-run --json
 swift run zerokit add button window-toolbar sidebar material ../MyStudio/Sources/MyStudioCore/Components
 
-# Verify your project's tests + headless GPU/AX invariants in one command:
+# Verify your project's tests + headless GPU/AX invariants and static design guardrails:
 swift run zerokit verify ../MyStudio --json
+swift run zerokit lint ../MyStudio
 
 # Inspect upstream component/block improvements against your customized local copy:
 swift run zerokit diff window-toolbar ../MyStudio/Sources/MyStudioCore/Components/WindowToolbar.swift
@@ -205,7 +206,7 @@ Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular
 
 [![ZeroKit Unified UI Kit Workspace](Docs/Media/readme-uikit.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-Explore all **13 live control, component, and block demos** inside the unified master-detail **`UI Kit`** tab (driven by `WindowToolbar` + `FloatingSidebar` inside a single root `NSView`): **Native Controls** (mirrored live against SwiftUI), **Component Kit** (5 `ButtonAtom` variants, toggles, sliders, pop-ups, `ZeroKitTypography` SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText`, multi-tone SF Symbols), **Form Controls**, **Materials Studio**, **Split Inspector**, **Settings & Themes** (13 presets including Monochrome), **Data Table 100k**, **Charts 100k**, **Kanban Board**, **Diff Viewer**, **Terminal**, **100k Editor**, and **Node Graph**.
+Explore all **14 live control, component, and block demos** inside the unified master-detail **`UI Kit`** tab (driven by `WindowToolbar` + `FloatingSidebar` inside a single root `NSView`): **Native Controls** (mirrored live against SwiftUI), **Component Kit** (5 `ButtonAtom` variants, toggles, sliders, pop-ups, `ZeroKitTypography` SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText`, multi-tone SF Symbols), **Form Controls**, **Materials Studio**, **Stamp Studio** (wet Kubelka-Munk & mica metallic inks with hold-duration saturation, over-press bleed, and cursor/gyro sheen), **Split Inspector**, **Settings & Themes** (13 presets including Monochrome), **Data Table 100k**, **Charts 100k**, **Kanban Board**, **Diff Viewer**, **Terminal**, **100k Editor**, and **Node Graph**.
 
 [![ZeroKit Living Diff Viewer](Docs/Media/readme-diff.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
@@ -224,7 +225,7 @@ A pure-Metal, tldraw-style infinite canvas built from ZeroKit's headless buildin
 ### 9. Agent Verification, Shader Probing, CLI & Multilingual Text (`Agent`, `zerokit` CLI, `Motion → Swipe`, `Text`)
 
 - **Agent & Testing:** Peel the live UI into 3D layers (`Click X-Ray`) to spot invisible overlays blocking clicks, run headless Retina visual and accessibility checks, and unit-test Metal shaders directly in floating-point precision.
-- **Offline Agent CLI:** Run `swift run zerokit doctor`, `checklist`, `docs`, `components list`, `blocks list`, `init --block <slug>`, `add <slug> <DestDir>`, `diff`, or `verify --json` straight from any SwiftPM workspace.
+- **Offline Agent CLI:** Run `swift run zerokit doctor`, `checklist`, `docs`, `components list`, `blocks list`, `init --block <slug>`, `add <slug> <DestDir>`, `diff`, `lint`, or `verify --json` straight from any SwiftPM workspace.
 - **Swipe & Multilingual Text:** Tactile rubber-banding swipe actions and a CoreText-shaped Metal text editor with dead keys, CJK IME, Arabic RTL, Emoji, `⌘F` search, and live VoiceOver inspection.
 
 ---
