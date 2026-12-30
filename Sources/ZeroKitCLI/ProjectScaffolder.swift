@@ -1344,9 +1344,8 @@ extension ZeroKitCLI {
                 if let bp = chosenBP, bp.name == "SettingsWindowBlueprint" {
                     return """
                     public let settings = SettingsWindowBlueprint(initialTheme: \(themeExpr))
-                    private var activeTouchID: ObjectIdentifier? = nil
-                    private var isScrollingTouch: Bool = false
-                    private var lastTouchY: CGFloat = 0
+                    private var activeControlTouchID: ObjectIdentifier? = nil
+                    private var suppressNextTap: Bool = false
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
                         settings.scrollY.profile = .iOSTouch
@@ -1358,41 +1357,35 @@ extension ZeroKitCLI {
                         settings.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
                     }
 
-                    public func handleTap(id: String, pointPt: CGPoint) { _ = settings.handleAction(id: id) }
+                    public func handleTap(id: String, pointPt: CGPoint) {
+                        if suppressNextTap {
+                            suppressNextTap = false
+                            return
+                        }
+                        _ = settings.handleAction(id: id)
+                    }
                     public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
-                        guard activeTouchID == nil else { return false }
-                        activeTouchID = id
+                        suppressNextTap = false
+                        guard activeControlTouchID == nil else { return false }
                         if settings.handlePointerDown(at: pointPt) {
-                            isScrollingTouch = false
+                            activeControlTouchID = id
                             return true
                         }
-                        isScrollingTouch = true
-                        lastTouchY = pointPt.y
-                        settings.scrollY.profile = .iOSTouch
-                        settings.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, isTouchMayBegin: true, now: time)
-                        return true
+                        return false
                     }
                     public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
-                        guard activeTouchID == id else { return }
-                        if isScrollingTouch {
-                            let dy = Float(pointPt.y - lastTouchY)
-                            lastTouchY = pointPt.y
-                            // Invert finger displacement into content scroll delta
-                            settings.scrollY.applyScrollInput(delta: -dy, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
-                        } else {
-                            settings.handlePointerDrag(to: pointPt)
-                        }
+                        guard activeControlTouchID == id else { return }
+                        settings.handlePointerDrag(to: pointPt)
                     }
                     public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
-                        guard activeTouchID == id else { return }
-                        activeTouchID = nil
-                        if isScrollingTouch {
-                            isScrollingTouch = false
-                            settings.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: cancelled, isDiscrete: false, now: time)
-                            if cancelled { settings.scrollY.velocity = 0 }
-                        } else {
-                            settings.handlePointerUp()
-                        }
+                        guard activeControlTouchID == id else { return }
+                        activeControlTouchID = nil
+                        settings.handlePointerUp(cancelled: cancelled)
+                        suppressNextTap = !cancelled
+                    }
+                    public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+                        settings.scrollY.profile = .iOSTouch
+                        settings.scrollY.applyScrollInput(delta: deltaY, isTouchActive: isGestureActive, isTouchEnded: isGestureEnded, isMomentum: isMomentum, isMomentumEnded: false, isDiscrete: isDiscrete, now: CACurrentMediaTime())
                     }
                     """
                 } else if let bp = chosenBP, bp.name == "InfiniteCanvasWhiteboardBlueprint" {
@@ -1453,14 +1446,12 @@ extension ZeroKitCLI {
                 } else if let bp = chosenBP, bp.name == "ComponentsGalleryBlueprint" {
                     return """
                     public let gallery = ComponentsGalleryBlueprint()
-                    private var lastTouchY: CGFloat? = nil
-
-                    public init() {
-                        gallery.scrollY.profile = .iOSTouch
-                    }
+                    private var activeControlTouchID: ObjectIdentifier? = nil
+                    private var suppressNextTap: Bool = false
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
-                        gallery.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                        gallery.scrollY.profile = .iOSTouch
+                        return gallery.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
                     }
 
                     public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
@@ -1469,28 +1460,35 @@ extension ZeroKitCLI {
                         gallery.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
                     }
 
-                    public func handleTap(id: String, pointPt: CGPoint) { _ = gallery.handleAction(id: id) }
-                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool {
-                        if gallery.handlePointerDown(at: pointPt) { return true }
-                        lastTouchY = pointPt.y
-                        gallery.scrollY.applyScrollInput(delta: 0, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
+                    public func handleTap(id: String, pointPt: CGPoint) {
+                        if suppressNextTap {
+                            suppressNextTap = false
+                            return
+                        }
+                        _ = gallery.handleAction(id: id)
+                    }
+                    public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                        suppressNextTap = false
+                        guard activeControlTouchID == nil else { return false }
+                        if gallery.handlePointerDown(at: pointPt) {
+                            activeControlTouchID = id
+                            return true
+                        }
                         return false
                     }
-                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) {
-                        if let prevY = lastTouchY {
-                            let dy = Float(prevY - pointPt.y)
-                            lastTouchY = pointPt.y
-                            gallery.scrollY.applyScrollInput(delta: dy, isTouchActive: true, isTouchEnded: false, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
-                        } else {
-                            gallery.handlePointerDrag(to: pointPt)
-                        }
+                    public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
+                        guard activeControlTouchID == id else { return }
+                        gallery.handlePointerDrag(to: pointPt)
                     }
-                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
-                        if lastTouchY != nil {
-                            lastTouchY = nil
-                            gallery.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, now: time)
-                        }
-                        gallery.handlePointerUp()
+                    public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        guard activeControlTouchID == id else { return }
+                        activeControlTouchID = nil
+                        gallery.handlePointerUp(cancelled: cancelled)
+                        suppressNextTap = !cancelled
+                    }
+                    public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+                        gallery.scrollY.profile = .iOSTouch
+                        gallery.scrollY.applyScrollInput(delta: deltaY, isTouchActive: isGestureActive, isTouchEnded: isGestureEnded, isMomentum: isMomentum, isMomentumEnded: false, isDiscrete: isDiscrete, now: CACurrentMediaTime())
                     }
                     public func handleAccessibilityIncrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: 1) }
                     public func handleAccessibilityDecrement(id: String) { _ = gallery.handleSliderStep(id: id, delta: -1) }
@@ -1498,6 +1496,7 @@ extension ZeroKitCLI {
                 } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
                     return """
                     public let form = FormControlsBlueprint()
+                    private var suppressNextTap: Bool = false
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
                         form.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
@@ -1509,10 +1508,22 @@ extension ZeroKitCLI {
                         form.draw(into: ctx, boundsPt: safeRect, hoveredID: pressedID)
                     }
 
-                    public func handleTap(id: String, pointPt: CGPoint) { _ = form.handleAction(id: id) }
-                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool { form.handleTouchBegan(at: pointPt) }
+                    public func handleTap(id: String, pointPt: CGPoint) {
+                        if suppressNextTap {
+                            suppressNextTap = false
+                            return
+                        }
+                        _ = form.handleAction(id: id)
+                    }
+                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                        suppressNextTap = false
+                        return form.handleTouchBegan(at: pointPt)
+                    }
                     public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) { form.handleTouchMoved(to: pointPt) }
-                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) { form.handleTouchEnded() }
+                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        form.handleTouchEnded(cancelled: cancelled)
+                        suppressNextTap = !cancelled
+                    }
                     public func handleAccessibilityIncrement(id: String) { _ = form.handleSliderStep(id: id, delta: 1) }
                     public func handleAccessibilityDecrement(id: String) { _ = form.handleSliderStep(id: id, delta: -1) }
                     """

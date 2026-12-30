@@ -519,7 +519,6 @@ public final class Compositor {
             skipped.wasSubmitted = false
             return skipped
         }
-        ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
 
         let retainedRefs = collectRetainedRefs(scene)
@@ -634,6 +633,7 @@ public final class Compositor {
                 idlePurgeCount: idlePurgeCount
             )
         }
+        ringSlot = (ringSlot + 1) % 3
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
         let currentUploads = atlas.uploadCount

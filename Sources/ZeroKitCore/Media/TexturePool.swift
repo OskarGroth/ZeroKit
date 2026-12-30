@@ -150,12 +150,16 @@ public final class TexturePool: @unchecked Sendable {
             return isSuspended
         }
 
-        func suspend() {
+        func beginSuspend() -> MTLCommandBuffer? {
             lock.lock()
             isSuspended = true
             let pendingCmd = lastCommittedBuffer
             lock.unlock()
-            pendingCmd?.waitUntilScheduled()
+            return pendingCmd
+        }
+
+        func suspend() {
+            beginSuspend()?.waitUntilScheduled()
         }
 
         func resume() {
@@ -522,6 +526,12 @@ public final class TexturePool: @unchecked Sendable {
     public var onTextureReady: ((String) -> Void)?
     /// Key prefixes exempt from `cancelPending(except:)` (e.g. shell-level ambient wallpaper decodes).
     public var protectedPendingPrefixes: [String] = []
+
+    /// Marks uploads suspended without blocking and returns any in-flight upload command buffer
+    /// so callers holding a higher-level lock can wait for scheduling outside the lock.
+    internal func beginSuspendGPUWork() -> MTLCommandBuffer? {
+        uploadScheduler.beginSuspend()
+    }
 
     /// Suspends all new async/sync GPU texture uploads and waits for the last committed upload command buffer
     /// to be scheduled (Apple Metal background-execution requirement).
