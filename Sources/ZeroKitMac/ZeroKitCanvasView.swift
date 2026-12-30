@@ -198,6 +198,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var inFlightScenes: [UInt64: RenderScene] = [:]
     private var interactionSuspendedByGPUFailure: Bool = false
     private var lastGPURecoveryProbeTime: CFTimeInterval = 0
+    private var isMagnificationActive: Bool = false
+    private var ignoreMagnificationUntilBegan: Bool = false
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
         let outgoingAdapter = retainedSceneAdapter
@@ -946,6 +948,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         if wasDragging {
             ctrl?.cancelActiveGestures()
+        }
+        if isMagnificationActive {
+            isMagnificationActive = false
+            ignoreMagnificationUntilBegan = true
+            ctrl?.handlePinch(magnificationDelta: 0, phase: .ended, timestamp: CACurrentMediaTime())
+        } else {
+            ignoreMagnificationUntilBegan = true
         }
         if hadPress || hadActiveScroll || hadMomentumScroll {
             requestRender()
@@ -3556,14 +3565,32 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     @objc private func handleMagnification(_ recognizer: NSMagnificationGestureRecognizer) {
         guard !interactionSuspendedByGPUFailure else {
             recognizer.magnification = 0
+            ignoreMagnificationUntilBegan = true
             probeGPURecoveryIfNeeded()
             return
         }
         let phase: NSEvent.Phase
         switch recognizer.state {
-        case .began: phase = .began
-        case .changed: phase = .changed
-        case .ended, .cancelled: phase = .ended
+        case .began:
+            ignoreMagnificationUntilBegan = false
+            isMagnificationActive = true
+            phase = .began
+        case .changed:
+            guard !ignoreMagnificationUntilBegan else {
+                recognizer.magnification = 0
+                return
+            }
+            isMagnificationActive = true
+            phase = .changed
+        case .ended, .cancelled:
+            let wasActive = isMagnificationActive && !ignoreMagnificationUntilBegan
+            isMagnificationActive = false
+            ignoreMagnificationUntilBegan = false
+            guard wasActive else {
+                recognizer.magnification = 0
+                return
+            }
+            phase = .ended
         default: return
         }
         let delta = Float(recognizer.magnification)
@@ -3610,6 +3637,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if fr is NSTextView {
                 return super.performKeyEquivalent(with: event)
             }
+        }
+        if interactionSuspendedByGPUFailure {
+            probeGPURecoveryIfNeeded()
+            return super.performKeyEquivalent(with: event)
         }
         let keyEv = KeyEvent(
             keyCode: event.keyCode,
