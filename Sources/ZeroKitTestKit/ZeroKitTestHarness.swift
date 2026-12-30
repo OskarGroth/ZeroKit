@@ -440,11 +440,13 @@ public final class TestHarness {
 
     /// Runs a comprehensive invariant audit on the latest (or freshly rendered) frame:
     /// - Zero ghost clicks on active interactive controls (respecting `activeModalMinZOrder`)
-    /// - Valid finite Accessibility geometry & non-empty labels on interactive elements
+    /// - Valid finite Accessibility geometry, slider numeric ranges & non-empty labels on interactive elements
+    /// - Zero glass/material polarity mismatches or vibrant ink over opaque fills (`RenderScene.auditInvariants`)
     /// - 120 Hz CPU encode budget (`<= maxCpuEncodeMs`, default `8.33ms`)
     public func auditInvariants(
         maxCpuEncodeMs: Double = 8.33,
         checkAccessibilityLabels: Bool = true,
+        checkDesignPolarity: Bool = true,
         ignoredOcclusionIDs: Set<String> = []
     ) throws -> InvariantReport {
         let isCI = ProcessInfo.processInfo.environment["CI"] != nil
@@ -461,45 +463,23 @@ public final class TestHarness {
         let metrics = snap.metrics
         let minZ = canvasView.activeModalMinZOrder
 
-        var violations: [String] = []
-        var ghostDiags: [RenderScene.GhostClickDiagnostic] = []
-
+        let sceneReport = scene.auditInvariants(
+            activeModalMinZOrder: minZ,
+            checkAccessibilityLabels: checkAccessibilityLabels,
+            checkDesignPolarity: checkDesignPolarity,
+            ignoredOcclusionIDs: ignoredOcclusionIDs
+        )
+        var violations = sceneReport.violations
         if metrics.cpuEncodeMs > effectiveMaxCpuMs {
-            violations.append(String(format: "CPU encode budget exceeded: %.2fms > %.2fms", metrics.cpuEncodeMs, effectiveMaxCpuMs))
-        }
-
-        let interactive = scene.hitRegions.filter { r in
-            guard r.isEnabled && r.isInteractive else { return false }
-            if let minZ, r.zOrder < minZ { return false }
-            return true
-        }
-
-        for (idx, r) in scene.hitRegions.enumerated() {
-            guard r.isEnabled && r.isInteractive else { continue }
-            if let minZ, r.zOrder < minZ { continue }
-            if !r.rectPt.origin.x.isFinite || !r.rectPt.origin.y.isFinite || r.rectPt.width <= 0 || r.rectPt.height <= 0 {
-                violations.append("Invalid HitRegion geometry for '\(r.id)': \(r.rectPt)")
-                continue
-            }
-            if checkAccessibilityLabels && r.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                violations.append("Interactive HitRegion '\(r.id)' has empty accessibility label")
-            }
-            if !ignoredOcclusionIDs.contains(r.id),
-               let pt = RenderScene.visibleClickPoint(for: r, in: scene.viewportPt) {
-                let diag = RenderScene.diagnoseClick(in: scene.hitRegions, at: pt, intendedTargetIndex: idx)
-                if !diag.reachable {
-                    ghostDiags.append(diag)
-                    violations.append("Ghost-click occlusion on '\(r.id)': intercepted by '\(diag.interceptedBy ?? diag.actualWinner ?? "unknown")' (\(diag.reason))")
-                }
-            }
+            violations.insert(String(format: "CPU encode budget exceeded: %.2fms > %.2fms", metrics.cpuEncodeMs, effectiveMaxCpuMs), at: 0)
         }
 
         return InvariantReport(
             violations: violations,
-            ghostClickDiagnostics: ghostDiags,
+            ghostClickDiagnostics: sceneReport.ghostClickDiagnostics,
             cpuEncodeMs: metrics.cpuEncodeMs,
-            hitRegionCount: scene.hitRegions.count,
-            interactiveRegionCount: interactive.count
+            hitRegionCount: sceneReport.hitRegionCount,
+            interactiveRegionCount: sceneReport.interactiveRegionCount
         )
     }
 

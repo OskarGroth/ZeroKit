@@ -29,11 +29,13 @@ xcodebuild archive \
 
 APP_BIN="$ARCHIVE/Products/Applications/ZeroKitIOSShowcase.app/ZeroKitIOSShowcase"
 echo "=== 3. Static Private-API & Privacy Manifest Audit ==="
-if strings "$APP_BIN" | grep -E "^(CABackdropLayer|CAFilter|_UI|_NS.*Private)" >/dev/null 2>&1; then
-    echo "WARNING: Potential private class string detected:"
-    strings "$APP_BIN" | grep -E "^(CABackdropLayer|CAFilter|_UI)" | head -n 20
+PRIVATE_API_PATTERN="^(CABackdropLayer|CAFilter|_UI|_NS.*Private|NSCTFontUIUsageAttribute|CTFont(Monospaced|Serif|Rounded)Usage)"
+if strings "$APP_BIN" | grep -E "$PRIVATE_API_PATTERN" >/dev/null 2>&1; then
+    echo "[FAIL] Private Apple API symbol string detected in iOS binary:" >&2
+    strings "$APP_BIN" | grep -E "$PRIVATE_API_PATTERN" | head -n 20 >&2
+    exit 1
 else
-    echo "[PASS] Zero private UIKit/QuartzCore class strings in binary"
+    echo "[PASS] Zero private UIKit/QuartzCore/CoreText class strings in binary"
 fi
 if [ -f "$ARCHIVE/Products/Applications/ZeroKitIOSShowcase.app/PrivacyInfo.xcprivacy" ]; then
     echo "[PASS] PrivacyInfo.xcprivacy bundled in app root"

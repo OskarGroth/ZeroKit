@@ -35,13 +35,13 @@ public enum DialogPopoverAtom {
             ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4(0, 0, 0, 0.34 * p))
             ctx.addSoftShadow(rect, radiusPt: ctx.themeRadius(18), sigmaPt: 26, offsetYPt: 14, color: SIMD4(0, 0, 0, 0.42 * p), occluderOpaque: true)
             ctx.addLiquidGlass(rect, radiusPt: ctx.themeRadius(18), opacity: p)
-            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+            let gPrim = ctx.glassInk(.primary)
+            let gSec = ctx.glassInk(.secondary)
             ctx.withOpacity(p) {
-                ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, color: gPrim.color, maxWidthPt: rect.width - 36, vibrancy: gPrim.vibrancy)
+                ctx.drawText(title, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 16), role: .semibold, sizePt: 15, ink: gPrim, maxWidthPt: rect.width - 36)
                 let bodyTop: CGFloat
                 if let sub = subtitle, !sub.isEmpty {
-                    ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, color: gSec.color, maxWidthPt: rect.width - 36, vibrancy: gSec.vibrancy)
+                    ctx.drawText(sub, xPt: Float(rect.minX + 18), yPt: Float(rect.minY + 38), role: .regular, sizePt: 12, ink: gSec, maxWidthPt: rect.width - 36)
                     bodyTop = rect.minY + 62
                 } else {
                     bodyTop = rect.minY + 46
@@ -118,9 +118,8 @@ public enum DialogPopoverAtom {
         ctx.withLayer(.overlay) {
             ctx.addSoftShadow(r, radiusPt: 8, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.24), occluderOpaque: true)
             ctx.addLiquidGlass(r, radiusPt: 8)
-            let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            let textY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
-            ctx.drawText(text, xPt: Float(r.minX + 9), yPt: textY, role: .medium, sizePt: fontSize, color: gPrim.color, maxWidthPt: r.width - 18, vibrancy: gPrim.vibrancy, applyTextScale: true)
+            let gPrim = ctx.glassInk(.primary)
+            ctx.drawLabel(text, in: r, role: .medium, sizePt: fontSize, ink: gPrim, alignment: .leading, horizontalInsetPt: 9)
         }
         return r
     }
@@ -145,10 +144,10 @@ public enum DialogPopoverAtom {
             ctx.withOpacity(p) {
                 ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, 0.30), occluderOpaque: true)
                 ctx.addLiquidGlass(rect, radiusPt: 12)
-                let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                ctx.drawSymbol(symbol, centerXPt: Float(rect.minX + 18), centerYPt: Float(rect.midY), pointSize: 13.5, role: .semibold, color: ctx.palette.accent)
-                let textY = ctx.centeredTextOriginY(centerYPt: rect.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
-                ctx.drawText(title, xPt: Float(rect.minX + 34), yPt: textY, role: .medium, sizePt: fontSize, color: gPrim.color, maxWidthPt: w - 44, vibrancy: gPrim.vibrancy, applyTextScale: true)
+                let gPrim = ctx.glassInk(.primary)
+                ctx.drawSymbol(symbol, centerXPt: Float(rect.minX + 18), centerYPt: Float(rect.midY), pointSize: 13.5, role: .semibold, ink: ctx.ink(.accent))
+                let textRect = CGRect(x: rect.minX + 34, y: rect.minY, width: max(20, w - 44), height: rect.height)
+                ctx.drawLabel(title, in: textRect, role: .medium, sizePt: fontSize, ink: gPrim, alignment: .leading)
             }
         }
         return rect

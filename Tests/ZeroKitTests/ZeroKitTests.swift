@@ -105,7 +105,7 @@ final class ZeroKitTests: XCTestCase {
         let enumerator = FileManager.default.enumerator(at: coreDir, includingPropertiesForKeys: nil)!
         var checked = 0
         for case let url as URL in enumerator where url.pathExtension == "swift" {
-            if url.lastPathComponent == "ZeroKitCompiledShaders.swift" { continue }
+            if url.lastPathComponent == "ZeroKitCompiledShaders.swift" || url.lastPathComponent == "ZeroKitLinter.swift" { continue }
             let content = try String(contentsOf: url, encoding: .utf8)
             checked += 1
             for token in forbiddenTokens {

@@ -292,15 +292,15 @@ extension Lab12TimeMachineDesktop {
         // Continuous ink palette calibrated to live macOS 27.2 DarkAqua & Yosemite NSAppearanceNameVibrantDark!
         let ink = SIMD4<Float>(0, 0, 0, 1)
         let paper = SIMD4<Float>(1, 1, 1, 1)
-        let yosIsDark = !ctx.isLightMode
-        let p26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(1, 1, 1, 0.847)
-        let s26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.498) : SIMD4<Float>(1, 1, 1, 0.549)
-        let h26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.098) : SIMD4<Float>(1, 1, 1, 0.098)
+        let yosIsDark = !ctx.hostIsLightMode
+        let p26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(1, 1, 1, 0.847)
+        let s26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.498) : SIMD4<Float>(1, 1, 1, 0.549)
+        let h26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.098) : SIMD4<Float>(1, 1, 1, 0.098)
         let p14 = yosIsDark ? SIMD4<Float>(0.95, 0.96, 0.98, 0.94) : Self.tmYosInk
         let s14 = yosIsDark ? SIMD4<Float>(0.88, 0.90, 0.95, 0.62) : SIMD4<Float>(0.36, 0.36, 0.40, 1)
         let h14 = yosIsDark ? SIMD4<Float>(1, 1, 1, 0.11) : SIMD4<Float>(0.784, 0.784, 0.808, 1)
-        let sel26Active = ctx.isLightMode ? SIMD4<Float>(0.0, 0.392, 0.882, 1) : SIMD4<Float>(0.0, 0.349, 0.820, 1) // #0064E1 / #0059D1
-        let sel26Inactive = ctx.isLightMode ? SIMD4<Float>(0.863, 0.863, 0.863, 1) : SIMD4<Float>(0.275, 0.275, 0.275, 1) // #DCDCDC / #464646
+        let sel26Active = ctx.hostIsLightMode ? SIMD4<Float>(0.0, 0.392, 0.882, 1) : SIMD4<Float>(0.0, 0.349, 0.820, 1) // #0064E1 / #0059D1
+        let sel26Inactive = ctx.hostIsLightMode ? SIMD4<Float>(0.863, 0.863, 0.863, 1) : SIMD4<Float>(0.275, 0.275, 0.275, 1) // #DCDCDC / #464646
         let sel26 = isActive ? sel26Active : sel26Inactive
 
         let wHistInk = w84 + w97 + wAqua
@@ -333,7 +333,7 @@ extension Lab12TimeMachineDesktop {
             sum += sel26 * w26
             activeFill = sum
         }
-        let bodyLightFrac: Float = (useAdaptInk && !ctx.isLightMode) ? 0.0 : 1.0
+        let bodyLightFrac: Float = (useAdaptInk && !ctx.hostIsLightMode) ? 0.0 : 1.0
 
         let contentX = bodyR.minX + sbW
         // Top strip height: 2026 unifies title + view-mode pill directly into the 34pt titlebar (0pt extra second row!)
@@ -495,13 +495,13 @@ extension Lab12TimeMachineDesktop {
             if cap26Alpha > 0.01 {
                 let capH: CGFloat = 20.0
                 let capR = CGRect(x: viewIconsR.minX - 2, y: round(strip.midY - capH * 0.5), width: (viewListR.maxX - viewIconsR.minX) + 4, height: capH)
-                let capFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.085)
-                let capBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.11) : SIMD4<Float>(1, 1, 1, 0.16)
+                let capFill = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.055) : SIMD4<Float>(1, 1, 1, 0.085)
+                let capBord = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.11) : SIMD4<Float>(1, 1, 1, 0.16)
                 ctx.addRect(capR, radiusPt: Float(capH * 0.5), fill: capFill, border: capBord, borderWidthPt: 0.65, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassStyleTransform: true)
                 let selBase = isListView ? viewListR : viewIconsR
                 let selR = CGRect(x: selBase.minX, y: capR.minY + 2, width: selBase.width, height: capR.height - 4)
-                let selPillCol = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.88) : SIMD4<Float>(1, 1, 1, 0.16)
-                let selPillBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)
+                let selPillCol = ctx.hostIsLightMode ? SIMD4<Float>(1, 1, 1, 0.88) : SIMD4<Float>(1, 1, 1, 0.16)
+                let selPillBord = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.14)
                 ctx.addRect(selR, radiusPt: Float(selR.height * 0.5), fill: selPillCol, border: selPillBord, borderWidthPt: 0.5, opacity: cap26Alpha, clipPt: clip, layer: layer, bypassStyleTransform: true)
             }
             if histBtnAlpha > 0.01 {
@@ -840,7 +840,7 @@ extension Lab12TimeMachineDesktop {
                 let iconR = CGRect(x: (cellR.midX - iconSz * 0.5).rounded(), y: cellR.minY + CGFloat(4.0 * (1.0 - w26) + 8.0 * w26), width: iconSz, height: iconSz)
                 if isSel && wModern > 0.01 {
                     let invM = 1.0 / wModern
-                    let selBox26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.11)
+                    let selBox26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.11)
                     let boxFill = SIMD4<Float>(0, 0, 0, 0.14) * ((w01 + w07) * invM)
                         + (yosIsDark ? SIMD4<Float>(1, 1, 1, 0.14) : SIMD4<Float>(0.863, 0.863, 0.886, 1)) * (w14 * invM)
                         + selBox26 * (w26 * invM)
@@ -848,7 +848,7 @@ extension Lab12TimeMachineDesktop {
                     let padSel: CGFloat = CGFloat(5.0 * (1.0 - w26) + 4.0 * w26)
                     ctx.addRect(iconR.insetBy(dx: -padSel, dy: -padSel), radiusPt: boxR, fill: boxFill, opacity: wModern, clipPt: filesClip, layer: layer, bypassStyleTransform: true)
                 }
-                if ctx.isLightMode && w26 > 0.5 {
+                if ctx.hostIsLightMode && w26 > 0.5 {
                     // Match the actual ~80% opaque macOS squircle inside the `.icns` canvas (~10% transparent margin per side)
                     // so the Light Mode contact elevation hugs the icon instead of bleeding a muddy box halo past its edges.
                     let shadowR = iconR.insetBy(dx: iconSz * 0.102, dy: iconSz * 0.102)
@@ -913,7 +913,7 @@ extension Lab12TimeMachineDesktop {
         let bodyClip = bodyR.intersection(deskClip)
 
         // 2014 Yosemite System Preferences canvas (#ECECEE Light / #242529 Dark, scaled by w14*(1-w26) to avoid double-stacking with Mode 8 at 4.5!)
-        let yosIsDark = !ctx.isLightMode
+        let yosIsDark = !ctx.hostIsLightMode
         let setYosA = w14 * (1.0 - w26)
         if setYosA > 0.01 {
             let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))
@@ -932,8 +932,8 @@ extension Lab12TimeMachineDesktop {
         }
 
         // Continuous ink palette calibrated to live macOS 27.2 DarkAqua & Yosemite NSAppearanceNameVibrantDark; 1997 dims uniformly to #737378 when inactive!
-        let h26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.498) : SIMD4<Float>(1, 1, 1, 0.549)
-        let v26 = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(1, 1, 1, 0.847)
+        let h26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.498) : SIMD4<Float>(1, 1, 1, 0.549)
+        let v26 = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(1, 1, 1, 0.847)
         let h14 = yosIsDark ? SIMD4<Float>(0.92, 0.94, 0.98, 0.72) : Self.tmYosInk
         let v14 = yosIsDark ? SIMD4<Float>(0.96, 0.97, 0.99, 0.94) : Self.tmYosInk
         let ink97H = isActive ? SIMD4<Float>(0.10, 0.10, 0.12, 1) : SIMD4<Float>(0.45, 0.45, 0.47, 1)
@@ -1059,7 +1059,7 @@ extension Lab12TimeMachineDesktop {
             hiFill = SIMD4(0.24, 0.52, 0.94, 1)
             hiRadius = 0
         } else if era.yos {
-            if ctx.isLightMode {
+            if ctx.hostIsLightMode {
                 ctx.addSoftShadow(mR, radiusPt: 5, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.26), clipPt: deskClip, layer: .overlay)
                 ctx.addRect(mR, radiusPt: 5, fill: SIMD4(0.965, 0.965, 0.970, 0.96), border: SIMD4(0, 0, 0, 0.16), borderWidthPt: 0.5, clipPt: deskClip, layer: .overlay, bypassStyleTransform: true)
                 textCol = Self.tmYosInk; hiFill = Self.tmYosBlue; hiRadius = 0
@@ -1117,7 +1117,7 @@ extension Lab12TimeMachineDesktop {
         )
         let bodyClip = bodyR.intersection(deskClip)
 
-        let yosIsDark = !ctx.isLightMode
+        let yosIsDark = !ctx.hostIsLightMode
         let aboutYosA = w14 * (1.0 - w26)
         if aboutYosA > 0.01 {
             let uiScale = Float(min(1.0, max(0.72, min(deskClip.width / 1000.0, deskClip.height / 560.0))))

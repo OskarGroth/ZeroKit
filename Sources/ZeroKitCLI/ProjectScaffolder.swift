@@ -162,6 +162,16 @@ extension ZeroKitCLI {
             }
             chosenBP = match
         }
+        let needsStarterButtonAtom = (chosenBP == nil) || (template == "menubar" && chosenBP?.name != "FormControlsBlueprint")
+        let starterButtonAtom: (name: String, url: URL, meta: ComponentMeta)? = {
+            guard needsStarterButtonAtom else { return nil }
+            if let bp = chosenBP {
+                if bp.name == "ButtonAtom" || companionSources(forBlueprintName: bp.name).contains(where: { $0.lastPathComponent == "ButtonAtom.swift" }) {
+                    return nil
+                }
+            }
+            return discoverComponents().first(where: { $0.name == "ButtonAtom" })
+        }()
 
         let destRoot = URL(fileURLWithPath: positional[1], isDirectory: true).standardizedFileURL
         if let rootSymErr = validateDestDirNoSymlinks(destRoot) {
@@ -204,7 +214,7 @@ extension ZeroKitCLI {
         if hasSharedCore { dirsToCreate.append(coreDir) }
         if includesMac { dirsToCreate.append(macSrcDir); dirsToCreate.append(testDir) }
         if includesIOS { dirsToCreate.append(iosSrcDir) }
-        if chosenBP != nil { dirsToCreate.append(bpDir) }
+        if chosenBP != nil || starterButtonAtom != nil { dirsToCreate.append(bpDir) }
 
         // Reject any symlinked directory component along all target directories before creating/writing anything
         for dirToCheck in dirsToCreate {
@@ -231,6 +241,9 @@ extension ZeroKitCLI {
             for comp in companionSources(forBlueprintName: bp.name) {
                 plannedOutputs.append(bpDir.appendingPathComponent(comp.lastPathComponent))
             }
+        }
+        if let btnAtom = starterButtonAtom {
+            plannedOutputs.append(bpDir.appendingPathComponent(btnAtom.url.lastPathComponent))
         }
 
         // Preflight every output file before touching disk
@@ -259,6 +272,7 @@ extension ZeroKitCLI {
         // Stage blueprint + companion source payloads in memory before touching disk
         var stagedBlueprintData: Data? = nil
         var stagedCompanions: [(url: URL, data: Data)] = []
+        var stagedStarterButtonData: Data? = nil
         var stagedLegacyFilesToRemove: [URL] = []
         if let bp = chosenBP {
             if let err = preflightBlueprintCopy(src: bp.url, toDir: bpDir, force: force) {
@@ -296,6 +310,18 @@ extension ZeroKitCLI {
                 return 1
             }
         }
+        if let btnAtom = starterButtonAtom {
+            if let err = preflightBlueprintCopy(src: btnAtom.url, toDir: bpDir, force: force) {
+                fputs("\(err)\n", stderr)
+                return 1
+            }
+            do {
+                stagedStarterButtonData = try Data(contentsOf: btnAtom.url)
+            } catch {
+                fputs("Failed to read starter ButtonAtom: \(error.localizedDescription)\n", stderr)
+                return 1
+            }
+        }
 
         do {
             for d in dirsToCreate {
@@ -317,6 +343,11 @@ extension ZeroKitCLI {
                     try writeFileNoFollow(comp.data, to: compDst, force: force)
                     print("Added companion \(comp.url.lastPathComponent) -> \(compDst.path)")
                 }
+            }
+            if let btnAtom = starterButtonAtom, let btnData = stagedStarterButtonData {
+                let dst = bpDir.appendingPathComponent(btnAtom.url.lastPathComponent)
+                try writeFileNoFollow(btnData, to: dst, force: force)
+                print("Added \(btnAtom.url.lastPathComponent) -> \(dst.path)")
             }
 
             let platformsLine: String = {
@@ -921,20 +952,25 @@ extension ZeroKitCLI {
                         let r = ctx.themeRadius(18)
                         ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                         ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
-                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
-                        ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
+                        let gPrim = ctx.glassInk(.primary)
+                        let gSec = ctx.glassInk(.secondary)
+                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 24), yPt: Float(card.minY + 28), style: .title, ink: gPrim, layer: .glassChrome)
+                        ctx.drawText("1 NSView · Pure Metal · ⌥⌘I Inspector · Clicks: \\(counter)", xPt: Float(card.minX + 24), yPt: Float(card.minY + 62), style: .body, ink: gSec, layer: .glassChrome)
 
                         let btn = CGRect(x: card.minX + 24, y: card.minY + 112, width: 148, height: 36)
-                        let btnR = ctx.themeRadius(10)
-                        let btnInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
-                        ctx.addRect(btn, radiusPt: btnR, fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
-                        let btnLabel = "Increment"
-                        let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
-                        let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
-                        ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
-                        ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+                        ButtonAtom.draw(
+                            into: ctx,
+                            id: "btn_inc",
+                            title: "Increment",
+                            variant: .primary,
+                            cornerRadiusPt: 10,
+                            rectPt: btn,
+                            isHovered: hoveredID == "btn_inc",
+                            isPressed: ctx.pressedElementID == "btn_inc",
+                            isFocused: focusedID == "btn_inc",
+                            layer: .glassChrome,
+                            zOrder: 40
+                        )
 
                         inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
                     }
@@ -1059,15 +1095,24 @@ extension ZeroKitCLI {
                             ctx.drawsDefaultFocusRing = true
                             ctx.skipDefaultBackdrop = true
                             ctx.clearColor = .zero
-                            let ink = ctx.adaptiveGlassVibrancy(primary: true)
-                            let sec = ctx.adaptiveGlassVibrancy(primary: false)
-                            ctx.drawText(\(swiftStringLiteral(appName)), xPt: 18, yPt: 18, role: .semibold, sizePt: 16, color: ink.color, layer: .baseChrome, vibrancy: ink.vibrancy)
-                            ctx.drawText("120 Hz Metal Menu Bar Popover · Clicks: \\(counter)", xPt: 18, yPt: 42, role: .regular, sizePt: 12, color: sec.color, layer: .baseChrome, vibrancy: sec.vibrancy)
+                            let ink = ctx.adaptiveGlassInk(.primary)
+                            let sec = ctx.adaptiveGlassInk(.secondary)
+                            ctx.drawText(\(swiftStringLiteral(appName)), xPt: 18, yPt: 18, style: .headline, ink: ink, layer: .baseChrome)
+                            ctx.drawText("120 Hz Metal Menu Bar Popover · Clicks: \\(counter)", xPt: 18, yPt: 42, style: .secondaryLabel, ink: sec, layer: .baseChrome)
                             let btn = CGRect(x: 18, y: 76, width: 140, height: 32)
-                            let btnInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
-                            ctx.addRect(btn, radiusPt: ctx.themeRadius(8), fill: ctx.palette.accent, layer: .baseChrome)
-                            ctx.drawText("Increment", xPt: Float(btn.minX + 34), yPt: Float(btn.minY + 8), role: .semibold, sizePt: 12.5, color: btnInk, layer: .baseChrome)
-                            ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment", isFocused: focusedID == "btn_inc", cursor: .pointingHand))
+                            ButtonAtom.draw(
+                                into: ctx,
+                                id: "btn_inc",
+                                title: "Increment",
+                                variant: .primary,
+                                cornerRadiusPt: 8,
+                                rectPt: btn,
+                                isHovered: hoveredID == "btn_inc",
+                                isPressed: ctx.pressedElementID == "btn_inc",
+                                isFocused: focusedID == "btn_inc",
+                                layer: .baseChrome,
+                                zOrder: 40
+                            )
                             inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
                         }
 
@@ -1249,19 +1294,25 @@ extension ZeroKitCLI {
                     let r = ctx.themeRadius(18)
                     ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                     ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                    let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                    let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
-                    ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
-                    ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
+                    let gPrim = ctx.glassInk(.primary)
+                    let gSec = ctx.glassInk(.secondary)
+                    ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 22), yPt: Float(card.minY + 26), style: .title, ink: gPrim, layer: .glassChrome)
+                    ctx.drawText("Shared Pure Metal Core · macOS + iOS · Clicks: \\(counter)", xPt: Float(card.minX + 22), yPt: Float(card.minY + 58), style: .body, ink: gSec, layer: .glassChrome)
 
                     let btn = CGRect(x: card.minX + 22, y: card.minY + 110, width: 148, height: 36)
-                    let btnInk = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
-                    ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, border: focusedID == "btn_inc" ? btnInk : .zero, borderWidthPt: focusedID == "btn_inc" ? 1.5 : 0, layer: .glassChrome)
-                    let btnLabel = "Increment"
-                    let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
-                    let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
-                    ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: btnInk, layer: .glassChrome)
-                    ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+                    ButtonAtom.draw(
+                        into: ctx,
+                        id: "btn_inc",
+                        title: "Increment",
+                        variant: .primary,
+                        cornerRadiusPt: 10,
+                        rectPt: btn,
+                        isHovered: hoveredID == "btn_inc",
+                        isPressed: ctx.pressedElementID == "btn_inc",
+                        isFocused: focusedID == "btn_inc",
+                        layer: .glassChrome,
+                        zOrder: 40
+                    )
                 }
 
                 @discardableResult
@@ -1474,18 +1525,22 @@ extension ZeroKitCLI {
                         let r = ctx.themeRadius(18)
                         ctx.addSoftShadow(card, radiusPt: r, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, 0.25), occluderOpaque: true, layer: .glassChrome)
                         ctx.addLiquidGlass(card, radiusPt: r, layer: .glassChrome)
-                        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-                        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
-                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), role: .semibold, sizePt: 20, color: gPrim.color, layer: .glassChrome, vibrancy: gPrim.vibrancy)
-                        ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), role: .regular, sizePt: 13, color: gSec.color, layer: .glassChrome, vibrancy: gSec.vibrancy)
+                        let gPrim = ctx.glassInk(.primary)
+                        let gSec = ctx.glassInk(.secondary)
+                        ctx.drawText(\(swiftStringLiteral(appName)), xPt: Float(card.minX + 20), yPt: Float(card.minY + 24), style: .title, ink: gPrim, layer: .glassChrome)
+                        ctx.drawText("1 UIView · Pure Metal · Taps: \\(counter)", xPt: Float(card.minX + 20), yPt: Float(card.minY + 56), style: .body, ink: gSec, layer: .glassChrome)
                         let btn = CGRect(x: card.minX + 20, y: card.minY + 104, width: 148, height: 38)
-                        let ink = Theme.filledForeground(on: ctx.palette.accent, increaseContrast: ctx.increaseContrast)
-                        ctx.addRect(btn, radiusPt: ctx.themeRadius(10), fill: ctx.palette.accent, layer: .glassChrome)
-                        let btnLabel = "Increment"
-                        let btnTW = ctx.measureWidth(btnLabel, role: .semibold, sizePt: 13, applyTextScale: false)
-                        let btnTY = ctx.centeredTextOriginY(text: btnLabel, centerYPt: btn.midY, role: .semibold, sizePt: 13, applyTextScale: false)
-                        ctx.drawText(btnLabel, xPt: Float(btn.midX - btnTW * 0.5), yPt: btnTY, role: .semibold, sizePt: 13, color: ink, layer: .glassChrome)
-                        ctx.registerHit(HitRegion(id: "btn_inc", rectPt: btn, zOrder: 40, role: .button, label: "Increment Counter"))
+                        ButtonAtom.draw(
+                            into: ctx,
+                            id: "btn_inc",
+                            title: "Increment",
+                            variant: .primary,
+                            cornerRadiusPt: 10,
+                            rectPt: btn,
+                            isPressed: pressedID == "btn_inc",
+                            layer: .glassChrome,
+                            zOrder: 40
+                        )
                     }
 
                     public func handleTap(id: String, pointPt: CGPoint) {
@@ -1551,11 +1606,16 @@ extension ZeroKitCLI {
                         viewportPt: \(testViewportSize)
                     )
                     \(testAttachCanvas)
-                    let (img, scene, metrics) = try harness.renderFrame()
-                    let report = try harness.auditInvariants()
-                    XCTAssertTrue(report.passed, "Invariant violations: \\(report.violations)")
-                    XCTAssertLessThan(metrics.cpuEncodeMs, 8.33)
-                    XCTAssertGreaterThan(PixelOracle.averageLuminance(in: img), 0.001)
+                    for isLight in [false, true] {
+                        harness.canvasView.isLightMode = isLight
+                        let (img, _, metrics) = try harness.renderFrame()
+                        let report = try harness.auditInvariants()
+                        XCTAssertTrue(report.passed, "Invariant violations (light=\\(isLight)): \\(report.violations)")
+                        XCTAssertLessThan(metrics.cpuEncodeMs, 8.33)
+                        XCTAssertGreaterThan(PixelOracle.averageLuminance(in: img), 0.001)
+                    }
+                    harness.canvasView.isLightMode = false
+                    let (_, scene, _) = try harness.renderFrame()
 
                     // Exercise a real interactive HitRegion emitted by the generated controller
                     let firstInteractive = try XCTUnwrap(
@@ -1588,6 +1648,9 @@ extension ZeroKitCLI {
                     let compName = comp.url.deletingPathExtension().lastPathComponent
                     manifest.upsertBlueprint(name: compName, slug: compName.lowercased(), filename: comp.url.lastPathComponent, payload: comp.data)
                 }
+            }
+            if let btnAtom = starterButtonAtom, let btnData = stagedStarterButtonData {
+                manifest.upsertBlueprint(name: btnAtom.name, slug: btnAtom.meta.slugs.first ?? "button", filename: btnAtom.meta.filename, payload: btnData)
             }
             let manifestJSON = try manifest.encodedJSON()
             let agentsMD = """

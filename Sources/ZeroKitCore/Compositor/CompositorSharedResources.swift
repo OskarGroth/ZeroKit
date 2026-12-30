@@ -5,7 +5,7 @@ import Metal
 import QuartzCore
 import simd
 
-internal extension MTLDevice {
+public extension MTLDevice {
     /// CPU-accessible `MTLTexture` storage mode: `.shared` on Apple Silicon / iOS unified memory,
     /// `.managed` on discrete macOS GPUs (where `.shared` is illegal for `MTLTexture`).
     @inline(__always)

@@ -222,7 +222,7 @@ public final class WindowToolbar {
         let barRect = CGRect(x: originX, y: originY, width: viewportPt.width, height: effBarH)
         let topPad = originY + floor((effBarH - effControlH) * 0.5)
         let pillR = Float(effControlH * 0.5)
-        let isLight = ctx.isLightMode
+        let isLight = ctx.palette.isLight
         let isKey = ctx.isWindowKey
         let isFlatChrome = !isKey || ctx.reduceTransparency
 
@@ -507,7 +507,7 @@ public final class WindowToolbar {
             rect.insetBy(dx: -1.5, dy: -1.5),
             radiusPt: radiusPt + 1.5,
             fill: .zero,
-            border: SIMD4<Float>(a.x, a.y, a.z, ctx.isLightMode ? 0.50 : 0.46),
+            border: SIMD4<Float>(a.x, a.y, a.z, ctx.palette.isLight ? 0.50 : 0.46),
             borderWidthPt: 3.0,
             clipPt: clipPt,
             layer: .glassChrome

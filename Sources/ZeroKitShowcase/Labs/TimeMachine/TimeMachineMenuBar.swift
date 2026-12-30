@@ -36,7 +36,7 @@ extension Lab12TimeMachineDesktop {
         let weights: [Float] = [w84, w97, w01, w07, w14, w26]
         var era = 0
         for i in 1..<weights.count where weights[i] >= weights[era] { era = i }
-        let isLight = ctx.isLightMode
+        let isLight = ctx.hostIsLightMode
 
         let menuH: CGFloat = CGFloat(20.0 * w84 + 20.0 * w97 + 22.0 * w01 + 22.0 * w07 + 22.0 * w14 + 22.0 * w26)
         let menuR = CGRect(x: deskR.minX, y: deskR.minY, width: deskR.width, height: menuH)
@@ -465,7 +465,7 @@ extension Lab12TimeMachineDesktop {
         textCol barTextCol: SIMD4<Float>
     ) {
         let overlay: RenderLayer = .overlay
-        let isLight = ctx.isLightMode
+        let isLight = ctx.hostIsLightMode
         let fontSize: CGFloat = 12.5
         let rowRole: FontRole = era == 0 ? .bold : (era == 1 ? .semibold : .regular)
         let rowH: CGFloat = era <= 1 ? 18.0 : (era == 5 ? 23.0 : 20.0)

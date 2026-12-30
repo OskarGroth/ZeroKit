@@ -1827,16 +1827,24 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         let bottomFeatherAlpha = sampleLayerAlpha(rtLayer, yFromTop: 200)
         XCTAssertLessThan(topFeatherAlpha, bottomFeatherAlpha, "Feather must ramp from clear at top (Y=44, a=\(topFeatherAlpha)) to opaque at bottom (Y=200, a=\(bottomFeatherAlpha))")
 
-        // 6. ZeroKitCanvasView.openAnchoredGlassMenu (opens pure-Metal overlay for fitting menu, detects overflow for tall menu in small viewport)
-        if let canvas = popVC.canvasView {
+        // 6. ZeroKitCanvasView.openAnchoredGlassMenu:
+        //    - transparentOverlay canvases must request native NSMenu fallback (no sceneTex backdrop)
+        //    - opaque canvases open pure-Metal overlay for fitting menus and detect overflow for tall menus
+        if let popCanvas = popVC.canvasView {
             let emptyMenu = NSMenu()
-            XCTAssertFalse(canvas.openAnchoredGlassMenu(emptyMenu, anchorRectPt: CGRect(x: 20, y: 20, width: 80, height: 24)))
+            XCTAssertFalse(popCanvas.openAnchoredGlassMenu(emptyMenu, anchorRectPt: CGRect(x: 20, y: 20, width: 80, height: 24)))
             let anchoredMenu = NSMenu()
             anchoredMenu.addItem(NSMenuItem(title: "Refresh", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "r"))
-            XCTAssertTrue(canvas.openAnchoredGlassMenu(anchoredMenu, anchorRectPt: CGRect(x: 20, y: 100, width: 80, height: 24), openAbove: true))
-            XCTAssertTrue(canvas.isContextMenuOpen)
-            canvas.dismissContextMenu(animated: false)
-            XCTAssertFalse(canvas.isContextMenuOpen)
+            XCTAssertTrue(popCanvas.shouldUseNativeMenuFallback(for: anchoredMenu))
+        }
+        if let opaqueCanvas = try? ZeroKitCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 260)) {
+            let anchoredMenu = NSMenu()
+            anchoredMenu.addItem(NSMenuItem(title: "Refresh", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "r"))
+            XCTAssertFalse(opaqueCanvas.shouldUseNativeMenuFallback(for: anchoredMenu))
+            XCTAssertTrue(opaqueCanvas.openAnchoredGlassMenu(anchoredMenu, anchorRectPt: CGRect(x: 20, y: 100, width: 80, height: 24), openAbove: true))
+            XCTAssertTrue(opaqueCanvas.isContextMenuOpen)
+            opaqueCanvas.dismissContextMenu(animated: false)
+            XCTAssertFalse(opaqueCanvas.isContextMenuOpen)
         }
         let tallMenu = NSMenu()
         for i in 1...8 {

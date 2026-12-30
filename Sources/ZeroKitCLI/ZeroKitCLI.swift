@@ -31,6 +31,8 @@ struct ZeroKitCLI {
             printDocs(topic: args.dropFirst().first)
         case "verify":
             exit(runVerify(Array(args.dropFirst())))
+        case "lint":
+            exit(runLint(Array(args.dropFirst())))
         case "components":
             exit(runComponents(Array(args.dropFirst())))
         case "blocks":
@@ -56,13 +58,49 @@ struct ZeroKitCLI {
           swift run zerokit diff [<Name|Slug> [<LocalFile.swift>]]                    (omitting args diffs all tracked files in zerokit.json)
           swift run zerokit components [list [--json]]                                (reusable controls + window chrome: button, slider, window-toolbar, sidebar…)
           swift run zerokit blocks [list [--json] | info <Name|Slug> | show <Name|Slug> | copy <Name|Slug> <DestDir>]
-          swift run zerokit verify [<ProjectDir>] [--json]                            (runs swift test + --agent-inspect --assert-invariants)
+          swift run zerokit verify [<ProjectDir>] [--json]                            (runs zerokit lint + swift test + --agent-inspect --assert-invariants)
+          swift run zerokit lint [<ProjectDir>] [--json]                              (zero-dep architecture & polarity linter; silent when clean)
           swift run zerokit docs [quickstart | themes | shaders | input | testing | invariants | edr]
           swift run zerokit doctor [--json]
           swift run zerokit checklist
 
         Compatibility aliases: `atoms` -> `components`, `blueprints` -> `blocks`, `--blueprint` -> `--block`.
         """)
+    }
+
+    // MARK: - Zero-Dependency Static Linter (`zerokit lint`)
+
+    static func runLint(_ args: [String]) -> Int32 {
+        var asJSON = false
+        var projectDirArg: String? = nil
+        for a in args {
+            if a == "--json" {
+                asJSON = true
+            } else if a.hasPrefix("--") {
+                fputs("Unknown option '\(a)'.\n", stderr)
+                return 2
+            } else if projectDirArg == nil {
+                projectDirArg = a
+            } else {
+                fputs("Usage: swift run zerokit lint [<ProjectDir>] [--json]\n", stderr)
+                return 2
+            }
+        }
+        let targetDir = projectDirArg.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true).standardizedFileURL
+        let report = ZeroKitLinter.lint(rootURL: targetDir)
+        if asJSON {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(report), let text = String(data: data, encoding: .utf8) {
+                print(text)
+            }
+        } else if !report.diagnostics.isEmpty {
+            for d in report.diagnostics {
+                fputs("\(d.formatted)\n", stderr)
+            }
+        }
+        return report.passed ? 0 : 1
     }
 
     // MARK: - Executable Project Verification (`zerokit verify`)
@@ -131,6 +169,21 @@ struct ZeroKitCLI {
             }
             return Array(matches.prefix(24))
         }
+
+        // 0. Run static `zerokit lint` first (fast, zero-dep)
+        let lintReport = ZeroKitLinter.lint(rootURL: targetDir)
+        if !lintReport.passed { allPassed = false }
+        var lintStep: [String: Any] = [
+            "step": "zerokit_lint",
+            "passed": lintReport.passed,
+            "filesScanned": lintReport.filesScanned,
+            "errorCount": lintReport.errorCount,
+            "warningCount": lintReport.warningCount
+        ]
+        if !lintReport.diagnostics.isEmpty {
+            lintStep["diagnostics"] = lintReport.diagnostics.map(\.formatted)
+        }
+        steps.append(lintStep)
 
         // 1. Run `swift test` in targetDir
         let testRes = runShell("/usr/bin/env", ["swift", "test"], cwd: targetDir)
@@ -410,13 +463,13 @@ struct ZeroKitCLI {
             Common `ctx.palette` tokens (`SIMD4<Float>`): `.canvasBg`, `.surface`, `.accent`, `.border`, `.textPrimary`, `.textSecondary`, `.textMuted`.
             `Compositor` is non-isolated (safe to construct/render offscreen on any thread); `ZeroKitCanvasView` & `TestHarness` are `@MainActor`.
 
-            Minimal macOS controller (`ZeroKitPageController`):
+            Minimal macOS controller (`ZeroKitPageController`, with copy-and-own `ButtonAtom` from `zerokit init` / `zerokit add button`):
               @MainActor final class MyController: ZeroKitPageController {
                   func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
                   func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool,
                                   hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
                       ctx.addRect(CGRect(origin: .zero, size: viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
-                      ctx.registerHit(HitRegion(id: "btn", rectPt: CGRect(x: 20, y: 20, width: 120, height: 36), role: .button, label: "Go"))
+                      ButtonAtom.draw(into: ctx, id: "btn_go", title: "Go", variant: .primary, rectPt: CGRect(x: 20, y: 20, width: 120, height: 36), isHovered: hoveredID == "btn_go", isPressed: ctx.pressedElementID == "btn_go", isFocused: focusedID == "btn_go")
                   }
                   func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
               }
@@ -425,9 +478,9 @@ struct ZeroKitCLI {
 
             3-Tier Component Model (`ZeroKitCore` -> `ZeroKitUI` -> `ZeroKitBlocks`):
               1. Share `ZeroKitCore` + `ZeroKitMac`/`ZeroKitIOS` via SwiftPM (compositor, shaders, focus/IME/AX, behaviors).
-              2. Use `ZeroKitUI` (14 controls & chrome: ButtonAtom, ToggleAtom, SliderAtom, MacOSControls, WindowToolbar, FloatingSidebar, SplitView...) either via `import ZeroKitUI` OR copy-and-own via `zerokit add` (auto-copies companions).
+              2. Use `ZeroKitUI` (controls & chrome: ButtonAtom, ToggleAtom, SliderAtom, MacOSControls, WindowToolbar, FloatingSidebar, SplitView...) either via `import ZeroKitUI` OR copy-and-own via `zerokit add` (auto-copies companions).
               3. Copy full-screen blocks from `Sources/ZeroKitBlocks/` (internal target, NOT exported by `ZeroKitUI`) via `zerokit init --block` or `zerokit add`.
-              Liquid Glass rule: call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil`, and always pass BOTH `.color` and `.vibrancy` from `GlyphVibrancy.glassPrimary/Secondary(isLightMode:)`.
+              Liquid Glass rule: call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil`, and draw foreground text/symbols with atomic `ctx.glassInk(.primary)` / `ctx.glassInk(.secondary)` (`ctx.ink(_:on: .glass)`). Always read `ctx.palette.isLight` (not `ctx.hostIsLightMode`) in UI components and blocks.
 
             Copy-and-own pure-ZeroKitCore components & blocks (`shadcn` workflow):
               swift run zerokit init MyApp ./MyApp --block whiteboard --theme graphite

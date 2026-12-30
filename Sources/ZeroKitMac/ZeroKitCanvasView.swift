@@ -2683,6 +2683,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let x = isRTL ? anchorRectPt.maxX : anchorRectPt.minX
 
         if (controller?.prefersPureMetalContextMenu == false) || shouldUseNativeMenuFallback(for: menu) {
+            guard window != nil else { return false }
             menu.update()
             let nativeAnchorY = openAbove ? (anchorRectPt.minY - menu.size.height) : anchorRectPt.maxY
             prepareForNativeMenuPresentation()

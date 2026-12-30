@@ -762,7 +762,7 @@ public final class BeyondCoreAnimationLab {
             widthPt: 2.25,
             color: SIMD4(0.18 * hdrBoost, 0.72 * hdrBoost, 1.0 * hdrBoost, 1.0),
             endColor: SIMD4(0.26 * hdrBoost, 0.94 * hdrBoost, 0.62 * hdrBoost, 1.0),
-            fillTopColor: SIMD4(0.18 * hdrBoost, 0.78 * hdrBoost, 0.95 * hdrBoost, ctx.isLightMode ? 0.22 : 0.28),
+            fillTopColor: SIMD4(0.18 * hdrBoost, 0.78 * hdrBoost, 0.95 * hdrBoost, ctx.palette.isLight ? 0.22 : 0.28),
             fillBottomColor: SIMD4(0.18, 0.78, 0.95, 0.0),
             glowRadiusPt: glowR * 0.8,
             clipPt: sparkBox,
@@ -821,7 +821,7 @@ public final class BeyondCoreAnimationLab {
         morphClusterA.addCapsule(pillA3)
         morphClusterA.draw(into: ctx, edrSpecularBoost: edrGlassBoost, clipPt: rightPane, layer: .glassChrome)
 
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
         ctx.drawText("Multi-Field SDF #1 · Click", xPt: Float(rightPane.midX - 74), yPt: Float(clusterAY + 11), role: .semibold, sizePt: 12.5, color: gPrim.color, clipPt: rightPane, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "lab7_vector_ripple_a", rectPt: lastMorphClusterARect, clipRectPt: rightPane, zOrder: 52, role: .button, label: "Trigger Liquid Ripple on Field 1", cursor: .pointingHand))
 
@@ -962,7 +962,7 @@ public final class BeyondCoreAnimationLab {
         // -> .plusLighter vibrant light glyphs; light frosted glass in Light Mode -> .plusDarker vibrant dark glyphs).
         let useVibrantGlassLabels = (ctx.eraProgress >= 3.5)
         let isGelEra = (ctx.eraProgress >= 1.5 && ctx.eraProgress < 3.5)
-        let isLightGlass = ctx.isLightMode
+        let isLightGlass = ctx.palette.isLight
         let vibIcon = GlyphVibrancy.glassPrimary(isLightMode: isLightGlass)
         let vibLabelColor: SIMD4<Float> = isLightGlass
             ? SIMD4<Float>(0.70, 0.70, 0.70, 1.0)

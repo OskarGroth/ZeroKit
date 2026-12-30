@@ -412,7 +412,7 @@ public final class Lab12TimeMachineDesktop {
 
         // Clip outer frame shadow
         ctx.withLockedModernChrome {
-            ctx.addSoftShadow(deskR, radiusPt: desktopCornerR, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.16 : 0.42), layer: .baseChrome)
+            ctx.addSoftShadow(deskR, radiusPt: desktopCornerR, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.hostIsLightMode ? 0.16 : 0.42), layer: .baseChrome)
         }
 
         // 2A. ERA-MORPHING DESKTOP WALLPAPER (1984 1-bit stipple -> 1997 Platinum -> 2001 Aqua Silk -> 2007 Leopard Aurora -> 2014 Yosemite -> 2026 Reinefjord!)
@@ -506,7 +506,7 @@ public final class Lab12TimeMachineDesktop {
         // Crisp outer desktop stage bezel drawn on top of menu bar & wallpaper (adaptive for Dark & Light Mode!)
         let bezelCol: SIMD4<Float> = (sw.w84 > 0.5)
             ? SIMD4(0, 0, 0, 1)
-            : (ctx.isLightMode ? SIMD4(0, 0, 0, 0.14) : SIMD4(1, 1, 1, 0.16))
+            : (ctx.hostIsLightMode ? SIMD4(0, 0, 0, 0.14) : SIMD4(1, 1, 1, 0.16))
         ctx.addRect(deskR, radiusPt: desktopCornerR, fill: .zero, border: bezelCol, borderWidthPt: sw.w84 > 0.5 ? 1.5 : 1.0, clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
     }
 
@@ -527,7 +527,7 @@ public final class Lab12TimeMachineDesktop {
         // Zero hard `> 0.45` boolean pop anywhere along the 1984..2026 timeline!
         let barRadius: Float = 23.0 * glassW
         if glassW > 0.01 {
-            ctx.addSoftShadow(barRect, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, (ctx.isLightMode ? 0.10 : 0.32) * glassW), layer: .glassChrome)
+            ctx.addSoftShadow(barRect, radiusPt: barRadius, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, (ctx.hostIsLightMode ? 0.10 : 0.32) * glassW), layer: .glassChrome)
             ctx.addLiquidGlass(barRect, radiusPt: barRadius, opacity: glassW, layer: .glassChrome)
         }
         if snowW > 0.01 {
@@ -536,9 +536,9 @@ public final class Lab12TimeMachineDesktop {
             ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
         }
         if yosW > 0.01 {
-            let yosScopeTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
-            let yosScopeBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
-            let yosScopeRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
+            let yosScopeTop = ctx.hostIsLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
+            let yosScopeBot = ctx.hostIsLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
+            let yosScopeRule = ctx.hostIsLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
             ctx.addRect(barRect, radiusPt: barRadius, fill: yosScopeTop, fillBottom: yosScopeBot, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: barRect.minX, y: barRect.maxY - 1.0, width: barRect.width, height: 1.0), fill: yosScopeRule, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
         }
@@ -640,7 +640,7 @@ public final class Lab12TimeMachineDesktop {
             ctx.addRect(trackR, radiusPt: 2.25, fill: SIMD4<Float>(0.557, 0.557, 0.573, 1), fillBottom: SIMD4<Float>(0.784, 0.784, 0.800, 1), border: SIMD4<Float>(0.478, 0.478, 0.494, 1), borderWidthPt: 0.75, opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
         }
         if yosW > 0.01 {
-            let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+            let yosTrack = ctx.hostIsLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
             ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
         }
 
@@ -656,7 +656,7 @@ public final class Lab12TimeMachineDesktop {
                 ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 2.5, width: 1.0, height: 5.0), fill: SIMD4<Float>(0.369, 0.369, 0.384, 1), opacity: snowW, layer: .glassChrome, bypassStyleTransform: true)
             }
             if yosW > 0.01 {
-                let yosTick = ctx.isLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
+                let yosTick = ctx.hostIsLightMode ? SIMD4<Float>(0.62, 0.62, 0.65, 1) : SIMD4<Float>(0.50, 0.52, 0.56, 1)
                 ctx.addRect(CGRect(x: tx - 0.5, y: trackR.maxY + 3.0, width: 1.0, height: 4.0), fill: yosTick, opacity: yosW, layer: .glassChrome, bypassStyleTransform: true)
             }
             let yw = Float(ctx.atlas.measureWidth(text: era.yearLabel, role: isNear ? .semibold : .regular, sizePt: 10))

@@ -2360,17 +2360,17 @@ public final class Calendar36kLab {
         case .glass:
             let tint: SIMD4<Float>?
             if isSelected {
-                tint = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.isLightMode ? 0.24 : 0.30)
+                tint = SIMD4<Float>(ctx.palette.accent.x, ctx.palette.accent.y, ctx.palette.accent.z, ctx.palette.isLight ? 0.24 : 0.30)
             } else if isHovered {
-                tint = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
+                tint = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
             } else {
                 tint = nil
             }
             ctx.addLiquidGlass(rect, radiusPt: radius, tint: tint, clipPt: clipPt, layer: layer)
             if isSelected {
-                textColor = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.92) : SIMD4<Float>(1, 1, 1, 1)
+                textColor = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.92) : SIMD4<Float>(1, 1, 1, 1)
             } else {
-                let vp = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+                let vp = GlyphVibrancy.glassPrimary(isLightMode: ctx.palette.isLight)
                 textColor = vp.color
                 textVibrancy = vp.vibrancy
             }
@@ -2426,10 +2426,10 @@ public final class Calendar36kLab {
         guard maxOff > 1, contentExtent > 1 else { return }
         let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
         let frac = max(0, min(1, scrollOffset / maxOff))
-        let trackFill = ctx.isLightMode
+        let trackFill = ctx.palette.isLight
             ? SIMD4<Float>(0.08, 0.10, 0.14, isHovered ? 0.10 : 0.04)
             : SIMD4<Float>(1.0, 1.0, 1.0, isHovered ? 0.10 : 0.04)
-        let thumbColor = ctx.isLightMode
+        let thumbColor = ctx.palette.isLight
             ? SIMD4<Float>(0.10, 0.12, 0.18, isHovered ? 0.54 : 0.36)
             : SIMD4<Float>(1.0, 1.0, 1.0, isHovered ? 0.52 : 0.34)
         let thick: CGFloat = isHovered ? 9.0 : 7.0

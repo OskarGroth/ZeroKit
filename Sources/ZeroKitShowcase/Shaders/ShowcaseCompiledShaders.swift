@@ -5,7 +5,7 @@
 import Foundation
 
 public enum ShowcaseCompiledShaders {
-    public static let sourceHash: UInt64 = 0x6cc2594760f4c8eb
+    public static let sourceHash: UInt64 = 0xef35d51c8a63c438
 
     #if os(macOS)
     public static let byteCount: Int = 454655

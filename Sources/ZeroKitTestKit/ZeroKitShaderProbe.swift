@@ -138,7 +138,7 @@ public final class ShaderProbe {
             mipmapped: false
         )
         texDesc.usage = [.renderTarget, .shaderRead]
-        texDesc.storageMode = .shared
+        texDesc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let tex = device.makeTexture(descriptor: texDesc) else {
             throw ShaderProbeError.textureCreationFailed
         }
@@ -183,6 +183,12 @@ public final class ShaderProbe {
         }
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
+        #if os(macOS)
+        if tex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: tex)
+            blit.endEncoding()
+        }
+        #endif
         cmdBuf.commit()
         cmdBuf.waitUntilCompleted()
         guard cmdBuf.status == .completed else {

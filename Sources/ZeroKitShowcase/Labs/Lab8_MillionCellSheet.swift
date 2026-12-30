@@ -310,7 +310,7 @@ public final class MillionCellSheetLab {
         if overviewTex == nil {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: cols, height: rows, mipmapped: false)
             desc.usage = [.shaderRead]
-            desc.storageMode = .shared
+            desc.storageMode = device.zkCPUAccessibleTextureStorageMode
             overviewTex = device.makeTexture(descriptor: desc)
             overviewPixels = [UInt8](repeating: 255, count: cols * rows * 4)
             overviewDirty = true

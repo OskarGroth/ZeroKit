@@ -5,7 +5,7 @@
 import Foundation
 
 public enum ZeroKitCompiledShaders {
-    public static let sourceHash: UInt64 = 0x7aa9c702b00eca6c
+    public static let sourceHash: UInt64 = 0x18e57499e64728b8
 
     #if os(macOS)
     public static let byteCount: Int = 322575
