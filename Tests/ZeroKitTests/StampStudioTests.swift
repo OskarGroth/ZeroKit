@@ -246,5 +246,69 @@ final class StampStudioTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(brightStickerPixels, 1200, "Photo mode should render crisp white die-cut sticker backing behind stamp (got \(brightStickerPixels))")
+
+        // Verify dry-tap vs full-hold physics AND per-stamp spatial variation on light taps!
+        func countInkedPixels(_ pixels: [SIMD4<Float>]) -> (count: Int, avgInkStrength: Float) {
+            var count = 0
+            var strengthSum: Float = 0
+            for y in 56..<(h - 56) {
+                for x in 56..<(w - 56) {
+                    let p = pixels[y * w + x]
+                    let redDom = p.x - max(p.y, p.z)
+                    if redDom > 0.14 {
+                        count += 1
+                        strengthSum += redDom
+                    }
+                }
+            }
+            return (count, count > 0 ? strengthSum / Float(count) : 0)
+        }
+
+        // 1. Light quick tap #1 (~40ms hold)
+        studio.clearPage()
+        studio.paperStock = .ticketGuilloche
+        studio.selectedDesign = .hello84
+        studio.selectedFinish = .vermilion
+        studio.wetnessSlider.value = 0.90
+        studio.pressureSlider.value = 0.95
+        XCTAssertTrue(studio.stampNormalized(at: SIMD2(0.5, 0.5), held: true))
+        for _ in 0..<2 { _ = studio.step(dt: 1.0 / 60.0) } // ~33ms light tap
+        studio.releaseHeldStamp()
+        for _ in 0..<20 { _ = studio.step(dt: 1.0 / 60.0) } // finish impact settle
+        let lightTapA = try studio.renderOffscreenFloat32(device: device, commandQueue: queue, width: w, height: h)
+        let statsLightA = countInkedPixels(lightTapA)
+
+        // 2. Light quick tap #2 (same spot, same duration -> must transfer ink in DIFFERENT spots!)
+        studio.clearPage()
+        XCTAssertTrue(studio.stampNormalized(at: SIMD2(0.5, 0.5), held: true))
+        for _ in 0..<2 { _ = studio.step(dt: 1.0 / 60.0) }
+        studio.releaseHeldStamp()
+        for _ in 0..<20 { _ = studio.step(dt: 1.0 / 60.0) }
+        let lightTapB = try studio.renderOffscreenFloat32(device: device, commandQueue: queue, width: w, height: h)
+        let statsLightB = countInkedPixels(lightTapB)
+
+        // Measure pixel spatial difference between two light taps of identical duration
+        var spatialDiffPixels = 0
+        for y in 56..<(h - 56) {
+            for x in 56..<(w - 56) {
+                let idx = y * w + x
+                let d = length(SIMD3(lightTapA[idx].x, lightTapA[idx].y, lightTapA[idx].z) - SIMD3(lightTapB[idx].x, lightTapB[idx].y, lightTapB[idx].z))
+                if d > 0.10 { spatialDiffPixels += 1 }
+            }
+        }
+        XCTAssertGreaterThan(spatialDiffPixels, 180, "Two light taps must transfer ink in noticeably different spots (got \(spatialDiffPixels) differing pixels)")
+
+        // 3. Full firm hold (~0.95s hold -> much denser, darker, more uniform transfer than light taps!)
+        studio.clearPage()
+        XCTAssertTrue(studio.stampNormalized(at: SIMD2(0.5, 0.5), held: true))
+        for _ in 0..<58 { _ = studio.step(dt: 1.0 / 60.0) }
+        studio.releaseHeldStamp()
+        for _ in 0..<10 { _ = studio.step(dt: 1.0 / 60.0) }
+        let fullHold = try studio.renderOffscreenFloat32(device: device, commandQueue: queue, width: w, height: h)
+        let statsFull = countInkedPixels(fullHold)
+
+        let avgLightCount = (statsLightA.count + statsLightB.count) / 2
+        XCTAssertGreaterThan(statsFull.count, Int(Double(avgLightCount) * 1.45), "Full hold (\(statsFull.count) px) should cover substantially more area than dry light taps (avg \(avgLightCount) px)")
+        XCTAssertGreaterThan(statsFull.avgInkStrength, max(statsLightA.avgInkStrength, statsLightB.avgInkStrength) + 0.08, "Full hold ink should be noticeably richer/darker than light dry taps")
     }
 }
