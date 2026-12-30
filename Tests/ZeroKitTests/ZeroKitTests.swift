@@ -235,84 +235,162 @@ final class ZeroKitTests: XCTestCase {
         }
     }
 
-    // 1b3. Verify standalone copy-and-own blueprints actually typecheck against ZeroKitCore alone
+    // 1b3. Registry-driven isolated standalone compiler matrix: EVERY Component (14) + Block (17)
+    //      must typecheck against ZeroKitCore ALONE (with ZeroKitUI absent from -I) in BOTH Swift 5 & Swift 6.
     @MainActor
     func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let standaloneChromeComponents: [(file: String, companions: [String])] = [
-            ("Sources/ZeroKitUI/Components/Chrome/LiquidGlassTabBar.swift", []),
-            ("Sources/ZeroKitUI/Components/Chrome/WindowToolbar.swift", []),
-            ("Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift", []),
-            ("Sources/ZeroKitUI/Components/Chrome/CommandPalette.swift", []),
-            ("Sources/ZeroKitUI/Components/Chrome/SplitView.swift", [
-                "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
-                "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
-            ])
-        ]
-        let buttonComposedBlocks = [
-            "Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift",
-            "Sources/ZeroKitBlocks/DiffViewerBlueprint.swift",
-            "Sources/ZeroKitBlocks/TerminalBlueprint.swift",
-            "Sources/ZeroKitBlocks/TradingChartBlueprint.swift"
-        ]
-        // Verify ControlStateStore and ButtonAtom companions exist on disk
-        let compPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift").path
-        XCTAssertTrue(FileManager.default.fileExists(atPath: compPath), "ComponentsGalleryBlueprint companion ControlStateStore.swift must exist")
-        let buttonAtomPath = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift").path
-        XCTAssertTrue(FileManager.default.fileExists(atPath: buttonAtomPath), "Shared ButtonAtom.swift companion must exist")
+        let fm = FileManager.default
 
-        // Verify pure Chrome components stay ZeroKitCore-standalone and no block embeds Showcase lab IDs
-        for entry in standaloneChromeComponents {
-            let content = try String(contentsOf: root.appendingPathComponent(entry.file), encoding: .utf8)
-            XCTAssertFalse(content.contains("import ZeroKitUI"), "\(entry.file) must remain pure ZeroKitCore standalone")
-            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(entry.file) must not embed Showcase lab IDs")
-            XCTAssertFalse(content.contains("ctx.button("), "\(entry.file) must not rely on ZeroKitUI UIPrimitives.button")
+        // Discover all copy-and-own Components (*Atom.swift in Controls/, *.swift in Chrome/) & Blocks (*.swift in ZeroKitBlocks/)
+        let controlsDir = root.appendingPathComponent("Sources/ZeroKitUI/Components/Controls")
+        let chromeDir = root.appendingPathComponent("Sources/ZeroKitUI/Components/Chrome")
+        let blocksDir = root.appendingPathComponent("Sources/ZeroKitBlocks")
+
+        let controlAtoms = try fm.contentsOfDirectory(at: controlsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" && $0.deletingPathExtension().lastPathComponent.hasSuffix("Atom") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let chromeComponents = try fm.contentsOfDirectory(at: chromeDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let blocks = try fm.contentsOfDirectory(at: blocksDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        XCTAssertGreaterThanOrEqual(controlAtoms.count, 9, "Expected at least 9 control atoms")
+        XCTAssertGreaterThanOrEqual(chromeComponents.count, 5, "Expected at least 5 chrome components")
+        XCTAssertGreaterThanOrEqual(blocks.count, 17, "Expected at least 17 blocks")
+
+        // Parse companionSources(forBlueprintName:) from BlueprintRegistry.swift so the test tracks the exact CLI registry
+        let registrySrc = try String(
+            contentsOf: root.appendingPathComponent("Sources/ZeroKitCLI/BlueprintRegistry.swift"),
+            encoding: .utf8
+        )
+        var companionMap: [String: [String]] = [:]
+        if let fnStart = registrySrc.range(of: "static func companionSources(forBlueprintName name: String) -> [URL]"),
+           let fnEnd = registrySrc.range(of: "static func copyBlueprintFile(", range: fnStart.upperBound..<registrySrc.endIndex) {
+            let body = String(registrySrc[fnStart.upperBound..<fnEnd.lowerBound])
+            var currentNames: [String] = []
+            for rawLine in body.split(separator: "\n", omittingEmptySubsequences: false) {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if line.hasPrefix("case ") {
+                    currentNames = []
+                    let quoted = line.split(separator: "\"")
+                    var idx = 1
+                    while idx < quoted.count {
+                        currentNames.append(String(quoted[idx]))
+                        idx += 2
+                    }
+                } else if line.hasPrefix("default:") {
+                    currentNames = []
+                } else if !currentNames.isEmpty, line.contains("\"Sources/") {
+                    let quoted = line.split(separator: "\"", omittingEmptySubsequences: false)
+                    if quoted.count >= 2 {
+                        let relPath = String(quoted[1])
+                        for n in currentNames {
+                            companionMap[n, default: []].append(relPath)
+                        }
+                    }
+                }
+            }
         }
-        for rel in buttonComposedBlocks {
-            let content = try String(contentsOf: root.appendingPathComponent(rel), encoding: .utf8)
-            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(rel) must not embed Showcase lab IDs")
-            XCTAssertFalse(content.contains("ctx.button("), "\(rel) must not rely on ZeroKitUI UIPrimitives.button")
+        XCTAssertFalse(companionMap.isEmpty, "Failed to parse companionSources from BlueprintRegistry.swift")
+
+        let allEntries: [URL] = controlAtoms + chromeComponents + blocks
+        for entryURL in allEntries {
+            let content = try String(contentsOf: entryURL, encoding: .utf8)
+            XCTAssertFalse(content.contains("lab14_canvas_hscroll"), "\(entryURL.lastPathComponent) must not embed Showcase lab IDs")
+            XCTAssertFalse(content.contains("ctx.button("), "\(entryURL.lastPathComponent) must not rely on ZeroKitUI UIPrimitives.button")
+            if entryURL.path.contains("/Components/Chrome/") || entryURL.path.contains("/Components/Controls/") {
+                XCTAssertFalse(content.contains("import ZeroKitUI"), "\(entryURL.lastPathComponent) must remain pure ZeroKitCore standalone")
+            }
         }
-        // Real compiler verification:
-        // (1) Pure Chrome components (plus any BlueprintRegistry companions) typecheck against ZeroKitCore.swiftmodule ALONE
-        // (2) ButtonAtom-composed Blocks typecheck cleanly against ZeroKitCore + ZeroKitUI
+
+        // Build an isolated ZeroKitCore-only module search directory (ZeroKitUI.swiftmodule is strictly absent!)
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
-        if FileManager.default.fileExists(atPath: productsDir.appendingPathComponent("ZeroKitCore.swiftmodule").path) {
-            for entry in standaloneChromeComponents {
+        let coreModuleURL = productsDir.appendingPathComponent("ZeroKitCore.swiftmodule")
+        if fm.fileExists(atPath: coreModuleURL.path) {
+            let coreOnlyDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("zerokit-core-only-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: coreOnlyDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: coreOnlyDir) }
+
+            for item in try fm.contentsOfDirectory(at: productsDir, includingPropertiesForKeys: nil) {
+                let name = item.lastPathComponent
+                if name.hasPrefix("ZeroKitCore.") && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
+                    try fm.createSymbolicLink(at: coreOnlyDir.appendingPathComponent(name), withDestinationURL: item)
+                }
+            }
+
+            let coreOnlyPath = coreOnlyDir.path
+            let runTypecheck: @Sendable ([String], String) -> (Int32, String) = { files, swiftVersion in
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
                 proc.arguments = [
                     "swiftc", "-typecheck",
-                    "-I", productsDir.path,
-                    root.appendingPathComponent(entry.file).path
-                ] + entry.companions.map { root.appendingPathComponent($0).path }
+                    "-swift-version", swiftVersion,
+                    "-I", coreOnlyPath
+                ] + files
                 let errPipe = Pipe()
                 proc.standardError = errPipe
-                try proc.run()
-                proc.waitUntilExit()
-                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                XCTAssertEqual(proc.terminationStatus, 0, "Standalone component \(entry.file) failed to typecheck against ZeroKitCore alone:\n\(errText)")
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    return (proc.terminationStatus, errText)
+                } catch {
+                    return (-1, "\(error)")
+                }
             }
-            for rel in buttonComposedBlocks {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-                proc.arguments = [
-                    "swiftc", "-typecheck",
-                    "-I", productsDir.path,
-                    root.appendingPathComponent(rel).path
-                ]
-                let errPipe = Pipe()
-                proc.standardError = errPipe
-                try proc.run()
-                proc.waitUntilExit()
-                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                XCTAssertEqual(proc.terminationStatus, 0, "Block \(rel) failed standalone typecheck:\n\(errText)")
+
+            // Negative isolation control: DataTableVirtualBlueprint WITHOUT ButtonAtom companion MUST fail
+            // (proves ZeroKitUI did not leak into the module search path!)
+            let negStatus = runTypecheck(
+                [blocksDir.appendingPathComponent("DataTableVirtualBlueprint.swift").path],
+                "5"
+            )
+            XCTAssertNotEqual(negStatus.0, 0, "Isolation check failed: DataTableVirtualBlueprint should not compile without ButtonAtom when ZeroKitUI is excluded")
+
+            // Typecheck every single Component & Block with its exact registry companions in Swift 5 AND Swift 6!
+            struct CheckJob: Sendable {
+                let label: String
+                let files: [String]
+                let swiftVersion: String
             }
+            var jobs: [CheckJob] = []
+            for entryURL in allEntries {
+                let name = entryURL.deletingPathExtension().lastPathComponent
+                let companions = (companionMap[name] ?? []).map { root.appendingPathComponent($0).path }
+                for compPath in companions {
+                    XCTAssertTrue(fm.fileExists(atPath: compPath), "Missing companion \(compPath) for \(name)")
+                }
+                let fileList = [entryURL.path] + companions
+                jobs.append(CheckJob(label: "\(name) [Swift 5]", files: fileList, swiftVersion: "5"))
+                jobs.append(CheckJob(label: "\(name) [Swift 6]", files: fileList, swiftVersion: "6"))
+            }
+
+            let resultsLock = NSLock()
+            var failures: [String] = []
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
+            for job in jobs {
+                queue.addOperation {
+                    let (status, err) = runTypecheck(job.files, job.swiftVersion)
+                    if status != 0 {
+                        resultsLock.lock()
+                        failures.append("\(job.label) failed (exit \(status)):\n\(err)")
+                        resultsLock.unlock()
+                    }
+                }
+            }
+            queue.waitUntilAllOperationsAreFinished()
+            XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore-only compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
         }
+
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
         let cal = Calendar36kLab()
         cal.startStressTest(now: 0)
@@ -322,6 +400,109 @@ final class ZeroKitTests: XCTestCase {
         let summary = try XCTUnwrap(cal.lastStressSummary)
         XCTAssertEqual(summary.frames, 2)
         XCTAssertEqual(summary.gpuP50Ms, 1.2, accuracy: 0.001, "Missing GPU timing must not be recorded as 0 ms")
+    }
+
+    // 1b4. PR 1 Hardening Regressions: Terminal alt-screen resize + streaming UTF-8,
+    //      LargeTextEditor IME cancellation, DiffViewer concurrent cache, CommandPalette/Combobox compact bounds & focus.
+    @MainActor
+    func testPR1BlockCrashDataLossAndOverlayHardening() throws {
+        // 1. Terminal alternate-screen resize must resize savedPrimaryScreen and never OOB on exit
+        let term = ZeroKitTerminalEmulator(cols: 20, rows: 4)
+        term.feed("primary")
+        term.feed("\u{1B}[?1049h") // enter alternate screen
+        term.resize(cols: 40, rows: 8)
+        term.feed("\u{1B}[?1049l") // exit alternate screen
+        term.feed("\u{1B}[8;40H")  // move cursor to final cell (row 7, col 39)
+        term.feed("Z")
+        let snap = term.snapshot()
+        XCTAssertEqual(snap.cols, 40)
+        XCTAssertEqual(snap.rows, 8)
+        XCTAssertEqual(snap.lines.count, 8)
+        XCTAssertEqual(snap.lines[7].count, 40)
+        XCTAssertEqual(snap.lines[7][39].char, "Z")
+
+        // 2. Terminal streaming UTF-8 split byte-by-byte across Data chunks must decode cleanly (zero U+FFFD)
+        let utf8Term = ZeroKitTerminalEmulator(cols: 40, rows: 4)
+        let rawBytes = Array("café 🚀 日本".utf8)
+        for byte in rawBytes {
+            utf8Term.feed(Data([byte]))
+        }
+        let utf8Snap = utf8Term.snapshot()
+        let renderedLine = utf8Snap.lines[0].map(\.char).joined().trimmingCharacters(in: .whitespaces)
+        XCTAssertEqual(renderedLine, "café 🚀 日本")
+
+        // 3. LargeTextEditor IME cancellation after destructive edit must NEVER lose document text
+        let ed = LargeTextEditorBlueprint(initialText: "AB")
+        ed.setSelection(utf16Range: 1..<1)
+        ed.setMarkedText("x", selectedRangeRelative: 1..<1)
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AxB")
+        ed.deleteBackward()
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB")
+        ed.discardMarkedText()
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB", "discardMarkedText after deleteBackward must not erase surrounding text")
+
+        // Also verify undo() during active IME cleanly reverts composition to "AB"
+        ed.setSelection(utf16Range: 1..<1)
+        ed.setMarkedText("y", selectedRangeRelative: 1..<1)
+        XCTAssertTrue(ed.undo())
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB")
+        XCTAssertFalse(ed.hasMarkedText)
+
+        // 4. DiffSyntaxHighlighter concurrent tokenization via synchronized store
+        let group = DispatchGroup()
+        for idx in 0..<8 {
+            group.enter()
+            DispatchQueue.global().async {
+                for n in 0..<40 {
+                    let spans = DiffSyntaxHighlighter.tokenize(line: "let value\(idx)_\(n) = \"hello\" // note", fileExtension: "swift")
+                    XCTAssertFalse(spans.isEmpty)
+                }
+                group.leave()
+            }
+        }
+        group.wait()
+
+        // 5. CommandPalette pointer activation restores saved focus ID (matching keyboard Return)
+        let palette = CommandPalette(commands: (0..<12).map {
+            CommandPalette.Command(id: "cmd_\($0)", title: "Command \($0)", shortcut: "⌘\($0)")
+        })
+        var restoredFocusID: String?
+        var executedID: String?
+        palette.onRestoreFocus = { restoredFocusID = $0 }
+        palette.onExecute = { executedID = $0.id }
+        palette.togglePalette(savedFocusID: "editor_main")
+        XCTAssertTrue(palette.handleAction(id: "palette.cmd_3"))
+        XCTAssertEqual(executedID, "cmd_3")
+        XCTAssertEqual(restoredFocusID, "editor_main", "Pointer activation in CommandPalette must restore saved focus")
+
+        // 6. CommandPalette & ComboboxAtom compact viewport height clamps rows inside viewport bounds
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let compactVP = CGSize(width: 420, height: 180)
+        palette.togglePalette()
+        _ = palette.step(dt: 0.5)
+        let ctx = RenderContext(atlas: comp.atlas)
+        ctx.beginFrame(viewportPt: compactVP, scale: 2.0, isLightMode: true)
+        palette.draw(into: ctx, viewportPt: compactVP, hoveredID: nil)
+        let palScene = ctx.finishScene()
+        let palHits = palScene.hitRegions.filter { $0.id.hasPrefix("palette.") }
+        XCTAssertFalse(palHits.isEmpty)
+        for hit in palHits {
+            XCTAssertLessThanOrEqual(hit.rectPt.maxY, compactVP.height, "CommandPalette row \(hit.id) overflowed compact viewport")
+        }
+
+        var overlays = OverlayManager()
+        overlays.present(id: "combo", kind: .modal)
+        _ = overlays.step(dt: 0.5)
+        var combo = ComboboxBehavior(items: (0..<12).map { ComboboxAtom.Option(id: "opt_\($0)", title: "Option \($0)") }) { $0.title }
+        combo.highlightedIndex = 6
+        let ctx2 = RenderContext(atlas: comp.atlas)
+        ctx2.beginFrame(viewportPt: compactVP, scale: 2.0, isLightMode: true)
+        let geom = ComboboxAtom.draw(into: ctx2, behavior: combo, overlays: &overlays, overlayID: "combo", viewportPt: compactVP)
+        let comboScene = ctx2.finishScene()
+        let panelRect = try XCTUnwrap(geom?.panelRectPt)
+        XCTAssertLessThanOrEqual(panelRect.maxY, compactVP.height, "ComboboxAtom panel must stay inside compact viewport")
+        XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
     }
 
     // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths

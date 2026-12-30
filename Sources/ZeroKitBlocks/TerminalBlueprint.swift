@@ -180,6 +180,7 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
     private var state: ParserState = .ground
     private var csiBuf: String = ""
     private var oscBuf: String = ""
+    private var pendingUTF8: [UInt8] = []
     private var nextBlockID: UInt64 = 1
     private var commandBlocks: [ZeroKitTerminalCommandBlock] = []
     private var activeBlockIndex: Int?
@@ -207,8 +208,25 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
         state = .ground
         csiBuf.removeAll(keepingCapacity: true)
         oscBuf.removeAll(keepingCapacity: true)
+        pendingUTF8.removeAll(keepingCapacity: true)
         commandBlocks.removeAll(keepingCapacity: true)
         activeBlockIndex = nil
+    }
+
+    private static func resizedGrid(
+        _ source: [[ZeroKitTerminalCell]],
+        rows r: Int,
+        cols c: Int
+    ) -> [[ZeroKitTerminalCell]] {
+        var next = Self.blankGrid(rows: r, cols: c)
+        let copyR = min(r, source.count)
+        for row in 0..<copyR {
+            let copyC = min(c, source[row].count)
+            for col in 0..<copyC {
+                next[row][col] = source[row][col]
+            }
+        }
+        return next
     }
 
     public func resize(cols newCols: Int, rows newRows: Int) {
@@ -217,17 +235,16 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
         let c = max(20, newCols)
         let r = max(4, newRows)
         guard c != cols || r != rows else { return }
-        var next = Self.blankGrid(rows: r, cols: c)
-        let copyR = min(r, rows)
-        let copyC = min(c, cols)
-        for row in 0..<copyR {
-            for col in 0..<copyC {
-                next[row][col] = screen[row][col]
-            }
-        }
         cols = c
         rows = r
-        screen = next
+        screen = Self.resizedGrid(screen, rows: r, cols: c)
+        if let (saved, savedRow, savedCol) = savedPrimaryScreen {
+            savedPrimaryScreen = (
+                Self.resizedGrid(saved, rows: r, cols: c),
+                min(savedRow, r - 1),
+                min(savedCol, c - 1)
+            )
+        }
         cursorRow = min(cursorRow, rows - 1)
         cursorCol = min(cursorCol, cols - 1)
         pendingWrap = false
@@ -236,14 +253,65 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
     public func feed(_ text: String) {
         lock.lock()
         defer { lock.unlock() }
+        if !pendingUTF8.isEmpty {
+            let stray = String(decoding: pendingUTF8, as: UTF8.self)
+            pendingUTF8.removeAll(keepingCapacity: true)
+            for scalar in stray.unicodeScalars {
+                processScalar(scalar)
+            }
+        }
         for scalar in text.unicodeScalars {
             processScalar(scalar)
         }
     }
 
     public func feed(_ data: Data) {
-        let str = String(decoding: data, as: UTF8.self)
-        feed(str)
+        guard !data.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        pendingUTF8.append(contentsOf: data)
+        let splitIndex = Self.completeUTF8PrefixEnd(in: pendingUTF8)
+        guard splitIndex > 0 else { return }
+        let decoded = String(decoding: pendingUTF8[0..<splitIndex], as: UTF8.self)
+        if splitIndex == pendingUTF8.count {
+            pendingUTF8.removeAll(keepingCapacity: true)
+        } else {
+            pendingUTF8.removeFirst(splitIndex)
+        }
+        for scalar in decoded.unicodeScalars {
+            processScalar(scalar)
+        }
+    }
+
+    /// Returns the index just past the last complete UTF-8 byte sequence, preserving any trailing
+    /// valid incomplete 1..3-byte multi-byte prefix for the next `feed(_ data:)` chunk.
+    private static func completeUTF8PrefixEnd(in bytes: [UInt8]) -> Int {
+        let count = bytes.count
+        guard count > 0 else { return 0 }
+        let scanStart = max(0, count - 3)
+        var leadIdx = count - 1
+        while leadIdx > scanStart && (bytes[leadIdx] & 0xC0) == 0x80 {
+            leadIdx -= 1
+        }
+        let lead = bytes[leadIdx]
+        let expectedLen: Int
+        if lead < 0x80 {
+            expectedLen = 1
+        } else if lead >= 0xC2 && lead <= 0xDF {
+            expectedLen = 2
+        } else if lead >= 0xE0 && lead <= 0xEF {
+            expectedLen = 3
+        } else if lead >= 0xF0 && lead <= 0xF4 {
+            expectedLen = 4
+        } else {
+            return count
+        }
+        let avail = count - leadIdx
+        guard expectedLen > 1 && avail < expectedLen else { return count }
+        for i in (leadIdx + 1)..<count {
+            if (bytes[i] & 0xC0) != 0x80 { return count }
+        }
+        return leadIdx
     }
 
     public func snapshot() -> ZeroKitTerminalSnapshot {
@@ -408,7 +476,11 @@ public final class ZeroKitTerminalEmulator: @unchecked Sendable {
                         } else if !enable && isAlternateScreen {
                             isAlternateScreen = false
                             if let (saved, r, c) = savedPrimaryScreen {
-                                screen = saved
+                                if saved.count == rows && saved.first?.count == cols {
+                                    screen = saved
+                                } else {
+                                    screen = Self.resizedGrid(saved, rows: rows, cols: cols)
+                                }
                                 cursorRow = min(r, rows - 1)
                                 cursorCol = min(c, cols - 1)
                             }

@@ -47,9 +47,35 @@ public enum DiffSyntaxHighlighter {
         var tick: UInt64
     }
 
-    private static let cacheLock = NSLock()
-    private static var cache: [CacheKey: CacheEntry] = [:]
-    private static var cacheTick: UInt64 = 0
+    private final class SyntaxCacheStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cache: [CacheKey: CacheEntry] = [:]
+        private var tick: UInt64 = 0
+
+        func get(for key: CacheKey) -> [DiffSyntaxSpan]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var hit = cache[key] else { return nil }
+            tick &+= 1
+            hit.tick = tick
+            cache[key] = hit
+            return hit.spans
+        }
+
+        func set(_ spans: [DiffSyntaxSpan], for key: CacheKey, maxEntries: Int) {
+            lock.lock()
+            defer { lock.unlock() }
+            if cache.count >= maxEntries {
+                let target = (maxEntries * 3) / 4
+                let victims = cache.sorted { $0.value.tick < $1.value.tick }.prefix(cache.count - target)
+                for (k, _) in victims { cache.removeValue(forKey: k) }
+            }
+            tick &+= 1
+            cache[key] = CacheEntry(spans: spans, tick: tick)
+        }
+    }
+
+    private static let cacheStore = SyntaxCacheStore()
     public static let maxCachedLines: Int = 2048
     public static let maxCachedLineUTF8Bytes: Int = 512
 
@@ -59,30 +85,14 @@ public enum DiffSyntaxHighlighter {
         let shouldCache = line.utf8.count <= maxCachedLineUTF8Bytes
         let key = shouldCache ? CacheKey(lang: lang, line: line) : nil
 
-        if let key {
-            cacheLock.lock()
-            if var hit = cache[key] {
-                cacheTick &+= 1
-                hit.tick = cacheTick
-                cache[key] = hit
-                cacheLock.unlock()
-                return hit.spans
-            }
-            cacheLock.unlock()
+        if let key, let hit = cacheStore.get(for: key) {
+            return hit
         }
 
         let spans = (lang == .json) ? tokenizeJSON(line) : tokenizeGeneral(line, lang: lang)
 
         if let key {
-            cacheLock.lock()
-            if cache.count >= maxCachedLines {
-                let target = (maxCachedLines * 3) / 4
-                let victims = cache.sorted { $0.value.tick < $1.value.tick }.prefix(cache.count - target)
-                for (k, _) in victims { cache.removeValue(forKey: k) }
-            }
-            cacheTick &+= 1
-            cache[key] = CacheEntry(spans: spans, tick: cacheTick)
-            cacheLock.unlock()
+            cacheStore.set(spans, for: key, maxEntries: maxCachedLines)
         }
         return spans
     }

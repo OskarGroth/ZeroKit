@@ -543,7 +543,6 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/ButtonAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/ToggleAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/SliderAtom.swift",
-                "Sources/ZeroKitUI/Components/Controls/ChoiceGroupAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/DisclosureAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/TextInputAtom.swift",
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"

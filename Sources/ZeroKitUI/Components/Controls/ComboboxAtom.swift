@@ -36,13 +36,17 @@ public enum ComboboxAtom {
     ) -> (panelRectPt: CGRect, inputRectPt: CGRect)? {
         guard let entry = overlays.entry(id: overlayID) else { return nil }
         let p = entry.progress
-        let slice = behavior.visibleSlice
         let rowH: CGFloat = 38
         let headerH: CGFloat = 48
+        let bottomPad: CGFloat = 14
+        let topY: CGFloat = round(min(viewportPt.height * 0.16, max(12, viewportPt.height - (headerH + rowH + bottomPad + 12))))
+        let availRowsH = max(rowH, viewportPt.height - topY - 12 - headerH - bottomPad)
+        let maxFitRows = max(1, Int(floor(availRowsH / rowH)))
+        let slice = behavior.visibleSlice(maxRows: maxFitRows)
         let w: CGFloat = min(520, max(240, viewportPt.width - 48))
         let visibleRowCount = max(1, slice.items.count)
-        let h: CGFloat = headerH + CGFloat(visibleRowCount) * rowH + 14
-        let rect = CGRect(x: round((viewportPt.width - w) * 0.5), y: round(viewportPt.height * 0.16), width: w, height: h)
+        let h: CGFloat = headerH + CGFloat(visibleRowCount) * rowH + bottomPad
+        let rect = CGRect(x: round((viewportPt.width - w) * 0.5), y: topY, width: w, height: h)
         let inputRect = CGRect(x: rect.minX + 40, y: rect.minY + 8, width: max(40, rect.width - 56), height: headerH - 16)
         overlays.updateContentRect(id: overlayID, rectPt: rect)
 

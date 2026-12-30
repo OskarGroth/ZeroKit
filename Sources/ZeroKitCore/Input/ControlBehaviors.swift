@@ -529,10 +529,15 @@ public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where It
 
     /// Visible slice of `filteredItems` starting at `scrollTopIndex` (so lists > `maxVisibleRows` scroll cleanly).
     public var visibleSlice: (items: [Item], startIndex: Int, totalCount: Int) {
+        visibleSlice(maxRows: maxVisibleRows)
+    }
+
+    /// Visible slice bounded to at most `maxRows` (e.g. clamped to compact viewport height).
+    public func visibleSlice(maxRows: Int) -> (items: [Item], startIndex: Int, totalCount: Int) {
         let all = filteredItems
         let total = all.count
         guard total > 0 else { return ([], 0, 0) }
-        let safeRows = max(1, maxVisibleRows)
+        let safeRows = max(1, min(maxVisibleRows, maxRows))
         let clampedHighlight = max(0, min(total - 1, highlightedIndex))
         let maxTop = max(0, total - safeRows)
         var top = max(0, min(maxTop, scrollTopIndex))
