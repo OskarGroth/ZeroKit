@@ -1276,6 +1276,9 @@ private func runAgentInspect(args: [String]) throws {
                     controller.lab15Blueprints.active = .formControls
                 case (.blueprints, "material-studio"), (.blueprints, "materials"):
                     controller.lab15Blueprints.active = .materials
+                case (.blueprints, "stamps"), (.blueprints, "stamp-studio"):
+                    controller.lab15Blueprints.active = .stamps
+                    _ = controller.lab15Blueprints.stamps.warmUp(device: canvas.compositor.device)
                 case (.blueprints, "trading-chart"), (.blueprints, "charts"):
                     controller.lab15Blueprints.active = .charts
                 case (.blueprints, "diff-viewer"), (.blueprints, "diff"):

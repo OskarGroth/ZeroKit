@@ -92,6 +92,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("IOKit", .when(platforms: [.macOS])),
                 .linkedFramework("SwiftUI", .when(platforms: [.macOS])),
                 .linkedFramework("Metal"),
                 .linkedFramework("MetalKit"),
@@ -107,6 +108,7 @@ let package = Package(
             path: "Sources/ZeroKitShowcaseApp",
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("IOKit", .when(platforms: [.macOS])),
                 .linkedFramework("SwiftUI", .when(platforms: [.macOS])),
                 .linkedFramework("Metal"),
                 .linkedFramework("QuartzCore")

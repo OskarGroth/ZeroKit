@@ -182,12 +182,13 @@ public final class StampStudioBlueprint {
         public var pressProgress: Float
         public var isHeld: Bool
         public var holdDuration: Float
-        public var inkTransfer: Float // 0.38 (quick dry tap) -> 1.0 (rich soaked hold)
+        public var inkTransfer: Float // 0.16 (whisper-light dry tap) -> 1.0 (rich uniform soaked hold)
         public var postLiftAge: Float
         public var ageSec: Float
         public let seed: Float
         public let pressure: Float
         public let pressureAngle: Float
+        public let padJitter: Float
         public var notifiedSaturation: Bool
     }
 
@@ -200,7 +201,7 @@ public final class StampStudioBlueprint {
         public var colorRGBA: SIMD4<Float>
         public var meta0: SIMD4<Float> // (atlasIdx, wetness, pressProgress, finishKind)
         public var meta1: SIMD4<Float> // (seed, effectiveTransfer, shimmer, pressureAngle)
-        public var meta2: SIMD4<Float> // (isHeld, postLiftAge, holdDuration, 0)
+        public var meta2: SIMD4<Float> // (isHeld, postLiftAge, holdDuration, padJitter)
 
         public static let empty = StampGPUInstance(
             posNorm: .zero,
@@ -289,8 +290,12 @@ public final class StampStudioBlueprint {
 
     /// Enables gentle orbital shimmer drift on devices without a live gyroscope (macOS default: true).
     public var autoShimmer: Bool = true
-    /// True while external gyroscope telemetry (e.g. iOS CoreMotion) is actively feeding `setExternalTilt`.
+    /// True while external gyroscope or MacBook lid-angle sensor is actively feeding `setExternalTilt`.
     public var isExternalGyroActive: Bool = false
+    /// Optional human-readable label for the external tilt source (e.g. `"Lid 105°"` on MacBook Pro).
+    public var externalTiltLabel: String? = nil
+    /// Optional callback invoked when the user clicks the Tilt pill while an external tilt sensor is connected.
+    public var onToggleTiltMode: (() -> Void)? = nil
 
     public private(set) var placedStamps: [PlacedStamp] = []
     public private(set) var stageRectPt: CGRect = .zero
@@ -344,6 +349,7 @@ public final class StampStudioBlueprint {
                 seed: 1.37,
                 pressure: 0.98,
                 pressureAngle: 0.55,
+                padJitter: 0.62,
                 notifiedSaturation: true
             ),
             PlacedStamp(
@@ -363,6 +369,7 @@ public final class StampStudioBlueprint {
                 seed: 2.91,
                 pressure: 0.98,
                 pressureAngle: 2.45,
+                padJitter: 0.48,
                 notifiedSaturation: true
             ),
             PlacedStamp(
@@ -382,6 +389,7 @@ public final class StampStudioBlueprint {
                 seed: 4.53,
                 pressure: 0.96,
                 pressureAngle: 4.10,
+                padJitter: 0.71,
                 notifiedSaturation: true
             )
         ]
@@ -406,34 +414,38 @@ public final class StampStudioBlueprint {
         seedCounter &+= 1
         let h1 = hash01(seedCounter)
         let h2 = hash01(seedCounter &* 1664525 &+ 1013904223)
+        let h3 = hash01(seedCounter &* 2246822519 &+ 3266489917)
 
-        // Authentic ±3° to ±6° natural hand-stamp tilt (alternating polarity so impressions never feel cloned)
+        // Authentic ±3° to ±6.5° natural hand-stamp tilt (varied per impression so no two stamps feel cloned)
         let sign: Float = ((seedCounter & 1) == 0) ? 1.0 : -1.0
-        let rotMag: Float = 0.052 + h1 * 0.053 // 3.0° .. 6.0°
+        let rotMag: Float = 0.048 + h1 * 0.066 // ~2.7° .. 6.5°
         let rot = sign * rotMag
         let pressureAngle = h2 * Float.pi * 2.0
+        let padJitter = h3
         let baseRadius: Float = (stageRectPt.width < 420) ? 0.255 : 0.185
-        let peakWet: Float = selectedFinish.isFoil ? 0.22 : wetnessSlider.value
+        let peakWet: Float = wetnessSlider.value
 
-        // Quick tap starts at crisp ~0.44 transfer (dry-spotted), hold saturates smoothly up to 1.0!
-        let initialTransfer: Float = held ? 0.44 : 0.88
+        // Quick light tap starts whisper-dry (~0.16) with randomized partial dropouts; holding 0.6–1.1s compresses rubber uniformly to 1.0!
+        let initialTransfer: Float = held ? Self.inkTransfer(forHoldDuration: 0.0) : 0.90
+        let initialWetness: Float = peakWet * Self.wetnessScale(forTransfer: initialTransfer)
         let placed = PlacedStamp(
             design: selectedDesign,
             finish: selectedFinish,
             posNorm: SIMD2(cx, cy),
             radiusNorm: baseRadius,
             rotation: rot,
-            wetness: peakWet,
+            wetness: initialWetness,
             peakWetness: peakWet,
             pressProgress: 0.0,
             isHeld: held,
-            holdDuration: held ? 0.0 : 0.65,
+            holdDuration: held ? 0.0 : 0.72,
             inkTransfer: initialTransfer,
             postLiftAge: 0.0,
             ageSec: 0.0,
-            seed: Float(seedCounter) * 0.731 + h1 * 11.0,
+            seed: Float(seedCounter) * 1.6180339 + h1 * 41.0 + h3 * 17.0,
             pressure: pressureSlider.value,
             pressureAngle: pressureAngle,
+            padJitter: padJitter,
             notifiedSaturation: !held
         )
         if placedStamps.count >= Self.maxGPUStamps {
@@ -455,6 +467,8 @@ public final class StampStudioBlueprint {
         }
         placedStamps[idx].isHeld = false
         placedStamps[idx].postLiftAge = 0.0
+        // Lock post-lift drying curve to the actual wetness reached during this press (dry light taps stay matte-dry!)
+        placedStamps[idx].peakWetness = placedStamps[idx].wetness
         let finalTransfer = placedStamps[idx].inkTransfer
         activeHeldStampIndex = nil
         onStampReleased?(finalTransfer)
@@ -475,9 +489,8 @@ public final class StampStudioBlueprint {
     public func rewetAllStamps() {
         let targetWet = max(0.88, wetnessSlider.value)
         for i in 0..<placedStamps.count {
-            let w = placedStamps[i].finish.isFoil ? 0.28 : targetWet
-            placedStamps[i].wetness = w
-            placedStamps[i].peakWetness = w
+            placedStamps[i].wetness = targetWet
+            placedStamps[i].peakWetness = targetWet
             placedStamps[i].postLiftAge = 0.0
         }
     }
@@ -503,10 +516,21 @@ public final class StampStudioBlueprint {
         }
     }
 
-    /// Ease-out hold duration → ink transfer curve (quick tap ~0.44, 0.6–1.2s hold saturates smoothly to 1.0).
+    /// Ease-out hold duration → ink transfer curve:
+    /// - Instant/tiny light tap (`0.00–0.08s`): `0.16–0.31` (dry, patchy, incomplete transfer)
+    /// - Medium press (`0.25–0.45s`): `0.54–0.72` (organic textured transfer)
+    /// - Full firm hold (`0.70–1.10s`): `0.85–0.95+` (rich, uniform saturated impression)
     public static func inkTransfer(forHoldDuration sec: Float) -> Float {
         let clamped = max(0.0, sec)
-        return 0.44 + 0.56 * (1.0 - expf(-clamped * 2.85))
+        return 0.16 + 0.84 * (1.0 - expf(-clamped * 2.40))
+    }
+
+    /// Maps ink transfer `[0.16...1.0]` to surface wetness fraction `[0.06...1.0]` so quick dry taps
+    /// look authentically matte/dry while full holds glisten with pooled wet ink.
+    public static func wetnessScale(forTransfer transfer: Float) -> Float {
+        let t = max(0.0, min(1.0, (transfer - 0.22) / 0.62))
+        let smooth = t * t * (3.0 - 2.0 * t)
+        return 0.06 + 0.94 * smooth
     }
 
     // MARK: - 120 Hz Overdamped Impact, Hold-Soak & Post-Lift Drying Step
@@ -533,20 +557,21 @@ public final class StampStudioBlueprint {
                 }
             }
 
-            // 2. Active press-and-hold → smooth ease-out ink saturation curve (0.44 -> 1.0 over ~1.1s)
+            // 2. Active press-and-hold → smooth ease-out ink saturation curve (0.16 -> 1.0 over ~1.1s)
             if placedStamps[i].isHeld {
                 placedStamps[i].holdDuration += dt
-                placedStamps[i].inkTransfer = Self.inkTransfer(forHoldDuration: placedStamps[i].holdDuration)
-                placedStamps[i].wetness = placedStamps[i].peakWetness
+                let transfer = Self.inkTransfer(forHoldDuration: placedStamps[i].holdDuration)
+                placedStamps[i].inkTransfer = transfer
+                placedStamps[i].wetness = placedStamps[i].peakWetness * Self.wetnessScale(forTransfer: transfer)
                 if !placedStamps[i].notifiedSaturation && placedStamps[i].holdDuration >= 0.65 {
                     placedStamps[i].notifiedSaturation = true
                     onStampSaturated?()
                 }
                 animating = true
             } else {
-                // 3. Post-lift ~2.2s glossy-to-matte drying settle (long enough to see wet sheen & pooling after lifting thumb!)
+                // 3. Post-lift ~2.2s glossy-to-matte drying settle (all inks — dye & metallic pigment — dry smoothly!)
                 placedStamps[i].postLiftAge += dt
-                if !placedStamps[i].finish.isFoil && placedStamps[i].wetness > 0.015 {
+                if placedStamps[i].wetness > 0.015 {
                     // Subtle residual dampness only if user explicitly pins Ink Wetness slider near 1.0
                     let floorWet = max(0.0, (wetnessSlider.value - 0.92) * 2.5)
                     let targetW = max(floorWet, placedStamps[i].peakWetness * expf(-placedStamps[i].postLiftAge * 1.15))
@@ -676,7 +701,7 @@ public final class StampStudioBlueprint {
         } else if paperStock == .photoMemory {
             titleBadge = "\(selectedDesign.title) · Die-Cut Sticker"
         } else if selectedFinish.isFoil {
-            titleBadge = "\(selectedDesign.title) · \(selectedFinish.title) Foil"
+            titleBadge = "\(selectedDesign.title) · Metallic \(selectedFinish.title) Ink"
         } else {
             titleBadge = "\(selectedDesign.title) · Wet \(selectedFinish.title) Ink"
         }
@@ -687,11 +712,15 @@ public final class StampStudioBlueprint {
 
         let hint: String
         if isExternalGyroActive {
-            hint = String(format: "Tap dry · Hold to soak · Gyro %.2f, %.2f", currentTilt.x, currentTilt.y)
+            if let lbl = externalTiltLabel {
+                hint = "Tap light for dry ink · Hold to soak · Tilt screen (\(lbl))"
+            } else {
+                hint = String(format: "Tap dry · Hold to soak · Gyro %.2f, %.2f", currentTilt.x, currentTilt.y)
+            }
         } else if isCompact {
-            hint = "Tap dry · Hold to soak · Tilt for foil"
+            hint = "Tap light for dry ink · Hold to soak · Tilt for sheen"
         } else {
-            hint = "Click dry · Hold to soak ink · Move cursor for foil"
+            hint = "Tap light for dry ink · Hold to soak · Move cursor for sheen"
         }
         let hw = min(stageRect.width - 24, CGFloat(ctx.measureWidth(hint, role: .medium, sizePt: isCompact ? 9.5 : 10.5)) + 20)
         if stageRect.height > 150 && hw > 60 {
@@ -710,9 +739,9 @@ public final class StampStudioBlueprint {
         let iw = max(140, rect.width - 28)
         var cy = rect.minY + 14
 
-        ctx.drawText("Wet Ink & Foil Studio", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 14, color: pal.textPrimary, maxWidthPt: iw, clipPt: rect, layer: .cards, applyTextScale: true)
+        ctx.drawText("Wet & Metallic Ink Studio", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 14, color: pal.textPrimary, maxWidthPt: iw, clipPt: rect, layer: .cards, applyTextScale: true)
         cy += 20
-        ctx.drawText("Hold to soak ink · Eroded edge pooling · Gyro foil", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: iw, clipPt: rect, layer: .cards, applyTextScale: true)
+        ctx.drawText("Light tap = dry stamp · Hold = soaked · Tilt = sheen", xPt: Float(ix), yPt: Float(cy), role: .regular, sizePt: 10.5, color: pal.textSecondary, maxWidthPt: iw, clipPt: rect, layer: .cards, applyTextScale: true)
         cy += 22
 
         // Section 1: Apple-Inspired Stamps (2x3 grid)
@@ -760,8 +789,8 @@ public final class StampStudioBlueprint {
         }
         cy += inkH + 10
 
-        // Section 3: Gyro Metallic Foils (2x2)
-        ctx.drawText("GYRO FOILS", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 9.5, color: pal.textMuted, maxWidthPt: iw, clipPt: rect, layer: .cards)
+        // Section 3: Metallic & Shimmer Inks (2x2)
+        ctx.drawText("METALLIC INKS", xPt: Float(ix), yPt: Float(cy), role: .semibold, sizePt: 9.5, color: pal.textMuted, maxWidthPt: iw, clipPt: rect, layer: .cards)
         cy += 15
         let foilCols = 2
         let foilW = (iw - sGap) * 0.5
@@ -779,7 +808,7 @@ public final class StampStudioBlueprint {
             let swatch = CGRect(x: r.minX + 6, y: r.midY - 8, width: 16, height: 16)
             ctx.addRect(swatch, radiusPt: 8, fill: finish.swatchRGBA, fillBottom: finish.swatchSecondaryRGBA, border: SIMD4(1, 1, 1, 0.35), borderWidthPt: 0.6, clipPt: r, layer: .cards)
             ctx.drawText(finish.title, xPt: Float(swatch.maxX + 6), yPt: Float(r.minY + 7), role: isSel ? .semibold : .medium, sizePt: 10.5, color: pal.textPrimary, maxWidthPt: r.width - 30, clipPt: r, layer: .cards)
-            ctx.registerHit(HitRegion(id: id, rectPt: r, clipRectPt: rect, zOrder: 40, role: .radioButton, label: "\(finish.title) Foil", groupID: "stamp_finishes", isSelected: isSel, isFocused: focusedID == id, cursor: .pointingHand, focusGroupID: "stamp_finishes"))
+            ctx.registerHit(HitRegion(id: id, rectPt: r, clipRectPt: rect, zOrder: 40, role: .radioButton, label: "\(finish.title) Metallic Ink", groupID: "stamp_finishes", isSelected: isSel, isFocused: focusedID == id, cursor: .pointingHand, focusGroupID: "stamp_finishes"))
         }
         cy += 2 * (foilH + sGap) + 8
 
@@ -787,7 +816,7 @@ public final class StampStudioBlueprint {
         let sliderSpecs: [(SliderBehavior, String, String)] = [
             (wetnessSlider, "Ink Wetness", String(format: "%.0f%%", wetnessSlider.value * 100)),
             (pressureSlider, "Rubber Pressure", String(format: "%.0f%%", pressureSlider.value * 100)),
-            (shimmerSlider, "Foil Shimmer", String(format: "%.0f%%", shimmerSlider.value * 100))
+            (shimmerSlider, "Metallic Sheen", String(format: "%.0f%%", shimmerSlider.value * 100))
         ]
         for (beh, label, val) in sliderSpecs {
             guard cy + 36 <= rect.maxY - 78 else { break }
@@ -825,7 +854,7 @@ public final class StampStudioBlueprint {
             drawActionPill(into: ctx, id: "stamp_toggle_paper", rect: paperR, title: "Surface: \(paperStock.title)", symbol: paperSym, active: paperStock != .ticketGuilloche, hovered: hoveredID == "stamp_toggle_paper", focused: focusedID == "stamp_toggle_paper", clipPt: rect)
 
             let tiltR = CGRect(x: paperR.maxX + 6, y: row1Y, width: halfW, height: bottomRowH)
-            let tiltLabel = isExternalGyroActive ? "Gyro: Live" : (autoShimmer ? "Tilt: Auto" : "Tilt: Cursor")
+            let tiltLabel = isExternalGyroActive ? (externalTiltLabel ?? "Gyro: Live") : (autoShimmer ? "Tilt: Auto" : "Tilt: Cursor")
             drawActionPill(into: ctx, id: "stamp_toggle_shimmer", rect: tiltR, title: tiltLabel, symbol: "gyroscope", active: autoShimmer || isExternalGyroActive, hovered: hoveredID == "stamp_toggle_shimmer", focused: focusedID == "stamp_toggle_shimmer", clipPt: rect)
         }
 
@@ -963,7 +992,11 @@ public final class StampStudioBlueprint {
             paperStock = paperStock.next
             return true
         case "stamp_toggle_shimmer":
-            autoShimmer.toggle()
+            if let handler = onToggleTiltMode {
+                handler()
+            } else {
+                autoShimmer.toggle()
+            }
             return true
         case "stamp_rewet":
             rewetAllStamps()
@@ -1158,7 +1191,7 @@ public final class StampStudioBlueprint {
                     s.isHeld ? 1.0 : 0.0,
                     s.postLiftAge,
                     s.holdDuration,
-                    0.0
+                    s.padJitter
                 )
             )
         }
@@ -2122,56 +2155,78 @@ public final class StampStudioBlueprint {
             float wetness = saturate(st.meta0.y);
             float finishKind = st.meta0.w;
             float seed = st.meta1.x;
-            float effTransfer = clamp(st.meta1.y, 0.25, 1.35);
+            float effTransfer = clamp(st.meta1.y, 0.12, 1.35);
             float shimmerGain = clamp(st.meta1.z, 0.0, 1.6);
             float pressAngle = st.meta1.w;
-            float appear = smoothstep(0.0, 0.26, press);
+            float padJitter = saturate(st.meta2.w);
+            float appear = smoothstep(0.0, 0.24, press);
 
-            // TWO-SCALE NOISE + DIRECTIONAL HAND-PRESSURE RAMP:
+            // TACTILE NON-UNIFORM RUBBER-STAMP CONTACT PHYSICS:
+            // - Quick light tap (`fullness` near 0): strongly tilted hand contact + off-center rubber-cushion
+            //   hotspot + multi-scale dry-pad voids unique per stamp seed -> sketchy, patchy dried-out transfer
+            //   that catches paper in different spots every time.
+            // - Full firm hold (`fullness` -> 1): rubber compresses flat across the paper -> uniform, saturated,
+            //   richly pooled impression!
+            float fullness = saturate((effTransfer - 0.14) / 0.80);
+            float uniformity = smoothstep(0.16, 0.90, fullness);
             float2 pressDir = float2(cos(pressAngle), sin(pressAngle));
-            float dirRamp = clamp(0.84 + dot(local, pressDir) * 0.28, 0.56, 1.16);
-            float lowFreqPadWear = _zkFBM(local * 2.3 + float2(seed * 3.1, seed * 1.7));
+            float spotAngle = pressAngle * 1.73 + padJitter * 6.28318 + seed * 0.41;
+            float spotRad = 0.26 + 0.44 * padJitter;
+            float2 hotspot = float2(cos(spotAngle), sin(spotAngle)) * spotRad;
+            float spotContact = exp(-dot(local - hotspot, local - hotspot) * (1.25 + 0.75 * padJitter));
+            float tiltContact = saturate(0.46 + dot(local, pressDir) * 0.64);
+            float lowFreqPadWear = _zkFBM(local * 1.85 + float2(seed * 4.3, seed * 2.9));
+            float midFreqPadGrain = _zkFBM(local * 4.8 + float2(-seed * 3.7, seed * 6.1));
             float highFreqTooth = _zkNoise2D(pPt * 1.55 + float2(seed * 5.7, seed * 2.3));
             float paperBump = (paperHeight - 0.5) * 2.0;
 
+            // Unique per-stamp dry contact map (light taps transfer mostly around tilted edge / hotspot / damp patches)
+            float dryContactMap = saturate(tiltContact * 0.40 + spotContact * 0.30 + lowFreqPadWear * 0.42 + (midFreqPadGrain - 0.5) * 0.30);
+            float contactStrength = mix(dryContactMap * (0.72 + 0.42 * padJitter), 1.04, uniformity);
+
+            // UNIFIED WET-INK PHYSICAL TRANSFER FOR BOTH DYE INKS AND METALLIC/SHIMMER INKS:
+            // 1. Permeability-guided capillary seepage (dry quick taps don't bleed; wet full holds bloom into fibers!)
+            float settleProg = (isHeld > 0.5) ? (0.40 * press) : (0.40 + 0.60 * (1.0 - exp(-postLiftAge * 1.65)));
+            float bleedScale = smoothstep(0.22, 0.80, fullness);
+            float seepRadius = press * bleedScale * (0.04 + 0.13 * fullness + 0.10 * settleProg * (0.45 + 0.55 * wetness));
+            float permBias = (paperPerm - 0.5) * 0.28 * (0.40 + 0.60 * settleProg) * bleedScale;
+            float capillarySeep = smoothstep(0.58 - seepRadius, 0.84 - seepRadius * 0.38, bleed + permBias);
+            float inkField = max(mask, capillarySeep * bleedScale * (0.56 + 0.32 * fullness));
+            if (inkField <= 0.008) {
+                continue;
+            }
+
+            // 2. Dry-tap dropout vs full-hold uniform transfer:
+            // On tiny light taps (`uniformity` ~ 0), threshold is high & dropoutWeight = 1.0 so un-inked
+            // areas drop cleanly to 0.0 bare paper; on full holds, coverage locks in richly & evenly!
+            float transferDrive = saturate(contactStrength * (0.30 + 0.90 * fullness));
+            float voidThresh = mix(0.76, 0.04, transferDrive);
+            float grainSignal = highFreqTooth * 0.44 + paperHeight * 0.24 + midFreqPadGrain * 0.22 + mask * 0.20;
+            float toothTransfer = smoothstep(voidThresh, voidThresh + mix(0.18, 0.28, uniformity), grainSignal);
+            float dropoutWeight = mix(1.0, 0.30, uniformity);
+            float inkCov = saturate(inkField * mix(1.0, toothTransfer, dropoutWeight) * appear);
+            if (inkCov <= 0.005) {
+                continue;
+            }
+
+            // 3. Eroded Inner-Edge Wet Pooling ("rubber-lip coffee ring") & Paper Valley Granulation
+            float innerEdgePool = saturate((mask - erodedCore * 0.92) * 1.75);
+            float seepRim = saturate((capillarySeep - mask) * 1.65) * settleProg * bleedScale;
+            float dryFrac = 1.0 - wetness;
+            float gran = mix(1.0, granValleys, 0.24 + 0.76 * dryFrac);
+
             if (finishKind < 0.5) {
-                // === BRANCH A: WATERCOLOR-INSPIRED KUBELKA-MUNK WET & SEEPING INK ===
-                // 1. Permeability-guided capillary seepage that visibly blooms and settles into paper fibers post-lift!
-                float settleProg = (isHeld > 0.5) ? (0.40 * press) : (0.40 + 0.60 * (1.0 - exp(-postLiftAge * 1.65)));
-                float holdSaturation = saturate((effTransfer - 0.38) / 0.62);
-                float seepRadius = press * (0.045 + 0.12 * holdSaturation + 0.10 * settleProg * (0.45 + 0.55 * wetness));
-                // Ink runs visibly further along permeable paper fibers & pins at dry cellulose barriers!
-                float permBias = (paperPerm - 0.5) * 0.28 * (0.40 + 0.60 * settleProg);
-                float capillarySeep = smoothstep(0.58 - seepRadius, 0.84 - seepRadius * 0.38, bleed + permBias);
-                float inkField = max(mask, capillarySeep * (0.56 + 0.32 * holdSaturation));
-                if (inkField <= 0.008) {
-                    continue;
-                }
+                // === BRANCH A: KUBELKA-MUNK DYE / PIGMENT WET INK ===
+                float pigmentStrength = mix(0.26, 1.56, pow(fullness, 0.85));
+                float pigmentLoad = inkCov * pigmentStrength * gran * mottleFactor
+                                  * (1.0 + innerEdgePool * mix(0.18, 1.42, fullness) + seepRim * 0.42);
 
-                // 2. Two-scale rubber transfer: quick tap (~0.44) shows dry-spotted guilloché paper; hold (~0.98) soaks deeply
-                float localPressure = effTransfer * dirRamp * (0.74 + 0.50 * lowFreqPadWear);
-                float voidThresh = mix(0.64, 0.06, saturate(localPressure * 0.90));
-                float toothTransfer = smoothstep(voidThresh, voidThresh + 0.28, highFreqTooth * 0.62 + paperHeight * 0.30 + mask * 0.44);
-                float inkCov = saturate(inkField * mix(1.0, toothTransfer, 0.82) * appear);
-
-                // 3. Chunky Eroded Inner-Edge Wet Pooling ("rubber-lip coffee ring") + Watercolor Valley Granulation!
-                float innerEdgePool = saturate((mask - erodedCore * 0.92) * 1.75);
-                float seepRim = saturate((capillarySeep - mask) * 1.65) * settleProg;
-                // Granulation settles gradually into paper valleys as liquid ink absorbs & dries
-                float dryFrac = 1.0 - wetness;
-                float gran = mix(1.0, granValleys, 0.24 + 0.76 * dryFrac);
-                float pigmentLoad = inkCov * (0.74 + 0.84 * holdSaturation) * gran * mottleFactor
-                                  * (1.0 + innerEdgePool * (0.95 + 0.55 * holdSaturation) + seepRim * 0.42);
-
-                // 4. Kubelka-Munk optical absorption (`R = 1 + K/S - sqrt((K/S)^2 + 2 K/S)`)
                 float3 baseKS = _zkPigmentToKS(st.colorRGBA.rgb);
                 float3 ks = baseKS * pigmentLoad;
                 float3 kmCol;
                 if (isTicket || isPhoto) {
-                    // Subtractive Kubelka-Munk glaze straight over Ticket Guilloché or White Photo Sticker!
                     kmCol = stampSubstrate * _zkKMReflect(ks);
                 } else {
-                    // Toned Obsidian Cardstock: watercolor.metal glaze + luminous body-colour transition!
                     float3 q = ks * 1.15;
                     float m = q.r + q.g + q.b;
                     float cover = 1.0 - exp(-pow(0.75 * m, 1.55));
@@ -2180,14 +2235,12 @@ public final class StampStudioBlueprint {
                     kmCol = mix(col * _zkKMReflect(q * 0.45), bodyCol, saturate(cover * inkCov));
                 }
 
-                // 5. Juicy Liquid Wetness Optics: deep glossy wet darkening + organic meniscus sheen (never plastic!)
                 if (wetness > 0.01) {
                     float wetVis = smoothstep(0.02, 0.72, wetness * inkCov);
                     float lw = dot(kmCol, float3(0.2126, 0.7152, 0.0722));
                     float3 wetRich = max(mix(float3(lw), kmCol, 1.30), float3(0.0)) * (1.0 - 0.20 * wetness);
                     kmCol = mix(kmCol, wetRich, wetVis);
 
-                    // Subtle liquid meniscus dome (grad * 4.8) + warm damp paper-ink specular sheen
                     float3 Nwet = normalize(float3(-grad * 4.8 + float2(paperBump, -paperBump) * 0.18, 1.0));
                     float broadSheen = pow(max(dot(Nwet, H1), 0.0), 16.0) * 0.26;
                     float crispMeniscus = pow(max(dot(Nwet, H1), 0.0), 38.0) * 0.70 + pow(max(dot(Nwet, H2), 0.0), 24.0) * 0.36;
@@ -2197,79 +2250,88 @@ public final class StampStudioBlueprint {
 
                 col = mix(col, saturate(kmCol), saturate(inkCov * 1.18));
             } else {
-                // === BRANCH B: 120 HZ GYRO-DRIVEN CHAMPAGNE / ROSE / SILVER / HOLO FOIL ===
-                float debossMask = saturate(bleed * (1.0 - mask) * 1.65) * appear;
-                float debossLight = dot(normalize(grad + float2(1e-4)), normalize(float2(0.7, 0.7)));
-                col *= (1.0 - debossMask * saturate(debossLight) * (isObsidian ? 0.42 : 0.22));
-                col += debossMask * saturate(-debossLight) * (isObsidian ? 0.06 : 0.08);
+                // === BRANCH B: METALLIC & IRIDESCENT PIGMENT WET INK (Mica-Suspended Ink, NOT Foil!) ===
+                // Suspended metallic mica & pearl flakes settle into paper grain and pool along the stamp's
+                // wet inner edge, drying into a velvety paper-integrated metallic ink whose sheen glides with tilt!
+                float brushed = (_zkNoise2D(float2(local.x * 84.0, local.y * 22.0) + seed * 5.0) - 0.5) * 0.14;
+                float3 Nmica = normalize(float3(-grad * 4.8 + float2(paperBump * 0.28 + brushed, -paperBump * 0.26), 1.0));
 
-                float foilLocalPress = effTransfer * dirRamp;
-                float foilThresh = mix(0.42, 0.22, saturate(foilLocalPress));
-                float foilCov = smoothstep(foilThresh, foilThresh + 0.34, mask + (paperTooth - 0.5) * 0.08) * appear;
-                if (foilCov <= 0.005) {
-                    continue;
-                }
-
-                float brushed = (_zkNoise2D(float2(local.x * 95.0, local.y * 18.0) + seed * 5.0) - 0.5) * 0.12;
-                float3 Nfoil = normalize(float3(-grad * 7.5 + float2(brushed, paperBump * 0.10), 1.0));
-
-                // Broad, natural studio light sweep across the stamp (single silky reflection, zero zebra stripes!)
-                float sweepAxis = dot(local, float2(0.72, 0.68)) * 0.52 + tilt.x * 1.45 + tilt.y * 1.15;
+                // Smooth lid-tilt / gyro light sweep across suspended mica pigments
+                float sweepAxis = dot(local, float2(0.72, 0.68)) * 0.56 + tilt.x * 1.45 + tilt.y * 1.15;
                 float bandBroad = 0.5 + 0.5 * sin(sweepAxis * 3.14159);
-                float bandSharp = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 - 0.35)), 5.0);
+                float bandSharp = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 - 0.35)), 5.2);
                 float bandGlint = pow(saturate(0.5 + 0.5 * cos(sweepAxis * 3.14159 + 0.75)), 14.0);
-                float specBevel = pow(max(dot(Nfoil, H1), 0.0), 24.0) + pow(max(dot(Nfoil, H2), 0.0), 18.0) * 0.55;
+                float specMica = pow(max(dot(Nmica, H1), 0.0), 22.0) + pow(max(dot(Nmica, H2), 0.0), 18.0) * 0.48;
 
-                // Micro-glitter champagne & prismatic foil facets that wink on/off as you tilt the device
-                float2 flakeGrid = pPt * 0.62 + float2(seed * 13.0, seed * 7.0);
+                // Fine suspended metallic/pearl pigment flecks winking in the ink bed
+                float2 flakeGrid = pPt * 0.72 + float2(seed * 13.0, seed * 7.0);
                 float2 flakeID = floor(flakeGrid);
                 float2 rnd = _zkHash22(flakeID);
-                float3 flakeN = normalize(float3((rnd.x - 0.5) * 1.45, (rnd.y - 0.5) * 1.45, 0.65));
+                float3 flakeN = normalize(float3((rnd.x - 0.5) * 1.40, (rnd.y - 0.5) * 1.40, 0.68));
                 float flakeDot = max(dot(flakeN, H1), dot(flakeN, H2) * 0.92);
-                float sparkle = pow(saturate(flakeDot), 34.0) * smoothstep(0.30, 0.86, _zkHash21(flakeID + 19.3));
+                float sparkle = pow(saturate(flakeDot), 30.0) * smoothstep(0.30, 0.86, _zkHash21(flakeID + 19.3));
 
-                float3 foilCol;
+                // Pigment density: lighter/translucent on quick dry taps, rich & concentrated in pooled rims on full holds!
+                float poolBoost = 1.0 + innerEdgePool * mix(0.18, 0.78, fullness) + seepRim * 0.28;
+                float sheenStrength = shimmerGain * (0.45 + 0.55 * fullness) * mix(0.84, 1.20, innerEdgePool);
+
+                float3 metalCol;
                 if (finishKind < 1.5) {
-                    float3 darkGold = float3(0.50, 0.39, 0.22);
-                    float3 midChamp = float3(0.91, 0.81, 0.62);
-                    float3 brightIvory = float3(1.00, 0.97, 0.88);
-                    foilCol = mix(darkGold, midChamp, saturate(0.20 + 0.80 * bandBroad));
-                    foilCol = mix(foilCol, brightIvory, saturate((bandSharp * 0.78 + specBevel * 0.62) * shimmerGain));
-                    foilCol += float3(1.00, 0.95, 0.80) * (bandGlint * 0.48 + sparkle * 1.15) * shimmerGain;
+                    // Champagne Gold Metallic Pigment Ink (burnished antique-gold binder + luminous gold mica flash)
+                    float3 inkBody = isTicket ? float3(0.42, 0.29, 0.09) : float3(0.48, 0.35, 0.14);
+                    float3 midGold = isTicket ? float3(0.75, 0.56, 0.22) : float3(0.84, 0.68, 0.36);
+                    float3 brightGold = float3(1.00, 0.91, 0.64);
+                    metalCol = mix(inkBody, midGold, saturate(0.18 + 0.72 * bandBroad));
+                    metalCol = mix(metalCol, brightGold, saturate((bandSharp * 0.72 + specMica * 0.58) * sheenStrength));
+                    metalCol += float3(1.00, 0.92, 0.68) * (bandGlint * 0.44 + sparkle * 1.15) * sheenStrength;
                 } else if (finishKind < 2.5) {
-                    float3 darkRose = float3(0.49, 0.25, 0.22);
-                    float3 midRose = float3(0.90, 0.63, 0.57);
-                    float3 brightPeach = float3(1.00, 0.89, 0.84);
-                    foilCol = mix(darkRose, midRose, saturate(0.20 + 0.80 * bandBroad));
-                    foilCol = mix(foilCol, brightPeach, saturate((bandSharp * 0.78 + specBevel * 0.62) * shimmerGain));
-                    foilCol += float3(1.00, 0.87, 0.82) * (bandGlint * 0.48 + sparkle * 1.10) * shimmerGain;
+                    // Rose Gold Metallic Pigment Ink (warm copper-rose binder + peach-gold mica flash)
+                    float3 inkBody = isTicket ? float3(0.45, 0.18, 0.17) : float3(0.48, 0.22, 0.20);
+                    float3 midRose = isTicket ? float3(0.77, 0.42, 0.38) : float3(0.86, 0.54, 0.49);
+                    float3 brightPeach = float3(1.00, 0.82, 0.74);
+                    metalCol = mix(inkBody, midRose, saturate(0.18 + 0.72 * bandBroad));
+                    metalCol = mix(metalCol, brightPeach, saturate((bandSharp * 0.72 + specMica * 0.58) * sheenStrength));
+                    metalCol += float3(1.00, 0.84, 0.76) * (bandGlint * 0.44 + sparkle * 1.05) * sheenStrength;
                 } else if (finishKind < 3.5) {
-                    float3 darkChrome = float3(0.30, 0.34, 0.42);
-                    float3 midSilver = float3(0.84, 0.87, 0.93);
-                    float3 brightWhite = float3(0.99, 1.00, 1.00);
-                    foilCol = mix(darkChrome, midSilver, saturate(0.18 + 0.82 * bandBroad));
-                    foilCol = mix(foilCol, brightWhite, saturate((bandSharp * 0.85 + specBevel * 0.72) * shimmerGain));
-                    foilCol += float3(0.96, 0.98, 1.00) * (bandGlint * 0.55 + sparkle * 1.25) * shimmerGain;
+                    // Liquid Silver Metallic Pigment Ink (pewter-slate ink binder + crisp chrome-silver mica flash)
+                    float3 inkBody = isTicket ? float3(0.24, 0.27, 0.35) : float3(0.32, 0.36, 0.44);
+                    float3 midSilver = isTicket ? float3(0.60, 0.65, 0.74) : float3(0.78, 0.82, 0.90);
+                    float3 brightSilver = float3(0.97, 0.99, 1.00);
+                    metalCol = mix(inkBody, midSilver, saturate(0.18 + 0.74 * bandBroad));
+                    metalCol = mix(metalCol, brightSilver, saturate((bandSharp * 0.76 + specMica * 0.66) * sheenStrength));
+                    metalCol += float3(0.95, 0.98, 1.00) * (bandGlint * 0.48 + sparkle * 1.15) * sheenStrength;
                 } else {
-                    // Authentic stamp-scale diffraction-grating holo foil: smooth angle-driven iridescence + prismatic bevels & micro-glitter (no striped bands!)
-                    float radial = length(local) * 0.14;
-                    float bevelShift = dot(Nfoil.xy, float2(0.68, -0.73)) * 0.28;
-                    float phase = dot(local, float2(0.76, 0.65)) * 0.26 + radial + bevelShift + tilt.x * 0.92 + tilt.y * 0.74 + paperFiber * 0.08;
-                    float3 irid = 0.64 + 0.36 * cos(6.28318 * (phase + float3(0.00, 0.31, 0.64)));
-                    float3 silverBase = mix(float3(0.56, 0.61, 0.70), float3(0.94, 0.96, 0.99), bandBroad);
-                    // Diffraction sheen blooms smoothly where the overhead light catches the foil & along embossed bevels
-                    float holoSheen = saturate(0.35 + 0.65 * bandBroad + specBevel * 0.55);
-                    foilCol = mix(silverBase, irid * 1.06, saturate(holoSheen * (0.58 + 0.28 * shimmerGain)));
-                    foilCol = mix(foilCol, float3(0.99, 1.00, 1.00), saturate((bandSharp * 0.46 + specBevel * 0.52) * shimmerGain));
-                    float3 flakePrism = 0.58 + 0.42 * cos(6.28318 * (rnd.x + tilt.x * 0.9 + float3(0.00, 0.33, 0.67)));
-                    foilCol += (irid * 0.45 + float3(0.45)) * bandGlint * 0.45 * shimmerGain;
-                    foilCol += flakePrism * sparkle * 1.55 * shimmerGain;
+                    // Iridescent Holo Prism Pigment Ink (deep chromatic ink binder + shifting prismatic mica sheen!)
+                    float radial = length(local) * 0.16;
+                    float bevelShift = dot(Nmica.xy, float2(0.68, -0.73)) * 0.28;
+                    float phase = dot(local, float2(0.76, 0.65)) * 0.28 + radial + bevelShift + tilt.x * 0.98 + tilt.y * 0.78 + paperFiber * 0.10;
+                    float3 irid = (isTicket ? 0.48 : 0.56) + (isTicket ? 0.42 : 0.40) * cos(6.28318 * (phase + float3(0.00, 0.31, 0.64)));
+                    float3 inkCarrier = isTicket
+                        ? mix(float3(0.24, 0.25, 0.40), float3(0.46, 0.44, 0.64), bandBroad)
+                        : mix(float3(0.34, 0.38, 0.54), float3(0.68, 0.74, 0.88), bandBroad);
+                    float holoSheen = saturate(0.42 + 0.58 * bandBroad + specMica * 0.50);
+                    metalCol = mix(inkCarrier, irid, saturate(holoSheen * (0.64 + 0.24 * sheenStrength)));
+                    metalCol = mix(metalCol, mix(irid * 1.25, float3(0.98, 0.99, 1.00), 0.55), saturate((bandSharp * 0.46 + specMica * 0.44) * sheenStrength));
+                    float3 flakePrism = 0.52 + 0.46 * cos(6.28318 * (rnd.x + tilt.x * 0.9 + float3(0.00, 0.33, 0.67)));
+                    metalCol += (irid * 0.50 + float3(0.28)) * bandGlint * 0.42 * sheenStrength;
+                    metalCol += flakePrism * sparkle * 1.50 * sheenStrength;
                 }
 
-                float foilEdge = saturate((mask - erodedCore) * 1.4);
-                foilCol += float3(0.12) * foilEdge * specBevel * shimmerGain;
-                foilCol *= (0.94 + 0.08 * paperTooth);
-                col = mix(col, saturate(foilCol), foilCov);
+                // Integrate metallic ink into paper grain, rubber-lip pooling (darker concentrated edges!) & wet meniscus gloss!
+                float edgeDarken = mix(1.0, isTicket ? 0.70 : 0.82, innerEdgePool * mix(0.25, 0.85, fullness));
+                metalCol *= mix(0.88, 1.06, paperRelief) * edgeDarken * mottleFactor;
+                if (wetness > 0.01) {
+                    float wetVis = smoothstep(0.02, 0.70, wetness * inkCov);
+                    // Fresh wet metallic ink looks deeper & richer with a glossy liquid meniscus dome
+                    float3 wetDark = metalCol * (1.0 - 0.18 * wetness);
+                    float3 Nwet = normalize(float3(-grad * 4.8 + float2(paperBump, -paperBump) * 0.18, 1.0));
+                    float wetSpec = (pow(max(dot(Nwet, H1), 0.0), 34.0) * 0.62 + pow(max(dot(Nwet, H2), 0.0), 22.0) * 0.32) * (0.40 + 0.65 * innerEdgePool);
+                    metalCol = saturate(mix(metalCol, wetDark, wetVis) + float3(1.0, 0.99, 0.96) * wetSpec * wetVis * 0.48);
+                }
+
+                // Opacity scales with transfer fullness & edge pooling so light taps stay delicately translucent & dry-spotted!
+                float metallicAlpha = saturate(inkCov * mix(0.42, 0.98, pow(fullness, 0.72)) * min(1.18, poolBoost));
+                col = mix(col, saturate(metalCol), metallicAlpha);
             }
         }
 

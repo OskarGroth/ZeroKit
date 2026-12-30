@@ -202,7 +202,11 @@ public final class ShowcaseController: ZeroKitPageController {
             }
         }
     }
-    public weak var hostWindow: NSWindow?
+    public weak var hostWindow: NSWindow? {
+        didSet {
+            syncStampLidSensor()
+        }
+    }
     public let swiftUIModel: SwiftUIComparisonModel
     public var onSwiftUIModeChanged: ((SwiftUIComparisonModel.Mode) -> Void)?
     public var onWindowShatterChanged: ((Bool) -> Void)?
@@ -216,7 +220,13 @@ public final class ShowcaseController: ZeroKitPageController {
     private var pendingMotionModeAfterReform: BeyondCoreAnimationLab.Mode?
     private var pendingWindowActionAfterReform: String?
 
-    public var activeTab: ShowcaseTab = .collectionGrid
+    public var activeTab: ShowcaseTab = .collectionGrid {
+        didSet {
+            if activeTab != oldValue {
+                syncStampLidSensor()
+            }
+        }
+    }
     public var activeTheme: Theme = .apple {
         didSet {
             lab15Blueprints.settings.prefs.selectedTheme = activeTheme
@@ -224,6 +234,8 @@ public final class ShowcaseController: ZeroKitPageController {
     }
     public let lab15Blueprints = BlueprintsGalleryLab()
     private let stampThudSound = StampThudSound()
+    private let lidAngleSensor = MacBookLidAngleSensor()
+    private var lidTiltEnabled: Bool = true
     public let inspectorOverlay = InspectorOverlay(isEnabled: false)
     public var showTelemetryHUD: Bool = true
     public var showHeadlessWindowChrome: Bool = false
@@ -408,10 +420,35 @@ public final class ShowcaseController: ZeroKitPageController {
         lab15Blueprints.controlsLab = lab11Controls
         lab15Blueprints.onActiveChanged = { [weak self] in
             guard let self else { return }
+            self.syncStampLidSensor()
             if self.lab15Blueprints.active == .stamps, let dev = self.canvasView?.compositor.device {
                 _ = self.lab15Blueprints.stamps.warmUp(device: dev)
             }
             self.syncSwiftUITwin()
+            self.canvasView?.requestRender()
+        }
+        lidAngleSensor.onAngleChanged = { [weak self] angleDeg, tx, ty in
+            guard let self, self.lidTiltEnabled else { return }
+            self.lab15Blueprints.stamps.externalTiltLabel = String(format: "Lid %.0f°", angleDeg)
+            self.lab15Blueprints.stamps.setExternalTilt(x: tx, y: ty)
+            self.canvasView?.requestRender()
+        }
+        lab15Blueprints.stamps.onToggleTiltMode = { [weak self] in
+            guard let self else { return }
+            if self.lidAngleSensor.isAvailable {
+                self.lidTiltEnabled.toggle()
+                if self.lidTiltEnabled {
+                    self.lidAngleSensor.recenterBaseline()
+                    self.lab15Blueprints.stamps.autoShimmer = false
+                    self.lab15Blueprints.stamps.isExternalGyroActive = true
+                } else {
+                    self.lab15Blueprints.stamps.isExternalGyroActive = false
+                    self.lab15Blueprints.stamps.externalTiltLabel = nil
+                    self.lab15Blueprints.stamps.autoShimmer = false
+                }
+            } else {
+                self.lab15Blueprints.stamps.autoShimmer.toggle()
+            }
             self.canvasView?.requestRender()
         }
         lab15Blueprints.stamps.onStampPressed = { [weak self] finish in
@@ -442,6 +479,27 @@ public final class ShowcaseController: ZeroKitPageController {
             guard let self else { return }
             self.activeTheme = nextTheme
             self.canvasView?.requestRender()
+        }
+    }
+
+    private func syncStampLidSensor() {
+        let shouldMonitor = (activeTab == .blueprints && lab15Blueprints.active == .stamps && hostWindow != nil)
+        if shouldMonitor {
+            if lidAngleSensor.start() {
+                if lidTiltEnabled {
+                    lab15Blueprints.stamps.autoShimmer = false
+                    lab15Blueprints.stamps.isExternalGyroActive = true
+                    if let deg = lidAngleSensor.currentAngleDeg {
+                        lab15Blueprints.stamps.externalTiltLabel = String(format: "Lid %.0f°", deg)
+                    }
+                }
+            }
+        } else {
+            lidAngleSensor.stop()
+            if lab15Blueprints.stamps.externalTiltLabel != nil {
+                lab15Blueprints.stamps.externalTiltLabel = nil
+                lab15Blueprints.stamps.isExternalGyroActive = false
+            }
         }
     }
 
