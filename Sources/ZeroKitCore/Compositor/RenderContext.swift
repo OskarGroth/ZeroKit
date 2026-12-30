@@ -379,7 +379,8 @@ public final class RenderContext {
         maskSigmaPt: Float = 8.5,
         horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>? = nil,
-        isLightModeOverride: Bool? = nil
+        isLightModeOverride: Bool? = nil,
+        placement: ScrollEdgePocketPlacement = .beforeGlassChrome
     ) {
         didConfigureScrollEdgeEffect = true
         let clamped = max(0, min(1, intensity))
@@ -397,7 +398,7 @@ public final class RenderContext {
             addRect(
                 CGRect(x: CGFloat(leadingInsetPt), y: 0, width: CGFloat(bandW), height: CGFloat(barHeightPt)),
                 fill: SIMD4<Float>(solidBg.x, solidBg.y, solidBg.z, 0.96 * clamped),
-                layer: .glassChrome
+                layer: placement == .afterGlassChrome ? .shellGlassChrome : .glassChrome
             )
             return
         }
@@ -410,7 +411,8 @@ public final class RenderContext {
             maskSigmaPt: maskSigmaPt,
             horizontalFeatherPt: horizontalFeatherPt,
             tintColor: tintColor ?? defaultTint,
-            isLightModeOverride: isLightModeOverride
+            isLightModeOverride: isLightModeOverride,
+            placement: placement
         )
     }
     /// Punches an anti-aliased rounded-rect alpha cutout through layers `0..2` so a behind-window
@@ -1078,7 +1080,8 @@ public final class RenderContext {
         horizontalFeatherPt: Float = 16.0,
         floatingSidebar: Bool = false,
         tintColor: SIMD4<Float>? = nil,
-        isLightModeOverride: Bool? = nil
+        isLightModeOverride: Bool? = nil,
+        placement: ScrollEdgePocketPlacement = .beforeGlassChrome
     ) {
         didConfigureScrollEdgeEffect = true
         let clampedRamp = max(1, rampDistancePt)
@@ -1097,7 +1100,8 @@ public final class RenderContext {
             intensity: intensity,
             horizontalFeatherPt: horizontalFeatherPt,
             tintColor: tintColor,
-            isLightModeOverride: isLightModeOverride
+            isLightModeOverride: isLightModeOverride,
+            placement: placement
         )
     }
 

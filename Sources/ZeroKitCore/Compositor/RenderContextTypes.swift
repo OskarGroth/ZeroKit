@@ -369,6 +369,17 @@ public struct AuroraBackgroundState: Sendable {
     }
 }
 
+/// Controls where `ScrollEdgePocketConfig` composites in the compositor pass stack.
+public enum ScrollEdgePocketPlacement: Sendable, Equatable {
+    /// Default: composites between Layer 2 (`.cardOverlays`) and Layer 3 (`.glassChrome`).
+    /// Ideal when the top toolbar itself renders on `.glassChrome` (e.g. `WindowToolbar`).
+    case beforeGlassChrome
+    /// Composites immediately after Layer 3 (`.glassChrome`) and before Layer 4+ (`.promotedCard`,
+    /// `.overlay`, `.shellGlassChrome`). Ideal for shell-hosted apps where scrolled page content
+    /// uses `.glassChrome` pills/badges while window chrome sits on `.shellGlassChrome`.
+    case afterGlassChrome
+}
+
 /// Configuration for macOS 26/27 `NSScrollPocket`-style soft top scroll-edge blur rendered in Metal.
 public struct ScrollEdgePocketConfig: Sendable {
     public let barHeightPt: Float
@@ -380,6 +391,7 @@ public struct ScrollEdgePocketConfig: Sendable {
     public let horizontalFeatherPt: Float
     public let tintColor: SIMD4<Float>
     public let isLightModeOverride: Bool?
+    public let placement: ScrollEdgePocketPlacement
 
     public init(
         barHeightPt: Float = 62,
@@ -390,7 +402,8 @@ public struct ScrollEdgePocketConfig: Sendable {
         maskSigmaPt: Float = 20.0,
         horizontalFeatherPt: Float = 16.0,
         tintColor: SIMD4<Float>,
-        isLightModeOverride: Bool? = nil
+        isLightModeOverride: Bool? = nil,
+        placement: ScrollEdgePocketPlacement = .beforeGlassChrome
     ) {
         self.barHeightPt = barHeightPt
         self.pocketExtentPt = pocketExtentPt
@@ -401,6 +414,7 @@ public struct ScrollEdgePocketConfig: Sendable {
         self.horizontalFeatherPt = max(0, horizontalFeatherPt)
         self.tintColor = tintColor
         self.isLightModeOverride = isLightModeOverride
+        self.placement = placement
     }
 }
 

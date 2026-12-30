@@ -122,9 +122,11 @@ public final class TexturePool: @unchecked Sendable {
         let completion: @Sendable (Entry?) -> Void
     }
 
-    /// Non-blocking async GPU upload scheduler (max 1 blit+mipmap command buffer in flight at a time
-    /// without ever blocking decode worker threads on a semaphore, with a strict 32 MiB byte cap).
+    /// Non-blocking async GPU upload scheduler: batches up to `maxBatchCount` ready uploads into a
+    /// single `MTLCommandBuffer` + `MTLBlitCommandEncoder` (max 1 upload command buffer in flight at
+    /// a time without blocking decode worker threads, with a strict 64 MiB byte cap).
     private final class UploadScheduler: @unchecked Sendable {
+        private static let maxBatchCount: Int = 16
         private let device: MTLDevice
         private let queue: MTLCommandQueue
         private let uploadQueue = DispatchQueue(label: "dev.zerokit.texture-upload", qos: .userInitiated)
@@ -138,6 +140,23 @@ public final class TexturePool: @unchecked Sendable {
         private var isUploading: Bool = false
         private var isSuspended: Bool = false
         private var lastCommittedBuffer: MTLCommandBuffer?
+        private var _submittedCommandBufferCount: Int = 0
+
+        var submittedCommandBufferCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return _submittedCommandBufferCount
+        }
+
+        var pendingJobCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            var count = 0
+            for idx in headIndex..<pending.count {
+                if pending[idx] != nil { count += 1 }
+            }
+            return count
+        }
 
         init(device: MTLDevice, queue: MTLCommandQueue) {
             self.device = device
@@ -298,16 +317,18 @@ public final class TexturePool: @unchecked Sendable {
 
         private func drainNext() {
             while true {
+                var cancelledJobs: [PendingUpload] = []
                 var evictedForHeadroom: [PendingUpload] = []
+                var batch: [(job: PendingUpload, reservedEst: Int)] = []
+                var batchReservedBytes = 0
+
                 lock.lock()
                 if isSuspended {
                     isUploading = false
                     lock.unlock()
                     return
                 }
-                var nextJob: PendingUpload?
-                var nextActiveEstimate = 0
-                while headIndex < pending.count {
+                while headIndex < pending.count && batch.count < Self.maxBatchCount {
                     guard let candidate = pending[headIndex] else {
                         headIndex += 1
                         continue
@@ -316,22 +337,35 @@ public final class TexturePool: @unchecked Sendable {
                         pending[headIndex] = nil
                         headIndex += 1
                         pendingBytes = max(0, pendingBytes - candidate.bitmap.bgra.count)
-                        lock.unlock()
-                        candidate.completion(nil)
-                        lock.lock()
+                        cancelledJobs.append(candidate)
                         continue
                     }
                     let pendingCost = candidate.bitmap.bgra.count
                     let activeEst = exactActiveBytes(for: candidate.bitmap)
-                    if activeUploadBytes + unacknowledgedBytes + activeEst > maxPendingBytes {
-                        isUploading = false
-                        lock.unlock()
-                        return
+                    let projectedActive = activeUploadBytes + unacknowledgedBytes + batchReservedBytes + activeEst
+                    if projectedActive > maxPendingBytes {
+                        if batch.isEmpty {
+                            isUploading = false
+                            lock.unlock()
+                            for c in cancelledJobs { c.completion(nil) }
+                            return
+                        }
+                        break
+                    }
+                    // For 2nd+ items in the batch, avoid pulling an extra item if doing so would force
+                    // eviction of remaining queued items; leave it in `pending` for the next batch instead.
+                    let projectedPending = max(0, pendingBytes - pendingCost)
+                    if !batch.isEmpty && (projectedPending + projectedActive > maxPendingBytes) {
+                        break
                     }
                     pending[headIndex] = nil
                     headIndex += 1
-                    pendingBytes = max(0, pendingBytes - pendingCost)
-                    while pendingBytes + activeUploadBytes + activeEst + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
+                    pendingBytes = projectedPending
+                    batch.append((job: candidate, reservedEst: activeEst))
+                    batchReservedBytes += activeEst
+                }
+                if !batch.isEmpty {
+                    while pendingBytes + activeUploadBytes + batchReservedBytes + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
                         if let extra = pending[headIndex] {
                             pending[headIndex] = nil
                             pendingBytes = max(0, pendingBytes - extra.bitmap.bgra.count)
@@ -339,9 +373,6 @@ public final class TexturePool: @unchecked Sendable {
                         }
                         headIndex += 1
                     }
-                    nextJob = candidate
-                    nextActiveEstimate = activeEst
-                    break
                 }
                 if headIndex >= pending.count {
                     pending.removeAll(keepingCapacity: true)
@@ -351,28 +382,25 @@ public final class TexturePool: @unchecked Sendable {
                     pending.removeFirst(headIndex)
                     headIndex = 0
                 }
-                guard let job = nextJob else {
+                guard !batch.isEmpty else {
                     isUploading = false
                     lock.unlock()
+                    for c in cancelledJobs { c.completion(nil) }
                     for old in evictedForHeadroom { old.completion(nil) }
                     return
                 }
-                activeUploadBytes += nextActiveEstimate
+                activeUploadBytes += batchReservedBytes
                 lock.unlock()
 
+                for c in cancelledJobs { c.completion(nil) }
                 for old in evictedForHeadroom { old.completion(nil) }
 
-                let outcome = submit(job, reservedBudgetBytes: nextActiveEstimate)
+                let outcome = submitBatch(batch, totalReservedBudgetBytes: batchReservedBytes)
                 switch outcome {
-                case .submitted:
-                    return
-                case .suspendedRequeued:
+                case .submitted, .suspendedRequeued:
                     return
                 case .failed:
-                    lock.lock()
-                    activeUploadBytes = max(0, activeUploadBytes - nextActiveEstimate)
-                    lock.unlock()
-                    job.completion(nil)
+                    continue
                 }
             }
         }
@@ -383,37 +411,120 @@ public final class TexturePool: @unchecked Sendable {
             case failed
         }
 
-        private func submit(_ job: PendingUpload, reservedBudgetBytes: Int) -> SubmitOutcome {
-            let bmp = job.bitmap
-            let descs = makeTextureDescriptors(width: bmp.width, height: bmp.height)
-            let mipCount = descs.mipCount
+        private struct PreparedBatchItem {
+            let job: PendingUpload
+            let staging: MTLTexture
+            let privateTex: MTLTexture
+            let mipCount: Int
+            let privateByteCost: Int
+            let actualActiveBytes: Int
+        }
 
-            guard let staging = device.makeTexture(descriptor: descs.staging),
-                  let privateTex = device.makeTexture(descriptor: descs.privateTex) else {
+        private func requeueAtFrontLocked(_ jobs: [PendingUpload]) {
+            guard !jobs.isEmpty else { return }
+            var addedBytes = 0
+            for job in jobs { addedBytes += job.bitmap.bgra.count }
+            if headIndex >= jobs.count {
+                for (offset, job) in jobs.enumerated() {
+                    pending[headIndex - jobs.count + offset] = job
+                }
+                headIndex -= jobs.count
+            } else {
+                pending.insert(contentsOf: jobs.map { Optional($0) }, at: headIndex)
+            }
+            pendingBytes += addedBytes
+        }
+
+        private func submitBatch(
+            _ batch: [(job: PendingUpload, reservedEst: Int)],
+            totalReservedBudgetBytes: Int
+        ) -> SubmitOutcome {
+            var prepared: [PreparedBatchItem] = []
+            prepared.reserveCapacity(batch.count)
+            var failedJobs: [PendingUpload] = []
+
+            for item in batch {
+                let job = item.job
+                if job.flag.isCancelled {
+                    failedJobs.append(job)
+                    continue
+                }
+                let bmp = job.bitmap
+                let descs = makeTextureDescriptors(width: bmp.width, height: bmp.height)
+                guard let staging = device.makeTexture(descriptor: descs.staging),
+                      let privateTex = device.makeTexture(descriptor: descs.privateTex) else {
+                    failedJobs.append(job)
+                    continue
+                }
+                let estimatedPrivateBytes = Int(ceil(Double(bmp.width * bmp.height * 4) * (descs.mipCount > 1 ? 1.34 : 1.0)))
+                let privateByteCost = max(estimatedPrivateBytes, privateTex.allocatedSize)
+                let stagingByteCost = max(bmp.bgra.count, staging.allocatedSize)
+                prepared.append(PreparedBatchItem(
+                    job: job,
+                    staging: staging,
+                    privateTex: privateTex,
+                    mipCount: descs.mipCount,
+                    privateByteCost: privateByteCost,
+                    actualActiveBytes: stagingByteCost + privateByteCost
+                ))
+            }
+
+            if prepared.isEmpty {
+                lock.lock()
+                activeUploadBytes = max(0, activeUploadBytes - totalReservedBudgetBytes)
+                lock.unlock()
+                for job in failedJobs { job.completion(nil) }
                 return .failed
             }
 
-            let estimatedPrivateBytes = Int(ceil(Double(bmp.width * bmp.height * 4) * (mipCount > 1 ? 1.34 : 1.0)))
-            let privateByteCost = max(estimatedPrivateBytes, privateTex.allocatedSize)
-            let stagingByteCost = max(bmp.bgra.count, staging.allocatedSize)
-            let actualActiveBytes = stagingByteCost + privateByteCost
-
+            var admitted: [PreparedBatchItem] = []
+            admitted.reserveCapacity(prepared.count)
+            var admittedActiveBytes = 0
             var evictedOverflow: [PendingUpload] = []
+
             lock.lock()
-            let baseActive = max(0, activeUploadBytes - reservedBudgetBytes)
+            let baseActive = max(0, activeUploadBytes - totalReservedBudgetBytes)
             if isSuspended {
                 activeUploadBytes = baseActive
                 isUploading = false
-                pending.insert(job, at: headIndex)
-                pendingBytes += bmp.bgra.count
+                requeueAtFrontLocked(prepared.map(\.job))
                 lock.unlock()
+                for job in failedJobs { job.completion(nil) }
                 return .suspendedRequeued
             }
-            if baseActive + unacknowledgedBytes + actualActiveBytes > maxPendingBytes {
+
+            var overflowToRequeue: [PendingUpload] = []
+            for item in prepared {
+                let nextActive = baseActive + unacknowledgedBytes + admittedActiveBytes + item.actualActiveBytes
+                if nextActive > maxPendingBytes {
+                    if admitted.isEmpty {
+                        // Even the single front item's exact allocatedSize exceeds the budget: fail it.
+                        failedJobs.append(item.job)
+                        continue
+                    }
+                    overflowToRequeue.append(item.job)
+                    continue
+                }
+                if !admitted.isEmpty && (pendingBytes + nextActive > maxPendingBytes) {
+                    overflowToRequeue.append(item.job)
+                    continue
+                }
+                admitted.append(item)
+                admittedActiveBytes += item.actualActiveBytes
+            }
+
+            if !overflowToRequeue.isEmpty {
+                requeueAtFrontLocked(overflowToRequeue)
+            }
+
+            if admitted.isEmpty {
+                activeUploadBytes = baseActive
                 lock.unlock()
+                for job in failedJobs { job.completion(nil) }
                 return .failed
             }
-            while pendingBytes + baseActive + actualActiveBytes + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
+
+            while pendingBytes + baseActive + admittedActiveBytes + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
                 if let extra = pending[headIndex] {
                     pending[headIndex] = nil
                     pendingBytes = max(0, pendingBytes - extra.bitmap.bgra.count)
@@ -421,94 +532,129 @@ public final class TexturePool: @unchecked Sendable {
                 }
                 headIndex += 1
             }
-            activeUploadBytes = baseActive + actualActiveBytes
+            activeUploadBytes = baseActive + admittedActiveBytes
             lock.unlock()
+
+            for job in failedJobs { job.completion(nil) }
             for old in evictedOverflow { old.completion(nil) }
 
             guard let cmdBuf = queue.makeCommandBuffer(),
                   let blit = cmdBuf.makeBlitCommandEncoder() else {
                 lock.lock()
-                activeUploadBytes = max(0, activeUploadBytes - actualActiveBytes) + reservedBudgetBytes
+                activeUploadBytes = max(0, activeUploadBytes - admittedActiveBytes)
                 lock.unlock()
+                for item in admitted { item.job.completion(nil) }
                 return .failed
             }
 
-            staging.replace(
-                region: MTLRegionMake2D(0, 0, bmp.width, bmp.height),
-                mipmapLevel: 0,
-                withBytes: bmp.bgra,
-                bytesPerRow: bmp.width * 4
-            )
-            blit.copy(
-                from: staging,
-                sourceSlice: 0,
-                sourceLevel: 0,
-                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                sourceSize: MTLSize(width: bmp.width, height: bmp.height, depth: 1),
-                to: privateTex,
-                destinationSlice: 0,
-                destinationLevel: 0,
-                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
-            )
-            if mipCount > 1 {
-                blit.generateMipmaps(for: privateTex)
+            for item in admitted {
+                let bmp = item.job.bitmap
+                item.staging.replace(
+                    region: MTLRegionMake2D(0, 0, bmp.width, bmp.height),
+                    mipmapLevel: 0,
+                    withBytes: bmp.bgra,
+                    bytesPerRow: bmp.width * 4
+                )
+                blit.copy(
+                    from: item.staging,
+                    sourceSlice: 0,
+                    sourceLevel: 0,
+                    sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                    sourceSize: MTLSize(width: bmp.width, height: bmp.height, depth: 1),
+                    to: item.privateTex,
+                    destinationSlice: 0,
+                    destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+                if item.mipCount > 1 {
+                    blit.generateMipmaps(for: item.privateTex)
+                }
             }
             blit.endEncoding()
 
-            let width = bmp.width
-            let height = bmp.height
-            let avgColor = bmp.averageColor
-            let ambientPrimary = bmp.ambientPrimary
-            let ambientSecondary = bmp.ambientSecondary
+            struct CompletedMeta: @unchecked Sendable {
+                let job: PendingUpload
+                let width: Int
+                let height: Int
+                let privateByteCost: Int
+                let averageColor: SIMD4<Float>
+                let ambientPrimary: SIMD3<Float>
+                let ambientSecondary: SIMD3<Float>
+            }
 
-            var stagingRef: MTLTexture? = staging
-            var privateRef: MTLTexture? = privateTex
+            let metas = admitted.map { item in
+                CompletedMeta(
+                    job: item.job,
+                    width: item.job.bitmap.width,
+                    height: item.job.bitmap.height,
+                    privateByteCost: item.privateByteCost,
+                    averageColor: item.job.bitmap.averageColor,
+                    ambientPrimary: item.job.bitmap.ambientPrimary,
+                    ambientSecondary: item.job.bitmap.ambientSecondary
+                )
+            }
+            var stagingRefs: [MTLTexture]? = admitted.map(\.staging)
+            var privateRefs: [MTLTexture]? = admitted.map(\.privateTex)
+            let batchActualBytes = admittedActiveBytes
+
             cmdBuf.addCompletedHandler { [weak self] cb in
-                stagingRef = nil
-                _ = stagingRef
-                let succeeded = (cb.status == .completed && !job.flag.isCancelled)
-                let finishedTex = succeeded ? privateRef : nil
-                privateRef = nil
+                stagingRefs = nil
+                _ = stagingRefs
+                let textures = privateRefs ?? []
+                privateRefs = nil
+                let cmdSucceeded = (cb.status == .completed)
+                var succeededPrivateBytes = 0
+                var results: [(PendingUpload, Entry?)] = []
+                results.reserveCapacity(metas.count)
+                for idx in 0..<metas.count {
+                    let meta = metas[idx]
+                    let ok = cmdSucceeded && !meta.job.flag.isCancelled && idx < textures.count
+                    if ok {
+                        succeededPrivateBytes += meta.privateByteCost
+                        results.append((
+                            meta.job,
+                            Entry(
+                                texture: textures[idx],
+                                width: meta.width,
+                                height: meta.height,
+                                byteSize: meta.privateByteCost,
+                                loadedAt: 0,
+                                averageColor: meta.averageColor,
+                                ambientPrimary: meta.ambientPrimary,
+                                ambientSecondary: meta.ambientSecondary
+                            )
+                        ))
+                    } else {
+                        results.append((meta.job, nil))
+                    }
+                }
                 if let self {
                     self.lock.lock()
-                    self.activeUploadBytes = max(0, self.activeUploadBytes - actualActiveBytes)
+                    self.activeUploadBytes = max(0, self.activeUploadBytes - batchActualBytes)
                     if self.lastCommittedBuffer === cb {
                         self.lastCommittedBuffer = nil
                     }
-                    if succeeded {
-                        self.unacknowledgedBytes += privateByteCost
-                    }
+                    self.unacknowledgedBytes += succeededPrivateBytes
                     self.lock.unlock()
                 }
-                if let finishedTex {
-                    let entry = Entry(
-                        texture: finishedTex,
-                        width: width,
-                        height: height,
-                        byteSize: privateByteCost,
-                        loadedAt: 0,
-                        averageColor: avgColor,
-                        ambientPrimary: ambientPrimary,
-                        ambientSecondary: ambientSecondary
-                    )
+                for (job, entry) in results {
                     job.completion(entry)
-                } else {
-                    job.completion(nil)
                 }
                 if let self {
                     self.uploadQueue.async { [weak self] in self?.drainNext() }
                 }
             }
+
             lock.lock()
             if isSuspended {
-                activeUploadBytes = max(0, activeUploadBytes - actualActiveBytes)
+                activeUploadBytes = max(0, activeUploadBytes - admittedActiveBytes)
                 isUploading = false
-                pending.insert(job, at: headIndex)
-                pendingBytes += bmp.bgra.count
+                requeueAtFrontLocked(admitted.map(\.job))
                 lock.unlock()
                 return .suspendedRequeued
             }
             lastCommittedBuffer = cmdBuf
+            _submittedCommandBufferCount += 1
             cmdBuf.commit()
             lock.unlock()
             return .submitted
@@ -549,6 +695,16 @@ public final class TexturePool: @unchecked Sendable {
         uploadScheduler.suspended
     }
 
+    /// Total async GPU upload command buffers submitted by this pool (diagnostic/test telemetry).
+    @_spi(ZeroKitGPU) public var submittedUploadCommandBufferCount: Int {
+        uploadScheduler.submittedCommandBufferCount
+    }
+
+    /// Number of decoded bitmaps currently queued in `UploadScheduler` awaiting GPU submission.
+    @_spi(ZeroKitGPU) public var pendingUploadCount: Int {
+        uploadScheduler.pendingJobCount
+    }
+
     private var entries: [String: LRUNode] = [:]
     private var lruHead: LRUNode?
     private var lruTail: LRUNode?
@@ -587,7 +743,12 @@ public final class TexturePool: @unchecked Sendable {
 
         let q = OperationQueue()
         q.name = "dev.zerokit.texture-decode"
-        q.maxConcurrentOperationCount = 4
+        let cpuCount = ProcessInfo.processInfo.activeProcessorCount
+        #if os(macOS)
+        q.maxConcurrentOperationCount = min(max(4, cpuCount - 2), 8)
+        #else
+        q.maxConcurrentOperationCount = min(max(4, cpuCount), 6)
+        #endif
         q.qualityOfService = .userInitiated
         self.decodeQueue = q
 

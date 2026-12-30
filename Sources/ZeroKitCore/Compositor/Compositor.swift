@@ -1402,15 +1402,8 @@ public final class Compositor {
             activeGlassMip = resources.fallbackTexture
         }
 
-        // Pass 1.5: Composite macOS 26/27 NSScrollPocket soft top blur directly into `sceneTex` and refresh
-        // `glassMipTex` before Pass 2 whenever no cutout overlaps the pocket band (and no external backdrop
-        // override is active). That way floating `.glassChrome` Liquid Glass pills refract the softly dissolved
-        // pocket instead of raw un-darkened scrolled content punching straight back through the dark scrim.
-        var appliedScrollPocketToSceneTex = false
-        if let pocket = scene.scrollEdgePocket,
-           pocket.intensity > 0.002,
-           scene.needsBlurPyramid,
-           scene.externalGlassBackdropTexture == nil {
+        @inline(__always)
+        func pocketBoundsPx(for pocket: ScrollEdgePocketConfig) -> (minX: Int, maxX: Int, bandH: Int, hasOverlappingCutout: Bool) {
             let s = scene.scale
             let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
             let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s))))
@@ -1420,65 +1413,113 @@ public final class Compositor {
                     && c.rectPx.x < Float(maxXPx)
                     && (c.rectPx.x + c.rectPx.z) > Float(minXPx)
             }
-            if maxXPx > minXPx && bandHPx > 0 && !hasOverlappingCutout {
-                let pocketPass = makeLoadRenderPass(texture: sTex)
-                if let pEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pocketPass) {
-                    pEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-                    pEnc.setScissorRect(MTLScissorRect(x: minXPx, y: 0, width: maxXPx - minXPx, height: bandHPx))
-                    var edgeU = ScrollEdgePocketUniformsGPU(
-                        resolution: res,
-                        uvScale: uvScale,
-                        boundsX: SIMD2<Float>(Float(minXPx), Float(maxXPx)),
-                        cutoffPt: pocket.barHeightPt * 0.72,
-                        maskSigmaPt: pocket.maskSigmaPt,
-                        backingScale: s,
-                        intensity: pocket.intensity,
-                        isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
-                        edgeFeatherPx: pocket.horizontalFeatherPt * s,
-                        tintColor: pocket.tintColor
-                    )
-                    if let pocketPSO = resources.scrollEdgePocketPipeline(for: sceneFmt) {
-                        pEnc.setRenderPipelineState(pocketPSO)
-                        pEnc.setFragmentTexture(activeGlassMip, index: 0)
-                        // Never bind `sTex` as texture(1) while `sTex` is the active render target!
-                        pEnc.setFragmentTexture(resources.fallbackTexture, index: 1)
-                        pEnc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
-                        pEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                        drawCalls += 1
-                        appliedScrollPocketToSceneTex = true
-                    }
-                    pEnc.endEncoding()
-                    // Account for full pixel-space mip-5 Gaussian support (~486px + bilinear) and active Stage-3D projection
-                    // so nearby or 3D-projected glass never samples stale pre-pocket texels.
-                    let blurHaloPx: Float = 512.0
-                    let hasActiveStage3D = scene.stage3D.amount > 0.0001
-                    let hasGlassOverlappingPocket = hasActiveStage3D
-                        || scene.glassBandsPx.contains { band in
-                            band.y < (Float(bandHPx) + blurHaloPx)
-                                && band.x < (Float(maxXPx) + blurHaloPx)
-                                && (band.x + band.z) > (Float(minXPx) - blurHaloPx)
-                        }
-                    if appliedScrollPocketToSceneTex && hasGlassOverlappingPocket {
-                        let refreshed = encodeAppleBlurPyramid(
-                            cmdBuf: cmdBuf,
-                            sceneTex: sTex,
-                            glassMipTex: gMip,
-                            mipViews: glassMipViews,
-                            uvOrigin: .zero,
-                            uvScale: SIMD2<Float>(1.0, 1.0),
-                            srcMaxUV: uvScale,
-                            mipMaxUV: uvScale,
-                            opaqueBgRGB: .zero
-                        )
-                        drawCalls += refreshed.draws
-                        if refreshed.valid { blurPyramidPasses += 1 }
-                        activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
-                    }
-                }
-            }
+            return (minXPx, maxXPx, bandHPx, hasOverlappingCutout)
         }
 
-        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback) + optional postGlass + layers 3..5
+        @inline(__always)
+        func makePocketUniforms(for pocket: ScrollEdgePocketConfig, minXPx: Int, maxXPx: Int) -> ScrollEdgePocketUniformsGPU {
+            let s = scene.scale
+            return ScrollEdgePocketUniformsGPU(
+                resolution: res,
+                uvScale: uvScale,
+                boundsX: SIMD2<Float>(Float(minXPx), Float(maxXPx)),
+                cutoffPt: pocket.barHeightPt * 0.72,
+                maskSigmaPt: pocket.maskSigmaPt,
+                backingScale: s,
+                intensity: pocket.intensity,
+                isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
+                edgeFeatherPx: pocket.horizontalFeatherPt * s,
+                tintColor: pocket.tintColor
+            )
+        }
+
+        @inline(__always)
+        func encodeScrollPocketIntoSceneTexAndRefreshBlur(_ pocket: ScrollEdgePocketConfig, refreshBlur: Bool) -> Bool {
+            guard scene.needsBlurPyramid, scene.externalGlassBackdropTexture == nil else { return false }
+            let bounds = pocketBoundsPx(for: pocket)
+            guard bounds.maxX > bounds.minX && bounds.bandH > 0 && !bounds.hasOverlappingCutout else { return false }
+            let pocketPass = makeLoadRenderPass(texture: sTex)
+            guard let pEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pocketPass) else { return false }
+            var baked = false
+            pEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            pEnc.setScissorRect(MTLScissorRect(x: bounds.minX, y: 0, width: bounds.maxX - bounds.minX, height: bounds.bandH))
+            var edgeU = makePocketUniforms(for: pocket, minXPx: bounds.minX, maxXPx: bounds.maxX)
+            if let pocketPSO = resources.scrollEdgePocketPipeline(for: sceneFmt) {
+                pEnc.setRenderPipelineState(pocketPSO)
+                pEnc.setFragmentTexture(activeGlassMip, index: 0)
+                // Never bind `sTex` as texture(1) while `sTex` is the active render target!
+                pEnc.setFragmentTexture(resources.fallbackTexture, index: 1)
+                pEnc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
+                pEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                drawCalls += 1
+                baked = true
+            }
+            pEnc.endEncoding()
+            if baked && refreshBlur {
+                // Account for full pixel-space mip-5 Gaussian support (~486px + bilinear) and active Stage-3D projection
+                // so nearby or 3D-projected glass never samples stale pre-pocket texels.
+                let blurHaloPx: Float = 512.0
+                let hasActiveStage3D = scene.stage3D.amount > 0.0001
+                let hasGlassOverlappingPocket = hasActiveStage3D
+                    || scene.glassBandsPx.contains { band in
+                        band.y < (Float(bounds.bandH) + blurHaloPx)
+                            && band.x < (Float(bounds.maxX) + blurHaloPx)
+                            && (band.x + band.z) > (Float(bounds.minX) - blurHaloPx)
+                    }
+                if hasGlassOverlappingPocket {
+                    let refreshed = encodeAppleBlurPyramid(
+                        cmdBuf: cmdBuf,
+                        sceneTex: sTex,
+                        glassMipTex: gMip,
+                        mipViews: glassMipViews,
+                        uvOrigin: .zero,
+                        uvScale: SIMD2<Float>(1.0, 1.0),
+                        srcMaxUV: uvScale,
+                        mipMaxUV: uvScale,
+                        opaqueBgRGB: .zero
+                    )
+                    drawCalls += refreshed.draws
+                    if refreshed.valid { blurPyramidPasses += 1 }
+                    activeGlassMip = refreshed.valid ? gMip : resources.fallbackTexture
+                }
+            }
+            return baked
+        }
+
+        @inline(__always)
+        func encodeScrollPocketOnDestination(enc: MTLRenderCommandEncoder, pocket: ScrollEdgePocketConfig) {
+            let bounds = pocketBoundsPx(for: pocket)
+            guard bounds.maxX > bounds.minX && bounds.bandH > 0,
+                  let pocketPSO = resources.scrollEdgePocketPipeline(for: dstFmt) else { return }
+            enc.setScissorRect(MTLScissorRect(x: bounds.minX, y: 0, width: bounds.maxX - bounds.minX, height: bounds.bandH))
+            var edgeU = makePocketUniforms(for: pocket, minXPx: bounds.minX, maxXPx: bounds.maxX)
+            enc.setRenderPipelineState(pocketPSO)
+            enc.setFragmentTexture(activeGlassMip, index: 0)
+            enc.setFragmentTexture(sTex, index: 1)
+            enc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: pxW, height: pxH))
+            drawCalls += 1
+        }
+
+        @inline(__always)
+        func layerHasUpperGlass(_ layerIdx: Int) -> Bool {
+            guard layerIdx < scene.layerUI.count else { return false }
+            return !scene.layerUI[layerIdx].isEmpty
+        }
+
+        // Pass 1.5: Composite macOS 26/27 NSScrollPocket soft top blur directly into `sceneTex` and refresh
+        // `glassMipTex` before Pass 2 when `placement == .beforeGlassChrome` (default) and no cutout overlaps
+        // the pocket band. That way floating `.glassChrome` Liquid Glass pills refract the softly dissolved
+        // pocket instead of raw un-darkened scrolled content punching straight back through the dark scrim.
+        var appliedScrollPocketToSceneTex = false
+        if let pocket = scene.scrollEdgePocket,
+           pocket.intensity > 0.002,
+           pocket.placement == .beforeGlassChrome {
+            appliedScrollPocketToSceneTex = encodeScrollPocketIntoSceneTexAndRefreshBlur(pocket, refreshBlur: true)
+        }
+
+        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback or .afterGlassChrome) + optional postGlass + layers 3..9
         // Resolve PSO BEFORE creating the render command encoder so a pipeline failure never leaves an open encoder.
         guard let blitPSO = resources.blitPipeline(for: dstFmt) else {
             return (drawCalls, blurPyramidPasses, false, false)
@@ -1488,55 +1529,74 @@ public final class Compositor {
             return (drawCalls, blurPyramidPasses, false, false)
         }
         do {
-            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-            enc.setRenderPipelineState(blitPSO)
+            var activeEnc = enc
+            activeEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            activeEnc.setRenderPipelineState(blitPSO)
             var blitU = BlitUniformsGPU(uvScale: uvScale)
-            enc.setFragmentBytes(&blitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
-            enc.setFragmentTexture(sTex, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            activeEnc.setFragmentBytes(&blitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
+            activeEnc.setFragmentTexture(sTex, index: 0)
+            activeEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             drawCalls += 1
 
             for cutout in scene.cutouts {
-                drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res, pixelFormat: dstFmt)
+                drawCalls += encodeCutout(enc: activeEnc, cutout: cutout, res: res, pixelFormat: dstFmt)
             }
 
-            // Fallback when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
-            if !appliedScrollPocketToSceneTex, let pocket = scene.scrollEdgePocket, pocket.intensity > 0.002 {
-                let s = scene.scale
-                let minXPx = max(0, min(pxW, Int(floorf(pocket.leadingInsetPt * s))))
-                let maxXPx = max(minXPx, min(pxW, Int(ceilf((Float(scene.viewportPt.width) - pocket.trailingInsetPt) * s))))
-                let bandHPx = max(0, min(pxH, Int(ceilf(pocket.pocketExtentPt * s))))
-                if maxXPx > minXPx && bandHPx > 0,
-                   let pocketPSO = resources.scrollEdgePocketPipeline(for: dstFmt) {
-                    enc.setScissorRect(MTLScissorRect(x: minXPx, y: 0, width: maxXPx - minXPx, height: bandHPx))
-                    var edgeU = ScrollEdgePocketUniformsGPU(
-                        resolution: res,
-                        uvScale: uvScale,
-                        boundsX: SIMD2<Float>(Float(minXPx), Float(maxXPx)),
-                        cutoffPt: pocket.barHeightPt * 0.72,
-                        maskSigmaPt: pocket.maskSigmaPt,
-                        backingScale: s,
-                        intensity: pocket.intensity,
-                        isLightMode: (pocket.isLightModeOverride ?? scene.isLightMode) ? 1.0 : 0.0,
-                        edgeFeatherPx: pocket.horizontalFeatherPt * s,
-                        tintColor: pocket.tintColor
-                    )
-                    enc.setRenderPipelineState(pocketPSO)
-                    enc.setFragmentTexture(activeGlassMip, index: 0)
-                    enc.setFragmentTexture(sTex, index: 1)
-                    enc.setFragmentBytes(&edgeU, length: MemoryLayout<ScrollEdgePocketUniformsGPU>.stride, index: 0)
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                    enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: pxW, height: pxH))
-                    drawCalls += 1
+            // Fallback for `.beforeGlassChrome` when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
+            if !appliedScrollPocketToSceneTex,
+               let pocket = scene.scrollEdgePocket,
+               pocket.intensity > 0.002,
+               pocket.placement == .beforeGlassChrome {
+                encodeScrollPocketOnDestination(enc: activeEnc, pocket: pocket)
+            }
+
+            // Layer 3 (.glassChrome)
+            drawCalls += encodeLayer(
+                enc: activeEnc,
+                layerIdx: RenderLayer.glassChrome.rawValue,
+                scene: scene,
+                staging: staging,
+                res: res,
+                uvScale: uvScale,
+                glassMipTex: activeGlassMip,
+                sceneTex: sTex,
+                pixelFormat: dstFmt
+            )
+
+            // `.afterGlassChrome` placement: composite scrollEdgePocket over Layers 0..3 (including page-level
+            // `.glassChrome` pills/badges!) and, if upper layers (e.g. `.shellGlassChrome`) overlap the pocket,
+            // refresh `sceneTex` + `glassMipTex` so shell toolbar pills refract the softly dissolved pocket.
+            if let pocket = scene.scrollEdgePocket,
+               pocket.intensity > 0.002,
+               pocket.placement == .afterGlassChrome {
+                encodeScrollPocketOnDestination(enc: activeEnc, pocket: pocket)
+                let hasUpperLayerGlass = scene.stage3D.amount > 0.0001
+                    || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
+                    || layerHasUpperGlass(RenderLayer.overlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellGlassChrome.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellOverlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellMenuOverlay.rawValue)
+                if hasUpperLayerGlass && scene.needsBlurPyramid && scene.externalGlassBackdropTexture == nil {
+                    let bounds = pocketBoundsPx(for: pocket)
+                    if bounds.maxX > bounds.minX && bounds.bandH > 0 && !bounds.hasOverlappingCutout {
+                        activeEnc.endEncoding()
+                        _ = encodeScrollPocketIntoSceneTexAndRefreshBlur(pocket, refreshBlur: true)
+                        let pass2Resume = makeLoadRenderPass(texture: dstTex)
+                        guard let resumedEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2Resume) else {
+                            return (drawCalls, blurPyramidPasses, false, false)
+                        }
+                        resumedEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                        activeEnc = resumedEnc
+                    }
                 }
             }
 
-            // Layers 3..4 (.glassChrome & .promotedCard; skip .promotedCard if already composited into Pass 0 blur pyramid)
-            let prePostGlassLayers = scene.compositePromotedCardIntoBlurPyramid ? [RenderLayer.glassChrome.rawValue] : [3, 4]
-            for layerIdx in prePostGlassLayers {
+            // Layer 4 (.promotedCard; skip if already composited into Pass 0 blur pyramid)
+            if !scene.compositePromotedCardIntoBlurPyramid {
                 drawCalls += encodeLayer(
-                    enc: enc,
-                    layerIdx: layerIdx,
+                    enc: activeEnc,
+                    layerIdx: RenderLayer.promotedCard.rawValue,
                     scene: scene,
                     staging: staging,
                     res: res,
@@ -1548,7 +1608,7 @@ public final class Compositor {
             }
 
             if let postGlass = hooks.postGlass {
-                enc.endEncoding()
+                activeEnc.endEncoding()
                 drawCalls += postGlass(CompositorPassContext(
                     phase: .postGlass,
                     commandBuffer: cmdBuf,
@@ -1583,7 +1643,7 @@ public final class Compositor {
             } else {
                 for layerIdx in 5..<RenderLayer.allCases.count {
                     drawCalls += encodeLayer(
-                        enc: enc,
+                        enc: activeEnc,
                         layerIdx: layerIdx,
                         scene: scene,
                         staging: staging,
@@ -1594,7 +1654,7 @@ public final class Compositor {
                         pixelFormat: dstFmt
                     )
                 }
-                enc.endEncoding()
+                activeEnc.endEncoding()
             }
         }
 

@@ -5113,4 +5113,119 @@ final class ZeroKitTests: XCTestCase {
             XCTAssertGreaterThan(CTFontGetSize(ctFont), 13.5, "FontDesign.\(design) must resolve a valid CTFont")
         }
     }
+
+    func testTexturePoolBatchesBurstUploadsIntoSingleCommandBuffer() throws {
+        let dev = try requireMetalDevice()
+        let queue = try XCTUnwrap(dev.makeCommandQueue())
+        let pool = TexturePool(device: dev, commandQueue: queue, maxBudgetMB: 64)
+
+        let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        var images: [CGImage] = []
+        for i in 0..<12 {
+            let cgCtx = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 128 * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            let f = CGFloat(i + 1) / 13.0
+            cgCtx.setFillColor(red: f, green: 1.0 - f * 0.5, blue: 0.35 + f * 0.4, alpha: 1.0)
+            cgCtx.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+            images.append(try XCTUnwrap(cgCtx.makeImage()))
+        }
+
+        // Suspend GPU submission so all 12 parallel decodes land in UploadScheduler.pending before commit
+        pool.suspendGPUWork()
+        var readyKeys: Set<String> = []
+        let allReady = expectation(description: "all 12 burst textures uploaded")
+        pool.onTextureReady = { key in
+            readyKeys.insert(key)
+            if readyKeys.count == 12 {
+                allReady.fulfill()
+            }
+        }
+        for i in 0..<12 {
+            pool.requestCGImage(key: "burst_\(i)", cgImage: images[i], maxPixelDimension: 128)
+        }
+
+        // Wait deterministically for all 12 CPU decodes to queue into UploadScheduler while suspended
+        let deadline = Date().addingTimeInterval(5.0)
+        while pool.pendingUploadCount < 12 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(pool.pendingUploadCount, 12, "All 12 decoded bitmaps should queue while GPU uploads are suspended")
+        XCTAssertEqual(pool.submittedUploadCommandBufferCount, 0, "No upload command buffers may be submitted while suspended")
+
+        // Resume and verify all 12 upload in a single batched MTLCommandBuffer
+        pool.resumeGPUWork()
+        wait(for: [allReady], timeout: 5.0)
+
+        XCTAssertEqual(pool.submittedUploadCommandBufferCount, 1, "12 queued burst uploads must batch into 1 single MTLCommandBuffer instead of 12 sequential GPU round-trips")
+        XCTAssertEqual(pool.textureCount, 12)
+        for i in 0..<12 {
+            let tex = try XCTUnwrap(pool.texture(forKey: "burst_\(i)"))
+            XCTAssertEqual(tex.width, 128)
+            XCTAssertGreaterThan(tex.mipmapLevelCount, 1)
+        }
+    }
+
+    func testScrollEdgePocketAfterGlassChromeDissolvesPageGlassAndPreservesShellGlass() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let vp = CGSize(width: 400, height: 300)
+
+        func avgRedInTopPill(_ img: CGImage) -> Double {
+            let px = extractRGBA(img)
+            var sum = 0.0
+            var count = 0
+            // Sample center of page-level `.glassChrome` red badge at y=16pt (yPx=32), x=40..160pt (xPx=80..320)
+            for yPx in 28..<38 {
+                for xPx in stride(from: 100, to: 300, by: 4) {
+                    let off = (yPx * img.width + xPx) * 4
+                    sum += Double(px[off])
+                    count += 1
+                }
+            }
+            return sum / Double(max(1, count))
+        }
+
+        // Frame A: default `.beforeGlassChrome` -> page `.glassChrome` pill renders ABOVE the pocket (stays bright red)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = .solid
+        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4(0.06, 0.06, 0.08, 1.0), layer: .cards)
+        ctx.addRect(CGRect(x: 40, y: 6, width: 140, height: 24), radiusPt: 12, fill: SIMD4(1.0, 0.12, 0.12, 1.0), layer: .glassChrome)
+        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: .beforeGlassChrome)
+        let (beforeImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let beforeRed = avgRedInTopPill(beforeImg)
+
+        // Frame B: `.afterGlassChrome` -> page `.glassChrome` pill dissolves UNDER the top pocket blur/scrim
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = .solid
+        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4(0.06, 0.06, 0.08, 1.0), layer: .cards)
+        ctx.addRect(CGRect(x: 40, y: 6, width: 140, height: 24), radiusPt: 12, fill: SIMD4(1.0, 0.12, 0.12, 1.0), layer: .glassChrome)
+        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: .afterGlassChrome)
+        let (afterImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let afterRed = avgRedInTopPill(afterImg)
+
+        XCTAssertGreaterThan(beforeRed, 200.0, "Default .beforeGlassChrome keeps Layer 3 .glassChrome above the pocket")
+        XCTAssertLessThan(afterRed, 60.0, ".afterGlassChrome must dissolve Layer 3 page .glassChrome cleanly underneath the top scroll pocket (got before=\(beforeRed), after=\(afterRed))")
+
+        // Frame C: `.afterGlassChrome` with `.shellGlassChrome` toolbar pill over high-contrast stripes ->
+        // shell toolbar glass sits crisp ABOVE the pocket and refracts the pocket-softened blur (not raw stripes!)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+        ctx.backdrop.style = .solid
+        for i in 0..<20 {
+            let col: SIMD4<Float> = (i % 2 == 0) ? SIMD4(1, 1, 1, 1) : SIMD4(0.05, 0.05, 0.08, 1)
+            ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 300), fill: col, layer: .cards)
+        }
+        ctx.addRect(CGRect(x: 40, y: 6, width: 140, height: 24), radiusPt: 12, fill: SIMD4(1.0, 0.12, 0.12, 1.0), layer: .glassChrome)
+        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: .afterGlassChrome)
+        ctx.addLiquidGlass(CGRect(x: 40, y: 8, width: 320, height: 30), radiusPt: 15, layer: .shellGlassChrome)
+        let (shellImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+        let spx = extractRGBA(shellImg)
+        var minSL = 255.0, maxSL = 0.0
+        for x in stride(from: 120, to: shellImg.width - 120, by: 4) {
+            let off = (46 * shellImg.width + x) * 4 // y=23pt (center of .shellGlassChrome toolbar pill)
+            let l = 0.2126 * Double(spx[off]) + 0.7152 * Double(spx[off + 1]) + 0.0722 * Double(spx[off + 2])
+            minSL = min(minSL, l)
+            maxSL = max(maxSL, l)
+        }
+        XCTAssertLessThan(maxSL - minSL, 45.0, ".shellGlassChrome pill above an .afterGlassChrome pocket must refract the pocket-softened blur rather than raw stripes (got contrast=\(maxSL - minSL))")
+    }
 }
