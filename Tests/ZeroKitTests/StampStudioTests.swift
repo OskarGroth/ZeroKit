@@ -87,16 +87,20 @@ final class StampStudioTests: XCTestCase {
         XCTAssertEqual(pressedFinishes.last, .champagne)
         XCTAssertTrue(ctrl.studio.placedStamps.last!.isHeld)
 
-        // Hold duration → ease-out ink transfer saturation curve (quick tap vs deliberate hold)
+        // Hold duration → ease-out ink transfer saturation curve (quick tap vs deliberate ~1.15s hold)
         let quickTransfer = ctrl.studio.placedStamps.last!.inkTransfer
         var saturatedFired = false
         ctrl.studio.onStampSaturated = { saturatedFired = true }
-        for _ in 0..<55 {
+        for _ in 0..<45 {
+            _ = ctrl.studio.step(dt: 1.0 / 60.0)
+        }
+        XCTAssertFalse(saturatedFired, "Saturation should require the extended ~1.15s hold (not 0.75s)")
+        for _ in 0..<30 {
             _ = ctrl.studio.step(dt: 1.0 / 60.0)
         }
         let heldTransfer = ctrl.studio.placedStamps.last!.inkTransfer
         XCTAssertGreaterThan(heldTransfer, quickTransfer + 0.40, "Holding a stamp should saturate ink transfer smoothly")
-        XCTAssertTrue(saturatedFired, "Expected saturation callback after ~0.65s hold")
+        XCTAssertTrue(saturatedFired, "Expected saturation callback after ~1.15s hold")
 
         ctrl.studio.handlePointerUp()
         XCTAssertFalse(ctrl.studio.placedStamps.last!.isHeld)
@@ -298,10 +302,10 @@ final class StampStudioTests: XCTestCase {
         }
         XCTAssertGreaterThan(spatialDiffPixels, 180, "Two light taps must transfer ink in noticeably different spots (got \(spatialDiffPixels) differing pixels)")
 
-        // 3. Full firm hold (~0.95s hold -> much denser, darker, more uniform transfer than light taps!)
+        // 3. Full firm hold (~1.25s sweet-spot hold -> much denser, darker, more uniform transfer than light taps!)
         studio.clearPage()
         XCTAssertTrue(studio.stampNormalized(at: SIMD2(0.5, 0.5), held: true))
-        for _ in 0..<58 { _ = studio.step(dt: 1.0 / 60.0) }
+        for _ in 0..<75 { _ = studio.step(dt: 1.0 / 60.0) }
         studio.releaseHeldStamp()
         for _ in 0..<10 { _ = studio.step(dt: 1.0 / 60.0) }
         let fullHold = try studio.renderOffscreenFloat32(device: device, commandQueue: queue, width: w, height: h)
@@ -310,5 +314,15 @@ final class StampStudioTests: XCTestCase {
         let avgLightCount = (statsLightA.count + statsLightB.count) / 2
         XCTAssertGreaterThan(statsFull.count, Int(Double(avgLightCount) * 1.45), "Full hold (\(statsFull.count) px) should cover substantially more area than dry light taps (avg \(avgLightCount) px)")
         XCTAssertGreaterThan(statsFull.avgInkStrength, max(statsLightA.avgInkStrength, statsLightB.avgInkStrength) + 0.08, "Full hold ink should be noticeably richer/darker than light dry taps")
+
+        // 4. Over-hold (~2.4s hold -> ink visibly over-bleeds / spreads wider beyond clean sweet-spot edges!)
+        studio.clearPage()
+        XCTAssertTrue(studio.stampNormalized(at: SIMD2(0.5, 0.5), held: true))
+        for _ in 0..<145 { _ = studio.step(dt: 1.0 / 60.0) }
+        studio.releaseHeldStamp()
+        for _ in 0..<10 { _ = studio.step(dt: 1.0 / 60.0) }
+        let overHold = try studio.renderOffscreenFloat32(device: device, commandQueue: queue, width: w, height: h)
+        let statsOver = countInkedPixels(overHold)
+        XCTAssertGreaterThan(statsOver.count, Int(Double(statsFull.count) * 1.08), "Over-hold (\(statsOver.count) px) should bleed/spread noticeably wider than sweet-spot hold (\(statsFull.count) px)")
     }
 }

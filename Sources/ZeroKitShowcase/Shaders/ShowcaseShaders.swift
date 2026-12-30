@@ -3139,17 +3139,22 @@ inline float4 evaluateShowcaseGlyphQuad(
     }
     constexpr sampler s(address::clamp_to_edge, filter::linear);
     float2 atlasSz = float2(float(max(1u, atlasTex.get_width())), float(max(1u, atlasTex.get_height())));
-    float2 uvDeriv = fwidth(in.uv) * atlasSz;
+    bool isExtrudeWall = (in.styleAux.y > 0.001 && in.styleAux.y < 0.999);
     float4 texel;
-    // Engage 4-tap supersampling only when glyph is minified (zoomed-out miniature text)
-    if (max(uvDeriv.x, uvDeriv.y) > 1.25) {
-        float2 d = fwidth(in.uv) * 0.25;
-        texel = 0.25 * (
-            atlasTex.sample(s, in.uv + float2(-d.x, -d.y)) +
-            atlasTex.sample(s, in.uv + float2( d.x, -d.y)) +
-            atlasTex.sample(s, in.uv + float2(-d.x,  d.y)) +
-            atlasTex.sample(s, in.uv + float2( d.x,  d.y))
-        );
+    if (!isExtrudeWall) {
+        float2 uvDeriv = fwidth(in.uv) * atlasSz;
+        // Engage 4-tap supersampling only when glyph is minified (zoomed-out miniature text)
+        if (max(uvDeriv.x, uvDeriv.y) > 1.25) {
+            float2 d = fwidth(in.uv) * 0.25;
+            texel = 0.25 * (
+                atlasTex.sample(s, in.uv + float2(-d.x, -d.y)) +
+                atlasTex.sample(s, in.uv + float2( d.x, -d.y)) +
+                atlasTex.sample(s, in.uv + float2(-d.x,  d.y)) +
+                atlasTex.sample(s, in.uv + float2( d.x,  d.y))
+            );
+        } else {
+            texel = atlasTex.sample(s, in.uv);
+        }
     } else {
         texel = atlasTex.sample(s, in.uv);
     }
@@ -3161,9 +3166,9 @@ inline float4 evaluateShowcaseGlyphQuad(
         float rawAlpha = (in.isR8Mono > 0.5) ? texel.r : texel.a;
         // Real Per-Pixel 3D Surface-Normal Lighting for Continuous 3D AR Extruded Side Walls!
         // Uses smooth 4-tap bilinear atlas texel gradients (ZERO 2x2 dfdx/dfdy pixel-quad Moiré!).
-        if (in.styleAux.y > 0.001 && in.styleAux.y < 0.999) {
-            float covWall = smoothstep(0.32, 0.64, rawAlpha);
-            if (covWall <= 0.12) discard_fragment();
+        // Drawn front-to-back as crisp solid crystal slices so Apple Silicon Early-Z culls occluded rear slices!
+        if (isExtrudeWall) {
+            if (rawAlpha < 0.46) discard_fragment();
             float2 texelStep = 1.25 / atlasSz;
             float4 sL = atlasTex.sample(s, in.uv - float2(texelStep.x, 0.0));
             float4 sR = atlasTex.sample(s, in.uv + float2(texelStep.x, 0.0));
@@ -3193,7 +3198,7 @@ inline float4 evaluateShowcaseGlyphQuad(
             float3 coolLit = float3(0.62, 0.82, 1.00) * (dWin * 0.62 + sWin * 0.40);
             float3 warmLit = float3(1.00, 0.80, 0.54) * (dLamp * (0.28 + 0.36 * in.styleAux.z) + sLamp * 0.28);
             float3 litRGB = (ambient + coolLit + warmLit) * depthRamp + in.color.rgb * (frontChamfer + backEdge);
-            return float4(saturate(litRGB), covWall * in.color.a);
+            return float4(saturate(litRGB), in.color.a);
         }
         // Adaptive dark-mode optical gamma: restores CoreGraphics stem weight for light-on-dark text
         // without bloating dark-on-light ink (including Light Mode vibrant plusDarker ink!).
@@ -3286,10 +3291,15 @@ public enum ShowcaseRenderHooks {
             }
 
             // 2. Hardware Z-buffered 3D extruded crystal walls + pearlescent front face
-            let sliceCount = min(140, max(0, Int(ceilf(extrudePx * 3.5))))
+            // Scale slice density to actual projected screen-space extrusion (~1 slice per Retina pixel)
+            // and emit solid crystal wall slices FRONT-TO-BACK so Apple Silicon Early-Z culls occluded rear slices,
+            // then draw the anti-aliased pearlescent front face last on top.
+            let tiltSin = hypot(sinf(s3d.yawRad), sinf(s3d.pitchRad))
+            let maxScreenDispPx = extrudePx * (tiltSin + 0.42)
+            let sliceCount = min(36, max(16, Int(ceilf(maxScreenDispPx * 1.1))))
             var depthSlices: [(stage3D2: SIMD4<Float>, vibrancy: GlyphVibrancy?)] = []
             depthSlices.reserveCapacity(sliceCount + 1)
-            for sIdx in 0..<sliceCount {
+            for sIdx in stride(from: sliceCount - 1, through: 0, by: -1) {
                 let h = Float(sIdx) / Float(max(1, sliceCount))
                 depthSlices.append((SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), nil))
             }

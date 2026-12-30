@@ -312,7 +312,7 @@ public final class StampStudioBlueprint {
 
     /// Fired at decisive stamp contact (wire heavy haptic + damped wooden thud sound).
     public var onStampPressed: ((StampFinish) -> Void)?
-    /// Fired when a held stamp reaches full ink saturation (~0.65s hold) for subtle confirmation haptic.
+    /// Fired when a held stamp reaches full ink saturation (~1.15s hold) for subtle confirmation haptic.
     public var onStampSaturated: (() -> Void)?
     /// Fired on finger/mouse lift when post-lift drying settle begins.
     public var onStampReleased: ((Float) -> Void)?
@@ -342,7 +342,7 @@ public final class StampStudioBlueprint {
                 peakWetness: 0.95,
                 pressProgress: 1.0,
                 isHeld: false,
-                holdDuration: 0.85,
+                holdDuration: 1.20,
                 inkTransfer: 0.94,
                 postLiftAge: 0.02,
                 ageSec: 0.85,
@@ -362,7 +362,7 @@ public final class StampStudioBlueprint {
                 peakWetness: 0.25,
                 pressProgress: 1.0,
                 isHeld: false,
-                holdDuration: 0.85,
+                holdDuration: 1.20,
                 inkTransfer: 0.95,
                 postLiftAge: 1.2,
                 ageSec: 2.0,
@@ -382,7 +382,7 @@ public final class StampStudioBlueprint {
                 peakWetness: 0.25,
                 pressProgress: 1.0,
                 isHeld: false,
-                holdDuration: 0.90,
+                holdDuration: 1.25,
                 inkTransfer: 0.96,
                 postLiftAge: 1.5,
                 ageSec: 2.4,
@@ -425,7 +425,8 @@ public final class StampStudioBlueprint {
         let baseRadius: Float = (stageRectPt.width < 420) ? 0.255 : 0.185
         let peakWet: Float = wetnessSlider.value
 
-        // Quick light tap starts whisper-dry (~0.16) with randomized partial dropouts; holding 0.6–1.1s compresses rubber uniformly to 1.0!
+        // Quick light tap starts whisper-dry (~0.16) with randomized partial dropouts; holding 1.1–1.4s compresses rubber uniformly;
+        // holding even longer (~1.4s+) over-soaks and bleeds/smudges ink into the paper fibers!
         let initialTransfer: Float = held ? Self.inkTransfer(forHoldDuration: 0.0) : 0.90
         let initialWetness: Float = peakWet * Self.wetnessScale(forTransfer: initialTransfer)
         let placed = PlacedStamp(
@@ -438,7 +439,7 @@ public final class StampStudioBlueprint {
             peakWetness: peakWet,
             pressProgress: 0.0,
             isHeld: held,
-            holdDuration: held ? 0.0 : 0.72,
+            holdDuration: held ? 0.0 : 1.20,
             inkTransfer: initialTransfer,
             postLiftAge: 0.0,
             ageSec: 0.0,
@@ -512,17 +513,24 @@ public final class StampStudioBlueprint {
         hoverPosNorm = SIMD2(nx, ny)
         isHoveringStage = true
         if !isExternalGyroActive {
-            targetTilt = SIMD2((nx - 0.5) * 1.55, (ny - 0.5) * 1.55)
+            targetTilt = SIMD2((nx - 0.5) * 0.70, (ny - 0.5) * 0.62)
         }
     }
 
     /// Ease-out hold duration → ink transfer curve:
-    /// - Instant/tiny light tap (`0.00–0.08s`): `0.16–0.31` (dry, patchy, incomplete transfer)
-    /// - Medium press (`0.25–0.45s`): `0.54–0.72` (organic textured transfer)
-    /// - Full firm hold (`0.70–1.10s`): `0.85–0.95+` (rich, uniform saturated impression)
+    /// - Instant/tiny light tap (`0.00–0.08s`): `0.16–0.25` (dry, patchy, incomplete transfer)
+    /// - Medium press (`0.40–0.75s`): `0.54–0.72` (organic textured transfer)
+    /// - Full firm hold (`1.10–1.45s`): `0.84–0.90+` (rich, crisp saturated impression)
+    /// - Over-hold (`> 1.38s`): ink over-soaks, wicks outward, and slightly smudges fine details (`overleakAmount`)
     public static func inkTransfer(forHoldDuration sec: Float) -> Float {
         let clamped = max(0.0, sec)
-        return 0.16 + 0.84 * (1.0 - expf(-clamped * 2.40))
+        return 0.16 + 0.84 * (1.0 - expf(-clamped * 1.48))
+    }
+
+    /// Over-press ink overleak / smudge intensity `[0.0...1.0]` when held past the sweet spot (`> 1.38s`).
+    public static func overleakAmount(forHoldDuration sec: Float) -> Float {
+        let t = max(0.0, min(1.0, (sec - 1.38) / 1.15))
+        return t * t * (3.0 - 2.0 * t)
     }
 
     /// Maps ink transfer `[0.16...1.0]` to surface wetness fraction `[0.06...1.0]` so quick dry taps
@@ -557,24 +565,27 @@ public final class StampStudioBlueprint {
                 }
             }
 
-            // 2. Active press-and-hold → smooth ease-out ink saturation curve (0.16 -> 1.0 over ~1.1s)
+            // 2. Active press-and-hold → smooth ease-out ink saturation (~1.15s sweet spot) + over-hold bleed (>1.38s)
             if placedStamps[i].isHeld {
                 placedStamps[i].holdDuration += dt
                 let transfer = Self.inkTransfer(forHoldDuration: placedStamps[i].holdDuration)
+                let overleak = Self.overleakAmount(forHoldDuration: placedStamps[i].holdDuration)
                 placedStamps[i].inkTransfer = transfer
-                placedStamps[i].wetness = placedStamps[i].peakWetness * Self.wetnessScale(forTransfer: transfer)
-                if !placedStamps[i].notifiedSaturation && placedStamps[i].holdDuration >= 0.65 {
+                placedStamps[i].wetness = min(1.0, placedStamps[i].peakWetness * Self.wetnessScale(forTransfer: transfer) + overleak * 0.18)
+                if !placedStamps[i].notifiedSaturation && placedStamps[i].holdDuration >= 1.15 {
                     placedStamps[i].notifiedSaturation = true
                     onStampSaturated?()
                 }
                 animating = true
             } else {
-                // 3. Post-lift ~2.2s glossy-to-matte drying settle (all inks — dye & metallic pigment — dry smoothly!)
+                // 3. Post-lift glossy-to-matte drying settle (over-soaked stamps puddle more ink and dry slower!)
                 placedStamps[i].postLiftAge += dt
                 if placedStamps[i].wetness > 0.015 {
+                    let overleak = Self.overleakAmount(forHoldDuration: placedStamps[i].holdDuration)
+                    let dryRate: Float = 1.15 - 0.42 * overleak
                     // Subtle residual dampness only if user explicitly pins Ink Wetness slider near 1.0
                     let floorWet = max(0.0, (wetnessSlider.value - 0.92) * 2.5)
-                    let targetW = max(floorWet, placedStamps[i].peakWetness * expf(-placedStamps[i].postLiftAge * 1.15))
+                    let targetW = max(floorWet, placedStamps[i].peakWetness * expf(-placedStamps[i].postLiftAge * dryRate))
                     if abs(placedStamps[i].wetness - targetW) > 0.002 || placedStamps[i].postLiftAge < 2.2 {
                         placedStamps[i].wetness = reduceMotion ? floorWet : targetW
                         if !reduceMotion { animating = true }
@@ -587,7 +598,7 @@ public final class StampStudioBlueprint {
             }
         }
 
-        // 4. Smooth tilt interpolation (gyro or pointer parallax + optional gentle auto-shimmer)
+        // 4. Smooth tilt interpolation (gyro or gentle cursor parallax + optional subtle auto-shimmer)
         let hasFoilOrWet = placedStamps.contains { $0.finish.isFoil || $0.wetness > 0.05 }
         if autoShimmer && !isExternalGyroActive && !isHoveringStage && !reduceMotion && hasFoilOrWet {
             elapsedTime += dt
@@ -600,7 +611,7 @@ public final class StampStudioBlueprint {
             elapsedTime += dt * 0.25
         }
 
-        let lerpRate = min(1.0, dt * 11.0)
+        let lerpRate = min(1.0, dt * (isExternalGyroActive ? 11.0 : 5.5))
         let diff = targetTilt - currentTilt
         if length(diff) > 0.0018 {
             currentTilt += diff * lerpRate
@@ -718,9 +729,9 @@ public final class StampStudioBlueprint {
                 hint = String(format: "Tap dry · Hold to soak · Gyro %.2f, %.2f", currentTilt.x, currentTilt.y)
             }
         } else if isCompact {
-            hint = "Tap light for dry ink · Hold to soak · Tilt for sheen"
+            hint = "Tap dry · Hold to soak · Over-hold bleeds · Tilt for sheen"
         } else {
-            hint = "Tap light for dry ink · Hold to soak · Move cursor for sheen"
+            hint = "Tap dry · Hold to soak · Over-hold bleeds · Move cursor for sheen"
         }
         let hw = min(stageRect.width - 24, CGFloat(ctx.measureWidth(hint, role: .medium, sizePt: isCompact ? 9.5 : 10.5)) + 20)
         if stageRect.height > 150 && hw > 60 {
@@ -2095,6 +2106,8 @@ public final class StampStudioBlueprint {
             float press = clamp(st.meta0.z, 0.0, 1.0);
             float isHeld = st.meta2.x;
             float postLiftAge = st.meta2.y;
+            float holdDuration = st.meta2.z;
+            float overleak = smoothstep(1.38, 2.53, holdDuration);
             float impactScale = mix(1.09, 1.0, press) * (isHeld > 0.5 ? 0.985 : 1.0);
             float2 scaledPt = deltaPt / (radiusPt * impactScale);
 
@@ -2184,13 +2197,36 @@ public final class StampStudioBlueprint {
             float contactStrength = mix(dryContactMap * (0.72 + 0.42 * padJitter), 1.04, uniformity);
 
             // UNIFIED WET-INK PHYSICAL TRANSFER FOR BOTH DYE INKS AND METALLIC/SHIMMER INKS:
-            // 1. Permeability-guided capillary seepage (dry quick taps don't bleed; wet full holds bloom into fibers!)
+            // 1. Over-hold hand-slip micro-smudge + permeability-guided capillary seepage
+            //    (dry quick taps don't bleed; sweet-spot holds stay crisp; holding >1.38s floods fine cutouts,
+            //    smudges edges slightly, and wicks ragged ink puddles into the paper fibers!)
+            float blotchNoise = _zkFBM(local * 3.1 + float2(seed * 2.1, -seed * 3.4));
+            float wickNoise = _zkFBM(local * 7.6 + float2(-seed * 4.9, seed * 1.8));
+            float overPuddle = overleak * smoothstep(0.28, 0.78, blotchNoise);
+            if (overleak > 0.005) {
+                float2 slipDir = float2(cos(pressAngle + 0.85), sin(pressAngle + 0.85));
+                float slipMag = overleak * (0.022 + 0.018 * padJitter);
+                float2 smUV = clamp((local - slipDir * slipMag) * 0.5 + 0.5, float2(0.004), float2(0.996));
+                float4 smSample = atlasTex.sample(sAtlas, (tileOrigin + smUV) / float2(3.0, 2.0));
+                mask = max(mask, smSample.r * overleak * 0.74);
+                bleed = max(bleed, smSample.g * (0.72 + 0.28 * overleak));
+                erodedCore = max(erodedCore, smSample.b * overleak * 0.55);
+            }
+
             float settleProg = (isHeld > 0.5) ? (0.40 * press) : (0.40 + 0.60 * (1.0 - exp(-postLiftAge * 1.65)));
             float bleedScale = smoothstep(0.22, 0.80, fullness);
-            float seepRadius = press * bleedScale * (0.04 + 0.13 * fullness + 0.10 * settleProg * (0.45 + 0.55 * wetness));
-            float permBias = (paperPerm - 0.5) * 0.28 * (0.40 + 0.60 * settleProg) * bleedScale;
-            float capillarySeep = smoothstep(0.58 - seepRadius, 0.84 - seepRadius * 0.38, bleed + permBias);
-            float inkField = max(mask, capillarySeep * bleedScale * (0.56 + 0.32 * fullness));
+            // Gate capillary overleak strictly to the Gaussian ink halo (`bleed > 0`) so ragged tendrils
+            // wick naturally outward from inked strokes without ever spawning detached blotches at tile corners!
+            float haloGate = smoothstep(0.02, 0.24, bleed);
+            float overleakSeep = overleak * haloGate * (0.22 + 0.14 * blotchNoise);
+            float seepRadius = press * bleedScale * (0.04 + 0.13 * fullness + 0.10 * settleProg * (0.45 + 0.55 * wetness)) + overleakSeep;
+            float permBias = haloGate * (
+                (paperPerm - 0.5) * (0.28 + 0.22 * overleak) * (0.40 + 0.60 * settleProg) * bleedScale
+                + (blotchNoise - 0.44) * 0.20 * overleak
+                + (wickNoise - 0.50) * 0.12 * overleak
+            );
+            float capillarySeep = smoothstep(0.58 - seepRadius, 0.84 - seepRadius * 0.44, bleed + permBias) * haloGate;
+            float inkField = max(mask, capillarySeep * bleedScale * (0.56 + 0.32 * fullness + 0.30 * overleak));
             if (inkField <= 0.008) {
                 continue;
             }
@@ -2198,11 +2234,11 @@ public final class StampStudioBlueprint {
             // 2. Dry-tap dropout vs full-hold uniform transfer:
             // On tiny light taps (`uniformity` ~ 0), threshold is high & dropoutWeight = 1.0 so un-inked
             // areas drop cleanly to 0.0 bare paper; on full holds, coverage locks in richly & evenly!
-            float transferDrive = saturate(contactStrength * (0.30 + 0.90 * fullness));
+            float transferDrive = saturate(contactStrength * (0.30 + 0.90 * fullness) + overleak * 0.25);
             float voidThresh = mix(0.76, 0.04, transferDrive);
             float grainSignal = highFreqTooth * 0.44 + paperHeight * 0.24 + midFreqPadGrain * 0.22 + mask * 0.20;
             float toothTransfer = smoothstep(voidThresh, voidThresh + mix(0.18, 0.28, uniformity), grainSignal);
-            float dropoutWeight = mix(1.0, 0.30, uniformity);
+            float dropoutWeight = mix(1.0, 0.30 * (1.0 - 0.70 * overleak), uniformity);
             float inkCov = saturate(inkField * mix(1.0, toothTransfer, dropoutWeight) * appear);
             if (inkCov <= 0.005) {
                 continue;
@@ -2210,15 +2246,15 @@ public final class StampStudioBlueprint {
 
             // 3. Eroded Inner-Edge Wet Pooling ("rubber-lip coffee ring") & Paper Valley Granulation
             float innerEdgePool = saturate((mask - erodedCore * 0.92) * 1.75);
-            float seepRim = saturate((capillarySeep - mask) * 1.65) * settleProg * bleedScale;
+            float seepRim = saturate((capillarySeep - mask) * 1.65) * max(settleProg * bleedScale, overleak * 0.85);
             float dryFrac = 1.0 - wetness;
             float gran = mix(1.0, granValleys, 0.24 + 0.76 * dryFrac);
 
             if (finishKind < 0.5) {
                 // === BRANCH A: KUBELKA-MUNK DYE / PIGMENT WET INK ===
-                float pigmentStrength = mix(0.26, 1.56, pow(fullness, 0.85));
+                float pigmentStrength = mix(0.26, 1.56, pow(fullness, 0.85)) * (1.0 + overleak * (0.32 + 0.78 * overPuddle));
                 float pigmentLoad = inkCov * pigmentStrength * gran * mottleFactor
-                                  * (1.0 + innerEdgePool * mix(0.18, 1.42, fullness) + seepRim * 0.42);
+                                  * (1.0 + innerEdgePool * mix(0.18, 1.42, fullness) + seepRim * (0.42 + 0.65 * overleak));
 
                 float3 baseKS = _zkPigmentToKS(st.colorRGBA.rgb);
                 float3 ks = baseKS * pigmentLoad;
@@ -2316,9 +2352,10 @@ public final class StampStudioBlueprint {
                     metalCol += flakePrism * sparkle * 1.50 * sheenStrength;
                 }
 
-                // Integrate metallic ink into paper grain, rubber-lip pooling (darker concentrated edges!) & wet meniscus gloss!
+                // Integrate metallic ink into paper grain, rubber-lip pooling (darker concentrated edges!), over-hold binder bleed & wet meniscus gloss!
                 float edgeDarken = mix(1.0, isTicket ? 0.70 : 0.82, innerEdgePool * mix(0.25, 0.85, fullness));
-                metalCol *= mix(0.88, 1.06, paperRelief) * edgeDarken * mottleFactor;
+                float binderBleed = saturate(seepRim * 0.95 + overPuddle * 0.55) * overleak;
+                metalCol *= mix(0.88, 1.06, paperRelief) * edgeDarken * mottleFactor * (1.0 - binderBleed * 0.34);
                 if (wetness > 0.01) {
                     float wetVis = smoothstep(0.02, 0.70, wetness * inkCov);
                     // Fresh wet metallic ink looks deeper & richer with a glossy liquid meniscus dome
