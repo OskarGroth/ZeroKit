@@ -738,11 +738,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     self.consecutiveCommandBufferErrors += 1
                     self.requestRender(immediateWake: true)
                 } else {
-                    // Retry budget exhausted for this unrendered submission: cancel any active drag/scroll/menu
+                    // Retry budget exhausted for this unrendered submission: cancel any active drag/scroll/menu/IME
                     // and suspend raw interaction until a subsequent live GPU frame completes, so neither stranded
                     // gestures nor stale controller geometry from the failed frame can mutate state.
                     self.dismissContextMenu(animated: false)
                     self.cancelActivePointerAndScrollTracking(for: self.controller)
+                    self.discardIMEIfNeeded(for: self.controller)
                     self.hoveredElementID = nil
                     self.lastScene = self.lastCompletedScene
                     self.interactionSuspendedByGPUFailure = true
@@ -970,7 +971,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             textInput.discardMarkedText()
             inputContext?.discardMarkedText()
         } else if targetController?.readActiveTextEditor()?.hasMarkedText == true {
-            targetController?.mutateActiveTextEditor { $0.unmarkText() }
+            targetController?.mutateActiveTextEditor { $0.setMarkedText("", selectedRangeRelative: 0..<0) }
             inputContext?.discardMarkedText()
         }
     }
