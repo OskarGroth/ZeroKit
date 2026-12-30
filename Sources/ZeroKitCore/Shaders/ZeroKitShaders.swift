@@ -411,7 +411,7 @@ inline float4 zkSanitize4(float4 v, float4 fallback = float4(0.0, 0.0, 0.0, 1.0)
 // Clamped programmable vibrant blend for `.rgba16Float` EDR drawables (Apple Silicon TBDR tile-memory readback):
 // Fixed-function Metal `.add` / `.reverseSubtract` never clamps on float targets, causing Dark Mode `.plusLighter`
 // vibrant text/icons on glass to blow past 1.0 into HDR (`1.30–1.60`) and Light Mode `.plusDarker` to go negative.
-// Matches CoreAnimation `vibrantColorMatrix` (`inputClamp = 1`): strictly clamps vibrant ink to `[0, 1]` while
+// Matches Apple's vibrant color matrix (`inputClamp = 1`): strictly clamps vibrant ink to `[0, 1]` while
 // preserving any pre-existing underlying HDR rim (`> 1.0`) smoothly at anti-aliased glyph edges (`a -> 0`).
 inline float4 zkClampedVibrantBlend(float4 src, float4 dst, bool isDarker) {
     float a = saturate(src.a);
@@ -642,7 +642,7 @@ fragment float4 blitFragment(
 
 // High-precision Abramowitz & Stegun 7.1.26 complementary error function (|err| < 1.5e-7).
 // Exact analytical 1D Gaussian CDF matching macOS 26/27 AppKit NSScrollPocket PocketMask
-// (solid step rect blurred with CAFilter gaussianBlur inputRadius = 20pt).
+// (solid step rect blurred with Gaussian blur inputRadius = 20pt).
 inline float approxErfc(float x) {
     float ax = abs(x);
     float t = 1.0 / (1.0 + 0.3275911 * ax);
@@ -1056,7 +1056,7 @@ inline float4 evaluateMode1LiquidGlass(
         float lodInner = appleBlurRadiusToLod(effBlurR);
         float2 refrUV = clamp(in.sampleUV + innerDisp * dispDir, minUV, maxUV);
 
-        // Sample the downsampled blur pyramid (`glassMipTex`, matching Apple's `@scale = 0.25/0.5` CABackdropLayer)
+        // Sample the downsampled blur pyramid (`glassMipTex`, matching Apple's `@scale = 0.25/0.5` backdrop blur pyramid)
         float4 baseRaw = glassMipTex.sample(sMip, refrUV, level(in.params2.x > 0.5 ? max(lodInner, 2.0) : lodInner));
         float3 baseRGB = baseRaw.rgb + ambientBgRGB * (1.0 - saturate(baseRaw.a));
         float3 bfRGB = bfAvg.rgb + ambientBgRGB * (1.0 - saturate(bfAvg.a));
@@ -1880,9 +1880,9 @@ inline float3 applyMaterialBlend(float3 dst, float4 src, float modeF) {
     if (a <= 0.0005) return dst;
     float3 s = saturate(src.rgb);
     int bm = int(modeF + 0.5);
-    if (bm == 1) { // plusLighter (kCAFilterPlusL)
+    if (bm == 1) { // plusLighter additive vibrancy
         return saturate(dst + s * a);
-    } else if (bm == 2) { // plusDarker (kCAFilterPlusD)
+    } else if (bm == 2) { // plusDarker subtractive vibrancy
         return saturate(dst - (float3(1.0) - s) * a);
     } else if (bm == 3) { // colorDodge
         float3 dodged = select(min(float3(1.0), dst / max(float3(1.0) - s, float3(1e-4))), float3(1.0), s >= float3(0.9999));
@@ -2001,7 +2001,7 @@ inline float4 evaluateUISurfaceCore(
             col = (bgAlpha > 1e-4) ? saturate(bRaw.rgb / bgAlpha) : float3(0.0);
         }
 
-        // Backdrop saturation + brightness (matching CAFilter colorSaturate + colorBrightness)
+        // Backdrop saturation + brightness (matching native colorSaturate + colorBrightness)
         float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
         col = saturate(mix(float3(luma), col, saturation) + float3(brightness));
 
@@ -2588,7 +2588,7 @@ inline float4 evaluateUISurfaceCore(
     }
 
     // Mode 8: Live-Reversed macOS 27.2 Window & Sidebar Materials (empirically calibrated 1:1 against macOS 27.2 WindowServer!)
-    //   params2.y == 0: NSGlassEffectView Sidebar (blur=10, innerRefr=-60/20, outerRefr=0, bleed=0, kfh=0,
+    //   params2.y == 0: macOS 27.2 Glass Sidebar (blur=10, innerRefr=-60/20, outerRefr=0, bleed=0, kfh=0,
     //                   Dark: White=0.50, Black=0.10, Sat=0.60 + 10% CAChameleon; Light: White=1.03, Black=0.40, Sat=1.20, Fill=(1,1,1,0.20), MaxLuma=0.85 + 5% CAChameleon)
     //   params2.y == 1: CUIWindowFrameLayer windowBackground (#1E1E1E + 10% CAChameleon dark / #FFFFFF + 2% light)
     //   params2.y == 2: NSVisualEffectView.underWindowBackground / .sidebar (blur=30, sat=2.4, Dark: #282828@0.80 + max(0.140) + 5% Chameleon)
@@ -2634,7 +2634,7 @@ inline float4 evaluateUISurfaceCore(
             float dither = (interleavedGradientNoise(in.position.xy) - 0.5) / 255.0;
             return float4(saturate(scrimRGB + dither), coverage * mask * opacity);
         } else if (variant < 0.5) {
-            // Variant 0: EXACT macOS 27.2 NSGlassEffectView Sidebar (White=0.50, Black=0.10, Sat=0.60, Blur=10, OuterRefr=0, Bleed=0!)
+            // Variant 0: EXACT macOS 27.2 Glass Sidebar (White=0.50, Black=0.10, Sat=0.60, Blur=10, OuterRefr=0, Bleed=0!)
             float negD = max(-dPt, 0.0);
             float innerDisp = appleRefractionOffset(negD, 1.0 / 20.0, -60.0 * saturate(glassStrength));
             float2 dispDir = nrm * backing * in.invRes;
@@ -2984,7 +2984,7 @@ inline float4 evaluateUISurfaceCore(
             float rsBand = saturate(appleApproxErfcHalf(rd0 * 0.7071) - appleApproxErfcHalf((rd0 + 0.8) * 0.7071));
             col *= (1.0 - 0.06 * rsBand);
 
-            // Step 7: @2 CASDFKeyFillHighlightEffect + vibrantColorMatrix + meniscus catch-light
+            // Step 7: @2 SDF key-fill highlight + vibrant color matrix + meniscus catch-light
             float ndotl = -nrm.y;
             float tS = saturate(negD / 1.0);
             float fS = (tS < 1.0) ? (0.25 + 0.75 * (1.0 - tS)) : 0.0;

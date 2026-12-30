@@ -203,8 +203,8 @@ public final class ZipperDiffLab {
         var splitRightY: Float = 12
         var unifiedY: Float = 12
 
-        let delBg = SIMD4<Float>(0.92, 0.24, 0.30, ctx.isLightMode ? 0.14 : 0.22)
-        let insBg = SIMD4<Float>(0.18, 0.78, 0.44, ctx.isLightMode ? 0.14 : 0.22)
+        let delBg = SIMD4<Float>(0.92, 0.24, 0.30, ctx.palette.isLight ? 0.14 : 0.22)
+        let insBg = SIMD4<Float>(0.18, 0.78, 0.44, ctx.palette.isLight ? 0.14 : 0.22)
         let insRim = SIMD4<Float>(0.26, 0.88, 0.54, 0.90)
 
         let gutterRect = CGRect(x: leftPane.maxX, y: codeClip.minY, width: max(0, rightPane.minX - leftPane.maxX), height: codeClip.height)

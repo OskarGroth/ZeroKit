@@ -639,7 +639,7 @@ public final class StampStudioBlueprint {
         case .obsidianCard: fallbackBg = SIMD4(0.08, 0.09, 0.13, 1.0)
         case .photoMemory: fallbackBg = SIMD4(0.11, 0.13, 0.18, 1.0)
         }
-        ctx.addSoftShadow(stageRectPt, radiusPt: stageCornerRadiusPt, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .cards)
+        ctx.addSoftShadow(stageRectPt, radiusPt: stageCornerRadiusPt, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, pal.isLight ? 0.12 : 0.34), layer: .cards)
         ctx.addRect(stageRectPt, radiusPt: stageCornerRadiusPt, fill: fallbackBg, border: pal.border, borderWidthPt: 0.75, layer: .cards)
         ctx.registerHit(HitRegion(
             id: "stamp_stage_canvas",
@@ -1192,11 +1192,7 @@ public final class StampStudioBlueprint {
     private static func makeFallbackPhotoTexture(device: MTLDevice) -> MTLTexture? {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 2, height: 2, mipmapped: false)
         desc.usage = [.shaderRead]
-        #if os(macOS)
-        desc.storageMode = .managed
-        #else
-        desc.storageMode = .shared
-        #endif
+        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
         guard let tex = device.makeTexture(descriptor: desc) else { return nil }
         let px: [UInt8] = [
             36, 46, 72, 255,  48, 60, 88, 255,

@@ -172,17 +172,17 @@ extension Lab12TimeMachineDesktop {
             let morphRad = Float(5.5 * (1.0 - t26) + 16.5 * t26) * Float(uiScale)
             if t26 > 0.02 {
                 ctx.withLockedModernChrome {
-                    ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.18 : 0.38), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
+                    ctx.addSoftShadow(morphR, radiusPt: morphRad, sigmaPt: 16, offsetYPt: 6, color: SIMD4(0, 0, 0, ctx.hostIsLightMode ? 0.18 : 0.38), opacity: t26 * dockVis, clipPt: deskR, layer: .overlay)
                 }
             }
             ctx.withLockedModernChrome {
                 if t26 >= 0.995 {
                     ctx.addLiquidGlass(morphR, radiusPt: morphRad, opacity: dockVis, clipPt: deskR, layer: .overlay)
                 } else {
-                    let tint = ctx.isLightMode
+                    let tint = ctx.hostIsLightMode
                         ? SIMD4<Float>(0.94, 0.95, 0.97, 0.68 * (1.0 - t26))
                         : SIMD4<Float>(0.118, 0.125, 0.145, 0.58 * (1.0 - t26))
-                    let bordA14: Float = ctx.isLightMode ? 0.65 : 0.22
+                    let bordA14: Float = ctx.hostIsLightMode ? 0.65 : 0.22
                     let bord = SIMD4<Float>(1, 1, 1, bordA14 * (1.0 - t26) + 0.16 * t26)
                     ctx.addLiquidGlass(morphR, radiusPt: morphRad, tint: tint, border: bord, borderWidthPt: 0.75, opacity: dockVis, clipPt: deskR, layer: .overlay)
                 }
@@ -205,8 +205,8 @@ extension Lab12TimeMachineDesktop {
                     let divCol: SIMD4<Float> = (d01 > 0.5)
                         ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW)
                         : ((d14 > 0.5)
-                            ? (ctx.isLightMode ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW) : SIMD4<Float>(1, 1, 1, 0.24 * straightW))
-                            : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW)))
+                            ? (ctx.hostIsLightMode ? SIMD4<Float>(0.24, 0.26, 0.30, 0.48 * straightW) : SIMD4<Float>(1, 1, 1, 0.24 * straightW))
+                            : (ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.20 * straightW) : SIMD4<Float>(1, 1, 1, 0.26 * straightW)))
                     ctx.addRect(CGRect(x: divX, y: dockR.minY + 9 * uiScale, width: 1.0, height: dockH - 18 * uiScale), fill: divCol, clipPt: deskR, layer: .overlay, bypassStyleTransform: true)
                 }
                 let crossW = d07 * dockVis
@@ -286,7 +286,7 @@ extension Lab12TimeMachineDesktop {
                     let tDot26 = d26 / max(0.001, dDot)
                     let dotSz = (3.6 * (1.0 - tDot26) + 3.4 * tDot26) * Float(uiScale)
                     let dotOffY = (5.6 * (1.0 - tDot26) + 6.4 * tDot26) * Float(uiScale)
-                    let yosDotCol = ctx.isLightMode
+                    let yosDotCol = ctx.hostIsLightMode
                         ? SIMD4<Float>(0.10, 0.11, 0.14, 0.88)
                         : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
                     let modDotCol = SIMD4<Float>(ctx.palette.textPrimary.x, ctx.palette.textPrimary.y, ctx.palette.textPrimary.z, ctx.palette.textPrimary.w * 0.88)

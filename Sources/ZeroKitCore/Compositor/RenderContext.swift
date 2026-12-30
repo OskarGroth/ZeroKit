@@ -9,7 +9,10 @@ public final class RenderContext {
     public let atlas: GlyphAtlas
     public private(set) var viewportPt: CGSize = .zero
     public private(set) var scale: Float = 2.0
-    public private(set) var isLightMode: Bool = false
+    /// Host OS window appearance polarity (macOS NSAppearance / iOS UIUserInterfaceStyle).
+    /// UI components & blocks should use `ctx.palette.isLight` or `ctx.ink(_:on:)` instead so custom themes and eras stay legible.
+    public private(set) var hostIsLightMode: Bool = false
+    private var hasExplicitAdaptiveGlassPolarity: Bool = false
     public var isRTL: Bool = false
     public var isWindowKey: Bool = true
     public var leadingSafeAreaPt: CGFloat = 0
@@ -23,7 +26,7 @@ public final class RenderContext {
     /// (zero Screen Recording permissions) or host backdrop sampling, `nil` when opaque or unavailable.
     public private(set) var behindWindowLuma: Float? = nil
     /// Effective glass polarity resolving live `behindWindowLuma` (with host hysteresis) over the composition gap,
-    /// falling back to `isLightMode` when opaque or unavailable.
+    /// falling back to `palette.isLight` when opaque or unavailable.
     public private(set) var adaptiveGlassIsLight: Bool = false
     /// Optional active modal minimum Z-order (set by host canvas or controller) used to gate automatic focus rings.
     public var activeModalMinZOrder: Int? = nil
@@ -62,7 +65,63 @@ public final class RenderContext {
     /// Resolved keyboard focus ring color (`focusRingColor` override or live system accent).
     @inline(__always)
     public var defaultFocusRingColor: SIMD4<Float> {
-        focusRingColor ?? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.85 : 0.92)
+        focusRingColor ?? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, palette.isLight ? 0.85 : 0.92)
+    }
+
+    /// Resolves an atomic foreground `Ink` (color + vibrancy paired inseparably) for `role` over `surface`.
+    /// Automatically honors `palette.isLight`, `adaptiveGlassIsLight`, `reduceTransparency`, and `increaseContrast`.
+    @inline(__always)
+    public func ink(_ role: InkRole = .primary, on surface: InkSurface = .palette) -> Ink {
+        switch surface {
+        case .palette:
+            switch role {
+            case .primary: return .solid(palette.textPrimary)
+            case .secondary: return .solid(palette.textSecondary)
+            case .muted: return .solid(palette.textMuted)
+            case .accent: return .solid(palette.accent)
+            case .good: return .solid(palette.good)
+            case .warn: return .solid(palette.warn)
+            case .danger: return .solid(palette.danger)
+            }
+        case .glass:
+            if reduceTransparency {
+                return ink(role, on: .palette)
+            }
+            switch role {
+            case .primary: return .glassPrimary(isLight: palette.isLight)
+            case .secondary, .muted: return .glassSecondary(isLight: palette.isLight)
+            case .accent: return .solid(palette.accent)
+            case .good: return .solid(palette.good)
+            case .warn: return .solid(palette.warn)
+            case .danger: return .solid(palette.danger)
+            }
+        case .adaptiveGlass:
+            if reduceTransparency {
+                return ink(role, on: .palette)
+            }
+            switch role {
+            case .primary: return .glassPrimary(isLight: adaptiveGlassIsLight)
+            case .secondary, .muted: return .glassSecondary(isLight: adaptiveGlassIsLight)
+            case .accent: return .solid(palette.accent)
+            case .good: return .solid(palette.good)
+            case .warn: return .solid(palette.warn)
+            case .danger: return .solid(palette.danger)
+            }
+        case .filled(let bg):
+            return .solid(Theme.filledForeground(on: bg, increaseContrast: increaseContrast))
+        }
+    }
+
+    /// Convenience shorthand for `ctx.ink(role, on: .glass)`.
+    @inline(__always)
+    public func glassInk(_ role: InkRole = .primary) -> Ink {
+        ink(role, on: .glass)
+    }
+
+    /// Convenience shorthand for `ctx.ink(role, on: .adaptiveGlass)`.
+    @inline(__always)
+    public func adaptiveGlassInk(_ role: InkRole = .primary) -> Ink {
+        ink(role, on: .adaptiveGlass)
     }
 
     /// Smooth `[0...1]` mid-tone danger-zone boost derived from `behindWindowLuma` (`0` near pure black/white,
@@ -77,14 +136,11 @@ public final class RenderContext {
 
     /// Resolves foreground label/symbol vibrancy across the WindowServer composition gap using live
     /// `behindWindowLuma` (`.plusLighter` over dark backdrops, `.plusDarker` over bright backdrops),
-    /// falling back cleanly to `isLightMode` when opaque.
+    /// falling back cleanly to `palette.isLight` when opaque.
     @inline(__always)
     public func adaptiveGlassVibrancy(primary: Bool = true) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy) {
-        if primary {
-            return GlyphVibrancy.glassPrimary(isLightMode: adaptiveGlassIsLight)
-        } else {
-            return GlyphVibrancy.glassSecondary(isLightMode: adaptiveGlassIsLight)
-        }
+        let resolved = adaptiveGlassInk(primary ? .primary : .secondary)
+        return (resolved.color, resolved.vibrancy)
     }
 
     /// Computes a perceptually interpolated OKLab glass surface tint driven by live `behindWindowLuma`
@@ -95,7 +151,7 @@ public final class RenderContext {
         lightTint: SIMD4<Float> = SIMD4<Float>(0.96, 0.97, 0.99, 0.28),
         midtoneAlphaBoost: Float = 0.12
     ) -> SIMD4<Float> {
-        let t = behindWindowLuma ?? (isLightMode ? 0.85 : 0.15)
+        let t = behindWindowLuma ?? (palette.isLight ? 0.85 : 0.15)
         var out = OKLab.lerpRGBA(darkTint, lightTint, t: t)
         let boost = (midtoneAlphaBoost.isFinite ? max(0, min(0.5, midtoneAlphaBoost)) : 0) * adaptiveMidtoneContrastBoost
         out.w = min(0.95, out.w + boost)
@@ -337,7 +393,7 @@ public final class RenderContext {
         didConfigureScrollEdgeEffect = true
         let clamped = max(0, min(1, intensity))
         guard clamped > 0.002 else { return }
-        let effectiveLight = isLightModeOverride ?? isLightMode
+        let effectiveLight = isLightModeOverride ?? palette.isLight
         // Calibrated to live macOS 27.2 `NSScrollPocket` (`66pt` total height on a `52pt` unified toolbar,
         // `ThinFilmBackgroundReplay` opacity `0.50`, crisp ~14-16pt fade below the toolbar).
         let defaultTint = effectiveLight
@@ -436,7 +492,7 @@ public final class RenderContext {
     ) {
         self.viewportPt = viewportPt
         self.scale = max(1.0, scale)
-        self.isLightMode = isLightMode
+        self.hostIsLightMode = isLightMode
         self.isRTL = isRTL
         self.leadingSafeAreaPt = max(0, leadingSafeAreaPt)
         self.trailingSafeAreaPt = max(0, trailingSafeAreaPt)
@@ -449,6 +505,7 @@ public final class RenderContext {
         self.edrHeadroom = edrHeadroom.isFinite ? max(1.0, edrHeadroom) : 1.0
         let clampedLuma: Float? = behindWindowLuma.flatMap { $0.isFinite ? max(0, min(1, $0)) : nil }
         self.behindWindowLuma = clampedLuma
+        self.hasExplicitAdaptiveGlassPolarity = (adaptiveGlassIsLight != nil)
         if let explicitPolarity = adaptiveGlassIsLight {
             self.adaptiveGlassIsLight = explicitPolarity
         } else if let luma = clampedLuma {
@@ -480,12 +537,15 @@ public final class RenderContext {
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
         let resolvedPalette = theme.resolvePalette(
-            isLight: isLightMode,
+            isLight: hostIsLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
         let shouldApplySysAccent = theme.respectsSystemAccent
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
+        if clampedLuma == nil && !hasExplicitAdaptiveGlassPolarity {
+            self.adaptiveGlassIsLight = self.palette.isLight
+        }
 
         for i in 0..<layerUI.count {
             layerUI[i].removeAll(keepingCapacity: true)
@@ -530,10 +590,10 @@ public final class RenderContext {
             style: .contours,
             intensity: 1.0,
             baseColor: palette.canvasBg,
-            accentA: isLightMode
+            accentA: palette.isLight
                 ? SIMD4<Float>(0.84, 0.89, 0.96, 1.0)
                 : SIMD4<Float>(0.10, 0.22, 0.38, 1.0),
-            accentB: isLightMode
+            accentB: palette.isLight
                 ? SIMD4<Float>(0.90, 0.90, 0.92, 1.0)
                 : SIMD4<Float>(0.16, 0.17, 0.20, 1.0)
         )
@@ -861,7 +921,7 @@ public final class RenderContext {
         centerYPt: CGFloat,
         role: FontRole = .regular,
         sizePt: CGFloat,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         return Float(centerYPt) - atlas.centeredOriginYOffset(role: role, sizePt: eff)
@@ -874,7 +934,7 @@ public final class RenderContext {
         centerYPt: CGFloat,
         role: FontRole = .regular,
         sizePt: CGFloat,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         return Float(centerYPt) - atlas.centeredOriginYOffset(text: text, role: role, sizePt: eff, scale: scale)
@@ -885,7 +945,7 @@ public final class RenderContext {
         centerYPt: CGFloat,
         font descriptor: FontDescriptor,
         sizePt: CGFloat,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         return Float(centerYPt) - atlas.centeredOriginYOffset(descriptor: descriptor, sizePt: eff)
@@ -897,7 +957,7 @@ public final class RenderContext {
         centerYPt: CGFloat,
         font descriptor: FontDescriptor,
         sizePt: CGFloat,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let eff = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
         return Float(centerYPt) - atlas.centeredOriginYOffset(text: text, descriptor: descriptor, sizePt: eff, scale: scale)
@@ -992,7 +1052,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: ringColor,
             params0: SIMD4<Float>((baseR + 2.5) * scale, 2.5 * scale, 0.0, 1.0),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0.0, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0.0, time, scale),
             params2: SIMD4<Float>(1.0, 0.0, 0.0, 1.0)
         )
     }
@@ -1068,22 +1128,25 @@ public final class RenderContext {
 
     private func refreshResolvedPalette(updateBackdropAndClear: Bool) {
         let base = activeStyleTransform?.resolvePalette(
-            isLight: isLightMode,
+            isLight: hostIsLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         ) ?? theme.resolvePalette(
-            isLight: isLightMode,
+            isLight: hostIsLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
         let shouldApplySysAccent = (activeStyleTransform == nil && theme.respectsSystemAccent)
         self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: base) : base
+        if behindWindowLuma == nil && !hasExplicitAdaptiveGlassPolarity {
+            self.adaptiveGlassIsLight = self.palette.isLight
+        }
         if updateBackdropAndClear {
             backdrop.baseColor = palette.canvasBg
             if activeStyleTransform == nil, theme.accentOverride != nil {
                 let acc = palette.accent
                 let bg = palette.canvasBg
-                if isLightMode {
+                if palette.isLight {
                     backdrop.accentA = SIMD4<Float>(
                         bg.x * 0.74 + acc.x * 0.26,
                         bg.y * 0.74 + acc.y * 0.26,
@@ -1141,9 +1204,9 @@ public final class RenderContext {
     /// Resolves text selection highlight styling, delegating to `styleTransform` if active.
     public func textSelectionStyle(isOverlay: Bool = false) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
         if let st = activeStyleTransform {
-            return st.textSelectionStyle(palette: palette, isLightMode: isLightMode, isOverlay: isOverlay)
+            return st.textSelectionStyle(palette: palette, isLightMode: hostIsLightMode, isOverlay: isOverlay)
         }
-        return (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34), 3.0, false)
+        return (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, palette.isLight ? 0.24 : 0.34), 3.0, false)
     }
 
     /// Optional host callback invoked immediately before `finishScene()` finalizes the immutable `RenderScene`.
@@ -1214,7 +1277,7 @@ public final class RenderContext {
         var backdropGPU = BackdropUniformsGPU()
         backdropGPU.resolution = SIMD2<Float>(Float(viewportPt.width) * scale, Float(viewportPt.height) * scale)
         backdropGPU.time = time
-        backdropGPU.lightMode = isLightMode ? 1.0 : 0.0
+        backdropGPU.lightMode = palette.isLight ? 1.0 : 0.0
         backdropGPU.style = backdrop.style.rawValue
         backdropGPU.intensity = backdrop.intensity
         backdropGPU.pad0 = backdropAuxParams.x
@@ -1225,7 +1288,9 @@ public final class RenderContext {
         return RenderScene(
             viewportPt: viewportPt,
             scale: scale,
-            isLightMode: isLightMode,
+            isLightMode: palette.isLight,
+            hostIsLightMode: hostIsLightMode,
+            hasStyleTransform: activeStyleTransform != nil,
             styleAuxParams: styleTransform?.shaderAuxParams ?? .zero,
             allowFastSolidUIPath: (activeStyleTransform == nil),
             backdropConfig: backdrop,
@@ -1528,11 +1593,11 @@ public final class RenderContext {
         self.increaseContrast = increaseContrast
         self.reduceTransparency = reduceTransparency
         let basePalette = activeStyleTransform?.resolvePalette(
-            isLight: isLightMode,
+            isLight: hostIsLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         ) ?? theme.resolvePalette(
-            isLight: isLightMode,
+            isLight: hostIsLightMode,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
@@ -2136,8 +2201,8 @@ public final class RenderContext {
         let skipTransform = bypassStyleTransform || styleTransformSuspended
         let st = skipTransform ? nil : styleTransform
         let effRadius = st?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
-        let effFill = st?.transformFill(fill, isLightMode: isLightMode, rectPt: rectPt) ?? fill
-        let effFillBottom = fillBottom.map { st?.transformFill($0, isLightMode: isLightMode, rectPt: rectPt) ?? $0 }
+        let effFill = st?.transformFill(fill, isLightMode: hostIsLightMode, rectPt: rectPt) ?? fill
+        let effFillBottom = fillBottom.map { st?.transformFill($0, isLightMode: hostIsLightMode, rectPt: rectPt) ?? $0 }
         let borderAdj = st?.transformRectBorder(border, borderWidthPt: borderWidthPt, fill: fill, rectPt: rectPt)
             ?? (border: border, borderWidthPt: borderWidthPt)
         let inst = UIInstanceGPU(
@@ -2147,7 +2212,7 @@ public final class RenderContext {
             fillColorBottom: effFillBottom ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: borderAdj.border,
             params0: SIMD4<Float>(effRadius * scale, borderAdj.borderWidthPt * scale, 0.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, gradientAxis, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, gradientAxis, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, materialTag, skipTransform ? 1.0 : 0.0, materialStrength),
             params3: SIMD4<Float>(0, 0, 0, Float(vibrancy.rawValue))
         )
@@ -2167,11 +2232,12 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
+        let isLight = palette.isLight
         if reduceTransparency {
-            let opaqueFill = isLightMode
+            let opaqueFill = isLight
                 ? SIMD4<Float>(1.0, 1.0, 1.0, 0.96)
                 : SIMD4<Float>(0.22, 0.22, 0.24, 0.96)
-            let borderCol = isLightMode
+            let borderCol = isLight
                 ? SIMD4<Float>(0.0, 0.0, 0.0, 0.35)
                 : SIMD4<Float>(1.0, 1.0, 1.0, 0.45)
             addRect(rectPt, radiusPt: radiusPt, fill: opaqueFill, border: borderCol, borderWidthPt: 1.0, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
@@ -2186,7 +2252,7 @@ public final class RenderContext {
             fillColor: tint,
             borderColor: .zero,
             params0: SIMD4<Float>(radiusPt * scale, 0, 7.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, time, scale),
+            params1: SIMD4<Float>(isLight ? 1.0 : 0.0, strength, time, scale),
             params2: SIMD4<Float>(increaseContrast ? 1.0 : 0.0, 0, 0, 0)
         )
         appendUI(inst, layer: targetLayer)
@@ -2210,7 +2276,8 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
-        let effectiveLight = (lightModeOverride ?? (isLightMode ? 1.0 : 0.0)) > 0.5
+        let defaultLight = palette.isLight
+        let effectiveLight = (lightModeOverride ?? (defaultLight ? 1.0 : 0.0)) > 0.5
         if reduceTransparency {
             // System Reduce Transparency accessibility preference: crisp opaque surface + clear border
             let baseFill: SIMD4<Float> = effectiveLight
@@ -2226,7 +2293,7 @@ public final class RenderContext {
                     max(baseFill.w, a)
                 )
             } else {
-                resolvedFill = (effectiveLight == isLightMode) ? palette.surfaceElevated : baseFill
+                resolvedFill = (effectiveLight == defaultLight) ? palette.surfaceElevated : baseFill
             }
             addRect(
                 rectPt,
@@ -2284,7 +2351,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: resolvedBorderColor,
             params0: SIMD4<Float>(effRadius * scale, resolvedBorderWidthPt * scale, 1.0, opacity),
-            params1: SIMD4<Float>(lightModeOverride ?? (isLightMode ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
+            params1: SIMD4<Float>(lightModeOverride ?? (defaultLight ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
             params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor),
             params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, 0.0, 0.0, 0.0)
@@ -2370,7 +2437,7 @@ public final class RenderContext {
             params1: SIMD4<Float>(material.blurRadiusPt, material.saturation, material.brightness, scale),
             params2: SIMD4<Float>(material.refraction, material.noiseGrain, material.luminosityBlend.shaderValue, material.tintBlend.shaderValue),
             params3: material.outerRim,
-            params4: SIMD4<Float>(material.outerRimWidthPt, material.continuousCorners ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0, isLightMode ? 1.0 : 0.0)
+            params4: SIMD4<Float>(material.outerRimWidthPt, material.continuousCorners ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0, palette.isLight ? 1.0 : 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }
@@ -2458,7 +2525,7 @@ public final class RenderContext {
         let n = min(10, shapes.count)
         let rN = min(3, ripples.count)
         lf.meta = SIMD4<Float>(Float(n), max(2.0, smoothKPt), max(0.0, min(1.0, frost)), Float(rN))
-        lf.style = SIMD4<Float>(isLightMode ? 1.0 : 0.0, time, 1.0, 1.0)
+        lf.style = SIMD4<Float>(palette.isLight ? 1.0 : 0.0, time, 1.0, 1.0)
 
         let subOff = SIMD2<Float>(Float(subCanvasOffsetPt.x), Float(subCanvasOffsetPt.y))
         func packShape(_ idx: Int) -> (SIMD4<Float>, SIMD4<Float>) {
@@ -2494,7 +2561,7 @@ public final class RenderContext {
             fillColor: SIMD4<Float>(1, 1, 1, max(0, min(1, frost))),
             borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 10.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(reduceTransparency ? 1.0 : 0.0, Float(fieldIndex), min(16.0, max(0, edrSpecularBoost)), 0),
             params3: .zero,
             params4: .zero
@@ -2553,7 +2620,7 @@ public final class RenderContext {
             fillColor: metaballFrostFill,
             borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 4.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, strength, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, strength, time, scale),
             params2: pA,
             params3: pB,
             params4: p4
@@ -2588,7 +2655,7 @@ public final class RenderContext {
             fillColor: fill,
             borderColor: rim,
             params0: SIMD4<Float>(0, 0, 5.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(nL0, nL1, nR0, nR1)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
@@ -2628,7 +2695,7 @@ public final class RenderContext {
             clipRect: toClipPx(clipPt),
             fillColor: sh.color,
             params0: SIMD4<Float>(sh.radiusPt * scale, 0, 3.0, sh.opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, sh.sigmaPt * scale, 0, scale),
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, sh.sigmaPt * scale, 0, scale),
             params2: SIMD4<Float>(padPt * scale, occluderOpaque ? 1.0 : 0.0, effectiveOccOffsetY * scale, 0)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
@@ -2964,7 +3031,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
-        let col = color ?? (isLightMode
+        let col = color ?? (palette.isLight
             ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
             : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
         let inst = UIInstanceGPU(
@@ -2972,7 +3039,7 @@ public final class RenderContext {
             clipRect: toClipPx(clipPt),
             fillColor: col,
             params0: SIMD4<Float>(0, 0, 6.0, opacity),
-            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, phaseSeconds, scale)
+            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, phaseSeconds, scale)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
@@ -3013,7 +3080,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let effOpacity = opacity * activeOpacity
         guard !text.isEmpty, effOpacity > 0.002 else { return 0 }
@@ -3034,7 +3101,7 @@ public final class RenderContext {
             shaped = atlas.shapeLine(text: fitted, role: role, sizePt: effSizePt, scale: scale, isRTL: effectiveRTL, trackingPt: trackingPt)
         }
         let clipPx = toClipPx(clipPt)
-        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: effSizePt)
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: hostIsLightMode, sizePt: effSizePt)
             ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(effSizePt))
         let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
         let glyphHint = styled.glyphHint
@@ -3173,7 +3240,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         guard !text.isEmpty, maxWidthPt > 8, opacity > 0.005 else { return 0 }
         let effSizePt = effectiveFontSizePt(sizePt, applyTextScale: applyTextScale)
@@ -3233,7 +3300,7 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil,
         vibrancy: GlyphVibrancy = .none,
-        applyTextScale: Bool = false
+        applyTextScale: Bool = true
     ) -> Float {
         let effOpacity = opacity * activeOpacity
         guard !text.isEmpty, effOpacity > 0.002 else { return 0 }
@@ -3248,7 +3315,7 @@ public final class RenderContext {
             trackingPt: trackingPt
         )
         let clipPx = toClipPx(clipPt)
-        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: effSizePt)
+        let styled = activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: hostIsLightMode, sizePt: effSizePt)
             ?? (color: color, vibrancy: vibrancy, glyphHint: -Float(effSizePt))
         let finalColor = SIMD4<Float>(styled.color.x, styled.color.y, styled.color.z, styled.color.w * effOpacity)
         let oxPt = Float(subCanvasOffsetPt.x)
@@ -3375,7 +3442,7 @@ public final class RenderContext {
             let baselineYPx = snapPixels ? floorf((yPt + oyPt + line.baselineYPt) * scale + 0.502) : ((yPt + oyPt + line.baselineYPt) * scale)
             for run in line.runs {
                 let runWorldRect = run.rectPt.offsetBy(dx: CGFloat(xPt), dy: CGFloat(yPt))
-                let styled = activeStyleTransform?.transformGlyph(color: run.color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: run.sizePt)
+                let styled = activeStyleTransform?.transformGlyph(color: run.color, vibrancy: vibrancy, isLightMode: hostIsLightMode, sizePt: run.sizePt)
                     ?? (color: run.color, vibrancy: vibrancy, glyphHint: -Float(run.sizePt))
                 // Pass local `opacity` (NOT `effOpacity`) to `addRect` because `appendUI` applies `activeOpacity` once!
                 if let bg = run.backgroundColor, bg.w > 0.002 {
@@ -3483,7 +3550,7 @@ public final class RenderContext {
         let clipPx = toClipPx(clipPt)
         let styled = isColorSymbol
             ? (color: SIMD4<Float>(1, 1, 1, effOpacity), vibrancy: GlyphVibrancy.none, glyphHint: Float(0))
-            : (activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: isLightMode, sizePt: pointSize)
+            : (activeStyleTransform?.transformGlyph(color: color, vibrancy: vibrancy, isLightMode: hostIsLightMode, sizePt: pointSize)
                 ?? (color: color, vibrancy: vibrancy, glyphHint: 0))
         let finalColor = isColorSymbol
             ? SIMD4<Float>(1, 1, 1, effOpacity)

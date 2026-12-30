@@ -5,7 +5,7 @@
 In Base UI + shadcn/ui terms:
 - **`ZeroKitCore/Behaviors`** = headless primitives & state machines *(Base UI)*
 - **`ZeroKitUI/Components`** = reusable UI controls & window chrome *(shadcn `components/ui`)*
-- **`Sources/ZeroKitBlocks/`** = 16 copy-and-own full-feature screen modules *(shadcn `blocks`, internal target — copied via `zerokit add` / `zerokit init`, NOT exported by `import ZeroKitUI`)*
+- **`Sources/ZeroKitBlocks/`** = 17 copy-and-own full-feature screen modules *(shadcn `blocks`, internal target — copied via `zerokit add` / `zerokit init`, NOT exported by `import ZeroKitUI`)*
 
 Use it either way:
 
@@ -17,7 +17,7 @@ Use it either way:
 - **Reuse canonical primitives instead of hand-rolling controls:** Use `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom`, `MacOSControls.draw*` (including `drawGlassToolbarButton` / `drawGlassToolbarGroup`), `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar.drawPanel`/`drawRow`, `CommandPalette`, and `SplitView`.
 - **Keep `ControlStateStore` stepped for `0 Hz` idle:** Drive spring animations by returning `controls.step(dt: dt)` from `step(dt:viewportPt:now:)`; once settled, `CADisplayLink` pauses automatically at `0 Hz`.
 - **Keep Liquid Glass pure:** Call `ctx.addLiquidGlass(rect, radiusPt:)` with default `tint: nil, border: nil` (macOS 27 analytical specular + outer bevel; `increaseContrast` border is added automatically).
-- **Always pair `.color` + `.vibrancy` on glass:** Whenever drawing text or SF Symbols on Liquid Glass with `GlyphVibrancy.glassPrimary(isLightMode:)` or `.glassSecondary(isLightMode:)`, pass **both** `.color` and `.vibrancy` to `ctx.drawText` / `ctx.drawSymbol` (never pass `.color` with `.none`, or Light Mode `.plusDarker` ink becomes white-on-white).
+- **Use atomic `Ink` and `ctx.palette.isLight` on glass:** Draw text and SF Symbols on Liquid Glass via `ctx.glassInk(.primary)` / `ctx.glassInk(.secondary)` (`ctx.ink(_:on: .glass)`) and `ctx.drawText(..., ink:)` / `ctx.drawLabel(...)`. Never read `ctx.hostIsLightMode` inside components or blocks (`swift run zerokit lint` enforces this).
 - **Blocks are copy-and-own only:** `Sources/ZeroKitBlocks/` is an internal target and is NOT exported by `import ZeroKitUI`. Scaffold via `swift run zerokit init MyApp ./MyApp --block <slug>` or copy via `swift run zerokit add <slug> <DestDir>`.
 
 ## 14 Pure-`ZeroKitCore` Copy-and-Own Components

@@ -24,6 +24,7 @@ public enum ButtonAtom {
         title: String,
         symbol: String? = nil,
         variant: Variant = .secondary,
+        customFill: SIMD4<Float>? = nil,
         cornerRadiusPt: Float? = nil,
         rectPt: CGRect,
         isHovered: Bool = false,
@@ -48,39 +49,36 @@ public enum ButtonAtom {
             return SIMD4<Float>(shifted.x, shifted.y, shifted.z, shifted.w * alphaMul)
         }
 
-        let textColor: SIMD4<Float>
-        var textVibrancy: GlyphVibrancy = .none
+        let labelInk: Ink
         switch variant {
         case .primary:
-            let fill = shift(pal.accent, by: delta)
+            let fill = shift(customFill ?? pal.accent, by: delta)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
-            let ink = Theme.filledForeground(on: fill, increaseContrast: ctx.increaseContrast)
-            textColor = SIMD4<Float>(ink.x, ink.y, ink.z, ink.w * alphaMul)
+            labelInk = ctx.ink(.primary, on: .filled(fill)).withOpacity(alphaMul)
         case .destructive:
-            let fill = shift(pal.danger, by: delta)
+            let fill = shift(customFill ?? pal.danger, by: delta)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
-            let ink = Theme.filledForeground(on: fill, increaseContrast: ctx.increaseContrast)
-            textColor = SIMD4<Float>(ink.x, ink.y, ink.z, ink.w * alphaMul)
+            labelInk = ctx.ink(.primary, on: .filled(fill)).withOpacity(alphaMul)
         case .secondary:
-            let fill = shift(isHovered ? pal.surfaceElevated : pal.surfaceSubtle, by: delta * 0.5)
+            let fill = shift(customFill ?? (isHovered ? pal.surfaceElevated : pal.surfaceSubtle), by: delta * 0.5)
             ctx.addRect(rectPt, radiusPt: radius, fill: fill, border: pal.border, borderWidthPt: 0.75, clipPt: clipPt, layer: targetLayer)
-            textColor = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
+            labelInk = ctx.ink(.primary, on: .palette).withOpacity(alphaMul)
         case .ghost:
             if isHovered || isPressed {
                 let baseA: Float = pal.surfaceSubtle.w < 0.5 ? (isPressed ? 0.14 : 0.08) : (isPressed ? 0.85 : 0.55)
                 let fill = SIMD4<Float>(pal.surfaceSubtle.x, pal.surfaceSubtle.y, pal.surfaceSubtle.z, baseA * alphaMul)
                 ctx.addRect(rectPt, radiusPt: radius, fill: fill, clipPt: clipPt, layer: targetLayer)
             }
-            textColor = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
+            labelInk = ctx.ink(.primary, on: .palette).withOpacity(alphaMul)
         case .glass:
             // Pure canonical Apple Liquid Glass (zero opaque `glassTint` washout, zero flat `glassBorder` stroke).
             let glassStateTint: SIMD4<Float>?
             if isPressed {
-                glassStateTint = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.12)
+                glassStateTint = pal.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.12)
             } else if isHovered {
-                glassStateTint = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
+                glassStateTint = pal.isLight ? SIMD4<Float>(0, 0, 0, 0.04) : SIMD4<Float>(1, 1, 1, 0.06)
             } else {
-                glassStateTint = nil
+                glassStateTint = customFill
             }
             let focusBorder: SIMD4<Float>? = isFocused
                 ? SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.92)
@@ -90,7 +88,7 @@ public enum ButtonAtom {
                 radiusPt: radius,
                 sigmaPt: 8,
                 offsetYPt: 3,
-                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24),
+                color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.08 : 0.24),
                 opacity: alphaMul,
                 occluderOpaque: true,
                 clipPt: clipPt,
@@ -107,9 +105,7 @@ public enum ButtonAtom {
                 clipPt: clipPt,
                 layer: targetLayer
             )
-            let gv = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-            textColor = SIMD4<Float>(gv.color.x, gv.color.y, gv.color.z, gv.color.w * alphaMul)
-            textVibrancy = gv.vibrancy
+            labelInk = ctx.glassInk(.primary).withOpacity(alphaMul)
         }
 
         let fontSize: CGFloat = fontSizePt
@@ -124,11 +120,11 @@ public enum ButtonAtom {
         let startX = max(rectPt.minX + 8, rectPt.midX - totalW * 0.5)
         let btnClip = clipPt.map { $0.intersection(rectPt) } ?? rectPt
         if let sym = symbol, symWidth > 0 {
-            ctx.drawSymbol(sym, centerXPt: Float(startX + symWidth * 0.5), centerYPt: Float(rectPt.midY), pointSize: symPt, role: .semibold, color: textColor, clipPt: btnClip, layer: targetLayer, vibrancy: textVibrancy)
+            ctx.drawSymbol(sym, centerXPt: Float(startX + symWidth * 0.5), centerYPt: Float(rectPt.midY), pointSize: symPt, role: .semibold, ink: labelInk, clipPt: btnClip, layer: targetLayer)
         }
         if !title.isEmpty && availTextW >= 8 {
             let textY = ctx.centeredTextOriginY(text: title, centerYPt: rectPt.midY, role: .medium, sizePt: fontSize, applyTextScale: true)
-            ctx.drawText(title, xPt: Float(startX + iconLeadW), yPt: textY, role: .medium, sizePt: fontSize, color: textColor, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, vibrancy: textVibrancy, applyTextScale: true)
+            ctx.drawText(title, xPt: Float(startX + iconLeadW), yPt: textY, role: .medium, sizePt: fontSize, ink: labelInk, maxWidthPt: availTextW, clipPt: btnClip, layer: targetLayer, applyTextScale: true)
         }
 
         if isFocused && variant != .glass {

@@ -1437,7 +1437,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 isAccent: isActive,
                 isHovered: isHovered,
                 isIOS6: chrome == .ios6,
-                isLightMode: ctx.isLightMode,
+                isLightMode: ctx.hostIsLightMode,
                 fontSizePt: fontSizePt,
                 clipPt: clipPt,
                 layer: layer,
@@ -1448,9 +1448,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         }
         if chrome == .ios7 {
             // Authentic 2014 iOS 7 flat button: separate foreground accent tint from >= 5.8:1 active white-text button fill!
-            let tintFg = ctx.isLightMode ? SIMD4<Float>(0.0, 0.392, 0.859, 1.0) : SIMD4<Float>(0.24, 0.68, 1.0, 1.0)
+            let tintFg = ctx.hostIsLightMode ? SIMD4<Float>(0.0, 0.392, 0.859, 1.0) : SIMD4<Float>(0.24, 0.68, 1.0, 1.0)
             let activeFill = SIMD4<Float>(0.0, 0.365, 0.796, 1.0)
-            let fill = isActive ? activeFill : (ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.94) : SIMD4<Float>(0.13, 0.135, 0.155, 0.94))
+            let fill = isActive ? activeFill : (ctx.hostIsLightMode ? SIMD4<Float>(1, 1, 1, 0.94) : SIMD4<Float>(0.13, 0.135, 0.155, 0.94))
             let fg = isActive ? SIMD4<Float>(1, 1, 1, 1) : tintFg
             let borderCol = isActive ? activeFill : tintFg
             let cr: Float = min(radiusPt, 6.0)
@@ -1479,7 +1479,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 let topFill = isHovered ? SIMD4<Float>(0.02, 0.42, 0.88, 1.0) : SIMD4<Float>(0.0, 0.36, 0.80, 1.0)
                 let botFill = isHovered ? SIMD4<Float>(0.01, 0.35, 0.78, 1.0) : SIMD4<Float>(0.0, 0.31, 0.73, 1.0)
                 let cr = min(radiusPt, Float(rect.height * 0.5))
-                ctx.addSoftShadow(rect, radiusPt: cr, sigmaPt: 8, offsetYPt: 3, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.14 : 0.34), clipPt: clipPt, layer: layer)
+                ctx.addSoftShadow(rect, radiusPt: cr, sigmaPt: 8, offsetYPt: 3, color: SIMD4(0, 0, 0, ctx.hostIsLightMode ? 0.14 : 0.34), clipPt: clipPt, layer: layer)
                 ctx.addRect(rect, radiusPt: cr, fill: topFill, fillBottom: botFill, border: SIMD4(1, 1, 1, 0.22), borderWidthPt: 0.5, continuous: true, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
                 let iconW: Float = symbol != nil ? Float(fontSizePt + 3) : 0
                 let iconGap: Float = (symbol != nil && !label.isEmpty) ? 4.5 : 0
@@ -1579,15 +1579,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if chrome == .iphoneOS1 || chrome == .ios6 {
             for (idx, seg) in segments.enumerated() {
                 let r = rects[idx].insetBy(dx: 1.25, dy: 0)
-                drawGlossyBarButton(ctx: ctx, id: seg.id, rect: r, label: seg.label, symbol: nil, isAccent: idx == selectedIndex, isHovered: pressedID == seg.id, isIOS6: chrome == .ios6, isLightMode: ctx.isLightMode, fontSizePt: fontPt, layer: layer, zOrder: zOrder)
+                drawGlossyBarButton(ctx: ctx, id: seg.id, rect: r, label: seg.label, symbol: nil, isAccent: idx == selectedIndex, isHovered: pressedID == seg.id, isIOS6: chrome == .ios6, isLightMode: ctx.hostIsLightMode, fontSizePt: fontPt, layer: layer, zOrder: zOrder)
             }
             return
         }
 
         if chrome == .ios7 {
-            let tintFg = ctx.isLightMode ? SIMD4<Float>(0.0, 0.392, 0.859, 1.0) : SIMD4<Float>(0.24, 0.68, 1.0, 1.0)
+            let tintFg = ctx.hostIsLightMode ? SIMD4<Float>(0.0, 0.392, 0.859, 1.0) : SIMD4<Float>(0.24, 0.68, 1.0, 1.0)
             let activeFill = SIMD4<Float>(0.0, 0.365, 0.796, 1.0)
-            let bgFill = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.94) : SIMD4<Float>(0.12, 0.125, 0.145, 0.94)
+            let bgFill = ctx.hostIsLightMode ? SIMD4<Float>(1, 1, 1, 0.94) : SIMD4<Float>(0.12, 0.125, 0.145, 0.94)
             ctx.addRect(rect, radiusPt: 6.0, fill: bgFill, border: tintFg, borderWidthPt: 1.0, layer: layer, bypassStyleTransform: true)
             for (idx, seg) in segments.enumerated() {
                 let r = rects[idx]
@@ -1628,14 +1628,14 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
 
         // 2026 Liquid Glass floating segmented capsule (calibrated >= 5:1 active-pill vs track contrast in BOTH Dark & Light!)
         let cr = Float(rect.height * 0.5)
-        let trackFill = ctx.isLightMode ? SIMD4<Float>(0.88, 0.89, 0.92, 0.94) : SIMD4<Float>(0.11, 0.12, 0.145, 0.96)
-        let trackBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.18)
+        let trackFill = ctx.hostIsLightMode ? SIMD4<Float>(0.88, 0.89, 0.92, 0.94) : SIMD4<Float>(0.11, 0.12, 0.145, 0.96)
+        let trackBord = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.14) : SIMD4<Float>(1, 1, 1, 0.18)
         ctx.addRect(rect, radiusPt: cr, fill: trackFill, border: trackBord, borderWidthPt: 0.75, continuous: true, layer: layer, bypassStyleTransform: true)
         for (idx, seg) in segments.enumerated() {
             let r = rects[idx].insetBy(dx: 2, dy: 2)
             let isSel = (idx == selectedIndex)
             if isSel {
-                if ctx.isLightMode {
+                if ctx.hostIsLightMode {
                     // Accessible sapphire pill (~5.1:1 vs light track, ~6.4:1 white text contrast!)
                     ctx.addSoftShadow(r, radiusPt: Float(r.height * 0.5), sigmaPt: 4, offsetYPt: 1.5, color: SIMD4(0, 0, 0, 0.14), layer: layer)
                     ctx.addRect(r, radiusPt: Float(r.height * 0.5), fill: SIMD4(0.0, 0.36, 0.80, 1.0), fillBottom: SIMD4(0.0, 0.30, 0.72, 1.0), border: SIMD4(1, 1, 1, 0.22), borderWidthPt: 0.5, continuous: true, layer: layer, bypassStyleTransform: true)
@@ -1646,8 +1646,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 }
             }
             let fg: SIMD4<Float> = isSel
-                ? (ctx.isLightMode ? SIMD4(1, 1, 1, 0.99) : SIMD4(0.04, 0.05, 0.08, 0.99))
-                : (ctx.isLightMode ? SIMD4(0.14, 0.16, 0.21, 0.98) : SIMD4(0.84, 0.86, 0.92, 0.98))
+                ? (ctx.hostIsLightMode ? SIMD4(1, 1, 1, 0.99) : SIMD4(0.04, 0.05, 0.08, 0.99))
+                : (ctx.hostIsLightMode ? SIMD4(0.14, 0.16, 0.21, 0.98) : SIMD4(0.84, 0.86, 0.92, 0.98))
             let role: FontRole = isSel ? .semibold : .medium
             let fitted = ctx.atlas.truncateSingleLine(text: seg.label, role: role, sizePt: fontPt, maxWidthPt: max(8, r.width - 4))
             let tw = Float(ctx.atlas.measureWidth(text: fitted, role: role, sizePt: fontPt))
@@ -2280,7 +2280,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let vpY = row2Y + row2H + (isCompactH ? 4 : 6)
         let vp = CGRect(x: lastSafeArea.left, y: vpY, width: max(200, viewport.width - lastSafeArea.left - lastSafeArea.right), height: max(0, rect.maxY - vpY))
         streamViewportRect = vp
-        streamLab.buildCompactMobileScene(ctx: ctx, viewport: vp, theme: Self.streamMobileTheme(eraProgress: effEra, isLightMode: ctx.isLightMode), pressedID: pressedID) { [weak self] c, bid, brect, blbl, bsym, bact, bhov, bfs, brad, bclip, blayer, bz in
+        streamLab.buildCompactMobileScene(ctx: ctx, viewport: vp, theme: Self.streamMobileTheme(eraProgress: effEra, isLightMode: ctx.hostIsLightMode), pressedID: pressedID) { [weak self] c, bid, brect, blbl, bsym, bact, bhov, bfs, brad, bclip, blayer, bz in
             self?.drawEraButton(ctx: c, id: bid, rect: brect, label: blbl, symbol: bsym, isActive: bact, isHovered: bhov, fontSizePt: bfs, radiusPt: brad, modernStyle: bact ? .accent : .glass, clipPt: bclip, layer: blayer, zOrder: bz)
         }
     }
@@ -2414,8 +2414,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         markdownLab.buildCompactMobileScene(
             ctx: ctx,
             viewport: vp,
-            isLightMode: ctx.isLightMode,
-            theme: Self.markdownMobileTheme(eraProgress: effEra, isLightMode: ctx.isLightMode),
+            isLightMode: ctx.hostIsLightMode,
+            theme: Self.markdownMobileTheme(eraProgress: effEra, isLightMode: ctx.hostIsLightMode),
             horizontalSafeInsetLeft: lastSafeArea.left,
             horizontalSafeInsetRight: lastSafeArea.right
         )
@@ -2484,8 +2484,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let cardBorderW: Float
         let bypassCardEra: Bool
         if isModernChrome {
-            cardFill = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 0.96) : SIMD4<Float>(0.155, 0.158, 0.168, 0.98)
-            cardBorder = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.08)
+            cardFill = ctx.hostIsLightMode ? SIMD4<Float>(1, 1, 1, 0.96) : SIMD4<Float>(0.155, 0.158, 0.168, 0.98)
+            cardBorder = ctx.hostIsLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.08)
             cardRadius = 14
             cardBorderW = 0.75
             bypassCardEra = false
@@ -2509,14 +2509,14 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             cardBorderW = 1.0
             bypassCardEra = true
         } else if isIOS6 {
-            cardFill = ctx.isLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.145, 0.160, 0.192, 1.0)
-            cardBorder = ctx.isLightMode ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.05, 0.06, 0.08, 0.95)
+            cardFill = ctx.hostIsLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.145, 0.160, 0.192, 1.0)
+            cardBorder = ctx.hostIsLightMode ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.05, 0.06, 0.08, 0.95)
             cardRadius = 10
             cardBorderW = 1.0
             bypassCardEra = true
         } else if isIOS7 {
             // Authentic 2014 iOS 7 flat full-width grouped cells separated by 0.5pt hairlines!
-            cardFill = ctx.isLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1.0)
+            cardFill = ctx.hostIsLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1.0)
             cardBorder = .zero
             cardRadius = 0
             cardBorderW = 0
@@ -2641,16 +2641,16 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             let fgRect = slotRect.offsetBy(dx: dx, dy: 0)
             let fgClip = fgRect.intersection(listClip)
             if !fgClip.isEmpty {
-                if (isIOS1 || (isIOS6 && ctx.isLightMode)) && rowAlpha > 0.1 {
+                if (isIOS1 || (isIOS6 && ctx.hostIsLightMode)) && rowAlpha > 0.1 {
                     // Authentic 1px white bottom emboss etch beneath grouped iPhone cards
                     ctx.addRect(fgRect.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.65), opacity: rowAlpha, clipPt: listClip, bypassStyleTransform: true)
                 }
-                ctx.addRect(fgRect, radiusPt: cardRadius, fill: cardFill, fillBottom: (isIOS6 && !ctx.isLightMode) ? SIMD4(0.125, 0.138, 0.168, 1.0) : nil, border: cardBorder, borderWidthPt: cardBorderW, opacity: rowAlpha, continuous: isModernChrome, clipPt: listClip, bypassStyleTransform: bypassCardEra)
-                if isIOS6 && !ctx.isLightMode {
+                ctx.addRect(fgRect, radiusPt: cardRadius, fill: cardFill, fillBottom: (isIOS6 && !ctx.hostIsLightMode) ? SIMD4(0.125, 0.138, 0.168, 1.0) : nil, border: cardBorder, borderWidthPt: cardBorderW, opacity: rowAlpha, continuous: isModernChrome, clipPt: listClip, bypassStyleTransform: bypassCardEra)
+                if isIOS6 && !ctx.hostIsLightMode {
                     ctx.addRect(CGRect(x: fgRect.minX + 6, y: fgRect.minY + 1, width: max(1, fgRect.width - 12), height: 1.0), fill: SIMD4(1, 1, 1, 0.09), opacity: rowAlpha, clipPt: fgClip, bypassStyleTransform: true)
                 }
                 if isIOS7 {
-                    let sepCol = ctx.isLightMode ? SIMD4<Float>(0.784, 0.780, 0.800, 1.0) : SIMD4<Float>(0.220, 0.220, 0.228, 1.0)
+                    let sepCol = ctx.hostIsLightMode ? SIMD4<Float>(0.784, 0.780, 0.800, 1.0) : SIMD4<Float>(0.220, 0.220, 0.228, 1.0)
                     if i == 0 {
                         ctx.addRect(CGRect(x: fgRect.minX, y: fgRect.minY, width: fgRect.width, height: 0.5), fill: sepCol, opacity: rowAlpha, clipPt: fgClip, bypassStyleTransform: true)
                     }
@@ -2706,8 +2706,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 ctx.addRect(toastR, radiusPt: cr, fill: SIMD4(1, 1, 1, 0.16), fillBottom: SIMD4(1, 1, 1, 0.04), opacity: swipeToastAlpha, clipPt: CGRect(x: toastR.minX, y: toastR.minY, width: toastR.width, height: halfH), layer: .glassChrome, bypassStyleTransform: true)
                 toastTextCol = SIMD4(1, 1, 1, 0.98)
             } else if isIOS7 {
-                let bg = ctx.isLightMode ? SIMD4<Float>(0.98, 0.98, 0.99, 0.96) : SIMD4<Float>(0.14, 0.14, 0.16, 0.96)
-                let bd = ctx.isLightMode ? SIMD4<Float>(0.76, 0.76, 0.79, 1.0) : SIMD4<Float>(0.26, 0.26, 0.29, 1.0)
+                let bg = ctx.hostIsLightMode ? SIMD4<Float>(0.98, 0.98, 0.99, 0.96) : SIMD4<Float>(0.14, 0.14, 0.16, 0.96)
+                let bd = ctx.hostIsLightMode ? SIMD4<Float>(0.76, 0.76, 0.79, 1.0) : SIMD4<Float>(0.26, 0.26, 0.29, 1.0)
                 ctx.addRect(toastR, radiusPt: 8, fill: bg, border: bd, borderWidthPt: 0.75, opacity: swipeToastAlpha, layer: .glassChrome, bypassStyleTransform: true)
                 toastTextCol = ctx.palette.textPrimary
             } else if is1984 {
@@ -2844,7 +2844,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         // Continuous 36,500-Event Metal Calendar Card (strictly bounded above eraBarRect in portrait & landscape!)
         let cardY = stripR.maxY + 6
         let cardR = CGRect(x: padX, y: cardY, width: max(200, viewport.width - padX * 2), height: max(40, rect.maxY - cardY))
-        calendarLab.buildMobileScene(ctx: ctx, gridCardRect: cardR, theme: Self.calendarMobileTheme(eraProgress: effEra, isLightMode: ctx.isLightMode), pressedID: pressedID) { [weak self] c, bid, brect, blbl, bsym, bact, bhov, bfs, brad, bclip, blayer, bz in
+        calendarLab.buildMobileScene(ctx: ctx, gridCardRect: cardR, theme: Self.calendarMobileTheme(eraProgress: effEra, isLightMode: ctx.hostIsLightMode), pressedID: pressedID) { [weak self] c, bid, brect, blbl, bsym, bact, bhov, bfs, brad, bclip, blayer, bz in
             self?.drawEraButton(ctx: c, id: bid, rect: brect, label: blbl, symbol: bsym, isActive: bact, isHovered: bhov, fontSizePt: bfs, radiusPt: brad, modernStyle: bact ? .accent : .glass, clipPt: bclip, layer: blayer, zOrder: bz)
         }
     }
@@ -3258,7 +3258,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let expandedR = CGRect(x: glassRect.minX + 14, y: expTop, width: max(100, glassRect.width - 28), height: max(38, glassRect.maxY - expTop - 12))
         let morphed = iosVectorCardMorph.resolve(id: "ios_morph_card", targetRect: iosVectorMorphExpanded ? expandedR : compactR, targetRadiusPt: iosVectorMorphExpanded ? 18 : 13, reduceMotion: canvasView?.reduceMotion ?? false)
         ctx.addLiquidGlass(morphed.rect, radiusPt: morphed.radiusPt, clipPt: glassRect, layer: .glassChrome)
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.hostIsLightMode)
         ctx.drawText("MorphGroup · 120 Hz", xPt: Float(morphed.rect.minX + 12), yPt: Float(morphed.rect.minY + 12), role: .semibold, sizePt: 12, color: gPrim.color, clipPt: morphed.rect, layer: .glassChrome, vibrancy: gPrim.vibrancy)
         ctx.registerHit(HitRegion(id: "ios_vector_morph_card", actionID: "ios_vector_morph_toggle", rectPt: morphed.rect, clipRectPt: glassRect, zOrder: 52, role: .button, label: "Toggle Shared Morph"))
     }
@@ -3301,7 +3301,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             rectA: anchorPill, radiusAPt: pillR,
             rectB: orbRect, radiusBPt: Float(orbR),
             smoothKPt: min(52, Float(orbR * 0.90)),
-            tint: ctx.isLightMode ? SIMD4(0.96, 0.97, 0.99, glassFrost) : SIMD4(0.30, 0.33, 0.38, glassFrost),
+            tint: ctx.hostIsLightMode ? SIMD4(0.96, 0.97, 0.99, glassFrost) : SIMD4(0.30, 0.33, 0.38, glassFrost),
             strength: 1.0,
             clipPt: fullStage,
             layer: .glassChrome
@@ -3319,7 +3319,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let dragW = Float(ctx.atlas.measureWidth(text: "DRAG", role: .bold, sizePt: 10))
         if isFloatingModern {
             // High-contrast crisp glass cue on 2026 Liquid Glass metaball (4.5:1+ in BOTH Light & Dark!)
-            let gp = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
+            let gp = GlyphVibrancy.glassPrimary(isLightMode: ctx.hostIsLightMode)
             ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
             ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: gp.color, clipPt: fullStage, layer: .glassChrome, vibrancy: gp.vibrancy)
         } else if isBlueOrbEra {
@@ -3330,7 +3330,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: SIMD4(1, 1, 1, 1.0), clipPt: fullStage, layer: .glassChrome)
         } else {
             // 1984 (black on white) and 2014 iOS 7 (black on frosted white / white on frosted dark)
-            let ink = (is1984 || ctx.isLightMode) ? SIMD4<Float>(0.04, 0.04, 0.06, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
+            let ink = (is1984 || ctx.hostIsLightMode) ? SIMD4<Float>(0.04, 0.04, 0.06, 0.96) : SIMD4<Float>(1, 1, 1, 0.98)
             ctx.drawSymbol("hand.draw.fill", centerXPt: Float(orbRect.midX), centerYPt: Float(orbRect.midY - 6), pointSize: 16, role: .semibold, color: ink, clipPt: fullStage, layer: .glassChrome)
             ctx.drawText("DRAG", xPt: Float(orbRect.midX) - dragW * 0.5, yPt: Float(orbRect.midY + 11), role: .bold, sizePt: 10, color: ink, clipPt: fullStage, layer: .glassChrome)
         }
@@ -3358,10 +3358,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             let knobR = CGRect(x: trackR.minX + fillW - 7.5, y: sliderR.midY - 7.5, width: 15, height: 15)
             ctx.addRect(knobR, radiusPt: 7.5, fill: SIMD4(1, 1, 1, 1), fillBottom: SIMD4(0.80, 0.83, 0.88, 1), border: SIMD4(0.14, 0.18, 0.24, 0.90), borderWidthPt: 0.75, layer: .glassChrome, materialTag: isIOS6 ? 3.0 : 0.0, bypassStyleTransform: true)
         } else if isIOS7 {
-            let pillTint = ctx.isLightMode ? SIMD4<Float>(0.97, 0.97, 0.98, 0.88) : SIMD4<Float>(0.12, 0.12, 0.13, 0.90)
-            let blue7 = ctx.isLightMode ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.04, 0.52, 1.0, 1.0)
-            ctx.addLiquidGlass(sliderR, radiusPt: 6, tint: pillTint, border: SIMD4(ctx.isLightMode ? 0 : 1, ctx.isLightMode ? 0 : 1, ctx.isLightMode ? 0 : 1, 0.20), borderWidthPt: 0.5, layer: .glassChrome)
-            ctx.addRect(trackR, radiusPt: 1.25, fill: ctx.isLightMode ? SIMD4(0.75, 0.75, 0.78, 1) : SIMD4(0.30, 0.30, 0.33, 1), layer: .glassChrome, bypassStyleTransform: true)
+            let pillTint = ctx.hostIsLightMode ? SIMD4<Float>(0.97, 0.97, 0.98, 0.88) : SIMD4<Float>(0.12, 0.12, 0.13, 0.90)
+            let blue7 = ctx.hostIsLightMode ? SIMD4<Float>(0.0, 0.478, 1.0, 1.0) : SIMD4<Float>(0.04, 0.52, 1.0, 1.0)
+            ctx.addLiquidGlass(sliderR, radiusPt: 6, tint: pillTint, border: SIMD4(ctx.hostIsLightMode ? 0 : 1, ctx.hostIsLightMode ? 0 : 1, ctx.hostIsLightMode ? 0 : 1, 0.20), borderWidthPt: 0.5, layer: .glassChrome)
+            ctx.addRect(trackR, radiusPt: 1.25, fill: ctx.hostIsLightMode ? SIMD4(0.75, 0.75, 0.78, 1) : SIMD4(0.30, 0.30, 0.33, 1), layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: trackR.minX, y: trackR.minY, width: fillW, height: 2.5), radiusPt: 1.25, fill: blue7, layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: trackR.minX + fillW - 7.5, y: sliderR.midY - 7.5, width: 15, height: 15), radiusPt: 7.5, fill: SIMD4(1, 1, 1, 1), border: SIMD4(0, 0, 0, 0.18), borderWidthPt: 0.5, layer: .glassChrome, bypassStyleTransform: true)
         } else {
@@ -3847,8 +3847,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let cardRadius: Float
 
         if isModern2026 {
-            paperFill = ctx.isLightMode ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1)
-            inkColor = ctx.isLightMode ? SIMD4(0.10, 0.11, 0.13, 0.95) : SIMD4(0.93, 0.94, 0.96, 0.94)
+            paperFill = ctx.hostIsLightMode ? SIMD4(0.99, 0.985, 0.97, 1) : SIMD4(0.11, 0.115, 0.13, 1)
+            inkColor = ctx.hostIsLightMode ? SIMD4(0.10, 0.11, 0.13, 0.95) : SIMD4(0.93, 0.94, 0.96, 0.94)
             cardBorder = ctx.palette.borderStrong
             cardBorderW = 0.75
             cardRadius = 20
@@ -3871,15 +3871,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             cardBorderW = 1.0
             cardRadius = 10
         } else if isIOS6 {
-            paperFill = ctx.isLightMode ? SIMD4(0.996, 0.992, 0.980, 1) : SIMD4(0.135, 0.150, 0.180, 1)
-            inkColor = ctx.isLightMode ? SIMD4(0.08, 0.10, 0.14, 0.98) : SIMD4(0.95, 0.96, 0.98, 0.96)
-            cardBorder = ctx.isLightMode ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.04, 0.05, 0.07, 0.95)
+            paperFill = ctx.hostIsLightMode ? SIMD4(0.996, 0.992, 0.980, 1) : SIMD4(0.135, 0.150, 0.180, 1)
+            inkColor = ctx.hostIsLightMode ? SIMD4(0.08, 0.10, 0.14, 0.98) : SIMD4(0.95, 0.96, 0.98, 0.96)
+            cardBorder = ctx.hostIsLightMode ? SIMD4(0.66, 0.70, 0.75, 1.0) : SIMD4(0.04, 0.05, 0.07, 0.95)
             cardBorderW = 1.0
             cardRadius = 10
         } else if isIOS7 {
-            paperFill = ctx.isLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1)
-            inkColor = ctx.isLightMode ? SIMD4(0.06, 0.06, 0.08, 0.96) : SIMD4(0.95, 0.95, 0.97, 0.96)
-            cardBorder = ctx.isLightMode ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
+            paperFill = ctx.hostIsLightMode ? SIMD4(1, 1, 1, 1) : SIMD4(0.110, 0.110, 0.118, 1)
+            inkColor = ctx.hostIsLightMode ? SIMD4(0.06, 0.06, 0.08, 0.96) : SIMD4(0.95, 0.95, 0.97, 0.96)
+            cardBorder = ctx.hostIsLightMode ? SIMD4(0.784, 0.780, 0.800, 1.0) : SIMD4(0.220, 0.220, 0.228, 1.0)
             cardBorderW = 0.5
             cardRadius = 10
         } else {
@@ -3952,14 +3952,14 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
         } else if paperVis > 0.005 {
             if isModern2026 {
-                ctx.addSoftShadow(stage, radiusPt: cardRadius, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, (ctx.isLightMode ? 0.10 : 0.34) * paperVis), layer: textLayer)
+                ctx.addSoftShadow(stage, radiusPt: cardRadius, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, (ctx.hostIsLightMode ? 0.10 : 0.34) * paperVis), layer: textLayer)
                 ctx.addRect(stage, radiusPt: cardRadius, fill: paperFill * SIMD4(1, 1, 1, paperVis), border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, continuous: true, layer: textLayer)
             } else {
                 if is1984 {
                     ctx.addSoftShadow(stage, radiusPt: 0, sigmaPt: 1, offsetYPt: 3, color: SIMD4(0, 0, 0, 0.88 * paperVis), layer: textLayer)
                 } else if is2001 {
                     ctx.addSoftShadow(stage, radiusPt: cardRadius, sigmaPt: 12, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.14 * paperVis), layer: textLayer)
-                } else if isIOS1 || (isIOS6 && ctx.isLightMode) {
+                } else if isIOS1 || (isIOS6 && ctx.hostIsLightMode) {
                     ctx.addRect(stage.offsetBy(dx: 0, dy: 1.0), radiusPt: cardRadius, fill: SIMD4(1, 1, 1, 0.68 * paperVis), layer: textLayer, bypassStyleTransform: true)
                 }
                 ctx.addRect(stage, radiusPt: cardRadius, fill: paperFill * SIMD4(1, 1, 1, paperVis), border: cardBorder * SIMD4(1, 1, 1, paperVis), borderWidthPt: cardBorderW, layer: textLayer, bypassStyleTransform: true)

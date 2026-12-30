@@ -1008,13 +1008,20 @@ public enum ZeroKitAgentInspect {
             return dict
         }
 
+        let sceneAudit = snap.scene.auditInvariants(activeModalMinZOrder: canvas.activeModalMinZOrder)
         var checks: [[String: Any]] = []
         let fbCheck = verifyNonBlankFramebuffer(snap.image)
         checks.append(["name": "non_empty_framebuffer", "passed": fbCheck.passed, "lumaRange": fbCheck.lumaRange])
         let hasAX = !axChildren.isEmpty
         checks.append(["name": "non_empty_ax_projection", "passed": hasAX, "topLevelCount": axChildren.count, "totalNodes": axTotalNodeCount])
-        let noGhostFailures = failedDiagnoses.isEmpty
-        checks.append(["name": "zero_ghost_click_occlusions", "passed": noGhostFailures, "failures": failedDiagnoses.count])
+        let noGhostFailures = failedDiagnoses.isEmpty && sceneAudit.ghostClickDiagnostics.isEmpty
+        checks.append(["name": "zero_ghost_click_occlusions", "passed": noGhostFailures, "failures": failedDiagnoses.count + sceneAudit.ghostClickDiagnostics.count])
+        let designErrors = sceneAudit.designViolations.filter { $0.severity == .error }
+        checks.append([
+            "name": "design_polarity_and_vibrancy",
+            "passed": designErrors.isEmpty,
+            "violations": designErrors.map { "[\($0.rule)] \($0.message)" }
+        ])
         let allActionsOK = failedActions.isEmpty
         checks.append(["name": "all_actions_succeeded", "passed": allActionsOK, "failures": failedActions.count])
         #if DEBUG

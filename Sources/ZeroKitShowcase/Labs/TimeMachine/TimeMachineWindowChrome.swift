@@ -84,7 +84,7 @@ extension Lab12TimeMachineDesktop {
             let oy1: Float = isActive
                 ? (10.0 * m01 + 14.0 * m07 + 12.0 * m14 + 12.0 * m26)
                 : (5.0 * m01 + 6.0 * m07 + 6.0 * m14 + 6.0 * m26)
-            let a26Primary: Float = isActive ? (ctx.isLightMode ? 0.26 : 0.48) : (ctx.isLightMode ? 0.14 : 0.30)
+            let a26Primary: Float = isActive ? (ctx.hostIsLightMode ? 0.26 : 0.48) : (ctx.hostIsLightMode ? 0.14 : 0.30)
             let a1: Float = (isActive
                 ? (0.56 * m01 + 0.56 * m07 + 0.45 * m14 + a26Primary * m26)
                 : (0.28 * m01 + 0.30 * m07 + 0.20 * m14 + a26Primary * m26)) * wModern
@@ -109,8 +109,8 @@ extension Lab12TimeMachineDesktop {
         )
 
         // MARK: 2. Continuous Window Body + Titlebar Backgrounds
-        let yosIsDark = !ctx.isLightMode
-        let bodyIsDark26 = !ctx.isLightMode
+        let yosIsDark = !ctx.hostIsLightMode
+        let bodyIsDark26 = !ctx.hostIsLightMode
 
         if w26 > 0.005 {
             // 2014 -> 2026 continuous morph: topR == botR across [4.0, 5.0], so Mode 8 smoothly blends
@@ -458,7 +458,7 @@ extension Lab12TimeMachineDesktop {
 
             let offLight = tmHex(0xD8D8DA), offLightRim = tmHex(0xC4C4C8)
             let offDark = tmHex(0x4A4A50), offDarkRim = tmHex(0x3A3A3F)
-            let darkFracFlat: Float = ctx.isLightMode ? 0.0 : (m14 + m26)
+            let darkFracFlat: Float = ctx.hostIsLightMode ? 0.0 : (m14 + m26)
             let flatOff = lerpColor(offLight, offDark, darkFracFlat)
             let flatOffRim = lerpColor(offLightRim, offDarkRim, darkFracFlat)
 
@@ -533,15 +533,15 @@ extension Lab12TimeMachineDesktop {
 
         // Live-measured macOS 27.2 DarkAqua labelColor=#FFFFFF@0.847 (active), dimmed 0.35 (inactive);
         // Yosemite Dark Mode (NSAppearanceNameVibrantDark) uses crisp light title ink — switch polarity cleanly at 0.50 (never mid-gray at 3.5!).
-        let col26 = ctx.isLightMode
+        let col26 = ctx.hostIsLightMode
             ? (isActive ? SIMD4<Float>(0, 0, 0, 0.847) : SIMD4<Float>(0, 0, 0, 0.35))
             : (isActive ? SIMD4<Float>(1, 1, 1, 0.847) : SIMD4<Float>(1, 1, 1, 0.35))
-        let col14 = ctx.isLightMode
+        let col14 = ctx.hostIsLightMode
             ? (isActive ? tmHex(0x222226) : tmHex(0x76767C))
             : (isActive ? SIMD4<Float>(0.94, 0.95, 0.97, 0.94) : SIMD4<Float>(0.92, 0.93, 0.96, 0.56))
         let wHistTitle = w84 + w97 + w01 + w07
         let wAdaptTitle = w14 + w26
-        let crossDark35 = !ctx.isLightMode && w07 > 0.1 && w14 > 0.1
+        let crossDark35 = !ctx.hostIsLightMode && w07 > 0.1 && w14 > 0.1
         let t97Col = isActive ? black : tmHex(0x6E6E74)
         let t01Col = isActive ? tmHex(0x101218) : tmHex(0x8A8E98)
         let t07Col = isActive ? tmHex(0x141416) : (crossDark35 ? tmHex(0x18181C) : tmHex(0x6E6E74))

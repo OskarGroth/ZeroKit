@@ -2123,7 +2123,7 @@ ctx.registerHit(HitRegion(id: entry.id, rectPt: cardRect, zOrder: 10, role: .gro
         textSelection.beginFrame()
         lastViewportClip = vp
 
-        let th = theme ?? .modern(isLightMode: ctx.isLightMode)
+        let th = theme ?? .modern(isLightMode: ctx.palette.isLight)
         let isMono = th.isMonochrome
         let cardFill = th.cardFill
         let cardBorder = th.cardBorder

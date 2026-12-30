@@ -299,7 +299,7 @@ public final class CollectionGridLab {
                 let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - trackH * 0.5, width: sliderBox.width - 60, height: trackH)
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
                 if isYosGrid {
-                    let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+                    let yosTrack = ctx.palette.isLight ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
                     ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)
@@ -331,7 +331,7 @@ public final class CollectionGridLab {
                 let trackR = CGRect(x: sliderBox.minX + 30, y: sliderBox.midY - trackH * 0.5, width: sliderBox.width - 60, height: trackH)
                 sizeSliderTrackRect = CGRect(x: trackR.minX - 8, y: sliderBox.minY, width: trackR.width + 16, height: sliderBox.height)
                 if isYosGrid {
-                    let yosTrack = ctx.isLightMode ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
+                    let yosTrack = ctx.palette.isLight ? SIMD4<Float>(0.68, 0.69, 0.72, 1) : SIMD4<Float>(0.48, 0.50, 0.55, 1)
                     ctx.addRect(trackR, radiusPt: 1.5, fill: yosTrack, layer: .glassChrome, bypassStyleTransform: true)
                 } else {
                     ctx.addRect(trackR, radiusPt: 2, fill: ctx.palette.borderStrong, layer: .glassChrome)

@@ -560,6 +560,102 @@ public enum GlyphVibrancy: UInt8, Sendable {
     }
 }
 
+/// Atomic foreground ink pairing RGBA color and `GlyphVibrancy` as one indivisible value,
+/// making it impossible at compile time to pass a Light Mode `.plusDarker` color with `.none` vibrancy.
+public struct Ink: Sendable, Equatable {
+    public let color: SIMD4<Float>
+    public let vibrancy: GlyphVibrancy
+
+    @inline(__always)
+    public init(color: SIMD4<Float>, vibrancy: GlyphVibrancy = .none) {
+        self.color = color
+        self.vibrancy = vibrancy
+    }
+
+    @inline(__always)
+    public static func solid(_ color: SIMD4<Float>) -> Ink {
+        Ink(color: color, vibrancy: .none)
+    }
+
+    @inline(__always)
+    public static func vibrant(_ color: SIMD4<Float>, vibrancy: GlyphVibrancy) -> Ink {
+        Ink(color: color, vibrancy: vibrancy)
+    }
+
+    @inline(__always)
+    public static func glassPrimary(isLight: Bool) -> Ink {
+        let pair = GlyphVibrancy.glassPrimary(isLightMode: isLight)
+        return Ink(color: pair.color, vibrancy: pair.vibrancy)
+    }
+
+    @inline(__always)
+    public static func glassSecondary(isLight: Bool) -> Ink {
+        let pair = GlyphVibrancy.glassSecondary(isLightMode: isLight)
+        return Ink(color: pair.color, vibrancy: pair.vibrancy)
+    }
+
+    /// Returns a copy with alpha scaled by `multiplier`, preserving blend/vibrancy semantics.
+    @inline(__always)
+    public func withOpacity(_ multiplier: Float) -> Ink {
+        Ink(color: SIMD4<Float>(color.x, color.y, color.z, color.w * multiplier), vibrancy: vibrancy)
+    }
+}
+
+/// Semantic foreground ink role resolved by `RenderContext.ink(_:on:)`.
+public enum InkRole: Sendable, Equatable {
+    case primary
+    case secondary
+    case muted
+    case accent
+    case good
+    case warn
+    case danger
+}
+
+/// Surface backing under a foreground label or symbol, controlling automatic vibrancy & accessibility fallback.
+public enum InkSurface: Sendable, Equatable {
+    /// Standard opaque or tinted surface using resolved `ctx.palette`.
+    case palette
+    /// Liquid Glass or Apple window material matching resolved `ctx.palette.isLight` (auto-falls back to crisp solid ink under `reduceTransparency`).
+    case glass
+    /// Behind-window glass resolving live `ctx.adaptiveGlassIsLight` (auto-falls back to solid ink under `reduceTransparency`).
+    case adaptiveGlass
+    /// Solid colored fill (e.g. accent or destructive button), automatically computing WCAG-calibrated ink via `Theme.filledForeground(on:)`.
+    case filled(SIMD4<Float>)
+}
+
+/// Semantic Apple-calibrated typography preset pairing font weight, nominal size, tracking, and Dynamic Type scaling.
+public struct TextStyle: Sendable, Equatable {
+    public let role: FontRole
+    public let sizePt: CGFloat
+    public let trackingPt: Float
+    public let applyTextScale: Bool
+
+    public init(role: FontRole, sizePt: CGFloat, trackingPt: Float = 0, applyTextScale: Bool = true) {
+        self.role = role
+        self.sizePt = sizePt
+        self.trackingPt = trackingPt
+        self.applyTextScale = applyTextScale
+    }
+
+    public static let title = TextStyle(role: .bold, sizePt: 20, trackingPt: -0.2)
+    public static let headline = TextStyle(role: .semibold, sizePt: 15, trackingPt: -0.1)
+    public static let body = TextStyle(role: .regular, sizePt: 13)
+    public static let controlLabel = TextStyle(role: .medium, sizePt: 13)
+    public static let secondaryLabel = TextStyle(role: .regular, sizePt: 12)
+    public static let sidebarItem = TextStyle(role: .medium, sizePt: 13)
+    public static let sectionHeader = TextStyle(role: .semibold, sizePt: 11, trackingPt: 0.35)
+    public static let caption = TextStyle(role: .regular, sizePt: 11)
+    public static let monoCaption = TextStyle(role: .mono, sizePt: 11)
+}
+
+/// Horizontal alignment for `RenderContext.drawLabel(_:in:...)`.
+public enum LabelAlignment: Sendable, Equatable {
+    case leading
+    case center
+    case trailing
+}
+
 @_spi(ZeroKitGPU) public struct GlyphInstanceGPU {
     public var rect: SIMD4<Float>       // x, y, w, h in px
     public var uvRect: SIMD4<Float>     // u0, v0, u1, v1
@@ -1296,7 +1392,12 @@ public extension RenderStyleTransform {
 public struct RenderScene {
     public let viewportPt: CGSize
     public let scale: Float
+    /// Resolved scene surface polarity (`ctx.palette.isLight`).
     public let isLightMode: Bool
+    /// Host OS window appearance polarity (`ctx.hostIsLightMode`).
+    public let hostIsLightMode: Bool
+    /// `true` when an active `RenderStyleTransform` (e.g. historical era morph) was active during scene construction.
+    public let hasStyleTransform: Bool
     public let styleAuxParams: SIMD2<Float>
     public var allowFastSolidUIPath: Bool
     public let backdropConfig: BackdropConfig

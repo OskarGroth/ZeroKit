@@ -305,18 +305,18 @@ public final class MacOSControlsLab {
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.minY, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(1, 1, 1, 0.75), layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: SIMD4<Float>(0.494, 0.494, 0.510, 1), layer: .glassChrome, bypassStyleTransform: true)
         } else if isYosHeader {
-            let yHdrTop = ctx.isLightMode ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
-            let yHdrBot = ctx.isLightMode ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
-            let yHdrRule = ctx.isLightMode ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
+            let yHdrTop = ctx.palette.isLight ? SIMD4<Float>(0.957, 0.957, 0.965, 1) : SIMD4<Float>(0.173, 0.176, 0.196, 1)
+            let yHdrBot = ctx.palette.isLight ? SIMD4<Float>(0.914, 0.914, 0.925, 1) : SIMD4<Float>(0.145, 0.149, 0.169, 1)
+            let yHdrRule = ctx.palette.isLight ? SIMD4<Float>(0.769, 0.769, 0.784, 1) : SIMD4<Float>(1, 1, 1, 0.11)
             ctx.addRect(headerRect, radiusPt: 0, fill: yHdrTop, fillBottom: yHdrBot, layer: .glassChrome, bypassStyleTransform: true)
             ctx.addRect(CGRect(x: headerRect.minX, y: headerRect.maxY - 1.0, width: headerRect.width, height: 1.0), fill: yHdrRule, layer: .glassChrome, bypassStyleTransform: true)
         } else {
             if !effWindowActive || effReduceTransp {
-                let flatFill = ctx.isLightMode ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
-                let flatBord = effContrast ? ctx.palette.borderStrong : (ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
+                let flatFill = ctx.palette.isLight ? SIMD4<Float>(0.941, 0.941, 0.941, 1.0) : SIMD4<Float>(0.196, 0.196, 0.196, 1.0)
+                let flatBord = effContrast ? ctx.palette.borderStrong : (ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(0, 0, 0, 0.24))
                 ctx.addRect(headerRect, radiusPt: 18, fill: flatFill, border: flatBord, borderWidthPt: effContrast ? 1.0 : 0.5, layer: .glassChrome)
             } else {
-                ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.032 : 0.08), layer: .glassChrome)
+                ctx.addSoftShadow(headerRect, radiusPt: 18, sigmaPt: 8, offsetYPt: 3, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.032 : 0.08), layer: .glassChrome)
                 ctx.addLiquidGlass(headerRect, radiusPt: 18, border: effContrast ? ctx.palette.borderStrong : .zero, borderWidthPt: effContrast ? 1.0 : 0.0, layer: .glassChrome)
             }
         }
@@ -612,8 +612,8 @@ public final class MacOSControlsLab {
         // 9. WINDOW TOOLBAR (1:1 macOS 27 Liquid Glass Component — responds live to Inactive / RT / Contrast / Motion!)
         sectionLabel("WINDOW TOOLBAR (1:1 MACOS 27 GLASS)")
         let tbStageRect = CGRect(x: contentX, y: y, width: contentW, height: 56)
-        let tbStageBg = ctx.isLightMode ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
-        let tbStageBord = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.09)
+        let tbStageBg = ctx.palette.isLight ? SIMD4<Float>(1, 1, 1, 1) : SIMD4<Float>(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, 1)
+        let tbStageBord = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.09)
         ctx.addRect(tbStageRect, radiusPt: 14, fill: tbStageBg, border: tbStageBord, borderWidthPt: 0.75, clipPt: listClip, layer: .baseChrome)
         let prevWinKey = ctx.isWindowKey
         ctx.isWindowKey = effWindowActive
@@ -676,17 +676,17 @@ public final class MacOSControlsLab {
                     bypassStyleTransform: true
                 )
             } else if useYosMenu {
-                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.26 : 0.48), layer: .overlay)
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 5, sigmaPt: 14, offsetYPt: 6, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.26 : 0.48), layer: .overlay)
                 ctx.addLiquidGlass(
                     popUpMenuRect,
                     radiusPt: 5,
-                    tint: ctx.isLightMode ? SIMD4<Float>(0.97, 0.97, 0.98, 0.86) : SIMD4<Float>(0.115, 0.122, 0.142, 0.54),
-                    border: ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18),
+                    tint: ctx.palette.isLight ? SIMD4<Float>(0.97, 0.97, 0.98, 0.86) : SIMD4<Float>(0.115, 0.122, 0.142, 0.54),
+                    border: ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.16) : SIMD4<Float>(1, 1, 1, 0.18),
                     borderWidthPt: 0.6,
                     layer: .overlay
                 )
             } else {
-                ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.16 : 0.44), layer: .overlay)
+                ctx.addSoftShadow(popUpMenuRect, radiusPt: 14, sigmaPt: 20, offsetYPt: 10, color: SIMD4<Float>(0, 0, 0, ctx.palette.isLight ? 0.16 : 0.44), layer: .overlay)
                 // Pure Apple Regular Liquid Glass (`tint: nil`, `border: nil` unless High Contrast) — 1:1 with macOS 27 NSMenu!
                 ctx.addLiquidGlass(
                     popUpMenuRect,
@@ -713,7 +713,7 @@ public final class MacOSControlsLab {
                         ctx.addRect(rowR, radiusPt: 9.0, fill: m.accentBlue, continuous: true, layer: .overlay)
                     }
                 }
-                let yosTxt = ctx.isLightMode ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.95)
+                let yosTxt = ctx.palette.isLight ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : SIMD4<Float>(1, 1, 1, 0.95)
                 let txtCol = isHov ? SIMD4<Float>(1, 1, 1, 0.98) : (useSnowMenu ? SIMD4<Float>(0.08, 0.08, 0.10, 0.96) : (useYosMenu ? yosTxt : glassLabel.color))
                 let vib: GlyphVibrancy = (isHov || flatHistMenu) ? .none : glassLabel.vibrancy
                 let xPad: CGFloat = flatHistMenu ? menuPad : 0

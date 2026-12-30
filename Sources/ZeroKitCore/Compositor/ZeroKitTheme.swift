@@ -375,15 +375,16 @@ public struct Theme: Sendable, Equatable {
         }
 
         if increaseContrast || reduceTransparency {
-            // Preserve crisp WCAG contrast guarantees even on custom themes when OS accessibility flags are on.
+            // Preserve crisp WCAG contrast guarantees even on custom themes when OS accessibility flags are on,
+            // resolving fallback ink polarity from the resolved palette's own `pal.isLight` (not host `isLight`).
             let fallback = ColorPalette.resolved(
-                isLight: isLight,
+                isLight: pal.isLight,
                 reduceTransparency: reduceTransparency,
                 increaseContrast: increaseContrast
             )
-            let hcPrimary: SIMD4<Float> = isLight ? SIMD4(0.0, 0.0, 0.0, 1.0) : SIMD4(1.0, 1.0, 1.0, 1.0)
-            let hcSecondary: SIMD4<Float> = isLight ? SIMD4(0.10, 0.11, 0.14, 1.0) : SIMD4(0.92, 0.94, 0.98, 1.0)
-            let hcMuted: SIMD4<Float> = isLight ? SIMD4(0.22, 0.24, 0.29, 1.0) : SIMD4(0.76, 0.79, 0.85, 1.0)
+            let hcPrimary: SIMD4<Float> = pal.isLight ? SIMD4(0.0, 0.0, 0.0, 1.0) : SIMD4(1.0, 1.0, 1.0, 1.0)
+            let hcSecondary: SIMD4<Float> = pal.isLight ? SIMD4(0.10, 0.11, 0.14, 1.0) : SIMD4(0.92, 0.94, 0.98, 1.0)
+            let hcMuted: SIMD4<Float> = pal.isLight ? SIMD4(0.22, 0.24, 0.29, 1.0) : SIMD4(0.76, 0.79, 0.85, 1.0)
             return ColorPalette(
                 isLight: pal.isLight,
                 light: pal.light,

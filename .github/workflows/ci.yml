@@ -153,7 +153,7 @@ jobs:
           if [ "$HAS_GPU" = "1" ]; then
             swift test
           else
-            swift test --filter "testSliderBehaviorInverseGeometryDragCancelAndKeyboard|testToggleChoiceGroupDisclosureAndComboboxBehaviorsCPU|testOverlayManagerAnchoredPopoverShrinkAndAlignment|testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries"
+            swift test --filter "testZeroKitCoreHasZeroAppKitOrSwiftUIImports|testZeroKitCoreHasZeroShowcaseLeakage|testZeroKitUIPurity|testZeroKitCoreTypographyHasZeroPrivateCoreTextAttributeStrings|testZeroKitLintPassesCleanlyOnRepository|testZeroKitLintPositiveAndNegativeFixtures|testRenderSceneAuditDetectsPolarityAndOpaqueVibrancyViolations|testSliderBehaviorInverseGeometryDragCancelAndKeyboard|testToggleChoiceGroupDisclosureAndComboboxBehaviorsCPU|testOverlayManagerAnchoredPopoverShrinkAndAlignment|testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries"
           fi
 
       - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitUI + Showcase)

@@ -679,31 +679,23 @@ public final class TradingChartBlueprint {
                 let w = max(minW, ceil(ctx.measureWidth(label, role: .medium, sizePt: 10.5, applyTextScale: false)) + 16)
                 let pr = CGRect(x: rx1 - w, y: tbRect.minY + 7, width: w, height: 24)
                 guard pr.minX > lx + 2 else { return }
-                if let customTint = accentColor, active {
-                    let inkCol = Theme.filledForeground(on: customTint, increaseContrast: ctx.increaseContrast)
-                    ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: customTint, clipPt: tbRect, layer: .baseChrome)
-                    let tw = ctx.measureWidth(label, role: .semibold, sizePt: 10.5, applyTextScale: false)
-                    let ty = ctx.centeredTextOriginY(text: label, centerYPt: pr.midY, role: .semibold, sizePt: 10.5, applyTextScale: false)
-                    ctx.drawText(label, xPt: Float(pr.midX - tw * 0.5), yPt: ty, role: .semibold, sizePt: 10.5, color: inkCol, clipPt: pr, layer: .baseChrome)
-                    ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: true, isFocused: focusedID == id, cursor: .pointingHand))
-                } else {
-                    ButtonAtom.draw(
-                        into: ctx,
-                        id: id,
-                        title: label,
-                        variant: active ? .primary : .secondary,
-                        cornerRadiusPt: 7,
-                        rectPt: pr,
-                        isHovered: hoveredID == id,
-                        isPressed: ctx.pressedElementID == id,
-                        isFocused: focusedID == id,
-                        isSelected: active,
-                        fontSizePt: 10.5,
-                        clipPt: tbRect,
-                        layer: .baseChrome,
-                        zOrder: 60
-                    )
-                }
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: id,
+                    title: label,
+                    variant: active ? .primary : .secondary,
+                    customFill: active ? accentColor : nil,
+                    cornerRadiusPt: 7,
+                    rectPt: pr,
+                    isHovered: hoveredID == id,
+                    isPressed: ctx.pressedElementID == id,
+                    isFocused: focusedID == id,
+                    isSelected: active,
+                    fontSizePt: 10.5,
+                    clipPt: tbRect,
+                    layer: .baseChrome,
+                    zOrder: 60
+                )
                 rx1 = pr.minX - 5
             }
             drawRow1Pill(id: "tc_reset", label: "Reset", active: false, minW: 44)
@@ -752,31 +744,23 @@ public final class TradingChartBlueprint {
                 let w = max(minW, ceil(ctx.measureWidth(label, role: .medium, sizePt: 11, applyTextScale: true)) + 20)
                 let pr = CGRect(x: rx - w, y: tbRect.minY + 9, width: w, height: 26)
                 guard pr.minX > lx + 4 else { return }
-                if let customTint = accentColor, active {
-                    let inkCol = Theme.filledForeground(on: customTint, increaseContrast: ctx.increaseContrast)
-                    ctx.addRect(pr, radiusPt: ctx.themeRadius(7), fill: customTint, clipPt: tbRect, layer: .baseChrome)
-                    let tw = ctx.measureWidth(label, role: .semibold, sizePt: 11, applyTextScale: false)
-                    let ty = ctx.centeredTextOriginY(text: label, centerYPt: pr.midY, role: .semibold, sizePt: 11, applyTextScale: false)
-                    ctx.drawText(label, xPt: Float(pr.midX - tw * 0.5), yPt: ty, role: .semibold, sizePt: 11, color: inkCol, clipPt: pr, layer: .baseChrome)
-                    ctx.registerHit(HitRegion(id: id, rectPt: pr, clipRectPt: tbRect, zOrder: 60, role: .button, label: label, isSelected: true, isFocused: focusedID == id, cursor: .pointingHand))
-                } else {
-                    ButtonAtom.draw(
-                        into: ctx,
-                        id: id,
-                        title: label,
-                        variant: active ? .primary : .secondary,
-                        cornerRadiusPt: 7,
-                        rectPt: pr,
-                        isHovered: hoveredID == id,
-                        isPressed: ctx.pressedElementID == id,
-                        isFocused: focusedID == id,
-                        isSelected: active,
-                        fontSizePt: 11,
-                        clipPt: tbRect,
-                        layer: .baseChrome,
-                        zOrder: 60
-                    )
-                }
+                ButtonAtom.draw(
+                    into: ctx,
+                    id: id,
+                    title: label,
+                    variant: active ? .primary : .secondary,
+                    customFill: active ? accentColor : nil,
+                    cornerRadiusPt: 7,
+                    rectPt: pr,
+                    isHovered: hoveredID == id,
+                    isPressed: ctx.pressedElementID == id,
+                    isFocused: focusedID == id,
+                    isSelected: active,
+                    fontSizePt: 11,
+                    clipPt: tbRect,
+                    layer: .baseChrome,
+                    zOrder: 60
+                )
                 rx = pr.minX - 5
             }
 

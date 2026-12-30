@@ -43,7 +43,7 @@ public enum ChoiceGroupAtom {
                 radiusPt: outerR,
                 sigmaPt: 10,
                 offsetYPt: 4,
-                color: SIMD4<Float>(0, 0, 0, ctx.isLightMode ? 0.08 : 0.24),
+                color: SIMD4<Float>(0, 0, 0, pal.isLight ? 0.08 : 0.24),
                 occluderOpaque: true,
                 clipPt: clipPt,
                 layer: targetLayer
@@ -66,8 +66,8 @@ public enum ChoiceGroupAtom {
         let fontSize: CGFloat = 12
         let axRole: AXRole = (style == .tabs) ? .tab : .radioButton
 
-        let gPrim = GlyphVibrancy.glassPrimary(isLightMode: ctx.isLightMode)
-        let gSec = GlyphVibrancy.glassSecondary(isLightMode: ctx.isLightMode)
+        let gPrim = ctx.glassInk(.primary)
+        let gSec = ctx.glassInk(.secondary)
         for (i, item) in behavior.items.enumerated() {
             let hitID = behavior.hitID(forItemID: item.id)
             let segRect = CGRect(x: rectPt.minX + pad + segW * CGFloat(i), y: rectPt.minY + pad, width: segW, height: pillRect.height)
@@ -76,38 +76,25 @@ public enum ChoiceGroupAtom {
             let isFoc = (focusedID == hitID)
             let alphaMul: Float = item.isDisabled ? 0.42 : 1.0
             let useGlassVib = (style == .tabs && !isSel)
-            let baseCol: SIMD4<Float>
-            let vib: GlyphVibrancy
-            if useGlassVib {
-                let g = isHov ? gPrim : gSec
-                baseCol = g.color
-                vib = g.vibrancy
-            } else {
-                baseCol = isSel ? pal.textPrimary : (isHov ? pal.textPrimary : pal.textSecondary)
-                vib = .none
-            }
-            let textCol = SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alphaMul)
+            let labelInk: Ink = useGlassVib
+                ? (isHov ? gPrim : gSec).withOpacity(alphaMul)
+                : ctx.ink(isSel || isHov ? .primary : .secondary, on: .palette).withOpacity(alphaMul)
             if isFoc {
                 ctx.addRect(segRect.insetBy(dx: -1.5, dy: -1.5), radiusPt: innerR + 1.5, fill: .zero, border: pal.accent, borderWidthPt: 2.0, clipPt: clipPt, layer: targetLayer)
             }
             let availW = max(0, segRect.width - 8)
             let role: FontRole = isSel ? .semibold : .medium
-            let tw = min(availW, ctx.measureWidth(item.label, role: role, sizePt: fontSize, applyTextScale: true))
             if availW >= 6 {
-                let segClip = clipPt.map { $0.intersection(segRect) } ?? segRect
-                let textY = ctx.centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: fontSize, applyTextScale: true)
-                ctx.drawText(
+                ctx.drawLabel(
                     item.label,
-                    xPt: Float(max(segRect.minX + 4, segRect.midX - tw * 0.5)),
-                    yPt: textY,
+                    in: segRect,
                     role: role,
                     sizePt: fontSize,
-                    color: textCol,
-                    maxWidthPt: availW,
-                    clipPt: segClip,
-                    layer: targetLayer,
-                    vibrancy: vib,
-                    applyTextScale: true
+                    ink: labelInk,
+                    alignment: .center,
+                    horizontalInsetPt: 4,
+                    clipPt: clipPt,
+                    layer: targetLayer
                 )
             }
             ctx.registerHit(HitRegion(
