@@ -80,14 +80,18 @@ public final class CommandPalette {
     }
 
     private var pendingSavedFocusID: String? = nil
+    /// Tracks how many result rows were actually displayable in the last `draw(...)` call (`nil` before first draw).
+    private var lastRenderedRowCount: Int? = nil
 
     public func togglePalette(savedFocusID: String? = nil) {
         if isPaletteOpen {
+            lastRenderedRowCount = nil
             if let restored = overlays.dismiss(id: "palette") {
                 onRestoreFocus?(restored)
             }
         } else {
             combobox.reset()
+            lastRenderedRowCount = nil
             overlays.present(id: "palette", kind: .modal, savedFocusID: savedFocusID, dismissOnClickOutside: true, dismissOnEscape: true)
         }
     }
@@ -160,7 +164,11 @@ public final class CommandPalette {
                 combobox.editor.unmarkText()
                 return true
             }
+            if let rendered = lastRenderedRowCount, rendered == 0 {
+                return false
+            }
             if let cmd = combobox.highlightedItem() {
+                lastRenderedRowCount = nil
                 if let restored = overlays.dismiss(id: "palette") {
                     onRestoreFocus?(restored)
                 }
@@ -225,21 +233,23 @@ public final class CommandPalette {
         // 2. Centered Command Palette
         if let pal = overlays.entry(id: "palette") {
             let p = pal.progress
-            let rowH: CGFloat = 38
-            let headerH: CGFloat = 48
-            let bottomPad: CGFloat = 14
+            let isUltraCompact = viewportPt.height < 120
+            let rowH: CGFloat = isUltraCompact ? 30 : 38
+            let headerH: CGFloat = isUltraCompact ? 34 : 48
+            let bottomPad: CGFloat = isUltraCompact ? 6 : 14
+            let rowTopGap: CGFloat = isUltraCompact ? 2 : 6
             let hMargin: CGFloat = viewportPt.width >= 288 ? 24 : 8
-            let vMargin: CGFloat = min(12, max(0, floor(viewportPt.height * 0.08)))
+            let vMargin: CGFloat = isUltraCompact ? min(4, max(0, floor(viewportPt.height * 0.04))) : min(12, max(0, floor(viewportPt.height * 0.08)))
             let w: CGFloat = min(520, max(0, viewportPt.width - hMargin * 2))
             let maxPanelH: CGFloat = max(0, viewportPt.height - vMargin * 2)
-            let availRowsH: CGFloat = max(0, maxPanelH - headerH - bottomPad)
+            let availRowsH: CGFloat = max(0, maxPanelH - headerH - rowTopGap - bottomPad)
             let maxFitRows: Int = Int(floor(availRowsH / rowH))
             let slice: (items: [Command], startIndex: Int, totalCount: Int) = maxFitRows > 0 ? combobox.visibleSlice(maxRows: maxFitRows) : ([], 0, 0)
             let desiredH: CGFloat = maxFitRows > 0
-                ? headerH + CGFloat(max(1, slice.items.count)) * rowH + bottomPad
+                ? headerH + rowTopGap + CGFloat(max(1, slice.items.count)) * rowH + bottomPad
                 : headerH + bottomPad
             let h: CGFloat = min(maxPanelH, desiredH)
-            let topY: CGFloat = max(vMargin, min(round(viewportPt.height * 0.16), viewportPt.height - vMargin - h))
+            let topY: CGFloat = max(vMargin, min(round(viewportPt.height * (isUltraCompact ? 0.06 : 0.16)), viewportPt.height - vMargin - h))
             let rect = CGRect(x: round((viewportPt.width - w) * 0.5), y: topY, width: w, height: h)
             overlays.updateContentRect(id: "palette", rectPt: rect)
 
@@ -249,39 +259,48 @@ public final class CommandPalette {
 
             let gPrim = ctx.glassInk(.primary)
             let gSec = ctx.glassInk(.secondary)
-            ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + min(headerH, rect.height) * 0.5), pointSize: 14, role: .medium, ink: gSec, layer: .overlay)
+            let effHeaderH = min(headerH, rect.height)
+            ctx.drawSymbol("magnifyingglass", centerXPt: Float(rect.minX + 24), centerYPt: Float(rect.minY + effHeaderH * 0.5), pointSize: isUltraCompact ? 13 : 14, role: .medium, ink: gSec, layer: .overlay)
             let qText = query.isEmpty ? "Type a command..." : query
-            let qTextY = ctx.centeredTextOriginY(centerYPt: rect.minY + min(headerH, rect.height) * 0.5, role: .regular, sizePt: 15, applyTextScale: false)
+            let qSize: CGFloat = isUltraCompact ? 13.5 : 15
+            let qTextY = ctx.centeredTextOriginY(centerYPt: rect.minY + effHeaderH * 0.5, role: .regular, sizePt: qSize, applyTextScale: false)
             let qInk = query.isEmpty ? gSec : gPrim
             let qMaxW = max(0, rect.width - 56)
             if qMaxW > 8 {
-                ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: qTextY, role: .regular, sizePt: 15, ink: qInk, maxWidthPt: qMaxW, clipPt: rect, layer: .overlay)
+                ctx.drawText(qText, xPt: Float(rect.minX + 44), yPt: qTextY, role: .regular, sizePt: qSize, ink: qInk, maxWidthPt: qMaxW, clipPt: rect, layer: .overlay, applyTextScale: false)
             }
             if rect.height > headerH + 1 {
                 ctx.addRect(CGRect(x: rect.minX + 12, y: rect.minY + headerH, width: max(0, rect.width - 24), height: 0.75), fill: ctx.palette.border, layer: .overlay)
             }
 
+            var renderedRows = 0
             for (localIdx, cmd) in slice.items.enumerated() {
                 let globalIdx = slice.startIndex + localIdx
-                let rowR = CGRect(x: rect.minX + 8, y: rect.minY + headerH + 6 + CGFloat(localIdx) * rowH, width: max(0, rect.width - 16), height: rowH - 2)
+                let rowR = CGRect(x: rect.minX + 8, y: rect.minY + headerH + rowTopGap + CGFloat(localIdx) * rowH, width: max(0, rect.width - 16), height: rowH - 2)
                 guard rowR.width > 0 && rowR.maxY <= rect.maxY else { break }
+                renderedRows += 1
                 let hitID = "palette.\(cmd.id)"
                 let active = (globalIdx == highlightedIndex) || (hoveredID == hitID)
                 if active {
-                    ctx.addRect(rowR, radiusPt: 10, fill: ctx.palette.accentSoft, layer: .overlay)
+                    ctx.addRect(rowR, radiusPt: isUltraCompact ? 8 : 10, fill: ctx.palette.accentSoft, layer: .overlay)
                 }
-                ctx.drawSymbol(cmd.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: 13.5, role: .medium, ink: active ? ctx.ink(.accent) : gSec, layer: .overlay)
-                let rowTitleY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .medium, sizePt: 13.5, applyTextScale: false)
-                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: 13.5, ink: gPrim, maxWidthPt: max(20, rowR.width - 54), clipPt: rowR, layer: .overlay)
-                if !cmd.shortcut.isEmpty && rowR.width > 120 {
-                    let sw = ctx.measureWidth(cmd.shortcut, role: .mono, sizePt: 11.5, applyTextScale: true)
-                    let shortY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .mono, sizePt: 11.5, applyTextScale: true)
-                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - sw - 12), yPt: shortY, role: .mono, sizePt: 11.5, ink: gSec, clipPt: rowR, layer: .overlay, applyTextScale: true)
+                let titleSize: CGFloat = isUltraCompact ? 12.5 : 13.5
+                ctx.drawSymbol(cmd.symbol, centerXPt: Float(rowR.minX + 20), centerYPt: Float(rowR.midY), pointSize: titleSize, role: .medium, ink: active ? ctx.ink(.accent) : gSec, layer: .overlay)
+                let showShortcut = !cmd.shortcut.isEmpty && rowR.width > 120
+                let shortcutW: CGFloat = showShortcut ? ctx.measureWidth(cmd.shortcut, role: .mono, sizePt: 11.5, applyTextScale: false) : 0
+                let rightReserve: CGFloat = showShortcut ? (shortcutW + 24) : 12
+                let titleMaxW = max(12, rowR.width - 38 - rightReserve)
+                let rowTitleY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .medium, sizePt: titleSize, applyTextScale: false)
+                ctx.drawText(cmd.title, xPt: Float(rowR.minX + 38), yPt: rowTitleY, role: .medium, sizePt: titleSize, ink: gPrim, maxWidthPt: titleMaxW, clipPt: rowR, layer: .overlay, applyTextScale: false)
+                if showShortcut {
+                    let shortY = ctx.centeredTextOriginY(centerYPt: rowR.midY, role: .mono, sizePt: 11.5, applyTextScale: false)
+                    ctx.drawText(cmd.shortcut, xPt: Float(rowR.maxX - shortcutW - 12), yPt: shortY, role: .mono, sizePt: 11.5, ink: gSec, clipPt: rowR, layer: .overlay, applyTextScale: false)
                 }
                 if !pal.isDismissing {
                     ctx.registerHit(HitRegion(id: hitID, rectPt: rowR, zOrder: pal.baseZOrder + 20, role: .menuItem, label: cmd.title, groupID: "palette", isSelected: globalIdx == highlightedIndex, cursor: .pointingHand, focusGroupID: "palette"))
                 }
             }
+            lastRenderedRowCount = renderedRows
         }
     }
 

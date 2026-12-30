@@ -222,7 +222,13 @@ public final class Compositor {
             destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
         )
         blit.endEncoding()
-        cmdBuf.commit()
+        let resPool = resources
+        cmdBuf.addCompletedHandler { cb in
+            resPool.clearCommittedCommandBuffer(cb)
+        }
+        guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            return nil
+        }
         cmdBuf.waitUntilScheduled()
         return dst
     }
@@ -233,6 +239,7 @@ public final class Compositor {
     /// `commandQueue` (immediately safe to sample on the same compositor/queue without a CPU stall).
     /// Returns `nil` defensively if `scene.releaseGeometryStorage()` was already called or if `GlyphAtlas` was reset since `scene` was built.
     public func snapshotSceneTexture(from scene: RenderScene) -> MTLTexture? {
+        guard !resources.isGPUWorkSuspended else { return nil }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry,
               scene.atlasGeneration == atlas.generation else {
@@ -330,14 +337,16 @@ public final class Compositor {
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
-        ringSlot = (ringSlot + 1) % 3
         cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
             sem.signal()
         }
-        resPool.recordCommittedCommandBuffer(cmdBuf)
-        cmdBuf.commit()
+        guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            sem.signal()
+            return nil
+        }
+        ringSlot = (ringSlot + 1) % 3
         cmdBuf.waitUntilScheduled()
         return dst
     }
@@ -540,6 +549,8 @@ public final class Compositor {
         // Publish submission identity & Pass 0 snapshot validity BEFORE `commit()` so even an
         // early asynchronous completion handler observes the exact matching `submissionID`.
         metricsLock.lock()
+        let prevSubmissionID = _lastMetrics.submissionID
+        let prevSceneTexPopulated = _sceneTexPopulatedInLastFrame
         _lastMetrics.submissionID = timingSlot.generation
         _sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         metricsLock.unlock()
@@ -589,14 +600,39 @@ public final class Compositor {
             }
         }
 
-        resPool.recordCommittedCommandBuffer(cmdBuf)
+        let committed: Bool
         if presentsWithTransaction {
-            cmdBuf.commit()
-            cmdBuf.waitUntilScheduled()
-            drawable.present()
+            committed = resPool.commitCommandBufferIfActive(cmdBuf)
+            if committed {
+                cmdBuf.waitUntilScheduled()
+                drawable.present()
+            }
         } else {
-            cmdBuf.present(drawable)
-            cmdBuf.commit()
+            committed = resPool.commitCommandBufferIfActive(cmdBuf) {
+                cmdBuf.present(drawable)
+            }
+        }
+        guard committed else {
+            metricsLock.lock()
+            if _lastMetrics.submissionID == timingSlot.generation {
+                _lastMetrics.submissionID = prevSubmissionID
+                _sceneTexPopulatedInLastFrame = prevSceneTexPopulated
+            }
+            metricsLock.unlock()
+            sem.signal()
+            return PerfMetrics(
+                submissionID: prevSubmissionID,
+                cpuEncodeMs: (CACurrentMediaTime() - t0) * 1000.0,
+                drawableWaitMs: drawableWaitMs,
+                offscreenTargetAllocations: targetAllocationCount,
+                ringBufferBytes: totalRingBufferBytes,
+                cachedGlyphs: atlas.cachedGlyphCount,
+                atlasResets: atlas.resetCount,
+                offscreenAllocatedBytes: offscreenTargetAllocatedBytes,
+                wasSubmitted: false,
+                psoArchiveLoaded: resources.psoArchiveLoadedFromDisk,
+                idlePurgeCount: idlePurgeCount
+            )
         }
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -645,6 +681,7 @@ public final class Compositor {
         widthPx: Int,
         heightPx: Int
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
+        guard !resources.isGPUWorkSuspended else { return nil }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else { return nil }
         let pxW = max(4, widthPx)
@@ -673,12 +710,16 @@ public final class Compositor {
             blit.endEncoding()
         }
         #endif
-        ringSlot = (ringSlot + 1) % 3
         let retainedRefs = collectRetainedRefs(scene)
-        cmdBuf.addCompletedHandler { _ in
+        let resPool = resources
+        cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
+            resPool.clearCommittedCommandBuffer(cb)
         }
-        cmdBuf.commit()
+        guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            return nil
+        }
+        ringSlot = (ringSlot + 1) % 3
         cmdBuf.waitUntilCompleted()
 
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
@@ -694,6 +735,9 @@ public final class Compositor {
 
     /// Headless deterministic offscreen render returning a 2x Retina Display P3 `CGImage` + exact GPU timing.
     public func encodeOffscreen(scene: RenderScene) throws -> (image: CGImage, metrics: PerfMetrics) {
+        guard !resources.isGPUWorkSuspended else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
@@ -744,13 +788,17 @@ public final class Compositor {
             blit.endEncoding()
         }
         #endif
-        ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
         let retainedRefs = collectRetainedRefs(scene)
-        cmdBuf.addCompletedHandler { _ in
+        let resPool = resources
+        cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
+            resPool.clearCommittedCommandBuffer(cb)
         }
-        cmdBuf.commit()
+        guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        ringSlot = (ringSlot + 1) % 3
         // Measure CPU submission latency BEFORE blocking on GPU completion
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
@@ -821,6 +869,9 @@ public final class Compositor {
     /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
     /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
     public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
+        guard !resources.isGPUWorkSuspended else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
@@ -863,13 +914,17 @@ public final class Compositor {
             blit.endEncoding()
         }
         #endif
-        ringSlot = (ringSlot + 1) % 3
         let drawCalls = graph.drawCalls
         let retainedRefs = collectRetainedRefs(scene)
-        cmdBuf.addCompletedHandler { _ in
+        let resPool = resources
+        cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
+            resPool.clearCommittedCommandBuffer(cb)
         }
-        cmdBuf.commit()
+        guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        ringSlot = (ringSlot + 1) % 3
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
 
@@ -1424,9 +1479,12 @@ public final class Compositor {
         }
 
         // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback) + optional postGlass + layers 3..5
+        // Resolve PSO BEFORE creating the render command encoder so a pipeline failure never leaves an open encoder.
+        guard let blitPSO = resources.blitPipeline(for: dstFmt) else {
+            return (drawCalls, blurPyramidPasses, false, false)
+        }
         let pass2 = makeRenderPass(texture: dstTex, clear: nil)
-        guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2),
-              let blitPSO = resources.blitPipeline(for: dstFmt) else {
+        guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2) else {
             return (drawCalls, blurPyramidPasses, false, false)
         }
         do {

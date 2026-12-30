@@ -395,6 +395,43 @@ final class ZeroKitTests: XCTestCase {
         queue.waitUntilAllOperationsAreFinished()
         XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore-only compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
 
+        // Also verify the documented README scaffold command (`--block material-studio --theme apple --platform both`)
+        // emits ButtonAtom.swift and compiles cleanly against ZeroKitCore alone in both Swift 5 and Swift 6!
+        let cliBin = productsDir.appendingPathComponent("zerokit")
+        if fm.isExecutableFile(atPath: cliBin.path) {
+            let scaffoldDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("zerokit-scaffold-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: scaffoldDir) }
+            let initProc = Process()
+            initProc.executableURL = cliBin
+            initProc.arguments = [
+                "init", "MyStudio", scaffoldDir.path,
+                "--block", "material-studio", "--theme", "apple", "--platform", "both",
+                "--zeroKitPath", root.path
+            ]
+            let initErr = Pipe()
+            initProc.standardError = initErr
+            try initProc.run()
+            let initErrData = initErr.fileHandleForReading.readDataToEndOfFile()
+            initProc.waitUntilExit()
+            XCTAssertEqual(initProc.terminationStatus, 0, "README scaffold command failed: \(String(data: initErrData, encoding: .utf8) ?? "")")
+
+            let coreSrcDir = scaffoldDir.appendingPathComponent("Sources/MyStudioCore")
+            let btnAtomFile = coreSrcDir.appendingPathComponent("Blueprints/ButtonAtom.swift")
+            XCTAssertTrue(fm.fileExists(atPath: btnAtomFile.path), "Scaffolded shared core referencing ButtonAtom.draw must include ButtonAtom.swift")
+            var scaffoldCoreFiles: [String] = []
+            if let enumerator = fm.enumerator(at: coreSrcDir, includingPropertiesForKeys: nil) {
+                for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                    scaffoldCoreFiles.append(fileURL.path)
+                }
+            }
+            XCTAssertGreaterThanOrEqual(scaffoldCoreFiles.count, 3)
+            for ver in ["5", "6"] {
+                let (st, err) = runTypecheck(scaffoldCoreFiles, ver)
+                XCTAssertEqual(st, 0, "Scaffolded MyStudioCore failed Swift \(ver) standalone compile:\n\(err)")
+            }
+        }
+
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
         let cal = Calendar36kLab()
         cal.startStressTest(now: 0)
@@ -548,31 +585,76 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertLessThanOrEqual(panelRect.maxY, compactVP.height, "ComboboxAtom panel must stay inside compact viewport")
         XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
 
-        // 6b. Ultra-compact viewport (200×90): neither CommandPalette nor ComboboxAtom may overflow width/height or emit out-of-bounds hits
+        // 6b. Ultra-compact viewport (200×90): CommandPalette & ComboboxAtom adapt compact metrics so at least
+        //     one row fits cleanly within bounds, and at extreme micro-height (200×44) invisible commands cannot execute via Return.
         let tinyVP = CGSize(width: 200, height: 90)
         ctx.beginFrame(viewportPt: tinyVP, scale: 2.0, isLightMode: true)
         palette.draw(into: ctx, viewportPt: tinyVP, hoveredID: nil)
         let tinyPalScene = ctx.finishScene()
+        let tinyPalHits = tinyPalScene.hitRegions.filter { $0.id.hasPrefix("palette.") }
+        XCTAssertFalse(tinyPalHits.isEmpty, "Compact 200×90 CommandPalette must expose at least one visible result row")
         if let palRect = palette.overlays.entry(id: "palette")?.contentRectPt {
             XCTAssertGreaterThanOrEqual(palRect.minX, 0)
             XCTAssertLessThanOrEqual(palRect.maxX, tinyVP.width)
             XCTAssertGreaterThanOrEqual(palRect.minY, 0)
             XCTAssertLessThanOrEqual(palRect.maxY, tinyVP.height)
         }
-        for hit in tinyPalScene.hitRegions where hit.id.hasPrefix("palette.") {
+        for hit in tinyPalHits {
             XCTAssertLessThanOrEqual(hit.rectPt.maxX, tinyVP.width)
             XCTAssertLessThanOrEqual(hit.rectPt.maxY, tinyVP.height)
         }
+
+        // At 200×44 (no room for any result row), Return must NOT execute an invisible command
+        executedID = nil
+        let microVP = CGSize(width: 200, height: 44)
+        ctx.beginFrame(viewportPt: microVP, scale: 2.0, isLightMode: true)
+        palette.draw(into: ctx, viewportPt: microVP, hoveredID: nil)
+        let microPalScene = ctx.finishScene()
+        XCTAssertTrue(microPalScene.hitRegions.filter { $0.id.hasPrefix("palette.") }.isEmpty)
+        XCTAssertFalse(palette.handleKeyDown(KeyEvent(keyCode: 36, characters: "\r", modifiers: [])), "Return must not execute an invisible command when 0 rows can fit")
+        XCTAssertNil(executedID)
+
+        // 6c. Dynamic Type textScale = 2.0 must keep fixed-grid LargeTextEditorBlueprint & TerminalBlueprint glyphs locked to cell metrics
+        let dtEditor = LargeTextEditorBlueprint(initialText: "let alpha = 42\nlet beta = 99")
+        let dtTerm = TerminalBlueprint()
+        let dtVP = CGSize(width: 640, height: 360)
+        ctx.beginFrame(viewportPt: dtVP, scale: 2.0, isLightMode: false, textScale: 1.0)
+        dtEditor.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: dtVP))
+        let edScene1x = ctx.finishScene()
+        ctx.beginFrame(viewportPt: dtVP, scale: 2.0, isLightMode: false, textScale: 2.0)
+        dtEditor.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: dtVP))
+        let edScene2x = ctx.finishScene()
+        let edGlyph1xMaxH = edScene1x.layerGlyphs[RenderLayer.baseChrome.rawValue].flatMap { $0 }.map(\.rect.w).max() ?? 0
+        let edGlyph2xMaxH = edScene2x.layerGlyphs[RenderLayer.baseChrome.rawValue].flatMap { $0 }.map(\.rect.w).max() ?? 0
+        XCTAssertEqual(edGlyph1xMaxH, edGlyph2xMaxH, accuracy: 1.0, "Fixed-grid LargeTextEditorBlueprint glyphs must not drift from caret/selection metrics under Dynamic Type 2.0x")
+
+        // Warm up once so TerminalBlueprint settles its auto-fit cols/rows before comparing 1x vs 2x textScale
+        ctx.beginFrame(viewportPt: dtVP, scale: 2.0, isLightMode: false, textScale: 1.0)
+        dtTerm.draw(into: ctx, rect: CGRect(origin: .zero, size: dtVP), hoveredID: nil, focusedID: nil)
+        _ = ctx.finishScene()
+
+        ctx.beginFrame(viewportPt: dtVP, scale: 2.0, isLightMode: false, textScale: 1.0)
+        dtTerm.draw(into: ctx, rect: CGRect(origin: .zero, size: dtVP), hoveredID: nil, focusedID: nil)
+        let termScene1x = ctx.finishScene()
+        ctx.beginFrame(viewportPt: dtVP, scale: 2.0, isLightMode: false, textScale: 2.0)
+        dtTerm.draw(into: ctx, rect: CGRect(origin: .zero, size: dtVP), hoveredID: nil, focusedID: nil)
+        let termScene2x = ctx.finishScene()
+        let termGlyph1xMaxH = termScene1x.layerGlyphs[RenderLayer.baseChrome.rawValue].flatMap { $0 }.filter { $0.rect.y >= 110 }.map(\.rect.w).max() ?? 0
+        let termGlyph2xMaxH = termScene2x.layerGlyphs[RenderLayer.baseChrome.rawValue].flatMap { $0 }.filter { $0.rect.y >= 110 }.map(\.rect.w).max() ?? 0
+        XCTAssertGreaterThan(termGlyph1xMaxH, 5.0)
+        XCTAssertEqual(termGlyph1xMaxH, termGlyph2xMaxH, accuracy: 1.0, "Fixed-grid TerminalBlueprint cell glyphs must not blow past cell dimensions under Dynamic Type 2.0x")
 
         ctx2.beginFrame(viewportPt: tinyVP, scale: 2.0, isLightMode: true)
         let tinyComboGeom = ComboboxAtom.draw(into: ctx2, behavior: combo, overlays: &overlays, overlayID: "combo", viewportPt: tinyVP)
         let tinyComboScene = ctx2.finishScene()
         let tinyPanelRect = try XCTUnwrap(tinyComboGeom?.panelRectPt)
+        let tinyComboHits = tinyComboScene.hitRegions.filter { $0.id.hasPrefix("combo.") }
+        XCTAssertFalse(tinyComboHits.isEmpty, "Compact 200×90 ComboboxAtom must expose at least one visible option row")
         XCTAssertGreaterThanOrEqual(tinyPanelRect.minX, 0)
         XCTAssertLessThanOrEqual(tinyPanelRect.maxX, tinyVP.width)
         XCTAssertGreaterThanOrEqual(tinyPanelRect.minY, 0)
         XCTAssertLessThanOrEqual(tinyPanelRect.maxY, tinyVP.height)
-        for hit in tinyComboScene.hitRegions where hit.id.hasPrefix("combo.") {
+        for hit in tinyComboHits {
             XCTAssertLessThanOrEqual(hit.rectPt.maxX, tinyVP.width)
             XCTAssertLessThanOrEqual(hit.rectPt.maxY, tinyVP.height)
         }
@@ -655,8 +737,14 @@ final class ZeroKitTests: XCTestCase {
         isoPool.suspendGPUWork()
         XCTAssertTrue(pool.isGPUWorkSuspended)
         XCTAssertNil(pool.uploadCGImage(tinyImg, forKey: "suspended_sync"), "Sync upload must refuse Metal submission while suspended")
+        // Compositor offscreen & snapshot paths must ALSO honor GPU suspension without leaking semaphore permits
+        XCTAssertNil(isoComp.encodeOffscreenTexture(scene: sceneBeforeIdle, widthPx: 120, heightPx: 80), "encodeOffscreenTexture must refuse GPU submission while suspended")
+        XCTAssertNil(isoComp.snapshotSceneTexture(from: sceneBeforeIdle), "snapshotSceneTexture(from:) must refuse GPU submission while suspended")
+        XCTAssertThrowsError(try isoComp.encodeOffscreen(scene: sceneBeforeIdle), "encodeOffscreen must refuse GPU submission while suspended")
+        XCTAssertThrowsError(try isoComp.encodeOffscreenHalfFloat(scene: sceneBeforeIdle), "encodeOffscreenHalfFloat must refuse GPU submission while suspended")
         isoPool.resumeGPUWork()
         XCTAssertFalse(pool.isGPUWorkSuspended)
+        XCTAssertNotNil(isoComp.encodeOffscreenTexture(scene: sceneBeforeIdle, widthPx: 120, heightPx: 80), "encodeOffscreenTexture must recover cleanly after resumeGPUWork()")
         let uploaded = pool.uploadCGImage(tinyImg, forKey: "resumed_sync")
         XCTAssertNotNil(uploaded, "Sync upload must succeed after resumeGPUWork()")
 
@@ -697,12 +785,15 @@ final class ZeroKitTests: XCTestCase {
         let sc = MinimalSceneCtrl()
         canvas.setSceneController(sc)
         XCTAssertNotNil(canvas.controller)
+        _ = try canvas.captureHeadlessSnapshot(scaleOverride: 2.0)
+        XCTAssertNotNil(canvas.lastScene)
         let curSubID = canvas.compositor.lastMetrics.submissionID
         for _ in 0..<5 {
             canvas.compositor.onCommandBufferError?(curSubID, nil)
         }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 3, "GPU retry counter must saturate at 3 errors and never reset before completion")
+        XCTAssertNil(canvas.lastScene, "Exhausted unrecoverable GPU failure with no prior completed scene must clear lastScene so invisible controls cannot receive clicks")
         canvas.compositor.onLiveSubmissionCompleted?(curSubID &+ 1)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 0, "Confirmed GPU completion must reset consecutiveCommandBufferErrors")

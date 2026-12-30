@@ -610,7 +610,8 @@ public final class LargeTextEditorBlueprint {
                 color: lineIdx == caretLC.line ? ctx.palette.textPrimary : ctx.palette.textMuted,
                 maxWidthPt: lastGutterWidthPt - 14,
                 clipPt: bodyRect,
-                layer: .baseChrome
+                layer: .baseChrome,
+                applyTextScale: false
             )
 
             let lineRange = buffer.lineRange(forLine: lineIdx)
@@ -659,7 +660,8 @@ public final class LargeTextEditorBlueprint {
                     color: ctx.palette.textPrimary,
                     maxWidthPt: max(40, bodyRect.maxX - textStartX - 12),
                     clipPt: bodyRect,
-                    layer: .baseChrome
+                    layer: .baseChrome,
+                    applyTextScale: false
                 )
             }
 
@@ -700,7 +702,7 @@ public final class LargeTextEditorBlueprint {
         let imeTag = hasMarkedText ? "  ·  IME Active" : ""
         let status = "Ln \(caretLC.line + 1), Col \(caretLC.column + 1)  ·  \(buffer.lineCount) lines  ·  \(buffer.pieceCount) pieces  ·  UTF-16 (\(buffer.utf16Length))\(imeTag)"
         let statusY = ctx.centeredTextOriginY(text: status, centerYPt: footerRect.midY, role: .mono, sizePt: 10.5, applyTextScale: false)
-        ctx.drawText(status, xPt: Float(footerRect.minX + 12), yPt: statusY, role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: footerRect.width - 24, clipPt: footerRect, layer: .baseChrome)
+        ctx.drawText(status, xPt: Float(footerRect.minX + 12), yPt: statusY, role: .mono, sizePt: 10.5, color: ctx.palette.textSecondary, maxWidthPt: footerRect.width - 24, clipPt: footerRect, layer: .baseChrome, applyTextScale: false)
 
         ctx.registerHit(HitRegion(
             id: "zk_large_editor",

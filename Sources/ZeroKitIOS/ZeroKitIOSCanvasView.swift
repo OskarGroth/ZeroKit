@@ -2,10 +2,50 @@
 import CoreGraphics
 import Foundation
 import Metal
+import ObjectiveC.runtime
 import QuartzCore
 import SwiftUI
 import UIKit
 import ZeroKitCore
+
+/// Pool-lifetime iOS lifecycle observer attached via Objective-C associated object to `CompositorSharedResources`
+/// so background GPU suspension & foreground resume survive even when all `ZeroKitIOSCanvasView` instances are temporarily deallocated.
+private final class ZeroKitIOSPoolLifecycleObserver: NSObject {
+    private static var assocKey: UInt8 = 0
+    private weak var pool: CompositorSharedResources?
+
+    private init(pool: CompositorSharedResources) {
+        self.pool = pool
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(onDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(onDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func onDidEnterBackground() {
+        pool?.suspendGPUWork()
+    }
+
+    @objc private func onWillEnterForeground() {
+        pool?.resumeGPUWork()
+    }
+
+    @objc private func onDidBecomeActive() {
+        pool?.resumeGPUWork()
+    }
+
+    static func attachIfNeeded(to pool: CompositorSharedResources) {
+        if objc_getAssociatedObject(pool, &assocKey) != nil {
+            return
+        }
+        let observer = ZeroKitIOSPoolLifecycleObserver(pool: pool)
+        objc_setAssociatedObject(pool, &assocKey, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
 
 /// Optional UIKit keyboard/IME text input delegate for pure-Metal iOS text fields backed by `ZeroKitCore.TextEditorState`.
 @MainActor
@@ -283,8 +323,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 if directScrollTouchID != nil || isIndirectScrollActive {
                     directScrollTouchID = nil
                     isIndirectScrollActive = false
+                    ignoreIndirectScrollUntilBegan = true
                     lastIndirectScrollTranslation = .zero
                     oldValue?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                } else {
+                    ignoreIndirectScrollUntilBegan = true
+                    lastIndirectScrollTranslation = .zero
                 }
                 if let adapter = retainedSceneAdapter, controller !== adapter {
                     retainedSceneAdapter = nil
@@ -294,6 +338,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 explicitSecureTextEntryOverride = nil
                 explicitSecureTextEntryDelegateID = nil
                 lastScene = nil
+                lastCompletedScene = nil
+                inFlightScenes.removeAll(keepingCapacity: true)
                 sceneGeneration &+= 1
                 controllerEpoch &+= 1
                 cachedAXElements = nil
@@ -471,8 +517,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var isBackgrounded: Bool = false
     private var isAppActive: Bool = true
     public private(set) var consecutiveCommandBufferErrors: Int = 0
+    private var lastCompletedScene: RenderScene?
+    private var inFlightScenes: [UInt64: RenderScene] = [:]
     private var lastIndirectScrollTranslation: CGPoint = .zero
     private var isIndirectScrollActive: Bool = false
+    private var ignoreIndirectScrollUntilBegan: Bool = false
     private var directScrollTouchID: ObjectIdentifier? = nil
     private var lastDirectScrollPt: CGPoint = .zero
 
@@ -548,22 +597,43 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let lifecycle = Self.currentAppLifecycleState()
         isBackgrounded = lifecycle.isBackgrounded
         isAppActive = lifecycle.isActive
+        ZeroKitIOSPoolLifecycleObserver.attachIfNeeded(to: compositor.resources)
         if isBackgrounded {
             compositor.resources.suspendGPUWork()
+        } else {
+            compositor.resources.resumeGPUWork()
         }
 
         compositor.onCommandBufferError = { [weak self] submissionID, _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.controller != nil, self.isAppActive, !self.isBackgrounded else { return }
+                guard let self else { return }
+                self.inFlightScenes.removeValue(forKey: submissionID)
+                guard self.controller != nil, self.isAppActive, !self.isBackgrounded else { return }
                 guard self.compositor.lastMetrics.submissionID == submissionID else { return }
-                guard self.consecutiveCommandBufferErrors < 3 else { return }
-                self.consecutiveCommandBufferErrors += 1
-                self.requestRender(immediateWake: true)
+                if self.consecutiveCommandBufferErrors < 3 {
+                    self.consecutiveCommandBufferErrors += 1
+                    self.requestRender(immediateWake: true)
+                } else {
+                    // Retry budget exhausted: roll interaction & AX back to last GPU-completed scene (or nil)
+                    // so unrendered controls cannot receive phantom taps or VoiceOver actions.
+                    self.hoveredElementID = nil
+                    self.pressedHitID = nil
+                    self.lastScene = self.lastCompletedScene
+                    self.sceneGeneration &+= 1
+                    self.cachedAXElements = nil
+                }
             }
         }
-        compositor.onLiveSubmissionCompleted = { [weak self] _ in
+        compositor.onLiveSubmissionCompleted = { [weak self] submissionID in
             DispatchQueue.main.async { [weak self] in
-                self?.consecutiveCommandBufferErrors = 0
+                guard let self else { return }
+                self.consecutiveCommandBufferErrors = 0
+                if let completed = self.inFlightScenes.removeValue(forKey: submissionID) {
+                    self.lastCompletedScene = completed
+                }
+                if !self.inFlightScenes.isEmpty {
+                    self.inFlightScenes = self.inFlightScenes.filter { $0.key > submissionID }
+                }
             }
         }
 
@@ -707,6 +777,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
 
     @objc private func onIndirectScroll(_ gr: UIPanGestureRecognizer) {
         if controller?.modalMinZOrder != nil {
+            ignoreIndirectScrollUntilBegan = true
             lastIndirectScrollTranslation = .zero
             if isIndirectScrollActive {
                 isIndirectScrollActive = false
@@ -718,9 +789,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let trans = gr.translation(in: self)
         switch gr.state {
         case .began:
+            ignoreIndirectScrollUntilBegan = false
             isIndirectScrollActive = true
             lastIndirectScrollTranslation = trans
         case .changed:
+            guard !ignoreIndirectScrollUntilBegan else { return }
             isIndirectScrollActive = true
             let dx = Float(trans.x - lastIndirectScrollTranslation.x)
             let dy = Float(trans.y - lastIndirectScrollTranslation.y)
@@ -730,7 +803,8 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 requestRender(immediateWake: true)
             }
         case .ended, .cancelled, .failed:
-            let wasActive = isIndirectScrollActive
+            let wasActive = isIndirectScrollActive && !ignoreIndirectScrollUntilBegan
+            ignoreIndirectScrollUntilBegan = false
             isIndirectScrollActive = false
             lastIndirectScrollTranslation = .zero
             if wasActive {
@@ -970,7 +1044,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             return false
         }
         // Only publish `lastScene` and invalidate AX after GPU submission succeeds, preventing ghost-click desync.
-        // (`consecutiveCommandBufferErrors` is reset strictly on GPU completion via `onLiveSubmissionCompleted`.)
+        // (`consecutiveCommandBufferErrors` and `lastCompletedScene` are committed strictly on GPU completion.)
+        inFlightScenes[metrics.submissionID] = scene
+        if inFlightScenes.count > 6 {
+            let minKeep = metrics.submissionID > 4 ? metrics.submissionID - 4 : 0
+            inFlightScenes = inFlightScenes.filter { $0.key >= minKeep }
+        }
         lastScene = scene
         sceneGeneration &+= 1
         cachedAXElements = nil

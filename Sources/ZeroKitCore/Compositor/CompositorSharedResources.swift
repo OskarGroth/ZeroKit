@@ -680,7 +680,7 @@ public final class CompositorSharedResources {
     private var _sharedTexturePool: TexturePool?
     private var _isAtlasVolatile: Bool = false
     private var _isGPUWorkSuspended: Bool = false
-    private var _lastCommittedBuffer: MTLCommandBuffer?
+    private var _inFlightBuffers: [MTLCommandBuffer] = []
 
     /// Returns a process/pool-shared `TexturePool` backed by this pool's `device` and `commandQueue`,
     /// avoiding duplicate decoded image textures across multiple windows and popovers.
@@ -691,42 +691,53 @@ public final class CompositorSharedResources {
             return existing
         }
         let pool = TexturePool(device: device, commandQueue: commandQueue, maxBudgetMB: max(16, maxBudgetMB))
-        _sharedTexturePool = pool
-        let suspended = _isGPUWorkSuspended
-        psoLock.unlock()
-        if suspended {
+        if _isGPUWorkSuspended {
+            // Apply inherited suspension BEFORE publishing `_sharedTexturePool` while holding `psoLock`
+            // so no concurrent caller or foreground resume can observe an unsuspended pool.
             pool.suspendGPUWork()
         }
+        _sharedTexturePool = pool
+        psoLock.unlock()
         return pool
     }
 
-    internal func recordCommittedCommandBuffer(_ cb: MTLCommandBuffer) {
+    /// Atomically verifies GPU work is not suspended, tracks `cb` for lifecycle drain, optionally runs
+    /// `beforeCommit` (e.g. `cb.present(drawable)`), and commits `cb` under `psoLock`.
+    /// Returns `false` without committing if GPU work is currently suspended.
+    internal func commitCommandBufferIfActive(_ cb: MTLCommandBuffer, beforeCommit: (() -> Void)? = nil) -> Bool {
         psoLock.lock()
-        _lastCommittedBuffer = cb
+        if _isGPUWorkSuspended {
+            psoLock.unlock()
+            return false
+        }
+        _inFlightBuffers.append(cb)
+        beforeCommit?()
+        cb.commit()
         psoLock.unlock()
+        return true
     }
 
     internal func clearCommittedCommandBuffer(_ cb: MTLCommandBuffer) {
         psoLock.lock()
-        if _lastCommittedBuffer === cb {
-            _lastCommittedBuffer = nil
-        }
+        _inFlightBuffers.removeAll { $0 === cb }
         psoLock.unlock()
     }
 
-    /// Halts new async/sync GPU texture submissions on the shared pool (including any lazily created later)
-    /// and waits for both the last committed display/snapshot buffer and last upload buffer to be scheduled.
+    /// Halts new async/sync GPU submissions on both this compositor pool and its shared `TexturePool`
+    /// (including any lazily created later) and waits for all currently committed buffers to be scheduled.
     public func suspendGPUWork() {
         psoLock.lock()
         _isGPUWorkSuspended = true
         let pool = _sharedTexturePool
-        let lastCmd = _lastCommittedBuffer
+        let pendingCmds = _inFlightBuffers
         psoLock.unlock()
         pool?.suspendGPUWork()
-        lastCmd?.waitUntilScheduled()
+        for cmd in pendingCmds {
+            cmd.waitUntilScheduled()
+        }
     }
 
-    /// Resumes queued GPU texture uploads on the shared pool when returning to foreground.
+    /// Resumes queued GPU submissions on both this compositor pool and its shared `TexturePool`.
     public func resumeGPUWork() {
         psoLock.lock()
         _isGPUWorkSuspended = false
