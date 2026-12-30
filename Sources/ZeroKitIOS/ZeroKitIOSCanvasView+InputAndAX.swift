@@ -55,7 +55,7 @@ private func zkClampScalarBoundaryUTF16(_ rawOffset: Int, in ns: NSString) -> In
     return c
 }
 
-private func zkSafeScalarRange(_ range: NSRange, in text: String) -> NSRange {
+internal func zkSafeScalarRange(_ range: NSRange, in text: String) -> NSRange {
     let ns = text as NSString
     let len = ns.length
     guard range.location != NSNotFound else { return NSRange(location: len, length: 0) }
@@ -266,8 +266,18 @@ public extension ZeroKitIOSCanvasView {
     }
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
-        // Never commit provisional IME text into a non-marked or secure delegate.
-        guard let md = markedDelegate, !effectiveSecureTextEntry else { return }
+        guard let md = markedDelegate else { return }
+        if effectiveSecureTextEntry {
+            // Never store provisional IME text in a secure field; notify UIKit's inputDelegate so
+            // CJK IME engines reset their composition state instead of leaving a ghost underline.
+            _inputDelegate?.textWillChange(self)
+            _inputDelegate?.selectionWillChange(self)
+            md.unmarkText()
+            _inputDelegate?.selectionDidChange(self)
+            _inputDelegate?.textDidChange(self)
+            requestRender(immediateWake: true)
+            return
+        }
         let markedLen = ((markedText ?? "") as NSString).length
         let clampedSel = zkSafeScalarRange(selectedRange, in: markedText ?? "")
         let boundedSel = NSRange(
@@ -327,11 +337,23 @@ public extension ZeroKitIOSCanvasView {
 
     func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
         switch direction {
-        case .left, .up:
+        case .left:
             guard offset != Int.min else { return nil }
             return self.position(from: position, offset: -offset)
-        case .right, .down:
+        case .right:
             return self.position(from: position, offset: offset)
+        case .up, .down:
+            guard let p = position as? ZeroKitIOSTextPosition, let md = markedDelegate, offset >= 0 else {
+                return nil
+            }
+            if offset == 0 { return p }
+            let startRect = md.caretRectInViewPt(forUTF16Offset: p.offset)
+            let lineH = max(12.0, startRect.height)
+            let dy = (direction == .up ? -1.0 : 1.0) * lineH * CGFloat(offset)
+            let targetPt = CGPoint(x: startRect.midX, y: startRect.midY + dy)
+            let rawOff = md.closestUTF16Offset(toViewPt: targetPt)
+            let snapped = zkClampScalarBoundaryUTF16(rawOff, in: md.currentText as NSString)
+            return ZeroKitIOSTextPosition(offset: snapped)
         @unknown default:
             return self.position(from: position, offset: offset)
         }
@@ -443,8 +465,17 @@ public extension ZeroKitIOSCanvasView {
     }
 
     func characterRange(at point: CGPoint) -> UITextRange? {
-        guard let pos = closestPosition(to: point) as? ZeroKitIOSTextPosition else { return nil }
-        return ZeroKitIOSTextRange(location: pos.offset, length: 0)
+        guard let md = markedDelegate,
+              let pos = closestPosition(to: point) as? ZeroKitIOSTextPosition else {
+            return nil
+        }
+        let ns = md.currentText as NSString
+        guard ns.length > 0 else {
+            return ZeroKitIOSTextRange(location: 0, length: 0)
+        }
+        let idx = min(ns.length - 1, max(0, pos.offset))
+        let composed = ns.rangeOfComposedCharacterSequence(at: idx)
+        return ZeroKitIOSTextRange(location: composed.location, length: composed.length)
     }
 
     // MARK: - Standard Responder Edit Actions (Cut / Copy / Paste / Select All)
@@ -687,6 +718,22 @@ public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
             began: began,
             ended: ended
         )
+    }
+
+    public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+        sceneController.handleScroll(
+            deltaX: deltaX,
+            deltaY: deltaY,
+            isGestureActive: isGestureActive,
+            isGestureEnded: isGestureEnded,
+            isMomentum: isMomentum,
+            isDiscrete: isDiscrete,
+            viewportPt: viewportPt
+        )
+    }
+
+    public func handleModalOutsideTap(at pointPt: CGPoint) -> Bool {
+        sceneController.handlePointerDown(pointPt: pointPt, clickCount: 1, modifiers: [])
     }
 
     public var modalMinZOrder: Int? { sceneController.modalMinZOrder }

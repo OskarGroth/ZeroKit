@@ -141,7 +141,12 @@ public extension ZeroKitSceneController {
     }
     func currentScrollOffsetPt() -> CGPoint? { nil }
     func handleAccessibilityScroll(deltaX: Float, deltaY: Float, viewportPt: CGSize) -> Bool {
-        let before = currentScrollOffsetPt()
+        guard let before = currentScrollOffsetPt() else {
+            // Static scenes (no `currentScrollOffsetPt()`) must return `false` so VoiceOver
+            // does not falsely announce scrolling. Scrollable scenes without offset reporting
+            // should override `handleAccessibilityScroll` directly.
+            return false
+        }
         handleScroll(
             deltaX: deltaX,
             deltaY: deltaY,
@@ -151,9 +156,8 @@ public extension ZeroKitSceneController {
             isDiscrete: true,
             viewportPt: viewportPt
         )
-        guard let before, let after = currentScrollOffsetPt() else {
-            // Preserve backwards compatibility for controllers that only implement `handleScroll`.
-            return true
+        guard let after = currentScrollOffsetPt() else {
+            return false
         }
         if abs(deltaY) > 0.01 {
             let movedY = Float(after.y - before.y)

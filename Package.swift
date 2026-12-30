@@ -126,6 +126,11 @@ let package = Package(
             name: "ZeroKitTests",
             dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
+        ),
+        .testTarget(
+            name: "ZeroKitIOSTests",
+            dependencies: ["ZeroKitCore", "ZeroKitIOS"],
+            path: "Tests/ZeroKitIOSTests"
         )
     ],
     swiftLanguageModes: [.v5]
