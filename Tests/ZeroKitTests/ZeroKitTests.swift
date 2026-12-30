@@ -313,83 +313,87 @@ final class ZeroKitTests: XCTestCase {
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
         let coreModuleURL = productsDir.appendingPathComponent("ZeroKitCore.swiftmodule")
-        if fm.fileExists(atPath: coreModuleURL.path) {
-            let coreOnlyDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-                .appendingPathComponent("zerokit-core-only-\(UUID().uuidString)", isDirectory: true)
-            try fm.createDirectory(at: coreOnlyDir, withIntermediateDirectories: true)
-            defer { try? fm.removeItem(at: coreOnlyDir) }
+        XCTAssertTrue(
+            fm.fileExists(atPath: coreModuleURL.path),
+            "Expected built ZeroKitCore.swiftmodule at \(coreModuleURL.path) — standalone matrix must never skip silently"
+        )
+        let coreOnlyDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("zerokit-core-only-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: coreOnlyDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: coreOnlyDir) }
 
-            for item in try fm.contentsOfDirectory(at: productsDir, includingPropertiesForKeys: nil) {
-                let name = item.lastPathComponent
-                if name.hasPrefix("ZeroKitCore.") && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
-                    try fm.createSymbolicLink(at: coreOnlyDir.appendingPathComponent(name), withDestinationURL: item)
-                }
+        for item in try fm.contentsOfDirectory(at: productsDir, includingPropertiesForKeys: nil) {
+            let name = item.lastPathComponent
+            if name.hasPrefix("ZeroKitCore.") && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
+                try fm.createSymbolicLink(at: coreOnlyDir.appendingPathComponent(name), withDestinationURL: item)
             }
-
-            let coreOnlyPath = coreOnlyDir.path
-            let runTypecheck: @Sendable ([String], String) -> (Int32, String) = { files, swiftVersion in
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-                proc.arguments = [
-                    "swiftc", "-typecheck",
-                    "-swift-version", swiftVersion,
-                    "-I", coreOnlyPath
-                ] + files
-                let errPipe = Pipe()
-                proc.standardError = errPipe
-                do {
-                    try proc.run()
-                    proc.waitUntilExit()
-                    let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    return (proc.terminationStatus, errText)
-                } catch {
-                    return (-1, "\(error)")
-                }
-            }
-
-            // Negative isolation control: DataTableVirtualBlueprint WITHOUT ButtonAtom companion MUST fail
-            // (proves ZeroKitUI did not leak into the module search path!)
-            let negStatus = runTypecheck(
-                [blocksDir.appendingPathComponent("DataTableVirtualBlueprint.swift").path],
-                "5"
-            )
-            XCTAssertNotEqual(negStatus.0, 0, "Isolation check failed: DataTableVirtualBlueprint should not compile without ButtonAtom when ZeroKitUI is excluded")
-
-            // Typecheck every single Component & Block with its exact registry companions in Swift 5 AND Swift 6!
-            struct CheckJob: Sendable {
-                let label: String
-                let files: [String]
-                let swiftVersion: String
-            }
-            var jobs: [CheckJob] = []
-            for entryURL in allEntries {
-                let name = entryURL.deletingPathExtension().lastPathComponent
-                let companions = (companionMap[name] ?? []).map { root.appendingPathComponent($0).path }
-                for compPath in companions {
-                    XCTAssertTrue(fm.fileExists(atPath: compPath), "Missing companion \(compPath) for \(name)")
-                }
-                let fileList = [entryURL.path] + companions
-                jobs.append(CheckJob(label: "\(name) [Swift 5]", files: fileList, swiftVersion: "5"))
-                jobs.append(CheckJob(label: "\(name) [Swift 6]", files: fileList, swiftVersion: "6"))
-            }
-
-            let resultsLock = NSLock()
-            var failures: [String] = []
-            let queue = OperationQueue()
-            queue.maxConcurrentOperationCount = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
-            for job in jobs {
-                queue.addOperation {
-                    let (status, err) = runTypecheck(job.files, job.swiftVersion)
-                    if status != 0 {
-                        resultsLock.lock()
-                        failures.append("\(job.label) failed (exit \(status)):\n\(err)")
-                        resultsLock.unlock()
-                    }
-                }
-            }
-            queue.waitUntilAllOperationsAreFinished()
-            XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore-only compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
         }
+
+        let coreOnlyPath = coreOnlyDir.path
+        let runTypecheck: @Sendable ([String], String) -> (Int32, String) = { files, swiftVersion in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            proc.arguments = [
+                "swiftc", "-typecheck",
+                "-swift-version", swiftVersion,
+                "-I", coreOnlyPath
+            ] + files
+            let errPipe = Pipe()
+            proc.standardError = errPipe
+            do {
+                try proc.run()
+                // Drain stderr pipe BEFORE waitUntilExit() so verbose diagnostics can never fill the pipe buffer and deadlock.
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let errText = String(data: errData, encoding: .utf8) ?? ""
+                return (proc.terminationStatus, errText)
+            } catch {
+                return (-1, "\(error)")
+            }
+        }
+
+        // Negative isolation control: DataTableVirtualBlueprint WITHOUT ButtonAtom companion MUST fail
+        // (proves ZeroKitUI did not leak into the module search path!)
+        let negStatus = runTypecheck(
+            [blocksDir.appendingPathComponent("DataTableVirtualBlueprint.swift").path],
+            "5"
+        )
+        XCTAssertNotEqual(negStatus.0, 0, "Isolation check failed: DataTableVirtualBlueprint should not compile without ButtonAtom when ZeroKitUI is excluded")
+
+        // Typecheck every single Component & Block with its exact registry companions in Swift 5 AND Swift 6!
+        struct CheckJob: Sendable {
+            let label: String
+            let files: [String]
+            let swiftVersion: String
+        }
+        var jobs: [CheckJob] = []
+        for entryURL in allEntries {
+            let name = entryURL.deletingPathExtension().lastPathComponent
+            let companions = (companionMap[name] ?? []).map { root.appendingPathComponent($0).path }
+            for compPath in companions {
+                XCTAssertTrue(fm.fileExists(atPath: compPath), "Missing companion \(compPath) for \(name)")
+            }
+            let fileList = [entryURL.path] + companions
+            jobs.append(CheckJob(label: "\(name) [Swift 5]", files: fileList, swiftVersion: "5"))
+            jobs.append(CheckJob(label: "\(name) [Swift 6]", files: fileList, swiftVersion: "6"))
+        }
+
+        let resultsLock = NSLock()
+        var failures: [String] = []
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
+        for job in jobs {
+            queue.addOperation {
+                let (status, err) = runTypecheck(job.files, job.swiftVersion)
+                if status != 0 {
+                    resultsLock.lock()
+                    failures.append("\(job.label) failed (exit \(status)):\n\(err)")
+                    resultsLock.unlock()
+                }
+            }
+        }
+        queue.waitUntilAllOperationsAreFinished()
+        XCTAssertTrue(failures.isEmpty, "Standalone ZeroKitCore-only compilation failures (\(failures.count)/\(jobs.count)):\n" + failures.joined(separator: "\n---\n"))
 
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
         let cal = Calendar36kLab()
@@ -431,6 +435,23 @@ final class ZeroKitTests: XCTestCase {
         let renderedLine = utf8Snap.lines[0].map(\.char).joined().trimmingCharacters(in: .whitespaces)
         XCTAssertEqual(renderedLine, "café 🚀 日本")
 
+        // 2b. Terminal RFC 3629 restricted invalid prefixes flush U+FFFD immediately without waiting for more chunks,
+        //     and flushPendingUTF8() flushes trailing truncated sequences at EOF.
+        let invalidUtf8Term = ZeroKitTerminalEmulator(cols: 40, rows: 4)
+        invalidUtf8Term.feed(Data([0xE0, 0x80])) // overlong 3-byte prefix
+        invalidUtf8Term.feed(Data([0xED, 0xA0])) // UTF-16 surrogate half prefix
+        invalidUtf8Term.feed(Data([0xF0, 0x80])) // overlong 4-byte prefix
+        invalidUtf8Term.feed(Data([0xF4, 0x90])) // > U+10FFFF prefix
+        let invalidLine = invalidUtf8Term.snapshot().lines[0].map(\.char).joined().trimmingCharacters(in: .whitespaces)
+        XCTAssertFalse(invalidLine.isEmpty, "Already-invalid RFC 3629 UTF-8 prefixes must flush immediately")
+        XCTAssertTrue(invalidLine.allSatisfy { $0 == "\u{FFFD}" })
+
+        let eofTerm = ZeroKitTerminalEmulator(cols: 40, rows: 4)
+        eofTerm.feed(Data([0xE2, 0x82])) // truncated €
+        XCTAssertEqual(eofTerm.snapshot().lines[0].map(\.char).joined().trimmingCharacters(in: .whitespaces), "")
+        eofTerm.flushPendingUTF8()
+        XCTAssertEqual(eofTerm.snapshot().lines[0].map(\.char).joined().trimmingCharacters(in: .whitespaces), "\u{FFFD}")
+
         // 3. LargeTextEditor IME cancellation after destructive edit must NEVER lose document text
         let ed = LargeTextEditorBlueprint(initialText: "AB")
         ed.setSelection(utf16Range: 1..<1)
@@ -440,6 +461,29 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB")
         ed.discardMarkedText()
         XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB", "discardMarkedText after deleteBackward must not erase surrounding text")
+
+        // 3b. Selection-preserving IME commit for deleteForward & cutSelectedText, and redo preservation on IME cancel
+        ed.setSelection(utf16Range: 1..<1)
+        ed.setMarkedText("x", selectedRangeRelative: 0..<1)
+        ed.deleteForward()
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB", "deleteForward must delete the selected marked range rather than 'B'")
+
+        ed.setSelection(utf16Range: 1..<1)
+        ed.setMarkedText("x", selectedRangeRelative: 0..<1)
+        let cut = ed.cutSelectedText()
+        XCTAssertEqual(cut, "x", "cutSelectedText must return the selected marked text")
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB")
+
+        // Create redo history, then start & cancel IME -> redo stack must survive intact
+        ed.setSelection(utf16Range: 2..<2)
+        ed.insertText("C")
+        XCTAssertTrue(ed.undo())
+        XCTAssertTrue(ed.buffer.canRedo)
+        ed.setSelection(utf16Range: 1..<1)
+        ed.setMarkedText("z", selectedRangeRelative: 1..<1)
+        ed.discardMarkedText()
+        XCTAssertEqual(ed.buffer.substring(utf16Range: 0..<ed.buffer.utf16Length), "AB")
+        XCTAssertTrue(ed.buffer.canRedo, "Starting and cancelling IME composition must preserve existing redo stack")
 
         // Also verify undo() during active IME cleanly reverts composition to "AB"
         ed.setSelection(utf16Range: 1..<1)
@@ -503,6 +547,35 @@ final class ZeroKitTests: XCTestCase {
         let panelRect = try XCTUnwrap(geom?.panelRectPt)
         XCTAssertLessThanOrEqual(panelRect.maxY, compactVP.height, "ComboboxAtom panel must stay inside compact viewport")
         XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
+
+        // 6b. Ultra-compact viewport (200×90): neither CommandPalette nor ComboboxAtom may overflow width/height or emit out-of-bounds hits
+        let tinyVP = CGSize(width: 200, height: 90)
+        ctx.beginFrame(viewportPt: tinyVP, scale: 2.0, isLightMode: true)
+        palette.draw(into: ctx, viewportPt: tinyVP, hoveredID: nil)
+        let tinyPalScene = ctx.finishScene()
+        if let palRect = palette.overlays.entry(id: "palette")?.contentRectPt {
+            XCTAssertGreaterThanOrEqual(palRect.minX, 0)
+            XCTAssertLessThanOrEqual(palRect.maxX, tinyVP.width)
+            XCTAssertGreaterThanOrEqual(palRect.minY, 0)
+            XCTAssertLessThanOrEqual(palRect.maxY, tinyVP.height)
+        }
+        for hit in tinyPalScene.hitRegions where hit.id.hasPrefix("palette.") {
+            XCTAssertLessThanOrEqual(hit.rectPt.maxX, tinyVP.width)
+            XCTAssertLessThanOrEqual(hit.rectPt.maxY, tinyVP.height)
+        }
+
+        ctx2.beginFrame(viewportPt: tinyVP, scale: 2.0, isLightMode: true)
+        let tinyComboGeom = ComboboxAtom.draw(into: ctx2, behavior: combo, overlays: &overlays, overlayID: "combo", viewportPt: tinyVP)
+        let tinyComboScene = ctx2.finishScene()
+        let tinyPanelRect = try XCTUnwrap(tinyComboGeom?.panelRectPt)
+        XCTAssertGreaterThanOrEqual(tinyPanelRect.minX, 0)
+        XCTAssertLessThanOrEqual(tinyPanelRect.maxX, tinyVP.width)
+        XCTAssertGreaterThanOrEqual(tinyPanelRect.minY, 0)
+        XCTAssertLessThanOrEqual(tinyPanelRect.maxY, tinyVP.height)
+        for hit in tinyComboScene.hitRegions where hit.id.hasPrefix("combo.") {
+            XCTAssertLessThanOrEqual(hit.rectPt.maxX, tinyVP.width)
+            XCTAssertLessThanOrEqual(hit.rectPt.maxY, tinyVP.height)
+        }
     }
 
     // 1b5. PR 2 Engine-Room Metal Reliability:
@@ -532,6 +605,30 @@ final class ZeroKitTests: XCTestCase {
         psoGroup.wait()
         XCTAssertEqual(psoResults.count, 8, "All concurrent callers must receive compiled PSO")
         XCTAssertEqual(Set(psoResults).count, 1, "Double-checked locking must converge to a single cached PSO instance")
+
+        // 1b. Default-format (.bgra8Unorm) concurrent PSO getters must also compile thread-safely without exclusive-access races
+        var defaultPsoResults: [ObjectIdentifier] = []
+        for _ in 0..<8 {
+            psoGroup.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let pso = concurrentPool.uiPipeline {
+                    psoLock.lock()
+                    defaultPsoResults.append(ObjectIdentifier(pso))
+                    psoLock.unlock()
+                }
+                psoGroup.leave()
+            }
+        }
+        psoGroup.wait()
+        XCTAssertEqual(defaultPsoResults.count, 8)
+        XCTAssertEqual(Set(defaultPsoResults).count, 1)
+
+        // 1c. Lazily created sharedTexturePool() after suspendGPUWork() must inherit suspended state immediately
+        let suspendedFirstPool = try CompositorSharedResources.makeIsolated(for: dev)
+        suspendedFirstPool.suspendGPUWork()
+        XCTAssertTrue(suspendedFirstPool.sharedTexturePool().isGPUWorkSuspended, "Lazily created TexturePool must inherit suspended GPU state")
+        suspendedFirstPool.resumeGPUWork()
+        XCTAssertFalse(suspendedFirstPool.sharedTexturePool().isGPUWorkSuspended)
 
         // 2. Compositor wake-before-validate rejects stale scene after idle + atlas generation bump
         let isoComp = try Compositor(resources: isoPool)
@@ -563,7 +660,32 @@ final class ZeroKitTests: XCTestCase {
         let uploaded = pool.uploadCGImage(tinyImg, forKey: "resumed_sync")
         XCTAssertNotNil(uploaded, "Sync upload must succeed after resumeGPUWork()")
 
-        // 4. macOS ZeroKitCanvasView controller detachment cleans up state cleanly without spinning
+        // 3b. requestCGImage honors recent-failure backoff, and updateCGImage clears stale failure backoff
+        let failExpectation = expectation(description: "Missing file request enters failure backoff")
+        var recoveryExpectation: XCTestExpectation? = nil
+        pool.onTextureReady = { key in
+            if key == "backoff_key" {
+                if let rec = recoveryExpectation {
+                    recoveryExpectation = nil
+                    rec.fulfill()
+                } else {
+                    failExpectation.fulfill()
+                }
+            }
+        }
+        pool.requestFile(key: "backoff_key", url: URL(fileURLWithPath: "/nonexistent/zerokit_missing_\(UUID().uuidString).png"))
+        wait(for: [failExpectation], timeout: 3.0)
+        XCTAssertTrue(pool.isRecentlyFailed(for: "backoff_key"))
+        pool.requestCGImage(key: "backoff_key", cgImage: tinyImg)
+        XCTAssertFalse(pool.isLoading(for: "backoff_key"), "requestCGImage must honor recent-failure backoff instead of re-entering work every frame")
+        let recExp = expectation(description: "updateCGImage clears backoff and uploads texture")
+        recoveryExpectation = recExp
+        pool.updateCGImage(key: "backoff_key", cgImage: tinyImg)
+        XCTAssertFalse(pool.isRecentlyFailed(for: "backoff_key"), "updateCGImage must clear stale failure backoff")
+        wait(for: [recExp], timeout: 3.0)
+        XCTAssertNotNil(pool.entry(for: "backoff_key"))
+
+        // 4. macOS ZeroKitCanvasView controller detachment + GPU retry cap reset ONLY on confirmed completion
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), sharedPool: isoPool)
         final class MinimalSceneCtrl: ZeroKitSceneController {
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
@@ -575,6 +697,15 @@ final class ZeroKitTests: XCTestCase {
         let sc = MinimalSceneCtrl()
         canvas.setSceneController(sc)
         XCTAssertNotNil(canvas.controller)
+        let curSubID = canvas.compositor.lastMetrics.submissionID
+        for _ in 0..<5 {
+            canvas.compositor.onCommandBufferError?(curSubID, nil)
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 3, "GPU retry counter must saturate at 3 errors and never reset before completion")
+        canvas.compositor.onLiveSubmissionCompleted?(curSubID &+ 1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(canvas.consecutiveCommandBufferErrors, 0, "Confirmed GPU completion must reset consecutiveCommandBufferErrors")
         canvas.setSceneController(nil)
         XCTAssertNil(canvas.controller, "Detaching scene controller must clear controller cleanly")
     }

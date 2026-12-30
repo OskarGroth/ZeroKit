@@ -28,7 +28,7 @@ public extension ZeroKitIOSTextInputDelegate {
     func handleReturnKey() {}
 }
 
-/// Thin iOS controller protocol paired with `ZeroKitIOSCanvasView` (1 UIView, 0 UIKit widgets).
+/// Thin iOS controller protocol paired with `ZeroKitIOSCanvasView` (a single Metal-backed `UIView` with zero UIKit widgets).
 @MainActor
 public protocol ZeroKitIOSPageController: AnyObject {
     func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool
@@ -280,6 +280,12 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                     lastPinchScale = 1.0
                     oldValue?.handlePinch(delta: 0, centerPt: .zero, began: false, ended: true)
                 }
+                if directScrollTouchID != nil || isIndirectScrollActive {
+                    directScrollTouchID = nil
+                    isIndirectScrollActive = false
+                    lastIndirectScrollTranslation = .zero
+                    oldValue?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                }
                 if let adapter = retainedSceneAdapter, controller !== adapter {
                     retainedSceneAdapter = nil
                 }
@@ -464,8 +470,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var sceneGeneration: UInt64 = 0
     private var isBackgrounded: Bool = false
     private var isAppActive: Bool = true
-    private var consecutiveCommandBufferErrors: Int = 0
+    public private(set) var consecutiveCommandBufferErrors: Int = 0
     private var lastIndirectScrollTranslation: CGPoint = .zero
+    private var isIndirectScrollActive: Bool = false
     private var directScrollTouchID: ObjectIdentifier? = nil
     private var lastDirectScrollPt: CGPoint = .zero
 
@@ -541,6 +548,9 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let lifecycle = Self.currentAppLifecycleState()
         isBackgrounded = lifecycle.isBackgrounded
         isAppActive = lifecycle.isActive
+        if isBackgrounded {
+            compositor.resources.suspendGPUWork()
+        }
 
         compositor.onCommandBufferError = { [weak self] submissionID, _ in
             DispatchQueue.main.async { [weak self] in
@@ -549,6 +559,11 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 guard self.consecutiveCommandBufferErrors < 3 else { return }
                 self.consecutiveCommandBufferErrors += 1
                 self.requestRender(immediateWake: true)
+            }
+        }
+        compositor.onLiveSubmissionCompleted = { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                self?.consecutiveCommandBufferErrors = 0
             }
         }
 
@@ -691,11 +706,22 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     }
 
     @objc private func onIndirectScroll(_ gr: UIPanGestureRecognizer) {
+        if controller?.modalMinZOrder != nil {
+            lastIndirectScrollTranslation = .zero
+            if isIndirectScrollActive {
+                isIndirectScrollActive = false
+                controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                requestRender(immediateWake: true)
+            }
+            return
+        }
         let trans = gr.translation(in: self)
         switch gr.state {
         case .began:
+            isIndirectScrollActive = true
             lastIndirectScrollTranslation = trans
         case .changed:
+            isIndirectScrollActive = true
             let dx = Float(trans.x - lastIndirectScrollTranslation.x)
             let dy = Float(trans.y - lastIndirectScrollTranslation.y)
             lastIndirectScrollTranslation = trans
@@ -704,9 +730,13 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
                 requestRender(immediateWake: true)
             }
         case .ended, .cancelled, .failed:
+            let wasActive = isIndirectScrollActive
+            isIndirectScrollActive = false
             lastIndirectScrollTranslation = .zero
-            controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
-            requestRender(immediateWake: true)
+            if wasActive {
+                controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
+                requestRender(immediateWake: true)
+            }
         default:
             break
         }
@@ -940,7 +970,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             return false
         }
         // Only publish `lastScene` and invalidate AX after GPU submission succeeds, preventing ghost-click desync.
-        consecutiveCommandBufferErrors = 0
+        // (`consecutiveCommandBufferErrors` is reset strictly on GPU completion via `onLiveSubmissionCompleted`.)
         lastScene = scene
         sceneGeneration &+= 1
         cachedAXElements = nil

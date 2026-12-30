@@ -48,7 +48,7 @@ This document captures the non-obvious macOS / Apple Silicon / Metal / CoreText 
 ## 7. Synchronous Zero-Lag Live Resize (`presentsWithTransaction`) & `rootLayer` Composition
 - **Gotcha:** Calling `renderNow()` in `setFrameSize:` *without* `CAMetalLayer.presentsWithTransaction = true` lets Metal presentation race ahead/behind WindowServer's window frame update, causing rubber-edge tearing during rapid drag-resize.
 - **ZeroKit fix (`ZeroKitCanvasView.swift`):**
-  - Mounts `ZeroKitCanvasView` with a plain `CALayer` (`rootLayer`) backing layer and adds `metalLayer` as a sublayer (`zPosition = 10`) so optional behind-window `CABackdropLayer` surfaces can sit directly underneath while keeping strictly `1 NSView`.
+  - Mounts `ZeroKitCanvasView` with a plain `CALayer` (`rootLayer`) backing layer and adds `metalLayer` as a sublayer (`zPosition = 10`) so optional behind-window `CABackdropLayer` surfaces can sit directly underneath while keeping strictly a single root `NSView`.
   - Latches `metalLayer.presentsWithTransaction = true` continuously during both manual (`viewWillStartLiveResize`) and scripted resize sweeps, deduplicates back-to-back `setFrameSize` + `updateLayer` calls for identical pixel sizes, and allocates offscreen render targets in **256 px buckets** (zero VRAM reallocs inside resize buckets).
 
 ## 8. Third-Party CJK IME Compatibility (`NSTextInputClient.selectedRange`)

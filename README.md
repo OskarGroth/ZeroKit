@@ -24,7 +24,7 @@ For decades, UI frameworks existed so developers could ship apps without writing
 
 Coding agents are changing that math. **What would you actually build with if the engineering cost were near zero?**
 
-While building [Superspace](https://superspace.sh), I started straight with a custom Metal renderer instead of fighting retained view hierarchies at 120 Hz. It worked remarkably well, so I spent a few days with coding agents seeing how far a single developer could push direct-to-Metal UI in a standalone showcase. **ZeroKit** is the result: native-feeling macOS and iOS UI rendered straight to Metal inside **1 `NSView`** (and **1 `UIView`** on iPhone), with zero retained view trees, lazy accessibility projection, and `0 Hz` at idle.
+While building [Superspace](https://superspace.sh), I started straight with a custom Metal renderer instead of fighting retained view hierarchies at 120 Hz. It worked remarkably well, so I spent a few days with coding agents seeing how far a single developer could push direct-to-Metal UI in a standalone showcase. **ZeroKit** is the result: native-feeling macOS and iOS UI where the entire window UI is drawn directly to Metal inside **a single root `NSView`** (or **a single `UIView`** on iPhone) instead of a nested AppKit/SwiftUI view hierarchy, with lazy accessibility projection and `0 Hz` at idle.
 
 ### Why This Changes Things
 
@@ -38,7 +38,7 @@ For the past few years, the trend has been moving *up* the abstraction stack, wi
 
 ZeroKit is intentionally **not** another opaque, batteries-included UI framework you fight the moment you hit its limits.
 
-The hard substrate (`ZeroKitCore`, thin 1-view macOS/iOS hosts, and headless verification) is small, readable, zero-dependency Swift and Metal. Every visual control, material recipe, and full-screen blueprint on top is copy-and-own source code that your coding agent can read in seconds, adapt to your product, and verify with `--agent-inspect` and `swift test`.
+The hard substrate (`ZeroKitCore`, thin single-view macOS/iOS hosts, and headless verification) is small, readable, zero-dependency Swift and Metal. Every visual control, material recipe, and full-screen blueprint on top is copy-and-own source code that your coding agent can read in seconds, adapt to your product, and verify with `--agent-inspect` and `swift test`.
 
 ---
 
@@ -47,7 +47,7 @@ The hard substrate (`ZeroKitCore`, thin 1-view macOS/iOS hosts, and headless ver
 #### 1. Live Luminance-Driven Liquid Glass Vibrancy (`Glass → Luma Vibrancy`)
 ![Live Luminance-Driven Liquid Glass Vibrancy](Docs/Media/luma-vibrancy-glass.gif)
 
-**100% pure Metal inside `1 NSView` (zero SwiftUI, zero AppKit, zero `NSGlassEffectView`).** Floating Liquid Glass surfaces read the luminance underneath and smoothly switch between light and dark vibrancy at 120 Hz as dark photos or bright white pages scroll beneath. Behind the window, macOS WindowServer tracks desktop luminance natively with **zero Screen Recording permissions**.
+**100% pure Metal inside a single Metal-backed `NSView` (zero SwiftUI, zero AppKit, zero `NSGlassEffectView`).** Floating Liquid Glass surfaces read the luminance underneath and smoothly switch between light and dark vibrancy at 120 Hz as dark photos or bright white pages scroll beneath. Behind the window, macOS WindowServer tracks desktop luminance natively with **zero Screen Recording permissions**.
 
 #### 2. Programmable Optical Materials (`UI Kit → Materials Studio`)
 ![Programmable Optical SurfaceMaterial Studio](Docs/Media/material-studio.gif)
@@ -57,7 +57,7 @@ One programmable `SurfaceMaterial` value type covers frosted window blur, macOS 
 #### 3. 100 MB Markdown & 120 Hz Streaming Transcript (`Lists`)
 ![100 MB Markdown and 120 Hz Streaming Transcript](Docs/Media/lists-100mb-stream.gif)
 
-**`1.0 ms` GPU scrub · `0.0 pt` streaming anchor drift · `0` blanks · `91 MiB` RAM** inside 1 `NSView`. On the exact same 100 MB file, SwiftUI `LazyVStack` drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.3 GiB` RAM ([full 3-way benchmark below](#benchmarks-10-mb--100-mb-markdown)).
+**`1.0 ms` GPU scrub · `0.0 pt` streaming anchor drift · `0` blanks · `91 MiB` RAM** inside a single root `NSView`. On the exact same 100 MB file, SwiftUI `LazyVStack` drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.3 GiB` RAM ([full 3-way benchmark below](#benchmarks-10-mb--100-mb-markdown)).
 
 #### 4. Agent Cold-Start & Self-Verification Loop (`zerokit init → add → 3D X-Ray → verify`)
 ![ZeroKit Agent Cold-Start and Self-Verification Loop](Docs/Media/agent-cold-start-verify.gif)
@@ -78,7 +78,7 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 | Module | Role | What It Provides |
 |---|---|---|
 | **[`ZeroKitCore`](Sources/ZeroKitCore/)** | Pure Swift + Metal engine (zero AppKit/UIKit/SwiftUI; macOS 14+ & iOS 17+) | 120 Hz Metal compositor (`0 Hz` at idle), programmable glass & blur materials, GPU vector curves, compute shaders, HDR/EDR output, Flex layout, virtualized lists & time-series decimation, CoreText text & rich spans, theming, focus, selection, undo, overlays, gestures, and zero-copy video textures |
-| **[`ZeroKitMac`](Sources/ZeroKitMac/) & [`ZeroKitIOS`](Sources/ZeroKitIOS/)** | Thin 1-`NSView` / 1-`UIView` platform hosts | ProMotion & synchronous live resize, behind-window macOS blur & live desktop luminance tracking, single & multiline CJK IME, drag-and-drop, popovers & glass context menus, lazy VoiceOver projection, SwiftUI/AppKit embedding, and built-in `--agent-inspect` support |
+| **[`ZeroKitMac`](Sources/ZeroKitMac/) & [`ZeroKitIOS`](Sources/ZeroKitIOS/)** | Thin single-`NSView` / single-`UIView` platform hosts | ProMotion & synchronous live resize, behind-window macOS blur & live desktop luminance tracking, single & multiline CJK IME, drag-and-drop, popovers & glass context menus, lazy VoiceOver projection, SwiftUI/AppKit embedding, and built-in `--agent-inspect` support |
 | **[`ZeroKitUI`](Sources/ZeroKitUI/)** | Reusable UI library **or** copy-and-own components (zero AppKit/UIKit/SwiftUI) | **14 reusable pure-`ZeroKitCore` components** (9 controls: `ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `TextInputAtom`, `DisclosureAtom`, `DialogPopoverAtom`, `ComboboxAtom`, `MaterialAtom` + 5 window chrome: `WindowToolbar`, `LiquidGlassTabBar`, `FloatingSidebar`, `CommandPalette`, `SplitView`), unified `ControlStateStore`, stateless `MacOSControls.draw*`, and `MarkdownStreamingSplitter` |
 | **[`ZeroKitBlocks`](Sources/ZeroKitBlocks/)** | Copy-and-own full-screen blocks (internal target, NOT exported by `ZeroKitUI`) | **16 full-screen modules** (Material Studio, 100k Trading Chart, Living Diff Viewer, VT100 Terminal, Kanban, Infinite Canvas Whiteboard, 100k Table & Editor, Settings & Themes, Node Graph, etc.) scaffolded directly into your app via `zerokit init --block` or `zerokit add` |
 | **[`ZeroKitTestKit`](Sources/ZeroKitTestKit/) & [`ZeroKitCLI`](Sources/ZeroKitCLI/)** | Headless verification & `shadcn`-style CLI | Headless test harness, reusable control interaction contracts, live macOS Accessibility IPC checks, Retina pixel diffing with heatmaps, floating-point GPU shader unit tests, and the `zerokit` CLI (`init`, `add`, `diff`, `components`, `blocks`, `verify`, `doctor`, `docs`, `checklist`) |
@@ -101,7 +101,7 @@ Share the rendering and behavior engine as a SwiftPM dependency, and copy-and-ow
 </details>
 
 ```bash
-# Scaffold a standalone compiling 1-NSView macOS (or --platform ios / both) Metal app in 1 command:
+# Scaffold a standalone compiling single-NSView macOS (or --platform ios / both) Metal app in one command:
 swift run zerokit init MyStudio ../MyStudio --block material-studio --theme apple --platform both
 # Scaffold a 120 Hz Metal Menu Bar + Popover utility:
 swift run zerokit init MyBar ../MyBar --template menubar --theme graphite
@@ -153,7 +153,7 @@ The best way to get a feel for it is to open `ZeroKitShowcase.app` (9 tabs on ma
 
 [![40-Year Apple UI Time Machine](Docs/Media/readme-time-machine.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-An entire interactive macOS desktop living inside 1 `NSView` that continuously morphs across six eras (**1984 System 1 → 1997 Mac OS 8 → 2001 Aqua → 2009 Snow Leopard → 2014 Yosemite → 2026 Liquid Glass**), including an option to morph the outer app window itself.
+An entire interactive macOS desktop living inside a single root `NSView` that continuously morphs across six eras (**1984 System 1 → 1997 Mac OS 8 → 2001 Aqua → 2009 Snow Leopard → 2014 Yosemite → 2026 Liquid Glass**), including an option to morph the outer app window itself.
 
 ---
 
@@ -205,7 +205,7 @@ Put pure-Metal Liquid Glass directly next to Apple's live `.glassEffect(.regular
 
 [![ZeroKit Unified UI Kit Workspace](Docs/Media/readme-uikit.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
-Explore all **13 live control, component, and block demos** inside the unified master-detail **`UI Kit`** tab (driven by `WindowToolbar` + `FloatingSidebar` inside `1 NSView`): **Native Controls** (mirrored live against SwiftUI), **Component Kit** (5 `ButtonAtom` variants, toggles, sliders, pop-ups, `ZeroKitTypography` SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText`, multi-tone SF Symbols), **Form Controls**, **Materials Studio**, **Split Inspector**, **Settings & Themes** (13 presets including Monochrome), **Data Table 100k**, **Charts 100k**, **Kanban Board**, **Diff Viewer**, **Terminal**, **100k Editor**, and **Node Graph**.
+Explore all **13 live control, component, and block demos** inside the unified master-detail **`UI Kit`** tab (driven by `WindowToolbar` + `FloatingSidebar` inside a single root `NSView`): **Native Controls** (mirrored live against SwiftUI), **Component Kit** (5 `ButtonAtom` variants, toggles, sliders, pop-ups, `ZeroKitTypography` SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText`, multi-tone SF Symbols), **Form Controls**, **Materials Studio**, **Split Inspector**, **Settings & Themes** (13 presets including Monochrome), **Data Table 100k**, **Charts 100k**, **Kanban Board**, **Diff Viewer**, **Terminal**, **100k Editor**, and **Node Graph**.
 
 [![ZeroKit Living Diff Viewer](Docs/Media/readme-diff.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
@@ -229,11 +229,11 @@ A pure-Metal, tldraw-style infinite canvas built from ZeroKit's headless buildin
 
 ---
 
-### 10. iOS Companion — Same `ZeroKitCore`, 1 `UIView` (`ZeroKitIOS`)
+### 10. iOS Companion — Same `ZeroKitCore`, Single `UIView` (`ZeroKitIOS`)
 
-<img src="Docs/Media/readme-ios.jpg" alt="ZeroKit iOS Showcase on 1 UIView" width="320" />
+<img src="Docs/Media/readme-ios.jpg" alt="ZeroKit iOS Showcase rendered inside a single Metal-backed UIView" width="320" />
 
-`ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a 1-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection. [Try it on your iPhone via TestFlight →](https://testflight.apple.com/join/KbfQB9hA) or build locally:
+`ZeroKitCore` has **zero `import AppKit`, `UIKit`, or `SwiftUI`**. The exact same Swift + Metal engine compiles unchanged for iOS 17+ and drives a single-`UIView` iOS app (`Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift`) with 120 Hz ProMotion, `0 Hz` idle suspend, multi-touch, haptics, and VoiceOver projection. [Try it on your iPhone via TestFlight →](https://testflight.apple.com/join/KbfQB9hA) or build locally:
 
 ```bash
 ./Scripts/build-ios-sim.sh
@@ -253,7 +253,7 @@ Run the standalone benchmark suite yourself with `./Benchmarks/run.sh` (or try t
 
 | Framework | Cold Open → Frame | Scrub FPS (CPU p50 / p95) | Scrub Est. Drops | Blanks | Resize FPS (CPU p95) | Resize Est. Drops | Scrub GPU avg / p95 | Settled RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **ZeroKit (1 `NSView` Metal)** | **90.7 ms** | **59.5** (**1.26 / 2.69 ms**) | 1 | **0 / 179** | **59.7** (2.65 ms) | **0** | **1.00 / 1.42 ms** | 91.0 MiB |
+| **ZeroKit (Single `NSView` Metal)** | **90.7 ms** | **59.5** (**1.26 / 2.69 ms**) | 1 | **0 / 179** | **59.7** (2.65 ms) | **0** | **1.00 / 1.42 ms** | 91.0 MiB |
 | AppKit (`NSTableView`, Tuned) | 109.4 ms | 59.3 (3.07 / 4.13 ms) | **0** | 0 / 178 | **59.7** (**2.44 ms**) | **0** | — | **72.9 MiB** |
 | SwiftUI (`LazyVStack`) | 115.6 ms | 12.2 (25.55 / 48.59 ms) | 220 | — | 2.7 (2044.23 ms) | 170 | — | 2348.6 MiB |
 
@@ -261,11 +261,11 @@ Run the standalone benchmark suite yourself with `./Benchmarks/run.sh` (or try t
 
 | Framework | Cold Open → Frame | Scrub FPS (CPU p50 / p95) | Scrub Est. Drops | Blanks | Resize FPS (CPU p95) | Resize Est. Drops | Scrub GPU avg / p95 | Settled RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **ZeroKit (1 `NSView` Metal)** | 83.8 ms | 59.6 (**1.16 / 2.70 ms**) | **0** | **0 / 179** | **59.7** (2.70 ms) | **0** | **1.16 / 1.47 ms** | 77.8 MiB |
+| **ZeroKit (Single `NSView` Metal)** | 83.8 ms | 59.6 (**1.16 / 2.70 ms**) | **0** | **0 / 179** | **59.7** (2.70 ms) | **0** | **1.16 / 1.47 ms** | 77.8 MiB |
 | AppKit (`NSTableView`, Tuned) | **72.5 ms** | **59.9** (2.97 / 4.31 ms) | **0** | 0 / 180 | **59.7** (**2.40 ms**) | **0** | — | **53.7 MiB** |
 | SwiftUI (`LazyVStack`) | 82.9 ms | 32.6 (7.70 / 99.53 ms) | 84 | — | 59.0 (10.12 ms) | 2 | — | 148.9 MiB |
 
-*Trade-offs: Measured at 60 Hz on an external display (not a sustained 120 Hz ProMotion claim), a hand-tuned, zero-Auto-Layout `NSTableView` holds 59.3–59.9 FPS with lower settled RAM (`72.9 MiB` vs `91.0 MiB` for ZeroKit's GPU glyph atlas and ring buffers) and slightly lower resize CPU (`2.44 ms` vs `2.65 ms`). Against that best-case AppKit baseline, ZeroKit still uses **2.4× less median scrub CPU (`1.26 ms` vs `3.07 ms`) and `1.00 ms` GPU** inside **1 `NSView`** with zero cell recycling, while unlocking custom Liquid Glass optics, physics, compute shaders, and AI-verifiable testing that AppKit cannot express. SwiftUI (`ScrollView + LazyVStack`, used because `SwiftUI.List` over 497k rows crosses 3 GB RAM before Frame 1) drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.29 GiB` RAM.*
+*Trade-offs: Measured at 60 Hz on an external display (not a sustained 120 Hz ProMotion claim), a hand-tuned, zero-Auto-Layout `NSTableView` holds 59.3–59.9 FPS with lower settled RAM (`72.9 MiB` vs `91.0 MiB` for ZeroKit's GPU glyph atlas and ring buffers) and slightly lower resize CPU (`2.44 ms` vs `2.65 ms`). Against that best-case AppKit baseline, ZeroKit still uses **2.4× less median scrub CPU (`1.26 ms` vs `3.07 ms`) and `1.00 ms` GPU** inside **a single root `NSView`** with zero cell recycling, while unlocking custom Liquid Glass optics, physics, compute shaders, and AI-verifiable testing that AppKit cannot express. SwiftUI (`ScrollView + LazyVStack`, used because `SwiftUI.List` over 497k rows crosses 3 GB RAM before Frame 1) drops to `12.2 fps` scrub, `2.7 fps` resize, and `2.29 GiB` RAM.*
 
 ---
 
@@ -295,7 +295,7 @@ ZeroKit was built to prove out the hard primitives, not to check every AppKit an
 ./Scripts/build-app.sh
 open ZeroKitShowcase.app
 
-# Build, install, and launch the 1-UIView iOS Showcase on the booted iOS Simulator
+# Build, install, and launch the single-UIView iOS Showcase on the booted iOS Simulator
 ./Scripts/build-ios-sim.sh
 
 # Run the full automated test suite (GPU rendering, layout, optics, IME, accessibility, and contracts)
@@ -323,7 +323,7 @@ swift test
 ## Built with ZeroKit
 
 - **[Superspace](https://github.com/OskarGroth/superspace)** — Spatial native macOS workspace for orchestrating coding agents, where ZeroKit's direct-to-Metal approach originated.
-- **[Parallax AI](https://github.com/yohandarosa/Parallax-AI)** by [@yohandarosa](https://x.com/yohandarosa) — Offline 3D universe explorer for iOS mapping 331,312 real ESA Gaia stars and 1,571 exoplanets inside `1 UIView` with a 96 MB on-device FunctionGemma agent.
+- **[Parallax AI](https://github.com/yohandarosa/Parallax-AI)** by [@yohandarosa](https://x.com/yohandarosa) — Offline 3D universe explorer for iOS mapping 331,312 real ESA Gaia stars and 1,571 exoplanets inside a single Metal-backed `UIView` with a 96 MB on-device FunctionGemma agent.
 
 *Built something with ZeroKit? Open a PR to add it here.*
 

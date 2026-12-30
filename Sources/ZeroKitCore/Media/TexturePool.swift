@@ -169,6 +169,40 @@ public final class TexturePool: @unchecked Sendable {
             }
         }
 
+        func cancelAll() {
+            lock.lock()
+            let dropped = pending.compactMap { $0 }
+            pending.removeAll(keepingCapacity: false)
+            headIndex = 0
+            pendingBytes = 0
+            isUploading = false
+            lock.unlock()
+            for job in dropped {
+                job.flag.cancel()
+                job.completion(nil)
+            }
+        }
+
+        /// Atomically checks the suspension gate, commits a synchronous upload buffer while tracked as
+        /// `lastCommittedBuffer`, waits for GPU completion, and returns `true` only if `.completed`.
+        func commitSynchronous(_ cb: MTLCommandBuffer) -> Bool {
+            lock.lock()
+            if isSuspended {
+                lock.unlock()
+                return false
+            }
+            lastCommittedBuffer = cb
+            cb.commit()
+            lock.unlock()
+            cb.waitUntilCompleted()
+            lock.lock()
+            if lastCommittedBuffer === cb {
+                lastCommittedBuffer = nil
+            }
+            lock.unlock()
+            return cb.status == .completed && cb.error == nil
+        }
+
         private func makeTextureDescriptors(width: Int, height: Int) -> (staging: MTLTextureDescriptor, privateTex: MTLTextureDescriptor, mipCount: Int) {
             let mipCount = max(1, min(6, Int(floor(log2(Double(max(width, height))))) + 1))
             let stagingDesc = MTLTextureDescriptor.texture2DDescriptor(
@@ -559,6 +593,7 @@ public final class TexturePool: @unchecked Sendable {
 
     deinit {
         memoryPressureSource?.cancel()
+        uploadScheduler.cancelAll()
     }
 
     /// True O(1) cache lookup and intrusive doubly-linked list promotion.
@@ -700,9 +735,7 @@ public final class TexturePool: @unchecked Sendable {
             blit.generateMipmaps(for: dst)
         }
         blit.endEncoding()
-        cb.commit()
-        cb.waitUntilCompleted()
-        guard cb.status == .completed, cb.error == nil else {
+        guard uploadScheduler.commitSynchronous(cb) else {
             return nil
         }
 
@@ -805,7 +838,7 @@ public final class TexturePool: @unchecked Sendable {
     ) {
         guard !key.isEmpty else { return }
         lock.lock()
-        guard entries[key] == nil, inFlight[key] == nil else {
+        guard entries[key] == nil, inFlight[key] == nil, !isRecentlyFailedLocked(for: key) else {
             lock.unlock()
             return
         }
@@ -829,6 +862,7 @@ public final class TexturePool: @unchecked Sendable {
             lock.unlock()
             return
         }
+        failedAt.removeValue(forKey: key)
         let flag = CancellationFlag()
         inFlight[key] = InFlightRequest(cancelFlag: flag, task: nil)
         lock.unlock()
@@ -949,10 +983,10 @@ public final class TexturePool: @unchecked Sendable {
         preserveLoadedAt: Bool,
         produceBitmap: @escaping @Sendable () -> DecodedBitmap?
     ) {
-        let scheduler = self.uploadScheduler
         decodeQueue.addOperation { [weak self] in
             autoreleasepool {
                 guard let self else { return }
+                let scheduler = self.uploadScheduler
                 guard !flag.isCancelled else {
                     self.lock.lock()
                     if self.inFlight[key]?.cancelFlag === flag {
@@ -985,12 +1019,12 @@ public final class TexturePool: @unchecked Sendable {
                     flag: flag,
                     preserveLoadedAt: preserveLoadedAt,
                     bitmap: bmp,
-                    completion: { [weak self] uploaded in
+                    completion: { [weak self, weak scheduler] uploaded in
                         let ackBytes = uploaded?.byteSize ?? 0
-                        DispatchQueue.main.async { [weak self] in
+                        DispatchQueue.main.async { [weak self, weak scheduler] in
                             defer {
                                 if ackBytes > 0 {
-                                    scheduler.acknowledgeCompletion(bytes: ackBytes)
+                                    scheduler?.acknowledgeCompletion(bytes: ackBytes)
                                 }
                             }
                             guard let self else { return }

@@ -117,7 +117,7 @@ public final class LargeTextEditorBlueprint {
 
     @discardableResult
     public func cutSelectedText() -> String? {
-        unmarkText()
+        commitMarkedTextPreservingSelection()
         guard !selectionUTF16.isEmpty else { return nil }
         let cut = buffer.substring(utf16Range: selectionUTF16)
         let start = selectionUTF16.lowerBound
@@ -153,7 +153,7 @@ public final class LargeTextEditorBlueprint {
             targetRange = lo..<hi
         }
         let start = targetRange.lowerBound
-        buffer.replace(utf16Range: targetRange, with: text, recordUndo: false)
+        buffer.replace(utf16Range: targetRange, with: text, recordUndo: false, preserveRedo: true)
         let len = text.utf16.count
         markedRangeUTF16 = start..<(start + len)
         markedClauses = clauses
@@ -216,7 +216,7 @@ public final class LargeTextEditorBlueprint {
         let origText = preMarkedReplacedText ?? ""
         let savedSel = preMarkedSavedSelection
         let origStart = preMarkedReplacedRange?.lowerBound ?? activeMarked.lowerBound
-        buffer.replace(utf16Range: activeMarked, with: origText, recordUndo: false)
+        buffer.replace(utf16Range: activeMarked, with: origText, recordUndo: false, preserveRedo: true)
         markedRangeUTF16 = nil
         markedClauses.removeAll(keepingCapacity: true)
         preMarkedSavedSelection = nil
@@ -321,10 +321,22 @@ public final class LargeTextEditorBlueprint {
         insertCommittedText(text)
     }
 
+    /// Commits active IME composition while preserving the user's current selection & anchor
+    /// so selection-sensitive destructive edits (`deleteBackward`, `deleteForward`, `cutSelectedText`)
+    /// act on the exact visible selection instead of collapsing to the end of the marked range.
+    private func commitMarkedTextPreservingSelection() {
+        guard markedRangeUTF16 != nil else { return }
+        let savedSel = selectionUTF16
+        let savedAnchor = anchorUTF16
+        unmarkText()
+        let len = buffer.utf16Length
+        let lo = max(0, min(len, savedSel.lowerBound))
+        let hi = max(lo, min(len, savedSel.upperBound))
+        setSelection(utf16Range: lo..<hi, anchor: max(0, min(len, savedAnchor)))
+    }
+
     public func deleteBackward() {
-        if markedRangeUTF16 != nil {
-            unmarkText()
-        }
+        commitMarkedTextPreservingSelection()
         if !selectionUTF16.isEmpty {
             let start = selectionUTF16.lowerBound
             buffer.delete(utf16Range: selectionUTF16)
@@ -340,9 +352,7 @@ public final class LargeTextEditorBlueprint {
     }
 
     public func deleteForward() {
-        if markedRangeUTF16 != nil {
-            unmarkText()
-        }
+        commitMarkedTextPreservingSelection()
         if !selectionUTF16.isEmpty {
             let start = selectionUTF16.lowerBound
             buffer.delete(utf16Range: selectionUTF16)

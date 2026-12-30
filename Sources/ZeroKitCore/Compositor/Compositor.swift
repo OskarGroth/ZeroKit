@@ -34,6 +34,10 @@ public final class Compositor {
     public var onFrameCompleted: (@Sendable (_ submissionID: UInt64, _ gpuExecMs: Double?) -> Void)?
     /// Fired from Metal's completion handler when a live display command buffer terminates with `.error`.
     public var onCommandBufferError: (@Sendable (_ submissionID: UInt64, _ error: Error?) -> Void)?
+    /// Internal host hook fired from Metal's completion handler ONLY when a live display command buffer
+    /// completes successfully (`.completed`), allowing canvas hosts to reset retry counters without
+    /// clobbering user-supplied `onFrameCompleted` callbacks.
+    public var onLiveSubmissionCompleted: (@Sendable (_ submissionID: UInt64) -> Void)?
     /// When `true`, offscreen scene targets use 16-bit half-float (`.rgba16Float`) so Extended Dynamic Range
     /// (HDR) highlights and Liquid Glass specular gleams > 1.0 pass cleanly to EDR-enabled Metal drawables.
     public var enableEDR: Bool = false
@@ -258,7 +262,6 @@ public final class Compositor {
             inflightSemaphore.signal()
             return nil
         }
-        ringSlot = (ringSlot + 1) % 3
         activeStaging = staging
         defer { activeStaging = nil }
         let res = SIMD2<Float>(Float(pxW), Float(pxH))
@@ -326,10 +329,14 @@ public final class Compositor {
         }
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
-        cmdBuf.addCompletedHandler { _ in
+        let resPool = resources
+        ringSlot = (ringSlot + 1) % 3
+        cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
+            resPool.clearCommittedCommandBuffer(cb)
             sem.signal()
         }
+        resPool.recordCommittedCommandBuffer(cmdBuf)
         cmdBuf.commit()
         cmdBuf.waitUntilScheduled()
         return dst
@@ -508,6 +515,7 @@ public final class Compositor {
 
         let retainedRefs = collectRetainedRefs(scene)
         let sem = self.inflightSemaphore
+        let resPool = self.resources
         let timingSlot = timingRing.reserveSubmissionSlot()
 
         #if !targetEnvironment(simulator)
@@ -529,8 +537,16 @@ public final class Compositor {
         }
         #endif
 
+        // Publish submission identity & Pass 0 snapshot validity BEFORE `commit()` so even an
+        // early asynchronous completion handler observes the exact matching `submissionID`.
+        metricsLock.lock()
+        _lastMetrics.submissionID = timingSlot.generation
+        _sceneTexPopulatedInLastFrame = graph.populatedSceneTex
+        metricsLock.unlock()
+
         cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
+            resPool.clearCommittedCommandBuffer(cb)
             sem.signal()
             guard let self else { return }
             if cb.status == .error {
@@ -557,6 +573,7 @@ public final class Compositor {
                 }
                 self.metricsLock.unlock()
                 self.timingRing.recordGpuExecution(slot: timingSlot, gpuMs: gpuMs)
+                self.onLiveSubmissionCompleted?(timingSlot.generation)
                 self.onGpuCompleted?(gpuMs)
                 self.onFrameCompleted?(timingSlot.generation, gpuMs)
             } else {
@@ -565,19 +582,21 @@ public final class Compositor {
                     self._lastMetrics.gpuTimingValid = false
                 }
                 self.metricsLock.unlock()
+                if cb.status == .completed {
+                    self.onLiveSubmissionCompleted?(timingSlot.generation)
+                }
                 self.onFrameCompleted?(timingSlot.generation, nil)
             }
         }
 
+        resPool.recordCommittedCommandBuffer(cmdBuf)
         if presentsWithTransaction {
             cmdBuf.commit()
-            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
             cmdBuf.waitUntilScheduled()
             drawable.present()
         } else {
             cmdBuf.present(drawable)
             cmdBuf.commit()
-            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         }
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0

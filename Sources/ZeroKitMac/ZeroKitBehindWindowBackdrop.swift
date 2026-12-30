@@ -6,7 +6,7 @@ import ZeroKitCore
 
 /// Behind-window desktop blending mode for `ZeroKitCanvasView`.
 public enum ZeroKitBehindWindowMode: Equatable, Sendable {
-    /// Default: 100% opaque Metal canvas (`1 NSView`, zero behind-window WindowServer compositing).
+    /// Default: 100% opaque Metal canvas (a single root `NSView`, zero behind-window WindowServer compositing).
     case opaque
 
     /// Public macOS API: mounts `NSGlassEffectView` (macOS 26+) or `NSVisualEffectView` (macOS 14–25)
@@ -14,14 +14,14 @@ public enum ZeroKitBehindWindowMode: Equatable, Sendable {
     case systemDesktopGlass
 
     /// Private QuartzCore `CABackdropLayer` (`windowServerAware = true`) + `CAFilter` (`gaussianBlur`
-    /// + `colorSaturate`) directly inside the backing `CALayer` tree: strictly `1 NSView` total,
+    /// + `colorSaturate`) directly inside the backing `CALayer` tree: strictly a single root `NSView` total,
     /// custom live blur radius & saturation, 0 TCC permissions, with automatic fallback to
     /// `.systemDesktopGlass` if private selectors are unavailable.
     case caBackdropLayer(blurRadius: CGFloat = 24, saturation: CGFloat = 1.65)
 
     /// Programmable `SurfaceMaterial` applied directly behind the window via `CABackdropLayer` +
     /// `CAFilter` (`gaussianBlur`, `colorSaturate`, `colorBrightness`) + two-stage CoreUI
-    /// `compositingFilter` luminosity/tint layers, keeping strictly `1 NSView` total and piggybacking
+    /// `compositingFilter` luminosity/tint layers, keeping strictly a single root `NSView` total and piggybacking
     /// live `tracksLuma` luminance reporting.
     case material(SurfaceMaterial)
 

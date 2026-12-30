@@ -260,14 +260,15 @@ public final class TextBuffer {
     }
 
     /// Atomically replaces `utf16Range` with `text` as a single undoable edit (scalar-boundary safe).
-    public func replace(utf16Range rawRange: Range<Int>, with text: String, recordUndo: Bool = true) {
+    /// When `recordUndo` is `false` (provisional IME composition), `preserveRedo` keeps prior redo history intact.
+    public func replace(utf16Range rawRange: Range<Int>, with text: String, recordUndo: Bool = true, preserveRedo: Bool = false) {
         let lo = snapToUnicodeScalarBoundary(rawRange.lowerBound)
         let hi: Int = rawRange.isEmpty ? lo : max(lo, snapUpperBoundToUnicodeScalarBoundary(rawRange.upperBound))
         let units = Array(text.utf16)
         guard hi > lo || !units.isEmpty else { return }
         if recordUndo {
             pushUndoSnapshot()
-        } else {
+        } else if !preserveRedo {
             redoStack.removeAll(keepingCapacity: true)
         }
         if hi > lo {
