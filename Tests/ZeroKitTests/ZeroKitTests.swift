@@ -5170,41 +5170,55 @@ final class ZeroKitTests: XCTestCase {
         let ctx = RenderContext(atlas: comp.atlas)
         let vp = CGSize(width: 400, height: 300)
 
-        func avgRedInTopPill(_ img: CGImage) -> Double {
+        func rowStats(_ img: CGImage, yPx: Int) -> (avgR: Double, avgB: Double, redContrast: Double) {
             let px = extractRGBA(img)
-            var sum = 0.0
-            var count = 0
-            // Sample center of page-level `.glassChrome` red badge at y=16pt (yPx=32), x=40..160pt (xPx=80..320)
-            for yPx in 28..<38 {
-                for xPx in stride(from: 100, to: 300, by: 4) {
-                    let off = (yPx * img.width + xPx) * 4
-                    sum += Double(px[off])
-                    count += 1
-                }
+            var sumR = 0.0, sumB = 0.0, count = 0
+            var minR = 255.0, maxR = 0.0
+            for xPx in stride(from: 60, to: img.width - 60, by: 4) {
+                let off = (yPx * img.width + xPx) * 4
+                let r = Double(px[off])
+                let b = Double(px[off + 2])
+                sumR += r
+                sumB += b
+                minR = min(minR, r)
+                maxR = max(maxR, r)
+                count += 1
             }
-            return sum / Double(max(1, count))
+            return (sumR / Double(max(1, count)), sumB / Double(max(1, count)), maxR - minR)
         }
 
-        // Frame A: default `.beforeGlassChrome` -> page `.glassChrome` pill renders ABOVE the pocket (stays bright red)
-        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = .solid
-        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4(0.06, 0.06, 0.08, 1.0), layer: .cards)
-        ctx.addRect(CGRect(x: 40, y: 6, width: 140, height: 24), radiusPt: 12, fill: SIMD4(1.0, 0.12, 0.12, 1.0), layer: .glassChrome)
-        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: .beforeGlassChrome)
-        let (beforeImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
-        let beforeRed = avgRedInTopPill(beforeImg)
+        // Helper: dark Layer 1 background with high-contrast alternating red/cyan Layer 3 `.glassChrome` pills
+        // spanning from top pocket (y=0) down into lower crisp content (y=260).
+        func drawLayer3Stripes(placement: ScrollEdgePocketPlacement) throws -> CGImage {
+            ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
+            ctx.backdrop.style = .solid
+            ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4(0.02, 0.02, 0.03, 1.0), layer: .cards)
+            for i in 0..<20 {
+                let col: SIMD4<Float> = (i % 2 == 0)
+                    ? SIMD4(1.0, 0.14, 0.14, 1.0)
+                    : SIMD4(0.14, 0.90, 1.0, 1.0)
+                ctx.addRect(CGRect(x: CGFloat(i) * 20, y: 0, width: 20, height: 280), fill: col, layer: .glassChrome)
+            }
+            ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: placement)
+            let (img, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
+            return img
+        }
 
-        // Frame B: `.afterGlassChrome` -> page `.glassChrome` pill dissolves UNDER the top pocket blur/scrim
-        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0)
-        ctx.backdrop.style = .solid
-        ctx.addRect(CGRect(x: 0, y: 0, width: 400, height: 300), fill: SIMD4(0.06, 0.06, 0.08, 1.0), layer: .cards)
-        ctx.addRect(CGRect(x: 40, y: 6, width: 140, height: 24), radiusPt: 12, fill: SIMD4(1.0, 0.12, 0.12, 1.0), layer: .glassChrome)
-        ctx.setScrollEdgePocket(barHeightPt: 64, pocketExtentPt: 112, intensity: 1.0, placement: .afterGlassChrome)
-        let (afterImg, _) = try comp.encodeOffscreen(scene: ctx.finishScene())
-        let afterRed = avgRedInTopPill(afterImg)
+        // Frame A: default `.beforeGlassChrome` -> Layer 3 `.glassChrome` stays razor-sharp ABOVE the top pocket
+        let beforeImg = try drawLayer3Stripes(placement: .beforeGlassChrome)
+        let beforeTop = rowStats(beforeImg, yPx: 28) // y=14pt (inside top pocket)
+        XCTAssertGreaterThan(beforeTop.redContrast, 180.0, "Default .beforeGlassChrome keeps Layer 3 .glassChrome sharp above the pocket")
 
-        XCTAssertGreaterThan(beforeRed, 200.0, "Default .beforeGlassChrome keeps Layer 3 .glassChrome above the pocket")
-        XCTAssertLessThan(afterRed, 60.0, ".afterGlassChrome must dissolve Layer 3 page .glassChrome cleanly underneath the top scroll pocket (got before=\(beforeRed), after=\(afterRed))")
+        // Frame B: `.afterGlassChrome` -> Layer 3 `.glassChrome` is genuinely blurred by the top pocket:
+        // 1) Horizontal stripe contrast drops sharply (blurred, not sharp above pocket), AND
+        // 2) Layer 3's actual red+cyan color energy survives into the blur (NOT overwritten by blurred black Layer 1 background!).
+        let afterImg = try drawLayer3Stripes(placement: .afterGlassChrome)
+        let afterTop = rowStats(afterImg, yPx: 28)    // y=14pt (inside top pocket)
+        let afterLower = rowStats(afterImg, yPx: 440) // y=220pt (below pocket, must stay razor-sharp)
+        XCTAssertGreaterThan(afterLower.redContrast, 180.0, "Layer 3 .glassChrome below the pocket must stay razor-sharp")
+        XCTAssertLessThan(afterTop.redContrast, beforeTop.redContrast * 0.45, ".afterGlassChrome must genuinely blur Layer 3 .glassChrome inside the top pocket (beforeContrast=\(beforeTop.redContrast), afterContrast=\(afterTop.redContrast))")
+        XCTAssertGreaterThan(afterTop.avgR, 55.0, ".afterGlassChrome must blur Layer 3's own pixels rather than painting blurred black Layers 0..2 background over them (avgR=\(afterTop.avgR))")
+        XCTAssertGreaterThan(afterTop.avgB, 55.0, ".afterGlassChrome must preserve Layer 3 cyan color energy inside the pocket blur (avgB=\(afterTop.avgB))")
 
         // Frame C: `.afterGlassChrome` with `.shellGlassChrome` toolbar pill over high-contrast stripes ->
         // shell toolbar glass sits crisp ABOVE the pocket and refracts the pocket-softened blur (not raw stripes!)

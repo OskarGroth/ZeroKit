@@ -1503,23 +1503,96 @@ public final class Compositor {
         }
 
         @inline(__always)
+        func layerHasGeometry(_ layerIdx: Int) -> Bool {
+            guard layerIdx >= 0, layerIdx < scene.layerUI.count else { return false }
+            if !scene.layerUI[layerIdx].isEmpty || !scene.layerCards[layerIdx].isEmpty { return true }
+            if scene.layerGlyphs[layerIdx].contains(where: { !$0.isEmpty }) { return true }
+            if scene.layerVibrantLighterGlyphs[layerIdx].contains(where: { !$0.isEmpty }) { return true }
+            if scene.layerVibrantDarkerGlyphs[layerIdx].contains(where: { !$0.isEmpty }) { return true }
+            return false
+        }
+
+        @inline(__always)
         func layerHasUpperGlass(_ layerIdx: Int) -> Bool {
             guard layerIdx < scene.layerUI.count else { return false }
             return !scene.layerUI[layerIdx].isEmpty
         }
 
-        // Pass 1.5: Composite macOS 26/27 NSScrollPocket soft top blur directly into `sceneTex` and refresh
-        // `glassMipTex` before Pass 2 when `placement == .beforeGlassChrome` (default) and no cutout overlaps
-        // the pocket band. That way floating `.glassChrome` Liquid Glass pills refract the softly dissolved
-        // pocket instead of raw un-darkened scrolled content punching straight back through the dark scrim.
-        var appliedScrollPocketToSceneTex = false
+        // Pass 1.25 (`.afterGlassChrome` only): Bake Layer 3 (`.glassChrome`) into `sTex` (sampling the
+        // Pass 1 `activeGlassMip` built from Layers 0..2 — never binding `sTex` while it is the render target)
+        // and rebuild `glassMipTex` from the updated `sTex`. That way `scrollEdgePocketFragment` genuinely
+        // blurs Layer 3's own pixels (e.g. scrolled page-level glass pills/shortcut rows) instead of painting
+        // blurred Layers 0..2 background over them.
+        var bakedGlassChromeIntoSceneTex = false
         if let pocket = scene.scrollEdgePocket,
            pocket.intensity > 0.002,
-           pocket.placement == .beforeGlassChrome {
-            appliedScrollPocketToSceneTex = encodeScrollPocketIntoSceneTexAndRefreshBlur(pocket, refreshBlur: true)
+           pocket.placement == .afterGlassChrome,
+           scene.needsBlurPyramid,
+           scene.externalGlassBackdropTexture == nil,
+           layerHasGeometry(RenderLayer.glassChrome.rawValue) {
+            let l3Pass = makeLoadRenderPass(texture: sTex)
+            if let l3Enc = cmdBuf.makeRenderCommandEncoder(descriptor: l3Pass) {
+                l3Enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+                drawCalls += encodeLayer(
+                    enc: l3Enc,
+                    layerIdx: RenderLayer.glassChrome.rawValue,
+                    scene: scene,
+                    staging: staging,
+                    res: res,
+                    uvScale: uvScale,
+                    glassMipTex: activeGlassMip,
+                    // Never bind `sTex` as texture(1) while `sTex` is the active render target!
+                    sceneTex: activeGlassMip,
+                    pixelFormat: sceneFmt
+                )
+                l3Enc.endEncoding()
+                bakedGlassChromeIntoSceneTex = true
+
+                let rebuilt = encodeAppleBlurPyramid(
+                    cmdBuf: cmdBuf,
+                    sceneTex: sTex,
+                    glassMipTex: gMip,
+                    mipViews: glassMipViews,
+                    uvOrigin: .zero,
+                    uvScale: SIMD2<Float>(1.0, 1.0),
+                    srcMaxUV: uvScale,
+                    mipMaxUV: uvScale,
+                    opaqueBgRGB: .zero
+                )
+                drawCalls += rebuilt.draws
+                if rebuilt.valid { blurPyramidPasses += 1 }
+                activeGlassMip = rebuilt.valid ? gMip : resources.fallbackTexture
+            }
         }
 
-        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback or .afterGlassChrome) + optional postGlass + layers 3..9
+        // Pass 1.5: Composite macOS 26/27 NSScrollPocket soft top blur directly into `sceneTex` and refresh
+        // `glassMipTex` before Pass 2 whenever no cutout overlaps the pocket band (and no external backdrop
+        // override is active).
+        // - `.beforeGlassChrome` (default): runs over Layers 0..2 so `.glassChrome` toolbar pills refract the pocket.
+        // - `.afterGlassChrome`: runs over Layers 0..3 (after Pass 1.25 baked Layer 3 + rebuilt `glassMipTex`),
+        //   genuinely blurring Layer 3 page pills into the top pocket, and refreshes `glassMipTex` if upper layers
+        //   (e.g. `.shellGlassChrome`, `.promotedCard`, `.overlay`) exist.
+        var appliedScrollPocketToSceneTex = false
+        if let pocket = scene.scrollEdgePocket, pocket.intensity > 0.002 {
+            let shouldRefreshBlurForUpperGlass: Bool
+            if pocket.placement == .afterGlassChrome {
+                shouldRefreshBlurForUpperGlass = scene.stage3D.amount > 0.0001
+                    || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
+                    || layerHasUpperGlass(RenderLayer.overlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellGlassChrome.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellOverlay.rawValue)
+                    || layerHasUpperGlass(RenderLayer.shellMenuOverlay.rawValue)
+            } else {
+                shouldRefreshBlurForUpperGlass = true
+            }
+            appliedScrollPocketToSceneTex = encodeScrollPocketIntoSceneTexAndRefreshBlur(
+                pocket,
+                refreshBlur: shouldRefreshBlurForUpperGlass
+            )
+        }
+
+        // Pass 2: Blit crisp sceneTex -> dstTex + cutouts + scrollEdgePocket (fallback) + remaining layers 3..9 + optional postGlass
         // Resolve PSO BEFORE creating the render command encoder so a pipeline failure never leaves an open encoder.
         guard let blitPSO = resources.blitPipeline(for: dstFmt) else {
             return (drawCalls, blurPyramidPasses, false, false)
@@ -1529,17 +1602,16 @@ public final class Compositor {
             return (drawCalls, blurPyramidPasses, false, false)
         }
         do {
-            var activeEnc = enc
-            activeEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-            activeEnc.setRenderPipelineState(blitPSO)
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+            enc.setRenderPipelineState(blitPSO)
             var blitU = BlitUniformsGPU(uvScale: uvScale)
-            activeEnc.setFragmentBytes(&blitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
-            activeEnc.setFragmentTexture(sTex, index: 0)
-            activeEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.setFragmentBytes(&blitU, length: MemoryLayout<BlitUniformsGPU>.stride, index: 0)
+            enc.setFragmentTexture(sTex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             drawCalls += 1
 
             for cutout in scene.cutouts {
-                drawCalls += encodeCutout(enc: activeEnc, cutout: cutout, res: res, pixelFormat: dstFmt)
+                drawCalls += encodeCutout(enc: enc, cutout: cutout, res: res, pixelFormat: dstFmt)
             }
 
             // Fallback for `.beforeGlassChrome` when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
@@ -1547,55 +1619,36 @@ public final class Compositor {
                let pocket = scene.scrollEdgePocket,
                pocket.intensity > 0.002,
                pocket.placement == .beforeGlassChrome {
-                encodeScrollPocketOnDestination(enc: activeEnc, pocket: pocket)
+                encodeScrollPocketOnDestination(enc: enc, pocket: pocket)
             }
 
-            // Layer 3 (.glassChrome)
-            drawCalls += encodeLayer(
-                enc: activeEnc,
-                layerIdx: RenderLayer.glassChrome.rawValue,
-                scene: scene,
-                staging: staging,
-                res: res,
-                uvScale: uvScale,
-                glassMipTex: activeGlassMip,
-                sceneTex: sTex,
-                pixelFormat: dstFmt
-            )
+            // Layer 3 (.glassChrome) — skip if already baked into `sceneTex` in Pass 1.25.
+            if !bakedGlassChromeIntoSceneTex {
+                drawCalls += encodeLayer(
+                    enc: enc,
+                    layerIdx: RenderLayer.glassChrome.rawValue,
+                    scene: scene,
+                    staging: staging,
+                    res: res,
+                    uvScale: uvScale,
+                    glassMipTex: activeGlassMip,
+                    sceneTex: sTex,
+                    pixelFormat: dstFmt
+                )
+            }
 
-            // `.afterGlassChrome` placement: composite scrollEdgePocket over Layers 0..3 (including page-level
-            // `.glassChrome` pills/badges!) and, if upper layers (e.g. `.shellGlassChrome`) overlap the pocket,
-            // refresh `sceneTex` + `glassMipTex` so shell toolbar pills refract the softly dissolved pocket.
-            if let pocket = scene.scrollEdgePocket,
+            // Fallback for `.afterGlassChrome` when an external backdrop or overlapping cutout prevented Pass 1.5 baking into `sceneTex`.
+            if !appliedScrollPocketToSceneTex,
+               let pocket = scene.scrollEdgePocket,
                pocket.intensity > 0.002,
                pocket.placement == .afterGlassChrome {
-                encodeScrollPocketOnDestination(enc: activeEnc, pocket: pocket)
-                let hasUpperLayerGlass = scene.stage3D.amount > 0.0001
-                    || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
-                    || layerHasUpperGlass(RenderLayer.overlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellGlassChrome.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellOverlay.rawValue)
-                    || layerHasUpperGlass(RenderLayer.shellMenuOverlay.rawValue)
-                if hasUpperLayerGlass && scene.needsBlurPyramid && scene.externalGlassBackdropTexture == nil {
-                    let bounds = pocketBoundsPx(for: pocket)
-                    if bounds.maxX > bounds.minX && bounds.bandH > 0 && !bounds.hasOverlappingCutout {
-                        activeEnc.endEncoding()
-                        _ = encodeScrollPocketIntoSceneTexAndRefreshBlur(pocket, refreshBlur: true)
-                        let pass2Resume = makeLoadRenderPass(texture: dstTex)
-                        guard let resumedEnc = cmdBuf.makeRenderCommandEncoder(descriptor: pass2Resume) else {
-                            return (drawCalls, blurPyramidPasses, false, false)
-                        }
-                        resumedEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-                        activeEnc = resumedEnc
-                    }
-                }
+                encodeScrollPocketOnDestination(enc: enc, pocket: pocket)
             }
 
             // Layer 4 (.promotedCard; skip if already composited into Pass 0 blur pyramid)
             if !scene.compositePromotedCardIntoBlurPyramid {
                 drawCalls += encodeLayer(
-                    enc: activeEnc,
+                    enc: enc,
                     layerIdx: RenderLayer.promotedCard.rawValue,
                     scene: scene,
                     staging: staging,
@@ -1608,7 +1661,7 @@ public final class Compositor {
             }
 
             if let postGlass = hooks.postGlass {
-                activeEnc.endEncoding()
+                enc.endEncoding()
                 drawCalls += postGlass(CompositorPassContext(
                     phase: .postGlass,
                     commandBuffer: cmdBuf,
@@ -1643,7 +1696,7 @@ public final class Compositor {
             } else {
                 for layerIdx in 5..<RenderLayer.allCases.count {
                     drawCalls += encodeLayer(
-                        enc: activeEnc,
+                        enc: enc,
                         layerIdx: layerIdx,
                         scene: scene,
                         staging: staging,
@@ -1654,7 +1707,7 @@ public final class Compositor {
                         pixelFormat: dstFmt
                     )
                 }
-                activeEnc.endEncoding()
+                enc.endEncoding()
             }
         }
 
