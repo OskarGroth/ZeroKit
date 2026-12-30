@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Metal
 import QuartzCore
+import os
 import simd
 
 /// Multi-pass 120Hz Metal compositor with:
@@ -27,10 +28,12 @@ public final class Compositor {
         defer { metricsLock.unlock() }
         return _lastMetrics
     }
-    public var onGpuCompleted: ((Double) -> Void)?
+    public var onGpuCompleted: (@Sendable (Double) -> Void)?
     /// Fired when a submitted command buffer finishes on the GPU with its exact submission token
     /// and GPU duration (`nil` if hardware timestamps were unavailable).
-    public var onFrameCompleted: ((_ submissionID: UInt64, _ gpuExecMs: Double?) -> Void)?
+    public var onFrameCompleted: (@Sendable (_ submissionID: UInt64, _ gpuExecMs: Double?) -> Void)?
+    /// Fired from Metal's completion handler when a live display command buffer terminates with `.error`.
+    public var onCommandBufferError: (@Sendable (_ submissionID: UInt64, _ error: Error?) -> Void)?
     /// When `true`, offscreen scene targets use 16-bit half-float (`.rgba16Float`) so Extended Dynamic Range
     /// (HDR) highlights and Liquid Glass specular gleams > 1.0 pass cleanly to EDR-enabled Metal drawables.
     public var enableEDR: Bool = false
@@ -59,7 +62,19 @@ public final class Compositor {
     private let minGlyphCap = 512
     private let shrinkHysteresisFrames = 16
     private var offscreenTargetsVolatile: Bool = false
-    private var sceneTexPopulatedInLastFrame: Bool = false
+    private var _sceneTexPopulatedInLastFrame: Bool = false
+    private var sceneTexPopulatedInLastFrame: Bool {
+        get {
+            metricsLock.lock()
+            defer { metricsLock.unlock() }
+            return _sceneTexPopulatedInLastFrame
+        }
+        set {
+            metricsLock.lock()
+            _sceneTexPopulatedInLastFrame = newValue
+            metricsLock.unlock()
+        }
+    }
     private var lastObservedAtlasUploadCount: Int = 0
 
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
@@ -120,18 +135,23 @@ public final class Compositor {
         self.resources.registerCompositor(self)
     }
 
-    /// Initializes a `Compositor` bound to an explicit `CompositorSharedResources` (`CompositorSharedResources`),
+    /// Initializes a `Compositor` bound to an explicit `CompositorSharedResources`,
     /// sharing one `GlyphAtlas`, `MTLCommandQueue`, PSO cache, and `TexturePool` across windows/popovers.
-    public init(resources: CompositorSharedResources, symbolRasterizer: SymbolRasterizer? = nil) {
+    public init(resources: CompositorSharedResources, symbolRasterizer: SymbolRasterizer? = nil) throws {
         if let r = symbolRasterizer {
             resources.atlas.installSymbolRasterizerIfAbsent(r)
         }
         self.resources = resources
         self.lastObservedAtlasUploadCount = resources.atlas.uploadCount
         for i in 0..<3 {
-            uiBuffers[i] = resources.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared)
-            cardBuffers[i] = resources.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared)
-            glyphBuffers[i] = resources.device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared)
+            guard let ub = resources.device.makeBuffer(length: uiCaps[i] * MemoryLayout<UIInstanceGPU>.stride, options: .storageModeShared),
+                  let cb = resources.device.makeBuffer(length: cardCaps[i] * MemoryLayout<CardInstanceGPU>.stride, options: .storageModeShared),
+                  let gb = resources.device.makeBuffer(length: glyphCaps[i] * MemoryLayout<GlyphInstanceGPU>.stride, options: .storageModeShared) else {
+                throw CompositorError.failedToCreateOffscreenTarget
+            }
+            uiBuffers[i] = ub
+            cardBuffers[i] = cb
+            glyphBuffers[i] = gb
         }
         self.resources.registerCompositor(self)
     }
@@ -263,31 +283,33 @@ public final class Compositor {
         let pass0 = didCustomBg
             ? makeLoadRenderPass(texture: dst)
             : makeRenderPass(texture: dst, clear: scene.aurora.enabled ? nil : scene.clearColor)
-        if let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) {
-            enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
-            if !didCustomBg {
-                if scene.aurora.enabled {
-                    _ = encodeAurora(enc: enc0, scene: scene, res: res, pixelFormat: fmt)
-                } else if !scene.skipDefaultBackdrop {
-                    _ = encodeBackdrop(enc: enc0, backdrop: scene.backdrop, res: res, pixelFormat: fmt)
-                }
-            }
-            let pass0Layers = scene.compositePromotedCardIntoBlurPyramid ? [0, 1, 2, RenderLayer.promotedCard.rawValue] : [0, 1, 2]
-            for layerIdx in pass0Layers {
-                _ = encodeLayer(
-                    enc: enc0,
-                    layerIdx: layerIdx,
-                    scene: scene,
-                    staging: staging,
-                    res: res,
-                    uvScale: uvScale,
-                    glassMipTex: resources.fallbackTexture,
-                    sceneTex: resources.fallbackTexture,
-                    pixelFormat: fmt
-                )
-            }
-            enc0.endEncoding()
+        guard let enc0 = cmdBuf.makeRenderCommandEncoder(descriptor: pass0) else {
+            inflightSemaphore.signal()
+            return nil
         }
+        enc0.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(pxW), height: Double(pxH), znear: 0, zfar: 1))
+        if !didCustomBg {
+            if scene.aurora.enabled {
+                _ = encodeAurora(enc: enc0, scene: scene, res: res, pixelFormat: fmt)
+            } else if !scene.skipDefaultBackdrop {
+                _ = encodeBackdrop(enc: enc0, backdrop: scene.backdrop, res: res, pixelFormat: fmt)
+            }
+        }
+        let pass0Layers = scene.compositePromotedCardIntoBlurPyramid ? [0, 1, 2, RenderLayer.promotedCard.rawValue] : [0, 1, 2]
+        for layerIdx in pass0Layers {
+            _ = encodeLayer(
+                enc: enc0,
+                layerIdx: layerIdx,
+                scene: scene,
+                staging: staging,
+                res: res,
+                uvScale: uvScale,
+                glassMipTex: resources.fallbackTexture,
+                sceneTex: resources.fallbackTexture,
+                pixelFormat: fmt
+            )
+        }
+        enc0.endEncoding()
         if let preGlass = renderHooks.preGlass {
             _ = preGlass(CompositorPassContext(
                 phase: .preGlass,
@@ -332,8 +354,10 @@ public final class Compositor {
     }
 
     /// Restores offscreen targets & atlas pages to `.nonVolatile` before encoding; automatically recovers if purged.
+    /// Returns `true` when offscreen targets had been purged by the OS and were released for fresh reallocation.
     @discardableResult
     public func wakeFromIdleMemoryReclaim() -> Bool {
+        var targetsPurged = false
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
@@ -344,10 +368,11 @@ public final class Compositor {
             }
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargets()
+                targetsPurged = true
             }
         }
         resources.markCompositorActive(self)
-        return false
+        return targetsPurged
     }
 
     public func trimOversizedTargets(currentPxW: Int, currentPxH: Int) {
@@ -448,6 +473,7 @@ public final class Compositor {
         expectedVsyncMs: Double = 8.333,
         isIdleFinalFrame: Bool = false
     ) -> PerfMetrics {
+        _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             var skipped = lastMetrics
             skipped.wasSubmitted = false
@@ -507,7 +533,18 @@ public final class Compositor {
             _ = retainedRefs
             sem.signal()
             guard let self else { return }
-            if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
+            if cb.status == .error {
+                let err = cb.error
+                os_log(.error, "ZeroKit Compositor command buffer #%llu failed: %{public}@", timingSlot.generation, String(describing: err))
+                self.metricsLock.lock()
+                if self._lastMetrics.submissionID == timingSlot.generation {
+                    self._lastMetrics.gpuTimingValid = false
+                    self._sceneTexPopulatedInLastFrame = false
+                }
+                self.metricsLock.unlock()
+                self.onCommandBufferError?(timingSlot.generation, err)
+                self.onFrameCompleted?(timingSlot.generation, nil)
+            } else if cb.status == .completed && cb.gpuEndTime > cb.gpuStartTime {
                 let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
                 self.metricsLock.lock()
                 if timingSlot.generation >= self._lastMetrics.lastCompletedGpuSubmissionID {
@@ -589,6 +626,7 @@ public final class Compositor {
         widthPx: Int,
         heightPx: Int
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
+        _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else { return nil }
         let pxW = max(4, widthPx)
         let pxH = max(4, heightPx)
@@ -622,12 +660,12 @@ public final class Compositor {
             _ = retainedRefs
         }
         cmdBuf.commit()
-        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         cmdBuf.waitUntilCompleted()
 
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
             return nil
         }
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
 
         let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
@@ -637,6 +675,7 @@ public final class Compositor {
 
     /// Headless deterministic offscreen render returning a 2x Retina Display P3 `CGImage` + exact GPU timing.
     public func encodeOffscreen(scene: RenderScene) throws -> (image: CGImage, metrics: PerfMetrics) {
+        _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
@@ -693,7 +732,6 @@ public final class Compositor {
             _ = retainedRefs
         }
         cmdBuf.commit()
-        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         // Measure CPU submission latency BEFORE blocking on GPU completion
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
@@ -701,6 +739,7 @@ public final class Compositor {
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
 
         let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
@@ -763,6 +802,7 @@ public final class Compositor {
     /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
     /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
     public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
+        _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
@@ -811,13 +851,13 @@ public final class Compositor {
             _ = retainedRefs
         }
         cmdBuf.commit()
-        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         let cpuSubmitMs = (CACurrentMediaTime() - t0) * 1000.0
         cmdBuf.waitUntilCompleted()
 
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
 
         let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0

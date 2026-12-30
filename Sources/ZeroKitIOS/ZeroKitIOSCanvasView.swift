@@ -470,7 +470,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         let comp: Compositor
         let dev: MTLDevice
         if let pool = sharedPool {
-            comp = Compositor(resources: pool, symbolRasterizer: IOSSymbolRasterizer.rasterizer)
+            comp = try Compositor(resources: pool, symbolRasterizer: IOSSymbolRasterizer.rasterizer)
             dev = pool.device
         } else {
             guard let resolvedDev = device ?? MTLCreateSystemDefaultDevice() else {

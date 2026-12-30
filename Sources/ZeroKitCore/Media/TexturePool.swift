@@ -134,12 +134,39 @@ public final class TexturePool: @unchecked Sendable {
         private var pendingBytes: Int = 0
         private var activeUploadBytes: Int = 0
         private var unacknowledgedBytes: Int = 0
-        private let maxPendingBytes: Int = 32 * 1024 * 1024
+        private let maxPendingBytes: Int = TexturePool.maxSingleUploadBytes
         private var isUploading: Bool = false
+        private var isSuspended: Bool = false
+        private var lastCommittedBuffer: MTLCommandBuffer?
 
         init(device: MTLDevice, queue: MTLCommandQueue) {
             self.device = device
             self.queue = queue
+        }
+
+        var suspended: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return isSuspended
+        }
+
+        func suspend() {
+            lock.lock()
+            isSuspended = true
+            let pendingCmd = lastCommittedBuffer
+            lock.unlock()
+            pendingCmd?.waitUntilScheduled()
+        }
+
+        func resume() {
+            lock.lock()
+            isSuspended = false
+            let shouldStart = !isUploading && headIndex < pending.count && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
+            if shouldStart { isUploading = true }
+            lock.unlock()
+            if shouldStart {
+                uploadQueue.async { [weak self] in self?.drainNext() }
+            }
         }
 
         private func makeTextureDescriptors(width: Int, height: Int) -> (staging: MTLTextureDescriptor, privateTex: MTLTextureDescriptor, mipCount: Int) {
@@ -206,7 +233,7 @@ public final class TexturePool: @unchecked Sendable {
                 pending.append(job)
                 pendingBytes += pendingCost
             }
-            let shouldStart = admitted && !isUploading && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
+            let shouldStart = admitted && !isSuspended && !isUploading && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
             if shouldStart { isUploading = true }
             lock.unlock()
 
@@ -223,7 +250,7 @@ public final class TexturePool: @unchecked Sendable {
         func acknowledgeCompletion(bytes: Int) {
             lock.lock()
             unacknowledgedBytes = max(0, unacknowledgedBytes - bytes)
-            let shouldResume = !isUploading && headIndex < pending.count && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
+            let shouldResume = !isSuspended && !isUploading && headIndex < pending.count && (activeUploadBytes + unacknowledgedBytes) < maxPendingBytes
             if shouldResume { isUploading = true }
             lock.unlock()
             if shouldResume {
@@ -235,6 +262,11 @@ public final class TexturePool: @unchecked Sendable {
             while true {
                 var evictedForHeadroom: [PendingUpload] = []
                 lock.lock()
+                if isSuspended {
+                    isUploading = false
+                    lock.unlock()
+                    return
+                }
                 var nextJob: PendingUpload?
                 var nextActiveEstimate = 0
                 while headIndex < pending.count {
@@ -292,24 +324,35 @@ public final class TexturePool: @unchecked Sendable {
 
                 for old in evictedForHeadroom { old.completion(nil) }
 
-                if submit(job, reservedBudgetBytes: nextActiveEstimate) {
+                let outcome = submit(job, reservedBudgetBytes: nextActiveEstimate)
+                switch outcome {
+                case .submitted:
                     return
+                case .suspendedRequeued:
+                    return
+                case .failed:
+                    lock.lock()
+                    activeUploadBytes = max(0, activeUploadBytes - nextActiveEstimate)
+                    lock.unlock()
+                    job.completion(nil)
                 }
-                lock.lock()
-                activeUploadBytes = max(0, activeUploadBytes - nextActiveEstimate)
-                lock.unlock()
-                job.completion(nil)
             }
         }
 
-        private func submit(_ job: PendingUpload, reservedBudgetBytes: Int) -> Bool {
+        private enum SubmitOutcome {
+            case submitted
+            case suspendedRequeued
+            case failed
+        }
+
+        private func submit(_ job: PendingUpload, reservedBudgetBytes: Int) -> SubmitOutcome {
             let bmp = job.bitmap
             let descs = makeTextureDescriptors(width: bmp.width, height: bmp.height)
             let mipCount = descs.mipCount
 
             guard let staging = device.makeTexture(descriptor: descs.staging),
                   let privateTex = device.makeTexture(descriptor: descs.privateTex) else {
-                return false
+                return .failed
             }
 
             let estimatedPrivateBytes = Int(ceil(Double(bmp.width * bmp.height * 4) * (mipCount > 1 ? 1.34 : 1.0)))
@@ -320,9 +363,17 @@ public final class TexturePool: @unchecked Sendable {
             var evictedOverflow: [PendingUpload] = []
             lock.lock()
             let baseActive = max(0, activeUploadBytes - reservedBudgetBytes)
+            if isSuspended {
+                activeUploadBytes = baseActive
+                isUploading = false
+                pending.insert(job, at: headIndex)
+                pendingBytes += bmp.bgra.count
+                lock.unlock()
+                return .suspendedRequeued
+            }
             if baseActive + unacknowledgedBytes + actualActiveBytes > maxPendingBytes {
                 lock.unlock()
-                return false
+                return .failed
             }
             while pendingBytes + baseActive + actualActiveBytes + unacknowledgedBytes > maxPendingBytes && headIndex < pending.count {
                 if let extra = pending[headIndex] {
@@ -341,7 +392,7 @@ public final class TexturePool: @unchecked Sendable {
                 lock.lock()
                 activeUploadBytes = max(0, activeUploadBytes - actualActiveBytes) + reservedBudgetBytes
                 lock.unlock()
-                return false
+                return .failed
             }
 
             staging.replace(
@@ -383,6 +434,9 @@ public final class TexturePool: @unchecked Sendable {
                 if let self {
                     self.lock.lock()
                     self.activeUploadBytes = max(0, self.activeUploadBytes - actualActiveBytes)
+                    if self.lastCommittedBuffer === cb {
+                        self.lastCommittedBuffer = nil
+                    }
                     if succeeded {
                         self.unacknowledgedBytes += privateByteCost
                     }
@@ -407,10 +461,25 @@ public final class TexturePool: @unchecked Sendable {
                     self.uploadQueue.async { [weak self] in self?.drainNext() }
                 }
             }
+            lock.lock()
+            if isSuspended {
+                activeUploadBytes = max(0, activeUploadBytes - actualActiveBytes)
+                isUploading = false
+                pending.insert(job, at: headIndex)
+                pendingBytes += bmp.bgra.count
+                lock.unlock()
+                return .suspendedRequeued
+            }
+            lastCommittedBuffer = cmdBuf
             cmdBuf.commit()
-            return true
+            lock.unlock()
+            return .submitted
         }
     }
+
+    /// Maximum combined staging + private mipmapped memory budget allowed for a single async GPU upload (64 MiB,
+    /// comfortably accommodating 2048×2048 BGRA images with full mip chains).
+    public static let maxSingleUploadBytes: Int = 64 * 1024 * 1024
 
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
@@ -424,6 +493,22 @@ public final class TexturePool: @unchecked Sendable {
     }
     /// Key prefixes exempt from `cancelPending(except:)` (e.g. shell-level ambient wallpaper decodes).
     public var protectedPendingPrefixes: [String] = []
+
+    /// Suspends all new async/sync GPU texture uploads and waits for the last committed upload command buffer
+    /// to be scheduled (Apple Metal background-execution requirement).
+    public func suspendGPUWork() {
+        uploadScheduler.suspend()
+    }
+
+    /// Resumes queued GPU texture uploads after returning to foreground.
+    public func resumeGPUWork() {
+        uploadScheduler.resume()
+    }
+
+    /// Returns `true` while GPU uploads are suspended for background execution.
+    public var isGPUWorkSuspended: Bool {
+        uploadScheduler.suspended
+    }
 
     private var entries: [String: LRUNode] = [:]
     private var lruHead: LRUNode?
@@ -532,6 +617,7 @@ public final class TexturePool: @unchecked Sendable {
     /// Uploads a `CGImage` synchronously into a Display P3 mipmapped `.private` texture.
     @discardableResult
     public func uploadCGImage(_ image: CGImage, forKey key: String, generateMipmaps: Bool = true) -> MTLTexture? {
+        guard !uploadScheduler.suspended else { return nil }
         let w = image.width
         let h = image.height
         guard w > 0, h > 0 else { return nil }
@@ -620,6 +706,10 @@ public final class TexturePool: @unchecked Sendable {
         }
         blit.endEncoding()
         cb.commit()
+        cb.waitUntilCompleted()
+        guard cb.status == .completed, cb.error == nil else {
+            return nil
+        }
 
         let baseBytes = w * h * 4
         let estimated = mipCount > 1 ? Int(ceil(Double(baseBytes) * 1.34)) : baseBytes
@@ -909,9 +999,10 @@ public final class TexturePool: @unchecked Sendable {
                                 }
                             }
                             guard let self else { return }
-                            var installed = false
+                            var shouldNotify = false
                             self.lock.lock()
-                            if self.inFlight[key]?.cancelFlag === flag {
+                            let matchesInFlight = (self.inFlight[key]?.cancelFlag === flag)
+                            if matchesInFlight {
                                 self.inFlight.removeValue(forKey: key)
                             }
                             if !flag.isCancelled, let uploaded {
@@ -928,10 +1019,15 @@ public final class TexturePool: @unchecked Sendable {
                                 )
                                 self.failedAt.removeValue(forKey: key)
                                 self.storeEntryLocked(finalEntry, forKey: key)
-                                installed = true
+                                shouldNotify = true
+                            } else if !flag.isCancelled && matchesInFlight {
+                                // Non-cancelled GPU upload failure: enter backoff and notify listeners
+                                // so placeholders/idle canvases wake cleanly instead of stranding or thrashing.
+                                self.failedAt[key] = CFAbsoluteTimeGetCurrent()
+                                shouldNotify = true
                             }
                             self.lock.unlock()
-                            if installed {
+                            if shouldNotify {
                                 self.onTextureReady?(key)
                             }
                         }
