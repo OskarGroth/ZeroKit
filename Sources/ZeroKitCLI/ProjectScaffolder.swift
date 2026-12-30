@@ -640,6 +640,7 @@ extension ZeroKitCLI {
 
                     func handlePointerDrag(pointPt: CGPoint) { settings.handlePointerDrag(to: pointPt) }
                     func handlePointerUp(pointPt: CGPoint) { settings.handlePointerUp() }
+                    func cancelActiveGestures() { settings.handlePointerUp(cancelled: true) }
                     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         settings.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
                     }
@@ -862,6 +863,7 @@ extension ZeroKitCLI {
                     }
                     func handlePointerDrag(pointPt: CGPoint) { gallery.handlePointerDrag(to: pointPt) }
                     func handlePointerUp(pointPt: CGPoint) { gallery.handlePointerUp() }
+                    func cancelActiveGestures() { gallery.handlePointerUp(cancelled: true) }
                     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         gallery.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
                     }
@@ -936,6 +938,7 @@ extension ZeroKitCLI {
                     func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { form.handlePointerDown(at: pointPt) }
                     func handlePointerDrag(pointPt: CGPoint) { form.handlePointerDrag(to: pointPt) }
                     func handlePointerUp(pointPt: CGPoint) { form.handlePointerUp() }
+                    func cancelActiveGestures() { form.handlePointerUp(cancelled: true) }
                     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         form.scrollY.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
                     }
@@ -1075,6 +1078,7 @@ extension ZeroKitCLI {
 
                         func handlePointerDrag(pointPt: CGPoint) { form.handlePointerDrag(to: pointPt) }
                         func handlePointerUp(pointPt: CGPoint) { form.handlePointerUp() }
+                        func cancelActiveGestures() { form.handlePointerUp(cancelled: true) }
 
                         func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                             form.scrollY.applyScrollInput(delta: deltaY, phase: isPrecise ? phase : [], momentumPhase: isPrecise ? momentumPhase : [])
@@ -1345,7 +1349,8 @@ extension ZeroKitCLI {
                     return """
                     public let settings = SettingsWindowBlueprint(initialTheme: \(themeExpr))
                     private var activeControlTouchID: ObjectIdentifier? = nil
-                    private var suppressNextTap: Bool = false
+                    private var activeControlDownPt: CGPoint = .zero
+                    private var suppressedTapPt: CGPoint? = nil
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
                         settings.scrollY.profile = .iOSTouch
@@ -1358,17 +1363,19 @@ extension ZeroKitCLI {
                     }
 
                     public func handleTap(id: String, pointPt: CGPoint) {
-                        if suppressNextTap {
-                            suppressNextTap = false
+                        if let suppressed = suppressedTapPt, suppressed == pointPt {
+                            suppressedTapPt = nil
                             return
                         }
+                        suppressedTapPt = nil
                         _ = settings.handleAction(id: id)
                     }
                     public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
-                        suppressNextTap = false
+                        suppressedTapPt = nil
                         guard activeControlTouchID == nil else { return false }
                         if settings.handlePointerDown(at: pointPt) {
                             activeControlTouchID = id
+                            activeControlDownPt = pointPt
                             return true
                         }
                         return false
@@ -1381,7 +1388,8 @@ extension ZeroKitCLI {
                         guard activeControlTouchID == id else { return }
                         activeControlTouchID = nil
                         settings.handlePointerUp(cancelled: cancelled)
-                        suppressNextTap = !cancelled
+                        let wasStationary = hypot(pointPt.x - activeControlDownPt.x, pointPt.y - activeControlDownPt.y) <= 8
+                        suppressedTapPt = (!cancelled && wasStationary) ? pointPt : nil
                     }
                     public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
                         settings.scrollY.profile = .iOSTouch
@@ -1447,7 +1455,8 @@ extension ZeroKitCLI {
                     return """
                     public let gallery = ComponentsGalleryBlueprint()
                     private var activeControlTouchID: ObjectIdentifier? = nil
-                    private var suppressNextTap: Bool = false
+                    private var activeControlDownPt: CGPoint = .zero
+                    private var suppressedTapPt: CGPoint? = nil
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
                         gallery.scrollY.profile = .iOSTouch
@@ -1461,17 +1470,19 @@ extension ZeroKitCLI {
                     }
 
                     public func handleTap(id: String, pointPt: CGPoint) {
-                        if suppressNextTap {
-                            suppressNextTap = false
+                        if let suppressed = suppressedTapPt, suppressed == pointPt {
+                            suppressedTapPt = nil
                             return
                         }
+                        suppressedTapPt = nil
                         _ = gallery.handleAction(id: id)
                     }
                     public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
-                        suppressNextTap = false
+                        suppressedTapPt = nil
                         guard activeControlTouchID == nil else { return false }
                         if gallery.handlePointerDown(at: pointPt) {
                             activeControlTouchID = id
+                            activeControlDownPt = pointPt
                             return true
                         }
                         return false
@@ -1484,7 +1495,8 @@ extension ZeroKitCLI {
                         guard activeControlTouchID == id else { return }
                         activeControlTouchID = nil
                         gallery.handlePointerUp(cancelled: cancelled)
-                        suppressNextTap = !cancelled
+                        let wasStationary = hypot(pointPt.x - activeControlDownPt.x, pointPt.y - activeControlDownPt.y) <= 8
+                        suppressedTapPt = (!cancelled && wasStationary) ? pointPt : nil
                     }
                     public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
                         gallery.scrollY.profile = .iOSTouch
@@ -1497,7 +1509,8 @@ extension ZeroKitCLI {
                     return """
                     public let form = FormControlsBlueprint()
                     private var activeControlTouchID: ObjectIdentifier? = nil
-                    private var suppressNextTap: Bool = false
+                    private var activeControlDownPt: CGPoint = .zero
+                    private var suppressedTapPt: CGPoint? = nil
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
                         form.scrollY.profile = .iOSTouch
@@ -1511,17 +1524,19 @@ extension ZeroKitCLI {
                     }
 
                     public func handleTap(id: String, pointPt: CGPoint) {
-                        if suppressNextTap {
-                            suppressNextTap = false
+                        if let suppressed = suppressedTapPt, suppressed == pointPt {
+                            suppressedTapPt = nil
                             return
                         }
+                        suppressedTapPt = nil
                         _ = form.handleAction(id: id)
                     }
                     public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
-                        suppressNextTap = false
+                        suppressedTapPt = nil
                         guard activeControlTouchID == nil else { return false }
                         if form.handlePointerDown(at: pointPt) {
                             activeControlTouchID = id
+                            activeControlDownPt = pointPt
                             return true
                         }
                         return false
@@ -1534,7 +1549,8 @@ extension ZeroKitCLI {
                         guard activeControlTouchID == id else { return }
                         activeControlTouchID = nil
                         form.handlePointerUp(cancelled: cancelled)
-                        suppressNextTap = !cancelled
+                        let wasStationary = hypot(pointPt.x - activeControlDownPt.x, pointPt.y - activeControlDownPt.y) <= 8
+                        suppressedTapPt = (!cancelled && wasStationary) ? pointPt : nil
                     }
                     public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
                         form.scrollY.profile = .iOSTouch

@@ -496,6 +496,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     private var lastCompletedScene: RenderScene?
     private var inFlightScenes: [UInt64: RenderScene] = [:]
     private var interactionSuspendedByGPUFailure: Bool = false
+    private var lastGPURecoveryProbeTime: CFTimeInterval = 0
     private var lastIndirectScrollTranslation: CGPoint = .zero
     private var isIndirectScrollActive: Bool = false
     internal private(set) var ignoreIndirectScrollUntilBegan: Bool = false
@@ -1221,8 +1222,19 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         }
     }
 
+    private func probeGPURecoveryIfNeeded() {
+        let now = CACurrentMediaTime()
+        if now - lastGPURecoveryProbeTime >= 0.5 {
+            lastGPURecoveryProbeTime = now
+            requestRender(immediateWake: true)
+        }
+    }
+
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard !interactionSuspendedByGPUFailure else { return }
+        guard !interactionSuspendedByGPUFailure else {
+            probeGPURecoveryIfNeeded()
+            return
+        }
         focusedElementID = nil
         if !isFirstResponder && controller != nil && controller?.textInputDelegate == nil {
             _ = becomeFirstResponder()
