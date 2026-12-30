@@ -162,6 +162,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public weak var controller: ZeroKitPageController? {
         didSet {
+            if let retained = retainedSceneAdapter, controller !== retained {
+                retainedSceneAdapter = nil
+            }
             if controller !== oldValue {
                 if let oldCtrl = oldValue, oldCtrl.hasLiveOverlayHosts {
                     oldCtrl.teardownLiveOverlayHosts(mirrorContainer: liveMirrorContainer, sceneContainer: liveSceneContainer)
@@ -176,22 +179,30 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 sceneGeneration &+= 1
                 axBridge.invalidateAll()
                 refreshDraggedTypes()
-                requestRender()
+                if controller != nil {
+                    requestRender()
+                } else {
+                    isDirty = false
+                    pauseDisplayLinkForIdle()
+                }
             }
         }
     }
 
     private var retainedSceneAdapter: ZeroKitMacSceneControllerAdapter?
+    private var consecutiveCommandBufferErrors: Int = 0
     /// Attaches a pure-`ZeroKitCore` `ZeroKitSceneController` directly to this macOS canvas view.
     public func setSceneController(_ sceneController: ZeroKitSceneController?) {
+        let outgoingAdapter = retainedSceneAdapter
         if let sc = sceneController {
             let adapter = ZeroKitMacSceneControllerAdapter(sc)
             retainedSceneAdapter = adapter
             controller = adapter
         } else {
-            retainedSceneAdapter = nil
             controller = nil
+            retainedSceneAdapter = nil
         }
+        _ = outgoingAdapter
     }
 
     /// Optional shared GPU backdrop hub this canvas publishes its rendered scene texture into
@@ -660,7 +671,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let comp: Compositor
         let dev: MTLDevice
         if let pool = sharedPool {
-            comp = Compositor(resources: pool, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+            comp = try Compositor(resources: pool, symbolRasterizer: MacSymbolRasterizer.rasterizer)
             dev = pool.device
         } else {
             guard let resolvedDev = device ?? MTLCreateSystemDefaultDevice() else {
@@ -707,6 +718,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         MacFontResolver.installIfNeeded()
         refreshSystemAccessibilityPreferences(notifyController: false)
+
+        compositor.onCommandBufferError = { [weak self] submissionID, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.controller != nil else { return }
+                guard self.compositor.lastMetrics.submissionID == submissionID else { return }
+                guard self.consecutiveCommandBufferErrors < 3 else { return }
+                self.consecutiveCommandBufferErrors += 1
+                self.requestRender(immediateWake: true)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -1429,7 +1450,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         stopDisplayLink()
         setupDisplayLinkIfNeeded()
         displayLink?.isPaused = wasPaused
-        presentAtomically(reason: .backingChange)
+        if !presentAtomically(reason: .backingChange) {
+            requestRender(immediateWake: true)
+        }
         inputContext?.invalidateCharacterCoordinates()
     }
 
@@ -1887,10 +1910,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             return
         }
 
+        guard controller != nil else {
+            isDirty = false
+            pauseDisplayLinkForIdle()
+            return
+        }
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         isDirty = false
         if !renderSingleFrame(dt: physDt, scale: geom.scale, presentsWithTransaction: false) {
-            isDirty = true
+            if controller != nil {
+                isDirty = true
+            }
         }
     }
 
@@ -2026,6 +2056,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         // Only publish `lastScene` and advance hit-testing / Accessibility AFTER GPU submission succeeds,
         // preventing ghost-click desync between what is rendered on screen and what handles pointer/AX events.
+        consecutiveCommandBufferErrors = 0
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()

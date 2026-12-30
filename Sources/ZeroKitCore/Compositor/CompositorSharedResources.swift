@@ -693,6 +693,23 @@ public final class CompositorSharedResources {
         return pool
     }
 
+    /// Halts new async/sync GPU texture submissions on the shared pool and waits for any last committed
+    /// upload command buffer to be scheduled (required on iOS before entering background).
+    public func suspendGPUWork() {
+        psoLock.lock()
+        let pool = _sharedTexturePool
+        psoLock.unlock()
+        pool?.suspendGPUWork()
+    }
+
+    /// Resumes queued GPU texture uploads on the shared pool when returning to foreground.
+    public func resumeGPUWork() {
+        psoLock.lock()
+        let pool = _sharedTexturePool
+        psoLock.unlock()
+        pool?.resumeGPUWork()
+    }
+
     /// Live diagnostic snapshot of canvases, glyphs, and textures sharing this GPU pool.
     public func poolStats() -> CompositorPoolStats {
         psoLock.lock()
@@ -867,6 +884,10 @@ public final class CompositorSharedResources {
             return nil
         }
         psoLock.lock()
+        if let existing = formatPipelines[fullKey] {
+            psoLock.unlock()
+            return existing
+        }
         formatPipelines[fullKey] = pso
         psoLock.unlock()
         return pso
@@ -1107,13 +1128,17 @@ public final class CompositorSharedResources {
         pixelFormat: MTLPixelFormat = .bgra8Unorm,
         depthFormat: MTLPixelFormat = .invalid
     ) -> MTLRenderPipelineState? {
+        // Double-checked locking: never hold `psoLock` across `device.makeRenderPipelineState(...)`
+        // so concurrent windows/canvases never serialize behind a 10–200ms shader compile.
         psoLock.lock()
         if let existing = slot {
             psoLock.unlock()
             return existing
         }
+        let archiveSnapshot = loadedArchive
+        psoLock.unlock()
+
         guard let vf = library.makeFunction(name: vertex) else {
-            psoLock.unlock()
             return nil
         }
         // On floating-point EDR targets (`.rgba16Float`), fixed-function `.add` / `.reverseSubtract` never clamps,
@@ -1132,7 +1157,6 @@ public final class CompositorSharedResources {
             return fragment + ((vibrantBlend == .plusLighter) ? "PlusLighter" : "PlusDarker")
         }()
         guard let ff = library.makeFunction(name: resolvedFragmentName) else {
-            psoLock.unlock()
             return nil
         }
         let desc = MTLRenderPipelineDescriptor()
@@ -1142,7 +1166,6 @@ public final class CompositorSharedResources {
             desc.depthAttachmentPixelFormat = depthFormat
         }
         guard let att = desc.colorAttachments[0] else {
-            psoLock.unlock()
             return nil
         }
         att.pixelFormat = pixelFormat
@@ -1179,7 +1202,7 @@ public final class CompositorSharedResources {
         }
         let pso: MTLRenderPipelineState
         var missedArchive = false
-        if let arch = loadedArchive {
+        if let arch = archiveSnapshot {
             desc.binaryArchives = [arch]
             if let cached = try? device.makeRenderPipelineState(descriptor: desc, options: [.failOnBinaryArchiveMiss], reflection: nil) {
                 pso = cached
@@ -1187,7 +1210,6 @@ public final class CompositorSharedResources {
                 missedArchive = true
                 desc.binaryArchives = nil
                 guard let compiled = try? device.makeRenderPipelineState(descriptor: desc) else {
-                    psoLock.unlock()
                     return nil
                 }
                 pso = compiled
@@ -1195,10 +1217,15 @@ public final class CompositorSharedResources {
         } else {
             missedArchive = true
             guard let compiled = try? device.makeRenderPipelineState(descriptor: desc) else {
-                psoLock.unlock()
                 return nil
             }
             pso = compiled
+        }
+
+        psoLock.lock()
+        if let existing = slot {
+            psoLock.unlock()
+            return existing
         }
         slot = pso
         if let copyDesc = desc.copy() as? MTLRenderPipelineDescriptor {

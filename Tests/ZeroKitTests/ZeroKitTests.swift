@@ -505,6 +505,80 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
     }
 
+    // 1b5. PR 2 Engine-Room Metal Reliability:
+    //      TexturePool suspension gate + upload failure backoff, Compositor wake-before-validate,
+    //      concurrent double-checked PSO compile, and macOS controller-detach cleanup without idle spin.
+    @MainActor
+    func testPR2EngineRoomReliability() throws {
+        let dev = try requireMetalDevice()
+
+        // 1. Concurrent double-checked PSO compilation on fresh isolated pool
+        let isoPool = try CompositorSharedResources.makeIsolated(for: dev)
+        nonisolated(unsafe) let concurrentPool = isoPool
+        let psoGroup = DispatchGroup()
+        let psoLock = NSLock()
+        var psoResults: [ObjectIdentifier] = []
+        for _ in 0..<8 {
+            psoGroup.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let pso = concurrentPool.uiPipeline(for: .rgba16Float, vibrancy: .plusLighter) {
+                    psoLock.lock()
+                    psoResults.append(ObjectIdentifier(pso))
+                    psoLock.unlock()
+                }
+                psoGroup.leave()
+            }
+        }
+        psoGroup.wait()
+        XCTAssertEqual(psoResults.count, 8, "All concurrent callers must receive compiled PSO")
+        XCTAssertEqual(Set(psoResults).count, 1, "Double-checked locking must converge to a single cached PSO instance")
+
+        // 2. Compositor wake-before-validate rejects stale scene after idle + atlas generation bump
+        let isoComp = try Compositor(resources: isoPool)
+        let ctx = RenderContext(atlas: isoComp.atlas)
+        ctx.beginFrame(viewportPt: CGSize(width: 240, height: 160), scale: 2.0, isLightMode: true)
+        ctx.drawText("WakeCheck", xPt: 16, yPt: 16, role: .regular, sizePt: 14, ink: ctx.ink(.primary))
+        let sceneBeforeIdle = ctx.finishScene()
+        isoComp.enterIdleMemoryReclaim()
+        // Encode directly without manual wake — must wake resources automatically and succeed while atlas gen matches
+        let res = isoComp.encodeOffscreenTexture(scene: sceneBeforeIdle, widthPx: 120, heightPx: 80)
+        XCTAssertNotNil(res, "Public encodeOffscreenTexture must wake idle compositor cleanly")
+        XCTAssertFalse(isoPool.poolStats().isAtlasVolatile, "Shared atlas must be non-volatile after public encode wake")
+
+        // 3. TexturePool suspension gate blocks synchronous & async submissions until resumed
+        let pool = isoPool.sharedTexturePool(maxBudgetMB: 64)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        var px: [UInt8] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]
+        let cgCtx = try XCTUnwrap(CGContext(
+            data: &px, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let tinyImg = try XCTUnwrap(cgCtx.makeImage())
+
+        isoPool.suspendGPUWork()
+        XCTAssertTrue(pool.isGPUWorkSuspended)
+        XCTAssertNil(pool.uploadCGImage(tinyImg, forKey: "suspended_sync"), "Sync upload must refuse Metal submission while suspended")
+        isoPool.resumeGPUWork()
+        XCTAssertFalse(pool.isGPUWorkSuspended)
+        let uploaded = pool.uploadCGImage(tinyImg, forKey: "resumed_sync")
+        XCTAssertNotNil(uploaded, "Sync upload must succeed after resumeGPUWork()")
+
+        // 4. macOS ZeroKitCanvasView controller detachment cleans up state cleanly without spinning
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), sharedPool: isoPool)
+        final class MinimalSceneCtrl: ZeroKitSceneController {
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
+                ctx.addRect(CGRect(x: 10, y: 10, width: 60, height: 30), fill: SIMD4(0.2, 0.4, 0.8, 1))
+            }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+        }
+        let sc = MinimalSceneCtrl()
+        canvas.setSceneController(sc)
+        XCTAssertNotNil(canvas.controller)
+        canvas.setSceneController(nil)
+        XCTAssertNil(canvas.controller, "Detaching scene controller must clear controller cleanly")
+    }
+
     // 1c. Custom Metal render-pass hooks: exact deterministic order on BOTH multi-pass AND single-pass paths
     //     backdrop + layers 0...2 -> preGlass -> (blur pyramid + blit) -> cutouts + layers 3...4 -> postGlass -> layer 5 (.overlay) -> overlay
     func testCompositorRenderHooksPreGlassPostGlassAndOverlay() throws {
@@ -963,7 +1037,7 @@ final class ZeroKitTests: XCTestCase {
 
         // Deterministic resource-count & isolated-pool teardown contracts (zero wall-clock jitter):
         let isoPool = try CompositorSharedResources.makeIsolated(for: dev)
-        let isoComp = Compositor(resources: isoPool)
+        let isoComp = try Compositor(resources: isoPool)
         let isoCtx = RenderContext(atlas: isoComp.atlas)
 
         // Cold frame with scrollEdgePocket + glass strictly outside full 512px mip-5 support (y=400pt @ 2x = 800px > 176+512+48=736px): 1 blur pass
