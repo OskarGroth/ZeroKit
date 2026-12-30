@@ -322,6 +322,9 @@ public final class LargeTextEditorBlueprint {
     }
 
     public func deleteBackward() {
+        if markedRangeUTF16 != nil {
+            unmarkText()
+        }
         if !selectionUTF16.isEmpty {
             let start = selectionUTF16.lowerBound
             buffer.delete(utf16Range: selectionUTF16)
@@ -337,6 +340,9 @@ public final class LargeTextEditorBlueprint {
     }
 
     public func deleteForward() {
+        if markedRangeUTF16 != nil {
+            unmarkText()
+        }
         if !selectionUTF16.isEmpty {
             let start = selectionUTF16.lowerBound
             buffer.delete(utf16Range: selectionUTF16)
@@ -351,6 +357,9 @@ public final class LargeTextEditorBlueprint {
 
     @discardableResult
     public func undo() -> Bool {
+        if markedRangeUTF16 != nil {
+            unmarkText()
+        }
         guard buffer.undo() else { return false }
         let pos = buffer.snapToGraphemeBoundary(min(caretUTF16, buffer.utf16Length))
         selectionUTF16 = pos..<pos
@@ -361,6 +370,9 @@ public final class LargeTextEditorBlueprint {
 
     @discardableResult
     public func redo() -> Bool {
+        if markedRangeUTF16 != nil {
+            discardMarkedText()
+        }
         guard buffer.redo() else { return false }
         let pos = buffer.snapToGraphemeBoundary(min(caretUTF16, buffer.utf16Length))
         selectionUTF16 = pos..<pos

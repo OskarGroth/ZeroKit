@@ -225,12 +225,16 @@ public final class CommandPalette {
         // 2. Centered Command Palette
         if let pal = overlays.entry(id: "palette") {
             let p = pal.progress
-            let slice = combobox.visibleSlice
             let rowH: CGFloat = 38
             let headerH: CGFloat = 48
-            let w: CGFloat = min(520, viewportPt.width - 48)
-            let h: CGFloat = headerH + CGFloat(max(1, slice.items.count)) * rowH + 14
-            let rect = CGRect(x: round((viewportPt.width - w) * 0.5), y: round(viewportPt.height * 0.16), width: w, height: h)
+            let bottomPad: CGFloat = 14
+            let topY: CGFloat = round(min(viewportPt.height * 0.16, max(12, viewportPt.height - (headerH + rowH + bottomPad + 12))))
+            let availRowsH = max(rowH, viewportPt.height - topY - 12 - headerH - bottomPad)
+            let maxFitRows = max(1, Int(floor(availRowsH / rowH)))
+            let slice = combobox.visibleSlice(maxRows: maxFitRows)
+            let w: CGFloat = min(520, max(240, viewportPt.width - 48))
+            let h: CGFloat = headerH + CGFloat(max(1, slice.items.count)) * rowH + bottomPad
+            let rect = CGRect(x: round((viewportPt.width - w) * 0.5), y: topY, width: w, height: h)
             overlays.updateContentRect(id: "palette", rectPt: rect)
 
             ctx.addRect(CGRect(origin: .zero, size: viewportPt), fill: SIMD4(0, 0, 0, 0.28 * p), layer: .overlay)
@@ -274,7 +278,9 @@ public final class CommandPalette {
         guard id.hasPrefix("palette.") else { return false }
         let key = String(id.dropFirst("palette.".count))
         guard let cmd = commands.first(where: { $0.id == key }) else { return false }
-        overlays.dismiss(id: "palette")
+        if let restored = overlays.dismiss(id: "palette") {
+            onRestoreFocus?(restored)
+        }
         onExecute?(cmd)
         return true
     }
