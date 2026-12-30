@@ -1496,10 +1496,12 @@ extension ZeroKitCLI {
                 } else if let bp = chosenBP, bp.name == "FormControlsBlueprint" {
                     return """
                     public let form = FormControlsBlueprint()
+                    private var activeControlTouchID: ObjectIdentifier? = nil
                     private var suppressNextTap: Bool = false
 
                     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {
-                        form.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                        form.scrollY.profile = .iOSTouch
+                        return form.step(dt: dt, reduceMotion: UIAccessibility.isReduceMotionEnabled)
                     }
 
                     public func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
@@ -1515,14 +1517,28 @@ extension ZeroKitCLI {
                         }
                         _ = form.handleAction(id: id)
                     }
-                    public func handleTouchBegan(pointPt: CGPoint, time: CFTimeInterval) -> Bool {
+                    public func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool {
                         suppressNextTap = false
-                        return form.handleTouchBegan(at: pointPt)
+                        guard activeControlTouchID == nil else { return false }
+                        if form.handlePointerDown(at: pointPt) {
+                            activeControlTouchID = id
+                            return true
+                        }
+                        return false
                     }
-                    public func handleTouchMoved(pointPt: CGPoint, time: CFTimeInterval) { form.handleTouchMoved(to: pointPt) }
-                    public func handleTouchEnded(pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
-                        form.handleTouchEnded(cancelled: cancelled)
+                    public func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) {
+                        guard activeControlTouchID == id else { return }
+                        form.handlePointerDrag(to: pointPt)
+                    }
+                    public func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
+                        guard activeControlTouchID == id else { return }
+                        activeControlTouchID = nil
+                        form.handlePointerUp(cancelled: cancelled)
                         suppressNextTap = !cancelled
+                    }
+                    public func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+                        form.scrollY.profile = .iOSTouch
+                        form.scrollY.applyScrollInput(delta: deltaY, isTouchActive: isGestureActive, isTouchEnded: isGestureEnded, isMomentum: isMomentum, isMomentumEnded: false, isDiscrete: isDiscrete, now: CACurrentMediaTime())
                     }
                     public func handleAccessibilityIncrement(id: String) { _ = form.handleSliderStep(id: id, delta: 1) }
                     public func handleAccessibilityDecrement(id: String) { _ = form.handleSliderStep(id: id, delta: -1) }

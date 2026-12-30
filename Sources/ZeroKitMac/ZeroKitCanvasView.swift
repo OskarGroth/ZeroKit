@@ -735,16 +735,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     self.consecutiveCommandBufferErrors += 1
                     self.requestRender(immediateWake: true)
                 } else {
-                    // Retry budget exhausted for this unrendered submission: roll interaction & AX back to the
-                    // last GPU-completed scene (or nil) so invisible failed controls cannot accept clicks.
+                    // Retry budget exhausted for this unrendered submission: cancel any active drag/scroll/menu
+                    // and suspend raw interaction until a subsequent live GPU frame completes, so neither stranded
+                    // gestures nor stale controller geometry from the failed frame can mutate state.
                     self.dismissContextMenu(animated: false)
+                    self.cancelActivePointerAndScrollTracking(for: self.controller)
                     self.hoveredElementID = nil
-                    self.trackingHitID = nil
-                    self.trackingHitActionID = nil
-                    self.trackingHitRole = nil
-                    self.isTrackingHitInside = false
                     self.lastScene = self.lastCompletedScene
-                    self.interactionSuspendedByGPUFailure = (self.lastCompletedScene == nil)
+                    self.interactionSuspendedByGPUFailure = true
                     self.sceneGeneration &+= 1
                     if let recovered = self.lastCompletedScene {
                         self.axBridge.syncNotifications(for: recovered)
