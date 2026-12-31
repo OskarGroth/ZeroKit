@@ -310,19 +310,28 @@ final class ZeroKitTests: XCTestCase {
         }
 
         // Build an isolated ZeroKitCore-only module search directory (ZeroKitUI.swiftmodule is strictly absent!)
+        // SwiftBuild (Xcode 27) places `.swiftmodule` directly in `productsDir`, whereas classic SwiftPM (Xcode 26)
+        // places them inside `productsDir/Modules/`.
         let bundleURL = Bundle(for: ZeroKitTests.self).bundleURL
         let productsDir = bundleURL.deletingLastPathComponent()
-        let coreModuleURL = productsDir.appendingPathComponent("ZeroKitCore.swiftmodule")
+        let candidateModuleDirs = [
+            productsDir,
+            productsDir.appendingPathComponent("Modules", isDirectory: true)
+        ]
+        let moduleSearchDir = candidateModuleDirs.first {
+            fm.fileExists(atPath: $0.appendingPathComponent("ZeroKitCore.swiftmodule").path)
+        } ?? productsDir
+        let coreModuleURL = moduleSearchDir.appendingPathComponent("ZeroKitCore.swiftmodule")
         XCTAssertTrue(
             fm.fileExists(atPath: coreModuleURL.path),
-            "Expected built ZeroKitCore.swiftmodule at \(coreModuleURL.path) — standalone matrix must never skip silently"
+            "Expected built ZeroKitCore.swiftmodule in \(candidateModuleDirs.map(\.path).joined(separator: " or ")) — standalone matrix must never skip silently"
         )
         let coreOnlyDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("zerokit-core-only-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: coreOnlyDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: coreOnlyDir) }
 
-        for item in try fm.contentsOfDirectory(at: productsDir, includingPropertiesForKeys: nil) {
+        for item in try fm.contentsOfDirectory(at: moduleSearchDir, includingPropertiesForKeys: nil) {
             let name = item.lastPathComponent
             if name.hasPrefix("ZeroKitCore.") && !name.hasSuffix(".o") && !name.hasSuffix(".a") {
                 try fm.createSymbolicLink(at: coreOnlyDir.appendingPathComponent(name), withDestinationURL: item)
