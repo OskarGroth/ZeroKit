@@ -10,7 +10,7 @@ public enum ChangeSource: UInt8, Equatable, Hashable, Sendable {
     case agent
 }
 
-/// Lifecycle phase of a continuous interaction (slider scrub, switch drag).
+/// Lifecycle phase of a continuous interaction (slider scrub, switch drag, divider resize).
 public enum InteractionPhase: UInt8, Equatable, Hashable, Sendable {
     case began
     case changed
@@ -39,6 +39,11 @@ public struct InteractionResult: Equatable, Sendable {
 
     /// The behavior did not own the event (e.g. pointer-up with no active drag).
     public static let ignored = InteractionResult(handled: false, valueChanged: false, phase: nil)
+
+    /// The behavior captured the pointer; the value has not changed yet.
+    public static func began(source: ChangeSource? = nil) -> InteractionResult {
+        InteractionResult(handled: true, valueChanged: false, phase: .began, source: source)
+    }
 
     public static func committed(valueChanged: Bool, source: ChangeSource? = nil) -> InteractionResult {
         InteractionResult(handled: true, valueChanged: valueChanged, phase: .committed, source: source)

@@ -13,6 +13,7 @@ import simd
 /// - `SelectionModel<String>`: single, ⌘-toggle, ⇧-range & `⌘A` row selection
 /// - `CollectionNavigation`: `↑`/`↓`/`Home`/`End`/`PageUp`/`PageDown` by index, never materializing row IDs
 /// - `ShortcutRouter`: `⌘A`/`Esc`
+/// - `ResizeBehavior`: column edge drag, focusable edges for arrow keys and VoiceOver, double-click to default width, `Esc` rollback
 /// - `Theme`: respects `ctx.theme`, `ctx.themeRadius(_:)`, and `Theme.accessibleForeground(on:)`
 /// - Sticky glass header, clickable column sort, draggable column-width dividers, live search/status filter,
 ///   and strictly O(visible rows) GPU rendering across 100,000+ rows.
@@ -96,9 +97,7 @@ public final class DataTableVirtualBlueprint {
     private var filteredIDToPos: [String: Int] = [:]
     private var dividerRects: [Int: CGRect] = [:]
     private var columnStartXPt: [Int: CGFloat] = [:]
-    private var resizingColumnIndex: Int? = nil
-    private var resizeStartXPt: CGFloat = 0
-    private var resizeStartWidthPt: CGFloat = 0
+    private var columnResize: (index: Int, behavior: ResizeBehavior)?
 
     public init(rowCount: Int = 100_000) {
         self.columns = [
@@ -302,37 +301,101 @@ public final class DataTableVirtualBlueprint {
         return false
     }
 
+    /// Hit region of a column's trailing edge: a focusable slider for Tab, the arrow keys, and VoiceOver.
+    public static func resizeID(_ kind: ColumnKind) -> String { "dt_resize_\(kind.rawValue)" }
+
+    /// The column whose drawn resize handle has this hit ID.
+    private func resizableColumn(id: String?) -> Int? {
+        columns.indices.first { Self.resizeID(columns[$0].kind) == id && dividerRects[$0] != nil }
+    }
+
+    private func columnLimitPt(forColumn index: Int) -> CGFloat {
+        let col = columns[index]
+        let visibleWidth = lastBodyRectPt.maxX - (columnStartXPt[index] ?? lastBodyRectPt.minX) - 18
+        // The edge is drawn at the full `widthPt`, so a limit below it would make the drag jump.
+        return max(col.minWidthPt, col.widthPt, visibleWidth)
+    }
+
+    private func resizeBehavior(forColumn index: Int) -> ResizeBehavior {
+        let col = columns[index]
+        return ResizeBehavior(
+            valuePt: col.widthPt, minPt: col.minWidthPt, maxPt: col.maxWidthPt, defaultPt: col.defaultWidthPt,
+            limitPt: columnLimitPt(forColumn: index)
+        )
+    }
+
+    /// VoiceOver increment and decrement on a column's resize handle.
+    @discardableResult
+    public func handleSliderStep(id: String, delta: Int) -> Bool {
+        guard columnResize == nil, let index = resizableColumn(id: id) else { return false }
+        var resize = resizeBehavior(forColumn: index)
+        resize.stepBy(delta)
+        columns[index].widthPt = resize.valuePt
+        return true
+    }
+
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint, clickCount: Int = 1) -> Bool {
         for (idx, rect) in dividerRects where rect.contains(pointPt) {
-            if clickCount >= 2 {
-                columns[idx].widthPt = columns[idx].defaultWidthPt
-                return true
+            var resize: ResizeBehavior
+            if let live = columnResize, live.index == idx {
+                // Continue the live drag on repeated pointer-down, keeping its original rollback width.
+                resize = live.behavior
+                resize.limitPt = columnLimitPt(forColumn: idx)
+            } else {
+                cancelLiveDrag()
+                resize = resizeBehavior(forColumn: idx)
             }
-            resizingColumnIndex = idx
-            resizeStartXPt = pointPt.x
-            resizeStartWidthPt = columns[idx].widthPt
+            _ = resize.handlePointerDown(at: pointPt, handleRect: rect, clickCount: clickCount)
+            columns[idx].widthPt = resize.valuePt
+            columnResize = resize.isDragging ? (idx, resize) : nil
             return true
         }
         return false
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
-        guard let idx = resizingColumnIndex, idx < columns.count else { return }
-        let delta = pointPt.x - resizeStartXPt
-        let col = columns[idx]
-        let startX = columnStartXPt[idx] ?? lastBodyRectPt.minX
-        let maxVisibleWidth = max(col.minWidthPt, lastBodyRectPt.maxX - startX - 18)
-        let clampedMax = min(col.maxWidthPt, maxVisibleWidth)
-        columns[idx].widthPt = max(col.minWidthPt, min(clampedMax, resizeStartWidthPt + delta))
+        guard var resize = columnResize else { return }
+        resize.behavior.limitPt = columnLimitPt(forColumn: resize.index)
+        let changed = resize.behavior.handlePointerDrag(to: pointPt)
+        columnResize = resize
+        if changed {
+            columns[resize.index].widthPt = resize.behavior.valuePt
+        }
     }
 
-    public func handlePointerUp() {
-        resizingColumnIndex = nil
+    /// Ends a column resize; `cancelled` restores the pre-drag width.
+    public func handlePointerUp(cancelled: Bool = false) {
+        guard var resize = columnResize else { return }
+        columnResize = nil
+        resize.behavior.handlePointerUp(cancelled: cancelled)
+        columns[resize.index].widthPt = resize.behavior.valuePt
     }
 
+    /// Rolls back the live column resize, if any; the eventual pointer-up then commits nothing.
     @discardableResult
-    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+    public func cancelLiveDrag() -> Bool {
+        guard columnResize != nil else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
+    /// Pass the host's `focusedID` so Left/Right resize a focused column edge; Escape cancels a live resize either way.
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil) -> Bool {
+        if var live = columnResize {
+            if live.behavior.handleKeyDown(event, isFocused: false).handled {
+                columnResize = nil
+                columns[live.index].widthPt = live.behavior.valuePt
+                return true
+            }
+        } else if let index = resizableColumn(id: focusedID) {
+            var resize = resizeBehavior(forColumn: index)
+            if resize.handleKeyDown(event, isFocused: true).handled {
+                columns[index].widthPt = resize.valuePt
+                return true
+            }
+        }
         if shortcuts.dispatch(event, activeScopes: ["global"]) != nil {
             return true
         }
@@ -420,6 +483,15 @@ public final class DataTableVirtualBlueprint {
         // Re-stroke rounded outer container border cleanly over top toolbar & header edges
         ctx.addRect(boundsPt, radiusPt: cornerR, fill: .zero, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
 
+        let bodyBottomPad: CGFloat = CGFloat(min(8, cornerR * 0.5))
+        let bodyRect = CGRect(
+            x: boundsPt.minX + 1,
+            y: headerRect.maxY,
+            width: max(1, boundsPt.width - 2),
+            height: max(0, boundsPt.maxY - headerRect.maxY - bodyBottomPad)
+        )
+        lastBodyRectPt = bodyRect
+
         dividerRects.removeAll(keepingCapacity: true)
         columnStartXPt.removeAll(keepingCapacity: true)
         var colX = headerRect.minX + 12
@@ -467,20 +539,28 @@ public final class DataTableVirtualBlueprint {
             if divX > headerRect.minX + 20 && divX < headerRect.maxX - 6 {
                 let divRect = CGRect(x: divX, y: headerRect.minY + 4, width: 7, height: headerH - 8)
                 dividerRects[ci] = divRect
-                ctx.addRect(CGRect(x: divX + 3, y: headerRect.minY + 7, width: 1, height: headerH - 14), radiusPt: 0, fill: pal.border, clipPt: headerRect, layer: .baseChrome)
+                let resizeID = Self.resizeID(col.kind)
+                let isFocused = focusedID == resizeID
+                let isActive = isFocused || hoveredID == resizeID || columnResize?.index == ci
+                ctx.addRect(CGRect(x: divX + 3, y: headerRect.minY + 7, width: 1, height: headerH - 14), radiusPt: 0, fill: isActive ? pal.accent : pal.border, clipPt: headerRect, layer: .baseChrome)
+                if isFocused { ctx.drawFocusRing(around: divRect, cornerRadiusPt: 3, clipPt: headerRect, layer: .baseChrome) }
+                ctx.registerHit(HitRegion(
+                    id: resizeID, rectPt: divRect, clipRectPt: headerRect, zOrder: 61, role: .slider,
+                    label: "Resize \(col.kind.rawValue) Column", value: "\(Int(w.rounded())) pt", isFocused: isFocused,
+                    cursor: .resizeLeftRight, suppressDefaultFocusRing: true,
+                    numericValue: Double(w), numericRange: resizeBehavior(forColumn: ci).numericRange
+                ))
             }
             colX += w
         }
 
+        // Refresh active column drag limit against the current frame's geometry.
+        if var live = columnResize {
+            live.behavior.limitPt = columnLimitPt(forColumn: live.index)
+            columnResize = live
+        }
+
         // 3. Virtualized Body (strictly O(visible rows); inset inside rounded frame so rows never poke past bottom corners)
-        let bodyBottomPad: CGFloat = CGFloat(min(8, cornerR * 0.5))
-        let bodyRect = CGRect(
-            x: boundsPt.minX + 1,
-            y: headerRect.maxY,
-            width: max(1, boundsPt.width - 2),
-            height: max(0, boundsPt.maxY - headerRect.maxY - bodyBottomPad)
-        )
-        lastBodyRectPt = bodyRect
         guard bodyRect.height > 1 else {
             lastVisibleRowRange = 0..<0
             return

@@ -608,10 +608,12 @@ extension ZeroKitCLI {
 
                     func handlePointerDrag(pointPt: CGPoint) { table.handlePointerDrag(to: pointPt) }
                     func handlePointerUp(pointPt: CGPoint) { table.handlePointerUp() }
+                    func cancelActiveGestures() { table.handlePointerUp(cancelled: true) }
                     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, isPrecise: Bool, viewportPt: CGSize) {
                         table.scrollY.applyScrollInput(delta: deltaY, phase: phase, momentumPhase: momentumPhase)
                     }
-                    func handleKeyDown(_ event: KeyEvent) -> Bool { table.handleKeyDown(event) }
+                    func handleSliderStep(actionID: String, delta: Int) { table.handleSliderStep(id: actionID, delta: delta) }
+                    func handleKeyDown(_ event: KeyEvent) -> Bool { table.handleKeyDown(event, focusedID: canvasView?.focusedElementID) }
                 }
                 """
             } else if let bp = chosenBP, bp.name == "SettingsWindowBlueprint" {

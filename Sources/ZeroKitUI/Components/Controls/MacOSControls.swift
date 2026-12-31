@@ -960,7 +960,7 @@ public extension RenderContext {
 
         // Compute proportional macOS NSSegmentedControl widths (each segment = textWidth + symmetric padding)
         let rawWidths: [CGFloat] = segments.map { title in
-            CGFloat(atlas.measureWidth(text: title, role: .medium, sizePt: 13.0)) + 28.0
+            measureWidth(title, role: .medium, sizePt: 13.0) + 28.0
         }
         let naturalSum = rawWidths.reduce(0, +)
         let scaleF = rect.width > 10 ? (rect.width / max(1, naturalSum)) : 1.0
@@ -1009,7 +1009,7 @@ public extension RenderContext {
             let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
             let isSel = (i == clampedSel)
             let role: FontRole = (isSel && isWindowActive && isEnabled) ? .medium : .regular
-            let textW = Float(atlas.measureWidth(text: title, role: role, sizePt: 13.0))
+            let textW = Float(measureWidth(title, role: role, sizePt: 13.0))
             let col: SIMD4<Float>
             let selFg = m.foregroundColor(on: selFill)
             if !isEnabled {
@@ -1017,7 +1017,7 @@ public extension RenderContext {
             } else {
                 col = (isSel && isWindowActive) ? selFg : m.labelPrimary
             }
-            let segTextY = centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: 13.0, applyTextScale: false)
+            let segTextY = centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: 13.0)
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: segTextY, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
             let segID = "\(idPrefix)\(idSeparator)\(i)"

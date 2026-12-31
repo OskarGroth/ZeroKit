@@ -169,7 +169,7 @@ final class ZeroKitTests: XCTestCase {
                 XCTAssertFalse(content.contains(token), "\(url.lastPathComponent) in Sources/ZeroKitBlocks/ must not reference '\(token)'")
             }
         }
-        XCTAssertEqual(blocksChecked, 17, "Expected 17 copy-and-own Blocks in Sources/ZeroKitBlocks")
+        XCTAssertEqual(blocksChecked, 18, "Expected 18 copy-and-own Blocks in Sources/ZeroKitBlocks")
 
         // Verify 0 un-gated public *GPU structs leak in Sources/ZeroKitCore (all GPU ABI structs must be @_spi(ZeroKitGPU))
         let coreDir = testFile
@@ -235,7 +235,7 @@ final class ZeroKitTests: XCTestCase {
         }
     }
 
-    // 1b3. Registry-driven isolated standalone compiler matrix: EVERY Component (14) + Block (17)
+    // 1b3. Registry-driven isolated standalone compiler matrix: EVERY Component (14) + Block (18)
     //      must typecheck against ZeroKitCore ALONE (with ZeroKitUI absent from -I) in BOTH Swift 5 & Swift 6.
     @MainActor
     func testCopyAndOwnBlueprintsCompileStandaloneAgainstZeroKitCore() throws {
@@ -262,7 +262,7 @@ final class ZeroKitTests: XCTestCase {
 
         XCTAssertGreaterThanOrEqual(controlAtoms.count, 9, "Expected at least 9 control atoms")
         XCTAssertGreaterThanOrEqual(chromeComponents.count, 5, "Expected at least 5 chrome components")
-        XCTAssertGreaterThanOrEqual(blocks.count, 17, "Expected at least 17 blocks")
+        XCTAssertGreaterThanOrEqual(blocks.count, 18, "Expected at least 18 blocks")
 
         // Parse companionSources(forBlueprintName:) from BlueprintRegistry.swift so the test tracks the exact CLI registry
         let registrySrc = try String(

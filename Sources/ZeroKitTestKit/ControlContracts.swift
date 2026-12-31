@@ -27,6 +27,17 @@ public enum ControlContracts {
         }
     }
 
+    private static func axElement(regionID: String, in elements: [Any]) -> ZeroKitAXElement? {
+        for item in elements {
+            if let leaf = item as? ZeroKitAXElement, leaf.regionID == regionID { return leaf }
+            if let container = item as? NSAccessibilityElement, let children = container.accessibilityChildren(),
+               let found = axElement(regionID: regionID, in: children) {
+                return found
+            }
+        }
+        return nil
+    }
+
     /// Verifies a rendered slider (`id`) end-to-end across:
     /// 1. `AXRole.slider` registration & enabled state
     /// 2. VoiceOver `accessibilityPerformIncrement` / `accessibilityPerformDecrement` actually mutating value
@@ -51,17 +62,7 @@ public enum ControlContracts {
         }
 
         // 1. VoiceOver increment / decrement via real NSAccessibility bridge
-        let axElements = harness.canvasView.axBridge.children()
-        func findAX(_ list: [Any]) -> ZeroKitAXElement? {
-            for item in list {
-                if let leaf = item as? ZeroKitAXElement, leaf.regionID == region.id { return leaf }
-                if let container = item as? NSAccessibilityElement, let kids = container.accessibilityChildren(), let found = findAX(kids) {
-                    return found
-                }
-            }
-            return nil
-        }
-        if let axEl = findAX(axElements) {
+        if let axEl = axElement(regionID: region.id, in: harness.canvasView.axBridge.children()) {
             let beforeInc = readValue()
             let incOK = axEl.accessibilityPerformIncrement()
             let afterInc = readValue()
@@ -115,7 +116,8 @@ public enum ControlContracts {
     }
 
     /// Verifies that feeding the track rect a slider skin returned straight into `behavior` hit-tests the thumb
-    /// exactly where the skin drew it, so pressing the center of the drawn thumb never moves the value.
+    /// exactly where the skin drew it, vertically centered on the track, so pressing the center of the drawn thumb
+    /// never moves the value.
     ///
     /// - Parameter render: Draws `behavior` with the skin under test and returns, in points, the thumb rect it
     ///   emitted and the track rect its draw call returned.
@@ -137,8 +139,11 @@ public enum ControlContracts {
             if abs(thumb.midX - expected.midX) > 0.01 || abs(thumb.width - expected.width) > 0.01 {
                 failures.append("Thumb at \(value) drawn at midX \(thumb.midX) width \(thumb.width); behavior expects \(expected.midX) width \(expected.width).")
             }
+            if abs(thumb.midY - trackRect.midY) > 0.5 {
+                failures.append("Thumb at \(value) drawn at midY \(thumb.midY); the track is centered on \(trackRect.midY).")
+            }
             let span = slider.range.upperBound - slider.range.lowerBound
-            if !slider.handlePointerDown(at: CGPoint(x: thumb.midX, y: trackRect.midY), trackRect: trackRect)
+            if !slider.handlePointerDown(at: CGPoint(x: thumb.midX, y: thumb.midY), trackRect: trackRect)
                 || abs(slider.value - before) > span * 1e-6 {
                 failures.append("Pressing the thumb center at \(value) moved the value \(before) -> \(slider.value).")
             }
@@ -193,6 +198,85 @@ public enum ControlContracts {
         try check("cancelled drag", dragFraction: 1, cancelled: true) { $0 }
         try check("cancelled tap", dragFraction: nil, cancelled: true) { $0 }
         return ContractReport(contractName: "switch:\(id)", failures: failures)
+    }
+
+    /// Verifies a resize handle through the live controller: a drag commits, Escape and an interruption both restore
+    /// the pre-drag size (and the later release commits nothing), and a double-click restores the default size. The
+    /// handle must also be a Tab stop that the arrows, Shift+arrows, and VoiceOver resize.
+    ///
+    /// - Parameters:
+    ///   - handleID: Hit region of the handle.
+    ///   - deltaPt: Drag distance; the resulting size must stay within the handle's limits.
+    public static func verifyResizeContract(
+        harness: TestHarness,
+        handleID: String,
+        axis: SplitAxis = .horizontal,
+        deltaPt: CGFloat = 24,
+        defaultPt: CGFloat,
+        readValue: () -> CGFloat
+    ) throws -> ContractReport {
+        var failures: [String] = []
+        guard let controller = harness.controller else {
+            return ContractReport(contractName: "resize:\(handleID)", failures: ["Harness has no controller."])
+        }
+        func check(_ step: String, clickCount: Int = 1, drags: Bool = true, end: (CGPoint) -> Void, expected: (CGFloat) -> CGFloat) throws {
+            guard let handle = try harness.renderFrame().scene.hitRegions.last(where: { $0.id == handleID }) else {
+                failures.append("\(step): no hit region for the handle.")
+                return
+            }
+            let start = CGPoint(x: handle.rectPt.midX, y: handle.rectPt.midY)
+            let before = readValue()
+            guard controller.handlePointerDown(pointPt: start, clickCount: clickCount, modifiers: []) else {
+                failures.append("\(step): pointer-down on the handle was not claimed.")
+                return
+            }
+            var point = start
+            if drags {
+                if axis == .horizontal { point.x += deltaPt } else { point.y += deltaPt }
+                controller.handlePointerDrag(pointPt: point)
+                if abs(readValue() - before - deltaPt) > 0.01 { failures.append("\(step): size did not follow the pointer (\(before) -> \(readValue())).") }
+            }
+            end(point)
+            controller.handlePointerUp(pointPt: point)
+            if abs(readValue() - expected(before)) > 0.01 { failures.append("\(step): size went \(before) -> \(readValue()), expected \(expected(before)).") }
+        }
+        try check("drag", end: { _ in }) { $0 + deltaPt }
+        try check("escape", end: { _ in
+            if !harness.pressKey(keyCode: 53) { failures.append("escape: a live drag must consume Escape.") }
+        }) { $0 }
+        try check("interruption", end: { _ in controller.cancelActiveGestures() }) { $0 }
+        try check("double-click", clickCount: 2, drags: false, end: { _ in }) { _ in defaultPt }
+
+        // Keyboard and VoiceOver
+        let scene = try harness.renderFrame().scene
+        guard let stop = FocusCoordinator.tabStops(in: scene, minZOrder: harness.canvasView.activeModalMinZOrder).first(where: { $0.id == handleID }) else {
+            failures.append("The handle is not a Tab stop.")
+            return ContractReport(contractName: "resize:\(handleID)", failures: failures)
+        }
+        if stop.role != .slider || stop.numericValue == nil || stop.numericRange == nil {
+            failures.append("The handle must be a slider with a numeric value and range, got \(stop.role.rawValue).")
+        }
+        let initial = readValue()
+        func expect(_ step: String, handled: Bool, _ holds: (CGFloat) -> Bool) {
+            if !handled || !holds(readValue()) { failures.append("\(step): size went to \(readValue()) from an initial \(initial).") }
+        }
+        let (growKey, shrinkKey): (UInt16, UInt16) = axis == .horizontal ? (124, 123) : (125, 126)
+        harness.canvasView.setKeyboardFocus(to: handleID)
+        expect("arrow", handled: harness.pressKey(keyCode: growKey)) { $0 > initial }
+        let stepPt = readValue() - initial
+        expect("arrow back", handled: harness.pressKey(keyCode: shrinkKey)) { abs($0 - initial) < 0.01 }
+        expect("Shift+arrow", handled: harness.pressKey(keyCode: growKey, modifiers: [.shift])) { $0 > initial + stepPt }
+        expect("Shift+arrow back", handled: harness.pressKey(keyCode: shrinkKey, modifiers: [.shift])) { abs($0 - initial) < 0.01 }
+        harness.canvasView.setKeyboardFocus(to: nil)
+        if harness.pressKey(keyCode: growKey), readValue() != initial { failures.append("An unfocused handle must ignore the arrows.") }
+        _ = try harness.renderFrame()
+        if let element = axElement(regionID: handleID, in: harness.canvasView.axBridge.children()) {
+            expect("VoiceOver increment", handled: element.accessibilityPerformIncrement()) { $0 > initial }
+            expect("VoiceOver decrement", handled: element.accessibilityPerformDecrement()) { abs($0 - initial) < 0.01 }
+        } else {
+            failures.append("No NSAccessibility element projected for the handle.")
+        }
+        return ContractReport(contractName: "resize:\(handleID)", failures: failures)
     }
 
     /// Verifies WAI-ARIA / Base UI roving focus group contract:

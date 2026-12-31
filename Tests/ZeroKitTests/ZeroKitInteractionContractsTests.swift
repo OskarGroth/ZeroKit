@@ -532,7 +532,402 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         XCTAssertLessThan(p.rectPt.height, 400)
     }
 
+    func testResizeBehaviorLimitsCancelAndKeyboard() {
+        let handle = CGRect(x: 298, y: 0, width: 4, height: 100)
+        let grab = CGPoint(x: 300, y: 50)
+        func x(_ dx: CGFloat) -> CGPoint { CGPoint(x: 300 + dx, y: 90) }
+        var resize = ResizeBehavior(valuePt: 300, minPt: 100, maxPt: 500, defaultPt: 240)
+
+        // Capture, clamp, commit
+        XCTAssertEqual(resize.handlePointerUp(), .ignored)
+        XCTAssertEqual(resize.handlePointerDown(at: CGPoint(x: 310, y: 50), handleRect: handle), .ignored)
+        XCTAssertEqual(resize.handlePointerDown(at: CGPoint(x: 300, y: 104), handleRect: handle, hitPaddingPt: 10), .ignored, "Padding widens the resize axis only")
+        XCTAssertEqual(resize.handlePointerDown(at: CGPoint(x: 310, y: 50), handleRect: handle, hitPaddingPt: 10), .began())
+        XCTAssertEqual(resize.handlePointerUp(), .committed(valueChanged: false))
+        XCTAssertEqual(resize.handlePointerDown(at: grab, handleRect: handle), .began())
+        XCTAssertTrue(resize.handlePointerDrag(to: x(1000)))
+        XCTAssertEqual(resize.valuePt, 500)
+        XCTAssertFalse(resize.handlePointerDrag(to: x(1100)), "Pushing past a limit changes nothing")
+        XCTAssertFalse(resize.handlePointerDrag(to: x(.nan)))
+        XCTAssertTrue(resize.handlePointerDrag(to: x(-1000)))
+        XCTAssertEqual(resize.valuePt, 100)
+        XCTAssertEqual(resize.handlePointerUp(), .committed(valueChanged: true))
+
+        // Escape rolls back without focus, even after a repeated pointer-down, and the later release is inert
+        resize.valuePt = 300
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        resize.handlePointerDrag(to: x(50))
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        resize.handlePointerDrag(to: x(20))
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 53), isFocused: false), .cancelled(valueChanged: true))
+        XCTAssertEqual(resize.valuePt, 300)
+        XCTAssertFalse(resize.handlePointerDrag(to: x(80)))
+        XCTAssertEqual(resize.handlePointerUp(), .ignored)
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 53), isFocused: true), .ignored, "Escape without a drag stays available to the host")
+
+        // Double-click
+        XCTAssertEqual(resize.handlePointerDown(at: grab, handleRect: handle, clickCount: 2), .committed(valueChanged: true))
+        XCTAssertEqual(resize.valuePt, 240)
+        XCTAssertFalse(resize.isDragging)
+        XCTAssertEqual(resize.handlePointerDown(at: grab, handleRect: handle, clickCount: 2), .committed(valueChanged: false))
+
+        // A tight container fits the size without forgetting it, including when the handle is merely pressed or pushed outward
+        resize.valuePt = 400
+        resize.limitPt = 300
+        XCTAssertEqual(resize.effectivePt, 300)
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        XCTAssertFalse(resize.handlePointerDrag(to: x(0)))
+        XCTAssertFalse(resize.handlePointerDrag(to: x(40)))
+        XCTAssertEqual(resize.handlePointerUp(), .committed(valueChanged: false))
+        XCTAssertEqual(resize.valuePt, 400)
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        XCTAssertTrue(resize.handlePointerDrag(to: x(-10)))
+        XCTAssertEqual(resize.valuePt, 290, "Dragging starts from the visible size")
+        resize.handlePointerUp(cancelled: true)
+
+        // The container shrinks further mid-drag: pushing outward still keeps the choice, pulling inward replaces it
+        XCTAssertEqual(resize.valuePt, 400)
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        resize.limitPt = 250
+        XCTAssertFalse(resize.handlePointerDrag(to: x(10)))
+        XCTAssertEqual(resize.effectivePt, 250)
+        XCTAssertTrue(resize.handlePointerDrag(to: x(-80)))
+        XCTAssertEqual(resize.valuePt, 220)
+        XCTAssertTrue(resize.handlePointerDrag(to: x(10)))
+        XCTAssertEqual(resize.handlePointerUp(), .committed(valueChanged: false))
+        XCTAssertEqual(resize.valuePt, 400)
+        XCTAssertEqual(resize.numericRange, 100...250)
+
+        // Growing to 350, then container shrinks to 320 mid-drag, pushing outward keeps 350
+        resize.limitPt = .infinity
+        resize.valuePt = 300
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        XCTAssertTrue(resize.handlePointerDrag(to: x(50)))
+        XCTAssertEqual(resize.valuePt, 350)
+        resize.limitPt = 320
+        XCTAssertFalse(resize.handlePointerDrag(to: x(60)))
+        XCTAssertEqual(resize.valuePt, 350)
+        XCTAssertEqual(resize.handlePointerUp(), .committed(valueChanged: true))
+        resize.limitPt = .infinity
+        XCTAssertEqual(resize.effectivePt, 350)
+
+        // A repeated pointer-down mid-drag continues from the visible size, and still rolls back to the original one
+        resize.limitPt = .infinity
+        resize.valuePt = 300
+        _ = resize.handlePointerDown(at: grab, handleRect: handle)
+        resize.handlePointerDrag(to: x(50))
+        _ = resize.handlePointerDown(at: x(50), handleRect: handle.offsetBy(dx: 50, dy: 0))
+        XCTAssertFalse(resize.handlePointerDrag(to: x(50)), "A zero-distance drag must not jump")
+        XCTAssertEqual(resize.valuePt, 350)
+        resize.handlePointerDrag(to: x(60))
+        XCTAssertEqual(resize.valuePt, 360)
+        XCTAssertEqual(resize.handlePointerUp(cancelled: true), .cancelled(valueChanged: true))
+        XCTAssertEqual(resize.valuePt, 300)
+        resize.valuePt = 400
+
+        resize.limitPt = 60
+        XCTAssertEqual(resize.effectivePt, 60, "The container outranks minPt")
+        resize.limitPt = .infinity
+        XCTAssertEqual(resize.effectivePt, 400)
+
+        // Keyboard steps along the axis only
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 124), isFocused: false), .ignored)
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 125), isFocused: true), .ignored)
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 124, modifiers: [.command]), isFocused: true), .ignored, "Command chords stay available to the host")
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 124), isFocused: true), .committed(valueChanged: true))
+        XCTAssertEqual(resize.valuePt, 412)
+        resize.handleKeyDown(KeyEvent(keyCode: 123, modifiers: [.shift]), isFocused: true)
+        XCTAssertEqual(resize.valuePt, 364)
+        resize.axis = .vertical
+        resize.handleKeyDown(KeyEvent(keyCode: 126), isFocused: true, stepPt: 4)
+        XCTAssertEqual(resize.valuePt, 360)
+        resize.valuePt = resize.maxPt
+        XCTAssertEqual(resize.handleKeyDown(KeyEvent(keyCode: 125), isFocused: true), .committed(valueChanged: false))
+
+        // SplitLayout keeps the chosen extent across a narrow container, and collapsing abandons a live drag
+        var split = SplitLayout(initialLeadingPt: 300, minLeadingPt: 100, maxLeadingPt: 500, minTrailingPt: 200)
+        XCTAssertEqual(split.resolve(in: CGRect(x: 0, y: 0, width: 420, height: 100)).leadingRect.width, 219)
+        let frames = split.resolve(in: CGRect(x: 0, y: 0, width: 900, height: 100))
+        XCTAssertEqual(frames.leadingRect.width, 300)
+        XCTAssertTrue(split.handlePointerDown(at: CGPoint(x: frames.dividerHitRect.midX, y: 50)))
+        split.handlePointerDrag(to: CGPoint(x: 400, y: 50))
+        split.isCollapsed = true
+        XCTAssertFalse(split.isDraggingDivider)
+        XCTAssertEqual(split.leadingPt, 300)
+    }
+
     // MARK: - Full Metal + AX + Contract Suite
+
+    /// Both resize consumers, driven through the real Showcase host so its Escape and interruption routing is covered too.
+    @MainActor
+    func testSplitDividerAndTableColumnResizeContracts() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let showcase = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        showcase.activeTab = .blueprints
+        let lab = showcase.lab15Blueprints
+        let harness = try TestHarness(controller: showcase, viewportPt: CGSize(width: 1280, height: 820))
+        showcase.canvasView = harness.canvasView
+
+        lab.active = .splitInspector
+        let split = try ControlContracts.verifyResizeContract(
+            harness: harness, handleID: SplitView.dividerID, defaultPt: lab.splitInspector.split.defaultLeadingPt,
+            readValue: { lab.splitInspector.split.leadingPt }
+        )
+        XCTAssertTrue(split.passed, "\(split.failures)")
+        XCTAssertEqual(lab.splitInspector.history.undoCount, 0, "Moving the divider is not an undoable edit")
+
+        lab.active = .dataTable
+        let table = lab.dataTable
+        table.handleAction(id: "dt_row_ZK-000001")
+        let column = try ControlContracts.verifyResizeContract(
+            harness: harness, handleID: DataTableVirtualBlueprint.resizeID(.service), defaultPt: table.columns[1].defaultWidthPt,
+            readValue: { table.columns[1].widthPt }
+        )
+        XCTAssertTrue(column.passed, "\(column.failures)")
+        XCTAssertEqual(table.selection.count, 1, "Escape during a resize must not also clear the selection")
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 53)))
+        XCTAssertTrue(table.selection.isEmpty)
+
+        // Tab visits each column's sort button, then its resize handle
+        harness.canvasView.setKeyboardFocus(to: "dt_sort_Service")
+        XCTAssertEqual(try harness.pressTab(), DataTableVirtualBlueprint.resizeID(.service))
+        XCTAssertEqual(try harness.pressTab(), "dt_sort_Status")
+        let audit = try harness.auditInvariants(ignoredOcclusionIDs: ["top_glass_nav_bg", "top_glass_util_bg"])
+        XCTAssertTrue(audit.passed, "\(audit.violations)")
+    }
+
+    /// Leaving a tab or a blueprint mid-drag rolls it back, whichever way the switch happens.
+    @MainActor
+    func testShowcaseSwitchesCancelLiveDrags() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        let showcase = ShowcaseController(swiftUIModel: SwiftUIComparisonModel())
+        showcase.activeTab = .blueprints
+        let lab = showcase.lab15Blueprints
+        let harness = try TestHarness(controller: showcase, viewportPt: CGSize(width: 1280, height: 820))
+        showcase.canvasView = harness.canvasView
+        let switches: [(name: String, run: () -> Void)] = [
+            ("Command+4", { XCTAssertTrue(harness.pressKey(keyCode: 21, characters: "4", modifiers: [.command])) }),
+            ("tab click", { showcase.handleAction(id: "tab_grid", pointPt: .zero, modifiers: [], clickCount: 1) }),
+            ("activeTab", { showcase.activeTab = .timeMachine }),
+            ("controls tab", { showcase.switchTab(.macOSControls) }),
+            ("sidebar click", { showcase.handleAction(id: "bp_gal_tab_\(BlueprintsGalleryLab.ActiveBlueprint.terminal.rawValue)", pointPt: .zero, modifiers: [], clickCount: 1) }),
+            ("active", { lab.active = .kanban })
+        ]
+        for change in switches {
+            showcase.activeTab = .blueprints
+            lab.active = .splitInspector
+            let divider = try XCTUnwrap(harness.renderFrame().scene.hitRegions.first { $0.id == SplitView.dividerID }).rectPt
+            let start = CGPoint(x: divider.midX, y: divider.midY)
+            XCTAssertTrue(showcase.handlePointerDown(pointPt: start, clickCount: 1, modifiers: []))
+            showcase.handlePointerDrag(pointPt: CGPoint(x: start.x + 30, y: start.y))
+            XCTAssertEqual(lab.splitInspector.split.leadingPt, 290)
+            change.run()
+            XCTAssertFalse(showcase.activeTab == .blueprints && lab.active == .splitInspector, change.name)
+            XCTAssertFalse(lab.splitInspector.split.isDraggingDivider, change.name)
+            XCTAssertEqual(lab.splitInspector.split.leadingPt, 260, change.name)
+        }
+    }
+
+    /// Three skins with different thumbs, travel and layout must be indistinguishable to the state they share.
+    @MainActor
+    func testBehaviorsSkinProofParity() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
+        typealias Proof = BehaviorsSkinProofBlueprint
+        struct Domain: Equatable { let reverb: CheckState; let level: Float; let width: String; let spaces: Set<String> }
+
+        for isLight in [true, false] {
+            let host = BehaviorsProofHost()
+            let harness = try TestHarness(controller: host, viewportPt: CGSize(width: 1000, height: 700), isLightMode: isLight)
+            host.canvasView = harness.canvasView
+            addTeardownBlock { [weak harness] in XCTAssertNil(harness, "The proof's focus callback must not retain its harness") }
+            var proof: Proof { host.proof }
+            var domain: Domain {
+                Domain(reverb: proof.reverb.state, level: proof.level.value, width: proof.width.selectedID, spaces: proof.selection.selectedIDs)
+            }
+            func center(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
+            func reset() throws {
+                host.proof = Proof()
+                host.proof.onMoveFocus = { [weak harness] in harness?.canvasView.setKeyboardFocus(to: $0) }
+                harness.canvasView.setKeyboardFocus(to: nil)
+                _ = try harness.renderFrame()
+                let audit = try harness.auditInvariants()
+                XCTAssertTrue(audit.passed, "\(audit.violations)")
+            }
+
+            var outcomes: [[Domain]] = []
+            for (skin, knob, thumbHeight) in [(Proof.Skin.glass, 20, 16), (.editorial, 12, 12), (.studio, 28, 24)] as [(Proof.Skin, CGFloat, CGFloat)] {
+                try reset()
+                let name = "\(skin.rawValue), light: \(isLight)"
+                XCTAssertEqual(skin.knobWidthPt, knob)
+
+                // Pressing the center of the thumb this skin really drew never moves the value
+                let geometry = try ControlContracts.verifySliderGeometryContract(
+                    behavior: SliderBehavior(id: "level", value: -60, range: -60...0, step: 1, largeStep: 6, knobWidthPt: knob)
+                ) { slider in
+                    proof.level = slider
+                    let scene = try harness.renderFrame().scene
+                    let thumb = scene.layerUI[RenderLayer.baseChrome.rawValue].last {
+                        abs($0.rect.z - Float(knob) * 2) < 0.01 && abs($0.rect.w - Float(thumbHeight) * 2) < 0.01
+                    }
+                    guard let r = thumb?.rect, let track = proof.tracks[skin]?.level else { return nil }
+                    return (CGRect(x: CGFloat(r.x) / 2, y: CGFloat(r.y) / 2, width: CGFloat(r.z) / 2, height: CGFloat(r.w) / 2), track)
+                }
+                XCTAssertTrue(geometry.passed, "\(name): \(geometry.failures)")
+
+                try reset()
+                let track = try XCTUnwrap(proof.tracks[skin])
+                let toggle = try ControlContracts.verifySwitchContract(
+                    harness: harness, id: Proof.hitID(skin, .reverb), trackRect: track.toggle, travelPt: skin.toggleTravelPt
+                ) { proof.reverb.isOn }
+                XCTAssertTrue(toggle.passed, "\(name): \(toggle.failures)")
+                let slider = try ControlContracts.verifySliderContract(harness: harness, id: Proof.hitID(skin, .level)) { proof.level.value }
+                XCTAssertTrue(slider.passed, "\(name): \(slider.failures)")
+                for control in [Proof.Control.width, .space] {
+                    let group = try ControlContracts.verifyFocusGroupContract(harness: harness, focusGroupID: Proof.hitID(skin, control))
+                    XCTAssertTrue(group.passed, "\(name): \(group.failures)")
+                }
+
+                // The same gestures, expressed in this skin's own geometry
+                try reset()
+                var states: [Domain] = []
+                let start = domain
+                let thumb = SliderGeometry(trackRect: track.level, knobWidthPt: knob)
+                func level(_ normalized: Float) -> CGPoint { CGPoint(x: thumb.knobCenterX(normalized: normalized), y: track.level.midY) }
+
+                // Escape through the host, without focus: every column returns to where it started
+                XCTAssertTrue(host.handlePointerDown(pointPt: level(0.25), clickCount: 1, modifiers: []))
+                host.handlePointerDrag(pointPt: level(0.5))
+                XCTAssertEqual(proof.level.value, -30, accuracy: 1e-3, name)
+                let values = try harness.renderFrame().scene.hitRegions.filter { $0.role == .slider }.map(\.value)
+                XCTAssertEqual(values, Array(repeating: "\u{2212}30.0 dB", count: 3), "All columns show the live drag")
+                XCTAssertTrue(harness.pressKey(keyCode: 53))
+                host.handlePointerUp(pointPt: level(0.5))
+                XCTAssertEqual(domain, start, name)
+                XCTAssertTrue(host.handlePointerDown(pointPt: center(track.toggle), clickCount: 1, modifiers: []))
+                host.handlePointerDrag(pointPt: CGPoint(x: track.toggle.midX - skin.toggleTravelPt, y: track.toggle.midY))
+                XCTAssertEqual(try XCTUnwrap(proof.reverb.dragProgress), 0, accuracy: 1e-5)
+                XCTAssertTrue(harness.pressKey(keyCode: 53))
+                host.handlePointerUp(pointPt: center(track.toggle))
+                XCTAssertEqual(domain, start, name)
+
+                // Committed drag, then keyboard stepping
+                XCTAssertTrue(harness.drag(from: level(0.8), to: level(0.5)))
+                XCTAssertEqual(proof.level.value, -30, accuracy: 1e-3, name)
+                proof.level.value = proof.level.value.rounded() // Sub-millidecibel float noise from each skin's own track width
+                harness.canvasView.setKeyboardFocus(to: Proof.hitID(skin, .level))
+                XCTAssertTrue(harness.pressKey(keyCode: 124, modifiers: [.shift]))
+                XCTAssertEqual(proof.level.value, -24)
+                harness.canvasView.setKeyboardFocus(to: Proof.hitID(skin, .reverb))
+                XCTAssertTrue(harness.pressKey(keyCode: 49, characters: " "))
+                states.append(domain)
+
+                // Tabs: click, rove, and focus that follows
+                XCTAssertTrue(try harness.click(id: Proof.hitID(skin, .width, 0)).dispatched)
+                harness.canvasView.setKeyboardFocus(to: Proof.hitID(skin, .width, 0))
+                XCTAssertTrue(harness.pressKey(keyCode: 123))
+                XCTAssertEqual(proof.width.selectedID, "2", "Left from the first tab loops")
+                XCTAssertEqual(harness.canvasView.focusedElementID, Proof.hitID(skin, .width, 2))
+                XCTAssertTrue(harness.pressKey(keyCode: 115))
+                XCTAssertEqual(proof.width.selectedID, "0")
+                states.append(domain)
+
+                // List: buffered typeahead, expiry, unmatched letters, and Shift ranges
+                let row = Proof.hitID(skin, .space, 3)
+                func type(_ letter: String, at now: Double) -> Bool {
+                    proof.handleKeyDown(KeyEvent(keyCode: 0, characters: letter, charactersIgnoringModifiers: letter), focusedID: row, now: now)
+                }
+                for (letter, now, expected) in [("c", 10, "Cathedral"), ("h", 10.2, "Chamber"), ("u", 10.4, "Church"), ("s", 10.6, "Church"), ("p", 11.2, "Plate")] {
+                    XCTAssertTrue(type(letter, at: now), "\(name): '\(letter)' must not leak into the host's own typeahead")
+                    XCTAssertEqual(proof.selection.selectedIDs, [expected], name)
+                }
+                XCTAssertEqual(harness.canvasView.focusedElementID, Proof.hitID(skin, .space, 4))
+                XCTAssertTrue(harness.pressKey(keyCode: 126, modifiers: [.shift]))
+                XCTAssertTrue(harness.pressKey(keyCode: 126, modifiers: [.shift]))
+                XCTAssertEqual(proof.selection.selectedIDs, ["Church", "Concert Hall", "Plate"])
+                states.append(domain)
+                XCTAssertTrue(try harness.click(id: Proof.hitID(skin, .space, 0), modifiers: [.command]).dispatched)
+                XCTAssertEqual(proof.selection.count, 4)
+                states.append(domain)
+                outcomes.append(states)
+            }
+            XCTAssertEqual(outcomes[0], outcomes[1])
+            XCTAssertEqual(outcomes[0], outcomes[2])
+
+            // A control scrolled out of view offers nothing to press, and hiding it mid-drag cancels the drag for good
+            let ctx = RenderContext(atlas: harness.canvasView.compositor.atlas)
+            func draw(width: CGFloat = 1000, height: CGFloat = 700, textScale: Float = 1, isRTL: Bool = false) -> RenderScene {
+                ctx.beginFrame(viewportPt: CGSize(width: 1000, height: 700), scale: 2, isLightMode: isLight, time: 0, isRTL: isRTL)
+                ctx.textScale = textScale
+                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: width, height: height))
+                return ctx.finishScene()
+            }
+            for skin in Proof.Skin.allCases {
+                for control in [Proof.Control.reverb, .level] {
+                    try reset()
+                    _ = draw()
+                    let start = domain
+                    let drawn = try XCTUnwrap(proof.tracks[skin])
+                    let rect = control == .reverb ? drawn.toggle : drawn.level
+                    XCTAssertTrue(proof.handlePointerDown(at: CGPoint(x: rect.minX + 2, y: rect.midY)))
+                    proof.handlePointerDrag(to: center(rect))
+                    let hidden = draw(height: 60)
+                    let track = try XCTUnwrap(proof.tracks[skin])
+                    XCTAssertTrue(track.toggle.isEmpty && track.level.isEmpty)
+                    XCTAssertFalse(hidden.hitRegions.contains { $0.id == Proof.hitID(skin, control) })
+                    XCTAssertFalse(proof.cancelLiveDrag(), "Already cancelled when it was hidden")
+                    XCTAssertFalse(proof.handlePointerDown(at: center(rect)))
+                    _ = draw()
+                    proof.handlePointerDrag(to: center(rect))
+                    proof.handlePointerUp()
+                    XCTAssertEqual(domain, start, "\(skin.rawValue) \(control.rawValue)")
+                }
+            }
+
+            // The caption never runs into the readout, at any width, text size, or direction
+            for (width, textScale, isRTL) in [(640, 1, false), (640, 1.65, false), (640, 1.65, true), (1000, 1.65, false), (300, 1.65, false)] as [(CGFloat, Float, Bool)] {
+                try reset()
+                proof.scrollY.snapTo(0)
+                _ = draw(width: width, textScale: textScale, isRTL: isRTL)
+                for skin in Proof.Skin.allCases {
+                    // Bring this skin's slider into view when the columns stack
+                    let id = Proof.hitID(skin, .level)
+                    var scene = draw(width: width, textScale: textScale, isRTL: isRTL)
+                    while !scene.hitRegions.contains(where: { $0.id == id }), proof.scrollY.offset < proof.scrollY.maxOffset {
+                        proof.scrollY.snapTo(min(proof.scrollY.maxOffset, proof.scrollY.offset + 100))
+                        scene = draw(width: width, textScale: textScale, isRTL: isRTL)
+                    }
+                    proof.scrollY.snapTo(min(proof.scrollY.maxOffset, proof.scrollY.offset + 40))
+                    scene = draw(width: width, textScale: textScale, isRTL: isRTL)
+                    let track = try XCTUnwrap(proof.tracks[skin]).level
+                    let name = "\(skin.rawValue) at \(width) pt × \(textScale), RTL: \(isRTL)"
+                    XCTAssertFalse(track.isEmpty, name)
+                    let row = CGRect(x: track.minX - 1, y: track.minY - 62 * CGFloat(textScale), width: track.width + 2, height: 56 * CGFloat(textScale))
+                    let glyphs = (scene.layerGlyphs + scene.layerVibrantLighterGlyphs + scene.layerVibrantDarkerGlyphs).joined().joined()
+                        .map { CGRect(x: CGFloat($0.rect.x) / 2, y: CGFloat($0.rect.y) / 2, width: CGFloat($0.rect.z) / 2, height: CGFloat($0.rect.w) / 2) }
+                        .filter { row.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+                        .sorted { $0.midX < $1.midX }
+                    XCTAssertEqual(glyphs.count, "Level".count + "\u{2212}12.0dB".count, "\(name): nothing is truncated")
+                    let split = isRTL ? glyphs.count - 5 : 5
+                    guard glyphs.count > split else { continue }
+                    XCTAssertGreaterThan(glyphs[split].minX - glyphs[split - 1].maxX, 4, name)
+                }
+            }
+
+            // RTL mirrors every skin's tabs, so Left moves toward the later item
+            try reset()
+            proof.width.select(index: 1)
+            let mirrored = draw(isRTL: true)
+            for skin in Proof.Skin.allCases {
+                let xs = try (0..<3).map { index in
+                    try XCTUnwrap(mirrored.hitRegions.first { $0.id == Proof.hitID(skin, .width, index) }).rectPt.minX
+                }
+                XCTAssertEqual(xs, xs.sorted(by: >))
+                proof.width.select(index: 1)
+                XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 123), focusedID: Proof.hitID(skin, .width, 1)))
+                XCTAssertEqual(proof.width.selectedID, "2")
+            }
+        }
+    }
 
     /// Presses the thumb each skin actually emitted through the track rect it actually returned, so neither can drift
     /// from `SliderBehavior`.
@@ -543,10 +938,15 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         func render(knobWidthPt: CGFloat, thumbHeightPx: ClosedRange<Float> = 32...40, _ draw: () -> CGRect) -> (thumb: CGRect, trackRect: CGRect)? {
             ctx.beginFrame(viewportPt: CGSize(width: 400, height: 120), scale: 2, isLightMode: false, time: 0)
             let trackRect = draw()
-            let match = ctx.finishScene().layerUI[RenderLayer.baseChrome.rawValue].last {
-                thumbHeightPx.contains($0.rect.w) && abs($0.rect.z - Float(knobWidthPt) * 2) < 0.01
+            let shapes = ctx.finishScene().layerUI[RenderLayer.baseChrome.rawValue].map {
+                CGRect(x: CGFloat($0.rect.x) / 2, y: CGFloat($0.rect.y) / 2, width: CGFloat($0.rect.z) / 2, height: CGFloat($0.rect.w) / 2)
             }
-            return match.map { (CGRect(x: CGFloat($0.rect.x) / 2, y: CGFloat($0.rect.y) / 2, width: CGFloat($0.rect.z) / 2, height: CGFloat($0.rect.w) / 2), trackRect) }
+            guard var thumb = shapes.last(where: { thumbHeightPx.contains(Float($0.height) * 2) && abs($0.width - knobWidthPt) < 0.005 }) else { return nil }
+            // Snow Leopard's pointed thumb adds a 9.8 pt square, rotated 45 degrees, whose corner is the tip.
+            if thumb.height < 16, let tip = shapes.first(where: { abs($0.width - 9.8) < 0.005 && abs($0.height - 9.8) < 0.005 }) {
+                thumb = thumb.union(tip.insetBy(dx: 0, dy: -tip.height * (2.squareRoot() - 1) / 2))
+            }
+            return (thumb, trackRect)
         }
 
         let rect = CGRect(x: 24, y: 40, width: 224, height: 16)
@@ -565,7 +965,6 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
                 ctx.setEraProgress(era.progress)
                 let knob = ctx.eraMacSliderKnobWidthPt(hasTicks: tickCount > 0)
                 let report = ControlContracts.verifySliderGeometryContract(behavior: SliderBehavior(id: "era", value: 0, knobWidthPt: knob)) { slider in
-                    // Snow Leopard's ticked thumb is a short shield with a separate downward tip.
                     render(knobWidthPt: knob, thumbHeightPx: tickCount > 0 ? 17...40 : 32...40) {
                         ctx.setEraProgress(era.progress)
                         return ctx.eraMacSlider(id: slider.id, rect: rect, value: slider.normalized, tickCount: tickCount)
@@ -584,6 +983,13 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
                 }
             }
             XCTAssertTrue(report.passed, "knob \(knob): \(report.failures)")
+        }
+
+        for displacementPt: CGFloat in [-3, 3] {
+            let displaced = ControlContracts.verifySliderGeometryContract(behavior: native) { slider in
+                (slider.knobRect(in: rect).offsetBy(dx: 0, dy: displacementPt), rect)
+            }
+            XCTAssertFalse(displaced.passed, "A vertically displaced thumb must fail")
         }
     }
 
@@ -803,6 +1209,25 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         XCTAssertTrue(palette.handleKeyDown(KeyEvent(keyCode: 53))) // Escape
         XCTAssertEqual(restoredFocus, "trigger_btn")
     }
+}
+
+@MainActor
+private final class BehaviorsProofHost: ZeroKitPageController {
+    var proof = BehaviorsSkinProofBlueprint()
+    weak var canvasView: ZeroKitCanvasView?
+    func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { proof.step(dt: dt, reduceMotion: true) }
+    func buildScene(ctx: RenderContext, viewportPt: CGSize, scale: Float, isLightMode: Bool, hoveredID: String?, focusedID: String?, pointerPt: CGPoint?) {
+        ctx.backdrop.style = .solid
+        ctx.backdrop.baseColor = ctx.palette.canvasBg
+        proof.draw(into: ctx, boundsPt: CGRect(origin: .zero, size: viewportPt).insetBy(dx: 16, dy: 16), hoveredID: hoveredID, focusedID: focusedID)
+    }
+    func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) { proof.handleAction(id: id, modifiers: modifiers) }
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool { proof.handlePointerDown(at: pointPt) }
+    func handlePointerDrag(pointPt: CGPoint) { proof.handlePointerDrag(to: pointPt) }
+    func handlePointerUp(pointPt: CGPoint) { proof.handlePointerUp() }
+    func cancelActiveGestures() { proof.handlePointerUp(cancelled: true) }
+    func handleSliderStep(actionID: String, delta: Int) { proof.handleSliderStep(id: actionID, delta: delta) }
+    func handleKeyDown(_ event: KeyEvent) -> Bool { proof.handleKeyDown(event, focusedID: canvasView?.focusedElementID) }
 }
 
 @MainActor

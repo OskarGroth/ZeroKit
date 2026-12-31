@@ -33,12 +33,24 @@ public struct SplitFrames: Equatable, Sendable {
 }
 
 /// Headless, pure-`ZeroKitCore` resizable split-pane controller with 120 Hz collapsible spring,
-/// clamped drag resizing, and double-click snap-to-default — zero AppKit/UIKit/SwiftUI required.
+/// clamped drag resizing, double-click snap-to-default, and cancel rollback (`ResizeBehavior`) — zero AppKit/UIKit/SwiftUI required.
 public struct SplitLayout: Sendable {
-    public var axis: SplitAxis
-    public var defaultLeadingPt: CGFloat
-    public var minLeadingPt: CGFloat
-    public var maxLeadingPt: CGFloat
+    public var axis: SplitAxis {
+        get { resize.axis }
+        set { resize.axis = newValue }
+    }
+    public var defaultLeadingPt: CGFloat {
+        get { resize.defaultPt }
+        set { resize.defaultPt = newValue }
+    }
+    public var minLeadingPt: CGFloat {
+        get { resize.minPt }
+        set { resize.minPt = newValue }
+    }
+    public var maxLeadingPt: CGFloat {
+        get { resize.maxPt }
+        set { resize.maxPt = newValue }
+    }
     public var minTrailingPt: CGFloat
     public var dividerThicknessPt: CGFloat
     public var dividerHitSlopPt: CGFloat
@@ -47,19 +59,20 @@ public struct SplitLayout: Sendable {
             if isCollapsed != oldValue {
                 collapseSpring.target = isCollapsed ? 0 : 1
                 if isCollapsed {
-                    isDraggingDivider = false
+                    resize.handlePointerUp(cancelled: true)
                 }
             }
         }
     }
 
-    public private(set) var leadingPt: CGFloat
-    public private(set) var isDraggingDivider: Bool = false
-    private var dragStartCoord: CGFloat = 0
-    private var dragStartLeadingPt: CGFloat = 0
+    /// The extent the user chose. It survives a container too small to show it; `resolve(in:)` returns the fitted extent.
+    public var leadingPt: CGFloat { resize.valuePt }
+    public var isDraggingDivider: Bool { resize.isDragging }
+    /// Extents the divider can reach in the last resolved container, for `HitRegion.numericRange`.
+    public var numericRange: ClosedRange<Double>? { resize.numericRange }
+    private var resize: ResizeBehavior
     private var collapseSpring: Spring1D
     private var lastDividerHitRect: CGRect = .zero
-    private var lastContainerSpan: CGFloat = 0
 
     public init(
         axis: SplitAxis = .horizontal,
@@ -70,12 +83,7 @@ public struct SplitLayout: Sendable {
         dividerThicknessPt: CGFloat = 1.0,
         dividerHitSlopPt: CGFloat = 5.0
     ) {
-        self.axis = axis
-        let clampedInit = max(minLeadingPt, min(maxLeadingPt, initialLeadingPt))
-        self.defaultLeadingPt = clampedInit
-        self.leadingPt = clampedInit
-        self.minLeadingPt = max(0, minLeadingPt)
-        self.maxLeadingPt = max(minLeadingPt, maxLeadingPt)
+        self.resize = ResizeBehavior(axis: axis, valuePt: initialLeadingPt, minPt: minLeadingPt, maxPt: maxLeadingPt)
         self.minTrailingPt = max(0, minTrailingPt)
         self.dividerThicknessPt = max(0.5, dividerThicknessPt)
         self.dividerHitSlopPt = max(2.0, dividerHitSlopPt)
@@ -91,13 +99,8 @@ public struct SplitLayout: Sendable {
         return collapseSpring.step(dt: dt)
     }
 
-    private func clampedLeading(for span: CGFloat) -> CGFloat {
-        let maxAllowed = max(minLeadingPt, min(maxLeadingPt, span - minTrailingPt - dividerThicknessPt))
-        return max(minLeadingPt, min(maxAllowed, leadingPt))
-    }
-
     public mutating func setLeadingPt(_ value: CGFloat) {
-        leadingPt = max(minLeadingPt, min(maxLeadingPt, value))
+        resize.valuePt = max(minLeadingPt, min(maxLeadingPt, value))
     }
 
     public mutating func setCollapsed(_ collapsed: Bool, animated: Bool = true) {
@@ -110,8 +113,9 @@ public struct SplitLayout: Sendable {
     /// Resolves leading, trailing, visual divider hairline, and generous hit-target rects inside `bounds`.
     public mutating func resolve(in bounds: CGRect) -> SplitFrames {
         let span = (axis == .horizontal) ? bounds.width : bounds.height
-        lastContainerSpan = max(1, span)
-        let targetLead = clampedLeading(for: span)
+        // `minLeadingPt` outranks `minTrailingPt` when the container cannot fit both.
+        resize.limitPt = max(minLeadingPt, max(1, span) - minTrailingPt - dividerThicknessPt)
+        let targetLead = resize.effectivePt
         let openFactor = CGFloat(max(0, min(1, collapseSpring.position)))
         let effLead = min(span, targetLead * openFactor)
 
@@ -153,27 +157,30 @@ public struct SplitLayout: Sendable {
     /// Starts dragging the divider (or snaps back to `defaultLeadingPt` on double-click). Returns `true` if claimed.
     @discardableResult
     public mutating func handlePointerDown(at pointPt: CGPoint, clickCount: Int = 1) -> Bool {
-        guard !isCollapsed, !lastDividerHitRect.isEmpty, lastDividerHitRect.contains(pointPt) else { return false }
-        if clickCount >= 2 {
-            leadingPt = defaultLeadingPt
-            isDraggingDivider = false
-            return true
-        }
-        isDraggingDivider = true
-        dragStartCoord = (axis == .horizontal) ? pointPt.x : pointPt.y
-        dragStartLeadingPt = clampedLeading(for: lastContainerSpan)
-        return true
+        guard !isCollapsed else { return false }
+        return resize.handlePointerDown(at: pointPt, handleRect: lastDividerHitRect, clickCount: clickCount).handled
     }
 
     public mutating func handlePointerDrag(to pointPt: CGPoint) {
-        guard isDraggingDivider else { return }
-        let cur = (axis == .horizontal) ? pointPt.x : pointPt.y
-        let next = dragStartLeadingPt + (cur - dragStartCoord)
-        let maxAllowed = max(minLeadingPt, min(maxLeadingPt, lastContainerSpan - minTrailingPt - dividerThicknessPt))
-        leadingPt = max(minLeadingPt, min(maxAllowed, next))
+        resize.handlePointerDrag(to: pointPt)
     }
 
-    public mutating func handlePointerUp() {
-        isDraggingDivider = false
+    /// Ends the divider drag. `cancelled` (Escape, interruption) restores the pre-drag extent.
+    @discardableResult
+    public mutating func handlePointerUp(cancelled: Bool = false) -> InteractionResult {
+        resize.handlePointerUp(cancelled: cancelled)
+    }
+
+    /// Escape cancels a live divider drag, focused or not. When focused, the arrows along `axis` move the divider
+    /// (further with Shift).
+    @discardableResult
+    public mutating func handleKeyDown(_ event: KeyEvent, isFocused: Bool) -> InteractionResult {
+        resize.handleKeyDown(event, isFocused: isFocused && !isCollapsed)
+    }
+
+    /// Moves the divider by whole steps for VoiceOver. Returns `true` when `leadingPt` changed.
+    @discardableResult
+    public mutating func stepBy(_ delta: Int) -> Bool {
+        !isCollapsed && resize.stepBy(delta)
     }
 }

@@ -3,9 +3,11 @@
 `ZeroKitUI` is an optional, zero-AppKit / zero-UIKit / zero-SwiftUI UI library built purely on top of `ZeroKitCore`. It works identically on **macOS 14+** and **iOS 17+**.
 
 In Base UI + shadcn/ui terms:
-- **`ZeroKitCore/Behaviors`** = headless primitives & state machines *(Base UI)*
+- **`ZeroKitCore/Behaviors`** = headless primitives & state machines *(Base UI)*, documented in [`Docs/BEHAVIORS.md`](../../Docs/BEHAVIORS.md)
 - **`ZeroKitUI/Components`** = reusable UI controls & window chrome *(shadcn `components/ui`)*
-- **`Sources/ZeroKitBlocks/`** = 17 copy-and-own full-feature screen modules *(shadcn `blocks`, internal target — copied via `zerokit add` / `zerokit init`, NOT exported by `import ZeroKitUI`)*
+- **`Sources/ZeroKitBlocks/`** = 18 copy-and-own full-feature screen modules *(shadcn `blocks`, internal target — copied via `zerokit add` / `zerokit init`, NOT exported by `import ZeroKitUI`)*
+
+Interaction flows **Input → Behaviors → Skins (`ZeroKitUI`) → Blocks**: hosts deliver events, behaviors own values and rollback, skins only draw, and blocks compose them.
 
 Use it either way:
 
@@ -48,9 +50,9 @@ Use it either way:
 | 11 | **Liquid Glass Tab Bar** | `tab-bar`, `glass-tab-bar` | `Components/Chrome/LiquidGlassTabBar.swift` | Standalone 1:1 macOS 27 floating Liquid Glass tab bar with 120 Hz spring-gliding borderless selection pill, keyboard focus halo, and inactive-window flattening. |
 | 12 | **Floating Sidebar** | `sidebar`, `floating-sidebar` | `Components/Chrome/FloatingSidebar.swift` | Authentic macOS 27 `sidebarGlass` floating panel, 120 Hz collapsible spring width, gliding active pill (`MorphGroup`), and content clearance rect. |
 | 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration (list drawn by `ComboboxAtom`, copied along by `zerokit add`). |
-| 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag, double-click reset, and coalesced undo/redo. |
+| 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag (`ResizeBehavior`: arrow keys, double-click reset, Escape cancel), and coalesced undo/redo. |
 
-## 17 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
+## 18 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)
 
 Full-feature screen modules you can copy into an app (`swift run zerokit add <slug> <DestDir>`) or scaffold directly (`swift run zerokit init MyApp ./MyApp --block <slug>`):
 
@@ -63,8 +65,8 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 5 | **Infinite Canvas Node Graph** | `node-graph` | `Sources/ZeroKitBlocks/InfiniteCanvasNodeGraphBlueprint.swift` | Zoomable/pannable node editor (`CanvasCamera`) with Mode 11 analytical GPU Cubic Bezier wires, port wiring, and drag selection. |
 | 6 | **Infinite Canvas Whiteboard** | `whiteboard` | `Sources/ZeroKitBlocks/InfiniteCanvasWhiteboardBlueprint.swift` | tldraw-style infinite canvas with Select/Hand/Rect/Ellipse/Sticky/Arrow/Ink tools, magnetic smart alignment guides (`SnapEngine`), inline text editing, minimap, and JSON export. |
 | 7 | **Large Text Editor** | `editor` | `Sources/ZeroKitBlocks/LargeTextEditorBlueprint.swift` | 100k-line piece-table text editor (`TextBuffer`) with grapheme-cluster editing, CJK IME support, `⌘F` find bar, right-click menu, and virtualized viewport rendering. |
-| 8 | **Virtual Data Table** | `data-table` | `Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift` | 100,000-row sortable, filterable, multi-selectable virtualized table with sticky Liquid Glass header, column resizing, and keyboard navigation. |
-| 9 | **Settings Window & Themes** | `settings` | `Sources/ZeroKitBlocks/SettingsWindowBlueprint.swift` | macOS 27 System Settings layout with live 12-preset `Theme` switcher, Liquid Glass tint slider synced to macOS settings, and unified capsule controls. |
+| 8 | **Virtual Data Table** | `data-table` | `Sources/ZeroKitBlocks/DataTableVirtualBlueprint.swift` | 100,000-row sortable, filterable, multi-selectable virtualized table with sticky Liquid Glass header, column resizing (`ResizeBehavior`: arrow keys, double-click reset, Escape cancel), and keyboard navigation. |
+| 9 | **Settings Window & Themes** | `settings` | `Sources/ZeroKitBlocks/SettingsWindowBlueprint.swift` | macOS 27 System Settings layout with live 13-preset `Theme` switcher, Liquid Glass tint slider synced to macOS settings, and unified capsule controls. |
 | 10 | **Kanban Board** | `kanban` | `Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift` | Multi-column drag-and-drop Kanban workspace with 120 Hz spring choreography, floating Liquid Glass dragged card, undo/redo (`UndoStack`), and horizontal scroll zone. |
 | 11 | **Form Controls Gallery** | `form-controls` | `Sources/ZeroKitBlocks/FormControlsBlueprint.swift` | Unified macOS 27 capsule toggles, sliders with Liquid Glass `LiftLayer` lenses, push buttons, segmented controls, pop-up menus, and grouped form cards. |
 | 12 | **Components & Typography Gallery** | `components` | `Sources/ZeroKitBlocks/ComponentsGalleryBlueprint.swift` | Full canonical Atoms gallery (`ButtonAtom`, `ToggleAtom`, `SliderAtom`, `ChoiceGroupAtom`, `MacOSControls.drawPopUpButton`, `TextInputAtom`, `DisclosureAtom`) + SF Pro/Mono/New York/Rounded, `tnum`, `AttributedText` links, and multi-tone SF Symbols. |
@@ -73,6 +75,7 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 15 | **Living Diff Viewer** | `diff-viewer` | `Sources/ZeroKitBlocks/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
 | 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 | 17 | **Wet-Ink & Foil Stamp Studio** | `stamp-studio` | `Sources/ZeroKitBlocks/StampStudioBlueprint.swift` | Custom Metal `ShaderEffect` stamp book with 6 Apple-inspired commemorative stamps, wet-ink capillary bleed & drying gloss, Washi/Obsidian paper stocks, and gyro-reactive Champagne, Rose Gold, Silver & Holo Prism foil shimmer. |
+| 18 | **Behaviors & Skins Proof** | `behaviors-proof` | `Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift` | One toggle, slider, choice group and list driving three synchronized skins (native Liquid Glass, Swiss editorial, studio hardware) with 20/12/28 pt thumbs, Escape rollback, roving focus and typeahead. |
 
 ## Streaming Utilities
 

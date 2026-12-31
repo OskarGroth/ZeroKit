@@ -24,6 +24,9 @@ public final class SplitView {
         }
     }
 
+    /// Hit region of the divider: a focusable slider for Tab, the arrow keys, and VoiceOver.
+    public static let dividerID = "inspector_split_divider"
+
     public var split = SplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
     public var history = UndoStack(initial: InspectorState())
     public let shortcuts = ShortcutRouter()
@@ -96,10 +99,20 @@ public final class SplitView {
         return splitActive || ctrlActive
     }
 
+    /// Pass the host's `focusedID` so the arrow keys move a focused divider; Escape cancels a live drag either way.
     @discardableResult
-    public func handleKeyDown(_ event: KeyEvent, isEditingText: Bool = false) -> Bool {
+    public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil, isEditingText: Bool = false) -> Bool {
+        if split.handleKeyDown(event, isFocused: focusedID == Self.dividerID).handled { return true }
         if event.keyCode == 53, cancelLiveDrag() { return true }
         return shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: isEditingText) != nil
+    }
+
+    /// VoiceOver increment and decrement on the divider.
+    @discardableResult
+    public func handleSliderStep(id: String, delta: Int) -> Bool {
+        guard id == Self.dividerID else { return false }
+        split.stepBy(delta)
+        return true
     }
 
     @discardableResult
@@ -133,7 +146,7 @@ public final class SplitView {
 
     /// Release records exactly one sealed undo step; `cancelled` restores the pre-drag value and records nothing.
     public func handlePointerUp(cancelled: Bool = false) {
-        split.handlePointerUp()
+        split.handlePointerUp(cancelled: cancelled)
         guard var slider = activeSlider else { return }
         activeSlider = nil
         let result = slider.handlePointerUp(cancelled: cancelled)
@@ -144,10 +157,11 @@ public final class SplitView {
         history.sealCoalescingBoundary()
     }
 
-    /// Rolls back the live slider drag, if any; the eventual pointer-up then commits nothing.
+    /// Rolls back the live slider or divider drag, if any; the eventual pointer-up then commits nothing.
     @discardableResult
     public func cancelLiveDrag() -> Bool {
-        guard activeSlider != nil else { return false }
+        let wasResizing = split.handlePointerUp(cancelled: true).handled
+        guard activeSlider != nil else { return wasResizing }
         activeSlider = nil
         return true
     }
@@ -178,7 +192,7 @@ public final class SplitView {
         }
     }
 
-    public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?) {
+    public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?, focusedID: String? = nil) {
         let frames = split.resolve(in: boundsPt)
         sliderRects.removeAll(keepingCapacity: true)
 
@@ -232,9 +246,18 @@ public final class SplitView {
 
         // Divider (hidden cleanly when collapsed)
         if frames.dividerLineRect.width > 0.1 {
-            let divCol = (split.isDraggingDivider || hoveredID == "inspector_split_divider") ? ctx.palette.accent : ctx.palette.borderStrong
-            ctx.addRect(CGRect(x: frames.dividerLineRect.midX - 0.75, y: boundsPt.minY + 18, width: 1.5, height: max(20, boundsPt.height - 36)), radiusPt: 0.75, fill: divCol, layer: .baseChrome)
-            ctx.registerHit(HitRegion(id: "inspector_split_divider", rectPt: frames.dividerHitRect, zOrder: 40, role: .group, label: "Resize Inspector", cursor: .resizeLeftRight))
+            let isFocused = focusedID == Self.dividerID
+            let divCol = (split.isDraggingDivider || isFocused || hoveredID == Self.dividerID) ? ctx.palette.accent : ctx.palette.borderStrong
+            let line = CGRect(x: frames.dividerLineRect.midX - 0.75, y: boundsPt.minY + 18, width: 1.5, height: max(20, boundsPt.height - 36))
+            ctx.addRect(line, radiusPt: 0.75, fill: divCol, layer: .baseChrome)
+            if isFocused { ctx.drawFocusRing(around: line, cornerRadiusPt: 1, layer: .baseChrome) }
+            if !split.isCollapsed, !frames.dividerHitRect.isEmpty {
+                ctx.registerHit(HitRegion(
+                    id: Self.dividerID, rectPt: frames.dividerHitRect, zOrder: 40, role: .slider, label: "Resize Inspector",
+                    value: "\(Int(frames.effectiveLeadingExtentPt.rounded())) pt", isFocused: isFocused, cursor: .resizeLeftRight,
+                    suppressDefaultFocusRing: true, numericValue: Double(frames.effectiveLeadingExtentPt), numericRange: split.numericRange
+                ))
+            }
         }
 
         // Trailing Preview Canvas (rich optical backdrop modulated by Exposure/Contrast so Liquid Glass lensing shines!)
