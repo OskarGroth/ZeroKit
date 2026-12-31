@@ -3998,14 +3998,16 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
             }
             var editor = TextEditorState(text: "Metal")
             var clicks = 0
+            var lastReduceMotion = false
 
             func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
                 let s1 = state.step(dt: dt)
-                let s2 = disclosure.step(dt: dt)
+                let s2 = disclosure.step(dt: dt, reduceMotion: lastReduceMotion)
                 return s1 || s2
             }
 
             func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
+                lastReduceMotion = ctx.reduceMotion
                 ctx.drawsDefaultFocusRing = true
                 ctx.addRect(CGRect(origin: .zero, size: input.viewportPt), radiusPt: 0, fill: ctx.palette.canvasBg, layer: .baseChrome)
                 let root = LayoutBox(id: "root", axis: .vertical, gap: 12, padding: .all(20), children: [
