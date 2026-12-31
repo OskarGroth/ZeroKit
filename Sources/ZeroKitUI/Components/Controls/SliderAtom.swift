@@ -9,6 +9,7 @@ import simd
 /// (single source of truth for macOS 27 continuous track, 20×16pt oblong capsule thumb, and 26×21pt `LiftLayer` glass lens on drag),
 /// exporting structured `numericValue` + `numericRange` to VoiceOver & `--agent-inspect`.
 public enum SliderAtom {
+    /// Returns the track rect: store it and pass it to `SliderBehavior.handlePointerDown/Drag(trackRect:)`.
     @discardableResult
     public static func draw(
         into ctx: RenderContext,
@@ -37,11 +38,12 @@ public enum SliderAtom {
         ctx.drawText(displayText, xPt: Float(rectPt.maxX - valW), yPt: Float(topY + 1), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clipPt, layer: targetLayer, applyTextScale: true)
 
         let sliderRect = CGRect(x: rectPt.minX, y: rectPt.maxY - 18, width: rectPt.width, height: 16)
-        _ = MacOSControls.drawSlider(
+        let trackRect = MacOSControls.drawSlider(
             into: ctx,
             id: behavior.id,
             rectPt: sliderRect,
             value: norm,
+            knobWidthPt: behavior.knobWidthPt,
             label: label,
             isDragging: behavior.isDragging,
             isFocused: isFocused,
@@ -69,6 +71,6 @@ public enum SliderAtom {
             numericValue: Double(behavior.value),
             numericRange: behavior.numericRange
         ))
-        return CGRect(x: sliderRect.minX, y: sliderRect.minY + 5, width: sliderRect.width, height: 6)
+        return trackRect
     }
 }

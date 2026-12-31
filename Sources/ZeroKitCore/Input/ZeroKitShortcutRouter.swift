@@ -242,6 +242,35 @@ public final class ShortcutRouter {
             .map { (chord: $0.key, ids: $0.value) }
     }
 
+    /// Returns the winning enabled shortcut descriptor for `event` without invoking its action.
+    public func matchingDescriptor(
+        _ event: KeyEvent,
+        activeScopes: [String] = ["global"],
+        isEditingText: Bool = false
+    ) -> ShortcutDescriptor? {
+        for scope in activeScopes {
+            var bestBinding: Binding?
+            for b in bindings where b.descriptor.scope == scope {
+                let d = b.descriptor
+                if event.isRepeat && !d.allowRepeat { continue }
+                if isEditingText && !d.allowDuringTextEditing { continue }
+                if let pred = b.isEnabled, !pred() { continue }
+                guard d.chord.matches(event) else { continue }
+                if let currentBest = bestBinding {
+                    if d.priority > currentBest.descriptor.priority {
+                        bestBinding = b
+                    }
+                } else {
+                    bestBinding = b
+                }
+            }
+            if let winner = bestBinding {
+                return winner.descriptor
+            }
+        }
+        return nil
+    }
+
     /// Dispatches `event` across `activeScopes` (ordered highest-to-lowest precedence, e.g. `["modal", "global"]`).
     /// Returns the executed shortcut `id`, or `nil` if no matching enabled shortcut applied.
     @discardableResult

@@ -333,6 +333,8 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private var glassOrbPos = SIMD2<Float>(0, -24)
     private var glassOrbVel = SIMD2<Float>(0, 0)
     private var glassFrost: Float = 1.0
+    /// Rollback value while the Frost slider is being dragged; `nil` once the drag ends or is cancelled.
+    private var glassFrostBeforeDrag: Float? = nil
     private var glassFrostRect: CGRect = .zero
     private var glassPhotoBtnRect: CGRect = .zero
     private var glassOrbitBtnRect: CGRect = .zero
@@ -3128,9 +3130,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             iosCanvas.showMinimap = viewport.width >= 760
             iosCanvas.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
         case .materials:
-            iosMaterials.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
+            iosMaterials.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID, focusedID: canvasView?.focusedElementID)
         case .stamps:
-            iosStamps.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
+            iosStamps.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID, focusedID: canvasView?.focusedElementID)
         }
     }
 
@@ -4294,6 +4296,39 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         return claimed
     }
 
+    /// Scroll, pan, and orb claims only track the finger, so a stationary touch still taps what it landed on.
+    /// Direct-manipulation claims already acted on touch-down or act on release, and must not fire twice.
+    func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool {
+        if id == eraTouchID { return true } // Tapping an era tick snaps exactly onto that era
+        switch touchAxis {
+        case .mdScrubber, .frostSlider, .vectorBezier, .canvasInteract, .chartPan, .materialSlider, .stampStage, .kanbanCard:
+            return false
+        case .undecided, .vertical, .horizontalRow, .streamScroll, .mdScroll, .calFilterScroll, .calPan2D,
+             .orbDrag, .reflowOrbit, .shatterSwirl, .kanbanBoardScroll:
+            return true
+        }
+    }
+
+    /// Hardware keys go to the visible blueprint, so Escape rolls back the drag under the finger.
+    /// The claimed touch stays claimed: lifting it afterwards neither commits nor taps.
+    func handleKeyDown(_ event: KeyEvent) -> Bool {
+        let focusedID = canvasView?.focusedElementID
+        switch activeTab {
+        case .glass:
+            switch glassSubmode {
+            case .materials: return iosMaterials.handleKeyDown(event, focusedID: focusedID)
+            case .stamps: return iosStamps.handleKeyDown(event, focusedID: focusedID)
+            case .canvas: return iosCanvas.handleKeyDown(event)
+            case .liquid: return event.keyCode == 53 && cancelGlassFrostDrag()
+            case .shatter, .vector: return false
+            }
+        case .lists where listsSubmode == .kanban:
+            return iosKanban.handleKeyDown(event)
+        case .lists, .grid, .reflow:
+            return false
+        }
+    }
+
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool {
         guard eraTouchID == nil else { return false }
         if lastEraBarRect.insetBy(dx: -8, dy: -8).contains(pointPt) || lastTabBarRect.contains(pointPt) {
@@ -4489,6 +4524,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 }
                 if glassFrostRect.contains(pointPt) {
                     touchAxis = .frostSlider
+                    glassFrostBeforeDrag = glassFrost
                     updateGlassFrost(at: pointPt)
                     return true
                 }
@@ -4586,7 +4622,15 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         }
     }
 
+    private func cancelGlassFrostDrag() -> Bool {
+        guard let before = glassFrostBeforeDrag else { return false }
+        glassFrost = before
+        glassFrostBeforeDrag = nil
+        return true
+    }
+
     private func updateGlassFrost(at pt: CGPoint) {
+        guard glassFrostBeforeDrag != nil else { return }
         let trackMinX = glassFrostRect.minX + 14
         let trackW = max(1, glassFrostRect.width - 28)
         glassFrost = Float(max(0, min(1, (pt.x - trackMinX) / trackW)))
@@ -4768,6 +4812,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             markdownLab.handleTouchScroll(deltaY: 0, began: false, ended: true, releaseVelocityY: cancelled ? 0 : -relVelY)
         case .shatterSwirl:
             shatterSwirlPt = nil
+        case .frostSlider:
+            if cancelled { _ = cancelGlassFrostDrag() }
+            glassFrostBeforeDrag = nil
         case .vectorBezier:
             break
         case .canvasInteract:
@@ -4780,13 +4827,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             iosTradingChart.handlePointerUp()
             iosChartPointerPt = nil
         case .materialSlider:
-            iosMaterials.handlePointerUp()
+            iosMaterials.handlePointerUp(cancelled: cancelled)
         case .stampStage:
-            iosStamps.handlePointerUp()
+            iosStamps.handlePointerUp(cancelled: cancelled)
         case .kanbanCard:
             if cancelled {
                 iosKanban.cancelDrag()
-            } else {
+            } else if iosKanban.draggingCardID != nil { // Escape may already have cancelled the drag
                 iosKanban.handlePointerUp()
                 hapticLight.impactOccurred()
             }

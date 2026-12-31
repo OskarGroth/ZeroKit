@@ -398,19 +398,28 @@ public final class MaterialStudioBlueprint {
         return false
     }
 
-    public func handlePointerUp() {
-        blurSlider.handlePointerUp()
-        satSlider.handlePointerUp()
-        refractionSlider.handlePointerUp()
-        grainSlider.handlePointerUp()
+    public func handlePointerUp(cancelled: Bool = false) {
+        blurSlider.handlePointerUp(cancelled: cancelled)
+        satSlider.handlePointerUp(cancelled: cancelled)
+        refractionSlider.handlePointerUp(cancelled: cancelled)
+        grainSlider.handlePointerUp(cancelled: cancelled)
     }
 
     private static func accentInk(for bg: SIMD4<Float>) -> SIMD4<Float> {
         Theme.filledForeground(on: bg)
     }
 
+    /// Rolls back the live slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard blurSlider.isDragging || satSlider.isDragging || refractionSlider.isDragging || grainSlider.isDragging else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
+        if event.keyCode == 53, cancelLiveDrag() { return true }
         guard let fid = focusedID else { return false }
         switch fid {
         case blurSlider.id: return blurSlider.handleKeyDown(event, isFocused: true)

@@ -439,6 +439,28 @@ final class ZeroKitTests: XCTestCase {
                 let (st, err) = runTypecheck(scaffoldCoreFiles, ver)
                 XCTAssertEqual(st, 0, "Scaffolded MyStudioCore failed Swift \(ver) standalone compile:\n\(err)")
             }
+
+            // Generated iOS hosts must forward hardware keys, or Escape can never cancel a live drag
+            for (block, forward) in [
+                ("settings", "settings.handleKeyDown(event)"),
+                ("whiteboard", "canvas.handleKeyDown(event)"),
+                ("components", "gallery.handleKeyDown(event, focusedID: canvasView?.focusedElementID)"),
+                ("form-controls", "form.handleKeyDown(event, focusedID: canvasView?.focusedElementID)")
+            ] {
+                let dir = scaffoldDir.appendingPathComponent(block, isDirectory: true)
+                let proc = Process()
+                proc.executableURL = cliBin
+                proc.arguments = ["init", "KeyApp", dir.path, "--block", block, "--platform", "ios", "--zeroKitPath", root.path]
+                proc.standardOutput = FileHandle.nullDevice
+                try proc.run()
+                proc.waitUntilExit()
+                XCTAssertEqual(proc.terminationStatus, 0, block)
+                let host = (fm.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+                    .filter { $0.pathExtension == "swift" }
+                    .compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+                    .first { $0.contains("KeyAppIOSController: ZeroKitIOSPageController") }
+                XCTAssertTrue(host?.contains(forward) == true, "\(block): iOS host drops hardware keys")
+            }
         }
 
         // Verify Calendar36kLab.recordStressFrame never fabricates 0 ms GPU samples when GPU timing is nil
@@ -2972,6 +2994,81 @@ final class ZeroKitTests: XCTestCase {
         XCTAssertEqual(ctrl.lab11Controls.popUpSelectedIndex, 2)
         XCTAssertEqual(model.ctrlPopUp, "SwiftUI")
 
+        // 3b. Escape cancels a live drag through both Showcase routes; the later release commits nothing
+        let lab = ctrl.lab11Controls
+        let sliderRect = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_slider_cont" }).rectPt
+        let swRect = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_sw_on" }).rectPt
+        let escape = KeyEvent(keyCode: 53)
+        let (startValue, startOn) = (lab.sliderContinuous, lab.switchOn)
+        ctrl.lab15Blueprints.active = .controls
+        for tab in [ctrl.activeTab, .blueprints] {
+            ctrl.activeTab = tab
+            let end = CGPoint(x: sliderRect.maxX - 6, y: sliderRect.midY)
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: CGPoint(x: sliderRect.minX + 20, y: end.y), clickCount: 1, modifiers: []))
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: end, clickCount: 1, modifiers: []), "Repeated down keeps the rollback value")
+            XCTAssertGreaterThan(lab.sliderContinuous, 0.9)
+            XCTAssertTrue(ctrl.handleKeyDown(escape))
+            XCTAssertEqual(lab.sliderContinuous, startValue, accuracy: 1e-5)
+            ctrl.handlePointerDrag(pointPt: end)
+            ctrl.handlePointerUp(pointPt: end)
+            XCTAssertEqual(lab.sliderContinuous, startValue, accuracy: 1e-5)
+
+            let from = CGPoint(x: swRect.midX, y: swRect.midY)
+            let to = CGPoint(x: from.x + (startOn ? -18 : 18), y: from.y)
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: from, clickCount: 1, modifiers: []))
+            ctrl.handlePointerDrag(pointPt: to)
+            XCTAssertTrue(ctrl.handleKeyDown(escape))
+            ctrl.handlePointerUp(pointPt: to)
+            XCTAssertEqual(lab.switchOn, startOn)
+
+            // Pressing a second control rolls back the first instead of stranding its preview
+            let tickRect = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_slider_tick" }).rectPt
+            let startStep = lab.sliderDiscreteStep
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: end, clickCount: 1, modifiers: []))
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: CGPoint(x: tickRect.maxX - 6, y: tickRect.midY), clickCount: 1, modifiers: []))
+            XCTAssertEqual(lab.sliderContinuous, startValue, accuracy: 1e-5)
+            XCTAssertEqual(lab.sliderDiscreteStep, 5)
+            XCTAssertTrue(ctrl.handlePointerDown(pointPt: from, clickCount: 1, modifiers: []))
+            XCTAssertEqual(lab.sliderDiscreteStep, startStep)
+            XCTAssertTrue(ctrl.handleKeyDown(escape))
+
+            // Escape releases a pressed button before closing the popover; the later release does not click
+            ctrl.showTelemetryPopover = true
+            let btn = CGPoint(x: primaryHit.rectPt.midX, y: primaryHit.rectPt.midY)
+            let clicks = lab.buttonClicks
+            XCTAssertTrue(lab.handlePointerDown(pointPt: btn, scene: scene))
+            XCTAssertEqual(lab.pressedControlID, "ctrl_btn_primary")
+            XCTAssertTrue(ctrl.handleKeyDown(escape))
+            XCTAssertNil(lab.pressedControlID)
+            XCTAssertTrue(ctrl.showTelemetryPopover)
+            lab.handlePointerUp(pointPt: btn, scene: scene)
+            XCTAssertEqual(lab.buttonClicks, clicks)
+            XCTAssertTrue(ctrl.handleKeyDown(escape))
+            XCTAssertFalse(ctrl.showTelemetryPopover)
+        }
+
+        // 3c. Blueprint drags also win Escape over the telemetry popover
+        ctrl.lab15Blueprints.active = .formControls
+        ctrl.activeTab = .blueprints
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0.032)
+        ctrl.buildScene(ctx: ctx, viewportPt: vp, scale: 2.0, isLightMode: false, hoveredID: nil, focusedID: nil, pointerPt: nil)
+        let blur = try XCTUnwrap(ctx.finishScene().hitRegions.first { $0.id == "form.slider.blur" }).rectPt
+        let form = ctrl.lab15Blueprints.formControls
+        let startBlur = form.blurIntensity
+        ctrl.showTelemetryPopover = true
+        XCTAssertTrue(ctrl.handlePointerDown(pointPt: CGPoint(x: blur.minX + 12, y: blur.midY), clickCount: 1, modifiers: []))
+        XCTAssertNotEqual(form.blurIntensity, startBlur)
+        XCTAssertTrue(ctrl.handleKeyDown(escape))
+        XCTAssertEqual(form.blurIntensity, startBlur, accuracy: 1e-5)
+        XCTAssertTrue(ctrl.showTelemetryPopover)
+        XCTAssertTrue(ctrl.handleKeyDown(escape))
+        XCTAssertFalse(ctrl.showTelemetryPopover)
+        ctrl.lab15Blueprints.active = .controls
+        XCTAssertTrue(lab.handleAction(id: "ctrl_popup"))
+        XCTAssertTrue(ctrl.lab15Blueprints.handleKeyDown(escape), "Gallery route must forward keys to the controls lab")
+        XCTAssertFalse(lab.isPopUpMenuOpen)
+        ctrl.activeTab = .macOSControls
+
         // 4. Active vs Inactive window metrics match macOS 27 blue vs graphite
         let activeMetrics = MacOSControlMetrics(isLight: false, isWindowActive: true)
         let inactiveMetrics = MacOSControlMetrics(isLight: false, isWindowActive: false)
@@ -3489,6 +3586,18 @@ final class ZeroKitTests: XCTestCase {
 
         // 3. Pop-Up Menu over Slider MUST NOT let underlying slider steal clicks!
         let sliderBefore = ctrl.lab12TimeMachine.settingsSlider
+        let tmSlider = try XCTUnwrap(scene.hitRegions.first(where: { $0.id == "tm_set_slider" })).rectPt
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerDown(at: CGPoint(x: tmSlider.minX + 20, y: tmSlider.minY + 12), hitID: "tm_set_slider", clickCount: 1))
+        XCTAssertNotEqual(ctrl.lab12TimeMachine.settingsSlider, sliderBefore)
+        ctrl.activeTab = .timeMachine
+        XCTAssertTrue(ctrl.handleKeyDown(KeyEvent(keyCode: 53)), "Escape must cancel the live Time Machine slider")
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsSlider, sliderBefore)
+        XCTAssertFalse(ctrl.lab12TimeMachine.handlePointerUp(), "Release after Escape must not commit")
+        XCTAssertTrue(ctrl.lab12TimeMachine.handlePointerDown(at: primaryCenter, hitID: "tm_set_btn_primary", clickCount: 1))
+        XCTAssertTrue(ctrl.handleKeyDown(KeyEvent(keyCode: 53)), "Escape must release a pressed push button")
+        XCTAssertNil(ctrl.lab12TimeMachine.pressedControlID)
+        XCTAssertFalse(ctrl.lab12TimeMachine.handlePointerUp(pointPt: primaryCenter, scene: scene))
+        XCTAssertEqual(ctrl.lab12TimeMachine.settingsPrimaryClicks, 0)
         XCTAssertTrue(ctrl.lab12TimeMachine.handleAction(id: "tm_set_popup"))
         XCTAssertTrue(ctrl.lab12TimeMachine.settingsPopUpOpen)
         scene = buildAndHit(2.0)

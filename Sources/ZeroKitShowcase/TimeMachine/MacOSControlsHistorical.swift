@@ -413,6 +413,13 @@ extension RenderContext {
 
     // MARK: 2. Historical Switch
 
+    private func historicalSwitchThumbSizePt(_ sw: EraSW) -> CGSize {
+        CGSize(
+            width: CGFloat(blendEraF(20.0, 22.0, 22.0, 22.0, 22.0, 20.0, 32.0, sw: sw)),
+            height: CGFloat(blendEraF(20.0, 20.0, 20.0, 20.0, 22.0, 20.0, 20.0, sw: sw))
+        )
+    }
+
     func drawHistoricalSwitch(
         id: String,
         origin: CGPoint,
@@ -428,8 +435,8 @@ extension RenderContext {
         let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
         let m = MacOSControlMetrics(isLight: palette.isLight, isWindowActive: isWindowActive, increaseContrast: increaseContrast)
         var x = origin.x
-        let switchH: CGFloat = 24.0
-        let switchW: CGFloat = 54.0
+        let switchH = MacOSControls.switchTrackSizePt.height
+        let switchW = MacOSControls.switchTrackSizePt.width
         if let lbl = label, !lbl.isEmpty {
             let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
             drawText(lbl, xPt: Float(x), yPt: Float(origin.y + 4.0), role: .regular, sizePt: 13.0, color: historicalLabelInk(sw, m, isEnabled: isEnabled, isWindowActive: isWindowActive), clipPt: clipPt, layer: layer)
@@ -490,10 +497,11 @@ extension RenderContext {
             }
         }
 
-        let thumbW = CGFloat(blendEraF(20.0, 22.0, 22.0, 22.0, 22.0, 20.0, 32.0, sw: sw))
-        let thumbH = CGFloat(blendEraF(20.0, 20.0, 20.0, 20.0, 22.0, 20.0, 20.0, sw: sw))
+        let thumbSize = historicalSwitchThumbSizePt(sw)
+        let thumbW = thumbSize.width
+        let thumbH = thumbSize.height
         let inset = (switchH - thumbH) * 0.5
-        let travel = switchW - inset * 2.0 - thumbW
+        let travel = eraMacSwitchThumbTravelPt
         let thumbRect = CGRect(x: trackRect.minX + inset + travel * CGFloat(p), y: trackRect.minY + inset, width: thumbW, height: thumbH)
         let thumbR = blendEraF(0.0, 2.0, Float(thumbH * 0.5), 4.0, Float(thumbH * 0.5), Float(thumbH * 0.5), Float(thumbH * 0.5), sw: sw)
 
@@ -931,7 +939,8 @@ extension RenderContext {
         let v = max(0, min(1, value))
 
         let trackH = CGFloat(blendEraF(10.0, 5.5, 4.5, 4.5, 7.0, 2.5, 6.0, sw: sw))
-        let thumbW = CGFloat(blendEraF(14.0, 14.0, 16.0, 16.0, 20.0, 18.0, 20.0, sw: sw))
+        let geometry = SliderGeometry(trackRect: rect, knobWidthPt: eraMacSliderKnobWidthPt(hasTicks: tickCount >= 2))
+        let thumbW = geometry.knobWidthPt
         let thumbH = CGFloat(blendEraF(16.0, 17.0, 16.0, 16.0, 20.0, 18.0, 16.0, sw: sw))
         let trackY = rect.minY + (16.0 - trackH) * 0.5
         let trackRect = CGRect(x: rect.minX, y: trackY, width: rect.width, height: trackH)
@@ -962,12 +971,11 @@ extension RenderContext {
         let trackMat: Float = sw.w84 > 0.45 ? 1.0 : ((sw.w97 > 0.4 || sw.w01 > 0.4 || sw.w07 > 0.4 || sw.w12 > 0.4) ? 5.0 : 0.0)
         addRect(trackRect, radiusPt: trackR, fill: trackFill, border: trackBorder, borderWidthPt: blendEraF(1.0, 0.85, 0.6, 0.6, 0.6, 0.0, 0.0, sw: sw), clipPt: clipPt, layer: layer, materialTag: trackMat, bypassStyleTransform: true)
 
-        let travel = max(1.0, rect.width - thumbW)
-        let thumbX = rect.minX + travel * CGFloat(v)
+        let thumbX = geometry.knobMinX(normalized: v)
         // 2014 macOS Yosemite NSSlider had a uniform grey track (no blue fill on macOS; blue fill on iOS 7!)
         let leftFillOpacity = sw.w12 + (eraTimeline == .iOS ? sw.w14 : 0) + sw.w26
         if leftFillOpacity > 0.02 {
-            let fillW = max(trackH, (thumbX + thumbW * 0.5) - rect.minX)
+            let fillW = max(trackH, geometry.knobCenterX(normalized: v) - rect.minX)
             let fillCol = blendEra4(.zero, .zero, .zero, .zero, SIMD4<Float>(0.14, 0.46, 0.88, 1), SIMD4<Float>(0.0, 0.478, 1.0, 1.0), m.accentBlue, sw: sw)
             addRect(CGRect(x: rect.minX, y: trackY, width: min(rect.width, fillW), height: trackH), radiusPt: trackR, fill: fillCol, opacity: leftFillOpacity, clipPt: clipPt, layer: layer, bypassStyleTransform: true)
         }
@@ -979,8 +987,7 @@ extension RenderContext {
             let tickH: CGFloat = isSnowTicks ? 5.0 : 3.5
             let tickW: CGFloat = isSnowTicks ? 1.0 : 1.5
             for i in 0..<tickCount {
-                let frac = CGFloat(i) / CGFloat(tickCount - 1)
-                let tx = rect.minX + thumbW * 0.5 + travel * frac
+                let tx = geometry.knobCenterX(normalized: Float(i) / Float(tickCount - 1))
                 if isSnowTicks {
                     addRect(CGRect(x: tx + 0.5, y: tickY, width: 1.0, height: tickH), fill: SIMD4<Float>(1, 1, 1, 0.55), clipPt: clipPt, layer: layer, bypassStyleTransform: true)
                 }
@@ -990,7 +997,7 @@ extension RenderContext {
 
         let thumbRect = CGRect(x: thumbX, y: rect.minY + (16.0 - thumbH) * 0.5, width: thumbW, height: thumbH)
         let thumbR = blendEraF(0.0, 2.0, Float(thumbH * 0.5), Float(thumbH * 0.5), Float(thumbH * 0.5), Float(thumbH * 0.5), 8.0, sw: sw)
-        if sw.w07 > 0.45 && eraTimeline == .macOS && tickCount >= 2 {
+        if tickCount >= 2 && usesSnowLeopardTickThumb(w07: sw.w07) {
             drawSnowLeopardTickThumb(centerX: thumbRect.midX, trackMidY: trackRect.midY, isDragging: isDragging, clipPt: clipPt, layer: layer)
         } else {
             if sw.w84 < 0.7 {
@@ -1037,7 +1044,7 @@ extension RenderContext {
 
         let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: 16 + (tickCount >= 2 ? 12 : 8))
         registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: zOrder, role: .slider, label: label, value: String(format: "%.0f%%", v * 100)))
-        return hitRect
+        return trackRect
     }
 
     // MARK: 7. Historical Pop-Up Button
@@ -1313,6 +1320,12 @@ extension RenderContext {
         return CGRect(x: origin.x, y: origin.y, width: boxRect.maxX - origin.x, height: 24.0)
     }
 
+    private static let snowLeopardTickThumbWidthPt: CGFloat = 14
+
+    private func usesSnowLeopardTickThumb(w07: Float) -> Bool {
+        w07 > 0.45 && eraTimeline == .macOS
+    }
+
     /// Authentic Mac OS X 10.6 Snow Leopard downward-pointing pentagonal/teardrop thumb for ticked `NSSlider`s!
     public func drawSnowLeopardTickThumb(
         centerX: CGFloat,
@@ -1321,7 +1334,7 @@ extension RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome
     ) {
-        let topW: CGFloat = 14.0
+        let topW = Self.snowLeopardTickThumbWidthPt
         let topH: CGFloat = 8.8
         let y0 = trackMidY - 7.0
         let topR = CGRect(x: centerX - topW * 0.5, y: y0, width: topW, height: topH)
@@ -1462,6 +1475,25 @@ extension RenderContext {
         return macSegmentedControl(idPrefix: idPrefix, rect: rect, segments: segments, selectedIndex: selectedIndex, pressedIndex: pressedIndex, isWindowActive: isWindowActive, clipPt: clipPt, layer: layer, zOrder: zOrder)
     }
 
+    /// Distance the `eraMacSwitch` thumb slides at the current era; pass to `ToggleBehavior.handlePointerDrag(to:travelPt:)`.
+    public var eraMacSwitchThumbTravelPt: CGFloat {
+        guard !lockModernChrome && eraProgress < AppleUIEra.identityThreshold else { return MacOSControls.switchThumbTravelPt }
+        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
+        let track = MacOSControls.switchTrackSizePt
+        let thumb = historicalSwitchThumbSizePt(sw)
+        return track.width - (track.height - thumb.height) - thumb.width
+    }
+
+    /// Thumb width `eraMacSlider` draws at the current era; build pointer mapping from it with `SliderGeometry`.
+    /// Pass `hasTicks` for sliders drawn with `tickCount >= 2`, which use a narrower thumb in the Snow Leopard era.
+    public func eraMacSliderKnobWidthPt(hasTicks: Bool = false) -> CGFloat {
+        guard !lockModernChrome && eraProgress < AppleUIEra.identityThreshold else { return SliderBehavior.defaultKnobWidthPt }
+        let sw = AppleUIEra.semanticWeights(for: eraProgress, timeline: eraTimeline)
+        if hasTicks && usesSnowLeopardTickThumb(w07: sw.w07) { return Self.snowLeopardTickThumbWidthPt }
+        return CGFloat(blendEraF(14.0, 14.0, 16.0, 16.0, 20.0, 18.0, 20.0, sw: sw))
+    }
+
+    /// Returns the drawn track rect at the current era; pass it to `SliderBehavior` with `eraMacSliderKnobWidthPt`.
     @discardableResult
     public func eraMacSlider(
         id: String,

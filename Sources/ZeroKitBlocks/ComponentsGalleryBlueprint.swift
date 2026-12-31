@@ -37,8 +37,7 @@ public final class ComponentsGalleryBlueprint {
         value: 1.0,
         range: 0.25...1.75,
         step: 0.1,
-        largeStep: 0.25,
-        knobWidthPt: 24
+        largeStep: 0.25
     )
     public var disclosureBehavior = DisclosureBehavior(id: "zk_cg_disclosure", isExpanded: true)
     public var isDisclosureExpanded: Bool {
@@ -57,7 +56,8 @@ public final class ComponentsGalleryBlueprint {
     public var statusMessage: String = "Ready · Try any control or link"
 
     private var elapsedTickerSec: Double = 42.189
-    private var draggingSlider: Bool { radiusSlider.isDragging }
+    private var activeToggle: ToggleBehavior?
+    private var switchRects: [String: CGRect] = [:]
     private var lastSliderTrackRect: CGRect = .zero
     private var lastViewportRect: CGRect = .zero
 
@@ -102,7 +102,7 @@ public final class ComponentsGalleryBlueprint {
         hoveredID: String? = nil,
         focusedID: String? = nil
     ) {
-        controlState.clearSwitchGeometry()
+        switchRects.removeAll(keepingCapacity: true)
         guard boundsPt.width > 40, boundsPt.height > 40 else {
             lastViewportRect = .zero
             return
@@ -368,9 +368,9 @@ public final class ComponentsGalleryBlueprint {
         let innerX = ctrlCard.minX + 14
         let innerW = max(120, ctrlCard.width - 28)
 
-        ToggleAtom.drawSwitch(
+        switchRects["zk_cg_sw_ticker"] = ToggleAtom.drawSwitch(
             into: ctx,
-            behavior: ToggleBehavior(id: "zk_cg_sw_ticker", state: liveTabularCounter ? .on : .off),
+            behavior: toggleBehavior(id: "zk_cg_sw_ticker"),
             label: "Live Tabular Counter",
             subtitle: liveTabularCounter ? "Running at 120 Hz · compare tnum vs proportional" : "Paused · true 0 Hz idle at rest",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 38, width: innerW, height: 38),
@@ -379,9 +379,9 @@ public final class ComponentsGalleryBlueprint {
             clipPt: clipRect,
             layer: .baseChrome
         )
-        ToggleAtom.drawSwitch(
+        switchRects["zk_cg_sw_disabled"] = ToggleAtom.drawSwitch(
             into: ctx,
-            behavior: ToggleBehavior(id: "zk_cg_sw_disabled", state: disableDemoControls ? .on : .off),
+            behavior: toggleBehavior(id: "zk_cg_sw_disabled"),
             label: "Disable Demo Controls",
             subtitle: "Verify accessible disabled alpha & hit gating",
             rectPt: CGRect(x: innerX, y: ctrlCard.minY + 82, width: innerW, height: 38),
@@ -478,7 +478,7 @@ public final class ComponentsGalleryBlueprint {
             let mono = FontDescriptor.system(weight: 0.0, design: .monospaced)
             let codeClip = codeBox.insetBy(dx: 8, dy: 0).intersection(clipRect)
             ctx.drawText("ButtonAtom.draw(into: ctx, variant: .glass, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 10), font: mono, sizePt: 11, color: pal.accent, clipPt: codeClip, layer: .baseChrome)
-            ctx.drawText("MacOSControls.drawSwitch(into: ctx, state: store, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, clipPt: codeClip, layer: .baseChrome)
+            ctx.drawText("ToggleAtom.drawSwitch(into: ctx, behavior: toggle, ...)", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 28), font: mono, sizePt: 11, color: pal.textPrimary, clipPt: codeClip, layer: .baseChrome)
             ctx.drawText("swift run zerokit add button ./Sources/MyApp/Components", xPt: Float(codeBox.minX + 10), yPt: Float(codeBox.minY + 46), font: mono, sizePt: 10.5, color: pal.textSecondary, clipPt: codeClip, layer: .baseChrome)
         }
         y += discH
@@ -683,13 +683,8 @@ public final class ComponentsGalleryBlueprint {
             buttonClickCount += 1
             statusMessage = "Liquid Glass clicked (\(buttonClickCount))"
             return true
-        case "zk_cg_sw_ticker":
-            liveTabularCounter.toggle()
-            statusMessage = liveTabularCounter ? "Tabular ticker ON (120 Hz)" : "Tabular ticker OFF (0 Hz idle)"
-            return true
-        case "zk_cg_sw_disabled":
-            disableDemoControls.toggle()
-            statusMessage = disableDemoControls ? "Demo controls disabled" : "Demo controls enabled"
+        case "zk_cg_sw_ticker", "zk_cg_sw_disabled":
+            setToggle(id: id, isOn: !toggleBehavior(id: id).isOn)
             return true
         case "zk_cg_popup_backend":
             if let cb = onOpenPopUpMenu, !lastPopUpAnchorRectPt.isEmpty {
@@ -725,6 +720,23 @@ public final class ComponentsGalleryBlueprint {
         }
     }
 
+    /// The switch being pressed, or a resting one built from app state (`liveTabularCounter`, `disableDemoControls`).
+    private func toggleBehavior(id: String) -> ToggleBehavior {
+        if let active = activeToggle, active.id == id { return active }
+        return ToggleBehavior(id: id, isOn: id == "zk_cg_sw_ticker" ? liveTabularCounter : disableDemoControls)
+    }
+
+    /// Single write path shared by click, drag, keyboard, and VoiceOver.
+    private func setToggle(id: String, isOn: Bool) {
+        if id == "zk_cg_sw_ticker" {
+            liveTabularCounter = isOn
+            statusMessage = isOn ? "Tabular ticker ON (120 Hz)" : "Tabular ticker OFF (0 Hz idle)"
+        } else {
+            disableDemoControls = isOn
+            statusMessage = isOn ? "Demo controls disabled" : "Demo controls enabled"
+        }
+    }
+
     public func selectBackend(index: Int) {
         guard index >= 0 && index < Self.backendOptions.count else { return }
         selectedBackendIndex = index
@@ -750,40 +762,34 @@ public final class ComponentsGalleryBlueprint {
             specimenEditor.unmarkText()
             isSpecimenFocused = false
         }
-        if controlState.handleSwitchPointerDown(at: pointPt) {
-            return true
+        for (id, rect) in switchRects {
+            var toggle = toggleBehavior(id: id)
+            if toggle.handlePointerDown(at: pointPt, hitRect: rect, clipRect: lastViewportRect) {
+                activeToggle = toggle
+                return true
+            }
         }
         radiusSlider.isDisabled = disableDemoControls
         if radiusSlider.handlePointerDown(at: pointPt, trackRect: lastSliderTrackRect, viewportClip: lastViewportRect) {
-            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
             return true
         }
         return false
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
-        if controlState.handleSwitchPointerDrag(to: pointPt) {
-            return
-        }
-        if radiusSlider.handlePointerDrag(to: pointPt, trackRect: lastSliderTrackRect) {
-            statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
-        }
+        activeToggle?.handlePointerDrag(to: pointPt, travelPt: MacOSControls.switchThumbTravelPt)
+        radiusSlider.handlePointerDrag(to: pointPt, trackRect: lastSliderTrackRect)
     }
 
     public func handlePointerUp(cancelled: Bool = false) {
-        if let (sid, newVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
-            switch sid {
-            case "zk_cg_sw_ticker":
-                liveTabularCounter = newVal
-                statusMessage = liveTabularCounter ? "Tabular ticker ON (120 Hz)" : "Tabular ticker OFF (0 Hz idle)"
-            case "zk_cg_sw_disabled":
-                disableDemoControls = newVal
-                statusMessage = disableDemoControls ? "Demo controls disabled" : "Demo controls enabled"
-            default:
-                break
+        if var toggle = activeToggle {
+            activeToggle = nil
+            if toggle.handlePointerUp(cancelled: cancelled).isCommitted {
+                setToggle(id: toggle.id, isOn: toggle.isOn)
             }
         }
-        if radiusSlider.handlePointerUp(cancelled: cancelled) {
+        // The slider's own readout is live; the status line only reports where the drag ended.
+        if radiusSlider.handlePointerUp(cancelled: cancelled).valueChanged {
             statusMessage = String(format: "Radius scale: %.2fx", radiusScalePreview)
         }
     }
@@ -798,8 +804,17 @@ public final class ComponentsGalleryBlueprint {
         return true
     }
 
+    /// Rolls back the live switch or slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard activeToggle != nil || radiusSlider.isDragging else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
+        if event.keyCode == 53, cancelLiveDrag() { return true }
         if event.keyCode == 53 && isSpecimenFocused {
             specimenEditor.unmarkText()
             isSpecimenFocused = false

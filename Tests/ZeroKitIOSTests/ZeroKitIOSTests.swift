@@ -113,6 +113,51 @@ final class ZeroKitIOSTests: XCTestCase {
         XCTAssertEqual(sc.scrollDeltas[0].1, 42, accuracy: 0.01)
     }
 
+    /// A claimed control touch must end through `handleTouchEnded` alone. Falling through to `handleTap` as well
+    /// toggled a tapped switch twice, back to where it started.
+    func testClaimedTouchDoesNotAlsoActivateTap() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
+        final class FakeTouch: UITouch {
+            let point: CGPoint
+            init(_ point: CGPoint) { self.point = point; super.init() }
+            override func location(in view: UIView?) -> CGPoint { point }
+            override var timestamp: TimeInterval { 1 }
+        }
+        final class ClaimingController: ZeroKitIOSPageController {
+            var claims = true
+            var claimIsPassive = false
+            var events: [String] = []
+            func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool { false }
+            func buildScene(ctx: RenderContext, viewportPt: CGSize, safeArea: UIEdgeInsets, scale: Float, isLightMode: Bool, activeTouchPt: CGPoint?, pressedID: String?) {
+                ctx.registerHit(HitRegion(id: "sw", rectPt: CGRect(x: 20, y: 20, width: 120, height: 44), zOrder: 10, role: .toggle, label: "Switch"))
+            }
+            func handleTap(id: String, pointPt: CGPoint) { events.append("tap") }
+            func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool { claims }
+            func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) { events.append(cancelled ? "cancelled" : "ended") }
+            func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool { claimIsPassive }
+        }
+        let canvas = try ZeroKitIOSCanvasView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), sharedPool: CompositorSharedResources.makeIsolated(for: dev))
+        let ctrl = ClaimingController()
+        canvas.controller = ctrl
+        let ctx = RenderContext(atlas: canvas.compositor.atlas)
+        ctx.beginFrame(viewportPt: canvas.bounds.size, scale: 2, isLightMode: false, time: 0)
+        ctrl.buildScene(ctx: ctx, viewportPt: canvas.bounds.size, safeArea: .zero, scale: 2, isLightMode: false, activeTouchPt: nil, pressedID: nil)
+        canvas.lastScene = ctx.finishScene()
+
+        func tap() -> [String] {
+            ctrl.events = []
+            let touch = FakeTouch(CGPoint(x: 60, y: 40))
+            canvas.touchesBegan([touch], with: nil)
+            canvas.touchesEnded([touch], with: nil)
+            return ctrl.events
+        }
+        XCTAssertEqual(tap(), ["ended"], "A claimed control touch must not also tap")
+        ctrl.claimIsPassive = true
+        XCTAssertEqual(tap(), ["ended", "tap"], "Passive scroll claims opt back into the tap")
+        ctrl.claims = false
+        XCTAssertEqual(tap(), ["tap"])
+    }
+
     func testTextInputCharacterRangeVerticalNavMultilineSelectionAndSecureIME() throws {
         guard let dev = MTLCreateSystemDefaultDevice() else { throw XCTSkip("No Metal device") }
         let pool = try CompositorSharedResources.makeIsolated(for: dev)

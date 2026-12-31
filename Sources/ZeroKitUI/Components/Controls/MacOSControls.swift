@@ -658,8 +658,8 @@ public extension RenderContext {
     ) -> CGRect {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         var x = origin.x
-        let switchH: CGFloat = 24.0
-        let switchW: CGFloat = 54.0
+        let switchH = MacOSControls.switchTrackSizePt.height
+        let switchW = MacOSControls.switchTrackSizePt.width
 
         if let lbl = label, !lbl.isEmpty {
             let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
@@ -701,10 +701,10 @@ public extension RenderContext {
         }
 
         // Rest thumb geometry: 32x20pt (inset 2pt)
-        let inset: CGFloat = 2.0
-        let restW: CGFloat = 32.0
+        let inset = MacOSControls.switchThumbInsetPt
+        let restW = MacOSControls.switchThumbWidthPt
         let restH: CGFloat = 20.0
-        let restTravel = switchW - inset * 2.0 - restW
+        let restTravel = MacOSControls.switchThumbTravelPt
         let restX = trackRect.minX + inset + restTravel * CGFloat(p)
         let restRect = CGRect(x: restX, y: trackRect.minY + inset, width: restW, height: restH)
 
@@ -1041,11 +1041,13 @@ public extension RenderContext {
 
     /// Native macOS 27 Slider (6pt continuous track, 20x16pt capsule thumb at rest, morphing into Apple's
     /// 26x21pt cr=10.5 Liquid Glass `LiftLayer` lens while dragging, with optional 2x2pt discrete tick dots).
+    /// Returns the drawn 6pt track rect, not the larger registered hit region; pass it to `SliderBehavior`.
     @discardableResult
     func macSlider(
         id: String,
         rect: CGRect,
         value: Float, // 0..1
+        knobWidthPt: CGFloat = SliderBehavior.defaultKnobWidthPt,
         label: String = "Slider",
         tickCount: Int = 0,
         isDragging: Bool = false,
@@ -1062,7 +1064,8 @@ public extension RenderContext {
     ) -> CGRect {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let v = value.isFinite ? max(0, min(1, value)) : 0
-        let thumbW: CGFloat = 20.0
+        let geometry = SliderGeometry(trackRect: rect, knobWidthPt: knobWidthPt)
+        let thumbW = geometry.knobWidthPt
         let thumbH: CGFloat = 16.0
         let trackH: CGFloat = 6.0
         let trackY = rect.minY + (thumbH - trackH) * 0.5
@@ -1072,9 +1075,8 @@ public extension RenderContext {
         addRect(trackRect, radiusPt: 3.0, fill: isEnabled ? m.trackOff : m.controlFillDisabled, border: m.highContrastBorder, borderWidthPt: increaseContrast ? 0.75 : 0, continuous: true, clipPt: clipPt, layer: layer)
 
         // Accent filled left track up to thumb center
-        let travel = max(1.0, rect.width - thumbW)
-        let thumbX = rect.minX + travel * CGFloat(v)
-        let fillW = max(trackH, (thumbX + thumbW * 0.5) - rect.minX)
+        let thumbX = geometry.knobMinX(normalized: v)
+        let fillW = max(trackH, geometry.knobCenterX(normalized: v) - rect.minX)
         let fillCol = !isEnabled ? m.accentBlueDisabled : (isWindowActive ? (isDragging ? m.accentBluePressed : m.accentBlue) : m.accentBlue)
         addRect(CGRect(x: rect.minX, y: trackY, width: min(rect.width, fillW), height: trackH), radiusPt: 3.0, fill: fillCol, continuous: true, clipPt: clipPt, layer: layer)
 
@@ -1084,8 +1086,7 @@ public extension RenderContext {
             let tickCol = m.isLight ? SIMD4<Float>(0, 0, 0, tickA) : SIMD4<Float>(1, 1, 1, tickA)
             let tickY = trackRect.maxY + 3.0
             for i in 0..<tickCount {
-                let frac = CGFloat(i) / CGFloat(tickCount - 1)
-                let tx = rect.minX + thumbW * 0.5 + travel * frac
+                let tx = geometry.knobCenterX(normalized: Float(i) / Float(tickCount - 1))
                 addRect(CGRect(x: tx - 1.0, y: tickY, width: 2.0, height: 2.0), radiusPt: 1.0, fill: tickCol, clipPt: clipPt, layer: layer)
             }
         }
@@ -1102,7 +1103,7 @@ public extension RenderContext {
             width: restThumb.width + (liftThumb.width - restThumb.width) * l,
             height: restThumb.height + (liftThumb.height - restThumb.height) * l
         )
-        let curR = Float(curThumb.height * 0.5)
+        let curR = Float(min(curThumb.width, curThumb.height) * 0.5)
 
         if isFocused && isEnabled && isWindowActive {
             addRect(curThumb.insetBy(dx: -3.0, dy: -3.0), radiusPt: curR + 3.0, fill: .zero, border: m.focusRing, borderWidthPt: 3.0, continuous: true, clipPt: clipPt, layer: layer)
@@ -1151,8 +1152,8 @@ public extension RenderContext {
             )
         }
 
-        let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: thumbH + (tickCount >= 2 ? 12 : 8))
         if registerHit {
+            let hitRect = CGRect(x: rect.minX - 4, y: rect.minY - 4, width: rect.width + 8, height: thumbH + (tickCount >= 2 ? 12 : 8))
             self.registerHit(HitRegion(
                 id: id,
                 rectPt: hitRect,
@@ -1168,7 +1169,7 @@ public extension RenderContext {
                 numericRange: 0.0...1.0
             ))
         }
-        return hitRect
+        return trackRect
     }
 
     /// Native macOS 27 Pop-Up Button (24pt height, 6pt continuous squircle, left label + monochrome chevron).
@@ -1293,6 +1294,13 @@ public extension RenderContext {
 /// automatically picking up `ctx.isWindowKey`, `ctx.increaseContrast`, `ctx.reduceMotion`, and popover-safe
 /// `LiftLayer` glass layering so immediate-mode apps never need to duplicate control chrome or `addClearGlassLens`.
 public enum MacOSControls {
+    /// Native macOS 27 switch track (54×24pt) with a 32pt rest thumb inset 2pt.
+    public static let switchTrackSizePt = CGSize(width: 54, height: 24)
+    static let switchThumbWidthPt: CGFloat = 32
+    static let switchThumbInsetPt: CGFloat = 2
+    /// Distance the switch thumb slides between off and on; pass to `ToggleBehavior.handlePointerDrag(to:travelPt:)`.
+    public static let switchThumbTravelPt = switchTrackSizePt.width - switchThumbInsetPt * 2 - switchThumbWidthPt
+
 
     /// Stateless immediate-mode macOS 27 push button.
     @discardableResult
@@ -1330,6 +1338,8 @@ public enum MacOSControls {
     }
 
     /// Stateless immediate-mode macOS 27 toggle switch positioned by `origin` (optionally with leading `label`).
+    /// Pass `ToggleBehavior.dragProgress` as `dragProgress` while dragging; it overrides `progress` and pins the `state` spring.
+    /// Never changes the toggle's value or press state; `state` receives only thumb and lens spring targets.
     @discardableResult
     public static func drawSwitch(
         into ctx: RenderContext,
@@ -1338,6 +1348,7 @@ public enum MacOSControls {
         label: String? = nil,
         isOn: Bool,
         progress: Float? = nil,
+        dragProgress: Float? = nil,
         liftProgress: Float = 0,
         isPressed: Bool = false,
         isFocused: Bool = false,
@@ -1352,14 +1363,19 @@ public enum MacOSControls {
         zOrder: Int = 20,
         registerHit: Bool = true
     ) -> CGRect {
-        let effectivePressed = isPressed || (ctx.pressedElementID == id) || (state?.isDraggingSwitch(id: id) == true)
-        let resolvedProgress = progress ?? state?.resolveSwitchProgress(id: id, isOn: isOn, reduceMotion: ctx.reduceMotion) ?? (isOn ? 1.0 : 0.0)
+        let effectivePressed = isPressed || dragProgress != nil || (ctx.pressedElementID == id)
+        let resolvedProgress: Float = if dragProgress == nil, let progress {
+            progress
+        } else {
+            state?.resolveSwitchProgress(id: id, isOn: isOn, dragProgress: dragProgress, reduceMotion: ctx.reduceMotion)
+                ?? dragProgress ?? (isOn ? 1.0 : 0.0)
+        }
         let resolvedLift: Float = if let state {
             state.resolveLift(id: id, isLifted: effectivePressed && isEnabled, reduceMotion: ctx.reduceMotion)
         } else {
             max(liftProgress, (effectivePressed && isEnabled) ? 1.0 : 0.0)
         }
-        let fullRect = ctx.macSwitch(
+        return ctx.macSwitch(
             id: id,
             origin: origin,
             label: label,
@@ -1378,11 +1394,6 @@ public enum MacOSControls {
             zOrder: zOrder,
             registerHit: registerHit
         )
-        if let state {
-            let trackRect = CGRect(x: fullRect.maxX - 54.0, y: fullRect.minY, width: 54.0, height: 24.0)
-            state.registerSwitchGeometry(id: id, trackRect: trackRect, isOn: isOn, isEnabled: isEnabled, clipRect: clipPt)
-        }
-        return fullRect
     }
 
     /// Stateless immediate-mode macOS 27 toggle switch centered vertically inside `rectPt` (track right-aligned if wider than 54pt).
@@ -1393,6 +1404,7 @@ public enum MacOSControls {
         rectPt: CGRect,
         isOn: Bool,
         progress: Float? = nil,
+        dragProgress: Float? = nil,
         liftProgress: Float = 0,
         isPressed: Bool = false,
         isFocused: Bool = false,
@@ -1407,8 +1419,13 @@ public enum MacOSControls {
         zOrder: Int = 20,
         registerHit: Bool = true
     ) -> CGRect {
-        let effectivePressed = isPressed || (ctx.pressedElementID == id) || (state?.isDraggingSwitch(id: id) == true)
-        let resolvedProgress = progress ?? state?.resolveSwitchProgress(id: id, isOn: isOn, reduceMotion: ctx.reduceMotion) ?? (isOn ? 1.0 : 0.0)
+        let effectivePressed = isPressed || dragProgress != nil || (ctx.pressedElementID == id)
+        let resolvedProgress: Float = if dragProgress == nil, let progress {
+            progress
+        } else {
+            state?.resolveSwitchProgress(id: id, isOn: isOn, dragProgress: dragProgress, reduceMotion: ctx.reduceMotion)
+                ?? dragProgress ?? (isOn ? 1.0 : 0.0)
+        }
         let resolvedLift: Float = if let state {
             state.resolveLift(id: id, isLifted: effectivePressed && isEnabled, reduceMotion: ctx.reduceMotion)
         } else {
@@ -1418,7 +1435,7 @@ public enum MacOSControls {
             x: rectPt.width > 54.0 ? (rectPt.maxX - 54.0) : rectPt.minX,
             y: round(rectPt.midY - 12.0)
         )
-        let fullRect = ctx.macSwitch(
+        return ctx.macSwitch(
             id: id,
             origin: switchOrigin,
             label: nil,
@@ -1437,10 +1454,6 @@ public enum MacOSControls {
             zOrder: zOrder,
             registerHit: registerHit
         )
-        if let state {
-            state.registerSwitchGeometry(id: id, trackRect: fullRect, isOn: isOn, isEnabled: isEnabled, clipRect: clipPt)
-        }
-        return fullRect
     }
 
     /// Stateless immediate-mode macOS 27 checkbox.
@@ -1546,13 +1559,18 @@ public enum MacOSControls {
         )
     }
 
-    /// Stateless immediate-mode macOS 27 slider (optionally backed by `ControlStateStore` for automatic 120 Hz `LiftLayer` lens animation).
+    /// Immediate-mode macOS 27 slider. Never changes the slider's value or drag state; an optional `state` store
+    /// receives only the `LiftLayer` lens target (`isDragging`), which its `step(dt:)` then animates.
+    ///
+    /// Returns the drawn 6pt track rect: store it and pass it to `SliderBehavior.handlePointerDown/Drag(trackRect:)`.
+    /// The registered hit region is larger, so hit-test with the behavior's `hitPadding*` rather than insetting this rect.
     @discardableResult
     public static func drawSlider(
         into ctx: RenderContext,
         id: String,
         rectPt: CGRect,
         value: Float,
+        knobWidthPt: CGFloat = SliderBehavior.defaultKnobWidthPt,
         label: String = "Slider",
         tickCount: Int = 0,
         isDragging: Bool = false,
@@ -1580,6 +1598,7 @@ public enum MacOSControls {
             id: id,
             rect: rectPt,
             value: value,
+            knobWidthPt: knobWidthPt,
             label: label,
             tickCount: tickCount,
             isDragging: isDragging,

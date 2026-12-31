@@ -511,11 +511,28 @@ public final class BlueprintsGalleryLab {
         }
     }
 
+    /// Rolls back the active blueprint's live drag, if any, leaving its focus, selection, and menus alone.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        switch active {
+        case .controls: return controlsLab?.cancelLiveDrag() ?? false
+        case .components: return components.cancelLiveDrag()
+        case .materials: return materials.cancelLiveDrag()
+        case .stamps: return stamps.cancelLiveDrag()
+        case .settings: return settings.cancelLiveDrag()
+        case .kanban: return kanban.cancelLiveDrag()
+        case .splitInspector: return splitInspector.cancelLiveDrag()
+        case .formControls: return formControls.cancelLiveDrag()
+        case .nodeGraph: return nodeGraph.selection.isMarqueeActive && nodeGraph.handleKeyDown(KeyEvent(keyCode: 53))
+        case .charts, .diffViewer, .terminal, .dataTable, .editor: return false
+        }
+    }
+
     public func cancelActiveGestures() {
         controlsLab?.cancelTracking()
         components.handlePointerUp(cancelled: true)
-        materials.handlePointerUp()
-        stamps.handlePointerUp()
+        materials.handlePointerUp(cancelled: true)
+        stamps.handlePointerUp(cancelled: true)
         tradingChart.handlePointerUp()
         _ = diffViewer.handlePointerUp()
         dataTable.handlePointerUp()
@@ -523,7 +540,7 @@ public final class BlueprintsGalleryLab {
         kanban.cancelDrag()
         editor.handlePointerUp()
         nodeGraph.handlePointerUp()
-        splitInspector.handlePointerUp()
+        splitInspector.handlePointerUp(cancelled: true)
         formControls.handlePointerUp(cancelled: true)
     }
 
@@ -664,7 +681,7 @@ public final class BlueprintsGalleryLab {
             }
         }
         switch active {
-        case .controls: return false
+        case .controls: return controlsLab?.handleKeyDown(event) ?? false
         case .components: return components.handleKeyDown(event, focusedID: focusedID)
         case .materials: return materials.handleKeyDown(event, focusedID: focusedID)
         case .stamps: return stamps.handleKeyDown(event, focusedID: focusedID)
@@ -721,7 +738,7 @@ public final class BlueprintsGalleryLab {
         case .nodeGraph: return nodeGraph.handleKeyDown(event)
         case .splitInspector: return splitInspector.handleKeyDown(event)
         case .formControls: return formControls.handleKeyDown(event, focusedID: focusedID)
-        case .settings: return false
+        case .settings: return settings.handleKeyDown(event)
         }
     }
 }

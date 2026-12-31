@@ -21,6 +21,44 @@ public enum ControlOrientation: Equatable, Hashable, Codable, Sendable {
     case vertical
 }
 
+// MARK: - SliderGeometry
+
+/// Single source of truth for horizontal slider thumb geometry.
+///
+/// Drawing maps value → thumb X and input maps pointer X → value through the same `travelPt`,
+/// so pressing the center of a rendered thumb never moves it, at any value and any thumb width.
+public struct SliderGeometry: Equatable, Sendable {
+    public let trackMinX: CGFloat
+    public let trackWidth: CGFloat
+    public let knobWidthPt: CGFloat
+
+    public init(trackRect: CGRect, knobWidthPt: CGFloat = SliderBehavior.defaultKnobWidthPt) {
+        self.trackMinX = trackRect.minX
+        self.trackWidth = trackRect.width
+        self.knobWidthPt = max(0, knobWidthPt)
+    }
+
+    /// Distance the thumb travels between 0% and 100%.
+    public var travelPt: CGFloat { max(1, trackWidth - knobWidthPt) }
+
+    /// Leading edge of the thumb at `normalized` (`0...1`).
+    public func knobMinX(normalized: Float) -> CGFloat {
+        let n = normalized.isFinite ? max(0, min(1, normalized)) : 0
+        return trackMinX + travelPt * CGFloat(n)
+    }
+
+    /// Center of the thumb at `normalized` (`0...1`).
+    public func knobCenterX(normalized: Float) -> CGFloat {
+        knobMinX(normalized: normalized) + knobWidthPt * 0.5
+    }
+
+    /// Inverse of `knobCenterX(normalized:)`, clamped to `0...1`.
+    public func normalized(forPointerX xPt: CGFloat) -> Float {
+        let raw = (xPt - trackMinX - knobWidthPt * 0.5) / travelPt
+        return raw.isFinite ? Float(max(0, min(1, raw))) : 0
+    }
+}
+
 // MARK: - SliderBehavior
 
 /// Pure-`ZeroKitCore` headless slider state machine ("Base UI for Metal").
@@ -29,10 +67,15 @@ public enum ControlOrientation: Equatable, Hashable, Codable, Sendable {
 /// drag tracking, Escape-to-cancel rollback, keyboard stepping (`←/→/↑/↓`, `Shift`, `Home`/`End`, `PageUp`/`PageDown`),
 /// and VoiceOver increment/decrement — leaving 100% of Metal rendering to any app or copy-and-own skin.
 public struct SliderBehavior: Equatable, Sendable {
+    /// Rest thumb width of the native macOS 27 slider, shared by the built-in skins.
+    public static let defaultKnobWidthPt: CGFloat = 20
+
     public let id: String
     public var value: Float
     public var range: ClosedRange<Float>
     public var step: Float
+    /// `Shift` / `PageUp` / `PageDown` increment. Whenever it is smaller than `step`, `step` is used instead,
+    /// so a large step always reaches the next snapped value.
     public var largeStep: Float
     public var knobWidthPt: CGFloat
     public var isDisabled: Bool
@@ -45,7 +88,7 @@ public struct SliderBehavior: Equatable, Sendable {
         range: ClosedRange<Float> = 0...1,
         step: Float = 0.05,
         largeStep: Float? = nil,
-        knobWidthPt: CGFloat = 24,
+        knobWidthPt: CGFloat = SliderBehavior.defaultKnobWidthPt,
         isDisabled: Bool = false
     ) {
         self.id = id
@@ -73,20 +116,21 @@ public struct SliderBehavior: Equatable, Sendable {
         return Float(max(0.0, min(1.0, (safe - lo) / span)))
     }
 
+    /// Shared forward/inverse thumb geometry for `trackRect`; skins with a custom thumb should draw from this.
+    public func geometry(in trackRect: CGRect) -> SliderGeometry {
+        SliderGeometry(trackRect: trackRect, knobWidthPt: knobWidthPt)
+    }
+
     /// Forward geometry: computes the knob rect inside `trackRect` using `knobWidthPt`.
     public func knobRect(in trackRect: CGRect, knobHeightPt: CGFloat = 16) -> CGRect {
-        let usable = max(0, trackRect.width - knobWidthPt)
-        let x = trackRect.minX + usable * CGFloat(normalized)
+        let x = geometry(in: trackRect).knobMinX(normalized: normalized)
         return CGRect(x: x, y: trackRect.midY - knobHeightPt * 0.5, width: knobWidthPt, height: knobHeightPt)
     }
 
     /// Inverse geometry: maps a pointer X coordinate to normalized `[0, 1]` matching `knobRect(in:)`.
-    /// Clicking the center of the knob at any position (including 0% or 100%) produces zero jump.
+    /// Clicking the center of the knob at any position produces zero jump.
     public func normalizedValue(forPointerX xPt: CGFloat, in trackRect: CGRect) -> Float {
-        let usable = max(1, trackRect.width - knobWidthPt)
-        let halfKnob = knobWidthPt * 0.5
-        let raw = (xPt - (trackRect.minX + halfKnob)) / usable
-        return Float(max(0.0, min(1.0, raw)))
+        geometry(in: trackRect).normalized(forPointerX: xPt)
     }
 
     /// Sets `value` from a normalized `[0, 1]` ratio, clamping to `range`.
@@ -122,8 +166,9 @@ public struct SliderBehavior: Equatable, Sendable {
             hit = hit.intersection(clip)
         }
         guard !hit.isNull, !hit.isEmpty, hit.contains(pointPt) else { return false }
+        // A repeated pointer-down mid-drag must not replace the value a cancel rolls back to.
+        if !isDragging { valueBeforeDrag = value }
         isDragging = true
-        valueBeforeDrag = value
         let n = normalizedValue(forPointerX: pointPt.x, in: trackRect)
         _ = setNormalized(n, snapToStep: snapToStep)
         return true
@@ -141,26 +186,28 @@ public struct SliderBehavior: Equatable, Sendable {
         return setNormalized(n, snapToStep: snapToStep)
     }
 
-    /// Ends pointer drag; when `cancelled == true`, restores the pre-drag value.
+    /// Ends the active drag.
+    ///
+    /// - Release: `.committed`, with `valueChanged` measured against the pre-drag value.
+    /// - `cancelled: true`: restores the pre-drag value and reports `.cancelled`.
+    /// - No active drag: `.ignored`.
     @discardableResult
-    public mutating func handlePointerUp(cancelled: Bool = false) -> Bool {
-        guard isDragging else { return false }
+    public mutating func handlePointerUp(cancelled: Bool = false) -> InteractionResult {
+        guard isDragging else { return .ignored }
         isDragging = false
-        if cancelled, let prev = valueBeforeDrag {
-            valueBeforeDrag = nil
-            let changed = abs(value - prev) > 1e-6
-            value = prev
-            return changed
-        }
+        let start = valueBeforeDrag ?? value
         valueBeforeDrag = nil
-        return false
+        let changed = abs(value - start) > 1e-6
+        guard cancelled else { return .committed(valueChanged: changed) }
+        value = start
+        return .cancelled(valueChanged: changed)
     }
 
     /// Steps the slider by `delta` steps (positive = increment, negative = decrement; used by keyboard & VoiceOver).
     @discardableResult
     public mutating func stepBy(_ delta: Int, large: Bool = false) -> Bool {
         guard !isDisabled, delta != 0 else { return false }
-        let unit = large ? largeStep : (step > 0 ? step : (range.upperBound - range.lowerBound) * 0.05)
+        let unit = large ? max(step, largeStep) : (step > 0 ? step : (range.upperBound - range.lowerBound) * 0.05)
         let next = Self.clamp(value + Float(delta) * unit, to: range)
         let changed = abs(next - value) > 1e-6
         value = next
@@ -170,11 +217,11 @@ public struct SliderBehavior: Equatable, Sendable {
     /// Handles canonical slider keys (`←/→/↑/↓`, `Shift` large step, `Home`/`End`, `PageUp`/`PageDown`, `Escape` cancel drag).
     @discardableResult
     public mutating func handleKeyDown(_ event: KeyEvent, isFocused: Bool) -> Bool {
-        guard isFocused, !isDisabled else { return false }
-        if event.keyCode == 53 && isDragging { // Escape cancels active drag
-            _ = handlePointerUp(cancelled: true)
+        if event.keyCode == 53 && isDragging { // Escape cancels an active drag, which may never have taken key focus
+            handlePointerUp(cancelled: true)
             return true
         }
+        guard isFocused, !isDisabled else { return false }
         let large = event.modifiers.contains(.shift)
         switch event.keyCode {
         case 123, 125: // Left / Down
@@ -208,11 +255,22 @@ public struct SliderBehavior: Equatable, Sendable {
 // MARK: - ToggleBehavior (Switch & Checkbox)
 
 /// Pure-`ZeroKitCore` headless toggle/checkbox behavior supporting `.off`, `.on`, and `.mixed`.
+///
+/// Owns the press → drag → commit lifecycle of a sliding switch. `state` changes only on commit;
+/// skins display `dragProgress` while the thumb is being dragged and never mutate the behavior.
 public struct ToggleBehavior: Equatable, Sendable {
     public let id: String
     public var state: CheckState
     public var isDisabled: Bool
-    public var isPressed: Bool = false
+    /// `true` from pointer-down until release or cancel.
+    public private(set) var isPressed: Bool = false
+    /// Live `0...1` thumb position while dragging; `nil` when the thumb should rest at `state`.
+    public private(set) var dragProgress: Float?
+    private var drag = DragSession(thresholdPt: 3, axis: .horizontal)
+    private var startOn = false
+
+    /// `true` once a press has moved far enough horizontally to drag the thumb.
+    public var isDragging: Bool { dragProgress != nil }
 
     public var isOn: Bool {
         get { state == .on }
@@ -236,8 +294,59 @@ public struct ToggleBehavior: Equatable, Sendable {
         return true
     }
 
+    /// Begins a press when `pointPt` hits `hitRect` (expanded by `hitPaddingPt`, clipped to `clipRect`).
+    @discardableResult
+    public mutating func handlePointerDown(
+        at pointPt: CGPoint,
+        hitRect: CGRect,
+        clipRect: CGRect? = nil,
+        hitPaddingPt: CGFloat = 4
+    ) -> Bool {
+        guard !isDisabled, !hitRect.isEmpty else { return false }
+        var hit = hitRect.insetBy(dx: -hitPaddingPt, dy: -hitPaddingPt)
+        if let clipRect { hit = hit.intersection(clipRect) }
+        guard !hit.isNull, !hit.isEmpty, hit.contains(pointPt) else { return false }
+        drag.begin(at: pointPt)
+        startOn = isOn
+        dragProgress = nil
+        isPressed = true
+        return true
+    }
+
+    /// Moves the thumb, where `travelPt` is the distance it slides between off and on.
+    /// Returns `true` when `dragProgress` changed.
+    @discardableResult
+    public mutating func handlePointerDrag(to pointPt: CGPoint, travelPt: CGFloat) -> Bool {
+        guard isPressed, !isDisabled, drag.update(to: pointPt) else { return false }
+        let raw = (startOn ? 1 : 0) + drag.translation.width / max(1, travelPt)
+        let next = raw.isFinite ? Float(max(0, min(1, raw))) : (startOn ? 1 : 0)
+        let changed = dragProgress != next
+        dragProgress = next
+        return changed
+    }
+
+    /// Ends the press: a tap flips the value it started from, a drag commits `dragProgress >= 0.5`,
+    /// and a cancel (or a control disabled mid-press) leaves `state` untouched.
+    @discardableResult
+    public mutating func handlePointerUp(cancelled: Bool = false) -> InteractionResult {
+        guard isPressed else { return .ignored }
+        let next = dragProgress.map { $0 >= 0.5 } ?? !startOn
+        isPressed = false
+        dragProgress = nil
+        drag.end()
+        guard !cancelled, !isDisabled else { return .cancelled(valueChanged: false) }
+        let nextState: CheckState = next ? .on : .off
+        let changed = nextState != state
+        state = nextState
+        return .committed(valueChanged: changed)
+    }
+
     @discardableResult
     public mutating func handleKeyDown(_ event: KeyEvent, isFocused: Bool) -> Bool {
+        if event.keyCode == 53 && isPressed { // Escape cancels an active press, focused or not
+            handlePointerUp(cancelled: true)
+            return true
+        }
         guard isFocused, !isDisabled else { return false }
         if event.keyCode == 49 || event.keyCode == 36 { // Space or Return
             return toggle()

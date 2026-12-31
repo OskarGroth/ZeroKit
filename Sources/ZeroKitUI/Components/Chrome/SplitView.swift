@@ -7,7 +7,7 @@ import simd
 ///
 /// Combines three headless `ZeroKitCore` primitives into a clean native macOS split workspace (`zerokit add split-view`):
 /// - `SplitLayout`: draggable, double-click-to-reset, 120 Hz collapsible divider
-/// - `UndoStack<InspectorState>`: bounded undo/redo history with continuous-drag coalescing
+/// - `UndoStack<InspectorState>`: bounded undo/redo history; each slider drag commits as one step
 /// - `ShortcutRouter`: declarative `⌘Z`, `⇧⌘Z`, `⌥⌘S` (collapse sidebar), `⌘0` (reset) with auto-generated badges
 public final class SplitView {
     public struct InspectorState: Equatable, Sendable {
@@ -30,9 +30,15 @@ public final class SplitView {
     public let controlState = ControlStateStore()
 
     private var sliderRects: [String: CGRect] = [:]
-    private var draggingSliderKey: String? = nil
+    /// Live slider drag. `history` stays untouched until the drag commits, so a cancel leaves no undo or redo trace.
+    private var activeSlider: SliderBehavior?
+    private var sliderTimestamp: Double?
 
-    public var state: InspectorState { history.current }
+    /// Committed `history.current`, overlaid with the slider being dragged.
+    public var state: InspectorState {
+        guard let slider = activeSlider else { return history.current }
+        return Self.applying(slider, to: history.current)
+    }
 
     public init() {
         registerDefaultShortcuts()
@@ -54,6 +60,7 @@ public final class SplitView {
     }
 
     public func toggleSidebar() {
+        cancelLiveDrag()
         var next = history.current
         next.sidebarCollapsed.toggle()
         split.setCollapsed(next.sidebarCollapsed)
@@ -61,12 +68,14 @@ public final class SplitView {
     }
 
     public func resetAdjustments() {
+        cancelLiveDrag()
         let next = InspectorState(exposure: 0.5, contrast: 0.5, glassFrost: 1.0, sidebarCollapsed: history.current.sidebarCollapsed)
         history.record(next, label: "Reset Adjustments")
     }
 
     @discardableResult
     public func undo() -> Bool {
+        cancelLiveDrag()
         guard let restored = history.undo() else { return false }
         split.setCollapsed(restored.sidebarCollapsed)
         return true
@@ -74,6 +83,7 @@ public final class SplitView {
 
     @discardableResult
     public func redo() -> Bool {
+        cancelLiveDrag()
         guard let restored = history.redo() else { return false }
         split.setCollapsed(restored.sidebarCollapsed)
         return true
@@ -88,7 +98,8 @@ public final class SplitView {
 
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, isEditingText: Bool = false) -> Bool {
-        shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: isEditingText) != nil
+        if event.keyCode == 53, cancelLiveDrag() { return true }
+        return shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: isEditingText) != nil
     }
 
     @discardableResult
@@ -97,10 +108,13 @@ public final class SplitView {
             return true
         }
         guard !split.isCollapsed else { return false }
-        for (key, rect) in sliderRects where rect.insetBy(dx: -4, dy: -8).contains(pointPt) {
-            draggingSliderKey = key
-            applySliderDrag(key: key, at: pointPt, rect: rect, timestamp: timestamp)
-            return true
+        for (key, rect) in sliderRects {
+            var slider = SliderBehavior(id: key, value: Self.value(of: key, in: history.current))
+            if slider.handlePointerDown(at: pointPt, trackRect: rect, hitPaddingX: 4) {
+                activeSlider = slider
+                sliderTimestamp = timestamp
+                return true
+            }
         }
         return false
     }
@@ -111,37 +125,57 @@ public final class SplitView {
             return
         }
         guard !split.isCollapsed else { return }
-        if let key = draggingSliderKey, let rect = sliderRects[key] {
-            applySliderDrag(key: key, at: pointPt, rect: rect, timestamp: timestamp)
+        if let key = activeSlider?.id, let rect = sliderRects[key] {
+            activeSlider?.handlePointerDrag(to: pointPt, trackRect: rect)
+            sliderTimestamp = timestamp
         }
     }
 
-    public func handlePointerUp() {
+    /// Release records exactly one sealed undo step; `cancelled` restores the pre-drag value and records nothing.
+    public func handlePointerUp(cancelled: Bool = false) {
         split.handlePointerUp()
-        if draggingSliderKey != nil {
-            draggingSliderKey = nil
-            history.sealCoalescingBoundary()
+        guard var slider = activeSlider else { return }
+        activeSlider = nil
+        let result = slider.handlePointerUp(cancelled: cancelled)
+        guard result.isCommitted else { return }
+        if result.valueChanged {
+            history.record(Self.applying(slider, to: history.current), label: Self.undoLabel(for: slider.id), timestamp: sliderTimestamp)
+        }
+        history.sealCoalescingBoundary()
+    }
+
+    /// Rolls back the live slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard activeSlider != nil else { return false }
+        activeSlider = nil
+        return true
+    }
+
+    private static func value(of key: String, in state: InspectorState) -> Float {
+        switch key {
+        case "exposure": return state.exposure
+        case "contrast": return state.contrast
+        default: return state.glassFrost
         }
     }
 
-    private func applySliderDrag(key: String, at pointPt: CGPoint, rect: CGRect, timestamp: Double?) {
-        let frac = Float(max(0, min(1, (pointPt.x - rect.minX) / max(1, rect.width))))
-        var next = history.current
-        let label: String
-        switch key {
-        case "exposure":
-            next.exposure = frac
-            label = "Adjust Exposure"
-        case "contrast":
-            next.contrast = frac
-            label = "Adjust Contrast"
-        case "frost":
-            next.glassFrost = frac
-            label = "Adjust Frost"
-        default:
-            return
+    private static func applying(_ slider: SliderBehavior, to state: InspectorState) -> InspectorState {
+        var next = state
+        switch slider.id {
+        case "exposure": next.exposure = slider.value
+        case "contrast": next.contrast = slider.value
+        default: next.glassFrost = slider.value
         }
-        history.record(next, label: label, coalesceKey: "slider.\(key)", timestamp: timestamp)
+        return next
+    }
+
+    private static func undoLabel(for key: String) -> String {
+        switch key {
+        case "exposure": return "Adjust Exposure"
+        case "contrast": return "Adjust Contrast"
+        default: return "Adjust Frost"
+        }
     }
 
     public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?) {
@@ -166,16 +200,13 @@ public final class SplitView {
                 let vw = ctx.atlas.measureWidth(text: valStr, role: .monoMedium, sizePt: 11)
                 ctx.drawText(valStr, xPt: Float(lead.maxX - 14 - vw), yPt: Float(y), role: .monoMedium, sizePt: 11, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
 
-                let track = CGRect(x: lead.minX + 14, y: y + 14, width: max(20, lead.width - 28), height: 18)
-                sliderRects[item.key] = track
-                let sliderID = "inspector_slider_\(item.key)"
-                _ = MacOSControls.drawSlider(
+                sliderRects[item.key] = MacOSControls.drawSlider(
                     into: ctx,
-                    id: sliderID,
-                    rectPt: track,
+                    id: "inspector_slider_\(item.key)",
+                    rectPt: CGRect(x: lead.minX + 14, y: y + 14, width: max(20, lead.width - 28), height: 18),
                     value: item.value,
                     label: item.title,
-                    isDragging: draggingSliderKey == item.key,
+                    isDragging: activeSlider?.id == item.key,
                     state: controlState,
                     clipPt: lead,
                     layer: .baseChrome,
