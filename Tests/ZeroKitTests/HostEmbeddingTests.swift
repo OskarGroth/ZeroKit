@@ -315,6 +315,16 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertNil(canvas.focusedElementID, "Non-focusable canvas must ignore setKeyboardFocus(to:)")
         canvas.performAccessibilityPress(regionID: "btn.demo", centerPt: CGPoint(x: 50, y: 36))
         XCTAssertNil(canvas.focusedElementID, "Non-focusable canvas must not assign focus on accessibility press")
+        var postedFocusNotifications = 0
+        canvas.axBridge.onNotificationPosted = { notification, _ in
+            if notification == .focusedUIElementChanged {
+                postedFocusNotifications += 1
+            }
+        }
+        canvas.focusedElementID = "btn.demo"
+        XCTAssertNil(canvas.focusedElementID, "Direct focusedElementID writes must be rejected when isKeyboardFocusable == false")
+        XCTAssertEqual(postedFocusNotifications, 0, "Rejected focusedElementID write must not emit AX focus notifications")
+        canvas.axBridge.onNotificationPosted = nil
         if let click = NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: canvas.convert(CGPoint(x: 50, y: 36), to: nil),
@@ -582,6 +592,25 @@ final class HostEmbeddingTests: XCTestCase {
         let singleScene = snapCtx.finishScene()
         XCTAssertNotNil(canvas.compositor.encodeOffscreenTexture(scene: singleScene, widthPx: 200, heightPx: 120, waitUntilCompleted: true))
         XCTAssertNil(canvas.compositor.snapshotSceneTexture(), "Single-pass encodeOffscreenTexture after multipass must invalidate stale snapshotSceneTexture()")
+
+        // Reentrant headless capture & idle reclaim triggered from a render hook during encoding must be safely guarded
+        var reentrantCaptureSucceeded = false
+        var hookInvoked = false
+        canvas.compositor.renderHooks.background = { [weak canvas] _ in
+            hookInvoked = true
+            if let canvas {
+                canvas.compositor.enterIdleMemoryReclaim()
+                if canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: false) != nil {
+                    reentrantCaptureSucceeded = true
+                }
+            }
+            return 0
+        }
+        let guardedTex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: true))
+        canvas.compositor.renderHooks.background = nil
+        XCTAssertTrue(hookInvoked)
+        XCTAssertFalse(reentrantCaptureSucceeded, "Reentrant captureHeadlessTexture inside a render hook must return nil")
+        XCTAssertEqual(guardedTex.width, 200)
     }
 
     // 8. Mode 1 drawsOuterBevel: false suppresses 0.5pt outer dark bevel outside rect while preserving interior glass

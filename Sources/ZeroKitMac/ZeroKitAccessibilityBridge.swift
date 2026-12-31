@@ -387,7 +387,7 @@ public final class ZeroKitAccessibilityBridge {
         let sig = hasher.finalize()
 
         let layoutChanged = (lastLayoutSignature != nil && lastLayoutSignature != sig)
-        let currentFocus = host.focusedElementID
+        let currentFocus = host.isKeyboardFocusable ? host.focusedElementID : nil
         let focusChanged = (currentFocus != lastFocusedElementID)
 
         var nextValues: [String: String] = [:]

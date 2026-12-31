@@ -25,12 +25,10 @@ Concise rules for coding agents contributing to the ZeroKit repository. Keep the
 
 Run these inside your worktree before pushing:
 
-1. **Always:** `swift run zerokit lint` exits `0` (silent when clean) and `swift test` passes with **0 failures and 0 new warnings**.
+1. **Always:** `swift run zerokit lint` exits `0` (silent when clean), `swift run zerokit doctor` passes (verifying GPU/tooling and `.metallib` sync), and `swift test` passes with **0 failures and 0 new warnings**.
 2. **Whenever `ZeroKitCore`, `ZeroKitIOS`, `ZeroKitUI`, or `Examples/iOSShowcase` changed:**
    `./Scripts/build-ios-sim.sh --no-launch` passes with 0 errors (enforces zero AppKit/UIKit/SwiftUI leakage into pure modules).
-3. **Whenever shaders (`.swift` MSL sources), components, or blocks changed:**
-   `swift run zerokit doctor` passes (and precompiled `.metallib` blobs stay in sync).
-4. **Clean diff check (`git status --short`):** Never commit local-only artifacts (`Docs/Media/*.mp4`, `*.app`, `*.xcarchive`, temporary screenshots/logs).
+3. **Clean diff check (`git status --short`):** Never commit local-only artifacts (`Docs/Media/*.mp4`, `*.app`, `*.xcarchive`, temporary screenshots/logs).
 
 ---
 

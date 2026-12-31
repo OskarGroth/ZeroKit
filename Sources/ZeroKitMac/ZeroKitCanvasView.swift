@@ -429,6 +429,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     public var focusedElementID: String? {
         didSet {
+            if !isKeyboardFocusable, focusedElementID != nil {
+                focusedElementID = nil
+                return
+            }
             if focusedElementID != oldValue {
                 controller?.handleAccessibilityFocusChanged(to: focusedElementID)
                 axBridge.notifyFocusChanged()
@@ -2348,7 +2352,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pixelFormat: MTLPixelFormat? = nil,
         waitUntilCompleted: Bool = false
     ) -> MTLTexture? {
-        guard let ctrl = controller else { return nil }
+        guard let ctrl = controller, !compositor.isEncodingFrameGraph else { return nil }
         let rawScale = scaleOverride ?? currentBackingScale()
         guard rawScale.isFinite, rawScale > 0 else { return nil }
         let scale = max(1.0, min(8.0, rawScale))

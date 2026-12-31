@@ -83,6 +83,7 @@ public final class Compositor {
     private var activeInFlightSubmissions: Int = 0
     private var pendingIdleReclaim: Bool = false
     private var idleReclaimGeneration: UInt64 = 0
+    public private(set) var isEncodingFrameGraph: Bool = false
 
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
@@ -254,7 +255,9 @@ public final class Compositor {
     /// `commandQueue` (immediately safe to sample on the same compositor/queue without a CPU stall).
     /// Returns `nil` defensively if `scene.releaseGeometryStorage()` was already called or if `GlyphAtlas` was reset since `scene` was built.
     public func snapshotSceneTexture(from scene: RenderScene) -> MTLTexture? {
-        guard !resources.isGPUWorkSuspended else { return nil }
+        guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else { return nil }
+        isEncodingFrameGraph = true
+        defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry,
               scene.atlasGeneration == atlas.generation else {
@@ -278,6 +281,13 @@ public final class Compositor {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
             return nil
+        }
+        beginInFlightSubmission()
+        var handedOffInFlightToCompletion = false
+        defer {
+            if !handedOffInFlightToCompletion {
+                endInFlightSubmission()
+            }
         }
         let slot = ringSlot
         guard let staging = uploadBuffers(scene: scene, slot: slot) else {
@@ -352,7 +362,6 @@ public final class Compositor {
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
-        beginInFlightSubmission()
         cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
@@ -361,9 +370,9 @@ public final class Compositor {
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
             sem.signal()
-            endInFlightSubmission()
             return nil
         }
+        handedOffInFlightToCompletion = true
         ringSlot = (ringSlot + 1) % 3
         cmdBuf.waitUntilScheduled()
         return dst
@@ -578,6 +587,13 @@ public final class Compositor {
         expectedVsyncMs: Double = 8.333,
         isIdleFinalFrame: Bool = false
     ) -> PerfMetrics {
+        guard !isEncodingFrameGraph else {
+            var skipped = lastMetrics
+            skipped.wasSubmitted = false
+            return skipped
+        }
+        isEncodingFrameGraph = true
+        defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             var skipped = lastMetrics
@@ -596,6 +612,13 @@ public final class Compositor {
             var skipped = lastMetrics
             skipped.wasSubmitted = false
             return skipped
+        }
+        beginInFlightSubmission()
+        var handedOffInFlightToCompletion = false
+        defer {
+            if !handedOffInFlightToCompletion {
+                endInFlightSubmission()
+            }
         }
         let slot = ringSlot
 
@@ -641,9 +664,6 @@ public final class Compositor {
         let prevSceneTexPopulated = _sceneTexPopulatedInLastFrame
         _lastMetrics.submissionID = timingSlot.generation
         _sceneTexPopulatedInLastFrame = graph.populatedSceneTex
-        activeInFlightSubmissions += 1
-        pendingIdleReclaim = false
-        idleReclaimGeneration &+= 1
         metricsLock.unlock()
 
         cmdBuf.addCompletedHandler { [weak self] cb in
@@ -712,7 +732,6 @@ public final class Compositor {
             }
             metricsLock.unlock()
             sem.signal()
-            endInFlightSubmission()
             return PerfMetrics(
                 submissionID: prevSubmissionID,
                 cpuEncodeMs: (CACurrentMediaTime() - t0) * 1000.0,
@@ -727,6 +746,7 @@ public final class Compositor {
                 idlePurgeCount: idlePurgeCount
             )
         }
+        handedOffInFlightToCompletion = true
         ringSlot = (ringSlot + 1) % 3
 
         let cpuMs = (CACurrentMediaTime() - t0) * 1000.0
@@ -784,9 +804,11 @@ public final class Compositor {
         waitUntilCompleted: Bool = true,
         isolateFromLiveCanvas: Bool = false
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
-        guard !resources.isGPUWorkSuspended else { return nil }
+        guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else { return nil }
         guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
         guard widthPx >= 1, heightPx >= 1, widthPx <= 16384, heightPx <= 16384 else { return nil }
+        isEncodingFrameGraph = true
+        defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else { return nil }
         let waitResult = waitUntilCompleted
@@ -808,6 +830,14 @@ public final class Compositor {
               let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
             return nil
+        }
+
+        beginInFlightSubmission()
+        var handedOffInFlightToCompletion = false
+        defer {
+            if !handedOffInFlightToCompletion {
+                endInFlightSubmission()
+            }
         }
 
         // Always invalidate Pass 0 snapshot validity before offscreen encoding so a single-pass
@@ -835,7 +865,6 @@ public final class Compositor {
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
-        beginInFlightSubmission()
         cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
@@ -846,9 +875,9 @@ public final class Compositor {
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
             sem.signal()
-            endInFlightSubmission()
             return nil
         }
+        handedOffInFlightToCompletion = true
         ringSlot = (ringSlot + 1) % 3
         if !waitUntilCompleted {
             lastObservedAtlasUploadCount = atlas.uploadCount
@@ -872,9 +901,11 @@ public final class Compositor {
 
     /// Headless deterministic offscreen render returning a 2x Retina Display P3 `CGImage` + exact GPU timing.
     public func encodeOffscreen(scene: RenderScene) throws -> (image: CGImage, metrics: PerfMetrics) {
-        guard !resources.isGPUWorkSuspended else {
+        guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        isEncodingFrameGraph = true
+        defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
@@ -911,6 +942,9 @@ public final class Compositor {
             throw CompositorError.failedToCreateOffscreenTarget
         }
         defer { inflightSemaphore.signal() }
+
+        beginInFlightSubmission()
+        defer { endInFlightSubmission() }
 
         let slot = ringSlot
         let t0 = CACurrentMediaTime()
@@ -1006,9 +1040,11 @@ public final class Compositor {
     /// Renders `scene` into an offscreen `.rgba16Float` half-float target and reads back linear/extended
     /// `Float` RGBA channels (`4 * width * height`), enabling exact verification of HDR/EDR values `> 1.0`.
     public func encodeOffscreenHalfFloat(scene: RenderScene) throws -> (rgbaFloat: [Float], width: Int, height: Int, metrics: PerfMetrics) {
-        guard !resources.isGPUWorkSuspended else {
+        guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
+        isEncodingFrameGraph = true
+        defer { isEncodingFrameGraph = false }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else {
             throw CompositorError.failedToCreateOffscreenTarget
@@ -1038,6 +1074,8 @@ public final class Compositor {
         guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             throw CompositorError.failedToCreateCommandQueue
         }
+        beginInFlightSubmission()
+        defer { endInFlightSubmission() }
         let slot = ringSlot
 
         sceneTexPopulatedInLastFrame = false

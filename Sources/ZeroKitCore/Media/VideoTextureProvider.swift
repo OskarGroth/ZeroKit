@@ -72,6 +72,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
         var isPausedByOffscreen: Bool = false
         private var wantsPlayback: Bool = false
         private var needsRewindOnResume: Bool = false
+        private var isRewindSeekInFlight: Bool = false
         private var seekGeneration: UInt64 = 0
 
         var isFailed: Bool {
@@ -174,17 +175,16 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         private func rewindAndResumeIfIntended(to target: CMTime) {
             needsRewindOnResume = false
+            isRewindSeekInFlight = true
             seekGeneration &+= 1
             let expectedGen = seekGeneration
             player.seek(to: target) { [weak self] finished in
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.seekGeneration == expectedGen else { return }
-                    guard finished else {
-                        if self.ownsPlayback && self.wantsPlayback && !self.isFailed {
-                            self.needsRewindOnResume = true
-                        }
-                        return
-                    }
+                    self.isRewindSeekInFlight = false
+                    // If `finished == false` while `seekGeneration` still matches, a caller-initiated seek
+                    // superseded this loop rewind — do not set `needsRewindOnResume` and overwrite their position.
+                    guard finished else { return }
                     guard self.ownsPlayback,
                           self.wantsPlayback,
                           !self.isPausedByVisibility,
@@ -276,6 +276,12 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if !isPausedByVisibility && !isPausedByOffscreen {
                 wantsPlayback = (player.timeControlStatus != .paused)
             }
+            if isRewindSeekInFlight {
+                isRewindSeekInFlight = false
+                if wantsPlayback && !isFailed {
+                    needsRewindOnResume = true
+                }
+            }
             seekGeneration &+= 1
             player.pause()
         }
@@ -290,6 +296,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if clearPlaybackIntent {
                 wantsPlayback = false
             }
+            isRewindSeekInFlight = false
             seekGeneration &+= 1
             player.pause()
         }
@@ -297,6 +304,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
         func stop() {
             wantsPlayback = false
             needsRewindOnResume = false
+            isRewindSeekInFlight = false
             seekGeneration &+= 1
             if let obs = endObserver {
                 NotificationCenter.default.removeObserver(obs)
