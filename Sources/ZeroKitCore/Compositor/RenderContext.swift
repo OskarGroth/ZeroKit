@@ -324,6 +324,8 @@ public final class RenderContext {
     /// Active scoped opacity multiplier set by `withOpacity(_:_:)` (multiplied into every emitted UI, card, text, and symbol draw call).
     public private(set) var activeOpacity: Float = 1.0
 
+    internal private(set) var needsSharpSceneTexture: Bool = false
+
     internal func appendUI(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer) {
         var finalInst = inst
         if activeOpacity < 0.9999 {
@@ -331,6 +333,15 @@ public final class RenderContext {
             if finalInst.params0.w <= 0.002 { return }
         }
         let idx = layer.rawValue
+        if idx >= RenderLayer.glassChrome.rawValue {
+            let mode = finalInst.params0.z
+            if (mode > 3.5 && mode < 4.5)
+                || (mode > 6.5 && mode < 7.5)
+                || (mode > 8.5 && mode < 10.5)
+                || (mode > 11.5 && finalInst.params1.x < 2.0) {
+                needsSharpSceneTexture = true
+            }
+        }
         layerUI[idx].append(finalInst)
         layerUIVibrancy[idx].append(vibrancy)
     }
@@ -527,6 +538,7 @@ public final class RenderContext {
         self.externalGlassBackdropOffsetPx = .zero
         self.externalGlassBackdropOpaqueFallbackRGB = .zero
         self.requiresOffscreenSceneTexture = false
+        self.needsSharpSceneTexture = false
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
         let resolvedPalette = theme.resolvePalette(
@@ -1322,6 +1334,7 @@ public final class RenderContext {
             externalGlassBackdropOffsetPx: externalGlassBackdropOffsetPx,
             externalGlassBackdropOpaqueFallbackRGB: externalGlassBackdropOpaqueFallbackRGB,
             requiresOffscreenSceneTexture: requiresOffscreenSceneTexture,
+            needsSharpSceneTexture: needsSharpSceneTexture,
             atlasGeneration: atlas.generation,
             userPayload: userPayload,
             retainedFrameRefs: retainedFrameRefs,

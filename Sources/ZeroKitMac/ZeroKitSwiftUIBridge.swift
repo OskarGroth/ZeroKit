@@ -23,6 +23,8 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
     public func makeNSView(context: Context) -> NSView {
         do {
             let view = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            // Embedded SwiftUI views should not mutate the hosting SwiftUI NSWindow by default.
+            view.managesWindowAppearance = false
             view.controller = controller
             view.isLightMode = isLightMode
             onCanvasReady?(view)

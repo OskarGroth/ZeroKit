@@ -571,7 +571,8 @@ fragment float4 auroraBackgroundFragment(
     return float4(rgb, 1.0);
 }
 
-// 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (zero aliasing)
+// 4-tap bilinear 4x4 box-average downsample from full-res sceneTex into 0.25x mip 0 (u.offset > 0),
+// or 1-tap crisp full-resolution external-backdrop copy into canvas-aligned sceneTex (u.offset <= 0).
 
 fragment float4 appleBlurCopyFragment(
     FullscreenOut in [[stage_in]],
@@ -580,15 +581,22 @@ fragment float4 appleBlurCopyFragment(
 ) {
     constexpr sampler s(address::clamp_to_edge, filter::linear);
     float2 scaleUV = (u.uvScale.x > 1e-4 && u.uvScale.y > 1e-4) ? u.uvScale : float2(1.0);
-    float2 lo = u.uvOrigin + u.texelSize * 0.5;
-    float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
     float2 uv = u.uvOrigin + in.uv * scaleUV;
-    float2 d = u.texelSize;
-    float4 s0 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)));
-    float4 s1 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)));
-    float4 s2 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)));
-    float4 s3 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi)));
-    float4 clean = zkSanitize4(0.25 * (s0 + s1 + s2 + s3));
+    float4 clean;
+    if (u.offset <= 0.001) {
+        float2 lo = u.texelSize * 0.5;
+        float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
+        clean = zkSanitize4(srcTex.sample(s, clamp(uv, lo, hi)));
+    } else {
+        float2 lo = max(float2(0.0), u.uvOrigin) + u.texelSize * 0.5;
+        float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
+        float2 d = u.texelSize * u.offset;
+        float4 s0 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)));
+        float4 s1 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)));
+        float4 s2 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)));
+        float4 s3 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi)));
+        clean = zkSanitize4(0.25 * (s0 + s1 + s2 + s3));
+    }
     if (u.opaqueBgRGB.a > 0.5) {
         float a = saturate(clean.a);
         return float4(clean.rgb + (1.0 - a) * u.opaqueBgRGB.rgb, 1.0);

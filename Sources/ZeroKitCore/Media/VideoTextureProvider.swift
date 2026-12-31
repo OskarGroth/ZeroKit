@@ -62,6 +62,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
         private var externalItem: AVPlayerItem?
         private var outputsByItem: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
         private var attachedItems: [ObjectIdentifier: WeakItemBox] = [:]
+        private nonisolated(unsafe) var endObserver: NSObjectProtocol?
         var latestY: CVMetalTexture?
         var latestCbCr: CVMetalTexture?
         var latestWidth: Int = 0
@@ -80,10 +81,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         var isActivelyPlaying: Bool {
             guard !isPausedByVisibility && !isPausedByOffscreen && !isFailed else { return false }
-            if !ownsPlayback || !isLooping {
-                return player.timeControlStatus != .paused
-            }
-            return true
+            return player.timeControlStatus != .paused
         }
 
         private static let pixelBufferAttributes: [String: Any] = [
@@ -97,8 +95,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
             self.isLooping = loop
             self.isMuted = isMuted
             self.suppressesPlayerRendering = true
+            let isRemote = !url.isFileURL
             let templateItem = AVPlayerItem(url: url)
-            if loop {
+            if loop && !isRemote {
+                // Local file URLs use AVQueuePlayer + AVPlayerLooper for true gapless looping.
                 let queuePlayer = AVQueuePlayer()
                 queuePlayer.isMuted = isMuted
                 queuePlayer.actionAtItemEnd = .advance
@@ -113,14 +113,44 @@ public final class VideoTextureProvider: @unchecked Sendable {
                     _ = ensureOutput(for: current)
                 }
             } else {
+                // Remote/HLS streams (and non-looping items) use a single AVPlayer; AVPlayerLooper
+                // clones items and stalls/fails on HLS/network streams.
                 let singlePlayer = AVPlayer(playerItem: templateItem)
                 singlePlayer.isMuted = isMuted
-                singlePlayer.actionAtItemEnd = .pause
-                singlePlayer.automaticallyWaitsToMinimizeStalling = false
+                singlePlayer.actionAtItemEnd = loop ? .none : .pause
+                singlePlayer.automaticallyWaitsToMinimizeStalling = isRemote
                 self.looper = nil
                 self.player = singlePlayer
                 self.externalItem = templateItem
                 _ = ensureOutput(for: templateItem)
+                if loop {
+                    self.endObserver = NotificationCenter.default.addObserver(
+                        forName: .AVPlayerItemDidPlayToEndTime,
+                        object: templateItem,
+                        queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self,
+                                  self.ownsPlayback,
+                                  !self.isPausedByVisibility,
+                                  !self.isPausedByOffscreen,
+                                  !self.isFailed else { return }
+                            self.player.seek(to: .zero) { [weak self] finished in
+                                guard finished else { return }
+                                DispatchQueue.main.async { [weak self] in
+                                    self?.play()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        deinit {
+            if let obs = endObserver {
+                NotificationCenter.default.removeObserver(obs)
+                endObserver = nil
             }
         }
 
@@ -186,6 +216,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
         }
 
         func stop() {
+            if let obs = endObserver {
+                NotificationCenter.default.removeObserver(obs)
+                endObserver = nil
+            }
             if ownsPlayback {
                 player.pause()
             }
@@ -306,11 +340,9 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
                 return true
             }
-            if !slot.ownsPlayback {
-                let curTime = slot.player.currentTime()
-                if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
-                    return true
-                }
+            let curTime = slot.player.currentTime()
+            if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
+                return true
             }
             if slot.latestY == nil && slot.isActivelyPlaying {
                 return true
@@ -422,9 +454,9 @@ public final class VideoTextureProvider: @unchecked Sendable {
             var fetchedBuffer: CVPixelBuffer? = nil
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
                 fetchedBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
-            } else if !slot.ownsPlayback {
-                // Fallback for paused external players (exact seek, frame-step, initial preroll) where
-                // `itemTime(forHostTime:)` may lag or report no new buffer while `player.currentTime()` has one.
+            } else {
+                // Fallback for prerolled/buffering owned players and paused external players (exact seek,
+                // frame-step) where `itemTime(forHostTime:)` may lag while `player.currentTime()` has a frame.
                 let curTime = slot.player.currentTime()
                 if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
                     fetchedBuffer = output.copyPixelBuffer(forItemTime: curTime, itemTimeForDisplay: nil)

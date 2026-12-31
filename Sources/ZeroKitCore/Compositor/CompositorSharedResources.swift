@@ -938,6 +938,11 @@ public final class CompositorSharedResources {
     public var appleBlurCopyPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: .rgba16Float)
     }
+    public func appleBlurCopyPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
+        pixelFormat == .rgba16Float
+            ? appleBlurCopyPipeline
+            : cachedFormatPipeline(key: "appleBlurCopy", vertex: "fullscreenVertex", fragment: "appleBlurCopyFragment", blending: false, pixelFormat: pixelFormat)
+    }
     public var appleBlurDownsamplePipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "appleBlurDownsample", vertex: "fullscreenVertex", fragment: "appleBlurDownsampleFragment", blending: false, pixelFormat: .rgba16Float)
     }

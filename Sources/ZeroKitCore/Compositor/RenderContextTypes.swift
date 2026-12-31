@@ -1436,6 +1436,7 @@ public struct RenderScene {
     public let externalGlassBackdropOffsetPx: SIMD2<Float>
     public let externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float>
     public let requiresOffscreenSceneTexture: Bool
+    public let needsSharpSceneTexture: Bool
     public let atlasGeneration: UInt64
     public private(set) var userPayload: AnyObject?
     public private(set) var retainedFrameRefs: [AnyObject]
