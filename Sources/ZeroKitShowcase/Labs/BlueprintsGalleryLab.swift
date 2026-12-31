@@ -9,7 +9,7 @@ import simd
 
 /// Interactive `shadcn/ui`-style Blueprints Gallery tab inside `ZeroKitShowcase`.
 ///
-/// Lets users and agents live-interact with 6 flagship pure-`ZeroKitCore` copy-and-own blueprints,
+/// Lets users and agents live-interact with pure-`ZeroKitCore` copy-and-own blueprints,
 /// switch `Theme` presets across the entire app, toggle the live `InspectorOverlay` (`⌥⌘I`),
 /// and copy the exact `swift run zerokit add <slug>` CLI command to the clipboard in one click.
 @MainActor
@@ -27,6 +27,7 @@ public final class BlueprintsGalleryLab {
         case materials = "material-studio"
         case stamps = "stamp-studio"
         case splitInspector = "split-inspector"
+        case behaviorsProof = "behaviors-proof"
         case settings = "settings"
         case dataTable = "data-table"
         case charts = "trading-chart"
@@ -39,7 +40,7 @@ public final class BlueprintsGalleryLab {
         public var section: Section {
             switch self {
             case .controls: return .controls
-            case .components, .formControls, .materials, .stamps, .splitInspector: return .components
+            case .components, .formControls, .materials, .stamps, .splitInspector, .behaviorsProof: return .components
             case .settings, .dataTable, .charts, .kanban, .diffViewer, .terminal, .editor, .nodeGraph: return .blocks
             }
         }
@@ -59,6 +60,7 @@ public final class BlueprintsGalleryLab {
             case .editor: return "100k Editor"
             case .nodeGraph: return "Node Graph"
             case .splitInspector: return "Split Inspector"
+            case .behaviorsProof: return "Behaviors & Skins"
             case .formControls: return "Form Controls"
             }
         }
@@ -78,6 +80,7 @@ public final class BlueprintsGalleryLab {
             case .editor: return "Editor"
             case .nodeGraph: return "Nodes"
             case .splitInspector: return "Split"
+            case .behaviorsProof: return "Skins"
             case .formControls: return "Forms"
             }
         }
@@ -90,6 +93,7 @@ public final class BlueprintsGalleryLab {
             case .materials: return "sparkles.rectangle.stack"
             case .stamps: return "seal.fill"
             case .splitInspector: return "sidebar.left"
+            case .behaviorsProof: return "rectangle.split.3x1"
             case .settings: return "gearshape"
             case .dataTable: return "tablecells"
             case .charts: return "chart.xyaxis.line"
@@ -115,7 +119,12 @@ public final class BlueprintsGalleryLab {
     /// Matches `stageRect.minX + stageRect.width * 0.5` (`12 + 208 + 12 + (W - 244)/2 = W/2 + 110`).
     public static let controlsSwiftUISplitCenterOffsetPt: CGFloat = 110
 
-    public var active: ActiveBlueprint = .components
+    public var active: ActiveBlueprint = .components {
+        didSet {
+            // However the switch happened, returning later must not find a stranded drag.
+            if active != oldValue { cancelActiveGestures() }
+        }
+    }
     public weak var controlsLab: MacOSControlsLab? = nil
     public let components = ComponentsGalleryBlueprint()
     public let materials = MaterialStudioBlueprint()
@@ -131,6 +140,7 @@ public final class BlueprintsGalleryLab {
     public let nodeGraph = InfiniteCanvasNodeGraphBlueprint()
     public let splitInspector = SplitView()
     public let formControls = FormControlsBlueprint()
+    public let behaviorsProof = BehaviorsSkinProofBlueprint()
 
     public var sidebarScroll = ScrollAxisState()
     private var lastSidebarRect: CGRect = .zero
@@ -207,6 +217,8 @@ public final class BlueprintsGalleryLab {
             if splitInspector.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         case .formControls:
             if formControls.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
+        case .behaviorsProof:
+            if behaviorsProof.step(dt: dt, reduceMotion: reduceMotion) { anim = true }
         }
         return anim
     }
@@ -364,7 +376,7 @@ public final class BlueprintsGalleryLab {
         case .nodeGraph:
             nodeGraph.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID)
         case .splitInspector:
-            splitInspector.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID)
+            splitInspector.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         case .formControls:
             let cardW = min(460, max(280, stageRect.width))
             let cardRect = CGRect(
@@ -374,6 +386,8 @@ public final class BlueprintsGalleryLab {
                 height: max(120, stageRect.height)
             )
             formControls.draw(into: ctx, boundsPt: cardRect, hoveredID: hoveredID, focusedID: focusedID)
+        case .behaviorsProof:
+            behaviorsProof.draw(into: ctx, boundsPt: stageRect, hoveredID: hoveredID, focusedID: focusedID)
         }
     }
 
@@ -405,7 +419,6 @@ public final class BlueprintsGalleryLab {
                     controlsLab?.focusedFieldID = nil
                     controlsLab?.isPopUpMenuOpen = false
                 }
-                cancelActiveGestures()
                 active = bp
                 onActiveChanged?()
                 return true
@@ -434,6 +447,8 @@ public final class BlueprintsGalleryLab {
             return kanban.handleAction(id: id)
         case .formControls:
             return formControls.handleAction(id: id)
+        case .behaviorsProof:
+            return behaviorsProof.handleAction(id: id, modifiers: modifiers)
         case .editor, .nodeGraph, .splitInspector:
             return false
         }
@@ -470,6 +485,8 @@ public final class BlueprintsGalleryLab {
             return splitInspector.handlePointerDown(at: pointPt, clickCount: clickCount)
         case .formControls:
             return formControls.handlePointerDown(at: pointPt)
+        case .behaviorsProof:
+            return behaviorsProof.handlePointerDown(at: pointPt)
         }
     }
 
@@ -489,6 +506,7 @@ public final class BlueprintsGalleryLab {
         case .nodeGraph: nodeGraph.handlePointerDrag(to: pointPt)
         case .splitInspector: splitInspector.handlePointerDrag(to: pointPt)
         case .formControls: formControls.handlePointerDrag(to: pointPt)
+        case .behaviorsProof: behaviorsProof.handlePointerDrag(to: pointPt)
         }
     }
 
@@ -508,6 +526,7 @@ public final class BlueprintsGalleryLab {
         case .nodeGraph: nodeGraph.handlePointerUp()
         case .splitInspector: splitInspector.handlePointerUp()
         case .formControls: formControls.handlePointerUp()
+        case .behaviorsProof: behaviorsProof.handlePointerUp()
         }
     }
 
@@ -523,8 +542,10 @@ public final class BlueprintsGalleryLab {
         case .kanban: return kanban.cancelLiveDrag()
         case .splitInspector: return splitInspector.cancelLiveDrag()
         case .formControls: return formControls.cancelLiveDrag()
+        case .behaviorsProof: return behaviorsProof.cancelLiveDrag()
+        case .dataTable: return dataTable.cancelLiveDrag()
         case .nodeGraph: return nodeGraph.selection.isMarqueeActive && nodeGraph.handleKeyDown(KeyEvent(keyCode: 53))
-        case .charts, .diffViewer, .terminal, .dataTable, .editor: return false
+        case .charts, .diffViewer, .terminal, .editor: return false
         }
     }
 
@@ -535,13 +556,17 @@ public final class BlueprintsGalleryLab {
         stamps.handlePointerUp(cancelled: true)
         tradingChart.handlePointerUp()
         _ = diffViewer.handlePointerUp()
-        dataTable.handlePointerUp()
+        dataTable.handlePointerUp(cancelled: true)
         settings.handlePointerUp(cancelled: true)
         kanban.cancelDrag()
         editor.handlePointerUp()
+        if nodeGraph.selection.isMarqueeActive {
+            _ = nodeGraph.handleKeyDown(KeyEvent(keyCode: 53))
+        }
         nodeGraph.handlePointerUp()
         splitInspector.handlePointerUp(cancelled: true)
         formControls.handlePointerUp(cancelled: true)
+        behaviorsProof.handlePointerUp(cancelled: true)
     }
 
     public func handleVerticalScroll(
@@ -602,6 +627,8 @@ public final class BlueprintsGalleryLab {
             break
         case .formControls:
             formControls.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
+        case .behaviorsProof:
+            behaviorsProof.scrollY.applyScrollInput(delta: deltaY, phase: effPhase, momentumPhase: effMom)
         }
     }
 
@@ -649,6 +676,15 @@ public final class BlueprintsGalleryLab {
         }
         if active == .formControls {
             return formControls.handleSliderStep(id: actionID, delta: delta)
+        }
+        if active == .behaviorsProof {
+            return behaviorsProof.handleSliderStep(id: actionID, delta: delta)
+        }
+        if active == .dataTable {
+            return dataTable.handleSliderStep(id: actionID, delta: delta)
+        }
+        if active == .splitInspector {
+            return splitInspector.handleSliderStep(id: actionID, delta: delta)
         }
         return false
     }
@@ -699,7 +735,7 @@ public final class BlueprintsGalleryLab {
                 characters: event.characters,
                 command: event.modifiers.contains(.command)
             )
-        case .dataTable: return dataTable.handleKeyDown(event)
+        case .dataTable: return dataTable.handleKeyDown(event, focusedID: focusedID)
         case .kanban: return kanban.handleKeyDown(event)
         case .editor:
             // Route Command edit/undo/clipboard chords directly; let ZeroKitCanvasView's NSTextInputClient
@@ -736,8 +772,9 @@ public final class BlueprintsGalleryLab {
             }
             return false
         case .nodeGraph: return nodeGraph.handleKeyDown(event)
-        case .splitInspector: return splitInspector.handleKeyDown(event)
+        case .splitInspector: return splitInspector.handleKeyDown(event, focusedID: focusedID)
         case .formControls: return formControls.handleKeyDown(event, focusedID: focusedID)
+        case .behaviorsProof: return behaviorsProof.handleKeyDown(event, focusedID: focusedID)
         case .settings: return settings.handleKeyDown(event)
         }
     }

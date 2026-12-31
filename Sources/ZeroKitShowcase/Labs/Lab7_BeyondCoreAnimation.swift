@@ -58,7 +58,11 @@ public final class BeyondCoreAnimationLab {
         let seed: Float
     }
 
-    public var mode: Mode = .metaballs
+    public var mode: Mode = .metaballs {
+        didSet {
+            if mode != oldValue { cancelLiveDrag() }
+        }
+    }
     public var reduceMotion: Bool = false
 
     public enum LiquidBackdrop: Int, CaseIterable, Sendable {
@@ -1659,9 +1663,6 @@ public final class BeyondCoreAnimationLab {
         if id.hasPrefix("lab7_mode_") {
             let raw = String(id.dropFirst("lab7_mode_".count))
             if let m = Mode(rawValue: raw) {
-                if mode == .springChoreography && m != .springChoreography {
-                    cancelActiveSwipeGesture()
-                }
                 mode = m
                 return true
             }
@@ -2000,6 +2001,19 @@ public final class BeyondCoreAnimationLab {
             return true
         }
         return false
+    }
+
+    /// Ends any live drag without the tap, dock, or swipe that a release would trigger.
+    public func cancelLiveDrag() {
+        if draggingBezierHandle != nil {
+            draggingBezierHandle = nil
+            bezierHistory.sealCoalescingBoundary()
+        }
+        vectorSplit.handlePointerUp(cancelled: true)
+        draggingLiquidOrbIndex = nil
+        isDraggingOrb = false
+        isDraggingFrostSlider = false
+        cancelActiveSwipeGesture()
     }
 
     public func handlePointerUp() {

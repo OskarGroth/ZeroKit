@@ -223,6 +223,8 @@ public final class ShowcaseController: ZeroKitPageController {
     public var activeTab: ShowcaseTab = .collectionGrid {
         didSet {
             if activeTab != oldValue {
+                // However the switch happened, returning later must not find a stranded drag.
+                cancelActiveGestures()
                 syncStampLidSensor()
             }
         }
@@ -468,6 +470,9 @@ public final class ShowcaseController: ZeroKitPageController {
             self.inspectorOverlay.isEnabled.toggle()
             self.lab15Blueprints.isInspectorEnabled = self.inspectorOverlay.isEnabled
             self.canvasView?.requestRender()
+        }
+        lab15Blueprints.behaviorsProof.onMoveFocus = { [weak self] id in
+            self?.canvasView?.setKeyboardFocus(to: id)
         }
         lab15Blueprints.onOpenAnchoredMenu = { [weak self] menu, anchorRect in
             guard let self else { return }
@@ -5112,8 +5117,15 @@ public final class ShowcaseController: ZeroKitPageController {
         isDraggingGlassCard = false
         activeScrollbarDrag = nil
         draggingEditorID = nil
-        lab7Motion.cancelActiveSwipeGesture()
+        isDraggingEraScrubber = false
+        lab3Markdown.handlePointerUp()
+        lab6Grid.handlePointerUp()
+        lab7Motion.cancelLiveDrag()
+        lab9Zipper.handlePointerUp()
+        lab10Living.handlePointerUp()
         lab12TimeMachine.cancelLiveDrag()
+        _ = lab12TimeMachine.handlePointerUp() // Ends window and era-scrubber drags, which have nothing to roll back
+        lab13Calendar.handlePointerUp()
         lab14Canvas.cancelPointerGesture()
         lab15Blueprints.cancelActiveGestures()
     }

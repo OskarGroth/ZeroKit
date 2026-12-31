@@ -567,6 +567,7 @@ struct ZeroKitCLI {
             - `SelectionModel<ID>`: click, `⌘`-toggle, `⇧`-range, 1D/2D arrows, 1D/2D marquee lasso + `cancelMarquee()`.
             - `UndoStack<State>`: bounded undo/redo with uptime coalescing and post-undo boundary sealing.
             - `SplitLayout`: horizontal/vertical draggable split pane with 120 Hz collapsible spring.
+            - `ResizeBehavior`: divider/column resize behind `SplitLayout`: limits, double-click reset, Escape rollback (all behaviors: `Docs/BEHAVIORS.md`).
             - `TextBuffer`: pure-ZeroKitCore UTF-16 piece-table large text buffer (O(1) zero-copy load, line index, O(pieces) undo/redo).
             - `ZeroKitTextFieldController` (macOS): reusable IME/CJK, secure Unicode masking, undo/redo, GlyphAtlas parity.
             - Accessibility: `announceForAccessibility(_:)`, `accessibilityCustomActions(for:)` (macOS & iOS), and macOS VoiceOver Custom Rotors (`ZeroKitAXRotorKind` / `accessibilityCustomRotors`).

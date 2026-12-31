@@ -248,7 +248,7 @@ extension ZeroKitCLI {
         "MasonryHeroLightboxBlueprint": ("masonry", "Variable-aspect masonry photo gallery with 120 Hz shared-element hero lightbox zoom.", ["MasonryLayout", "MorphGroup", "TexturePool"]),
         "NativeInspectorFormBlueprint": ("inspector", "Native macOS inspector panel with grouped sections, sliders, toggles, and segmented controls.", ["FlexLayout", "RenderContext", "ColorPalette"]),
         "StreamingList100kBlueprint": ("streaming-list", "100k-row variable-height virtualized streaming feed with zero-drift anchor lock.", ["VirtualListLayout", "ScrollAxisState", "RenderContext"]),
-        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "SelectionModel", "ShortcutRouter", "Theme"]),
+        "DataTableVirtualBlueprint": ("data-table", "Virtualized 100k-row multi-column sortable, resizable-column data table with sticky header & keyboard nav.", ["ScrollAxisState", "SelectionModel", "ResizeBehavior", "ShortcutRouter", "Theme"]),
         "SettingsWindowBlueprint": ("settings", "Native macOS Settings window with glass sidebar categories, grouped controls, and live Theme switcher.", ["Theme", "ScrollAxisState", "RenderContext"]),
         "KanbanBoardBlueprint": ("kanban", "Drag-and-drop multi-column Kanban board with live drop-slot preview, independent column scroll & undo/redo.", ["UndoStack", "ScrollAxisState", "ShortcutRouter", "Theme"]),
         "FormControlsBlueprint": ("form-controls", "Native macOS/iOS form controls & spring-animated DisclosureCard (toggles, slider, segmented picker, popup trigger, auto focus rings).", ["Spring1D", "OKLab", "Theme", "RenderContext"]),
@@ -257,6 +257,7 @@ extension ZeroKitCLI {
         "StampStudioBlueprint": ("stamp-studio", "Wet-ink & gyro-reactive metallic foil stamp book showcasing custom Metal ShaderEffect passes, 6 Apple-inspired commemorative stamps, capillary paper bleed, drying gloss, and Champagne/Rose/Silver/Holo foil shimmer.", ["ShaderEffect", "CompositorRenderHooks", "SliderBehavior", "CoreMotion Gyro"]),
         "TradingChartBlueprint": ("trading-chart", "100,000-candle real-time Metal trading chart with 2-level exact min/max mip decimation, GPU-instanced candles & volume, Mode 11 analytical EMA/Area overlays, pinch-zoom/pan, magnetic crosshair, and Liquid Glass OHLCV tooltip.", ["SeriesDecimator", "Spring1D", "Mode 11", "FontRegistry"]),
         "DiffViewerBlueprint": ("diff-viewer", "Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting, draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack.", ["DiffSyntaxHighlighter", "Mode 5 Bezier Ribbon", "Spring1D", "UndoStack"]),
+        "BehaviorsSkinProofBlueprint": ("behaviors-proof", "One set of headless behaviors driving three unrelated skins in sync (native Liquid Glass, Swiss editorial, studio hardware), with per-skin thumb geometry, Escape rollback, roving focus, and typeahead.", ["ToggleBehavior", "SliderBehavior", "ChoiceGroupBehavior", "SelectionModel", "TypeaheadState"]),
         "TerminalBlueprint": ("terminal", "Pure-Metal VT100 / xterm-256color / 24-bit TrueColor terminal emulator with bounded ring scrollback, coalesced GPU cell runs, OSC 133 command blocks, and interactive command prompt.", ["ZeroKitTerminalEmulator", "ScrollAxisState", "RenderContext"])
     ]
 
@@ -553,7 +554,7 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift"
             ].map { root.appendingPathComponent($0) }
-        case "FormControlsBlueprint", "NativeInspectorFormBlueprint":
+        case "FormControlsBlueprint", "NativeInspectorFormBlueprint", "BehaviorsSkinProofBlueprint":
             let root = repoRootURL()
             return [
                 "Sources/ZeroKitUI/Components/Controls/ControlStateStore.swift",
