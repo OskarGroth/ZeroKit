@@ -455,11 +455,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         didSet {
             if !isKeyboardFocusable {
                 focusIsKeyboardDriven = false
-                if focusedElementID != nil {
-                    focusedElementID = nil
-                }
+                discardIMEIfNeeded()
                 if window?.firstResponder === self {
                     window?.makeFirstResponder(nil)
+                }
+                if focusedElementID != nil {
+                    focusedElementID = nil
                 }
             }
         }
@@ -690,9 +691,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
            let snap = compositor.snapshotSceneTexture(from: scene) {
             return snap
         }
-        guard let ctrl = controller, bounds.width > 1, bounds.height > 1 else {
+        guard !isRenderingFrame, !compositor.isEncodingFrameGraph, let ctrl = controller, bounds.width > 1, bounds.height > 1 else {
             return nil
         }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -2262,6 +2265,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     /// Headless deterministic snapshot of the current controller at the current viewport & scale.
     public func captureHeadlessSnapshot(scaleOverride: Float? = nil, timeOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
+        guard !isRenderingFrame, !compositor.isEncodingFrameGraph else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
         let scale = scaleOverride ?? currentBackingScale()
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
         let now = CACurrentMediaTime()
@@ -2342,8 +2350,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return (img, scene, metrics)
     }
 
-    private var isCapturingHeadlessTexture: Bool = false
-
     /// Headless full-scene GPU-only offscreen render returning an `MTLTexture` without CPU readback.
     /// Builds a temporary `RenderScene` without mutating `lastScene`, `hitRegions`, or `sharedBackdropPublisher`.
     /// When `waitUntilCompleted` is `false` (default), returns a `.private` texture scheduled on `compositor.commandQueue`
@@ -2354,9 +2360,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pixelFormat: MTLPixelFormat? = nil,
         waitUntilCompleted: Bool = false
     ) -> MTLTexture? {
-        guard let ctrl = controller, !isCapturingHeadlessTexture, !compositor.isEncodingFrameGraph else { return nil }
-        isCapturingHeadlessTexture = true
-        defer { isCapturingHeadlessTexture = false }
+        guard let ctrl = controller, !isRenderingFrame, !compositor.isEncodingFrameGraph else { return nil }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
         let rawScale = scaleOverride ?? currentBackingScale()
         guard rawScale.isFinite, rawScale > 0 else { return nil }
         let scale = max(1.0, min(8.0, rawScale))

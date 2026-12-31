@@ -409,8 +409,11 @@ public final class Compositor {
             return
         }
         markOffscreenTargetsVolatileLocked()
+        resources.markCompositorIdle(self)
         metricsLock.unlock()
-        finishIdleMemoryReclaimEffects()
+        DispatchQueue.global(qos: .utility).async {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     private func markOffscreenTargetsVolatileLocked() {
@@ -422,13 +425,6 @@ public final class Compositor {
             offscreenTargetsVolatile = true
         }
         idlePurgeCount += 1
-    }
-
-    private func finishIdleMemoryReclaimEffects() {
-        resources.markCompositorIdle(self)
-        DispatchQueue.global(qos: .utility).async {
-            malloc_zone_pressure_relief(nil, 0)
-        }
     }
 
     /// Reclaims idle GPU & allocator memory ~1.5s after display-link pause:
@@ -446,8 +442,11 @@ public final class Compositor {
         pendingIdleReclaim = false
         idleReclaimGeneration &+= 1
         markOffscreenTargetsVolatileLocked()
+        resources.markCompositorIdle(self)
         metricsLock.unlock()
-        finishIdleMemoryReclaimEffects()
+        DispatchQueue.global(qos: .utility).async {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     /// Restores offscreen targets & atlas pages to `.nonVolatile` before encoding; automatically recovers if purged.
@@ -475,8 +474,8 @@ public final class Compositor {
                 targetsPurged = true
             }
         }
-        metricsLock.unlock()
         resources.markCompositorActive(self)
+        metricsLock.unlock()
         return targetsPurged
     }
 
@@ -513,6 +512,7 @@ public final class Compositor {
             if sPrev == .empty || gPrev == .empty {
                 releaseOffscreenTargetsLocked()
             }
+            resources.markCompositorActive(self)
         }
         metricsLock.unlock()
         activeOffscreenPx = (pxW, pxH)

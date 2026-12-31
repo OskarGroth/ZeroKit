@@ -180,11 +180,8 @@ public final class VideoTextureProvider: @unchecked Sendable {
             }
             if let snap = rewindSnapshotTime {
                 let cur = player.currentTime()
-                if cur.isValid && !cur.isIndefinite {
-                    let delta = abs(CMTimeGetSeconds(cur) - CMTimeGetSeconds(snap))
-                    if delta.isFinite && delta >= 0.05 {
-                        return true
-                    }
+                if cur.isValid && !cur.isIndefinite && CMTimeCompare(cur, snap) != 0 {
+                    return true
                 }
             }
             return false
