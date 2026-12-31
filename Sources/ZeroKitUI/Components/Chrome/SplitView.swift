@@ -27,12 +27,22 @@ public final class SplitView {
     /// Hit region of the divider: a focusable slider for Tab, the arrow keys, and VoiceOver.
     public static let dividerID = "inspector_split_divider"
 
+    public static func sliderID(for key: String) -> String { "inspector_slider_\(key)" }
+
+    private static func sliderKey(for id: String) -> String? {
+        let prefix = "inspector_slider_"
+        guard id.hasPrefix(prefix) else { return nil }
+        let key = String(id.dropFirst(prefix.count))
+        return (key == "exposure" || key == "contrast" || key == "frost") ? key : nil
+    }
+
     public var split = SplitLayout(axis: .horizontal, initialLeadingPt: 260, minLeadingPt: 180, maxLeadingPt: 420, minTrailingPt: 260)
     public var history = UndoStack(initial: InspectorState())
     public let shortcuts = ShortcutRouter()
     public let controlState = ControlStateStore()
 
     private var sliderRects: [String: CGRect] = [:]
+    private var lastLeadClipPt: CGRect = .zero
     /// Live slider drag. `history` stays untouched until the drag commits, so a cancel leaves no undo or redo trace.
     private var activeSlider: SliderBehavior?
     private var sliderTimestamp: Double?
@@ -99,19 +109,50 @@ public final class SplitView {
         return splitActive || ctrlActive
     }
 
-    /// Pass the host's `focusedID` so the arrow keys move a focused divider; Escape cancels a live drag either way.
+    /// Pass the host's `focusedID` so the arrow keys move a focused divider or inspector slider; Escape cancels a live drag either way.
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String? = nil, isEditingText: Bool = false) -> Bool {
         if split.handleKeyDown(event, isFocused: focusedID == Self.dividerID).handled { return true }
         if event.keyCode == 53, cancelLiveDrag() { return true }
+        if !split.isCollapsed,
+           activeSlider == nil,
+           !split.isDraggingDivider,
+           event.modifiers.isDisjoint(with: [.command, .control]),
+           let key = focusedID.flatMap(Self.sliderKey(for:)),
+           sliderRects[key] != nil {
+            let before = Self.value(of: key, in: history.current)
+            var slider = SliderBehavior(id: key, value: before)
+            if slider.handleKeyDown(event, isFocused: true) {
+                if slider.value != before {
+                    history.record(Self.applying(slider, to: history.current), label: Self.undoLabel(for: key))
+                    history.sealCoalescingBoundary()
+                }
+                return true
+            }
+        }
         return shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: isEditingText) != nil
     }
 
-    /// VoiceOver increment and decrement on the divider.
+    /// VoiceOver increment and decrement on the divider and inspector sliders.
     @discardableResult
     public func handleSliderStep(id: String, delta: Int) -> Bool {
-        guard id == Self.dividerID else { return false }
-        split.stepBy(delta)
+        if id == Self.dividerID {
+            split.stepBy(delta)
+            return true
+        }
+        guard !split.isCollapsed,
+              activeSlider == nil,
+              !split.isDraggingDivider,
+              let key = Self.sliderKey(for: id),
+              sliderRects[key] != nil else {
+            return false
+        }
+        let before = Self.value(of: key, in: history.current)
+        var slider = SliderBehavior(id: key, value: before)
+        if slider.stepBy(delta), slider.value != before {
+            history.record(Self.applying(slider, to: history.current), label: Self.undoLabel(for: key))
+            history.sealCoalescingBoundary()
+        }
         return true
     }
 
@@ -123,7 +164,7 @@ public final class SplitView {
         guard !split.isCollapsed else { return false }
         for (key, rect) in sliderRects {
             var slider = SliderBehavior(id: key, value: Self.value(of: key, in: history.current))
-            if slider.handlePointerDown(at: pointPt, trackRect: rect, hitPaddingX: 4) {
+            if slider.handlePointerDown(at: pointPt, trackRect: rect, viewportClip: lastLeadClipPt.isEmpty ? nil : lastLeadClipPt, hitPaddingX: 4) {
                 activeSlider = slider
                 sliderTimestamp = timestamp
                 return true
@@ -144,12 +185,12 @@ public final class SplitView {
         }
     }
 
-    /// Release records exactly one sealed undo step; `cancelled` restores the pre-drag value and records nothing.
+    /// Release records exactly one sealed undo step; `cancelled` (or collapsing mid-drag) restores the pre-drag value and records nothing.
     public func handlePointerUp(cancelled: Bool = false) {
         split.handlePointerUp(cancelled: cancelled)
         guard var slider = activeSlider else { return }
         activeSlider = nil
-        let result = slider.handlePointerUp(cancelled: cancelled)
+        let result = slider.handlePointerUp(cancelled: cancelled || split.isCollapsed)
         guard result.isCommitted else { return }
         if result.valueChanged {
             history.record(Self.applying(slider, to: history.current), label: Self.undoLabel(for: slider.id), timestamp: sliderTimestamp)
@@ -195,6 +236,7 @@ public final class SplitView {
     public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?, focusedID: String? = nil) {
         let frames = split.resolve(in: boundsPt)
         sliderRects.removeAll(keepingCapacity: true)
+        lastLeadClipPt = .zero
 
         // Leading Inspector Pane
         if frames.leadingRect.width > 12 {
@@ -208,24 +250,33 @@ public final class SplitView {
                 ("frost", "Glass Frost", state.glassFrost)
             ]
             var y = lead.minY + 48
+            let leadClip = ctx.activeClipPt.map { $0.isNull ? .null : $0.intersection(lead) } ?? lead
+            lastLeadClipPt = leadClip.isNull ? .zero : leadClip
             for item in sliders {
                 ctx.drawText(item.title, xPt: Float(lead.minX + 14), yPt: Float(y), role: .medium, sizePt: 11.5, color: ctx.palette.textSecondary, clipPt: lead, layer: .baseChrome)
                 let valStr = String(format: "%.0f%%", item.value * 100)
                 let vw = ctx.atlas.measureWidth(text: valStr, role: .monoMedium, sizePt: 11)
                 ctx.drawText(valStr, xPt: Float(lead.maxX - 14 - vw), yPt: Float(y), role: .monoMedium, sizePt: 11, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
 
-                sliderRects[item.key] = MacOSControls.drawSlider(
+                let sliderRect = CGRect(x: lead.minX + 14, y: y + 14, width: max(20, lead.width - 28), height: 18)
+                let isVisible = !sliderRect.intersection(leadClip).isEmpty
+                let trackRect = MacOSControls.drawSlider(
                     into: ctx,
-                    id: "inspector_slider_\(item.key)",
-                    rectPt: CGRect(x: lead.minX + 14, y: y + 14, width: max(20, lead.width - 28), height: 18),
+                    id: Self.sliderID(for: item.key),
+                    rectPt: sliderRect,
                     value: item.value,
                     label: item.title,
                     isDragging: activeSlider?.id == item.key,
+                    isFocused: focusedID == Self.sliderID(for: item.key),
                     state: controlState,
                     clipPt: lead,
                     layer: .baseChrome,
-                    zOrder: 30
+                    zOrder: 30,
+                    registerHit: isVisible
                 )
+                if isVisible {
+                    sliderRects[item.key] = trackRect
+                }
                 y += 46
             }
 
@@ -242,6 +293,10 @@ public final class SplitView {
                 ctx.drawText(badge, xPt: Float(br.minX + 5), yPt: badgeY, role: .monoMedium, sizePt: 10.5, color: ctx.palette.textMuted, clipPt: lead, layer: .baseChrome)
                 sy += 24
             }
+        }
+
+        if let active = activeSlider, sliderRects[active.id] == nil {
+            activeSlider = nil
         }
 
         // Divider (hidden cleanly when collapsed)

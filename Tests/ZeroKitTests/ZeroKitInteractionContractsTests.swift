@@ -367,6 +367,38 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
                 }, "The indicator must sit under the selected item")
             }
         }
+
+        // LiquidGlassTabBar & WindowToolbar must also mirror tab order in RTL so Right Arrow moves visually right.
+        for isToolbar in [false, true] {
+            let tabBar = LiquidGlassTabBar(
+                tabs: [.init(id: "a", title: "Alpha", symbol: "star"), .init(id: "b", title: "Beta"), .init(id: "c", title: "Gamma")],
+                selectedID: "b"
+            )
+            let toolbar = WindowToolbar(
+                center: .tabs([.init(id: "a", title: "Alpha", symbol: "star"), .init(id: "b", title: "Beta"), .init(id: "c", title: "Gamma")]),
+                selectedTabID: "b"
+            )
+            let prefix = isToolbar ? "toolbar.tab." : "tab."
+            let harness = try TestHarness(viewportPt: CGSize(width: 600, height: 120), buildScene: { ctx, _, _, hoveredID, focusedID in
+                ctx.backdrop.style = .solid
+                ctx.backdrop.baseColor = ctx.palette.canvasBg
+                if isToolbar {
+                    toolbar.draw(into: ctx, viewportPt: CGSize(width: 600, height: 120), hoveredID: hoveredID, focusedID: focusedID)
+                } else {
+                    tabBar.draw(into: ctx, centerXPt: 300, topYPt: 16, hoveredID: hoveredID, focusedID: focusedID)
+                }
+            }, onAction: { id in
+                if isToolbar { _ = toolbar.handleAction(id: id) } else { _ = tabBar.handleAction(id: id) }
+            })
+            harness.canvasView.userInterfaceLayoutDirection = .rightToLeft
+            XCTAssertEqual(try harness.pressTab(), "\(prefix)b")
+            XCTAssertTrue(harness.pressKey(keyCode: 124))
+            XCTAssertEqual(isToolbar ? toolbar.selectedTabID : tabBar.selectedID, "a")
+            let rtlScene = try harness.renderFrame().scene
+            let rectA = try XCTUnwrap(rtlScene.hitRegions.first { $0.id == "\(prefix)a" }).rectPt
+            let rectB = try XCTUnwrap(rtlScene.hitRegions.first { $0.id == "\(prefix)b" }).rectPt
+            XCTAssertGreaterThan(rectA.midX, rectB.midX, "RTL tabs must place logical index 0 to the right of index 1")
+        }
     }
 
     /// Space and Return reach the focused control through `TestHarness` exactly as through live `NSEvent`s.
@@ -675,6 +707,23 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         )
         XCTAssertTrue(split.passed, "\(split.failures)")
         XCTAssertEqual(lab.splitInspector.history.undoCount, 0, "Moving the divider is not an undoable edit")
+
+        // SplitView inspector sliders support keyboard arrows, Shift+arrows, VoiceOver steps, and undo
+        let expID = SplitView.sliderID(for: "exposure")
+        let initialExp = lab.splitInspector.state.exposure
+        harness.canvasView.setKeyboardFocus(to: expID)
+        XCTAssertTrue(harness.pressKey(keyCode: 124))
+        XCTAssertEqual(lab.splitInspector.state.exposure, initialExp + 0.05, accuracy: 1e-4)
+        XCTAssertEqual(lab.splitInspector.history.undoCount, 1)
+        XCTAssertTrue(harness.pressKey(keyCode: 124, modifiers: [.shift]))
+        XCTAssertEqual(lab.splitInspector.state.exposure, initialExp + 0.15, accuracy: 1e-4)
+        XCTAssertTrue(lab.splitInspector.handleSliderStep(id: expID, delta: -1))
+        XCTAssertEqual(lab.splitInspector.state.exposure, initialExp + 0.10, accuracy: 1e-4)
+        XCTAssertTrue(lab.splitInspector.undo())
+        XCTAssertEqual(lab.splitInspector.state.exposure, initialExp + 0.15, accuracy: 1e-4)
+        lab.splitInspector.split.setCollapsed(true, animated: false)
+        XCTAssertFalse(lab.splitInspector.handleSliderStep(id: expID, delta: 1))
+        lab.splitInspector.split.setCollapsed(false, animated: false)
 
         lab.active = .dataTable
         let table = lab.dataTable

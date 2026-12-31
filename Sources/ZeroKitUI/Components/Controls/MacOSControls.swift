@@ -587,7 +587,8 @@ public extension RenderContext {
         let fontSize: CGFloat = 13.0
         let iconW: Float = symbol.map { Float(min(18, max(8, measureSymbolSize($0, pointSize: 12, role: .medium).width))) } ?? 0.0
         let iconGap: Float = (symbol != nil && !title.isEmpty) ? 5.0 : 0.0
-        let textW = title.isEmpty ? 0 : Float(atlas.measureWidth(text: title, role: fontRole, sizePt: fontSize))
+        let availW = max(8, rect.width - CGFloat(iconW + iconGap) - 12)
+        let textW = title.isEmpty ? 0 : min(Float(availW), Float(measureWidth(title, role: fontRole, sizePt: fontSize)))
         let totalW = iconW + iconGap + textW
         let startX = Float(rect.minX) + (Float(rect.width) - totalW) * 0.5
         let midY = Float(rect.midY)
@@ -596,8 +597,7 @@ public extension RenderContext {
             drawSymbol(sym, centerXPt: startX + iconW * 0.5, centerYPt: midY, pointSize: 12, role: .medium, color: textCol, clipPt: clipPt, layer: layer)
         }
         if !title.isEmpty {
-            let textY = centeredTextOriginY(centerYPt: rect.midY, role: fontRole, sizePt: fontSize, applyTextScale: false)
-            let availW = max(8, rect.width - CGFloat(iconW + iconGap) - 12)
+            let textY = centeredTextOriginY(centerYPt: rect.midY, role: fontRole, sizePt: fontSize)
             drawText(title, xPt: startX + iconW + iconGap, yPt: textY, role: fontRole, sizePt: fontSize, color: textCol, maxWidthPt: availW, clipPt: clipPt, layer: layer)
         }
 
@@ -662,8 +662,8 @@ public extension RenderContext {
         let switchW = MacOSControls.switchTrackSizePt.width
 
         if let lbl = label, !lbl.isEmpty {
-            let lblW = CGFloat(atlas.measureWidth(text: lbl, role: .regular, sizePt: 13.0))
-            let lblY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0, applyTextScale: false)
+            let lblW = measureWidth(lbl, role: .regular, sizePt: 13.0)
+            let lblY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0)
             drawText(lbl, xPt: Float(x), yPt: lblY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
             x += lblW + 8.0
         }
@@ -842,8 +842,8 @@ public extension RenderContext {
         }
 
         let lblX = boxRect.maxX + 6.0
-        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        let cbTextY = centeredTextOriginY(centerYPt: boxRect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        let lblW = measureWidth(label, role: .regular, sizePt: 13.0)
+        let cbTextY = centeredTextOriginY(centerYPt: boxRect.midY, role: .regular, sizePt: 13.0)
         drawText(label, xPt: Float(lblX), yPt: cbTextY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
@@ -914,8 +914,8 @@ public extension RenderContext {
         }
 
         let lblX = circleRect.maxX + 6.0
-        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        let radTextY = centeredTextOriginY(centerYPt: circleRect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        let lblW = measureWidth(label, role: .regular, sizePt: 13.0)
+        let radTextY = centeredTextOriginY(centerYPt: circleRect.midY, role: .regular, sizePt: 13.0)
         drawText(label, xPt: Float(lblX), yPt: radTextY, role: .regular, sizePt: 13.0, color: isEnabled ? m.labelPrimary : m.labelDisabled, clipPt: clipPt, layer: layer)
 
         let fullRect = CGRect(x: origin.x, y: origin.y, width: (lblX + lblW) - origin.x, height: 18.0)
@@ -952,7 +952,8 @@ public extension RenderContext {
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
         guard !segments.isEmpty else { return rect }
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
@@ -1020,22 +1021,24 @@ public extension RenderContext {
             let segTextY = centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: 13.0)
             drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: segTextY, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
 
-            let segID = "\(idPrefix)\(idSeparator)\(i)"
-            let visSeg = clipPt.map { segRect.intersection($0) } ?? segRect
-            if visSeg.width >= 4 && visSeg.height >= 4 {
-                registerHit(HitRegion(
-                    id: segID,
-                    rectPt: segRect,
-                    clipRectPt: clipPt,
-                    zOrder: zOrder,
-                    role: .tab,
-                    label: title,
-                    groupID: idPrefix,
-                    isSelected: isSel,
-                    isFocused: focusedID == segID,
-                    isEnabled: isEnabled,
-                    focusGroupID: idPrefix
-                ))
+            if registerHit {
+                let segID = "\(idPrefix)\(idSeparator)\(i)"
+                let visSeg = clipPt.map { segRect.intersection($0) } ?? segRect
+                if visSeg.width >= 4 && visSeg.height >= 4 {
+                    self.registerHit(HitRegion(
+                        id: segID,
+                        rectPt: segRect,
+                        clipRectPt: clipPt,
+                        zOrder: zOrder,
+                        role: .tab,
+                        label: title,
+                        groupID: idPrefix,
+                        isSelected: isSel,
+                        isFocused: focusedID == segID,
+                        isEnabled: isEnabled,
+                        focusGroupID: idPrefix
+                    ))
+                }
             }
         }
         return rect
@@ -1203,7 +1206,7 @@ public extension RenderContext {
         let rimW: Float = increaseContrast ? m.highContrastBorderWidth : 0.65
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
         addRect(rect, radiusPt: 6.0, fill: fill, border: rim, borderWidthPt: rimW, continuous: true, clipPt: clipPt, layer: layer)
-        let popTextY = centeredTextOriginY(centerYPt: rect.midY, role: .regular, sizePt: 13.0, applyTextScale: false)
+        let popTextY = centeredTextOriginY(centerYPt: rect.midY, role: .regular, sizePt: 13.0)
         drawText(selectedTitle, xPt: Float(rect.minX + 12.0), yPt: popTextY, role: .regular, sizePt: 13.0, color: ink, maxWidthPt: max(20, rect.width - 34), clipPt: clipPt, layer: layer)
         drawSymbol("chevron.up.chevron.down", centerXPt: Float(rect.maxX - 13.5), centerYPt: Float(rect.midY), pointSize: 10.0, role: .semibold, color: ink, clipPt: clipPt, layer: layer)
         registerHit(HitRegion(
@@ -1238,8 +1241,8 @@ public extension RenderContext {
     ) -> CGRect {
         let m = MacOSControlMetrics.resolved(for: self, isWindowActive: isWindowActive, surfaces: surfaces)
         let ink = isEnabled ? m.labelPrimary : m.labelDisabled
-        let lblW = CGFloat(atlas.measureWidth(text: label, role: .regular, sizePt: 13.0))
-        let stepTextY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0, applyTextScale: false)
+        let lblW = measureWidth(label, role: .regular, sizePt: 13.0)
+        let stepTextY = centeredTextOriginY(centerYPt: origin.y + 12.0, role: .regular, sizePt: 13.0)
         drawText(label, xPt: Float(origin.x), yPt: stepTextY, role: .regular, sizePt: 13.0, color: ink, clipPt: clipPt, layer: layer)
 
         let boxRect = CGRect(x: origin.x + lblW + 8.0, y: origin.y, width: 20.0, height: 24.0)
@@ -1542,7 +1545,8 @@ public enum MacOSControls {
         surfaces: ControlSurfaceTokens? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer = .baseChrome,
-        zOrder: Int = 20
+        zOrder: Int = 20,
+        registerHit: Bool = true
     ) -> CGRect {
         ctx.macSegmentedControl(
             idPrefix: idPrefix,
@@ -1557,7 +1561,8 @@ public enum MacOSControls {
             surfaces: surfaces,
             clipPt: clipPt,
             layer: layer,
-            zOrder: zOrder
+            zOrder: zOrder,
+            registerHit: registerHit
         )
     }
 
