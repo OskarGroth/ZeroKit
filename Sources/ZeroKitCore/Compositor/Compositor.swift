@@ -857,7 +857,11 @@ public final class Compositor {
             return nil
         }
         #if os(macOS)
-        if waitUntilCompleted && dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if waitUntilCompleted && dstTex.storageMode == .managed {
+            guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+                inflightSemaphore.signal()
+                return nil
+            }
             blit.synchronize(resource: dstTex)
             blit.endEncoding()
         }
@@ -954,7 +958,10 @@ public final class Compositor {
             throw CompositorError.failedToCreateOffscreenTarget
         }
         #if os(macOS)
-        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if dstTex.storageMode == .managed {
+            guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+                throw CompositorError.failedToCreateOffscreenTarget
+            }
             blit.synchronize(resource: dstTex)
             blit.endEncoding()
         }
@@ -1079,12 +1086,15 @@ public final class Compositor {
         let slot = ringSlot
 
         sceneTexPopulatedInLastFrame = false
-        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
+        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot, suppressSceneReadyHook: true)
         guard graph.succeeded else {
             throw CompositorError.failedToCreateOffscreenTarget
         }
         #if os(macOS)
-        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if dstTex.storageMode == .managed {
+            guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+                throw CompositorError.failedToCreateOffscreenTarget
+            }
             blit.synchronize(resource: dstTex)
             blit.endEncoding()
         }
