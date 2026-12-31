@@ -25,6 +25,10 @@ struct ZeroKitManifest: Codable {
     var theme: String
     var blueprintsDir: String
     var blueprints: [BlueprintEntry]
+    var bundleId: String? = nil
+    var minMacOS: String? = nil
+    var minIOS: String? = nil
+    var teamId: String? = nil
 
     static let filename = "zerokit.json"
 

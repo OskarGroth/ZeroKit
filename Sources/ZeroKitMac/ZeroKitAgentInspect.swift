@@ -63,16 +63,33 @@ public enum ZeroKitAgentInspect {
         public var snapshot: HeadlessSnapshot
         public var simTime: CFTimeInterval
         public var recordFrameIndex: Int
+        public var totalRecordedFrames: Int = 0
         public let defaultScale: Float
 
-        public mutating func writeFramePNG(_ image: CGImage, to directory: String) throws {
+        public mutating func writeFramePNG(_ image: CGImage, to directory: String, alreadyRedacted: Bool = false) throws {
             let fm = FileManager.default
             if !fm.fileExists(atPath: directory) {
                 try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
             }
             let path = String(format: "%@/frame_%05d.png", directory, recordFrameIndex)
-            let safeImage = try ZeroKitAgentInspect.redactScreenshotIfNeeded(image, scene: snapshot.scene)
-            try ZeroKitAgentInspect.savePNG(safeImage, to: URL(fileURLWithPath: path))
+            let finalImage: CGImage
+            if alreadyRedacted {
+                finalImage = image
+            } else {
+                let extraRects = try ZeroKitAgentInspect.collectActiveSecureRects(
+                    controller: controller,
+                    scene: snapshot.scene,
+                    focusedID: canvas.focusedElementID,
+                    sensitivityRegistry: canvas.sensitivityRegistry
+                )
+                finalImage = try ZeroKitAgentInspect.redactScreenshotIfNeeded(
+                    image,
+                    scene: snapshot.scene,
+                    extraRedactedRectsPt: extraRects,
+                    sensitivityRegistry: canvas.sensitivityRegistry
+                )
+            }
+            try ZeroKitAgentInspect.savePNG(finalImage, to: URL(fileURLWithPath: path))
             recordFrameIndex += 1
         }
     }
@@ -182,23 +199,86 @@ public enum ZeroKitAgentInspect {
         return (nonZeroAlpha > 0 && range >= 4.0, (range * 10).rounded() / 10)
     }
 
-    /// Overlays opaque redaction bars onto any `redactInInspector` field (including transformed `withRigidBody`
-    /// bounds and `withHitsDisabled` dismissal frames recorded in `scene.inspectorRedactedRectsPt`) before
-    /// exporting inspector PNG screenshots or recordings. Fails closed (throws) if bitmap redaction fails.
-    public static func redactScreenshotIfNeeded(_ image: CGImage, scene: RenderScene) throws -> CGImage {
-        var rectsPt: [CGRect] = scene.inspectorRedactedRectsPt
-        for r in scene.hitRegions where r.redactInInspector {
-            let bounds = r.screenBoundingRectPt
-            let clipped = r.clipRectPt.map { bounds.intersection($0) } ?? bounds
-            if !clipped.isNull && clipped.width > 0.5 && clipped.height > 0.5 {
-                rectsPt.append(clipped)
+    /// Collects canvas-local rects of any active secure text input context or delegate so
+    /// screenshots and video recordings always fail closed even if a hit region omitted flags
+    /// or a secure delegate omitted `textFieldRectPt`. Throws if active sensitive geometry
+    /// cannot be resolved (fail-closed).
+    internal static func collectActiveSecureRects(
+        controller: ZeroKitPageController?,
+        scene: RenderScene? = nil,
+        focusedID: String? = nil,
+        sensitivityRegistry: ZeroKitSensitivityRegistry? = nil
+    ) throws -> [CGRect] {
+        guard let controller else { return [] }
+        var rects: [CGRect] = []
+        func validRect(_ r: CGRect?) -> CGRect? {
+            guard let r, !r.isNull, !r.isEmpty,
+                  r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite,
+                  r.width > 0, r.height > 0 else { return nil }
+            return r
+        }
+        func sceneRects(matching id: String) -> [CGRect] {
+            guard let scene else { return [] }
+            return (scene.hitRegions + scene.suppressedHitRegions).compactMap { r -> CGRect? in
+                guard r.id == id || r.actionID == id else { return nil }
+                return validRect(r.conservativeRedactionRectPt)
             }
         }
+
+        if let ctx = controller.activeTextInputContext {
+            let ctxSensitive = ctx.isSecure || ctx.redactInInspector || (sensitivityRegistry?.isIDSensitive(ctx.id, in: scene) == true)
+            if ctxSensitive {
+                if let r = validRect(ctx.rectPt) {
+                    rects.append(r)
+                } else {
+                    let fallback = sceneRects(matching: ctx.id)
+                    guard !fallback.isEmpty else {
+                        throw InspectError.custom("Fail-closed redaction: active secure text input '\(ctx.id)' has no resolvable geometry.")
+                    }
+                    rects.append(contentsOf: fallback)
+                }
+            }
+        }
+        if let del = controller.textInputDelegate {
+            let delID = UInt(bitPattern: ObjectIdentifier(del))
+            let delSensitive = del.isSecure
+                || (sensitivityRegistry?.isDelegateSensitive(
+                    delegateIsSecure: del.isSecure,
+                    delegateRegionID: del.activeTextRegionID,
+                    delegateIdentity: delID,
+                    in: scene
+                ) == true)
+            if delSensitive {
+                if let r = validRect(del.textFieldRectPt) {
+                    rects.append(r)
+                } else if let rid = del.activeTextRegionID {
+                    let resolved = sceneRects(matching: rid)
+                    guard !resolved.isEmpty else {
+                        throw InspectError.custom("Fail-closed redaction: active secure text delegate '\(rid)' has no resolvable geometry in scene.")
+                    }
+                    rects.append(contentsOf: resolved)
+                } else {
+                    // Fail closed: never guess an unrelated focused or arbitrary text field when a secure delegate
+                    // supplies neither authoritative `textFieldRectPt` nor `activeTextRegionID`!
+                    throw InspectError.custom("Fail-closed redaction: active secure text delegate supplies neither geometry nor region ID.")
+                }
+            }
+        }
+        return rects
+    }
+
+    /// Overlays opaque redaction bars onto `rectsPt` (in top-left point coordinates at `scale`),
+    /// rounding both transformed endpoints outward so fractional origins/sizes never leave exposed edge pixels.
+    /// Fails closed (throws) if bitmap redaction fails.
+    internal static func redactImage(_ image: CGImage, rectsPt: [CGRect], scale: CGFloat) throws -> CGImage {
         guard !rectsPt.isEmpty else { return image }
         let w = image.width
         let h = image.height
         guard w > 0, h > 0 else {
             throw InspectError.custom("Cannot redact screenshot with invalid image dimensions (\(w)x\(h)).")
+        }
+        guard scale.isFinite && scale > 0.1 else {
+            throw InspectError.custom("Cannot redact screenshot with invalid scale (\(scale)).")
         }
         let cs = image.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
         guard let cg = CGContext(
@@ -213,21 +293,53 @@ public enum ZeroKitAgentInspect {
             throw InspectError.custom("Failed to allocate bitmap context for inspector screenshot redaction.")
         }
         cg.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let s = CGFloat(max(0.5, scene.scale))
         cg.setFillColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
-        for rect in rectsPt {
-            let pxRect = CGRect(
-                x: floor(rect.minX * s),
-                y: floor(CGFloat(h) - rect.maxY * s),
-                width: ceil(rect.width * s),
-                height: ceil(rect.height * s)
-            )
-            cg.fill(pxRect)
+        for rect in rectsPt where !rect.isNull && !rect.isEmpty
+            && rect.minX.isFinite && rect.minY.isFinite && rect.width.isFinite && rect.height.isFinite
+            && rect.width > 0 && rect.height > 0 {
+            let x0 = floor(rect.minX * scale)
+            let x1 = ceil(rect.maxX * scale)
+            let y0 = floor(CGFloat(h) - rect.maxY * scale)
+            let y1 = ceil(CGFloat(h) - rect.minY * scale)
+            let pxRect = CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+            if pxRect.width > 0 && pxRect.height > 0 {
+                cg.fill(pxRect)
+            }
         }
         guard let redacted = cg.makeImage() else {
             throw InspectError.custom("Failed to materialize redacted inspector screenshot.")
         }
         return redacted
+    }
+
+    /// Overlays opaque redaction bars onto any `isSecure` or `redactInInspector` field (including transformed `withRigidBody`
+    /// bounds and `withHitsDisabled` dismissal frames recorded in `scene.inspectorRedactedRectsPt`) before
+    /// exporting inspector PNG screenshots or recordings. Fails closed (throws) if bitmap redaction fails.
+    public static func redactScreenshotIfNeeded(
+        _ image: CGImage,
+        scene: RenderScene,
+        extraRedactedRectsPt: [CGRect] = [],
+        sensitivityRegistry: ZeroKitSensitivityRegistry? = nil,
+        scaleOverride: CGFloat? = nil
+    ) throws -> CGImage {
+        if scene.hasUnresolvedSensitiveGeometry {
+            throw InspectError.custom("Fail-closed redaction: scene contains unresolved active sensitive editor/delegate geometry.")
+        }
+        var resolvedRegistry = sensitivityRegistry ?? ZeroKitSensitivityRegistry()
+        resolvedRegistry.record(scene: scene)
+        var rectsPt: [CGRect] = scene.inspectorRedactedRectsPt
+        rectsPt.append(contentsOf: extraRedactedRectsPt)
+        for r in scene.hitRegions + scene.suppressedHitRegions {
+            guard resolvedRegistry.isRecordedRegionSensitive(r) else { continue }
+            let targetRect = r.conservativeRedactionRectPt
+            if !targetRect.isNull && !targetRect.isEmpty
+                && targetRect.minX.isFinite && targetRect.minY.isFinite && targetRect.width.isFinite && targetRect.height.isFinite
+                && targetRect.width > 0 && targetRect.height > 0 {
+                rectsPt.append(targetRect)
+            }
+        }
+        let s = scaleOverride ?? CGFloat(max(0.5, scene.scale))
+        return try redactImage(image, rectsPt: rectsPt, scale: s)
     }
 
     /// Runs headless inspection programmatically and returns the structured JSON report + final snapshot
@@ -243,8 +355,22 @@ public enum ZeroKitAgentInspect {
         customAction: ((String, [String: Any], inout ActionContext) throws -> [String: Any]?)? = nil,
         extraReport: ((ZeroKitCanvasView, ZeroKitPageController, HeadlessSnapshot, [[String: Any]]) -> (fields: [String: Any], checks: [[String: Any]]))? = nil
     ) throws -> InspectResult {
+        func canonicalOutputPathKey(_ rawPath: String) -> String {
+            let stdURL = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL
+            var probe = stdURL
+            while !FileManager.default.fileExists(atPath: probe.path) {
+                let parent = probe.deletingLastPathComponent()
+                if parent.path == probe.path { break }
+                probe = parent
+            }
+            let isCaseSensitive = (try? probe.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
+            return isCaseSensitive ? stdURL.path : stdURL.path.lowercased()
+        }
         let isLight = arguments.contains("--light")
         let screenshotPath = argumentValue("--screenshot", in: arguments)
+        let screenshotPathKey = screenshotPath.map(canonicalOutputPathKey)
+        var recordedMoviePathKeys: Set<String> = []
+        var collidedScreenshotURL = false
         let actionsJSON = argumentValue("--actions", in: arguments)
         let hoverFlag = argumentValue("--hover", in: arguments)
         let viewMode: InspectViewMode
@@ -345,34 +471,8 @@ public enum ZeroKitAgentInspect {
             }
         }
 
-        var knownSensitiveRegionIDs = Set<String>()
         func recordSensitiveRegions(from scene: RenderScene) {
-            knownSensitiveRegionIDs.formUnion(scene.inspectorRedactedRegionIDs)
-            for r in scene.hitRegions where r.isSecure || r.redactInInspector {
-                knownSensitiveRegionIDs.insert(r.id)
-                knownSensitiveRegionIDs.insert(r.actionID)
-            }
-            // An editor can be secure through its input context alone, with an unflagged hit region.
-            if let input = controller.activeTextInputContext, input.isSecure || input.redactInInspector {
-                knownSensitiveRegionIDs.insert(input.id)
-            }
-            if let delegate = controller.textInputDelegate, delegate.isSecure {
-                if let id = delegate.activeTextRegionID {
-                    knownSensitiveRegionIDs.insert(id)
-                } else {
-                    // Fail closed when a secure delegate does not declare its region ID: mask active/focused + text-input regions.
-                    if let activeID = controller.activeTextInputContext?.id {
-                        knownSensitiveRegionIDs.insert(activeID)
-                    }
-                    if let focusedID = canvas.focusedElementID {
-                        knownSensitiveRegionIDs.insert(focusedID)
-                    }
-                    for r in scene.hitRegions where r.isFocused || r.role == .textField || r.role == .textArea || r.role == .searchField {
-                        knownSensitiveRegionIDs.insert(r.id)
-                        knownSensitiveRegionIDs.insert(r.actionID)
-                    }
-                }
-            }
+            canvas.recordSceneSensitivity(scene)
         }
         func captureAndRecord(scale: Float, time: Float) throws -> HeadlessSnapshot {
             let s = try canvas.captureHeadlessSnapshot(scaleOverride: scale, timeOverride: time)
@@ -382,38 +482,26 @@ public enum ZeroKitAgentInspect {
         recordSensitiveRegions(from: actionCtx.snapshot.scene)
 
         func isRegionIDSecure(_ candidateID: String, in scene: RenderScene) -> Bool {
-            // Fail closed: any matching id OR actionID flagged `isSecure` or `redactInInspector` enforces redaction.
-            if scene.hitRegions.contains(where: { ($0.id == candidateID || $0.actionID == candidateID) && ($0.isSecure || $0.redactInInspector) }) {
-                return true
-            }
-            return knownSensitiveRegionIDs.contains(candidateID)
+            canvas.sensitivityRegistry.isIDSensitive(candidateID, in: scene)
         }
 
-        /// Whether `r` must be masked: flagged itself, or known by id or actionID to have held a secret earlier in the run.
+        /// Whether `r` must be masked: O(1) finalized set lookup against the session registry.
         func isSensitive(_ r: HitRegion) -> Bool {
-            r.isSecure || r.redactInInspector || knownSensitiveRegionIDs.contains(r.id) || knownSensitiveRegionIDs.contains(r.actionID)
+            canvas.sensitivityRegistry.isRecordedRegionSensitive(r)
         }
 
         func isActiveInputSecure(scene: RenderScene) -> Bool {
-            if let activeCtx = controller.activeTextInputContext, activeCtx.isSecure || activeCtx.redactInInspector {
-                return true
-            }
-            if controller.textInputDelegate?.isSecure == true {
-                return true
-            }
-            if let delegateRegionID = controller.textInputDelegate?.activeTextRegionID,
-               isRegionIDSecure(delegateRegionID, in: scene) {
-                return true
-            }
-            if let activeID = controller.activeTextInputContext?.id,
-               isRegionIDSecure(activeID, in: scene) {
-                return true
-            }
-            if let focusedID = canvas.focusedElementID,
-               isRegionIDSecure(focusedID, in: scene) {
-                return true
-            }
-            return false
+            let activeCtx = controller.activeTextInputContext
+            let del = controller.textInputDelegate
+            return canvas.sensitivityRegistry.isActiveInputSensitive(
+                scene: scene,
+                activeTextInputID: activeCtx?.id,
+                activeTextInputIsSensitive: (activeCtx?.isSecure == true || activeCtx?.redactInInspector == true),
+                delegateIsSecure: del?.isSecure == true,
+                delegateRegionID: del?.activeTextRegionID,
+                delegateIdentity: del.map { UInt(bitPattern: ObjectIdentifier($0)) },
+                focusedElementID: canvas.focusedElementID
+            )
         }
 
         func maskedSecureValue(_ raw: String, isSecure: Bool) -> String {
@@ -439,6 +527,7 @@ public enum ZeroKitAgentInspect {
 
         func compactElementRow(for r: HitRegion) -> String {
             let redacted = isSensitive(r)
+            let safeLabel = redacted ? "[REDACTED]" : r.label
             let safeVal = maskedSecureValue(r.value ?? "", isSecure: redacted)
             var flags: [String] = []
             if !r.isEnabled { flags.append("disabled") }
@@ -449,7 +538,7 @@ public enum ZeroKitAgentInspect {
             if let exp = r.isExpanded { flags.append(exp ? "expanded" : "collapsed") }
             if !redacted, let nv = r.numericValue { flags.append(String(format: "num=%.2f", nv)) }
             let flagStr = flags.joined(separator: ",")
-            return "\(escapeCompactField(r.id, trim: false))|\(r.role.rawValue)|\(escapeCompactField(r.label, trim: true))|\(escapeCompactField(safeVal, trim: true))|\(flagStr)"
+            return "\(escapeCompactField(r.id, trim: false))|\(r.role.rawValue)|\(escapeCompactField(safeLabel, trim: true))|\(escapeCompactField(safeVal, trim: true))|\(flagStr)"
         }
 
         func isRegionVisibleForProjection(_ r: HitRegion, in scene: RenderScene) -> Bool {
@@ -545,8 +634,32 @@ public enum ZeroKitAgentInspect {
 
                 switch op {
                 case "record":
-                    guard let dir = act["dir"] as? String, !dir.isEmpty else {
-                        let rec: [String: Any] = ["op": "record", "ok": false, "reason": "missingDir", "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue]
+                    let dir = act["dir"] as? String
+                    let moviePath = (act["output"] as? String) ?? (act["movie"] as? String) ?? (act["path"] as? String)
+                    let isMovie: Bool
+                    if let mp = moviePath, !mp.isEmpty {
+                        let ext = URL(fileURLWithPath: mp).pathExtension.lowercased()
+                        guard ext == "mov" || ext == "mp4" else {
+                            let rec: [String: Any] = ["op": "record", "ok": false, "reason": "unsupportedMovieExtension", "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue]
+                            actionLog.append(rec)
+                            failedActions.append(rec)
+                            continue
+                        }
+                        let moviePathKey = canonicalOutputPathKey(mp)
+                        if let shotKey = screenshotPathKey, shotKey == moviePathKey {
+                            collidedScreenshotURL = true
+                            let rec: [String: Any] = ["op": "record", "ok": false, "reason": "outputPathCollisionWithScreenshot", "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue]
+                            actionLog.append(rec)
+                            failedActions.append(rec)
+                            continue
+                        }
+                        recordedMoviePathKeys.insert(moviePathKey)
+                        isMovie = true
+                    } else {
+                        isMovie = false
+                    }
+                    guard (dir != nil && !(dir?.isEmpty ?? true)) || (isMovie && moviePath != nil) else {
+                        let rec: [String: Any] = ["op": "record", "ok": false, "reason": "missingDirOrMoviePath", "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue]
                         actionLog.append(rec)
                         failedActions.append(rec)
                         continue
@@ -554,10 +667,12 @@ public enum ZeroKitAgentInspect {
                     let frames = max(1, min(1800, act["frames"] as? Int ?? 60))
                     let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 30.0))
                     let recScale = Float(finiteDouble(act["scale"], min: 1.0, max: 3.0) ?? Double(captureScale))
+                    let fps = max(1, min(120, act["fps"] as? Int ?? Int((1.0 / dt).rounded())))
                     let fromX = finiteDouble(act["fromX"])
                     let fromY = finiteDouble(act["fromY"])
                     let toX = finiteDouble(act["toX"])
                     let toY = finiteDouble(act["toY"])
+                    var movieRecorder: ZeroKitMovieRecorder? = nil
                     for f in 0..<frames {
                         let u = frames > 1 ? Double(f) / Double(frames - 1) : 1.0
                         let smooth = u * u * (3.0 - 2.0 * u)
@@ -570,9 +685,76 @@ public enum ZeroKitAgentInspect {
                         actionCtx.simTime += Double(dt)
                         _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
                         actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
-                        try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
+                        let extraRects = try Self.collectActiveSecureRects(
+                            controller: controller,
+                            scene: actionCtx.snapshot.scene,
+                            focusedID: canvas.focusedElementID,
+                            sensitivityRegistry: canvas.sensitivityRegistry
+                        )
+                        let safeImg = try Self.redactScreenshotIfNeeded(
+                            actionCtx.snapshot.image,
+                            scene: actionCtx.snapshot.scene,
+                            extraRedactedRectsPt: extraRects,
+                            sensitivityRegistry: canvas.sensitivityRegistry
+                        )
+                        if let dir, !dir.isEmpty {
+                            try actionCtx.writeFramePNG(safeImg, to: dir, alreadyRedacted: true)
+                        }
+                        if isMovie, let moviePath {
+                            if movieRecorder == nil {
+                                movieRecorder = try ZeroKitMovieRecorder(
+                                    outputURL: URL(fileURLWithPath: moviePath),
+                                    width: safeImg.width,
+                                    height: safeImg.height,
+                                    fps: fps
+                                )
+                            }
+                            try movieRecorder?.append(image: safeImg)
+                        }
+                        actionCtx.totalRecordedFrames += 1
                     }
-                    actionLog.append(["op": "record", "frames": frames, "totalFrames": actionCtx.recordFrameIndex, "ok": true])
+                    try movieRecorder?.finish()
+                    let actionFramesWritten = isMovie ? (movieRecorder?.writtenFrameCount ?? frames) : frames
+                    var recOut: [String: Any] = ["op": "record", "frames": actionFramesWritten, "totalFrames": actionCtx.totalRecordedFrames, "ok": true]
+                    if isMovie, let moviePath {
+                        recOut["output"] = moviePath
+                        recOut["fps"] = fps
+                    }
+                    actionLog.append(recOut)
+
+                case "settle":
+                    let maxFrames = max(1, min(600, act["frames"] as? Int ?? 120))
+                    let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 60.0))
+                    var stepped = 0
+                    for _ in 0..<maxFrames {
+                        stepped += 1
+                        actionCtx.simTime += Double(dt)
+                        if !controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime) {
+                            break
+                        }
+                    }
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
+                    actionLog.append(["op": "settle", "framesStepped": stepped, "ok": true])
+
+                case "pinch":
+                    let delta = Float(finiteDouble(act["delta"]) ?? finiteDouble(act["scaleDelta"]) ?? 0)
+                    let cx = finiteDouble(act["x"]) ?? Double(canvas.bounds.midX)
+                    let cy = finiteDouble(act["y"]) ?? Double(canvas.bounds.midY)
+                    let steps = max(1, min(120, act["steps"] as? Int ?? 8))
+                    let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 60.0))
+                    let perStep = delta / Float(steps)
+                    let center = CGPoint(x: cx, y: cy)
+                    for i in 0..<steps {
+                        let phase: NSEvent.Phase = (i == 0) ? .began : .changed
+                        canvas.dispatchPinch(magnificationDelta: perStep, centerPt: center, phase: phase, timestamp: actionCtx.simTime)
+                        actionCtx.simTime += Double(dt)
+                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                    }
+                    canvas.dispatchPinch(magnificationDelta: 0, centerPt: center, phase: .ended, timestamp: actionCtx.simTime)
+                    actionCtx.simTime += Double(dt)
+                    _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                    actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
+                    actionLog.append(["op": "pinch", "delta": Double(delta), "steps": steps, "ok": true])
 
                 case "hover":
                     if let clear = act["clear"] as? Bool, clear {
@@ -625,13 +807,50 @@ public enum ZeroKitAgentInspect {
                     let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 30.0))
                     let dir = act["dir"] as? String
                     let recScale = Float(finiteDouble(act["scale"], min: 1.0, max: 3.0) ?? Double(captureScale))
-                    canvas.setSyntheticPointer(startPt, hoveredID: nil)
-                    guard controller.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: []) else {
-                        actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
+                    var dragWriteError: Error? = nil
+                    var completedFrames = 0
+                    let dragAccepted = canvas.dispatchUnifiedDrag(
+                        from: startPt,
+                        to: endPt,
+                        steps: frames,
+                        modifiers: []
+                    ) { _, _, _ in
+                        guard dragWriteError == nil else { return }
+                        actionCtx.simTime += Double(dt)
+                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
+                        do {
+                            let snap = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
+                            actionCtx.snapshot = snap
+                            if let dir, !dir.isEmpty {
+                                let extraRects = try Self.collectActiveSecureRects(
+                                    controller: controller,
+                                    scene: snap.scene,
+                                    focusedID: canvas.focusedElementID,
+                                    sensitivityRegistry: canvas.sensitivityRegistry
+                                )
+                                let safeImg = try Self.redactScreenshotIfNeeded(
+                                    snap.image,
+                                    scene: snap.scene,
+                                    extraRedactedRectsPt: extraRects,
+                                    sensitivityRegistry: canvas.sensitivityRegistry
+                                )
+                                try actionCtx.writeFramePNG(safeImg, to: dir, alreadyRedacted: true)
+                                actionCtx.totalRecordedFrames += 1
+                            }
+                            completedFrames += 1
+                        } catch {
+                            dragWriteError = error
+                            canvas.pointerTracker.cancel(on: canvas)
+                        }
+                    }
+                    if let dragWriteError { throw dragWriteError }
+                    actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
+                    guard dragAccepted else {
                         let rec: [String: Any] = [
                             "op": "drag",
                             "ok": false,
                             "accepted": false,
+                            "completedFrames": completedFrames,
                             "reason": "pointerDownNotAccepted",
                             "errorCode": RenderScene.AgentRefusalCode.elementNotHittable.rawValue
                         ]
@@ -639,22 +858,7 @@ public enum ZeroKitAgentInspect {
                         failedActions.append(rec)
                         continue
                     }
-                    for f in 0..<frames {
-                        let u = Double(f) / Double(frames - 1)
-                        let smooth = u * u * (3.0 - 2.0 * u)
-                        let pt = CGPoint(x: startPt.x + (endPt.x - startPt.x) * smooth, y: startPt.y + (endPt.y - startPt.y) * smooth)
-                        canvas.setSyntheticPointer(pt, hoveredID: nil)
-                        controller.handlePointerDrag(pointPt: pt)
-                        actionCtx.simTime += Double(dt)
-                        _ = controller.step(dt: dt, viewportPt: canvas.bounds.size, now: actionCtx.simTime)
-                        actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
-                        if let dir, !dir.isEmpty {
-                            try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
-                        }
-                    }
-                    controller.handlePointerUp(pointPt: endPt)
-                    actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
-                    actionLog.append(["op": "drag", "frames": frames, "ok": true, "accepted": true])
+                    actionLog.append(["op": "drag", "frames": completedFrames, "ok": true, "accepted": true])
 
                 case "step":
                     let frames = max(1, min(600, act["frames"] as? Int ?? 1))
@@ -743,19 +947,34 @@ public enum ZeroKitAgentInspect {
 
                 case "key":
                     let keyName = (act["key"] as? String ?? "").lowercased()
+                    let keySecureBefore = isActiveInputSecure(scene: actionCtx.snapshot.scene)
+                    if lastClickRefusedSecureTarget {
+                        let rec: [String: Any] = [
+                            "op": "key",
+                            "key": "[REDACTED]",
+                            "redacted": true,
+                            "ok": false,
+                            "reason": "precedingSecureClickRefused",
+                            "errorCode": RenderScene.AgentRefusalCode.targetCovered.rawValue
+                        ]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
                     var mods: KeyModifiers = []
                     if (act["cmd"] as? Bool) == true { mods.insert(.command) }
                     if (act["shift"] as? Bool) == true { mods.insert(.shift) }
                     if (act["option"] as? Bool) == true { mods.insert(.option) }
                     if (act["control"] as? Bool) == true || (act["ctrl"] as? Bool) == true { mods.insert(.control) }
                     guard let (keyCode, chars) = mapKeyName(keyName) else {
-                        let rec: [String: Any] = [
+                        var rec: [String: Any] = [
                             "op": "key",
-                            "key": keyName,
+                            "key": keySecureBefore ? "[REDACTED]" : keyName,
                             "ok": false,
                             "reason": "unsupportedKey",
                             "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue
                         ]
+                        if keySecureBefore { rec["redacted"] = true }
                         actionLog.append(rec)
                         failedActions.append(rec)
                         continue
@@ -807,17 +1026,22 @@ public enum ZeroKitAgentInspect {
                         handled = true
                     }
                     actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
+                    let keySecure = keySecureBefore || isActiveInputSecure(scene: actionCtx.snapshot.scene)
+                    let loggedKey = keySecure ? "[REDACTED]" : keyName
                     if handled {
-                        actionLog.append(["op": "key", "key": keyName, "ok": true, "handled": true])
+                        var rec: [String: Any] = ["op": "key", "key": loggedKey, "ok": true, "handled": true]
+                        if keySecure { rec["redacted"] = true }
+                        actionLog.append(rec)
                     } else {
-                        let rec: [String: Any] = [
+                        var rec: [String: Any] = [
                             "op": "key",
-                            "key": keyName,
+                            "key": loggedKey,
                             "ok": false,
                             "handled": false,
                             "reason": "keyNotHandled",
                             "errorCode": RenderScene.AgentRefusalCode.keyNotHandled.rawValue
                         ]
+                        if keySecure { rec["redacted"] = true }
                         actionLog.append(rec)
                         failedActions.append(rec)
                     }
@@ -870,7 +1094,7 @@ public enum ZeroKitAgentInspect {
                         }
                         resolvedRegion = region
                         guard let visiblePt = RenderScene.visibleClickPoint(for: region, in: actionCtx.snapshot.scene.viewportPt) else {
-                            if op == "click" && (region.isSecure || region.redactInInspector) {
+                            if op == "click" && isSensitive(region) {
                                 lastClickRefusedSecureTarget = true
                             }
                             let rec: [String: Any] = [
@@ -930,40 +1154,34 @@ public enum ZeroKitAgentInspect {
                             failedDiagnoses.append(diagDict)
                         }
                     }
+                    var dispatched = false
                     if op == "click" && reachable {
                         let prevActiveTextID = controller.activeTextInputContext?.id
-                        canvas.setKeyboardFocus(to: nil)
                         let hit = actionCtx.snapshot.scene.hitTest(pointPt: pt, minZOrder: minZ)
-                        let consumed = controller.handlePointerDown(pointPt: pt, clickCount: 1, modifiers: [])
-                        controller.handlePointerUp(pointPt: pt)
-                        if consumed {
-                            if let activeTextID = controller.activeTextInputContext?.id {
-                                canvas.focusedElementID = activeTextID
-                            }
-                            if resolvedRegion != nil || hit != nil || controller.activeTextInputContext?.id != prevActiveTextID {
-                                lastClickRefusedSecureTarget = false
-                            }
-                        } else if let hit {
-                            canvas.focusedElementID = hit.id
-                            controller.handleAction(id: hit.actionID, pointPt: pt, modifiers: [], clickCount: 1)
+                        dispatched = canvas.dispatchUnifiedClick(at: pt, clickCount: 1, modifiers: [])
+                        if dispatched && (resolvedRegion != nil || hit != nil || controller.activeTextInputContext?.id != prevActiveTextID) {
                             lastClickRefusedSecureTarget = false
                         }
                         actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
                     } else if op == "click" && !reachable {
-                        if resolvedRegion?.isSecure == true || resolvedRegion?.redactInInspector == true {
+                        if let resolvedRegion, isSensitive(resolvedRegion) {
                             lastClickRefusedSecureTarget = true
                         }
                     }
+                    let actionOK = (op == "click") ? (reachable && dispatched) : reachable
                     var clickRec: [String: Any] = [
                         "op": op,
                         "target": targetID ?? String(format: "%.1f,%.1f", Double(pt.x), Double(pt.y)),
-                        "ok": reachable,
+                        "ok": actionOK,
                         "diagnostic": diagDict
                     ]
+                    if op == "click" {
+                        clickRec["dispatched"] = dispatched
+                    }
                     if let rc = refusalCode {
                         clickRec["errorCode"] = rc
                     }
-                    if op == "click" && !reachable {
+                    if op == "click" && !actionOK {
                         failedActions.append(clickRec)
                     }
                     actionLog.append(clickRec)
@@ -983,8 +1201,22 @@ public enum ZeroKitAgentInspect {
 
         let snap = actionCtx.snapshot
         recordSensitiveRegions(from: snap.scene)
-        if let screenshotPath {
-            let safeImg = try Self.redactScreenshotIfNeeded(snap.image, scene: snap.scene)
+        if let screenshotPath, !collidedScreenshotURL {
+            if let shotKey = screenshotPathKey, recordedMoviePathKeys.contains(shotKey) {
+                throw InspectError.custom("Refusing to overwrite recorded movie at '\(screenshotPath)' with final screenshot.")
+            }
+            let extraRects = try Self.collectActiveSecureRects(
+                controller: controller,
+                scene: snap.scene,
+                focusedID: canvas.focusedElementID,
+                sensitivityRegistry: canvas.sensitivityRegistry
+            )
+            let safeImg = try Self.redactScreenshotIfNeeded(
+                snap.image,
+                scene: snap.scene,
+                extraRedactedRectsPt: extraRects,
+                sensitivityRegistry: canvas.sensitivityRegistry
+            )
             try savePNG(safeImg, to: URL(fileURLWithPath: screenshotPath))
         }
 
@@ -1009,17 +1241,17 @@ public enum ZeroKitAgentInspect {
             } else {
                 nodeID = el.accessibilityIdentifier() ?? ""
             }
-            var node: [String: Any] = [
-                "id": nodeID,
-                "role": roleRaw,
-                "label": el.accessibilityLabel() ?? "",
-                "enabled": el.isAccessibilityEnabled(),
-                "childCount": subSerialized.count
-            ]
             let resolvedAXRegion = (el as? ZeroKitAXElement).flatMap { axBridge.currentRegion(for: $0.regionID) }
                 ?? (!nodeID.isEmpty ? axBridge.currentRegion(for: nodeID) : nil)
             let isRedacted = (resolvedAXRegion.map(isSensitive) ?? false)
                 || (!nodeID.isEmpty && isRegionIDSecure(nodeID, in: snap.scene))
+            var node: [String: Any] = [
+                "id": nodeID,
+                "role": roleRaw,
+                "label": isRedacted ? "[REDACTED]" : (el.accessibilityLabel() ?? ""),
+                "enabled": el.isAccessibilityEnabled(),
+                "childCount": subSerialized.count
+            ]
             if let val = el.accessibilityValue() as? String, !val.isEmpty {
                 node["value"] = maskedSecureValue(val, isSecure: isRedacted)
             } else if !isRedacted, let num = el.accessibilityValue() as? NSNumber {
@@ -1040,7 +1272,7 @@ public enum ZeroKitAgentInspect {
                 "actionID": r.actionID,
                 "role": r.role.rawValue,
                 "axRole": ZeroKitAXElement.exportedRoleName(for: r.role),
-                "label": r.label,
+                "label": redacted ? "[REDACTED]" : r.label,
                 "value": safeValue,
                 "rect": [
                     "x": (Double(r.rectPt.origin.x) * 10).rounded() / 10,
@@ -1107,7 +1339,7 @@ public enum ZeroKitAgentInspect {
             "view": viewMode.rawValue,
             "viewportPt": ["w": Double(canvas.bounds.width), "h": Double(canvas.bounds.height)],
             "pixelSize": ["w": snap.image.width, "h": snap.image.height],
-            "scale": Double(captureScale),
+            "scale": Double(snap.scene.scale),
             "isLightMode": canvas.isLightMode,
             "metrics": [
                 "cpuEncodeMs": snap.metrics.cpuEncodeMs,
@@ -1150,11 +1382,13 @@ public enum ZeroKitAgentInspect {
 
         let jsonOptions: JSONSerialization.WritingOptions = (viewMode == .full) ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
         let jsonData = try JSONSerialization.data(withJSONObject: out, options: jsonOptions)
+        var finalSnap = snap
+        finalSnap.scene = canvas.recordSceneSensitivity(snap.scene)
         return InspectResult(
             report: out,
             jsonData: jsonData,
             allInvariantsPassed: allPassed,
-            finalSnapshot: snap
+            finalSnapshot: finalSnap
         )
     }
 
@@ -1257,10 +1491,62 @@ public enum ZeroKitAgentInspect {
             return cleaned
         }
 
+        func disambiguateActions(_ rawArgs: [String], sceneSlug: String) -> [String] {
+            var out: [String] = []
+            var i = 0
+            while i < rawArgs.count {
+                if rawArgs[i] == "--actions", i + 1 < rawArgs.count,
+                   let data = rawArgs[i + 1].data(using: .utf8),
+                   var arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                    var changed = false
+                    for idx in arr.indices {
+                        let op = ((arr[idx]["op"] as? String) ?? "").lowercased()
+                        guard op == "record" || op == "drag" else { continue }
+                        if let dir = arr[idx]["dir"] as? String, !dir.isEmpty {
+                            arr[idx]["dir"] = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(sceneSlug).path
+                            changed = true
+                        }
+                        for key in ["output", "movie", "path"] {
+                            if let outPath = arr[idx][key] as? String, !outPath.isEmpty {
+                                let url = URL(fileURLWithPath: outPath).standardizedFileURL
+                                let ext = url.pathExtension
+                                let stem = url.deletingPathExtension().lastPathComponent
+                                let file = ext.isEmpty ? "\(stem)_\(sceneSlug)" : "\(stem)_\(sceneSlug).\(ext)"
+                                arr[idx][key] = url.deletingLastPathComponent().appendingPathComponent(file).path
+                                changed = true
+                            }
+                        }
+                    }
+                    if changed, let encoded = try? JSONSerialization.data(withJSONObject: arr), let str = String(data: encoded, encoding: .utf8) {
+                        out.append("--actions")
+                        out.append(str)
+                        i += 2
+                        continue
+                    }
+                }
+                out.append(rawArgs[i])
+                i += 1
+            }
+            return out
+        }
+
+        // Preflight sanitized scene slugs case-insensitively so multi-scene exports cannot collide
+        // on case-insensitive APFS/HFS+ macOS volumes (e.g. `Home` vs `home`).
+        if selected.count > 1 {
+            var seenSlugs: [String: String] = [:]
+            for spec in selected {
+                let slugKey = try sanitizedSceneSlug(spec.name).lowercased()
+                if let prev = seenSlugs[slugKey] {
+                    throw InspectError.custom("Scene names '\(prev)' and '\(spec.name)' collide to the same output slug '\(slugKey)'.")
+                }
+                seenSlugs[slugKey] = spec.name
+            }
+        }
+
         for spec in selected {
-            var sceneArgs = cleanedArgs
+            let safeName = try sanitizedSceneSlug(spec.name)
+            var sceneArgs = selected.count > 1 ? disambiguateActions(cleanedArgs, sceneSlug: safeName) : cleanedArgs
             if let dir = screenshotDir, !dir.isEmpty {
-                let safeName = try sanitizedSceneSlug(spec.name)
                 let baseDir = URL(fileURLWithPath: dir, isDirectory: true).standardizedFileURL
                 let outURL = baseDir.appendingPathComponent("\(safeName).png").standardizedFileURL
                 guard outURL.deletingLastPathComponent().path == baseDir.path else {
@@ -1271,7 +1557,6 @@ public enum ZeroKitAgentInspect {
                 if selected.count == 1 {
                     sceneArgs.append(contentsOf: ["--screenshot", base])
                 } else {
-                    let safeName = try sanitizedSceneSlug(spec.name)
                     let url = URL(fileURLWithPath: base).standardizedFileURL
                     let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
                     let stem = url.deletingPathExtension().lastPathComponent

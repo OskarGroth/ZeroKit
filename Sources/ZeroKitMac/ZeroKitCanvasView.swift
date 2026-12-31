@@ -403,17 +403,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public private(set) var lastScene: RenderScene?
     public private(set) var sceneGeneration: UInt64 = 0
     public private(set) var hoveredElementID: String?
-    private var trackingHitID: String?
-    private var trackingHitActionID: String?
-    private var trackingHitRole: AXRole?
-    private var trackingMouseDownPt: CGPoint = .zero
-    private var trackingHitModifiers: KeyModifiers = []
-    private var trackingHitClickCount: Int = 1
-    private var isTrackingHitInside: Bool = false
+    /// Unified pointer state machine shared by live mouse events, `TestHarness`, and `--agent-inspect`.
+    public let pointerTracker = ZeroKitPointerTracker()
+    /// Hardware input-to-presentation latency ring (`NSEvent.timestamp` -> `MTLDrawable.presentedTime`).
+    public let inputLatencyTracker = ZeroKitInputLatencyTracker()
+    /// Persistent fail-closed sensitivity registry carried across scene transitions for inspector/screenshot redaction.
+    internal var sensitivityRegistry = ZeroKitSensitivityRegistry()
     /// Semantic ID of the button/control currently pressed while the pointer remains inside its bounds.
-    public var pressedElementID: String? { isTrackingHitInside ? trackingHitID : nil }
+    public var pressedElementID: String? { pointerTracker.pressedElementID }
     /// True while a mouseDown-to-mouseUp button press tracking session is active.
-    public var isTrackingButton: Bool { trackingHitID != nil }
+    public var isTrackingButton: Bool { pointerTracker.isTrackingButton }
     /// True ONLY when focus came from keyboard/VoiceOver navigation (prevents sticky focus rings on mouse click).
     public internal(set) var focusIsKeyboardDriven: Bool = false
     /// Visual focus ring ID passed to `buildScene`: matches macOS HIG where mouse clicks on
@@ -646,7 +645,6 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     private var hasPendingLiveResizePresent: Bool = false
     private var lastVideoDrawTime: CFTimeInterval = 0
     private var recentFrameTimestamps: [CFTimeInterval] = []
-    private var isPointerDragging: Bool = false
     private var lastScrollTime: CFTimeInterval = 0
     private var scrollAxisLock: ScrollAxisLock = .undecided
     private var scrollAccumDX: Float = 0
@@ -843,6 +841,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 }
             }
         }
+        compositor.onDrawablePresented = { [weak self] presentedTime, submissionID in
+            self?.inputLatencyTracker.recordPresentation(submissionID: submissionID, presentedTimestamp: presentedTime)
+        }
     }
 
     @available(*, unavailable)
@@ -992,17 +993,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     private func cancelActivePointerAndScrollTracking(for targetController: ZeroKitPageController? = nil) {
         let ctrl = targetController ?? controller
-        let hadPress = (trackingHitID != nil)
-        let wasDragging = isPointerDragging
+        let hadPress = pointerTracker.isTrackingButton
+        let wasDragging = pointerTracker.isPointerDragging
         let hadActiveScroll = scrollGestureDispatchedBegan || isStatelessScrollActive
         let hadMomentumScroll = isMomentumScrollActive
         let prevScrollLock = scrollAxisLock
-        isPointerDragging = false
+        pointerTracker.reset()
         isDraggingScroller = false
-        trackingHitID = nil
-        trackingHitActionID = nil
-        trackingHitRole = nil
-        isTrackingHitInside = false
         scrollStatelessEndWorkItem?.cancel()
         scrollStatelessEndWorkItem = nil
         isStatelessScrollActive = false
@@ -2239,12 +2236,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // Only publish `lastScene` and advance hit-testing / Accessibility AFTER GPU submission succeeds,
         // preventing ghost-click desync between what is rendered on screen and what handles pointer/AX events.
         // (`consecutiveCommandBufferErrors` and `lastCompletedScene` are committed strictly on GPU completion.)
-        inFlightScenes[m.submissionID] = scene
+        let recordedScene = recordSceneSensitivity(scene)
+        inFlightScenes[m.submissionID] = recordedScene
+        inputLatencyTracker.bindPendingInput(toSubmissionID: m.submissionID)
         if inFlightScenes.count > 6 {
             let minKeep = m.submissionID > 4 ? m.submissionID - 4 : 0
             inFlightScenes = inFlightScenes.filter { $0.key >= minKeep }
         }
-        lastScene = scene
+        lastScene = recordedScene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
         if didEncodeBackdropCopy, let pub = sharedBackdropPublisher, window != nil {
@@ -2306,6 +2305,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         defer { isRenderingFrame = false }
         let scale = scaleOverride ?? currentBackingScale()
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
+        guard scale.isFinite, scale >= 0.5, scale <= 4.0,
+              size.width.isFinite, size.height.isFinite,
+              size.width >= 1, size.height >= 1,
+              size.width <= 8192, size.height <= 8192,
+              size.width * CGFloat(scale) <= 16384,
+              size.height * CGFloat(scale) <= 16384 else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -2372,7 +2379,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
             )
         }
-        let scene = renderContext.finishScene()
+        let scene = recordSceneSensitivity(renderContext.finishScene())
         renderContext.releaseFrameResources()
         lastScene = scene
         sceneGeneration &+= 1
@@ -2510,7 +2517,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
     public func installSceneForTesting(_ scene: RenderScene) {
-        lastScene = scene
+        lastScene = recordSceneSensitivity(scene)
         sceneGeneration &+= 1
     }
 
@@ -3294,13 +3301,65 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         requestRender()
     }
 
-    private static func tracksMouseUpAction(_ role: AXRole) -> Bool {
-        switch role {
-        case .button, .toggle, .toggleChip, .tab, .radioButton, .link, .pageDot, .disclosure, .card:
-            return true
-        default:
-            return false
+    @discardableResult
+    internal func recordSceneSensitivity(_ scene: RenderScene) -> RenderScene {
+        let activeText = controller?.activeTextInputContext
+        let delegate = controller?.textInputDelegate
+        sensitivityRegistry.record(
+            scene: scene,
+            activeTextInputID: activeText?.id,
+            activeTextInputIsSensitive: (activeText?.isSecure == true || activeText?.redactInInspector == true),
+            delegateIsSecure: delegate?.isSecure == true,
+            delegateRegionID: delegate?.activeTextRegionID,
+            delegateIdentity: delegate.map { UInt(bitPattern: ObjectIdentifier($0)) },
+            focusedElementID: focusedElementID
+        )
+        // Propagate resolved historical sensitivity IDs AND active sensitive editor/delegate geometry
+        // onto the returned scene so standalone callers of `scene.dumpSceneJSON()` and
+        // `ZeroKitAgentInspect.redactScreenshotIfNeeded(_, scene:)` fail closed even without hit regions.
+        var enriched = scene
+        if !sensitivityRegistry.knownSensitiveIDs.isEmpty {
+            enriched.inspectorRedactedRegionIDs.formUnion(sensitivityRegistry.knownSensitiveIDs)
         }
+        func validRedactionRect(_ r: CGRect?) -> CGRect? {
+            guard let r, !r.isNull, !r.isEmpty,
+                  r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite,
+                  r.width > 0, r.height > 0 else { return nil }
+            return r
+        }
+        func hasMatchingSceneGeometry(id: String) -> Bool {
+            (enriched.hitRegions + enriched.suppressedHitRegions).contains { r in
+                (r.id == id || r.actionID == id) && validRedactionRect(r.conservativeRedactionRectPt) != nil
+            }
+        }
+        if let activeText {
+            let editorSens = activeText.isSecure || activeText.redactInInspector || sensitivityRegistry.isIDSensitive(activeText.id, in: enriched)
+            if editorSens {
+                if let r = validRedactionRect(activeText.rectPt) {
+                    enriched.inspectorRedactedRectsPt.append(r)
+                } else if !hasMatchingSceneGeometry(id: activeText.id) {
+                    enriched.hasUnresolvedSensitiveGeometry = true
+                }
+            }
+        }
+        if let delegate {
+            let delSens = sensitivityRegistry.isDelegateSensitive(
+                delegateIsSecure: delegate.isSecure,
+                delegateRegionID: delegate.activeTextRegionID,
+                delegateIdentity: UInt(bitPattern: ObjectIdentifier(delegate)),
+                in: enriched
+            )
+            if delSens {
+                if let r = validRedactionRect(delegate.textFieldRectPt) {
+                    enriched.inspectorRedactedRectsPt.append(r)
+                } else if let rid = delegate.activeTextRegionID, hasMatchingSceneGeometry(id: rid) {
+                    // Covered by matching scene region geometry.
+                } else {
+                    enriched.hasUnresolvedSensitiveGeometry = true
+                }
+            }
+        }
+        return enriched
     }
 
     internal func probeGPURecoveryIfNeeded() {
@@ -3316,6 +3375,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             probeGPURecoveryIfNeeded()
             return
         }
+        inputLatencyTracker.markInput(timestamp: event.timestamp)
         if hasMarkedText(), inputContext?.handleEvent(event) == true {
             requestRender()
             return
@@ -3365,60 +3425,30 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 controller?.mutateActiveTextEditor { $0.unmarkText() }
             }
         }
-        if controller?.handlePointerDown(pointPt: pt, clickCount: event.clickCount, modifiers: mods) == true {
-            isPointerDragging = true
-            let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
+        let preHit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
+        if let hit = preHit, focusedElementID != hit.id, hasMarkedText() {
+            controller?.textInputDelegate?.unmarkText()
+            inputContext?.discardMarkedText()
+            controller?.mutateActiveTextEditor { $0.unmarkText() }
+        }
+        let outcome = pointerTracker.pointerDown(at: pt, clickCount: event.clickCount, modifiers: mods, on: self)
+        switch outcome {
+        case .claimedByController:
             recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
-            if isKeyboardFocusable {
-                if let activeID = controller?.activeTextInputContext?.id {
-                    focusedElementID = activeID
-                } else if let hit {
-                    focusedElementID = hit.id
+            syncCaretBlinkTimer()
+        case .trackingHit, .dispatchedImmediateAction:
+            if let hit = preHit {
+                if hit.role != .group {
+                    recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
+                } else if event.clickCount == 1 {
+                    clearInteractiveControlClick()
                 }
             }
             syncCaretBlinkTimer()
-            requestRender(immediateWake: true)
-            return
-        }
-        if let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder) {
-            if activeModalMinZOrder == nil && hit.role == .group && controller?.isWindowDragRegion(pointPt: pt) == true {
-                handleWindowDragClick(with: event, pointPt: pt)
-                return
-            }
-            if hit.role != .group {
-                recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
-            } else if event.clickCount == 1 {
-                clearInteractiveControlClick()
-            }
-            if focusedElementID != hit.id && hasMarkedText() {
-                controller?.textInputDelegate?.unmarkText()
-                inputContext?.discardMarkedText()
-                controller?.mutateActiveTextEditor { $0.unmarkText() }
-            }
-            if isKeyboardFocusable {
-                focusedElementID = hit.id
-            }
-            if Self.tracksMouseUpAction(hit.role) && hit.isEnabled {
-                // Authentic macOS NSButton tracking: highlight on mouseDown, unhighlight if pointer
-                // leaves bounds during drag, and fire action on mouseUp ONLY if released inside.
-                trackingHitID = hit.id
-                trackingHitActionID = hit.actionID
-                trackingHitRole = hit.role
-                trackingMouseDownPt = pt
-                trackingHitModifiers = mods
-                trackingHitClickCount = event.clickCount
-                isTrackingHitInside = true
-                hoveredElementID = hit.actionID
-                requestRender(immediateWake: true)
-                return
-            }
-            controller?.handleAction(id: hit.actionID, pointPt: pt, modifiers: mods, clickCount: event.clickCount)
-            requestRender(immediateWake: true)
-            return
-        }
-        // Drag window smoothly from empty titlebar/chrome areas (never when an active modal/popover owns the window!)
-        if activeModalMinZOrder == nil && controller?.isWindowDragRegion(pointPt: pt) == true {
+        case .windowDragRegion:
             handleWindowDragClick(with: event, pointPt: pt)
+        case .missed:
+            break
         }
     }
 
@@ -3537,24 +3567,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             scrubOverlayScroller(toPointY: pt.y, isRTL: userInterfaceLayoutDirection == .rightToLeft)
             return
         }
-        if let tid = trackingHitID {
-            let tAction = trackingHitActionID ?? tid
-            let inside: Bool
-            if trackingHitRole == .card && hypot(pt.x - trackingMouseDownPt.x, pt.y - trackingMouseDownPt.y) > 5.0 {
-                inside = false
-            } else {
-                inside = (lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)?.id == tid)
-            }
-            if inside != isTrackingHitInside || hoveredElementID != (inside ? tAction : nil) {
-                isTrackingHitInside = inside
-                hoveredElementID = inside ? tAction : nil
-                requestRender(immediateWake: true)
-            }
-            return
-        }
-        if isPointerDragging {
-            controller?.handlePointerDrag(pointPt: pt)
-            requestRender()
+        if pointerTracker.isTrackingButton || pointerTracker.isPointerDragging {
+            pointerTracker.pointerMove(to: pt, on: self)
         }
     }
 
@@ -3577,30 +3591,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             requestRender()
             return
         }
-        if let tid = trackingHitID {
-            let actionID = trackingHitActionID ?? tid
-            let mods = trackingHitModifiers
-            let clicks = trackingHitClickCount
-            let role = trackingHitRole
-            let downPt = trackingMouseDownPt
-            trackingHitID = nil
-            trackingHitActionID = nil
-            trackingHitRole = nil
-            isTrackingHitInside = false
-            let hitNow = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
-            hoveredElementID = hitNow?.actionID
-            let withinCardDragLimit = (role != .card) || (hypot(pt.x - downPt.x, pt.y - downPt.y) <= 5.0)
-            if hitNow?.id == tid && withinCardDragLimit {
-                controller?.handleAction(id: actionID, pointPt: pt, modifiers: mods, clickCount: clicks)
-            }
-            requestRender(immediateWake: true)
-            return
-        }
-        if isPointerDragging {
-            isPointerDragging = false
-            controller?.handlePointerUp(pointPt: pt)
-            requestRender()
-        }
+        _ = pointerTracker.pointerUp(at: pt, cancelled: false, on: self)
     }
 
     public override func scrollWheel(with event: NSEvent) {
@@ -4008,6 +3999,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             probeGPURecoveryIfNeeded()
             return
         }
+        inputLatencyTracker.markInput(timestamp: event.timestamp)
         if !dismissStaleContextMenuIfBlockedByModal(), let menu = activeContextMenu {
             if !menu.isDismissing {
                 applyContextMenuResult(menu.handleKeyDown(event))
@@ -4126,5 +4118,104 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         axBridge.notifySelectedTextChanged(regionID: ctx.id)
     }
 
+}
+
+// MARK: - Unified Interaction Target Conformance
+
+extension ZeroKitCanvasView: ZeroKitInteractionTarget {
+    public var currentScene: RenderScene? { lastScene }
+    public var viewportPt: CGSize { bounds.size }
+    public var activeTextInputElementID: String? { controller?.activeTextInputContext?.id }
+    public var isActiveTextInputSecure: Bool {
+        let activeText = controller?.activeTextInputContext
+        let delegate = controller?.textInputDelegate
+        return sensitivityRegistry.isActiveInputSensitive(
+            scene: lastScene,
+            activeTextInputID: activeText?.id,
+            activeTextInputIsSensitive: (activeText?.isSecure == true || activeText?.redactInInspector == true),
+            delegateIsSecure: delegate?.isSecure == true,
+            delegateRegionID: delegate?.activeTextRegionID,
+            delegateIdentity: delegate.map { UInt(bitPattern: ObjectIdentifier($0)) },
+            focusedElementID: focusedElementID
+        )
+    }
+
+    public func setDriverPointer(_ pt: CGPoint?, hoveredID: String?) {
+        pointerPt = pt
+        hoveredElementID = hoveredID
+    }
+
+    public func clearKeyboardFocusRing() {
+        focusIsKeyboardDriven = false
+    }
+
+    public func isWindowDragRegion(pointPt: CGPoint) -> Bool {
+        controller?.isWindowDragRegion(pointPt: pointPt) ?? false
+    }
+
+    public func dispatchPointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        controller?.handlePointerDown(pointPt: pointPt, clickCount: clickCount, modifiers: modifiers) ?? false
+    }
+
+    public func dispatchPointerDrag(pointPt: CGPoint) {
+        controller?.handlePointerDrag(pointPt: pointPt)
+    }
+
+    public func dispatchPointerUp(pointPt: CGPoint, cancelled: Bool) {
+        if cancelled {
+            controller?.cancelActiveGestures()
+        } else {
+            controller?.handlePointerUp(pointPt: pointPt)
+        }
+    }
+
+    public func dispatchHover(id: String?, pointerPt: CGPoint?) {
+        controller?.handleHover(id: id, pointerPt: pointerPt)
+    }
+
+    public func dispatchAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
+        controller?.handleAction(id: id, pointPt: pointPt, modifiers: modifiers, clickCount: clickCount)
+    }
+
+    public func requestDriverRender(immediateWake: Bool) {
+        requestRender(immediateWake: immediateWake)
+    }
+
+    /// Executes a complete click (`pointerDown` + `pointerUp`) through the shared `pointerTracker`.
+    @discardableResult
+    public func dispatchUnifiedClick(
+        at pointPt: CGPoint,
+        clickCount: Int = 1,
+        modifiers: KeyModifiers = []
+    ) -> Bool {
+        pointerTracker.click(at: pointPt, clickCount: clickCount, modifiers: modifiers, on: self)
+    }
+
+    /// Executes a smooth multi-step drag through the shared `pointerTracker`.
+    @discardableResult
+    public func dispatchUnifiedDrag(
+        from startPt: CGPoint,
+        to endPt: CGPoint,
+        steps: Int = 12,
+        modifiers: KeyModifiers = [],
+        onStep: ((_ stepIndex: Int, _ totalSteps: Int, _ pointPt: CGPoint) -> Void)? = nil
+    ) -> Bool {
+        pointerTracker.drag(from: startPt, to: endPt, steps: steps, modifiers: modifiers, on: self, onStep: onStep)
+    }
+
+    /// Dispatches a synthetic pinch-to-zoom phase event for headless tests and `--agent-inspect`.
+    public func dispatchPinch(
+        magnificationDelta: Float,
+        centerPt: CGPoint,
+        phase: NSEvent.Phase,
+        timestamp: CFTimeInterval = CACurrentMediaTime()
+    ) {
+        pointerPt = centerPt
+        if let adapter = controller as? ZeroKitMacSceneControllerAdapter {
+            adapter.setPointerLocationForPinch(centerPt)
+        }
+        controller?.handlePinch(magnificationDelta: magnificationDelta, phase: phase, timestamp: timestamp)
+        requestRender(immediateWake: true)
+    }
 }
 #endif

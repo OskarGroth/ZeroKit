@@ -155,6 +155,7 @@ struct CardInstance {
     float4 params3;             // x: captionBlurHeightPx, y: scrimStrength, z: shimmerActive, w: backingScale
     float4 params4;             // x: videoFade, y: selectionRingWidthPx, z: dimAmount, w: maxTiltRad
     float4 xform;               // pivotPx.xy, sinA, cosA
+    uint4 texMeta;              // x: rgbaTextureSlot (0..7)
 };
 
 struct CardVertexOut {
@@ -175,6 +176,7 @@ struct CardVertexOut {
     float4 params3;
     float4 params4;
     float2 styleAux;
+    uint texSlot [[flat]];
 };
 
 struct UIInstance {
@@ -1565,18 +1567,20 @@ vertex CardVertexOut cardSurfaceVertex(
     out.params3 = inst.params3;
     out.params4 = inst.params4;
     out.styleAux = float2(frame.aux.x, frame.aux.w);
+    out.texSlot = inst.texMeta.x;
     return out;
 }
 
 fragment float4 cardSurfaceFragment(
     CardVertexOut in [[stage_in]],
-    texture2d<float> rgbaTex [[texture(0)]],
-    texture2d<float> videoYTex [[texture(1)]],
-    texture2d<float> videoCbCrTex [[texture(2)]]
+    array<texture2d<float>, 8> rgbaTextures [[texture(0)]],
+    texture2d<float> videoYTex [[texture(8)]],
+    texture2d<float> videoCbCrTex [[texture(9)]]
 ) {
     if (isClippedDual(in.position.xy, in.localClipPos, in.clipRect)) {
         discard_fragment();
     }
+    texture2d<float> rgbaTex = rgbaTextures[min(in.texSlot, 7u)];
 
     constexpr sampler s(address::clamp_to_edge, filter::linear, mip_filter::linear);
 
