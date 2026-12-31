@@ -617,10 +617,16 @@ extension ZeroKitCanvasView {
     public override func accessibilityLabel() -> String? { controller?.accessibilityPageTitle }
     public override func accessibilityChildren() -> [Any]? { axBridge.children() }
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? { axBridge.hitTest(point) ?? self }
-    public override var accessibilityFocusedUIElement: Any? { axBridge.focusedElement() ?? self }
+    public override var accessibilityFocusedUIElement: Any? {
+        guard isKeyboardFocusable else { return nil }
+        return axBridge.focusedElement() ?? self
+    }
     public override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { axBridge.customRotors() }
 
     public func setKeyboardFocus(to elementID: String?) {
+        if elementID != nil && !isKeyboardFocusable {
+            return
+        }
         focusIsKeyboardDriven = (elementID != nil)
         focusedElementID = elementID
         axBridge.postFocusChanged(for: elementID)
@@ -634,7 +640,9 @@ extension ZeroKitCanvasView {
             applyContextMenuResult(menu.activateItem(forActionID: targetAction))
             return
         }
-        focusedElementID = regionID
+        if isKeyboardFocusable {
+            focusedElementID = regionID
+        }
         controller?.handleAction(id: targetAction, pointPt: centerPt, modifiers: [], clickCount: 1)
         requestRender()
     }

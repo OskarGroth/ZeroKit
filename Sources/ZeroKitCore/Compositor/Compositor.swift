@@ -773,13 +773,16 @@ public final class Compositor {
     /// When `waitUntilCompleted` is `true` (default), allocates CPU-accessible storage and blocks until GPU completion
     /// (reporting exact `gpuExecMs`). When `false`, tries an immediate non-blocking semaphore acquire before allocating
     /// a GPU-only `.private` texture, commits without waiting, and signals `inflightSemaphore` on GPU completion.
+    /// When `isolateFromLiveCanvas` is `true`, suppresses `onSceneTextureReady` hooks and never marks the offscreen
+    /// render as the live canvas's `snapshotSceneTexture()` fast-blit source.
     /// Supported `pixelFormat` values are `.bgra8Unorm` and `.rgba16Float`.
     public func encodeOffscreenTexture(
         scene: RenderScene,
         widthPx: Int,
         heightPx: Int,
         pixelFormat: MTLPixelFormat = .bgra8Unorm,
-        waitUntilCompleted: Bool = true
+        waitUntilCompleted: Bool = true,
+        isolateFromLiveCanvas: Bool = false
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
         guard !resources.isGPUWorkSuspended else { return nil }
         guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
@@ -807,18 +810,17 @@ public final class Compositor {
             return nil
         }
 
-        // Invalidate Pass 0 snapshot validity BEFORE mutating multipass offscreen targets so a partial
-        // or failed offscreen capture can never expose stale or uninitialized `sceneTex` contents.
-        if scene.needsOffscreenSceneTexture {
-            sceneTexPopulatedInLastFrame = false
-        }
+        // Always invalidate Pass 0 snapshot validity before offscreen encoding so a single-pass
+        // offscreen render or failed/isolated capture can never leave an obsolete `sceneTex`
+        // marked valid for `snapshotSceneTexture()`.
+        sceneTexPopulatedInLastFrame = false
         let slot = ringSlot
         let graph = encodeFrameGraph(
             scene: scene,
             dstTex: dstTex,
             cmdBuf: cmdBuf,
             slot: slot,
-            suppressSceneReadyHook: true
+            suppressSceneReadyHook: isolateFromLiveCanvas
         )
         guard graph.succeeded else {
             inflightSemaphore.signal()
@@ -857,6 +859,9 @@ public final class Compositor {
 
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
             return nil
+        }
+        if !isolateFromLiveCanvas {
+            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
         }
 
         let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)

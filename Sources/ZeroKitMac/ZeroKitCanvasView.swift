@@ -420,6 +420,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// buttons/tabs/controls never leave sticky blue focus rings — focus rings appear ONLY on
     /// keyboard/VoiceOver navigation (`focusIsKeyboardDriven`) or inside an active text input field.
     public var visibleFocusedElementID: String? {
+        guard isKeyboardFocusable else { return nil }
         if focusIsKeyboardDriven { return focusedElementID }
         if let activeTextID = controller?.activeTextInputContext?.id, activeTextID == focusedElementID {
             return activeTextID
@@ -448,8 +449,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Set to `false` for decorative canvases or embedded surfaces where the host window owns keyboard focus.
     public var isKeyboardFocusable: Bool = true {
         didSet {
-            if !isKeyboardFocusable, window?.firstResponder === self {
-                window?.makeFirstResponder(nil)
+            if !isKeyboardFocusable {
+                focusIsKeyboardDriven = false
+                if focusedElementID != nil {
+                    focusedElementID = nil
+                }
+                if window?.firstResponder === self {
+                    window?.makeFirstResponder(nil)
+                }
             }
         }
     }
@@ -2432,7 +2439,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             widthPx: pxW,
             heightPx: pxH,
             pixelFormat: fmt,
-            waitUntilCompleted: waitUntilCompleted
+            waitUntilCompleted: waitUntilCompleted,
+            isolateFromLiveCanvas: true
         )?.texture
         if shouldRestoreIdle {
             compositor.enterIdleMemoryReclaim()
@@ -3287,10 +3295,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             isPointerDragging = true
             let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
             recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
-            if let activeID = controller?.activeTextInputContext?.id {
-                focusedElementID = activeID
-            } else if let hit {
-                focusedElementID = hit.id
+            if isKeyboardFocusable {
+                if let activeID = controller?.activeTextInputContext?.id {
+                    focusedElementID = activeID
+                } else if let hit {
+                    focusedElementID = hit.id
+                }
             }
             syncCaretBlinkTimer()
             requestRender(immediateWake: true)
@@ -3311,7 +3321,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 inputContext?.discardMarkedText()
                 controller?.mutateActiveTextEditor { $0.unmarkText() }
             }
-            focusedElementID = hit.id
+            if isKeyboardFocusable {
+                focusedElementID = hit.id
+            }
             if Self.tracksMouseUpAction(hit.role) && hit.isEnabled {
                 // Authentic macOS NSButton tracking: highlight on mouseDown, unhighlight if pointer
                 // leaves bounds during drag, and fire action on mouseUp ONLY if released inside.
@@ -3352,7 +3364,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     inputContext?.discardMarkedText()
                     controller?.mutateActiveTextEditor { $0.unmarkText() }
                 }
-                focusedElementID = h.id
+                if isKeyboardFocusable {
+                    focusedElementID = h.id
+                }
                 controller?.handleAction(id: h.actionID, pointPt: pt, modifiers: [], clickCount: 1)
                 requestRender()
             }

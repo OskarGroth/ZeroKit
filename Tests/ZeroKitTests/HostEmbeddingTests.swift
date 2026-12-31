@@ -290,10 +290,46 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertTrue(win.makeFirstResponder(canvas))
         XCTAssertTrue(win.firstResponder === canvas)
 
+        let axCtx = RenderContext(atlas: canvas.compositor.atlas)
+        axCtx.beginFrame(viewportPt: CGSize(width: 320, height: 240), scale: 1.0, isLightMode: false, time: 0)
+        axCtx.registerHit(HitRegion(
+            id: "btn.demo",
+            actionID: "btn.demo",
+            rectPt: CGRect(x: 20, y: 20, width: 100, height: 32),
+            role: .button,
+            label: "Demo"
+        ))
+        canvas.installSceneForTesting(axCtx.finishScene())
+        canvas.setKeyboardFocus(to: "btn.demo")
+        XCTAssertEqual(canvas.focusedElementID, "btn.demo")
+        XCTAssertNotNil(canvas.axBridge.focusedElement())
+
         canvas.isKeyboardFocusable = false
         XCTAssertFalse(canvas.acceptsFirstResponder)
         XCTAssertFalse(canvas.canBecomeKeyView, "Non-focusable canvas must be excluded from AppKit Tab key-view traversal")
         XCTAssertFalse(win.firstResponder === canvas, "Disabling isKeyboardFocusable must resign active first responder")
+        XCTAssertNil(canvas.focusedElementID, "Disabling isKeyboardFocusable must clear focusedElementID")
+        XCTAssertNil(canvas.axBridge.focusedElement(), "Non-focusable canvas must not report an AX focused element")
+        XCTAssertNil(canvas.accessibilityFocusedUIElement, "Non-focusable canvas must not report accessibilityFocusedUIElement")
+        canvas.setKeyboardFocus(to: "btn.demo")
+        XCTAssertNil(canvas.focusedElementID, "Non-focusable canvas must ignore setKeyboardFocus(to:)")
+        canvas.performAccessibilityPress(regionID: "btn.demo", centerPt: CGPoint(x: 50, y: 36))
+        XCTAssertNil(canvas.focusedElementID, "Non-focusable canvas must not assign focus on accessibility press")
+        if let click = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: canvas.convert(CGPoint(x: 50, y: 36), to: nil),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ) {
+            canvas.mouseDown(with: click)
+            XCTAssertNil(canvas.focusedElementID, "Mouse click on non-focusable canvas must not assign focusedElementID")
+            XCTAssertNil(canvas.axBridge.focusedElement(), "Mouse click on non-focusable canvas must not create AX focus")
+        }
         _ = win.makeFirstResponder(canvas)
         XCTAssertFalse(win.firstResponder === canvas, "Non-focusable canvas must refuse programmatic makeFirstResponder")
 
@@ -530,6 +566,22 @@ final class HostEmbeddingTests: XCTestCase {
         let syncTex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: true))
         XCTAssertEqual(syncTex.width, 200)
         XCTAssertEqual(syncTex.height, 120)
+        XCTAssertNil(canvas.compositor.snapshotSceneTexture(), "Isolated captureHeadlessTexture must not populate live snapshotSceneTexture()")
+
+        // Public synchronous multipass encodeOffscreenTexture populates snapshotSceneTexture(),
+        // and a subsequent single-pass encodeOffscreenTexture must invalidate it (never return obsolete pixels).
+        let snapCtx = RenderContext(atlas: canvas.compositor.atlas)
+        snapCtx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 1.0, isLightMode: false, time: 0)
+        snapCtx.addLiquidGlass(CGRect(x: 12, y: 12, width: 176, height: 96), radiusPt: 10, layer: .glassChrome)
+        let multiScene = snapCtx.finishScene()
+        XCTAssertNotNil(canvas.compositor.encodeOffscreenTexture(scene: multiScene, widthPx: 200, heightPx: 120, waitUntilCompleted: true))
+        XCTAssertNotNil(canvas.compositor.snapshotSceneTexture())
+
+        snapCtx.beginFrame(viewportPt: CGSize(width: 200, height: 120), scale: 1.0, isLightMode: false, time: 0)
+        snapCtx.addRect(CGRect(x: 0, y: 0, width: 200, height: 120), fill: SIMD4<Float>(0.2, 0.3, 0.4, 1.0), layer: .baseChrome)
+        let singleScene = snapCtx.finishScene()
+        XCTAssertNotNil(canvas.compositor.encodeOffscreenTexture(scene: singleScene, widthPx: 200, heightPx: 120, waitUntilCompleted: true))
+        XCTAssertNil(canvas.compositor.snapshotSceneTexture(), "Single-pass encodeOffscreenTexture after multipass must invalidate stale snapshotSceneTexture()")
     }
 
     // 8. Mode 1 drawsOuterBevel: false suppresses 0.5pt outer dark bevel outside rect while preserving interior glass
@@ -621,6 +673,14 @@ final class HostEmbeddingTests: XCTestCase {
         provider.setWindowVisible(false)
         provider.setWindowVisible(true)
         XCTAssertFalse(provider.hasActivePlayingVideo, "Explicit caller pause must not be overridden by window visibility toggle")
+
+        // Calling player.play() directly afterward must reconcile playback intent across subsequent hide/show cycles
+        hlsPlayer.play()
+        XCTAssertTrue(provider.hasActivePlayingVideo, "Direct player.play() must restore active playback state")
+        provider.setWindowVisible(false)
+        XCTAssertFalse(provider.hasActivePlayingVideo)
+        provider.setWindowVisible(true)
+        XCTAssertTrue(provider.hasActivePlayingVideo, "Reconciled direct player.play() must resume after subsequent hide/show")
 
         // Remote non-looping URL uses actionAtItemEnd = .pause and waits to minimize stalling
         provider.start(slotKey: "hls_once", mediaID: "hls_2", url: hlsURL, loop: false, isMuted: true)

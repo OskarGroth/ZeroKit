@@ -298,6 +298,7 @@ public final class ZeroKitAccessibilityBridge {
 
     public func focusedElement() -> Any? {
         hasBeenQueried = true
+        guard hostView?.isKeyboardFocusable != false else { return nil }
         rebuildIfNeeded()
         if let fid = hostView?.focusedElementID ?? hostView?.controller?.activeTextInputContext?.id,
            let el = elementCache[fid], el.isValid {
@@ -836,7 +837,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func isAccessibilityFocused() -> Bool {
-        guard isValid, let host = hostView else { return false }
+        guard isValid, let host = hostView, host.isKeyboardFocusable else { return false }
         if host.focusedElementID == regionID { return true }
         return region?.isFocused ?? false
     }

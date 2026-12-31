@@ -162,7 +162,9 @@ public final class VideoTextureProvider: @unchecked Sendable {
                 needsRewindOnResume = true
                 return
             }
-            guard wantsPlayback, player.timeControlStatus != .paused else {
+            let currentlyPlaying = (player.timeControlStatus != .paused)
+            wantsPlayback = currentlyPlaying
+            guard currentlyPlaying else {
                 needsRewindOnResume = true
                 return
             }
@@ -269,10 +271,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         func suspendForHostState() {
             guard ownsPlayback else { return }
-            // Only infer an explicit caller `player.pause()` when neither host suspension is already active;
-            // otherwise an overlapping offscreen+visibility suspend would misread the first suspend's pause.
-            if !isPausedByVisibility && !isPausedByOffscreen && player.timeControlStatus == .paused {
-                wantsPlayback = false
+            // Reconcile direct caller `player.play()` / `player.pause()` only on the first active host
+            // suspension so overlapping offscreen + visibility suspends never clobber playback intent.
+            if !isPausedByVisibility && !isPausedByOffscreen {
+                wantsPlayback = (player.timeControlStatus != .paused)
             }
             seekGeneration &+= 1
             player.pause()
