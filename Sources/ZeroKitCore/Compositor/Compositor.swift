@@ -170,6 +170,12 @@ public final class Compositor {
     }
 
     public func releaseOffscreenTargets() {
+        metricsLock.lock()
+        releaseOffscreenTargetsLocked()
+        metricsLock.unlock()
+    }
+
+    private func releaseOffscreenTargetsLocked() {
         sceneTex = nil
         externalSceneTex = nil
         depthTex = nil
@@ -179,7 +185,7 @@ public final class Compositor {
         bucketSizePx = (0, 0)
         activeOffscreenPx = (0, 0)
         offscreenTargetsVolatile = false
-        sceneTexPopulatedInLastFrame = false
+        _sceneTexPopulatedInLastFrame = false
     }
 
     /// Captures a cheap GPU blit snapshot of the last Pass 0 `sceneTex` (backdrop + layers 0...2 without shell chrome)
@@ -393,11 +399,12 @@ public final class Compositor {
             metricsLock.unlock()
             return
         }
+        markOffscreenTargetsVolatileLocked()
         metricsLock.unlock()
-        performIdleMemoryReclaimNow()
+        finishIdleMemoryReclaimEffects()
     }
 
-    private func performIdleMemoryReclaimNow() {
+    private func markOffscreenTargetsVolatileLocked() {
         if !offscreenTargetsVolatile {
             _ = sceneTex?.setPurgeableState(.volatile)
             _ = externalSceneTex?.setPurgeableState(.volatile)
@@ -405,8 +412,11 @@ public final class Compositor {
             _ = depthTex?.setPurgeableState(.volatile)
             offscreenTargetsVolatile = true
         }
-        resources.markCompositorIdle(self)
         idlePurgeCount += 1
+    }
+
+    private func finishIdleMemoryReclaimEffects() {
+        resources.markCompositorIdle(self)
         DispatchQueue.global(qos: .utility).async {
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -426,8 +436,9 @@ public final class Compositor {
         }
         pendingIdleReclaim = false
         idleReclaimGeneration &+= 1
+        markOffscreenTargetsVolatileLocked()
         metricsLock.unlock()
-        performIdleMemoryReclaimNow()
+        finishIdleMemoryReclaimEffects()
     }
 
     /// Restores offscreen targets & atlas pages to `.nonVolatile` before encoding; automatically recovers if purged.
@@ -437,7 +448,6 @@ public final class Compositor {
         metricsLock.lock()
         pendingIdleReclaim = false
         idleReclaimGeneration &+= 1
-        metricsLock.unlock()
         var targetsPurged = false
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
@@ -452,10 +462,11 @@ public final class Compositor {
                 depthTex = nil
             }
             if sPrev == .empty || gPrev == .empty {
-                releaseOffscreenTargets()
+                releaseOffscreenTargetsLocked()
                 targetsPurged = true
             }
         }
+        metricsLock.unlock()
         resources.markCompositorActive(self)
         return targetsPurged
     }
@@ -475,6 +486,9 @@ public final class Compositor {
     }
 
     private func ensureOffscreenTargets(pxW: Int, pxH: Int, sceneFormat: MTLPixelFormat = .bgra8Unorm) {
+        metricsLock.lock()
+        pendingIdleReclaim = false
+        idleReclaimGeneration &+= 1
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
@@ -488,9 +502,10 @@ public final class Compositor {
                 depthTex = nil
             }
             if sPrev == .empty || gPrev == .empty {
-                releaseOffscreenTargets()
+                releaseOffscreenTargetsLocked()
             }
         }
+        metricsLock.unlock()
         activeOffscreenPx = (pxW, pxH)
         let bW = bucketDimension(pxW)
         let bH = bucketDimension(pxH)
@@ -792,6 +807,11 @@ public final class Compositor {
             return nil
         }
 
+        // Invalidate Pass 0 snapshot validity BEFORE mutating multipass offscreen targets so a partial
+        // or failed offscreen capture can never expose stale or uninitialized `sceneTex` contents.
+        if scene.needsOffscreenSceneTexture {
+            sceneTexPopulatedInLastFrame = false
+        }
         let slot = ringSlot
         let graph = encodeFrameGraph(
             scene: scene,
@@ -801,16 +821,8 @@ public final class Compositor {
             suppressSceneReadyHook: true
         )
         guard graph.succeeded else {
-            if graph.populatedSceneTex {
-                sceneTexPopulatedInLastFrame = false
-            }
             inflightSemaphore.signal()
             return nil
-        }
-        // An offscreen multipass render overwrites `sceneTex` at the capture's size/scale, so invalidate
-        // `sceneTexPopulatedInLastFrame` so `snapshotSceneTexture()` cleanly falls back instead of blitting it.
-        if graph.populatedSceneTex {
-            sceneTexPopulatedInLastFrame = false
         }
         #if os(macOS)
         if waitUntilCompleted && dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {

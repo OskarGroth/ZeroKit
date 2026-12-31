@@ -140,13 +140,20 @@ public final class VideoTextureProvider: @unchecked Sendable {
             }
         }
 
-        private func isItemSeekable(_ item: AVPlayerItem?) -> Bool {
-            guard let item else { return false }
-            if !item.seekableTimeRanges.isEmpty {
-                return true
+        private func rewindTargetTime(for item: AVPlayerItem?) -> CMTime? {
+            guard let item else { return nil }
+            for value in item.seekableTimeRanges {
+                let range = value.timeRangeValue
+                guard range.start.isValid, !range.start.isIndefinite,
+                      range.duration.isValid, !range.duration.isIndefinite,
+                      CMTimeGetSeconds(range.duration) > 0 else { continue }
+                return CMTimeCompare(range.start, .zero) >= 0 ? range.start : .zero
             }
             let duration = item.duration
-            return duration.isValid && !duration.isIndefinite && CMTimeGetSeconds(duration) > 0
+            if duration.isValid && !duration.isIndefinite && CMTimeGetSeconds(duration) > 0 {
+                return .zero
+            }
+            return nil
         }
 
         private func handleRemoteItemDidPlayToEnd() {
@@ -159,20 +166,24 @@ public final class VideoTextureProvider: @unchecked Sendable {
                 needsRewindOnResume = true
                 return
             }
-            guard isItemSeekable(player.currentItem) else { return }
-            rewindAndResumeIfIntended()
+            guard let target = rewindTargetTime(for: player.currentItem) else { return }
+            rewindAndResumeIfIntended(to: target)
         }
 
-        private func rewindAndResumeIfIntended() {
+        private func rewindAndResumeIfIntended(to target: CMTime) {
             needsRewindOnResume = false
             seekGeneration &+= 1
             let expectedGen = seekGeneration
-            player.seek(to: .zero) { [weak self] finished in
-                guard finished else { return }
+            player.seek(to: target) { [weak self] finished in
                 DispatchQueue.main.async { [weak self] in
-                    guard let self,
-                          self.seekGeneration == expectedGen,
-                          self.ownsPlayback,
+                    guard let self, self.seekGeneration == expectedGen else { return }
+                    guard finished else {
+                        if self.ownsPlayback && self.wantsPlayback && !self.isFailed {
+                            self.needsRewindOnResume = true
+                        }
+                        return
+                    }
+                    guard self.ownsPlayback,
                           self.wantsPlayback,
                           !self.isPausedByVisibility,
                           !self.isPausedByOffscreen,
@@ -246,29 +257,29 @@ public final class VideoTextureProvider: @unchecked Sendable {
             wantsPlayback = true
             guard !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
             if needsRewindOnResume {
-                needsRewindOnResume = false
-                if isItemSeekable(player.currentItem) {
-                    seekGeneration &+= 1
-                    let expectedGen = seekGeneration
+                if let target = rewindTargetTime(for: player.currentItem) {
                     player.play()
-                    player.seek(to: .zero) { [weak self] finished in
-                        guard finished else { return }
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self,
-                                  self.seekGeneration == expectedGen,
-                                  self.ownsPlayback,
-                                  self.wantsPlayback,
-                                  !self.isPausedByVisibility,
-                                  !self.isPausedByOffscreen,
-                                  !self.isFailed,
-                                  self.player.timeControlStatus != .paused else { return }
-                            self.player.play()
-                        }
-                    }
+                    rewindAndResumeIfIntended(to: target)
                     return
                 }
+                needsRewindOnResume = false
             }
             player.play()
+        }
+
+        func suspendForHostState() {
+            guard ownsPlayback else { return }
+            // Preserve an explicit caller `player.pause()` across visibility/offscreen suspend + resume.
+            if player.timeControlStatus == .paused {
+                wantsPlayback = false
+            }
+            seekGeneration &+= 1
+            player.pause()
+        }
+
+        func resumeIfIntended() {
+            guard ownsPlayback, wantsPlayback else { return }
+            play()
         }
 
         func pause(clearPlaybackIntent: Bool = true) {
@@ -393,8 +404,13 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func setSlotOffscreenPaused(_ slotKey: String, paused: Bool) {
         guard let slot = slots[slotKey], slot.isPausedByOffscreen != paused else { return }
-        slot.isPausedByOffscreen = paused
-        if !paused { slot.play() } else { slot.pause(clearPlaybackIntent: false) }
+        if paused {
+            slot.suspendForHostState()
+            slot.isPausedByOffscreen = true
+        } else {
+            slot.isPausedByOffscreen = false
+            slot.resumeIfIntended()
+        }
     }
 
     /// Returns `true` only when at least one active video slot has a newly decoded frame ready
@@ -402,7 +418,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func hasNewVideoFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard isWindowVisible else { return false }
-        for slot in slots.values where !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed && (slot.isActivelyPlaying || !slot.ownsPlayback || slot.latestY == nil) {
+        for slot in slots.values where !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed {
             guard let output = slot.activeOutput() else { continue }
             let itemTime = output.itemTime(forHostTime: hostTime)
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
@@ -424,8 +440,13 @@ public final class VideoTextureProvider: @unchecked Sendable {
         guard isWindowVisible != visible else { return }
         isWindowVisible = visible
         for slot in slots.values {
-            slot.isPausedByVisibility = !visible
-            if visible { slot.play() } else { slot.pause(clearPlaybackIntent: false) }
+            if visible {
+                slot.isPausedByVisibility = false
+                slot.resumeIfIntended()
+            } else {
+                slot.suspendForHostState()
+                slot.isPausedByVisibility = true
+            }
         }
     }
 
@@ -452,16 +473,14 @@ public final class VideoTextureProvider: @unchecked Sendable {
            existing.isLooping == loop,
            existing.isMuted == isMuted {
             existing.isPausedByVisibility = !isWindowVisible
-            if isWindowVisible { existing.play() }
+            existing.play()
             return
         }
         stop(slotKey: slotKey)
         let slot = Slot(id: mediaID, url: url, loop: loop, isMuted: isMuted)
         slot.isPausedByVisibility = !isWindowVisible
         slots[slotKey] = slot
-        if isWindowVisible {
-            slot.play()
-        }
+        slot.play()
     }
 
     /// Attaches a zero-copy `420v` NV12 `AVPlayerItemVideoOutput` directly onto a caller-owned `AVPlayer` and

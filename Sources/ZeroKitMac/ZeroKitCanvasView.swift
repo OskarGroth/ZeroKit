@@ -691,6 +691,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.theme = renderContext.theme
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: bounds.size,
@@ -2353,7 +2354,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let pxH = max(4, Int(rawPxH))
         let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
         guard fmt == .bgra8Unorm || fmt == .rgba16Float else { return nil }
-        let wasIdle = isIdleSuspended
+        let shouldRestoreIdle = isIdleSuspended
+            || window == nil
+            || isHiddenOrHasHiddenAncestor
+            || (window?.isMiniaturized == true)
+            || (window?.occlusionState.contains(.visible) == false)
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -2363,6 +2368,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.theme = renderContext.theme
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: size,
@@ -2428,7 +2434,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             pixelFormat: fmt,
             waitUntilCompleted: waitUntilCompleted
         )?.texture
-        if wasIdle && isIdleSuspended {
+        if shouldRestoreIdle {
             compositor.enterIdleMemoryReclaim()
         }
         return result
@@ -3906,6 +3912,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func keyDown(with event: NSEvent) {
+        guard isKeyboardFocusable else {
+            super.keyDown(with: event)
+            return
+        }
         guard !interactionSuspendedByGPUFailure else {
             probeGPURecoveryIfNeeded()
             return

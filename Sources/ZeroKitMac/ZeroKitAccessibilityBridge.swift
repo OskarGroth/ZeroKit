@@ -882,6 +882,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func setAccessibilityFocused(_ focused: Bool) {
         guard isValid, let host = hostView else { return }
         if focused {
+            guard host.isKeyboardFocusable else { return }
             guard bridge?.validateElement(self, requireEnabled: true) != nil else { return }
             host.window?.makeFirstResponder(host)
             host.setKeyboardFocus(to: regionID)
@@ -1020,6 +1021,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     private func activateTextDelegateIfNeeded() -> ZeroKitTextInputDelegate? {
         if let existing = activeTextDelegate() { return existing }
         guard let host = hostView,
+              host.isKeyboardFocusable,
               let r = bridge?.validateElement(self, requireEnabled: true),
               r.role == .textField || r.role == .textArea || r.role == .searchField else { return nil }
         host.window?.makeFirstResponder(host)

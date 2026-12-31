@@ -55,6 +55,19 @@ private final class TestValidatorlessUndoDelegate: NSObject, NSWindowDelegate {
     }
 }
 
+private final class TestDocumentUndoTarget: NSDocument {
+    var undoCount = 0
+    var redoCount = 0
+
+    @objc func undo(_ sender: Any?) {
+        undoCount += 1
+    }
+
+    @objc func redo(_ sender: Any?) {
+        redoCount += 1
+    }
+}
+
 @MainActor
 private final class MinimalTextController: ZeroKitPageController {
     var editor = TextEditorState(text: "Hello")
@@ -244,6 +257,18 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(validatorlessDelegate.undoCount, 1)
         XCTAssertEqual(validatorlessDelegate.redoCount, 1)
         withExtendedLifetime(validatorlessDelegate) {}
+
+        // NSDocument (NSObject subclass, not NSResponder) via NSWindowController receives undo/redo
+        win.delegate = nil
+        let doc = TestDocumentUndoTarget()
+        let wc = NSWindowController(window: win)
+        wc.document = doc
+        XCTAssertTrue(canvas.validateMenuItem(undoItem))
+        canvas.undo(nil)
+        canvas.redo(nil)
+        XCTAssertEqual(doc.undoCount, 1)
+        XCTAssertEqual(doc.redoCount, 1)
+        withExtendedLifetime(wc) {}
     }
 
     // 3. isKeyboardFocusable controls acceptsFirstResponder, Tab loop, programmatic focus, and Command key equivalents
@@ -359,6 +384,27 @@ final class HostEmbeddingTests: XCTestCase {
             layer: .glassChrome
         )
         XCTAssertTrue(ctx.finishScene().needsSharpSceneTexture, "Crystal-low frost (< 0.125) metaball must request sharp externalSceneTex")
+
+        // Mode 10 LiquidField frost boundary: default 0.18 -> false; crystal 0.05 -> true
+        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.addLiquidField(
+            boundsPt: CGRect(x: 0, y: 0, width: 120, height: 80),
+            shapes: [(centerPt: SIMD2<Float>(60, 40), halfSizePt: SIMD2<Float>(24, 16), radiusPt: 12, angleRad: 0)],
+            frost: 0.18,
+            layer: .glassChrome
+        )
+        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture, "Default frost 0.18 LiquidField must not allocate sharp externalSceneTex")
+
+        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.addLiquidField(
+            boundsPt: CGRect(x: 0, y: 0, width: 120, height: 80),
+            shapes: [(centerPt: SIMD2<Float>(60, 40), halfSizePt: SIMD2<Float>(24, 16), radiusPt: 12, angleRad: 0)],
+            frost: 0.05,
+            layer: .glassChrome
+        )
+        XCTAssertTrue(ctx.finishScene().needsSharpSceneTexture, "Crystal-low frost (< 0.125) LiquidField must request sharp externalSceneTex")
 
         // C. Cross-scale 1x consumer reading a 2x publisher (128pt wide = 256px at 2x):
         // x=32pt should sample left half (cyan), x=96pt should sample right half (orange)!
@@ -532,9 +578,12 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertFalse(provider.hasActivePlayingVideo)
         provider.setWindowVisible(true)
 
-        // Pausing an owned looping slot accurately reflects in hasActivePlayingVideo
+        // Pausing an owned looping slot accurately reflects in hasActivePlayingVideo AND stays paused across hide/show
         hlsPlayer.pause()
         XCTAssertFalse(provider.hasActivePlayingVideo, "Paused owned looping slot must report hasActivePlayingVideo == false")
+        provider.setWindowVisible(false)
+        provider.setWindowVisible(true)
+        XCTAssertFalse(provider.hasActivePlayingVideo, "Explicit caller pause must not be overridden by window visibility toggle")
 
         // Remote non-looping URL uses actionAtItemEnd = .pause and waits to minimize stalling
         provider.start(slotKey: "hls_once", mediaID: "hls_2", url: hlsURL, loop: false, isMuted: true)
