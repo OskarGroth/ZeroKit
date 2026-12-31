@@ -74,6 +74,7 @@ private final class MinimalTextController: ZeroKitPageController {
     var isEditing = false
     var drawsGlass = false
     var lastHandledCommandKey: String?
+    var onBuildScene: (() -> Void)?
 
     var activeTextInputContext: ActiveTextInputContext? { nil }
 
@@ -107,6 +108,7 @@ private final class MinimalTextController: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
+        onBuildScene?()
         ctx.addRect(
             CGRect(origin: .zero, size: viewportPt),
             fill: SIMD4<Float>(0.15, 0.25, 0.45, 1.0),
@@ -343,6 +345,12 @@ final class HostEmbeddingTests: XCTestCase {
         _ = win.makeFirstResponder(canvas)
         XCTAssertFalse(win.firstResponder === canvas, "Non-focusable canvas must refuse programmatic makeFirstResponder")
 
+        // Non-focusable canvas must fall back to native NSMenu so keyboard navigation still works
+        let menu = NSMenu(title: "Test")
+        menu.addItem(withTitle: "Action", action: nil, keyEquivalent: "")
+        XCTAssertTrue(canvas.shouldUseNativeMenuFallback(for: menu), "Non-focusable canvas must route context menus to native NSMenu fallback")
+        XCTAssertFalse(canvas.openPureMetalContextMenu(menu: menu, at: CGPoint(x: 40, y: 40)), "Non-focusable canvas must refuse modal pure-Metal context menus")
+
         if let cmdF = NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -508,6 +516,46 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertLessThan(leftPx[2], 70, "ClearGlassLens left half must keep low red channel from cyan backdrop")
         XCTAssertLessThan(rightPx[0], 70, "ClearGlassLens right half must refract orange low blue channel from external backdrop")
         XCTAssertGreaterThan(rightPx[2], 170, "ClearGlassLens right half must refract orange red channel from external backdrop")
+
+        // E. Cross-scale 1x frosted blur over repeating 4px black/white stripes on a 2x publisher must average to ~mid-gray (zero stripe aliasing)
+        var stripeBytes = [UInt8](repeating: 0, count: 256 * 256 * 4)
+        for y in 0..<256 {
+            for x in 0..<256 {
+                let idx = (y * 256 + x) * 4
+                let v: UInt8 = ((x / 2) % 2 == 0) ? 255 : 0
+                stripeBytes[idx + 0] = v
+                stripeBytes[idx + 1] = v
+                stripeBytes[idx + 2] = v
+                stripeBytes[idx + 3] = 255
+            }
+        }
+        let stripeTex = try XCTUnwrap(dev.makeTexture(descriptor: extDesc))
+        stripeTex.replace(region: MTLRegionMake2D(0, 0, 256, 256), mipmapLevel: 0, withBytes: stripeBytes, bytesPerRow: 256 * 4)
+        ctx.beginFrame(viewportPt: CGSize(width: 128, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+        ctx.externalGlassBackdropTexture = stripeTex
+        ctx.externalGlassBackdropSizePx = SIMD2<Float>(256, 256)
+        ctx.externalGlassBackdropOffsetPx = .zero
+        ctx.externalGlassBackdropScale = 2.0
+        let blurMat = SurfaceMaterial(
+            blurRadiusPt: 8.0,
+            saturation: 1.0,
+            brightness: 0.0,
+            refraction: 0.0,
+            noiseGrain: 0.0,
+            luminosityFill: .zero,
+            tintFill: .zero,
+            innerRim: .zero,
+            outerRim: .zero
+        )
+        ctx.addMaterial(CGRect(x: 0, y: 0, width: 128, height: 80), radiusPt: 0, material: blurMat, layer: .glassChrome)
+        let stripeScene = ctx.finishScene()
+        let (blurredTex, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: stripeScene, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
+        var midPx = [UInt8](repeating: 0, count: 4)
+        blurredTex.getBytes(&midPx, bytesPerRow: 4, from: MTLRegionMake2D(64, 40, 1, 1), mipmapLevel: 0)
+        XCTAssertGreaterThan(midPx[0], 95, "Cross-scale 2x->1x blur over 4px stripes must average to gray (not alias to black)")
+        XCTAssertLessThan(midPx[0], 165, "Cross-scale 2x->1x blur over 4px stripes must average to gray (not alias to white)")
     }
 
     // 6. Configurable preferredMaximumDrawableCount, enablesDrawableDrainSkip, and overlapping live-resize guard
@@ -611,6 +659,21 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertTrue(hookInvoked)
         XCTAssertFalse(reentrantCaptureSucceeded, "Reentrant captureHeadlessTexture inside a render hook must return nil")
         XCTAssertEqual(guardedTex.width, 200)
+
+        // Reentrant captureHeadlessTexture invoked directly from buildScene must also return nil without recursing
+        var buildSceneReentrantSucceeded = false
+        var buildSceneCount = 0
+        ctrl.onBuildScene = { [weak canvas] in
+            buildSceneCount += 1
+            if let canvas, canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: false) != nil {
+                buildSceneReentrantSucceeded = true
+            }
+        }
+        let buildGuardedTex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: true))
+        ctrl.onBuildScene = nil
+        XCTAssertEqual(buildSceneCount, 1, "Reentrant captureHeadlessTexture from buildScene must not recurse")
+        XCTAssertFalse(buildSceneReentrantSucceeded)
+        XCTAssertEqual(buildGuardedTex.width, 200)
     }
 
     // 8. Mode 1 drawsOuterBevel: false suppresses 0.5pt outer dark bevel outside rect while preserving interior glass

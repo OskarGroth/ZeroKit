@@ -589,12 +589,24 @@ fragment float4 appleBlurCopyFragment(
         clean = zkSanitize4(srcTex.sample(s, clamp(uv, halfTexel, validHi)));
     } else {
         float2 lo = clamp(max(float2(0.0), u.uvOrigin) + halfTexel, halfTexel, validHi);
-        float2 d = u.texelSize * u.offset;
-        float4 s0 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, validHi)));
-        float4 s1 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, validHi)));
-        float4 s2 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, validHi)));
-        float4 s3 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, validHi)));
-        clean = zkSanitize4(0.25 * (s0 + s1 + s2 + s3));
+        // Each bilinear tap covers a 2x2 source-pixel neighborhood. Using a 2n x 2n tap grid
+        // (n = clamp(ceil(offset), 1, 4)) spans the full [-2*offset, +2*offset] source footprint
+        // with zero gaps: bit-identical 2x2 taps at offset == 1.0, and 4x4 taps covering all 8x8
+        // source pixels at 2x-to-1x cross-scale minification (preventing periodic stripe aliasing).
+        int n = clamp(int(ceil(u.offset - 1e-4)), 1, 4);
+        int grid = 2 * n;
+        float halfSpan = 2.0 * u.offset;
+        float stepPx = halfSpan / float(n);
+        float startPx = -halfSpan + 0.5 * stepPx;
+        float4 acc = float4(0.0);
+        for (int iy = 0; iy < grid; ++iy) {
+            float oy = (startPx + float(iy) * stepPx) * u.texelSize.y;
+            for (int ix = 0; ix < grid; ++ix) {
+                float ox = (startPx + float(ix) * stepPx) * u.texelSize.x;
+                acc += zkSanitize4(srcTex.sample(s, clamp(uv + float2(ox, oy), lo, validHi)));
+            }
+        }
+        clean = zkSanitize4(acc / float(grid * grid));
     }
     if (u.opaqueBgRGB.a > 0.5) {
         float a = saturate(clean.a);

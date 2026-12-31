@@ -72,6 +72,8 @@ public final class VideoTextureProvider: @unchecked Sendable {
         var isPausedByOffscreen: Bool = false
         private var wantsPlayback: Bool = false
         private var needsRewindOnResume: Bool = false
+        private var rewindSnapshotTime: CMTime? = nil
+        private var rewindSnapshotItem: WeakItemBox? = nil
         private var isRewindSeekInFlight: Bool = false
         private var seekGeneration: UInt64 = 0
 
@@ -157,16 +159,47 @@ public final class VideoTextureProvider: @unchecked Sendable {
             return nil
         }
 
+        private func markNeedsRewindOnResume() {
+            needsRewindOnResume = true
+            let cur = player.currentTime()
+            rewindSnapshotTime = (cur.isValid && !cur.isIndefinite) ? cur : nil
+            rewindSnapshotItem = player.currentItem.map(WeakItemBox.init)
+        }
+
+        private func clearDeferredRewind() {
+            needsRewindOnResume = false
+            rewindSnapshotTime = nil
+            rewindSnapshotItem = nil
+        }
+
+        private func callerMovedAwayFromRewindPosition() -> Bool {
+            if let snapItem = rewindSnapshotItem?.item,
+               let curItem = player.currentItem,
+               snapItem !== curItem {
+                return true
+            }
+            if let snap = rewindSnapshotTime {
+                let cur = player.currentTime()
+                if cur.isValid && !cur.isIndefinite {
+                    let delta = abs(CMTimeGetSeconds(cur) - CMTimeGetSeconds(snap))
+                    if delta.isFinite && delta >= 0.05 {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func handleRemoteItemDidPlayToEnd() {
             guard ownsPlayback, isLooping, !isFailed else { return }
             if isPausedByVisibility || isPausedByOffscreen {
-                needsRewindOnResume = true
+                markNeedsRewindOnResume()
                 return
             }
             let currentlyPlaying = (player.timeControlStatus != .paused)
             wantsPlayback = currentlyPlaying
             guard currentlyPlaying else {
-                needsRewindOnResume = true
+                markNeedsRewindOnResume()
                 return
             }
             guard let target = rewindTargetTime(for: player.currentItem) else { return }
@@ -174,7 +207,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
         }
 
         private func rewindAndResumeIfIntended(to target: CMTime) {
-            needsRewindOnResume = false
+            clearDeferredRewind()
             isRewindSeekInFlight = true
             seekGeneration &+= 1
             let expectedGen = seekGeneration
@@ -259,12 +292,15 @@ public final class VideoTextureProvider: @unchecked Sendable {
             wantsPlayback = true
             guard !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
             if needsRewindOnResume {
-                if let target = rewindTargetTime(for: player.currentItem) {
+                if callerMovedAwayFromRewindPosition() {
+                    clearDeferredRewind()
+                } else if let target = rewindTargetTime(for: player.currentItem) {
                     player.play()
                     rewindAndResumeIfIntended(to: target)
                     return
+                } else {
+                    clearDeferredRewind()
                 }
-                needsRewindOnResume = false
             }
             player.play()
         }
@@ -279,7 +315,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
             if isRewindSeekInFlight {
                 isRewindSeekInFlight = false
                 if wantsPlayback && !isFailed {
-                    needsRewindOnResume = true
+                    markNeedsRewindOnResume()
                 }
             }
             seekGeneration &+= 1
@@ -303,7 +339,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         func stop() {
             wantsPlayback = false
-            needsRewindOnResume = false
+            clearDeferredRewind()
             isRewindSeekInFlight = false
             seekGeneration &+= 1
             if let obs = endObserver {

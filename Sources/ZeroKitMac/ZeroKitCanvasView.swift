@@ -2342,6 +2342,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return (img, scene, metrics)
     }
 
+    private var isCapturingHeadlessTexture: Bool = false
+
     /// Headless full-scene GPU-only offscreen render returning an `MTLTexture` without CPU readback.
     /// Builds a temporary `RenderScene` without mutating `lastScene`, `hitRegions`, or `sharedBackdropPublisher`.
     /// When `waitUntilCompleted` is `false` (default), returns a `.private` texture scheduled on `compositor.commandQueue`
@@ -2352,7 +2354,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pixelFormat: MTLPixelFormat? = nil,
         waitUntilCompleted: Bool = false
     ) -> MTLTexture? {
-        guard let ctrl = controller, !compositor.isEncodingFrameGraph else { return nil }
+        guard let ctrl = controller, !isCapturingHeadlessTexture, !compositor.isEncodingFrameGraph else { return nil }
+        isCapturingHeadlessTexture = true
+        defer { isCapturingHeadlessTexture = false }
         let rawScale = scaleOverride ?? currentBackingScale()
         guard rawScale.isFinite, rawScale > 0 else { return nil }
         let scale = max(1.0, min(8.0, rawScale))
@@ -2851,7 +2855,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @discardableResult
     public func openPureMetalContextMenu(menu nsMenu: NSMenu, at pt: CGPoint, openedViaControlClick: Bool = false) -> Bool {
-        guard !isTransparentOverlayCanvas else { return false }
+        guard !isTransparentOverlayCanvas, isKeyboardFocusable else { return false }
         guard let overlay = ZeroKitContextMenuOverlay(menu: nsMenu, anchorPt: pt, openedViaControlClick: openedViaControlClick) else {
             return false
         }
@@ -2911,13 +2915,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Returns `true` when `menu` should fall back to native AppKit `NSMenu` (window-escaping) because
-    /// submenu nesting exceeds 2 levels, the menu exceeds the current viewport height, or the canvas is a
+    /// submenu nesting exceeds 2 levels, the menu exceeds the current viewport height, the canvas is non-focusable
+    /// (`isKeyboardFocusable == false`, so native `NSMenu` owns keyboard navigation), or the canvas is a
     /// transparent overlay (`behindWindowMode == .transparentOverlay` or transparent `clearColor`) where
     /// `sceneTex` contains no sibling-view backdrop pixels for pure-Metal Liquid Glass frosting.
     public func shouldUseNativeMenuFallback(for menu: NSMenu) -> Bool {
         let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
         guard fit.hasRows else { return false }
-        if isTransparentOverlayCanvas { return true }
+        if isTransparentOverlayCanvas || !isKeyboardFocusable { return true }
         var visited = Set<ObjectIdentifier>()
         let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
         return tooDeep || !fit.fitsAllCommands

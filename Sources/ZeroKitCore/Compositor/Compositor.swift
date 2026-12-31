@@ -1546,17 +1546,19 @@ public final class Compositor {
             let glassUVOrigin: SIMD2<Float>
             let glassUVScale: SIMD2<Float>
             let glassSrcMaxUV: SIMD2<Float>
+            let glassCopyOffset: Float
             if let ext = scene.externalGlassBackdropTexture {
                 let extW = max(1.0, Float(ext.width))
                 let extH = max(1.0, Float(ext.height))
                 glassUVOrigin = SIMD2<Float>(scene.externalGlassBackdropOffsetPx.x / extW, scene.externalGlassBackdropOffsetPx.y / extH)
                 // `uiSurfaceVertex` multiplies `screenUV * uvScale`, so the active viewport sits in `[0..uvScale]` of `gMip`.
                 // Incorporating the publisher-to-consumer scale ratio ensures 1× captures of 2× publishers (or vice versa)
-                // advance across the exact corresponding publisher region.
+                // advance across the exact corresponding publisher region and expand the mip-0 box filter footprint accordingly.
                 let scaleRatio: Float = (scene.externalGlassBackdropScale > 0.01 && scene.scale > 0.01)
                     ? (scene.externalGlassBackdropScale / scene.scale)
                     : 1.0
                 glassUVScale = SIMD2<Float>((Float(sTex.width) * scaleRatio) / extW, (Float(sTex.height) * scaleRatio) / extH)
+                glassCopyOffset = max(0.5, min(4.0, scaleRatio))
                 let validW = scene.externalGlassBackdropSizePx.x > 0 ? scene.externalGlassBackdropSizePx.x : extW
                 let validH = scene.externalGlassBackdropSizePx.y > 0 ? scene.externalGlassBackdropSizePx.y : extH
                 glassSrcMaxUV = SIMD2<Float>(min(1.0, validW / extW), min(1.0, validH / extH))
@@ -1564,6 +1566,7 @@ public final class Compositor {
                 glassUVOrigin = .zero
                 glassUVScale = SIMD2<Float>(1.0, 1.0)
                 glassSrcMaxUV = uvScale
+                glassCopyOffset = 1.0
             }
             let pyramid = encodeAppleBlurPyramid(
                 cmdBuf: cmdBuf,
@@ -1574,6 +1577,7 @@ public final class Compositor {
                 uvScale: glassUVScale,
                 srcMaxUV: glassSrcMaxUV,
                 mipMaxUV: uvScale,
+                copyOffset: glassCopyOffset,
                 opaqueBgRGB: scene.externalGlassBackdropOpaqueFallbackRGB
             )
             drawCalls += pyramid.draws
@@ -2017,6 +2021,7 @@ public final class Compositor {
         uvScale: SIMD2<Float>,
         srcMaxUV: SIMD2<Float>,
         mipMaxUV: SIMD2<Float>,
+        copyOffset: Float = 1.0,
         opaqueBgRGB: SIMD4<Float> = .zero
     ) -> (draws: Int, valid: Bool) {
         var draws = 0
@@ -2041,7 +2046,7 @@ public final class Compositor {
             var u = BlurUniformsGPU(
                 texelSize: SIMD2<Float>(1.0 / Float(sceneTex.width), 1.0 / Float(sceneTex.height)),
                 maxUV: srcMaxUV,
-                offset: 1.0,
+                offset: copyOffset,
                 uvOrigin: uvOrigin,
                 uvScale: uvScale,
                 opaqueBgRGB: opaqueBgRGB
