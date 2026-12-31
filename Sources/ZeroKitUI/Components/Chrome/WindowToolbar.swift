@@ -825,17 +825,18 @@ public final class WindowToolbar {
 
         var segRects: [CGRect] = []
         segRects.reserveCapacity(tabs.count)
-        var x = trackRect.minX + inset
+        var x = ctx.isRTL ? (trackRect.maxX - inset) : (trackRect.minX + inset)
         var activeTarget: CGRect?
         var activeIndex: Int?
         for (i, tab) in tabs.enumerated() {
-            let r = CGRect(x: x, y: trackRect.minY + inset, width: widths[i], height: segH)
+            let segX = ctx.isRTL ? (x - widths[i]) : x
+            let r = CGRect(x: segX, y: trackRect.minY + inset, width: widths[i], height: segH)
             segRects.append(r)
             if tab.id == selectedTabID {
                 activeTarget = r
                 activeIndex = i
             }
-            x += widths[i]
+            if ctx.isRTL { x -= widths[i] } else { x += widths[i] }
         }
         if activeTarget == nil, let first = segRects.first, let firstTab = tabs.first {
             activeTarget = first
@@ -912,21 +913,29 @@ public final class WindowToolbar {
             let contentW = min(r.width - 8, iconLeadW + textW)
             let startX = r.midX - contentW * 0.5
 
+            let maxTextW = max(0, r.width - iconLeadW - 8)
+            let drawnTextW = min(maxTextW, textW)
+            let symCenterX: CGFloat = ctx.isRTL
+                ? (startX + drawnTextW + symGap + symW * 0.5)
+                : (startX + symW * 0.5)
+            let textX: CGFloat = ctx.isRTL ? startX : (startX + iconLeadW)
+
             if let sym = tab.symbol, symW > 0 {
-                ctx.drawSymbol(sym, centerXPt: Float(startX + symW * 0.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: segClip, layer: .glassChrome)
+                ctx.drawSymbol(sym, centerXPt: Float(symCenterX), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: textCol, clipPt: segClip, layer: .glassChrome)
             }
-            if hasTitle {
+            if hasTitle && maxTextW > 4 {
                 let tabTextY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .regular, sizePt: 13, applyTextScale: false)
                 ctx.drawText(
                     tab.title,
-                    xPt: Float(startX + iconLeadW),
+                    xPt: Float(textX),
                     yPt: tabTextY,
                     role: .regular,
                     sizePt: 13,
                     color: textCol,
-                    maxWidthPt: max(12, r.width - iconLeadW - 8),
+                    maxWidthPt: maxTextW,
                     clipPt: segClip,
-                    layer: .glassChrome
+                    layer: .glassChrome,
+                    applyTextScale: false
                 )
             }
 

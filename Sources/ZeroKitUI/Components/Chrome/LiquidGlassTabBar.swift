@@ -100,20 +100,21 @@ public final class LiquidGlassTabBar {
             )
         }
 
-        // Compute segment rects and resolve the gliding active pill
+        // Compute segment rects (mirrored right-to-left in RTL so logical order matches FocusCoordinator horizontal roving)
         var segRects: [CGRect] = []
         segRects.reserveCapacity(tabs.count)
-        var x = trackRect.minX + inset
+        var x = ctx.isRTL ? (trackRect.maxX - inset) : (trackRect.minX + inset)
         var activeTarget: CGRect?
         var activeHitID: String?
         for (i, tab) in tabs.enumerated() {
-            let r = CGRect(x: x, y: trackRect.minY + inset, width: widths[i], height: segH)
+            let segX = ctx.isRTL ? (x - widths[i]) : x
+            let r = CGRect(x: segX, y: trackRect.minY + inset, width: widths[i], height: segH)
             segRects.append(r)
             if tab.id == selectedID {
                 activeTarget = r
                 activeHitID = "tab.\(tab.id)"
             }
-            x += widths[i]
+            if ctx.isRTL { x -= widths[i] } else { x += widths[i] }
         }
 
         // Borderless macOS 27 selected pill (exact Light L=230 / Dark L=80 active; Light L=220 / Dark L=70 inactive).
@@ -176,19 +177,25 @@ public final class LiquidGlassTabBar {
             let contentW = iconLeadW + textW
             let startX = r.midX - contentW * 0.5
 
+            let symCenterX: CGFloat = ctx.isRTL
+                ? (startX + textW + symGap + symW * 0.5)
+                : (startX + symW * 0.5)
+            let textX: CGFloat = ctx.isRTL ? startX : (startX + iconLeadW)
+
             if let sym = tab.symbol, symW > 0 {
-                ctx.drawSymbol(sym, centerXPt: Float(startX + symW * 0.5), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: inkCol, layer: .glassChrome)
+                ctx.drawSymbol(sym, centerXPt: Float(symCenterX), centerYPt: Float(r.midY), pointSize: 12.5, role: .regular, color: inkCol, layer: .glassChrome)
             }
             if hasTitle {
                 let tabTextY = ctx.centeredTextOriginY(centerYPt: r.midY, role: .regular, sizePt: 13, applyTextScale: false)
                 ctx.drawText(
                     tab.title,
-                    xPt: Float(startX + iconLeadW),
+                    xPt: Float(textX),
                     yPt: tabTextY,
                     role: .regular,
                     sizePt: 13,
                     color: inkCol,
-                    layer: .glassChrome
+                    layer: .glassChrome,
+                    applyTextScale: false
                 )
             }
 

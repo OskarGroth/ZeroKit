@@ -148,7 +148,7 @@ Everything in `Sources/ZeroKitCore/Behaviors/`. All types are values except `Tex
 | Type | Role | Commit and cancel |
 |---|---|---|
 | **[`DragSession`](../Sources/ZeroKitCore/Behaviors/DragSession.swift)** | Pointer origin, translation and tap-versus-drag threshold, optionally on one axis. | Holds no value. `end()` reports whether it was a drag; `cancel()` discards the movement. |
-| **[`InteractionResult`](../Sources/ZeroKitCore/Behaviors/InteractionResult.swift)** (+ `InteractionPhase`, `ChangeSource`) | Outcome of a behavior event: `handled`, `valueChanged`, `phase`. | See [Commit and cancel](#commit-and-cancel). `source` stays `nil` unless the caller sets it, since pointer and touch share entry points. |
+| **[`InteractionResult`](../Sources/ZeroKitCore/Behaviors/InteractionResult.swift)** (+ `InteractionPhase`) | Outcome of a behavior event: `handled`, `valueChanged`, `phase`. | See [Commit and cancel](#commit-and-cancel). |
 
 ### Collections and focus
 
