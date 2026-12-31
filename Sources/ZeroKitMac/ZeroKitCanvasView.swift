@@ -868,6 +868,8 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         DistributedNotificationCenter.default().removeObserver(self)
     }
 
+    private var backdropCopyEncodedInCurrentFrame = false
+
     private func configureBackdropSharePublisherHook() {
         guard sharedBackdropPublisher != nil else {
             compositor.onSceneTextureReady = nil
@@ -879,8 +881,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 let copyW = min(viewportPx.x, sTex.width)
                 let copyH = min(viewportPx.y, sTex.height)
                 guard copyW > 1, copyH > 1,
-                      let dst = pub.ensureTexture(device: self.compositor.device, widthPx: copyW, heightPx: copyH, pixelFormat: sTex.pixelFormat),
                       let blit = cmdBuf.makeBlitCommandEncoder() else { return }
+                guard let dst = pub.ensureTexture(device: self.compositor.device, widthPx: copyW, heightPx: copyH, pixelFormat: sTex.pixelFormat) else {
+                    blit.endEncoding()
+                    pub.clear()
+                    return
+                }
                 blit.copy(
                     from: sTex,
                     sourceSlice: 0,
@@ -893,6 +899,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
                 )
                 blit.endEncoding()
+                self.backdropCopyEncodedInCurrentFrame = true
             }
         }
     }
@@ -2187,6 +2194,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
             return 8.333
         }()
+        let priorBackdropTex = sharedBackdropPublisher?.texture
+        let prevBackdropCopyEncoded = backdropCopyEncodedInCurrentFrame
+        backdropCopyEncodedInCurrentFrame = false
         let m = compositor.encode(
             scene: scene,
             drawable: drawable,
@@ -2195,10 +2205,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             expectedVsyncMs: vsyncMs,
             isIdleFinalFrame: isFinalIdleFrame
         )
+        let didEncodeBackdropCopy = backdropCopyEncodedInCurrentFrame
+        backdropCopyEncodedInCurrentFrame = prevBackdropCopyEncoded
         // Release transient GPU arrays on `scene` immediately after encode copies them to Metal ring
         // buffers so `renderContext`'s backing arrays remain uniquely referenced (zero 120 Hz COW churn!).
         scene.releaseGeometryStorage()
         guard m.wasSubmitted else {
+            if sharedBackdropPublisher?.texture !== priorBackdropTex {
+                sharedBackdropPublisher?.clear()
+            }
             isDirty = true
             return false
         }
@@ -2213,7 +2228,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
-        if let pub = sharedBackdropPublisher, window != nil {
+        if didEncodeBackdropCopy, let pub = sharedBackdropPublisher, window != nil {
             let pxW = drawable.texture.width
             let pxH = drawable.texture.height
             pub.publish(widthPx: pxW, heightPx: pxH, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
@@ -2343,8 +2358,20 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         lastScene = scene
         sceneGeneration &+= 1
         syncCaretBlinkTimer()
-        let (img, metrics) = try compositor.encodeOffscreen(scene: scene)
-        if let pub = sharedBackdropPublisher {
+        let prevBackdropCopyEncoded = backdropCopyEncodedInCurrentFrame
+        backdropCopyEncodedInCurrentFrame = false
+        let (img, metrics): (CGImage, PerfMetrics)
+        let didEncodeBackdropCopy: Bool
+        do {
+            (img, metrics) = try compositor.encodeOffscreen(scene: scene)
+            didEncodeBackdropCopy = backdropCopyEncodedInCurrentFrame
+            backdropCopyEncodedInCurrentFrame = prevBackdropCopyEncoded
+        } catch {
+            backdropCopyEncodedInCurrentFrame = prevBackdropCopyEncoded
+            sharedBackdropPublisher?.clear()
+            throw error
+        }
+        if didEncodeBackdropCopy, let pub = sharedBackdropPublisher {
             pub.publish(widthPx: img.width, heightPx: img.height, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
         }
         return (img, scene, metrics)

@@ -425,7 +425,10 @@ public final class ShaderEffect {
         )
         guard draws > 0 else { throw ShaderEffectError.offscreenExecutionFailed }
         #if os(macOS)
-        if tex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if tex.storageMode == .managed {
+            guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+                throw ShaderEffectError.offscreenExecutionFailed
+            }
             blit.synchronize(resource: tex)
             blit.endEncoding()
         }
