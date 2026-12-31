@@ -298,6 +298,7 @@ public final class ZeroKitAccessibilityBridge {
 
     public func focusedElement() -> Any? {
         hasBeenQueried = true
+        guard hostView?.isKeyboardFocusable != false else { return nil }
         rebuildIfNeeded()
         if let fid = hostView?.focusedElementID ?? hostView?.controller?.activeTextInputContext?.id,
            let el = elementCache[fid], el.isValid {
@@ -386,7 +387,7 @@ public final class ZeroKitAccessibilityBridge {
         let sig = hasher.finalize()
 
         let layoutChanged = (lastLayoutSignature != nil && lastLayoutSignature != sig)
-        let currentFocus = host.focusedElementID
+        let currentFocus = host.isKeyboardFocusable ? host.focusedElementID : nil
         let focusChanged = (currentFocus != lastFocusedElementID)
 
         var nextValues: [String: String] = [:]
@@ -836,7 +837,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     }
 
     public override func isAccessibilityFocused() -> Bool {
-        guard isValid, let host = hostView else { return false }
+        guard isValid, let host = hostView, host.isKeyboardFocusable else { return false }
         if host.focusedElementID == regionID { return true }
         return region?.isFocused ?? false
     }
@@ -882,6 +883,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     public override func setAccessibilityFocused(_ focused: Bool) {
         guard isValid, let host = hostView else { return }
         if focused {
+            guard host.isKeyboardFocusable else { return }
             guard bridge?.validateElement(self, requireEnabled: true) != nil else { return }
             host.window?.makeFirstResponder(host)
             host.setKeyboardFocus(to: regionID)
@@ -1020,6 +1022,7 @@ public final class ZeroKitAXElement: NSAccessibilityElement {
     private func activateTextDelegateIfNeeded() -> ZeroKitTextInputDelegate? {
         if let existing = activeTextDelegate() { return existing }
         guard let host = hostView,
+              host.isKeyboardFocusable,
               let r = bridge?.validateElement(self, requireEnabled: true),
               r.role == .textField || r.role == .textArea || r.role == .searchField else { return nil }
         host.window?.makeFirstResponder(host)

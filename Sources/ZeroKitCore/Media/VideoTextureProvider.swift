@@ -70,6 +70,12 @@ public final class VideoTextureProvider: @unchecked Sendable {
         var firstFrameAt: CFAbsoluteTime?
         var isPausedByVisibility: Bool = false
         var isPausedByOffscreen: Bool = false
+        private var wantsPlayback: Bool = false
+        private var needsRewindOnResume: Bool = false
+        private var rewindSnapshotTime: CMTime? = nil
+        private var rewindSnapshotItem: WeakItemBox? = nil
+        private var isRewindSeekInFlight: Bool = false
+        private var seekGeneration: UInt64 = 0
 
         var isFailed: Bool {
             if let looper, looper.status == .failed { return true }
@@ -130,19 +136,92 @@ public final class VideoTextureProvider: @unchecked Sendable {
                         queue: .main
                     ) { [weak self] _ in
                         MainActor.assumeIsolated {
-                            guard let self,
-                                  self.ownsPlayback,
-                                  !self.isPausedByVisibility,
-                                  !self.isPausedByOffscreen,
-                                  !self.isFailed else { return }
-                            self.player.seek(to: .zero) { [weak self] finished in
-                                guard finished else { return }
-                                DispatchQueue.main.async { [weak self] in
-                                    self?.play()
-                                }
-                            }
+                            self?.handleRemoteItemDidPlayToEnd()
                         }
                     }
+                }
+            }
+        }
+
+        private func rewindTargetTime(for item: AVPlayerItem?) -> CMTime? {
+            guard let item else { return nil }
+            for value in item.seekableTimeRanges {
+                let range = value.timeRangeValue
+                guard range.start.isValid, !range.start.isIndefinite,
+                      range.duration.isValid, !range.duration.isIndefinite,
+                      CMTimeGetSeconds(range.duration) > 0 else { continue }
+                return CMTimeCompare(range.start, .zero) >= 0 ? range.start : .zero
+            }
+            let duration = item.duration
+            if duration.isValid && !duration.isIndefinite && CMTimeGetSeconds(duration) > 0 {
+                return .zero
+            }
+            return nil
+        }
+
+        private func markNeedsRewindOnResume() {
+            needsRewindOnResume = true
+            let cur = player.currentTime()
+            rewindSnapshotTime = (cur.isValid && !cur.isIndefinite) ? cur : nil
+            rewindSnapshotItem = player.currentItem.map(WeakItemBox.init)
+        }
+
+        private func clearDeferredRewind() {
+            needsRewindOnResume = false
+            rewindSnapshotTime = nil
+            rewindSnapshotItem = nil
+        }
+
+        private func callerMovedAwayFromRewindPosition() -> Bool {
+            if let snapItem = rewindSnapshotItem?.item,
+               let curItem = player.currentItem,
+               snapItem !== curItem {
+                return true
+            }
+            if let snap = rewindSnapshotTime {
+                let cur = player.currentTime()
+                if cur.isValid && !cur.isIndefinite && CMTimeCompare(cur, snap) != 0 {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func handleRemoteItemDidPlayToEnd() {
+            guard ownsPlayback, isLooping, !isFailed else { return }
+            if isPausedByVisibility || isPausedByOffscreen {
+                markNeedsRewindOnResume()
+                return
+            }
+            let currentlyPlaying = (player.timeControlStatus != .paused)
+            wantsPlayback = currentlyPlaying
+            guard currentlyPlaying else {
+                markNeedsRewindOnResume()
+                return
+            }
+            guard let target = rewindTargetTime(for: player.currentItem) else { return }
+            rewindAndResumeIfIntended(to: target)
+        }
+
+        private func rewindAndResumeIfIntended(to target: CMTime) {
+            clearDeferredRewind()
+            isRewindSeekInFlight = true
+            seekGeneration &+= 1
+            let expectedGen = seekGeneration
+            player.seek(to: target) { [weak self] finished in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.seekGeneration == expectedGen else { return }
+                    self.isRewindSeekInFlight = false
+                    // If `finished == false` while `seekGeneration` still matches, a caller-initiated seek
+                    // superseded this loop rewind — do not set `needsRewindOnResume` and overwrite their position.
+                    guard finished else { return }
+                    guard self.ownsPlayback,
+                          self.wantsPlayback,
+                          !self.isPausedByVisibility,
+                          !self.isPausedByOffscreen,
+                          !self.isFailed,
+                          self.player.timeControlStatus != .paused else { return }
+                    self.player.play()
                 }
             }
         }
@@ -206,16 +285,60 @@ public final class VideoTextureProvider: @unchecked Sendable {
         }
 
         func play() {
-            guard ownsPlayback, !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
+            guard ownsPlayback else { return }
+            wantsPlayback = true
+            guard !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
+            if needsRewindOnResume {
+                if callerMovedAwayFromRewindPosition() {
+                    clearDeferredRewind()
+                } else if let target = rewindTargetTime(for: player.currentItem) {
+                    player.play()
+                    rewindAndResumeIfIntended(to: target)
+                    return
+                } else {
+                    clearDeferredRewind()
+                }
+            }
             player.play()
         }
 
-        func pause() {
+        func suspendForHostState() {
             guard ownsPlayback else { return }
+            // Reconcile direct caller `player.play()` / `player.pause()` only on the first active host
+            // suspension so overlapping offscreen + visibility suspends never clobber playback intent.
+            if !isPausedByVisibility && !isPausedByOffscreen {
+                wantsPlayback = (player.timeControlStatus != .paused)
+            }
+            if isRewindSeekInFlight {
+                isRewindSeekInFlight = false
+                if wantsPlayback && !isFailed {
+                    markNeedsRewindOnResume()
+                }
+            }
+            seekGeneration &+= 1
+            player.pause()
+        }
+
+        func resumeIfIntended() {
+            guard ownsPlayback, wantsPlayback else { return }
+            play()
+        }
+
+        func pause(clearPlaybackIntent: Bool = true) {
+            guard ownsPlayback else { return }
+            if clearPlaybackIntent {
+                wantsPlayback = false
+            }
+            isRewindSeekInFlight = false
+            seekGeneration &+= 1
             player.pause()
         }
 
         func stop() {
+            wantsPlayback = false
+            clearDeferredRewind()
+            isRewindSeekInFlight = false
+            seekGeneration &+= 1
             if let obs = endObserver {
                 NotificationCenter.default.removeObserver(obs)
                 endObserver = nil
@@ -325,8 +448,13 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func setSlotOffscreenPaused(_ slotKey: String, paused: Bool) {
         guard let slot = slots[slotKey], slot.isPausedByOffscreen != paused else { return }
-        slot.isPausedByOffscreen = paused
-        if !paused { slot.play() } else { slot.pause() }
+        if paused {
+            slot.suspendForHostState()
+            slot.isPausedByOffscreen = true
+        } else {
+            slot.isPausedByOffscreen = false
+            slot.resumeIfIntended()
+        }
     }
 
     /// Returns `true` only when at least one active video slot has a newly decoded frame ready
@@ -334,7 +462,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func hasNewVideoFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard isWindowVisible else { return false }
-        for slot in slots.values where slot.isActivelyPlaying || (!slot.ownsPlayback && !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed) {
+        for slot in slots.values where !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed {
             guard let output = slot.activeOutput() else { continue }
             let itemTime = output.itemTime(forHostTime: hostTime)
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
@@ -356,8 +484,13 @@ public final class VideoTextureProvider: @unchecked Sendable {
         guard isWindowVisible != visible else { return }
         isWindowVisible = visible
         for slot in slots.values {
-            slot.isPausedByVisibility = !visible
-            if visible { slot.play() } else { slot.pause() }
+            if visible {
+                slot.isPausedByVisibility = false
+                slot.resumeIfIntended()
+            } else {
+                slot.suspendForHostState()
+                slot.isPausedByVisibility = true
+            }
         }
     }
 
@@ -371,9 +504,26 @@ public final class VideoTextureProvider: @unchecked Sendable {
         slots[slotKey]?.attachedOutputCount() ?? 0
     }
 
+    /// Returns the underlying `AVPlayer` for `slotKey` (for volume/mute/time observation or seeking).
+    /// To pause or resume owned slots deterministically across window-visibility and offscreen suspension cycles,
+    /// prefer `pause(slotKey:)` and `resume(slotKey:)`.
     @MainActor
     public func player(for slotKey: String) -> AVPlayer? {
         slots[slotKey]?.player
+    }
+
+    /// Explicitly pauses an owned slot and clears its saved playback intent, even if the slot is currently
+    /// suspended by window visibility or offscreen state.
+    @MainActor
+    public func pause(slotKey: String) {
+        slots[slotKey]?.pause(clearPlaybackIntent: true)
+    }
+
+    /// Explicitly marks an owned slot as intending to play, resuming immediately when visible & onscreen
+    /// or automatically once host suspension clears.
+    @MainActor
+    public func resume(slotKey: String) {
+        slots[slotKey]?.play()
     }
 
     @MainActor
@@ -384,16 +534,14 @@ public final class VideoTextureProvider: @unchecked Sendable {
            existing.isLooping == loop,
            existing.isMuted == isMuted {
             existing.isPausedByVisibility = !isWindowVisible
-            if isWindowVisible { existing.play() }
+            existing.play()
             return
         }
         stop(slotKey: slotKey)
         let slot = Slot(id: mediaID, url: url, loop: loop, isMuted: isMuted)
         slot.isPausedByVisibility = !isWindowVisible
         slots[slotKey] = slot
-        if isWindowVisible {
-            slot.play()
-        }
+        slot.play()
     }
 
     /// Attaches a zero-copy `420v` NV12 `AVPlayerItemVideoOutput` directly onto a caller-owned `AVPlayer` and
@@ -454,9 +602,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
             var fetchedBuffer: CVPixelBuffer? = nil
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
                 fetchedBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
-            } else {
-                // Fallback for prerolled/buffering owned players and paused external players (exact seek,
-                // frame-step) where `itemTime(forHostTime:)` may lag while `player.currentTime()` has a frame.
+            }
+            if fetchedBuffer == nil {
+                // Fallback for prerolled/buffering owned players, paused external players (exact seek,
+                // frame-step), or when `copyPixelBuffer(forItemTime: itemTime)` returns nil.
                 let curTime = slot.player.currentTime()
                 if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
                     fetchedBuffer = output.copyPixelBuffer(forItemTime: curTime, itemTimeForDisplay: nil)

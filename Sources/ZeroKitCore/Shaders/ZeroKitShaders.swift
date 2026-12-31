@@ -581,21 +581,32 @@ fragment float4 appleBlurCopyFragment(
 ) {
     constexpr sampler s(address::clamp_to_edge, filter::linear);
     float2 scaleUV = (u.uvScale.x > 1e-4 && u.uvScale.y > 1e-4) ? u.uvScale : float2(1.0);
+    float2 halfTexel = u.texelSize * 0.5;
+    float2 validHi = max(u.maxUV - halfTexel, halfTexel);
     float2 uv = u.uvOrigin + in.uv * scaleUV;
     float4 clean;
     if (u.offset <= 0.001) {
-        float2 lo = u.texelSize * 0.5;
-        float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
-        clean = zkSanitize4(srcTex.sample(s, clamp(uv, lo, hi)));
+        clean = zkSanitize4(srcTex.sample(s, clamp(uv, halfTexel, validHi)));
     } else {
-        float2 lo = max(float2(0.0), u.uvOrigin) + u.texelSize * 0.5;
-        float2 hi = max(u.maxUV - u.texelSize * 0.5, lo);
-        float2 d = u.texelSize * u.offset;
-        float4 s0 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x, -d.y), lo, hi)));
-        float4 s1 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x, -d.y), lo, hi)));
-        float4 s2 = zkSanitize4(srcTex.sample(s, clamp(uv + float2(-d.x,  d.y), lo, hi)));
-        float4 s3 = zkSanitize4(srcTex.sample(s, clamp(uv + float2( d.x,  d.y), lo, hi)));
-        clean = zkSanitize4(0.25 * (s0 + s1 + s2 + s3));
+        float2 lo = clamp(max(float2(0.0), u.uvOrigin) + halfTexel, halfTexel, validHi);
+        // Each bilinear tap covers a 2x2 source-pixel neighborhood. Using a 2n x 2n tap grid
+        // (n = clamp(ceil(offset), 1, 4)) spans the full [-2*offset, +2*offset] source footprint
+        // with zero gaps: bit-identical 2x2 taps at offset == 1.0, and 4x4 taps covering all 8x8
+        // source pixels at 2x-to-1x cross-scale minification (preventing periodic stripe aliasing).
+        int n = clamp(int(ceil(u.offset - 1e-4)), 1, 4);
+        int grid = 2 * n;
+        float halfSpan = 2.0 * u.offset;
+        float stepPx = halfSpan / float(n);
+        float startPx = -halfSpan + 0.5 * stepPx;
+        float4 acc = float4(0.0);
+        for (int iy = 0; iy < grid; ++iy) {
+            float oy = (startPx + float(iy) * stepPx) * u.texelSize.y;
+            for (int ix = 0; ix < grid; ++ix) {
+                float ox = (startPx + float(ix) * stepPx) * u.texelSize.x;
+                acc += zkSanitize4(srcTex.sample(s, clamp(uv + float2(ox, oy), lo, validHi)));
+            }
+        }
+        clean = zkSanitize4(acc / float(grid * grid));
     }
     if (u.opaqueBgRGB.a > 0.5) {
         float a = saturate(clean.a);
@@ -983,15 +994,16 @@ inline float4 evaluateMode1LiquidGlass(
     float darkFaceBlackBase = mix(0.125, 0.115, isFloatingSidebar);
     float darkFaceBlack = mix(darkFaceBlackBase, 0.08, isInactive);
 
-    // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt]:
+    // Outer 0.5pt dark bevel strictly outside d = 0 on d in (0, +0.5pt] (suppressed when `params4.y > 0.5`):
     // - Active: `amount = 0.4` (`p = 0.5`), `bias = -0.25`, `Spread = 96°` (`1.675516`) XDR / `106°` (`1.850049`) SDR Light,
     //   `75°` (`1.308997`) Dark.
     // - Inactive: `amount = 0.5` (`p = 0.0`), `bias = -0.1875`, `Spread = 120°` (`2.0943951`) full-perimeter contour.
+    float suppressOuterBevel = step(0.5, in.params4.y);
     float dOff = dPt - 0.5;
     float negDOff = -dOff;
     float bevelBias = mix(-0.25, -0.1875, isInactive);
     float kfhBg = 0.0;
-    if (isModernGlass && dOff < aaPt * 0.5 && coverage < 0.999) {
+    if (isModernGlass && suppressOuterBevel < 0.5 && dOff < aaPt * 0.5 && coverage < 0.999) {
         float bmBg = (1.0 - coverage) * saturate(negDOff / aaPt + 0.5);
         float spBgLight = cos(mix(1.850049, 1.675516, xdrT));
         float spBgActive = mix(cos(1.308997), spBgLight, lightMode);
@@ -1832,7 +1844,9 @@ vertex UIVertexOut uiSurfaceVertex(
     float modeV = inst.params0.z;
     float padPt = (modeV > 11.5)
         ? (max(1.5, min(inst.params4.x, 6.0)) + 0.5)
-        : (((modeV > 0.5 && modeV < 1.5) || modeV > 6.5) ? 1.5 : 0.0);
+        : ((modeV > 0.5 && modeV < 1.5)
+            ? ((inst.params4.y > 0.5) ? 0.5 : 1.5)
+            : ((modeV > 6.5) ? 1.5 : 0.0));
     float padPx = padPt * max(inst.params1.w, 1.0);
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);

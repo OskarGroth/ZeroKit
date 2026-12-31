@@ -958,7 +958,9 @@ vertex UIVertexOut uiSurfaceVertex(
     float modeV = inst.params0.z;
     float padPt = (modeV > 11.5)
         ? (max(1.5, min(inst.params4.x, 6.0)) + 0.5)
-        : (((modeV > 0.5 && modeV < 1.5) || modeV > 6.5) ? 1.5 : 0.0);
+        : ((modeV > 0.5 && modeV < 1.5)
+            ? ((inst.params4.y > 0.5) ? 0.5 : 1.5)
+            : ((modeV > 6.5) ? 1.5 : 0.0));
     float padPx = padPt * max(inst.params1.w, 1.0);
     float2 paddedSize = inst.rect.zw + float2(padPx * 2.0);
     float2 localTL = uv * paddedSize - float2(padPx);

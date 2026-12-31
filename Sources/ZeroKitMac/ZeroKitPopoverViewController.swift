@@ -17,8 +17,34 @@ open class ZeroKitPopoverViewController: NSViewController {
     public let pageController: any ZeroKitPageController
     public private(set) var canvasView: ZeroKitCanvasView?
 
-    /// When `true` (default), promotes `canvasView` to first responder in `viewDidAppear()`.
+    /// When `true` (default), promotes `canvasView` to first responder in `viewDidAppear()` if `isKeyboardFocusable` is `true`.
     public var autoBecomeFirstResponder: Bool = true
+
+    private var hasExplicitManagesWindowAppearance: Bool = false
+    private var hasExplicitIsKeyboardFocusable: Bool = false
+    private var isSyncingFromCanvasFactory: Bool = false
+
+    /// Controls whether the hosted `ZeroKitCanvasView` updates its owning window's opacity/background (defaults to `true` for standalone popovers).
+    /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
+    public var managesWindowAppearance: Bool = true {
+        didSet {
+            if !isSyncingFromCanvasFactory {
+                hasExplicitManagesWindowAppearance = true
+            }
+            canvasView?.managesWindowAppearance = managesWindowAppearance
+        }
+    }
+
+    /// Controls whether the hosted `ZeroKitCanvasView` accepts first responder / Tab focus (defaults to `true`).
+    /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
+    public var isKeyboardFocusable: Bool = true {
+        didSet {
+            if !isSyncingFromCanvasFactory {
+                hasExplicitIsKeyboardFocusable = true
+            }
+            canvasView?.isKeyboardFocusable = isKeyboardFocusable
+        }
+    }
 
     /// Behind-window translucency mode applied to the hosted `ZeroKitCanvasView` (defaults to `.transparentOverlay`).
     public var behindWindowMode: ZeroKitBehindWindowMode
@@ -102,6 +128,19 @@ open class ZeroKitPopoverViewController: NSViewController {
             self.view = fallback
             return
         }
+        let usedFactory = (canvasFactory != nil)
+        isSyncingFromCanvasFactory = true
+        if !usedFactory || hasExplicitManagesWindowAppearance {
+            cv.managesWindowAppearance = managesWindowAppearance
+        } else {
+            managesWindowAppearance = cv.managesWindowAppearance
+        }
+        if !usedFactory || hasExplicitIsKeyboardFocusable {
+            cv.isKeyboardFocusable = isKeyboardFocusable
+        } else {
+            isKeyboardFocusable = cv.isKeyboardFocusable
+        }
+        isSyncingFromCanvasFactory = false
         cv.behindWindowMode = behindWindowMode
         cv.frame = frame
         cv.autoresizingMask = [.width, .height]
@@ -140,7 +179,7 @@ open class ZeroKitPopoverViewController: NSViewController {
     open override func viewDidAppear() {
         super.viewDidAppear()
         if let cv = canvasView {
-            if autoBecomeFirstResponder {
+            if autoBecomeFirstResponder && cv.isKeyboardFocusable {
                 view.window?.makeFirstResponder(cv)
             }
             cv.requestRender(immediateWake: true)

@@ -420,6 +420,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// buttons/tabs/controls never leave sticky blue focus rings — focus rings appear ONLY on
     /// keyboard/VoiceOver navigation (`focusIsKeyboardDriven`) or inside an active text input field.
     public var visibleFocusedElementID: String? {
+        guard isKeyboardFocusable else { return nil }
         if focusIsKeyboardDriven { return focusedElementID }
         if let activeTextID = controller?.activeTextInputContext?.id, activeTextID == focusedElementID {
             return activeTextID
@@ -428,6 +429,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     public var focusedElementID: String? {
         didSet {
+            if !isKeyboardFocusable, focusedElementID != nil {
+                focusedElementID = nil
+                return
+            }
             if focusedElementID != oldValue {
                 controller?.handleAccessibilityFocusChanged(to: focusedElementID)
                 axBridge.notifyFocusChanged()
@@ -448,8 +453,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Set to `false` for decorative canvases or embedded surfaces where the host window owns keyboard focus.
     public var isKeyboardFocusable: Bool = true {
         didSet {
-            if !isKeyboardFocusable, window?.firstResponder === self {
-                window?.makeFirstResponder(nil)
+            if !isKeyboardFocusable {
+                focusIsKeyboardDriven = false
+                discardIMEIfNeeded()
+                if window?.firstResponder === self {
+                    window?.makeFirstResponder(nil)
+                }
+                if focusedElementID != nil {
+                    focusedElementID = nil
+                }
             }
         }
     }
@@ -558,6 +570,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if preferredMaximumDrawableCount != clamped {
                 preferredMaximumDrawableCount = clamped
             }
+            if clamped >= 3 {
+                pendingDrawableDrainSkip = false
+            }
             if !effectiveLiveResize {
                 metalLayer.maximumDrawableCount = clamped
             } else {
@@ -573,7 +588,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Enables the 2-drawable queue drain recovery heuristic (skipping 1 display-link tick when
     /// `nextDrawable()` stalls > 0.5× vsync while frame work is fast). Automatically inactive when
     /// `metalLayer.maximumDrawableCount >= 3`. Set to `false` to never drop ticks on 2-drawable rings.
-    public var enablesDrawableDrainSkip: Bool = true
+    public var enablesDrawableDrainSkip: Bool = true {
+        didSet {
+            if !enablesDrawableDrainSkip {
+                pendingDrawableDrainSkip = false
+            }
+        }
+    }
 
     /// Set `true` during a programmatic window-resize sweep so `CAMetalLayer.presentsWithTransaction`
     /// stays latched continuously (matching manual `inLiveResize`) instead of toggling per frame.
@@ -670,9 +691,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
            let snap = compositor.snapshotSceneTexture(from: scene) {
             return snap
         }
-        guard let ctrl = controller, bounds.width > 1, bounds.height > 1 else {
+        guard !isRenderingFrame, !compositor.isEncodingFrameGraph, let ctrl = controller, bounds.width > 1, bounds.height > 1 else {
             return nil
         }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -682,6 +705,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.theme = renderContext.theme
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: bounds.size,
@@ -1121,10 +1145,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     private func invalidateInputCharacterCoordinatesIfNeeded() {
-        guard hasMarkedText()
-            || controller?.activeTextInputContext != nil
+        // Check cheap O(1) editor/delegate properties first to avoid triggering layout-producing
+        // `activeTextInputContext` getters on scroll/move when no text input is active.
+        guard controller?.readActiveTextEditor() != nil
             || controller?.textInputDelegate != nil
-            || controller?.readActiveTextEditor() != nil else {
+            || controller?.activeTextInputContext != nil else {
             return
         }
         inputContext?.invalidateCharacterCoordinates()
@@ -1545,12 +1570,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        metalLayer.presentsWithTransaction = false
-        metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
-        let scale = currentBackingScale()
-        let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
-        let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
-        compositor.trimOversizedTargets(currentPxW: pxW, currentPxH: pxH)
+        if !isProgrammaticLiveResize {
+            metalLayer.presentsWithTransaction = false
+            metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
+            let scale = currentBackingScale()
+            let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
+            let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
+            compositor.trimOversizedTargets(currentPxW: pxW, currentPxH: pxH)
+        }
         invalidateInputCharacterCoordinatesIfNeeded()
         requestRender(immediateWake: true)
     }
@@ -1972,7 +1999,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         if pendingDrawableDrainSkip {
             pendingDrawableDrainSkip = false
-            return
+            if enablesDrawableDrainSkip && metalLayer.maximumDrawableCount <= 2 {
+                return
+            }
         }
 
         if onBeforeFrameRender?(now) == true {
@@ -2091,6 +2120,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             renderContext.externalGlassBackdropTexture = tex
             renderContext.externalGlassBackdropSizePx = src.validSizePx
             renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            renderContext.externalGlassBackdropScale = src.scale
         }
         ctrl.buildScene(
             ctx: renderContext,
@@ -2235,6 +2265,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     /// Headless deterministic snapshot of the current controller at the current viewport & scale.
     public func captureHeadlessSnapshot(scaleOverride: Float? = nil, timeOverride: Float? = nil) throws -> (image: CGImage, scene: RenderScene, metrics: PerfMetrics) {
+        guard !isRenderingFrame, !compositor.isEncodingFrameGraph else {
+            throw CompositorError.failedToCreateOffscreenTarget
+        }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
         let scale = scaleOverride ?? currentBackingScale()
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
         let now = CACurrentMediaTime()
@@ -2278,6 +2313,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             renderContext.externalGlassBackdropTexture = tex
             renderContext.externalGlassBackdropSizePx = src.validSizePx
             renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            renderContext.externalGlassBackdropScale = src.scale
         }
         controller?.buildScene(
             ctx: renderContext,
@@ -2324,11 +2360,26 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         pixelFormat: MTLPixelFormat? = nil,
         waitUntilCompleted: Bool = false
     ) -> MTLTexture? {
-        guard let ctrl = controller else { return nil }
-        let scale = scaleOverride ?? currentBackingScale()
+        guard let ctrl = controller, !isRenderingFrame, !compositor.isEncodingFrameGraph else { return nil }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
+        let rawScale = scaleOverride ?? currentBackingScale()
+        guard rawScale.isFinite, rawScale > 0 else { return nil }
+        let scale = max(1.0, min(8.0, rawScale))
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
-        let pxW = max(4, Int((Float(size.width) * scale).rounded()))
-        let pxH = max(4, Int((Float(size.height) * scale).rounded()))
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let rawPxW = (Float(size.width) * scale).rounded()
+        let rawPxH = (Float(size.height) * scale).rounded()
+        guard rawPxW.isFinite, rawPxH.isFinite, rawPxW >= 1, rawPxH >= 1, rawPxW <= 16384, rawPxH <= 16384 else { return nil }
+        let pxW = max(4, Int(rawPxW))
+        let pxH = max(4, Int(rawPxH))
+        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
+        guard fmt == .bgra8Unorm || fmt == .rgba16Float else { return nil }
+        let shouldRestoreIdle = isIdleSuspended
+            || window == nil
+            || isHiddenOrHasHiddenAncestor
+            || (window?.isMiniaturized == true)
+            || (window?.occlusionState.contains(.visible) == false)
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -2338,6 +2389,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.theme = renderContext.theme
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: size,
@@ -2369,6 +2421,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             tempCtx.externalGlassBackdropTexture = tex
             tempCtx.externalGlassBackdropSizePx = src.validSizePx
             tempCtx.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            tempCtx.externalGlassBackdropScale = src.scale
         }
         ctrl.buildScene(
             ctx: tempCtx,
@@ -2395,14 +2448,18 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let scene = tempCtx.finishScene()
         tempCtx.releaseFrameResources()
-        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
-        return compositor.encodeOffscreenTexture(
+        let result = compositor.encodeOffscreenTexture(
             scene: scene,
             widthPx: pxW,
             heightPx: pxH,
             pixelFormat: fmt,
-            waitUntilCompleted: waitUntilCompleted
+            waitUntilCompleted: waitUntilCompleted,
+            isolateFromLiveCanvas: true
         )?.texture
+        if shouldRestoreIdle {
+            compositor.enterIdleMemoryReclaim()
+        }
+        return result
     }
 
     /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
@@ -2804,7 +2861,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     @discardableResult
     public func openPureMetalContextMenu(menu nsMenu: NSMenu, at pt: CGPoint, openedViaControlClick: Bool = false) -> Bool {
-        guard !isTransparentOverlayCanvas else { return false }
+        guard !isTransparentOverlayCanvas, isKeyboardFocusable else { return false }
         guard let overlay = ZeroKitContextMenuOverlay(menu: nsMenu, anchorPt: pt, openedViaControlClick: openedViaControlClick) else {
             return false
         }
@@ -2864,13 +2921,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     /// Returns `true` when `menu` should fall back to native AppKit `NSMenu` (window-escaping) because
-    /// submenu nesting exceeds 2 levels, the menu exceeds the current viewport height, or the canvas is a
+    /// submenu nesting exceeds 2 levels, the menu exceeds the current viewport height, the canvas is non-focusable
+    /// (`isKeyboardFocusable == false`, so native `NSMenu` owns keyboard navigation), or the canvas is a
     /// transparent overlay (`behindWindowMode == .transparentOverlay` or transparent `clearColor`) where
     /// `sceneTex` contains no sibling-view backdrop pixels for pure-Metal Liquid Glass frosting.
     public func shouldUseNativeMenuFallback(for menu: NSMenu) -> Bool {
         let fit = ZeroKitContextMenuOverlay.measureMenuFit(menu: menu, viewportPt: bounds.size)
         guard fit.hasRows else { return false }
-        if isTransparentOverlayCanvas { return true }
+        if isTransparentOverlayCanvas || !isKeyboardFocusable { return true }
         var visited = Set<ObjectIdentifier>()
         let tooDeep = Self.menuDepth(menu, visited: &visited) > 2
         return tooDeep || !fit.fitsAllCommands
@@ -3252,10 +3310,12 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             isPointerDragging = true
             let hit = lastScene?.hitTest(pointPt: pt, minZOrder: activeModalMinZOrder)
             recordInteractiveControlClick(at: pt, timestamp: event.timestamp, window: window)
-            if let activeID = controller?.activeTextInputContext?.id {
-                focusedElementID = activeID
-            } else if let hit {
-                focusedElementID = hit.id
+            if isKeyboardFocusable {
+                if let activeID = controller?.activeTextInputContext?.id {
+                    focusedElementID = activeID
+                } else if let hit {
+                    focusedElementID = hit.id
+                }
             }
             syncCaretBlinkTimer()
             requestRender(immediateWake: true)
@@ -3276,7 +3336,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 inputContext?.discardMarkedText()
                 controller?.mutateActiveTextEditor { $0.unmarkText() }
             }
-            focusedElementID = hit.id
+            if isKeyboardFocusable {
+                focusedElementID = hit.id
+            }
             if Self.tracksMouseUpAction(hit.role) && hit.isEnabled {
                 // Authentic macOS NSButton tracking: highlight on mouseDown, unhighlight if pointer
                 // leaves bounds during drag, and fire action on mouseUp ONLY if released inside.
@@ -3317,7 +3379,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                     inputContext?.discardMarkedText()
                     controller?.mutateActiveTextEditor { $0.unmarkText() }
                 }
-                focusedElementID = h.id
+                if isKeyboardFocusable {
+                    focusedElementID = h.id
+                }
                 controller?.handleAction(id: h.actionID, pointPt: pt, modifiers: [], clickCount: 1)
                 requestRender()
             }
@@ -3823,6 +3887,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isKeyboardFocusable else {
+            return super.performKeyEquivalent(with: event)
+        }
         guard event.type == .keyDown, event.modifierFlags.contains(.command) else {
             return super.performKeyEquivalent(with: event)
         }
@@ -3874,6 +3941,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func keyDown(with event: NSEvent) {
+        guard isKeyboardFocusable else {
+            super.keyDown(with: event)
+            return
+        }
         guard !interactionSuspendedByGPUFailure else {
             probeGPURecoveryIfNeeded()
             return

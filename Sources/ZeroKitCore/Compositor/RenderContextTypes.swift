@@ -1434,6 +1434,7 @@ public struct RenderScene {
     public private(set) var externalGlassBackdropTexture: MTLTexture?
     public let externalGlassBackdropSizePx: SIMD2<Float>
     public let externalGlassBackdropOffsetPx: SIMD2<Float>
+    public let externalGlassBackdropScale: Float
     public let externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float>
     public let requiresOffscreenSceneTexture: Bool
     public let needsSharpSceneTexture: Bool
