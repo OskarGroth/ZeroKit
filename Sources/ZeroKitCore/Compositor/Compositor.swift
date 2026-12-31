@@ -85,6 +85,7 @@ public final class Compositor {
     private var bucketSizePx: (Int, Int) = (0, 0)
     private var activeOffscreenPx: (Int, Int) = (0, 0)
     private var sceneTex: MTLTexture?
+    private var externalSceneTex: MTLTexture?
     private var depthTex: MTLTexture?
     private var glassMipTex: MTLTexture?
     private var glassMipViews: [MTLTexture] = []
@@ -109,6 +110,7 @@ public final class Compositor {
     /// (`sceneTex`, `depthTex`, `glassMipTex`, `cachedOffscreenDstTex`). Drops to `0` after `releaseOffscreenTargets()`.
     public var offscreenTargetAllocatedBytes: Int {
         (sceneTex?.allocatedSize ?? 0)
+            + (externalSceneTex?.allocatedSize ?? 0)
             + (depthTex?.allocatedSize ?? 0)
             + (glassMipTex?.allocatedSize ?? 0)
             + (cachedOffscreenDstTex?.allocatedSize ?? 0)
@@ -166,6 +168,7 @@ public final class Compositor {
 
     public func releaseOffscreenTargets() {
         sceneTex = nil
+        externalSceneTex = nil
         depthTex = nil
         glassMipTex = nil
         glassMipViews.removeAll(keepingCapacity: false)
@@ -358,6 +361,7 @@ public final class Compositor {
     public func enterIdleMemoryReclaim() {
         if !offscreenTargetsVolatile {
             _ = sceneTex?.setPurgeableState(.volatile)
+            _ = externalSceneTex?.setPurgeableState(.volatile)
             _ = glassMipTex?.setPurgeableState(.volatile)
             _ = depthTex?.setPurgeableState(.volatile)
             offscreenTargetsVolatile = true
@@ -377,8 +381,12 @@ public final class Compositor {
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let extPrev = externalSceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
             let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if extPrev == .empty {
+                externalSceneTex = nil
+            }
             if dPrev == .empty {
                 depthTex = nil
             }
@@ -409,8 +417,12 @@ public final class Compositor {
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
             let sPrev = sceneTex?.setPurgeableState(.nonVolatile)
+            let extPrev = externalSceneTex?.setPurgeableState(.nonVolatile)
             let gPrev = glassMipTex?.setPurgeableState(.nonVolatile)
             let dPrev = depthTex?.setPurgeableState(.nonVolatile)
+            if extPrev == .empty {
+                externalSceneTex = nil
+            }
             if dPrev == .empty {
                 depthTex = nil
             }
@@ -473,6 +485,7 @@ public final class Compositor {
             newMipViews.append(view)
         }
         sceneTex = newSceneTex
+        externalSceneTex = nil
         glassMipTex = mipTex
         glassMipViews = newMipViews
         bucketSizePx = (bW, bH)
@@ -675,11 +688,16 @@ public final class Compositor {
         return m
     }
 
-    /// Headless deterministic offscreen render returning a shared `MTLTexture` + exact GPU timing.
+    /// Headless deterministic offscreen render returning an `MTLTexture` + GPU timing.
+    /// When `waitUntilCompleted` is `true` (default), allocates CPU-accessible storage and blocks until GPU completion
+    /// (reporting exact `gpuExecMs`). When `false`, allocates a GPU-only `.private` texture, schedules the command buffer
+    /// on this compositor's FIFO `commandQueue` without blocking the CPU, and signals `inflightSemaphore` on GPU completion.
     public func encodeOffscreenTexture(
         scene: RenderScene,
         widthPx: Int,
-        heightPx: Int
+        heightPx: Int,
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
+        waitUntilCompleted: Bool = true
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
         guard !resources.isGPUWorkSuspended else { return nil }
         _ = wakeFromIdleMemoryReclaim()
@@ -687,39 +705,53 @@ public final class Compositor {
         let pxW = max(4, widthPx)
         let pxH = max(4, heightPx)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm,
+            pixelFormat: pixelFormat,
             width: pxW,
             height: pxH,
             mipmapped: false
         )
         desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = device.zkCPUAccessibleTextureStorageMode
+        desc.storageMode = waitUntilCompleted ? device.zkCPUAccessibleTextureStorageMode : .private
         guard let dstTex = device.makeTexture(descriptor: desc) else { return nil }
         guard let cmdBuf = commandQueue.makeCommandBuffer() else { return nil }
         let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
         guard waitResult == .success else { return nil }
-        defer { inflightSemaphore.signal() }
 
         let slot = ringSlot
         sceneTexPopulatedInLastFrame = false
         let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
-        guard graph.succeeded else { return nil }
+        guard graph.succeeded else {
+            inflightSemaphore.signal()
+            return nil
+        }
         #if os(macOS)
-        if dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
+        if waitUntilCompleted && dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
             blit.synchronize(resource: dstTex)
             blit.endEncoding()
         }
         #endif
+        let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
         cmdBuf.addCompletedHandler { cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
+            if !waitUntilCompleted {
+                sem.signal()
+            }
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            sem.signal()
             return nil
         }
         ringSlot = (ringSlot + 1) % 3
+        if !waitUntilCompleted {
+            cmdBuf.waitUntilScheduled()
+            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
+            lastObservedAtlasUploadCount = atlas.uploadCount
+            return (dstTex, 0.0)
+        }
+        defer { sem.signal() }
         cmdBuf.waitUntilCompleted()
 
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
@@ -1364,6 +1396,7 @@ public final class Compositor {
 
         // Pass 1: Apple QuartzCore variable_blur mip pyramid (skipped when offscreen sceneTex is only needed for strip capture)
         var activeGlassMip: MTLTexture
+        var activeSceneTex: MTLTexture = sTex
         if scene.needsBlurPyramid {
             let glassSrcTex = scene.externalGlassBackdropTexture ?? sTex
             let glassUVOrigin: SIMD2<Float>
@@ -1398,6 +1431,58 @@ public final class Compositor {
             drawCalls += pyramid.draws
             if pyramid.valid { blurPyramidPasses += 1 }
             activeGlassMip = pyramid.valid ? gMip : resources.fallbackTexture
+
+            // Pass 1b (external backdrop + sharp `sceneTex` consumer): populate a canvas-aligned
+            // full-res copy of the overlapping external backdrop region so Modes 4/7/10/12
+            // (`ClearControlLens`, low-blur `SurfaceMaterial`, crystal `LiquidField`/metaballs)
+            // sample the external backdrop cleanly regardless of pixel format, offset, or fallback RGB.
+            if let ext = scene.externalGlassBackdropTexture,
+               scene.needsSharpSceneTexture,
+               let copyPSO = resources.appleBlurCopyPipeline(for: sceneFmt) {
+                let extScene: MTLTexture?
+                if let existing = externalSceneTex,
+                   existing.width == sTex.width,
+                   existing.height == sTex.height,
+                   existing.pixelFormat == sceneFmt {
+                    extScene = existing
+                } else {
+                    let extDesc = MTLTextureDescriptor.texture2DDescriptor(
+                        pixelFormat: sceneFmt,
+                        width: sTex.width,
+                        height: sTex.height,
+                        mipmapped: false
+                    )
+                    extDesc.usage = [.renderTarget, .shaderRead]
+                    extDesc.storageMode = .private
+                    let created = device.makeTexture(descriptor: extDesc)
+                    externalSceneTex = created
+                    extScene = created
+                }
+                if let dstExtScene = extScene {
+                    let copyDesc = MTLRenderPassDescriptor()
+                    copyDesc.colorAttachments[0].texture = dstExtScene
+                    copyDesc.colorAttachments[0].loadAction = .dontCare
+                    copyDesc.colorAttachments[0].storeAction = .store
+                    if let copyEnc = cmdBuf.makeRenderCommandEncoder(descriptor: copyDesc) {
+                        copyEnc.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(sTex.width), height: Double(sTex.height), znear: 0, zfar: 1))
+                        copyEnc.setRenderPipelineState(copyPSO)
+                        var u = BlurUniformsGPU(
+                            texelSize: SIMD2<Float>(1.0 / Float(ext.width), 1.0 / Float(ext.height)),
+                            maxUV: glassSrcMaxUV,
+                            offset: 0.0,
+                            uvOrigin: glassUVOrigin,
+                            uvScale: glassUVScale,
+                            opaqueBgRGB: scene.externalGlassBackdropOpaqueFallbackRGB
+                        )
+                        copyEnc.setFragmentBytes(&u, length: MemoryLayout<BlurUniformsGPU>.stride, index: 0)
+                        copyEnc.setFragmentTexture(ext, index: 0)
+                        copyEnc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                        copyEnc.endEncoding()
+                        drawCalls += 1
+                        activeSceneTex = dstExtScene
+                    }
+                }
+            }
         } else {
             activeGlassMip = resources.fallbackTexture
         }
@@ -1632,7 +1717,7 @@ public final class Compositor {
                     res: res,
                     uvScale: uvScale,
                     glassMipTex: activeGlassMip,
-                    sceneTex: sTex,
+                    sceneTex: activeSceneTex,
                     pixelFormat: dstFmt
                 )
             }
@@ -1655,7 +1740,7 @@ public final class Compositor {
                     res: res,
                     uvScale: uvScale,
                     glassMipTex: activeGlassMip,
-                    sceneTex: sTex,
+                    sceneTex: activeSceneTex,
                     pixelFormat: dstFmt
                 )
             }
@@ -1688,7 +1773,7 @@ public final class Compositor {
                         res: res,
                         uvScale: uvScale,
                         glassMipTex: activeGlassMip,
-                        sceneTex: sTex,
+                        sceneTex: activeSceneTex,
                         pixelFormat: dstFmt
                     )
                 }
@@ -1703,7 +1788,7 @@ public final class Compositor {
                         res: res,
                         uvScale: uvScale,
                         glassMipTex: activeGlassMip,
-                        sceneTex: sTex,
+                        sceneTex: activeSceneTex,
                         pixelFormat: dstFmt
                     )
                 }

@@ -449,6 +449,22 @@ extension ZeroKitCanvasView {
         super.selectAll(sender)
     }
 
+    private static let defaultUndoMenuItemTitle: String = UndoManager().undoMenuItemTitle
+    private static let defaultRedoMenuItemTitle: String = UndoManager().redoMenuItemTitle
+
+    /// Walks up `nextResponder` (excluding `self`) to locate a host responder that explicitly handles `action`
+    /// (e.g. a custom `NSViewController` or `NSDocument` implementing `undo(_:)` / `redo(_:)` directly).
+    private func upstreamResponder(handling action: Selector) -> NSResponder? {
+        var cur = nextResponder
+        while let responder = cur {
+            if responder.responds(to: action) {
+                return responder
+            }
+            cur = responder.nextResponder
+        }
+        return nil
+    }
+
     @objc public func undo(_ sender: Any?) {
         guard !interactionSuspendedByGPUFailure else {
             probeGPURecoveryIfNeeded()
@@ -457,9 +473,17 @@ extension ZeroKitCanvasView {
         if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
-        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.undo)) {
-            requestRender()
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.handleEditMenuAction(#selector(UndoManager.undo)) {
+                requestRender()
+            }
+            return
         }
+        if let upstream = upstreamResponder(handling: #selector(undo(_:))) {
+            _ = upstream.perform(#selector(undo(_:)), with: sender)
+            return
+        }
+        undoManager?.undo()
     }
 
     @objc public func redo(_ sender: Any?) {
@@ -470,9 +494,17 @@ extension ZeroKitCanvasView {
         if controller?.activeTextInputContext == nil && controller?.textInputDelegate != nil, hasMarkedText() {
             inputContext?.discardMarkedText()
         }
-        if let endpoint = activeTextInputEndpoint(), endpoint.handleEditMenuAction(#selector(UndoManager.redo)) {
-            requestRender()
+        if let endpoint = activeTextInputEndpoint() {
+            if endpoint.handleEditMenuAction(#selector(UndoManager.redo)) {
+                requestRender()
+            }
+            return
         }
+        if let upstream = upstreamResponder(handling: #selector(redo(_:))) {
+            _ = upstream.perform(#selector(redo(_:)), with: sender)
+            return
+        }
+        undoManager?.redo()
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -486,16 +518,54 @@ extension ZeroKitCanvasView {
             }
             return controller?.canCopyReadOnlySelection() ?? false
         }
+        if action == #selector(undo(_:)) || action == #selector(UndoManager.undo) {
+            if let endpoint {
+                menuItem.title = Self.defaultUndoMenuItemTitle
+                return endpoint.canPerformEditMenuAction(#selector(UndoManager.undo))
+            }
+            if let upstream = upstreamResponder(handling: #selector(undo(_:))) {
+                if let validator = upstream as? NSMenuItemValidation {
+                    return validator.validateMenuItem(menuItem)
+                }
+                if let uiValidator = upstream as? NSUserInterfaceValidations {
+                    return uiValidator.validateUserInterfaceItem(menuItem)
+                }
+                return true
+            }
+            if let um = undoManager {
+                menuItem.title = um.undoMenuItemTitle
+                return um.canUndo
+            }
+            menuItem.title = Self.defaultUndoMenuItemTitle
+            return false
+        }
+        if action == #selector(redo(_:)) || action == #selector(UndoManager.redo) {
+            if let endpoint {
+                menuItem.title = Self.defaultRedoMenuItemTitle
+                return endpoint.canPerformEditMenuAction(#selector(UndoManager.redo))
+            }
+            if let upstream = upstreamResponder(handling: #selector(redo(_:))) {
+                if let validator = upstream as? NSMenuItemValidation {
+                    return validator.validateMenuItem(menuItem)
+                }
+                if let uiValidator = upstream as? NSUserInterfaceValidations {
+                    return uiValidator.validateUserInterfaceItem(menuItem)
+                }
+                return true
+            }
+            if let um = undoManager {
+                menuItem.title = um.redoMenuItemTitle
+                return um.canRedo
+            }
+            menuItem.title = Self.defaultRedoMenuItemTitle
+            return false
+        }
         guard let endpoint else { return false }
         switch action {
         case #selector(cut(_:)):
             return !endpoint.isSecure && endpoint.canPerformEditMenuAction(action)
         case #selector(paste(_:)), #selector(selectAll(_:)):
             return endpoint.canPerformEditMenuAction(action)
-        case #selector(undo(_:)), #selector(UndoManager.undo):
-            return endpoint.canPerformEditMenuAction(#selector(UndoManager.undo))
-        case #selector(redo(_:)), #selector(UndoManager.redo):
-            return endpoint.canPerformEditMenuAction(#selector(UndoManager.redo))
         default:
             return controller?.activeTextInputContext != nil
         }

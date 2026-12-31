@@ -85,6 +85,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
     }
 
+    /// When `true` (default, for standalone ZeroKit windows), `behindWindowMode` updates the hosting
+    /// `NSWindow`'s `isOpaque`, `backgroundColor`, and shadow. Set to `false` when embedding one or
+    /// more canvases inside an existing AppKit/SwiftUI window so the host retains window ownership.
+    public var managesWindowAppearance: Bool = true {
+        didSet {
+            if managesWindowAppearance != oldValue && managesWindowAppearance {
+                applyBehindWindowMode()
+            }
+        }
+    }
+
     /// True if any private `CABackdropLayer` (behind-window backdrop or invisible luma probe) is currently active.
     public var isUsingPrivateCABackdropLayer: Bool { caBackdropLayer != nil || lumaProbeLayer != nil }
 
@@ -433,6 +444,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
     /// When `true` (e.g. floating HUD bar), clicking controls never steals first responder from the active page.
     public var refusesFirstResponderOnMouseDown: Bool = false
+    /// Controls whether this canvas participates in AppKit first-responder and Tab key-view traversal (`acceptsFirstResponder`).
+    /// Set to `false` for decorative canvases or embedded surfaces where the host window owns keyboard focus.
+    public var isKeyboardFocusable: Bool = true {
+        didSet {
+            if !isKeyboardFocusable, window?.firstResponder === self {
+                window?.makeFirstResponder(nil)
+            }
+        }
+    }
     /// Explicit minimum leading safe area in points (e.g. floating sidebar clearance), sprung at 120Hz.
     public private(set) var minimumLeadingSafeAreaPt: CGFloat = 0
     private var leadingSafeAreaSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: 0, epsilon: 0.05)
@@ -529,6 +549,32 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         "backgroundColor": NSNull()
     ]
 
+    /// Preferred `CAMetalLayer.maximumDrawableCount` at rest (`2` or `3`, clamped to `2...3`).
+    /// Defaults to `2` to save 15–45 MB of Retina IOSurface memory at rest (dynamically bumped to `3`
+    /// during live resize). Set to `3` to prioritize triple-buffered scroll smoothness over idle VRAM.
+    public var preferredMaximumDrawableCount: Int = 2 {
+        didSet {
+            let clamped = clampedPreferredDrawableCount
+            if preferredMaximumDrawableCount != clamped {
+                preferredMaximumDrawableCount = clamped
+            }
+            if !effectiveLiveResize {
+                metalLayer.maximumDrawableCount = clamped
+            } else {
+                metalLayer.maximumDrawableCount = max(clamped, 3)
+            }
+        }
+    }
+
+    private var clampedPreferredDrawableCount: Int {
+        max(2, min(3, preferredMaximumDrawableCount))
+    }
+
+    /// Enables the 2-drawable queue drain recovery heuristic (skipping 1 display-link tick when
+    /// `nextDrawable()` stalls > 0.5× vsync while frame work is fast). Automatically inactive when
+    /// `metalLayer.maximumDrawableCount >= 3`. Set to `false` to never drop ticks on 2-drawable rings.
+    public var enablesDrawableDrainSkip: Bool = true
+
     /// Set `true` during a programmatic window-resize sweep so `CAMetalLayer.presentsWithTransaction`
     /// stays latched continuously (matching manual `inLiveResize`) instead of toggling per frame.
     public var isProgrammaticLiveResize: Bool = false {
@@ -536,13 +582,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             guard isProgrammaticLiveResize != oldValue else { return }
             if isProgrammaticLiveResize {
                 syncPresentRestoreGen &+= 1
-                metalLayer.maximumDrawableCount = 3
+                metalLayer.maximumDrawableCount = max(clampedPreferredDrawableCount, 3)
                 metalLayer.presentsWithTransaction = true
                 requestRender()
             } else {
                 if !inLiveResize {
                     metalLayer.presentsWithTransaction = false
-                    metalLayer.maximumDrawableCount = 2
+                    metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
                     let scale = currentBackingScale()
                     let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
                     let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
@@ -595,7 +641,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override var isFlipped: Bool { true }
     public override var wantsUpdateLayer: Bool { true }
-    public override var acceptsFirstResponder: Bool { true }
+    public override var acceptsFirstResponder: Bool { isKeyboardFocusable }
+    public override func becomeFirstResponder() -> Bool {
+        isKeyboardFocusable && super.becomeFirstResponder()
+    }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         behindWindowMode == .transparentOverlay ? true : super.acceptsFirstMouse(for: event)
     }
@@ -1071,6 +1120,16 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         materialTintLayer = nil
     }
 
+    private func invalidateInputCharacterCoordinatesIfNeeded() {
+        guard hasMarkedText()
+            || controller?.activeTextInputContext != nil
+            || controller?.textInputDelegate != nil
+            || controller?.readActiveTextEditor() != nil else {
+            return
+        }
+        inputContext?.invalidateCharacterCoordinates()
+    }
+
     private func applyBehindWindowMode() {
         let wasOpaque = metalLayer.isOpaque
         let effectiveMode: ZeroKitBehindWindowMode = (behindWindowMode == .transparentOverlay)
@@ -1090,12 +1149,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = true
-            window?.isOpaque = true
-            if case .material(let mat) = behindWindowMode {
-                let c = mat.reduceTransparencyFill
-                window?.backgroundColor = NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1.0)
-            } else {
-                window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+            if managesWindowAppearance {
+                window?.isOpaque = true
+                if case .material(let mat) = behindWindowMode {
+                    let c = mat.reduceTransparencyFill
+                    window?.backgroundColor = NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1.0)
+                } else {
+                    window?.backgroundColor = NSColor(red: 0.048, green: 0.052, blue: 0.064, alpha: 1.0)
+                }
             }
 
         case .transparentOverlay:
@@ -1108,8 +1169,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             systemBackdropView?.removeFromSuperview()
             systemBackdropView = nil
             metalLayer.isOpaque = false
-            window?.isOpaque = false
-            window?.backgroundColor = .clear
+            if managesWindowAppearance {
+                window?.isOpaque = false
+                window?.backgroundColor = .clear
+            }
 
         case .systemDesktopGlass:
             if let bd = caBackdropLayer {
@@ -1120,8 +1183,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             removeMaterialOverlayLayers()
             mountSystemDesktopGlassIfNeeded()
             metalLayer.isOpaque = false
-            window?.isOpaque = false
-            window?.backgroundColor = .clear
+            if managesWindowAppearance {
+                window?.isOpaque = false
+                window?.backgroundColor = .clear
+            }
 
         case .caBackdropLayer(let blurRadius, let saturation):
             removeMaterialOverlayLayers()
@@ -1141,8 +1206,10 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 mountSystemDesktopGlassIfNeeded()
             }
             metalLayer.isOpaque = false
-            window?.isOpaque = false
-            window?.backgroundColor = .clear
+            if managesWindowAppearance {
+                window?.isOpaque = false
+                window?.backgroundColor = .clear
+            }
 
         case .material(let mat):
             systemBackdropView?.removeFromSuperview()
@@ -1213,13 +1280,15 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
 
             metalLayer.isOpaque = false
-            window?.isOpaque = false
-            window?.backgroundColor = .clear
+            if managesWindowAppearance {
+                window?.isOpaque = false
+                window?.backgroundColor = .clear
+            }
         }
 
         CATransaction.commit()
         syncBehindWindowLumaTracking()
-        if wasOpaque != metalLayer.isOpaque {
+        if managesWindowAppearance && wasOpaque != metalLayer.isOpaque {
             window?.invalidateShadow()
         }
     }
@@ -1470,25 +1539,25 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     public override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
         lastSyncResizeSizePx = (0, 0)
-        metalLayer.maximumDrawableCount = 3
+        metalLayer.maximumDrawableCount = max(clampedPreferredDrawableCount, 3)
         metalLayer.presentsWithTransaction = true
     }
 
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         metalLayer.presentsWithTransaction = false
-        metalLayer.maximumDrawableCount = 2
+        metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
         let scale = currentBackingScale()
         let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
         let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
         compositor.trimOversizedTargets(currentPxW: pxW, currentPxH: pxH)
-        inputContext?.invalidateCharacterCoordinates()
+        invalidateInputCharacterCoordinatesIfNeeded()
         requestRender(immediateWake: true)
     }
 
     @objc private func handleBackingChange() {
         presentAtomically(reason: .backingChange)
-        inputContext?.invalidateCharacterCoordinates()
+        invalidateInputCharacterCoordinatesIfNeeded()
     }
 
     @objc private func handleScreenChange() {
@@ -1502,7 +1571,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         if !presentAtomically(reason: .backingChange) {
             requestRender(immediateWake: true)
         }
-        inputContext?.invalidateCharacterCoordinates()
+        invalidateInputCharacterCoordinatesIfNeeded()
     }
 
     @objc private func handleScreenParametersChanged() {
@@ -1510,7 +1579,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     @objc private func handleWindowMove() {
-        inputContext?.invalidateCharacterCoordinates()
+        invalidateInputCharacterCoordinatesIfNeeded()
     }
 
     @objc private func handleKeyWindowChange() {
@@ -1631,7 +1700,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if reason == .liveResize && metalLayer.maximumDrawableCount < 3 {
-            metalLayer.maximumDrawableCount = 3
+            metalLayer.maximumDrawableCount = max(clampedPreferredDrawableCount, 3)
         }
         metalLayer.presentsWithTransaction = true
         let submitted = renderSingleFrame(dt: stepDt, scale: geom.scale, presentsWithTransaction: true)
@@ -1641,7 +1710,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if reason == .liveResize {
                 hasPendingLiveResizePresent = false
                 synchronousResizeFrames += 1
-                inputContext?.invalidateCharacterCoordinates()
+                invalidateInputCharacterCoordinatesIfNeeded()
             }
         }
         CATransaction.commit()
@@ -1653,7 +1722,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.syncPresentRestoreGen == gen, !self.effectiveLiveResize else { return }
                 self.metalLayer.presentsWithTransaction = false
-                self.metalLayer.maximumDrawableCount = 2
+                self.metalLayer.maximumDrawableCount = self.clampedPreferredDrawableCount
             }
         }
         return submitted
@@ -2133,7 +2202,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         // was fast (< 0.7*vsync), skip 1 display-link tick to drain the 2-drawable queue immediately.
         let latestGpuMs = m.gpuTimingValid ? m.gpuExecMs : m.lastCompletedGpuMs
         let frameWorkMs = m.cpuEncodeMs + latestGpuMs
-        if !presentsWithTransaction && !isFinalIdleFrame && drawableWaitMs > (0.5 * vsyncMs) && frameWorkMs < (0.7 * vsyncMs) {
+        if enablesDrawableDrainSkip && metalLayer.maximumDrawableCount <= 2
+            && !presentsWithTransaction && !isFinalIdleFrame
+            && drawableWaitMs > (0.5 * vsyncMs) && frameWorkMs < (0.7 * vsyncMs) {
             pendingDrawableDrainSkip = true
         }
         renderedFrameCount += 1
@@ -2241,6 +2312,97 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             pub.publish(widthPx: img.width, heightPx: img.height, scale: scale, publisherFrameInWindowPt: convert(bounds, to: nil))
         }
         return (img, scene, metrics)
+    }
+
+    /// Headless full-scene GPU-only offscreen render returning an `MTLTexture` without CPU readback.
+    /// Builds a temporary `RenderScene` without mutating `lastScene`, `hitRegions`, or `sharedBackdropPublisher`.
+    /// When `waitUntilCompleted` is `false` (default), returns a `.private` texture scheduled on `compositor.commandQueue`
+    /// without blocking the CPU — ideal for transition snapshots consumed on the same command queue.
+    public func captureHeadlessTexture(
+        scaleOverride: Float? = nil,
+        timeOverride: Float? = nil,
+        pixelFormat: MTLPixelFormat? = nil,
+        waitUntilCompleted: Bool = false
+    ) -> MTLTexture? {
+        guard let ctrl = controller else { return nil }
+        let scale = scaleOverride ?? currentBackingScale()
+        let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
+        let pxW = max(4, Int((Float(size.width) * scale).rounded()))
+        let pxH = max(4, Int((Float(size.height) * scale).rounded()))
+        let now = CACurrentMediaTime()
+        _ = compositor.wakeFromIdleMemoryReclaim()
+        compositor.atlas.beginFrame(now: now)
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
+        let systemTextScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
+        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
+        let tempCtx = RenderContext(atlas: compositor.atlas)
+        tempCtx.followSystemAccent = followSystemAccent
+        tempCtx.beginFrame(
+            viewportPt: size,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: timeOverride ?? Float(now - startTime),
+            isRTL: isRTL,
+            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
+            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
+            topSafeAreaPt: topSafe,
+            isWindowKey: window?.isKeyWindow ?? true,
+            textScale: textScale,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
+            glassTintAmount: glassTintAmount,
+            behindWindowLuma: resolvedBehindWindowLumaState().luma,
+            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
+            systemAccentColor: sysAccent,
+            pressedElementID: pressedElementID,
+            edrHeadroom: resolvedDisplayEDRHeadroom()
+        )
+        tempCtx.activeModalMinZOrder = activeModalMinZOrder
+        if let src = sharedBackdropSource,
+           src !== sharedBackdropPublisher,
+           let tex = src.texture,
+           src.deviceRegistryID == compositor.device.registryID,
+           src.validSizePx.x > 1, src.validSizePx.y > 1 {
+            tempCtx.externalGlassBackdropTexture = tex
+            tempCtx.externalGlassBackdropSizePx = src.validSizePx
+            tempCtx.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+        }
+        ctrl.buildScene(
+            ctx: tempCtx,
+            viewportPt: size,
+            scale: scale,
+            isLightMode: isLightMode,
+            hoveredID: hoveredElementID,
+            focusedID: visibleFocusedElementID,
+            pointerPt: pointerPt
+        )
+        if !tempCtx.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
+            tempCtx.configureTopScrollEdgeEffect(
+                scrollOffsetY: scrollY,
+                barHeightPt: ctrl.topScrollEdgeBarHeightPt
+            )
+        }
+        drawPureMetalOverlayScroller(into: tempCtx, isLightMode: isLightMode, isRTL: isRTL)
+        if let menu = activeContextMenu {
+            menu.draw(
+                into: tempCtx,
+                viewportPt: size,
+                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
+            )
+        }
+        let scene = tempCtx.finishScene()
+        tempCtx.releaseFrameResources()
+        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
+        return compositor.encodeOffscreenTexture(
+            scene: scene,
+            widthPx: pxW,
+            heightPx: pxH,
+            pixelFormat: fmt,
+            waitUntilCompleted: waitUntilCompleted
+        )?.texture
     }
 
     /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
@@ -2646,7 +2808,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         guard let overlay = ZeroKitContextMenuOverlay(menu: nsMenu, anchorPt: pt, openedViaControlClick: openedViaControlClick) else {
             return false
         }
-        if !refusesFirstResponderOnMouseDown {
+        if isKeyboardFocusable && !refusesFirstResponderOnMouseDown {
             window?.makeFirstResponder(self)
         }
         if hoveredElementID != nil {
@@ -3062,14 +3224,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
            hit.supportsContextMenu,
            let menu = controller?.contextMenu(at: pt, hit: hit, defaultMenu: nil),
            !menu.items.isEmpty {
-            if !refusesFirstResponderOnMouseDown {
+            if isKeyboardFocusable && !refusesFirstResponderOnMouseDown {
                 window?.makeFirstResponder(self)
             }
             if presentContextMenuOrNative(menu, at: pt, event: event, openedViaControlClick: true) {
                 return
             }
         }
-        if !refusesFirstResponderOnMouseDown {
+        if isKeyboardFocusable && !refusesFirstResponderOnMouseDown {
             window?.makeFirstResponder(self)
         }
         focusIsKeyboardDriven = false
@@ -3141,7 +3303,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func rightMouseDown(with event: NSEvent) {
         guard !interactionSuspendedByGPUFailure else { return }
-        if !refusesFirstResponderOnMouseDown {
+        if isKeyboardFocusable && !refusesFirstResponderOnMouseDown {
             window?.makeFirstResponder(self)
         }
         let pt = convert(event.locationInWindow, from: nil)
@@ -3508,7 +3670,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         } else {
             controller?.handleVerticalScroll(deltaY: dy, phase: [], momentumPhase: [], isPrecise: false, viewportPt: bounds.size)
         }
-        inputContext?.invalidateCharacterCoordinates()
+        invalidateInputCharacterCoordinatesIfNeeded()
         requestRender(immediateWake: true)
     }
 
@@ -3691,7 +3853,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if hadMarked && prevEditorID != nextEditorID {
                 inputContext?.discardMarkedText()
             }
-            window?.makeFirstResponder(self)
+            if isKeyboardFocusable {
+                window?.makeFirstResponder(self)
+            }
             if case .material = behindWindowMode {
             applyBehindWindowMode()
         }
