@@ -5242,4 +5242,70 @@ final class ZeroKitTests: XCTestCase {
         }
         XCTAssertLessThan(maxSL - minSL, 45.0, ".shellGlassChrome pill above an .afterGlassChrome pocket must refract the pocket-softened blur rather than raw stripes (got contrast=\(maxSL - minSL))")
     }
+
+    @MainActor
+    func testTextFieldControllerTextScaleMatchesCaretAndAvoidsDoubleScaling() throws {
+        let dev = try requireMetalDevice()
+        let atlas = GlyphAtlas(device: dev)
+        let ctx = RenderContext(atlas: atlas)
+        let vp = CGSize(width: 480, height: 120)
+        let fieldRect = CGRect(x: 20, y: 20, width: 420, height: 40)
+        let textRect = fieldRect.insetBy(dx: 10, dy: 6)
+
+        let field = ZeroKitTextFieldController(
+            regionID: "scaled_field",
+            initialText: "ZeroKit Metal Search",
+            fontSizePt: 13.0,
+            fontRole: .regular
+        )
+        field.beginEditing(selectAll: false)
+
+        // 1. Render at 1.0x textScale
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, textScale: 1.0)
+        field.drawTextContents(
+            into: ctx,
+            fieldRect: fieldRect,
+            textRect: textRect,
+            textColor: SIMD4(1, 1, 1, 1),
+            placeholderColor: SIMD4(1, 1, 1, 0.5),
+            selectionColor: SIMD4(0.2, 0.5, 1, 0.4),
+            caretColor: SIMD4(1, 1, 1, 1),
+            layer: .glassChrome
+        )
+        let scene1x = ctx.finishScene()
+        let utf16Len = (field.text as NSString).length
+        let caret1x = field.xOffsetPt(forUTF16Index: utf16Len)
+        let glyphs1x = scene1x.layerGlyphs[RenderLayer.glassChrome.rawValue].flatMap { $0 }
+        let maxGlyphRight1x = glyphs1x.map { CGFloat($0.rect.x + $0.rect.z) / 2.0 }.max() ?? 0
+        let glyphSpan1x = maxGlyphRight1x - textRect.minX
+
+        // 2. Render at 1.5x system textScale — drawn glyphs AND caret xOffsetPt must BOTH scale by ~1.5x (not 1.5x^2 or 1.0x!)
+        ctx.beginFrame(viewportPt: vp, scale: 2.0, isLightMode: false, time: 0, textScale: 1.5)
+        field.drawTextContents(
+            into: ctx,
+            fieldRect: fieldRect,
+            textRect: textRect,
+            textColor: SIMD4(1, 1, 1, 1),
+            placeholderColor: SIMD4(1, 1, 1, 0.5),
+            selectionColor: SIMD4(0.2, 0.5, 1, 0.4),
+            caretColor: SIMD4(1, 1, 1, 1),
+            layer: .glassChrome
+        )
+        let scene15x = ctx.finishScene()
+        let caret15x = field.xOffsetPt(forUTF16Index: utf16Len)
+        let glyphs15x = scene15x.layerGlyphs[RenderLayer.glassChrome.rawValue].flatMap { $0 }
+        let maxGlyphRight15x = glyphs15x.map { CGFloat($0.rect.x + $0.rect.z) / 2.0 }.max() ?? 0
+        let glyphSpan15x = maxGlyphRight15x - textRect.minX
+
+        let caretRatio = caret15x / max(1, caret1x)
+        let glyphRatio = glyphSpan15x / max(1, glyphSpan1x)
+        XCTAssertGreaterThan(caretRatio, 1.35, "Caret xOffsetPt must scale up when ctx.textScale == 1.5 (got ratio=\(caretRatio))")
+        XCTAssertLessThan(caretRatio, 1.65, "Caret xOffsetPt must not double-scale (got ratio=\(caretRatio))")
+        XCTAssertLessThan(abs(glyphRatio - caretRatio), 0.08, "Rendered text width ratio (\(glyphRatio)) must match caret xOffsetPt ratio (\(caretRatio)) with zero double-scaling")
+        XCTAssertLessThan(abs(glyphSpan15x - caret15x), 6.0, "End-of-string caret (\(caret15x)pt) must sit right at rendered glyph end (\(glyphSpan15x)pt) under textScale=1.5")
+
+        // 3. Click hit-testing at end of scaled text must land at utf16Len (not overshoot from unscaled metrics)
+        let hitIdx = field.characterIndexInViewPt(for: CGPoint(x: textRect.minX + caret15x - 1.0, y: textRect.midY))
+        XCTAssertGreaterThanOrEqual(hitIdx, utf16Len - 1, "Hit-testing at end of 1.5x scaled text must resolve near the end (got \(hitIdx)/\(utf16Len))")
+    }
 }
