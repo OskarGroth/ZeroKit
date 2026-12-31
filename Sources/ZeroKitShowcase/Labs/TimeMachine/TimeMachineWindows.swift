@@ -1015,8 +1015,8 @@ extension Lab12TimeMachineDesktop {
         // 5. Slider & Progress Bar
         section("SLIDER & PROGRESS")
         let slW = min(w - 46, 308)
-        settingsSliderRect = CGRect(x: x, y: y, width: slW, height: 18)
-        _ = ctx.eraMacSlider(id: "tm_set_slider", rect: settingsSliderRect, value: settingsSlider, tickCount: 5, isDragging: false, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
+        settingsSliderKnobWidthPt = ctx.eraMacSliderKnobWidthPt(hasTicks: true)
+        settingsSliderRect = ctx.eraMacSlider(id: settingsSliderBehavior.id, rect: CGRect(x: x, y: y, width: slW, height: 18), value: settingsSlider, tickCount: 5, isDragging: false, isWindowActive: isActive, clipPt: bodyClip, layer: layer, zOrder: zBase + 6)
         ctx.drawText("\(Int((settingsSlider * 100).rounded()))%", xPt: Float(settingsSliderRect.maxX + 12), yPt: Float(y + 1), role: readoutRole, sizePt: readoutSz, color: valueCol, clipPt: bodyClip, layer: layer)
         y += 30.0 * k
         ctx.eraMacProgressBar(rect: CGRect(x: x, y: y, width: slW, height: 14), progress: settingsSlider, isWindowActive: isActive, clipPt: bodyClip, layer: layer)

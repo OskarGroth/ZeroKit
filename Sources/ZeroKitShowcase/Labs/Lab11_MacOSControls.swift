@@ -90,15 +90,17 @@ public final class MacOSControlsLab {
     private var isTrackingPointerInside: Bool = false
     /// Non-nil only while a control is pressed AND the pointer remains inside its hit bounds (authentic `NSButtonCell` tracking).
     public var pressedControlID: String? { isTrackingPointerInside ? trackingControlID : nil }
-    private var draggingSliderID: String? = nil
-    private var draggingSwitchID: String? = nil
+    /// Live behaviors exist only while pressed; `slider*`/`switch*` above stay the single owners of committed values.
+    private var activeSlider: SliderBehavior? = nil
+    private var activeSwitch: ToggleBehavior? = nil
     private var draggingFieldID: String? = nil
-    private var switchDragMoved: Bool = false
-    private var switchDragStartX: CGFloat = 0
 
     // Cached hit rects for smooth drag, text selection & menu geometry
     private var continuousSliderRect: CGRect = .zero
     private var discreteSliderRect: CGRect = .zero
+    private var sliderKnobWidthPt = SliderBehavior.defaultKnobWidthPt
+    private var tickSliderKnobWidthPt = SliderBehavior.defaultKnobWidthPt
+    private var switchThumbTravelPt = MacOSControls.switchThumbTravelPt
     private var switchOnRect: CGRect = .zero
     private var switchOffRect: CGRect = .zero
     private var popUpButtonRect: CGRect = .zero
@@ -433,8 +435,9 @@ public final class MacOSControlsLab {
         // 2. SWITCHES (macOS 27 54x24pt continuous pill track + 32x20pt thumb -> 50x31pt Liquid Glass LiftLayer lens!)
         sectionLabel("SWITCHES")
         var sx = contentX
-        let sw1Pressed = (pressedControlID == "ctrl_sw_on" || draggingSwitchID == "ctrl_sw_on")
-        let sw2Pressed = (pressedControlID == "ctrl_sw_off" || draggingSwitchID == "ctrl_sw_off")
+        let sw1Pressed = (pressedControlID == "ctrl_sw_on" || activeSwitch?.id == "ctrl_sw_on")
+        switchThumbTravelPt = ctx.eraMacSwitchThumbTravelPt
+        let sw2Pressed = (pressedControlID == "ctrl_sw_off" || activeSwitch?.id == "ctrl_sw_off")
         switchOnRect = ctx.eraMacSwitch(
             id: "ctrl_sw_on",
             origin: CGPoint(x: sx, y: y),
@@ -522,12 +525,13 @@ public final class MacOSControlsLab {
         // 5. SLIDERS (6pt continuous track + 25x20pt Liquid Glass LiftLayer lens while dragging!)
         sectionLabel("SLIDERS")
         let sliderW = min(320.0, contentW - 58)
-        let contDrag = (draggingSliderID == "ctrl_slider_cont")
-        let discDrag = (draggingSliderID == "ctrl_slider_tick")
-        continuousSliderRect = CGRect(x: contentX, y: y, width: sliderW, height: 16)
-        _ = ctx.eraMacSlider(
+        let contDrag = (activeSlider?.id == "ctrl_slider_cont")
+        let discDrag = (activeSlider?.id == "ctrl_slider_tick")
+        sliderKnobWidthPt = ctx.eraMacSliderKnobWidthPt()
+        tickSliderKnobWidthPt = ctx.eraMacSliderKnobWidthPt(hasTicks: true)
+        continuousSliderRect = ctx.eraMacSlider(
             id: "ctrl_slider_cont",
-            rect: continuousSliderRect,
+            rect: CGRect(x: contentX, y: y, width: sliderW, height: 16),
             value: sliderContinuous,
             tickCount: 0,
             isDragging: contDrag,
@@ -539,10 +543,9 @@ public final class MacOSControlsLab {
         ctx.drawText(String(format: "%.0f%%", sliderContinuous * 100), xPt: Float(continuousSliderRect.maxX + 12), yPt: Float(y + 1), role: .mono, sizePt: 11.5, color: m.labelSecondary, clipPt: listClip, layer: .baseChrome)
         y += 28.0
 
-        discreteSliderRect = CGRect(x: contentX, y: y, width: sliderW, height: 16)
-        _ = ctx.eraMacSlider(
+        discreteSliderRect = ctx.eraMacSlider(
             id: "ctrl_slider_tick",
-            rect: discreteSliderRect,
+            rect: CGRect(x: contentX, y: y, width: sliderW, height: 16),
             value: Float(sliderDiscreteStep) / 5.0,
             tickCount: 6,
             isDragging: discDrag,
@@ -884,38 +887,18 @@ public final class MacOSControlsLab {
         // so scrolled-off widgets behind the header or AX toggle strip can never steal clicks.
         if lastListClip.contains(pointPt) {
             // 2. Sliders: immediate jump + Liquid Glass LiftLayer + continuous drag scrub
-            if continuousSliderRect.insetBy(dx: -6, dy: -6).contains(pointPt) {
-                draggingSliderID = "ctrl_slider_cont"
-                if effectiveReduceMotion { contSliderLiftSpring.snap(to: 1.0) } else { contSliderLiftSpring.animate(to: 1.0) }
-                updateSlider(id: "ctrl_slider_cont", pointPt: pointPt)
-                return true
-            }
-            if discreteSliderRect.insetBy(dx: -6, dy: -8).contains(pointPt) {
-                draggingSliderID = "ctrl_slider_tick"
-                if effectiveReduceMotion { discSliderLiftSpring.snap(to: 1.0) } else { discSliderLiftSpring.animate(to: 1.0) }
-                updateSlider(id: "ctrl_slider_tick", pointPt: pointPt)
+            if beginSlider(SliderBehavior(id: "ctrl_slider_cont", value: sliderContinuous, knobWidthPt: sliderKnobWidthPt), at: pointPt)
+                || beginSlider(SliderBehavior(id: "ctrl_slider_tick", value: Float(sliderDiscreteStep), range: 0...5, step: 1, knobWidthPt: tickSliderKnobWidthPt), at: pointPt) {
                 return true
             }
 
             // 3. Switches: Liquid Glass LiftLayer lens + horizontal drag-to-toggle just like NSSwitch
-            if switchOnRect.contains(pointPt) {
-                draggingSwitchID = "ctrl_sw_on"
-                trackingControlID = "ctrl_sw_on"
-                isTrackingPointerInside = true
-                switchDragStartX = pointPt.x
-                switchDragMoved = false
-                if effectiveReduceMotion { switchOnLiftSpring.snap(to: 1.0) } else { switchOnLiftSpring.animate(to: 1.0) }
+            if beginSwitch(ToggleBehavior(id: "ctrl_sw_on", isOn: switchOn), at: pointPt)
+                || beginSwitch(ToggleBehavior(id: "ctrl_sw_off", isOn: switchOff), at: pointPt) {
                 return true
             }
-            if switchOffRect.contains(pointPt) {
-                draggingSwitchID = "ctrl_sw_off"
-                trackingControlID = "ctrl_sw_off"
-                isTrackingPointerInside = true
-                switchDragStartX = pointPt.x
-                switchDragMoved = false
-                if effectiveReduceMotion { switchOffLiftSpring.snap(to: 1.0) } else { switchOffLiftSpring.animate(to: 1.0) }
-                return true
-            }
+
+            cancelLiveDrag()
 
             // 4. TextFields: exact character hit-testing, click-drag selection, double-click word select, triple-click select-all!
             if primaryFieldRect.contains(pointPt) {
@@ -927,6 +910,7 @@ public final class MacOSControlsLab {
                 return true
             }
         }
+        cancelLiveDrag()
         focusedFieldID = nil
         draggingFieldID = nil
 
@@ -996,24 +980,19 @@ public final class MacOSControlsLab {
                 return
             }
         }
-        if let sid = draggingSliderID {
-            updateSlider(id: sid, pointPt: pointPt)
+        if let slider = activeSlider {
+            if activeSlider?.handlePointerDrag(to: pointPt, trackRect: sliderRect(slider.id), snapToStep: slider.id == "ctrl_slider_tick") == true {
+                publishActiveSlider()
+            }
             return
         }
-        if let swID = draggingSwitchID {
-            let rect = (swID == "ctrl_sw_on") ? switchOnRect : switchOffRect
-            if abs(pointPt.x - switchDragStartX) > 4.0 {
-                switchDragMoved = true
+        if let id = activeSwitch?.id {
+            activeSwitch?.handlePointerDrag(to: pointPt, travelPt: switchThumbTravelPt)
+            if let progress = activeSwitch?.dragProgress {
                 isTrackingPointerInside = true
-                let trackMinX = rect.maxX - 54.0
-                let frac = Float(max(0, min(1, (pointPt.x - trackMinX - 10) / 34.0)))
-                if swID == "ctrl_sw_on" {
-                    switchOnSpring.snap(to: frac)
-                } else {
-                    switchOffSpring.snap(to: frac)
-                }
+                if id == "ctrl_sw_on" { switchOnSpring.snap(to: progress) } else { switchOffSpring.snap(to: progress) }
             } else {
-                isTrackingPointerInside = rect.contains(pointPt)
+                isTrackingPointerInside = switchRect(id).contains(pointPt)
             }
             return
         }
@@ -1024,13 +1003,31 @@ public final class MacOSControlsLab {
         }
     }
 
+    /// Rolls back the slider or switch being dragged, or releases a pressed button; the eventual pointer-up then
+    /// commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard activeSlider != nil || activeSwitch != nil || trackingControlID != nil || draggingFieldID != nil else { return false }
+        cancelTracking()
+        return true
+    }
+
+    /// Escape cancels a live drag first, then closes an open pop-up menu.
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+        guard event.keyCode == 53 else { return false }
+        if cancelLiveDrag() { return true }
+        guard isPopUpMenuOpen else { return false }
+        isPopUpMenuOpen = false
+        return true
+    }
+
     public func cancelTracking() {
         trackingControlID = nil
         isTrackingPointerInside = false
-        draggingSliderID = nil
-        draggingSwitchID = nil
         draggingFieldID = nil
-        switchDragMoved = false
+        endSlider(cancelled: true)
+        activeSwitch = nil
         contSliderLiftSpring.snap(to: 0.0)
         discSliderLiftSpring.snap(to: 0.0)
         switchOnLiftSpring.snap(to: 0.0)
@@ -1044,48 +1041,25 @@ public final class MacOSControlsLab {
             draggingFieldID = nil
             return
         }
-        if let sid = draggingSliderID {
-            draggingSliderID = nil
-            if sid == "ctrl_slider_cont" {
-                if effectiveReduceMotion { contSliderLiftSpring.snap(to: 0.0) } else { contSliderLiftSpring.animate(to: 0.0) }
-            } else {
-                if effectiveReduceMotion { discSliderLiftSpring.snap(to: 0.0) } else { discSliderLiftSpring.animate(to: 0.0) }
-            }
+        if activeSlider != nil {
+            endSlider(cancelled: false)
             return
         }
-        if let swID = draggingSwitchID {
-            draggingSwitchID = nil
+        if var toggle = activeSwitch {
+            activeSwitch = nil
             trackingControlID = nil
             isTrackingPointerInside = false
-            let rm = effectiveReduceMotion
-            let swRect = (swID == "ctrl_sw_on") ? switchOnRect : switchOffRect
-            let releasedInside = swRect.contains(pointPt) || (scene?.hitTest(pointPt: pointPt)?.id == swID)
-            if swID == "ctrl_sw_on" {
-                if switchDragMoved {
-                    switchOn = switchOnSpring.position >= 0.5
-                } else if releasedInside {
-                    switchOn.toggle()
-                }
-                if rm {
-                    switchOnSpring.snap(to: switchOn ? 1 : 0)
-                    switchOnLiftSpring.snap(to: 0.0)
-                } else {
-                    switchOnSpring.animate(to: switchOn ? 1 : 0)
-                    switchOnLiftSpring.animate(to: 0.0)
-                }
+            let releasedInside = switchRect(toggle.id).contains(pointPt) || scene?.hitTest(pointPt: pointPt)?.id == toggle.id
+            // Like NSSwitch, a press that never became a drag only toggles when released over the control.
+            toggle.handlePointerUp(cancelled: !toggle.isDragging && !releasedInside)
+            if toggle.id == "ctrl_sw_on" {
+                switchOn = toggle.isOn
+                settle(&switchOnSpring, to: switchOn ? 1 : 0)
+                settle(&switchOnLiftSpring, to: 0)
             } else {
-                if switchDragMoved {
-                    switchOff = switchOffSpring.position >= 0.5
-                } else if releasedInside {
-                    switchOff.toggle()
-                }
-                if rm {
-                    switchOffSpring.snap(to: switchOff ? 1 : 0)
-                    switchOffLiftSpring.snap(to: 0.0)
-                } else {
-                    switchOffSpring.animate(to: switchOff ? 1 : 0)
-                    switchOffLiftSpring.animate(to: 0.0)
-                }
+                switchOff = toggle.isOn
+                settle(&switchOffSpring, to: switchOff ? 1 : 0)
+                settle(&switchOffLiftSpring, to: 0)
             }
             onSyncToSwiftUI?()
             return
@@ -1100,17 +1074,53 @@ public final class MacOSControlsLab {
         }
     }
 
-    private func updateSlider(id: String, pointPt: CGPoint) {
-        let rect = (id == "ctrl_slider_cont") ? continuousSliderRect : discreteSliderRect
-        let thumbW: CGFloat = 20.0
-        let travel = max(1.0, rect.width - thumbW)
-        let frac = Float(max(0, min(1, (pointPt.x - rect.minX - thumbW * 0.5) / travel)))
-        if id == "ctrl_slider_cont" {
-            sliderContinuous = frac
+    private func sliderRect(_ id: String) -> CGRect { id == "ctrl_slider_cont" ? continuousSliderRect : discreteSliderRect }
+    private func switchRect(_ id: String) -> CGRect { id == "ctrl_sw_on" ? switchOnRect : switchOffRect }
+
+    private func settle(_ spring: inout Spring1D, to target: Float) {
+        if effectiveReduceMotion { spring.snap(to: target) } else { spring.animate(to: target) }
+    }
+
+    private func beginSlider(_ candidate: SliderBehavior, at pointPt: CGPoint) -> Bool {
+        // A repeated pointer-down continues the live drag, keeping its original rollback value.
+        var slider = if let live = activeSlider, live.id == candidate.id { live } else { candidate }
+        let isTick = slider.id == "ctrl_slider_tick"
+        guard slider.handlePointerDown(at: pointPt, trackRect: sliderRect(slider.id), viewportClip: lastListClip, hitPaddingX: 6, hitPaddingY: isTick ? 13 : 11, snapToStep: isTick) else { return false }
+        if activeSlider?.id != slider.id { cancelLiveDrag() } // Another control's preview must not outlive its drag
+        activeSlider = slider
+        if isTick { settle(&discSliderLiftSpring, to: 1) } else { settle(&contSliderLiftSpring, to: 1) }
+        publishActiveSlider()
+        return true
+    }
+
+    private func publishActiveSlider() {
+        guard let slider = activeSlider else { return }
+        if slider.id == "ctrl_slider_cont" {
+            sliderContinuous = slider.value
         } else {
-            sliderDiscreteStep = max(0, min(5, Int(round(frac * 5.0))))
+            sliderDiscreteStep = Int(slider.value.rounded())
         }
         onSyncToSwiftUI?()
+    }
+
+    private func endSlider(cancelled: Bool) {
+        guard let id = activeSlider?.id else { return }
+        if activeSlider?.handlePointerUp(cancelled: cancelled) == .cancelled(valueChanged: true) {
+            publishActiveSlider()
+        }
+        activeSlider = nil
+        if id == "ctrl_slider_cont" { settle(&contSliderLiftSpring, to: 0) } else { settle(&discSliderLiftSpring, to: 0) }
+    }
+
+    private func beginSwitch(_ candidate: ToggleBehavior, at pointPt: CGPoint) -> Bool {
+        var toggle = candidate
+        guard toggle.handlePointerDown(at: pointPt, hitRect: switchRect(toggle.id), clipRect: lastListClip, hitPaddingPt: 0) else { return false }
+        if activeSwitch?.id != toggle.id { cancelLiveDrag() }
+        activeSwitch = toggle
+        trackingControlID = toggle.id
+        isTrackingPointerInside = true
+        if toggle.id == "ctrl_sw_on" { settle(&switchOnLiftSpring, to: 1) } else { settle(&switchOffLiftSpring, to: 1) }
+        return true
     }
 
     @discardableResult

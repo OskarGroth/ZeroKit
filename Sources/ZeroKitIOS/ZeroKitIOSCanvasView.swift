@@ -88,6 +88,12 @@ public protocol ZeroKitIOSPageController: AnyObject {
     func handleTouchBegan(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval) -> Bool
     func handleTouchMoved(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval)
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool)
+    /// Asked once, just before `handleTouchEnded`, when a claimed touch lifts without moving.
+    ///
+    /// The default `false` means the claim consumed the touch: it ends through `handleTouchEnded` alone, so a control
+    /// that acts on release never also receives `handleTap`. Return `true` only when the claim was passive tracking
+    /// (e.g. arresting a scroll) and the `HitRegion` underneath should still activate.
+    func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool)
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize)
@@ -115,6 +121,7 @@ public extension ZeroKitIOSPageController {
     func handleTouchEnded(id: ObjectIdentifier, pointPt: CGPoint, time: CFTimeInterval, cancelled: Bool) {
         handleTouchEnded(pointPt: pointPt, time: time, cancelled: cancelled)
     }
+    func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool { false }
     func shouldAllowPinch(at pointPt: CGPoint) -> Bool { false }
     func handlePinch(delta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {}
     func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {}
@@ -342,7 +349,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
         }
     }
     public var followSystemAppearance: Bool = true
-    public private(set) var lastScene: RenderScene?
+    public internal(set) var lastScene: RenderScene?
     public var lastMetrics: PerfMetrics { compositor.lastMetrics }
     public private(set) var currentFPS: Double = 0
     public private(set) var isIdleSuspended: Bool = false
@@ -1315,13 +1322,14 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
             guard let tr = trackedTouches.removeValue(forKey: tid) else { continue }
             let pt = touch.location(in: self)
             let wasTap = hypot(pt.x - tr.downPt.x, pt.y - tr.downPt.y) <= 8
+            let allowsTap = !tr.claimed || (controller?.claimedTouchAllowsTap(id: tid, pointPt: pt) ?? false)
             if tr.claimed {
                 controller?.handleTouchEnded(id: tid, pointPt: pt, time: touch.timestamp, cancelled: false)
             } else if directScrollTouchID == tid {
                 directScrollTouchID = nil
                 controller?.handleScroll(deltaX: 0, deltaY: 0, isGestureActive: false, isGestureEnded: true, isMomentum: false, isDiscrete: false, viewportPt: bounds.size)
             }
-            if !tr.tapDisqualified, !isPinchActive, wasTap, let id = tr.pressedID {
+            if allowsTap, !tr.tapDisqualified, !isPinchActive, wasTap, let id = tr.pressedID {
                 let minZ = controller?.modalMinZOrder
                 if let currentHit = lastScene?.hitTest(pointPt: pt, minZOrder: minZ),
                    currentHit.id == id || currentHit.actionID == id {

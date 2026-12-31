@@ -876,6 +876,9 @@ public final class InfiniteCanvasWhiteboardBlueprint {
             }
             return false
         }
+        guard shortcuts.matchingDescriptor(event, activeScopes: ["global"], isEditingText: false) != nil else {
+            return false
+        }
         finishActiveGestureIfNeeded()
         return shortcuts.dispatch(event, activeScopes: ["global"], isEditingText: false) != nil
     }

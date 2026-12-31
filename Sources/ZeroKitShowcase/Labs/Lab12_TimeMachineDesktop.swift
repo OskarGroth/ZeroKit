@@ -141,10 +141,15 @@ public final class Lab12TimeMachineDesktop {
     public var settingsUnchecked: Bool = false
     public var settingsRadio: Int = 1
     public var settingsSegment: Int = 1
-    public var settingsSlider: Float = 0.66
+    var settingsSliderBehavior = SliderBehavior(id: "tm_set_slider", value: 0.66)
+    public var settingsSlider: Float {
+        get { settingsSliderBehavior.value }
+        set { settingsSliderBehavior.value = newValue }
+    }
     public var settingsPopUpIdx: Int = 0
     public var settingsPopUpOpen: Bool = false
     var settingsSliderRect: CGRect = .zero
+    var settingsSliderKnobWidthPt = SliderBehavior.defaultKnobWidthPt
     let popUpOptions = ["Metal 3", "Quartz", "QuickDraw"]
 
     // Dock magnification smooth cursor tracking (with dynamic icon center tracking!)

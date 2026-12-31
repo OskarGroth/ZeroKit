@@ -5113,6 +5113,7 @@ public final class ShowcaseController: ZeroKitPageController {
         activeScrollbarDrag = nil
         draggingEditorID = nil
         lab7Motion.cancelActiveSwipeGesture()
+        lab12TimeMachine.cancelLiveDrag()
         lab14Canvas.cancelPointerGesture()
         lab15Blueprints.cancelActiveGestures()
     }
@@ -5316,6 +5317,16 @@ public final class ShowcaseController: ZeroKitPageController {
     }
 
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
+        // A live control drag owns Escape before any overlay, popover, or menu.
+        if event.keyCode == 53 {
+            switch activeTab {
+            case .macOSControls: if lab11Controls.cancelLiveDrag() { return true }
+            case .timeMachine: if lab12TimeMachine.cancelLiveDrag() { return true }
+            case .infiniteCanvas: if lab14Canvas.isPanningOrDragging, lab14Canvas.handleKeyDown(event) { return true }
+            case .blueprints: if lab15Blueprints.cancelLiveDrag() { return true }
+            default: break
+            }
+        }
         if showCommandPalette {
             let shown = filteredPaletteCommands()
             if event.keyCode == 125 { // Down Arrow
@@ -5348,8 +5359,7 @@ public final class ShowcaseController: ZeroKitPageController {
             if activeTab == .collectionGrid && lab6Grid.handleEscape() {
                 return true
             }
-            if isControlsActive && lab11Controls.isPopUpMenuOpen {
-                lab11Controls.isPopUpMenuOpen = false
+            if isControlsActive && lab11Controls.handleKeyDown(event) {
                 return true
             }
             if activeTab == .virtualFeedPinch {

@@ -52,8 +52,15 @@ public final class FormControlsBlueprint {
     public var adaptiveVibrancy: Bool = true
 
     /// Continuous slider in `[0.0 ... 1.0]`; mutate via `setBlurIntensity(_:)` so NaN/Inf values are sanitized.
-    public private(set) var blurIntensity: Float = 0.65
-    public var blurStep: Float = 0.0 // > 0 snaps slider values (e.g. 0.05)
+    public var blurIntensity: Float { blurSlider.value }
+    public var blurStep: Float = 0.0 { // > 0 snaps slider values (e.g. 0.05)
+        didSet {
+            blurSlider.step = blurStep.isFinite ? max(0, blurStep) : 0
+            blurSlider.largeStep = max(Self.blurLargeStep, blurSlider.step)
+        }
+    }
+    private static let blurLargeStep: Float = 0.1
+    private var blurSlider = SliderBehavior(id: "form.slider.blur", value: 0.65, step: 0, largeStep: blurLargeStep)
 
     /// Segmented control (0 = Auto, 1 = Dark, 2 = Light)
     public var appearanceIndex: Int = 0
@@ -64,7 +71,12 @@ public final class FormControlsBlueprint {
     public var selectedProfileIndex: Int = 0
 
     /// Spring-animated Disclosure Card ("Advanced Metal Pipeline")
-    public var isDisclosureExpanded: Bool = false
+    public var isDisclosureExpanded: Bool = false {
+        didSet {
+            // Collapsing hides the stats switch, so a press on it is abandoned rather than committed.
+            if !isDisclosureExpanded, activeToggle?.id == "form.toggle.stats" { activeToggle = nil }
+        }
+    }
     public var showFrameStats: Bool = false
     public var statusMessage: String = "Ready · 0 Hz idle"
     public var actionCount: Int = 0
@@ -90,8 +102,11 @@ public final class FormControlsBlueprint {
 
     private var lastBoundsPt: CGRect = .zero
     private var sliderTrackRectPt: CGRect = .zero
-    private var isDraggingSlider: Bool = false
-    private var isTouchScrolling: Bool = false
+    private var switchRects: [String: CGRect] = [:]
+    private var activeToggle: ToggleBehavior?
+    /// `true` while a touch claimed by `handleTouchBegan(at:)` is only scrolling. iOS hosts return this from
+    /// `claimedTouchAllowsTap(id:pointPt:)` so a stationary touch still activates the control underneath.
+    public private(set) var isTouchScrolling: Bool = false
     private var lastTouchY: CGFloat = 0
     private var pressedID: String? = nil
 
@@ -127,9 +142,10 @@ public final class FormControlsBlueprint {
     }
 
     private func syncSpringTargets(snap: Bool) {
-        _ = controlState.resolveSwitchProgress(id: "form.toggle.launch", isOn: launchAtLogin, reduceMotion: snap)
-        _ = controlState.resolveSwitchProgress(id: "form.toggle.vibrancy", isOn: adaptiveVibrancy, reduceMotion: snap)
-        _ = controlState.resolveSwitchProgress(id: "form.toggle.stats", isOn: showFrameStats, reduceMotion: snap)
+        for id in Self.toggleIDs {
+            let toggle = toggleBehavior(id: id)
+            _ = controlState.resolveSwitchProgress(id: id, isOn: toggle.isOn, dragProgress: toggle.dragProgress, reduceMotion: snap)
+        }
         let tDisc: Float = isDisclosureExpanded ? 1 : 0
         if snap {
             disclosureSpring.snap(to: tDisc)
@@ -165,7 +181,7 @@ public final class FormControlsBlueprint {
         // Opt-in automatic keyboard-only focus rings for every HitRegion registered below!
         ctx.drawsDefaultFocusRing = true
         lastBoundsPt = boundsPt
-        controlState.clearSwitchGeometry()
+        switchRects.removeAll(keepingCapacity: true)
 
         let contentH = preferredHeightPt()
         lastContentHeightPt = contentH
@@ -247,12 +263,10 @@ public final class FormControlsBlueprint {
 
         // Row 1: Launch at Login toggle
         let row1 = CGRect(x: innerX, y: card1.minY + 6, width: innerW, height: 34)
-        Self.drawToggleRow(
+        switchRects["form.toggle.launch"] = Self.drawToggleRow(
             ctx: ctx,
-            id: "form.toggle.launch",
+            behavior: toggleBehavior(id: "form.toggle.launch"),
             title: "Launch at Login",
-            isOn: launchAtLogin,
-            springProgress: nil,
             state: controlState,
             rectPt: row1,
             hoveredID: hoveredID,
@@ -266,12 +280,10 @@ public final class FormControlsBlueprint {
 
         // Row 2: Adaptive Vibrancy toggle
         let row2 = CGRect(x: innerX, y: row1.maxY + 4, width: innerW, height: 34)
-        Self.drawToggleRow(
+        switchRects["form.toggle.vibrancy"] = Self.drawToggleRow(
             ctx: ctx,
-            id: "form.toggle.vibrancy",
+            behavior: toggleBehavior(id: "form.toggle.vibrancy"),
             title: "Adaptive Luma Vibrancy",
-            isOn: adaptiveVibrancy,
-            springProgress: nil,
             state: controlState,
             rectPt: row2,
             hoveredID: hoveredID,
@@ -285,15 +297,12 @@ public final class FormControlsBlueprint {
 
         // Row 3: Glass Frost Slider
         let row3 = CGRect(x: innerX, y: row2.maxY + 4, width: innerW, height: 36)
-        let safeBlur = blurIntensity.isFinite ? max(0, min(1, blurIntensity)) : 0
         sliderTrackRectPt = Self.drawSliderRow(
             ctx: ctx,
-            id: "form.slider.blur",
+            behavior: blurSlider,
             title: "Glass Frost",
-            value: safeBlur,
-            valueLabel: "\(Int((safeBlur * 100).rounded()))%",
+            valueLabel: "\(Int((blurIntensity * 100).rounded()))%",
             rectPt: row3,
-            isDragging: isDraggingSlider,
             state: controlState,
             hoveredID: hoveredID,
             focusedID: focusedID,
@@ -406,12 +415,10 @@ public final class FormControlsBlueprint {
                 let statsSwRect = CGRect(x: statsRow.maxX - 54, y: statsRow.midY - 12, width: 54, height: 24)
                 // Only expose the toggle as interactive/focusable when expanded AND its switch is fully visible!
                 let statsHitEligible = isDisclosureExpanded && tDisc >= 0.85 && bodyClip.contains(statsSwRect)
-                Self.drawToggleRow(
+                switchRects["form.toggle.stats"] = Self.drawToggleRow(
                     ctx: ctx,
-                    id: "form.toggle.stats",
+                    behavior: toggleBehavior(id: "form.toggle.stats"),
                     title: "Show HUD Frame Counters",
-                    isOn: showFrameStats,
-                    springProgress: nil,
                     state: statsHitEligible ? controlState : nil,
                     rectPt: statsRow,
                     hoveredID: hoveredID,
@@ -476,6 +483,12 @@ public final class FormControlsBlueprint {
             clipPt: boundsPt,
             layer: layer
         )
+
+        // If an active switch stopped being drawn as interactive (e.g. scrolled offscreen or collapsed),
+        // cancel it immediately so a later redraw cannot revive and commit the press.
+        if let active = activeToggle, switchRects[active.id] == nil {
+            activeToggle = nil
+        }
     }
 
     private func autoScrollFocusedControlIntoView(focusedID: String, boundsPt: CGRect, maxScroll: Float) {
@@ -519,17 +532,8 @@ public final class FormControlsBlueprint {
     @discardableResult
     public func handleAction(id: String) -> Bool {
         switch id {
-        case "form.toggle.launch":
-            launchAtLogin.toggle()
-            statusMessage = launchAtLogin ? "Launch at Login enabled" : "Launch at Login disabled"
-            return true
-        case "form.toggle.vibrancy":
-            adaptiveVibrancy.toggle()
-            statusMessage = adaptiveVibrancy ? "Adaptive Luma Vibrancy on" : "Static vibrancy"
-            return true
-        case "form.toggle.stats":
-            showFrameStats.toggle()
-            statusMessage = showFrameStats ? "HUD frame stats visible" : "HUD frame stats hidden"
+        case "form.toggle.launch", "form.toggle.vibrancy", "form.toggle.stats":
+            setToggle(id: id, isOn: !toggleBehavior(id: id).isOn)
             return true
         case "form.disclosure.advanced", "form.btn.details":
             isDisclosureExpanded.toggle()
@@ -573,12 +577,40 @@ public final class FormControlsBlueprint {
         }
     }
 
+    private static let toggleIDs = ["form.toggle.launch", "form.toggle.vibrancy", "form.toggle.stats"]
+
+    /// The switch being pressed, or a resting one built from the public toggle properties.
+    private func toggleBehavior(id: String) -> ToggleBehavior {
+        if let active = activeToggle, active.id == id { return active }
+        let isOn = switch id {
+        case "form.toggle.launch": launchAtLogin
+        case "form.toggle.vibrancy": adaptiveVibrancy
+        default: showFrameStats
+        }
+        return ToggleBehavior(id: id, isOn: isOn)
+    }
+
+    /// Single write path shared by click, drag, keyboard, and VoiceOver.
+    private func setToggle(id: String, isOn: Bool) {
+        switch id {
+        case "form.toggle.launch":
+            launchAtLogin = isOn
+            statusMessage = isOn ? "Launch at Login enabled" : "Launch at Login disabled"
+        case "form.toggle.vibrancy":
+            adaptiveVibrancy = isOn
+            statusMessage = isOn ? "Adaptive Luma Vibrancy on" : "Static vibrancy"
+        default:
+            showFrameStats = isOn
+            statusMessage = isOn ? "HUD frame stats visible" : "HUD frame stats hidden"
+        }
+    }
+
     /// VoiceOver / accessibility slider adjustment hook (`delta` > 0 increments, `delta` < 0 decrements).
     @discardableResult
     public func handleSliderStep(id: String, delta: Int) -> Bool {
-        guard id == "form.slider.blur" else { return false }
-        let step = (blurStep.isFinite && blurStep > 0) ? blurStep : 0.05
-        setBlurIntensity(blurIntensity + Float(delta) * step)
+        guard id == blurSlider.id else { return false }
+        blurSlider.stepBy(delta)
+        setBlurIntensity(blurSlider.value)
         return true
     }
 
@@ -589,45 +621,37 @@ public final class FormControlsBlueprint {
     }
 
     public func handlePointerDown(at pointPt: CGPoint) -> Bool {
-        if controlState.handleSwitchPointerDown(at: pointPt) {
-            return true
+        let clip = lastBoundsPt.isEmpty ? nil : lastBoundsPt
+        for (id, rect) in switchRects {
+            var toggle = toggleBehavior(id: id)
+            if toggle.handlePointerDown(at: pointPt, hitRect: rect, clipRect: clip) {
+                activeToggle = toggle
+                return true
+            }
         }
-        let hitSlop = sliderTrackRectPt.insetBy(dx: -8, dy: -8)
-        let clippedSlop = lastBoundsPt.isEmpty ? hitSlop : hitSlop.intersection(lastBoundsPt)
-        if !sliderTrackRectPt.isEmpty && !clippedSlop.isEmpty && clippedSlop.contains(pointPt) {
-            isDraggingSlider = true
-            updateSliderFromPointer(pointPt)
+        if blurSlider.handlePointerDown(at: pointPt, trackRect: sliderTrackRectPt, viewportClip: clip, hitPaddingY: 8, snapToStep: true) {
             return true
         }
         return false
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
-        if controlState.handleSwitchPointerDrag(to: pointPt) {
-            return
-        }
-        if isDraggingSlider {
-            updateSliderFromPointer(pointPt)
-        }
+        activeToggle?.handlePointerDrag(to: pointPt, travelPt: MacOSControls.switchThumbTravelPt)
+        blurSlider.handlePointerDrag(to: pointPt, trackRect: sliderTrackRectPt, snapToStep: true)
     }
 
     public func handlePointerUp(cancelled: Bool = false) {
-        if let (sid, nextVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
-            switch sid {
-            case "form.toggle.launch":
-                launchAtLogin = nextVal
-                statusMessage = launchAtLogin ? "Launch at Login enabled" : "Launch at Login disabled"
-            case "form.toggle.vibrancy":
-                adaptiveVibrancy = nextVal
-                statusMessage = adaptiveVibrancy ? "Adaptive Luma Vibrancy on" : "Static vibrancy"
-            case "form.toggle.stats":
-                showFrameStats = nextVal
-                statusMessage = showFrameStats ? "HUD frame stats visible" : "HUD frame stats hidden"
-            default:
-                break
+        if var toggle = activeToggle {
+            activeToggle = nil
+            // `switchRects` holds only switches the last frame drew as interactive; a hidden one must not commit.
+            if toggle.handlePointerUp(cancelled: cancelled || switchRects[toggle.id] == nil).isCommitted {
+                setToggle(id: toggle.id, isOn: toggle.isOn)
             }
         }
-        isDraggingSlider = false
+        // The row's own readout is live; the status line only reports where the drag ended.
+        if blurSlider.handlePointerUp(cancelled: cancelled).valueChanged {
+            updateBlurStatus()
+        }
         isTouchScrolling = false
         pressedID = nil
     }
@@ -644,13 +668,7 @@ public final class FormControlsBlueprint {
     }
 
     public func handleTouchMoved(to pointPt: CGPoint) {
-        if controlState.handleSwitchPointerDrag(to: pointPt) {
-            return
-        }
-        if isDraggingSlider {
-            updateSliderFromPointer(pointPt)
-            return
-        }
+        handlePointerDrag(to: pointPt)
         if isTouchScrolling {
             let dy = Float(lastTouchY - pointPt.y)
             lastTouchY = pointPt.y
@@ -662,29 +680,24 @@ public final class FormControlsBlueprint {
         handlePointerUp(cancelled: cancelled)
     }
 
+    /// Rolls back the live switch or slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard activeToggle != nil || blurSlider.isDragging else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
     /// Keyboard arrow/Home/End support for focused sliders and segmented controls.
     /// Space/Return activation is intentionally delegated to `ZeroKitCanvasView`'s live-validated focus dispatcher
     /// so collapsed or off-screen controls can never be invoked via stale focus IDs.
     public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
+        if event.keyCode == 53, cancelLiveDrag() { return true }
         guard let fid = focusedID else { return false }
-        if fid == "form.slider.blur" {
-            let delta: Float = (blurStep.isFinite && blurStep > 0) ? blurStep : (event.modifiers.contains(.shift) ? 0.10 : 0.05)
-            switch event.keyCode {
-            case 123: // Left
-                setBlurIntensity(blurIntensity - delta)
-                return true
-            case 124: // Right
-                setBlurIntensity(blurIntensity + delta)
-                return true
-            case 115: // Home
-                setBlurIntensity(0)
-                return true
-            case 119: // End
-                setBlurIntensity(1)
-                return true
-            default:
-                return false
-            }
+        if fid == blurSlider.id {
+            guard blurSlider.handleKeyDown(event, isFocused: true) else { return false }
+            setBlurIntensity(blurSlider.value)
+            return true
         }
         if fid.hasPrefix("form.seg.appearance.") {
             guard !appearanceOptions.isEmpty else { return false }
@@ -705,19 +718,12 @@ public final class FormControlsBlueprint {
         return false
     }
 
-    private func updateSliderFromPointer(_ pointPt: CGPoint) {
-        guard sliderTrackRectPt.width > 1 else { return }
-        let raw = Float((pointPt.x - sliderTrackRectPt.minX) / sliderTrackRectPt.width)
-        setBlurIntensity(raw)
+    public func setBlurIntensity(_ rawValue: Float) {
+        blurSlider.setNormalized(rawValue, snapToStep: true)
+        updateBlurStatus()
     }
 
-    public func setBlurIntensity(_ rawValue: Float) {
-        let clamped = rawValue.isFinite ? max(0, min(1, rawValue)) : 0
-        if blurStep > 0 && blurStep.isFinite {
-            blurIntensity = max(0, min(1, (clamped / blurStep).rounded() * blurStep))
-        } else {
-            blurIntensity = clamped
-        }
+    private func updateBlurStatus() {
         statusMessage = "Glass Frost: \(Int((blurIntensity * 100).rounded()))%"
     }
 
@@ -759,12 +765,12 @@ public final class FormControlsBlueprint {
         ctx.addRect(CGRect(x: x, y: y, width: max(0, width), height: 0.5), radiusPt: 0, fill: color, clipPt: clipPt, layer: layer)
     }
 
+    /// Returns the switch track rect to hit-test with `ToggleBehavior`, or `nil` when it isn't interactive.
+    @discardableResult
     public static func drawToggleRow(
         ctx: RenderContext,
-        id: String,
+        behavior: ToggleBehavior,
         title: String,
-        isOn: Bool,
-        springProgress: Float? = nil,
         state: ControlStateStore? = nil,
         rectPt: CGRect,
         hoveredID: String?,
@@ -774,9 +780,9 @@ public final class FormControlsBlueprint {
         clipPt: CGRect? = nil,
         registerHit: Bool = true,
         layer: RenderLayer = .baseChrome
-    ) {
+    ) -> CGRect? {
         _ = hoveredID
-        let swW: CGFloat = 54
+        let swW = MacOSControls.switchTrackSizePt.width
         let swY = ctx.centeredTextOriginY(centerYPt: rectPt.midY, role: .medium, sizePt: 13, applyTextScale: false)
         ctx.drawText(title, xPt: Float(rectPt.minX), yPt: swY, role: .medium, sizePt: 13, color: textColor, maxWidthPt: max(40, rectPt.width - swW - 12), clipPt: clipPt, layer: layer, vibrancy: vibrancy)
 
@@ -785,30 +791,33 @@ public final class FormControlsBlueprint {
             let v = swRect.intersection($0)
             return !v.isEmpty && v.width >= 4 && v.height >= 4
         } ?? true
-        _ = MacOSControls.drawSwitch(
+        let isInteractive = registerHit && visibleEnough
+        let trackRect = MacOSControls.drawSwitch(
             into: ctx,
-            id: id,
+            id: behavior.id,
             rectPt: swRect,
-            isOn: isOn,
-            progress: springProgress,
-            isFocused: focusedID == id,
-            state: (registerHit && visibleEnough) ? state : nil,
+            isOn: behavior.isOn,
+            dragProgress: behavior.dragProgress,
+            isPressed: behavior.isPressed,
+            isFocused: focusedID == behavior.id,
+            isEnabled: !behavior.isDisabled,
+            state: isInteractive ? state : nil,
             clipPt: clipPt,
             layer: layer,
             zOrder: 60,
-            registerHit: registerHit && visibleEnough
+            registerHit: isInteractive
         )
+        return isInteractive ? trackRect : nil
     }
 
+    /// Returns the slider track rect to hit-test with `SliderBehavior`.
     @discardableResult
     public static func drawSliderRow(
         ctx: RenderContext,
-        id: String,
+        behavior: SliderBehavior,
         title: String,
-        value: Float,
         valueLabel: String,
         rectPt: CGRect,
-        isDragging: Bool,
         state: ControlStateStore? = nil,
         hoveredID: String?,
         focusedID: String?,
@@ -819,7 +828,6 @@ public final class FormControlsBlueprint {
         layer: RenderLayer = .baseChrome
     ) -> CGRect {
         _ = hoveredID
-        let t = value.isFinite ? max(0, min(1, value)) : 0
         let valW = ctx.measureWidth(valueLabel, role: .medium, sizePt: 11.5)
         let titleW = min(max(68, rectPt.width * 0.34), 120)
 
@@ -832,20 +840,21 @@ public final class FormControlsBlueprint {
         let trackRight = rectPt.maxX - max(36, valW + 10)
         let trackW = max(56, trackRight - trackLeft)
         let sliderRect = CGRect(x: trackLeft, y: rectPt.midY - 8, width: trackW, height: 16)
-        _ = MacOSControls.drawSlider(
+        return MacOSControls.drawSlider(
             into: ctx,
-            id: id,
+            id: behavior.id,
             rectPt: sliderRect,
-            value: t,
+            value: behavior.normalized,
+            knobWidthPt: behavior.knobWidthPt,
             label: title,
-            isDragging: isDragging,
-            isFocused: focusedID == id,
+            isDragging: behavior.isDragging,
+            isFocused: focusedID == behavior.id,
+            isEnabled: !behavior.isDisabled,
             state: state,
             clipPt: clipPt,
             layer: layer,
             zOrder: 60
         )
-        return CGRect(x: trackLeft, y: rectPt.midY - 3, width: trackW, height: 6)
     }
 
     public static func drawSegmentedRow(

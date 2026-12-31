@@ -336,9 +336,18 @@ public final class KanbanBoardBlueprint {
         return false
     }
 
+    /// Returns the dragged card to its slot, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard draggingCardID != nil else { return false }
+        cancelDrag()
+        return true
+    }
+
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
-        shortcuts.dispatch(event, activeScopes: ["global"]) != nil
+        if event.keyCode == 53, cancelLiveDrag() { return true }
+        return shortcuts.dispatch(event, activeScopes: ["global"]) != nil
     }
 
     @discardableResult

@@ -2,34 +2,26 @@ import CoreGraphics
 import Foundation
 import ZeroKitCore
 
-/// Unified keyed 120 Hz animation state store for ZeroKitUI controls (`MacOSControls`, `*Atom`, custom micro-interactions).
+/// Keyed cache of presentation springs for ZeroKitUI controls (`MacOSControls`, `*Atom`, custom micro-interactions):
+/// switch travel, `LiftLayer` lens inflation, segmented indicators, disclosure cards.
 ///
-/// Keeps spring animations (switch travel, LiftLayer glass lens inflation, segmented indicators, disclosure cards)
-/// decoupled from draw calls while guaranteeing true `0 Hz` idle settle once all springs rest.
+/// Contract:
+/// - Holds springs and nothing else. Values, hit-testing, and drag state belong to `ToggleBehavior` / `SliderBehavior`
+///   and flow in one direction, as arguments; the store never writes back to them.
+/// - Skins call `spring` / `resolve*` while drawing. That lazily creates the keyed spring and syncs its target to the
+///   value being drawn. A cached spring is written only when its target, stiffness, or damping changes — or when reduce
+///   motion / a pinned thumb / non-finite state snaps its value or velocity — and drawing never advances time.
+///   `response` / `dampingFraction` springs keep the tuning they were created with.
+/// - Only `step(dt:)` advances springs. It returns `false` once all of them rest, so the host can idle at `0 Hz`.
+/// - Under reduce motion, or while a switch thumb is pinned to the pointer, syncing also moves the spring straight
+///   to its target, as does a non-finite value or velocity. That still changes only what is drawn.
 public final class ControlStateStore {
-    private struct RegisteredSwitch {
-        var trackRect: CGRect
-        var clipRect: CGRect?
-        var isOn: Bool
-        var isEnabled: Bool
-    }
-
-    private struct ActiveSwitchDrag {
-        let id: String
-        let trackRect: CGRect
-        let startX: CGFloat
-        let startOn: Bool
-        var progress: Float
-        var moved: Bool
-    }
-
     private var springs: [String: Spring1D] = [:]
-    private var switches: [String: RegisteredSwitch] = [:]
-    private var activeSwitchDrag: ActiveSwitchDrag? = nil
 
     public init() {}
 
-    /// Reads or lazily initializes a keyed spring (stiffness/damping), updating its target for the current frame.
+    /// Reads or lazily initializes a keyed spring, syncing its target, stiffness, and damping to the arguments.
+    /// Writes nothing when all three are unchanged and no reduce-motion or non-finite snap is needed.
     @discardableResult
     public func spring(
         id: String,
@@ -41,23 +33,18 @@ public final class ControlStateStore {
         let safeTarget = target.isFinite ? target : 0
         let safeStiff = stiffness.isFinite ? max(1, min(10_000, stiffness)) : 500
         let safeDamp = damping.isFinite ? max(1, min(1_000, damping)) : 36
-        if var existing = springs[id] {
-            existing.stiffness = safeStiff
-            existing.damping = safeDamp
-            if reduceMotion || !existing.value.isFinite || !existing.velocity.isFinite {
-                existing.snap(to: safeTarget)
-            } else {
-                existing.target = safeTarget
-            }
-            springs[id] = existing
-            return existing.value
+        if let i = springs.index(forKey: id) {
+            if springs.values[i].stiffness != safeStiff { springs.values[i].stiffness = safeStiff }
+            if springs.values[i].damping != safeDamp { springs.values[i].damping = safeDamp }
+            return syncTarget(at: i, to: safeTarget, snaps: reduceMotion)
         }
         let initial = Spring1D(value: safeTarget, target: safeTarget, stiffness: safeStiff, damping: safeDamp)
         springs[id] = initial
         return initial.value
     }
 
-    /// Reads or lazily initializes an Apple-calibrated `(response, dampingFraction)` keyed spring.
+    /// Reads or lazily initializes an Apple-calibrated `(response, dampingFraction)` keyed spring, syncing its target.
+    /// `response`, `dampingFraction`, and `epsilon` apply only when the spring is created.
     @discardableResult
     public func spring(
         id: String,
@@ -68,14 +55,8 @@ public final class ControlStateStore {
         reduceMotion: Bool = false
     ) -> Float {
         let safeTarget = target.isFinite ? target : 0
-        if var existing = springs[id] {
-            if reduceMotion || !existing.value.isFinite || !existing.velocity.isFinite {
-                existing.snap(to: safeTarget)
-            } else {
-                existing.target = safeTarget
-            }
-            springs[id] = existing
-            return existing.value
+        if let i = springs.index(forKey: id) {
+            return syncTarget(at: i, to: safeTarget, snaps: reduceMotion)
         }
         let initial = Spring1D.apple(
             response: response,
@@ -87,111 +68,44 @@ public final class ControlStateStore {
         return initial.value
     }
 
-    /// Clears registered switch hit rects at the start of each frame before re-emitting visible switches.
-    /// Does not cancel an active in-progress switch drag.
-    public func clearSwitchGeometry() {
-        switches.removeAll(keepingCapacity: true)
+    /// Points an existing spring at `target`, writing only when something differs. Never advances time.
+    private func syncTarget(at i: Dictionary<String, Spring1D>.Index, to target: Float, snaps: Bool) -> Float {
+        let current = springs.values[i]
+        if snaps || !current.value.isFinite || !current.velocity.isFinite {
+            if current.value != target || current.target != target || current.velocity != 0 {
+                springs.values[i].snap(to: target)
+            }
+            return target
+        }
+        if current.target != target { springs.values[i].target = target }
+        return current.value
     }
 
-    /// Registers the rendered track rect for a macOS 27 toggle switch so `handleSwitchPointerDown/Drag/Up`
-    /// can drive smooth thumb dragging and `LiftLayer` clear Liquid Glass lens inflation automatically.
-    public func registerSwitchGeometry(
+    /// Resolves (or lazily seeds) the live `[0, 1]` switch thumb travel for `id`.
+    /// A non-nil `dragProgress` (`ToggleBehavior.dragProgress`) pins the thumb to the pointer; once it returns
+    /// to `nil`, the spring settles from that exact position to `isOn`.
+    public func resolveSwitchProgress(
         id: String,
-        trackRect: CGRect,
         isOn: Bool,
-        isEnabled: Bool,
-        clipRect: CGRect? = nil
-    ) {
-        switches[id] = RegisteredSwitch(trackRect: trackRect, clipRect: clipRect, isOn: isOn, isEnabled: isEnabled)
-    }
-
-    /// `true` while the user is actively pressing or dragging any registered toggle switch (or a specific `id`).
-    public func isDraggingSwitch(id: String? = nil) -> Bool {
-        guard let drag = activeSwitchDrag else { return false }
-        return id == nil || drag.id == id
-    }
-
-    /// Begins pressing/dragging a registered toggle switch if `pointPt` hits its track; returns `true` when claimed.
-    @discardableResult
-    public func handleSwitchPointerDown(at pointPt: CGPoint) -> Bool {
-        for (id, info) in switches {
-            guard info.isEnabled else { continue }
-            let hit = info.trackRect.insetBy(dx: -4, dy: -4)
-            let clipped = info.clipRect.map { hit.intersection($0) } ?? hit
-            guard !clipped.isEmpty, clipped.contains(pointPt) else { continue }
-            activeSwitchDrag = ActiveSwitchDrag(
-                id: id,
-                trackRect: info.trackRect,
-                startX: pointPt.x,
-                startOn: info.isOn,
-                progress: info.isOn ? 1.0 : 0.0,
-                moved: false
-            )
-            return true
-        }
-        return false
-    }
-
-    /// Updates the active dragged toggle switch's live thumb progress; returns `true` while a switch drag is active.
-    @discardableResult
-    public func handleSwitchPointerDrag(to pointPt: CGPoint) -> Bool {
-        guard var drag = activeSwitchDrag else { return false }
-        if abs(pointPt.x - drag.startX) > 3.0 {
-            drag.moved = true
-        }
-        if drag.moved {
-            let travel = max(1.0, drag.trackRect.width - 36.0)
-            let base: Float = drag.startOn ? 1.0 : 0.0
-            let delta = Float((pointPt.x - drag.startX) / travel)
-            drag.progress = max(0.0, min(1.0, base + delta))
-            snap(id: "__zk_switch_\(drag.id)", to: drag.progress)
-        }
-        activeSwitchDrag = drag
-        return true
-    }
-
-    /// Ends the active switch press/drag and returns `(id, newValue)` when a switch was being tracked.
-    /// Tap without dragging toggles `!startOn`; dragging commits `progress >= 0.5`.
-    @discardableResult
-    public func handleSwitchPointerUp(cancelled: Bool = false) -> (id: String, newValue: Bool)? {
-        guard let drag = activeSwitchDrag else { return nil }
-        activeSwitchDrag = nil
-        guard !cancelled, let info = switches[drag.id], info.isEnabled else {
-            return nil
-        }
-        let nextValue = drag.moved ? (drag.progress >= 0.5) : !drag.startOn
-        // Seed switch spring at the exact current thumb position so it settles smoothly to nextValue
-        if var sp = springs["__zk_switch_\(drag.id)"] {
-            sp.value = drag.progress
-            sp.velocity = 0
-            sp.target = nextValue ? 1.0 : 0.0
-            springs["__zk_switch_\(drag.id)"] = sp
-        }
-        return (drag.id, nextValue)
-    }
-
-    /// Resolves (or lazily seeds) the live `[0, 1]` macOS 27 toggle switch travel spring for `id`.
-    public func resolveSwitchProgress(id: String, isOn: Bool, reduceMotion: Bool = false) -> Float {
-        if let drag = activeSwitchDrag, drag.id == id {
-            return drag.progress
-        }
+        dragProgress: Float? = nil,
+        reduceMotion: Bool = false
+    ) -> Float {
         let val = spring(
             id: "__zk_switch_\(id)",
-            target: isOn ? 1.0 : 0.0,
+            target: dragProgress ?? (isOn ? 1.0 : 0.0),
             response: 0.24,
             dampingFraction: 0.84,
             epsilon: 0.002,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion || dragProgress != nil
         )
         return max(0.0, min(1.0, val))
     }
 
     /// Resolves (or lazily seeds) the live `[0, 1]` `LiftLayer` glass-lens inflation spring for `id`.
     public func resolveLift(id: String, isLifted: Bool, reduceMotion: Bool = false) -> Float {
-        let activeLift = isLifted || (activeSwitchDrag?.id == id)
         let val = spring(
             id: "__zk_lift_\(id)",
-            target: activeLift ? 1.0 : 0.0,
+            target: isLifted ? 1.0 : 0.0,
             response: 0.18,
             dampingFraction: 0.86,
             epsilon: 0.003,
@@ -213,15 +127,10 @@ public final class ControlStateStore {
         springs.removeValue(forKey: id)
         springs.removeValue(forKey: "__zk_switch_\(id)")
         springs.removeValue(forKey: "__zk_lift_\(id)")
-        switches.removeValue(forKey: id)
-        if activeSwitchDrag?.id == id {
-            activeSwitchDrag = nil
-        }
     }
 
     /// Drops any spring keys not present in `activeKeys` to keep dynamic lists memory-bounded.
     public func prune(keeping activeKeys: Set<String>) {
-        switches = switches.filter { activeKeys.contains($0.key) }
         springs = springs.filter { key, _ in
             if activeKeys.contains(key) { return true }
             if key.hasPrefix("__zk_switch_") {
@@ -244,33 +153,31 @@ public final class ControlStateStore {
     public func step(dt: Float, reduceMotion: Bool = false) -> Bool {
         let safeDt = max(0, min(0.05, dt.isFinite ? dt : 0))
         var active = false
-        for key in Array(springs.keys) {
-            guard var sp = springs[key] else { continue }
-            if !sp.value.isFinite || !sp.velocity.isFinite || !sp.target.isFinite {
-                sp.snap(to: sp.target.isFinite ? sp.target : 0)
-                springs[key] = sp
-                continue
-            }
-            if reduceMotion {
-                if abs(sp.value - sp.target) > 1e-4 || abs(sp.velocity) > 1e-4 {
-                    sp.snap(to: sp.target)
-                    springs[key] = sp
-                }
-            } else if sp.step(dt: safeDt) {
-                springs[key] = sp
-                active = true
-            } else {
-                springs[key] = sp
-            }
+        // Mutates values in place through dictionary indices: no key snapshot, no re-hashing, no allocation per tick.
+        var i = springs.startIndex
+        while i != springs.endIndex {
+            if Self.advance(&springs.values[i], dt: safeDt, reduceMotion: reduceMotion) { active = true }
+            springs.formIndex(after: &i)
         }
         return active
+    }
+
+    /// Advances one spring; returns `true` while it is still moving.
+    private static func advance(_ sp: inout Spring1D, dt: Float, reduceMotion: Bool) -> Bool {
+        if !sp.value.isFinite || !sp.velocity.isFinite || !sp.target.isFinite {
+            sp.snap(to: sp.target.isFinite ? sp.target : 0)
+            return false
+        }
+        if reduceMotion {
+            sp.snap(to: sp.target)
+            return false
+        }
+        return sp.step(dt: dt)
     }
 
     /// Removes all stored animation state.
     public func reset() {
         springs.removeAll(keepingCapacity: true)
-        switches.removeAll(keepingCapacity: true)
-        activeSwitchDrag = nil
     }
 }
 

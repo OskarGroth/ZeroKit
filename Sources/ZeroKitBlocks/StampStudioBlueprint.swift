@@ -1045,10 +1045,11 @@ public final class StampStudioBlueprint {
         return false
     }
 
-    public func handlePointerUp() {
-        wetnessSlider.handlePointerUp()
-        pressureSlider.handlePointerUp()
-        shimmerSlider.handlePointerUp()
+    /// `cancelled` rolls sliders back; a stamp already pressed onto the page always lifts normally.
+    public func handlePointerUp(cancelled: Bool = false) {
+        wetnessSlider.handlePointerUp(cancelled: cancelled)
+        pressureSlider.handlePointerUp(cancelled: cancelled)
+        shimmerSlider.handlePointerUp(cancelled: cancelled)
         releaseHeldStamp()
     }
 
@@ -1063,8 +1064,17 @@ public final class StampStudioBlueprint {
         }
     }
 
+    /// Rolls back the live slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard wetnessSlider.isDragging || pressureSlider.isDragging || shimmerSlider.isDragging else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
     @discardableResult
     public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
+        if event.keyCode == 53, cancelLiveDrag() { return true }
         if event.modifiers.contains(.command), event.charactersIgnoringModifiers.lowercased() == "z" {
             undoLastStamp()
             return true

@@ -32,6 +32,7 @@ public enum ControlContracts {
     /// 2. VoiceOver `accessibilityPerformIncrement` / `accessibilityPerformDecrement` actually mutating value
     /// 3. Keyboard arrow stepping (`Right` / `Left`) when focused
     /// 4. Pointer drag toward the trailing edge increasing value
+    /// 5. An interrupted drag (`cancelActiveGestures`) restoring the pre-drag value
     public static func verifySliderContract(
         harness: TestHarness,
         id: String,
@@ -102,7 +103,96 @@ public enum ControlContracts {
             failures.append("Pointer drag across slider '\(id)' did not increase value (\(atStart) -> \(atEnd)).")
         }
 
+        // 4. Interrupted drag rolls back
+        _ = harness.controller?.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: [])
+        harness.controller?.cancelActiveGestures()
+        let afterCancel = readValue()
+        if abs(afterCancel - atEnd) > 1e-5 {
+            failures.append("Cancelled drag on slider '\(id)' did not restore its value (\(atEnd) -> \(afterCancel)).")
+        }
+
         return ContractReport(contractName: "slider:\(id)", failures: failures)
+    }
+
+    /// Verifies that feeding the track rect a slider skin returned straight into `behavior` hit-tests the thumb
+    /// exactly where the skin drew it, so pressing the center of the drawn thumb never moves the value.
+    ///
+    /// - Parameter render: Draws `behavior` with the skin under test and returns, in points, the thumb rect it
+    ///   emitted and the track rect its draw call returned.
+    public static func verifySliderGeometryContract(
+        behavior: SliderBehavior,
+        values: [Float] = [0, 0.25, 0.5, 0.75, 1],
+        render: (SliderBehavior) throws -> (thumb: CGRect, trackRect: CGRect)?
+    ) rethrows -> ContractReport {
+        var failures: [String] = []
+        for value in values {
+            var slider = behavior
+            slider.setNormalized(value)
+            let before = slider.value
+            guard let (thumb, trackRect) = try render(slider) else {
+                failures.append("No thumb rendered at \(value).")
+                continue
+            }
+            let expected = slider.knobRect(in: trackRect)
+            if abs(thumb.midX - expected.midX) > 0.01 || abs(thumb.width - expected.width) > 0.01 {
+                failures.append("Thumb at \(value) drawn at midX \(thumb.midX) width \(thumb.width); behavior expects \(expected.midX) width \(expected.width).")
+            }
+            let span = slider.range.upperBound - slider.range.lowerBound
+            if !slider.handlePointerDown(at: CGPoint(x: thumb.midX, y: trackRect.midY), trackRect: trackRect)
+                || abs(slider.value - before) > span * 1e-6 {
+                failures.append("Pressing the thumb center at \(value) moved the value \(before) -> \(slider.value).")
+            }
+        }
+        return ContractReport(contractName: "sliderGeometry:\(behavior.id)", failures: failures)
+    }
+
+    /// Verifies a draggable switch end-to-end: a tap toggles exactly once, a drag commits whichever side of
+    /// halfway it is released on, and an interrupted drag changes nothing.
+    ///
+    /// - Parameters:
+    ///   - trackRect: Rendered switch track, in points.
+    ///   - travelPt: Distance the thumb slides between off and on.
+    public static func verifySwitchContract(
+        harness: TestHarness,
+        id: String,
+        trackRect: CGRect,
+        travelPt: CGFloat,
+        readValue: () -> Bool
+    ) throws -> ContractReport {
+        var failures: [String] = []
+        _ = try harness.renderFrame()
+        guard let controller = harness.controller else {
+            return ContractReport(contractName: "switch:\(id)", failures: ["Harness has no controller."])
+        }
+        let center = CGPoint(x: trackRect.midX, y: trackRect.midY)
+
+        func check(_ name: String, dragFraction: CGFloat?, cancelled: Bool = false, expected: (Bool) -> Bool) throws {
+            let before = readValue()
+            guard controller.handlePointerDown(pointPt: center, clickCount: 1, modifiers: []) else {
+                failures.append("\(name): pointer-down on switch '\(id)' was not claimed.")
+                return
+            }
+            var end = center
+            if let dragFraction {
+                end.x += (before ? -1 : 1) * travelPt * dragFraction
+                controller.handlePointerDrag(pointPt: end)
+                _ = try harness.renderFrame()
+            }
+            if readValue() != before { failures.append("\(name): switch '\(id)' changed value before release.") }
+            if cancelled { controller.cancelActiveGestures() } else { controller.handlePointerUp(pointPt: end) }
+            if readValue() != expected(before) {
+                failures.append("\(name): switch '\(id)' went \(before) -> \(readValue()).")
+            }
+            _ = try harness.renderFrame()
+        }
+
+        try check("tap", dragFraction: nil) { !$0 }
+        try check("tap back", dragFraction: nil) { !$0 }
+        try check("drag past halfway", dragFraction: 0.75) { !$0 }
+        try check("drag short of halfway", dragFraction: 0.25) { $0 }
+        try check("cancelled drag", dragFraction: 1, cancelled: true) { $0 }
+        try check("cancelled tap", dragFraction: nil, cancelled: true) { $0 }
+        return ContractReport(contractName: "switch:\(id)", failures: failures)
     }
 
     /// Verifies WAI-ARIA / Base UI roving focus group contract:

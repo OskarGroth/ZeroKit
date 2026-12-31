@@ -56,8 +56,14 @@ public final class SettingsWindowBlueprint {
     public var scrollY = ScrollAxisState()
     public let controlState = ControlStateStore()
 
+    // Rects recorded while drawing; `prefs` / `glassTintOverride` stay the only stored values.
+    private var switchRects: [String: CGRect] = [:]
     private var sliderRects: [String: CGRect] = [:]
-    private var draggingSliderID: String? = nil
+    private var contentClipPt: CGRect = .zero
+    private var activeToggle: ToggleBehavior?
+    private var activeSlider: SliderBehavior?
+    /// Value a cancelled tint drag restores; `nil` means "follow System", not zero.
+    private var tintOverrideBeforeDrag: Float?
 
     public init(initialTheme: Theme = .apple) {
         self.prefs.selectedTheme = initialTheme
@@ -88,19 +94,11 @@ public final class SettingsWindowBlueprint {
                 return true
             }
         }
+        if let toggle = Self.togglePreference(id: id) {
+            prefs[keyPath: toggle].toggle()
+            return true
+        }
         switch id {
-        case "settings_toggle_login":
-            prefs.launchAtLogin.toggle(); return true
-        case "settings_toggle_hud":
-            prefs.enableTelemetryHUD.toggle(); return true
-        case "settings_toggle_120hz":
-            prefs.enableProMotion120Hz.toggle(); return true
-        case "settings_toggle_edr":
-            prefs.enableEDRSpecular.toggle(); return true
-        case "settings_toggle_reduce_motion":
-            prefs.reduceMotionOverride.toggle(); return true
-        case "settings_toggle_focus_click":
-            prefs.showFocusRingsOnClick.toggle(); return true
         case "settings_density_0":
             prefs.densityIndex = 0; return true
         case "settings_density_1":
@@ -116,49 +114,88 @@ public final class SettingsWindowBlueprint {
         }
     }
 
+    private static func togglePreference(id: String) -> WritableKeyPath<Preferences, Bool>? {
+        switch id {
+        case "settings_toggle_login": return \.launchAtLogin
+        case "settings_toggle_hud": return \.enableTelemetryHUD
+        case "settings_toggle_120hz": return \.enableProMotion120Hz
+        case "settings_toggle_edr": return \.enableEDRSpecular
+        case "settings_toggle_reduce_motion": return \.reduceMotionOverride
+        case "settings_toggle_focus_click": return \.showFocusRingsOnClick
+        default: return nil
+        }
+    }
+
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint) -> Bool {
-        if controlState.handleSwitchPointerDown(at: pointPt) {
-            return true
+        for (id, rect) in switchRects {
+            guard let preference = Self.togglePreference(id: id) else { continue }
+            var toggle = ToggleBehavior(id: id, isOn: prefs[keyPath: preference])
+            if toggle.handlePointerDown(at: pointPt, hitRect: rect, clipRect: contentClipPt) {
+                activeToggle = toggle
+                return true
+            }
         }
-        for (sid, rect) in sliderRects where rect.insetBy(dx: -4, dy: -8).contains(pointPt) {
-            draggingSliderID = sid
-            applySlider(sid, at: pointPt, rect: rect)
-            return true
+        for (id, rect) in sliderRects {
+            // A repeated pointer-down continues the live drag, keeping its original rollback state.
+            var slider = if let live = activeSlider, live.id == id { live } else { SliderBehavior(id: id, value: prefs.glassOpacity) }
+            let continuesDrag = slider.isDragging
+            if slider.handlePointerDown(at: pointPt, trackRect: rect, viewportClip: contentClipPt, hitPaddingX: 4, hitPaddingY: 8) {
+                if !continuesDrag { tintOverrideBeforeDrag = glassTintOverride }
+                activeSlider = slider
+                applyTintDrag(slider)
+                return true
+            }
         }
         return false
     }
 
     public func handlePointerDrag(to pointPt: CGPoint) {
-        if controlState.handleSwitchPointerDrag(to: pointPt) {
-            return
-        }
-        guard let sid = draggingSliderID, let rect = sliderRects[sid] else { return }
-        applySlider(sid, at: pointPt, rect: rect)
+        activeToggle?.handlePointerDrag(to: pointPt, travelPt: MacOSControls.switchThumbTravelPt)
+        guard var slider = activeSlider, let rect = sliderRects[slider.id] else { return }
+        slider.handlePointerDrag(to: pointPt, trackRect: rect)
+        activeSlider = slider
+        applyTintDrag(slider)
     }
 
     public func handlePointerUp(cancelled: Bool = false) {
-        if let (sid, nextVal) = controlState.handleSwitchPointerUp(cancelled: cancelled) {
-            switch sid {
-            case "settings_toggle_login": prefs.launchAtLogin = nextVal
-            case "settings_toggle_hud": prefs.enableTelemetryHUD = nextVal
-            case "settings_toggle_120hz": prefs.enableProMotion120Hz = nextVal
-            case "settings_toggle_edr": prefs.enableEDRSpecular = nextVal
-            case "settings_toggle_reduce_motion": prefs.reduceMotionOverride = nextVal
-            case "settings_toggle_focus_click": prefs.showFocusRingsOnClick = nextVal
-            default: break
+        if var toggle = activeToggle {
+            activeToggle = nil
+            if toggle.handlePointerUp(cancelled: cancelled || switchRects[toggle.id] == nil).isCommitted, let preference = Self.togglePreference(id: toggle.id) {
+                prefs[keyPath: preference] = toggle.isOn
             }
         }
-        draggingSliderID = nil
+        if var slider = activeSlider {
+            activeSlider = nil
+            let result = slider.handlePointerUp(cancelled: cancelled)
+            if result.isCancelled, glassTintOverride != tintOverrideBeforeDrag {
+                glassTintOverride = tintOverrideBeforeDrag
+                prefs.glassOpacity = slider.value
+                onGlassTintChanged?(tintOverrideBeforeDrag)
+            }
+        }
     }
 
-    private func applySlider(_ sid: String, at pointPt: CGPoint, rect: CGRect) {
-        let frac = Float(max(0, min(1, (pointPt.x - rect.minX) / max(1, rect.width))))
-        if sid == "settings_slider_glass" {
-            glassTintOverride = frac
-            prefs.glassOpacity = frac
-            onGlassTintChanged?(frac)
-        }
+    /// Rolls back the live switch or slider drag, if any; the eventual pointer-up then commits nothing.
+    @discardableResult
+    public func cancelLiveDrag() -> Bool {
+        guard activeToggle != nil || activeSlider != nil else { return false }
+        handlePointerUp(cancelled: true)
+        return true
+    }
+
+    /// Escape rolls back the live switch or slider drag.
+    @discardableResult
+    public func handleKeyDown(_ event: KeyEvent) -> Bool {
+        event.keyCode == 53 && cancelLiveDrag()
+    }
+
+    /// Previews a live tint drag. Pressing the thumb without moving it keeps following System Settings.
+    private func applyTintDrag(_ slider: SliderBehavior) {
+        guard abs(slider.value - prefs.glassOpacity) > 1e-6 else { return }
+        glassTintOverride = slider.value
+        prefs.glassOpacity = slider.value
+        onGlassTintChanged?(slider.value)
     }
 
     public func draw(
@@ -184,7 +221,7 @@ public final class SettingsWindowBlueprint {
         ctx.addRect(boundsPt, radiusPt: outerR, fill: pal.canvasBg, border: pal.border, borderWidthPt: 0.75, layer: .baseChrome)
 
         sliderRects.removeAll(keepingCapacity: true)
-        controlState.clearSwitchGeometry()
+        switchRects.removeAll(keepingCapacity: true)
 
         let detailRect: CGRect
         if isCompact {
@@ -259,6 +296,7 @@ public final class SettingsWindowBlueprint {
         // Detail Pane Header & Content
         ctx.drawText(prefs.selectedCategory.rawValue, xPt: Float(detailRect.minX + 4), yPt: Float(detailRect.minY + 6), role: .semibold, sizePt: 20, color: pal.textPrimary, clipPt: detailRect, layer: .baseChrome)
         let contentClip = CGRect(x: detailRect.minX, y: detailRect.minY + 40, width: detailRect.width, height: max(1, detailRect.height - 40))
+        contentClipPt = contentClip
         scrollY.viewportExtent = Float(contentClip.height)
 
         var y = contentClip.minY - CGFloat(scrollY.offset)
@@ -336,6 +374,11 @@ public final class SettingsWindowBlueprint {
         }
 
         scrollY.updateExtents(content: Float(max(0, y - startY + 16)), viewport: Float(contentClip.height))
+
+        // Cancel any active switch press that is no longer drawn as interactive (e.g. category changed or scrolled offscreen).
+        if let active = activeToggle, switchRects[active.id] == nil {
+            activeToggle = nil
+        }
     }
 
     private func drawSectionHeader(_ title: String, at y: CGFloat, in clip: CGRect, ctx: RenderContext) -> CGFloat {
@@ -364,11 +407,14 @@ public final class SettingsWindowBlueprint {
         let swRect = CGRect(x: rowR.maxX - 54 - 14, y: rowR.midY - 12, width: 54, height: 24)
         let visHit = rowR.intersection(clip)
         let visible = visHit.height >= 12
-        _ = MacOSControls.drawSwitch(
+        let pressed = activeToggle.flatMap { $0.id == id ? $0 : nil }
+        let trackRect = MacOSControls.drawSwitch(
             into: ctx,
             id: id,
             rectPt: swRect,
             isOn: isOn,
+            dragProgress: pressed?.dragProgress,
+            isPressed: pressed != nil,
             isFocused: focusedID == id,
             state: visible ? controlState : nil,
             clipPt: clip,
@@ -377,6 +423,7 @@ public final class SettingsWindowBlueprint {
             registerHit: false
         )
         if visible {
+            switchRects[id] = trackRect
             ctx.registerHit(HitRegion(id: id, rectPt: visHit, clipRectPt: clip, zOrder: 35, role: .toggle, label: title, value: isOn ? "1" : "0", isSelected: isOn, isFocused: focusedID == id, cursor: .pointingHand))
         }
         return y + 66
@@ -456,14 +503,13 @@ public final class SettingsWindowBlueprint {
         ctx.drawText(displayReadout, xPt: Float(max(rowR.minX + 140, rightEdge - readW)), yPt: Float(rowR.minY + 11), role: .mono, sizePt: 11.5, color: pal.textSecondary, clipPt: clip, layer: .baseChrome)
 
         let sliderRect = CGRect(x: rowR.minX + 14, y: rowR.minY + 32, width: max(40, rowR.width - 28), height: 16)
-        let track = CGRect(x: sliderRect.minX, y: sliderRect.minY + 5, width: sliderRect.width, height: 6)
-        _ = MacOSControls.drawSlider(
+        let track = MacOSControls.drawSlider(
             into: ctx,
             id: id,
             rectPt: sliderRect,
             value: max(0, min(1, value)),
             label: title,
-            isDragging: draggingSliderID == id,
+            isDragging: activeSlider?.id == id,
             isFocused: focusedID == id,
             state: controlState,
             clipPt: clip,

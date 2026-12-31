@@ -21,6 +21,9 @@ public final class NativeInspectorFormBlueprint {
     public var gpuUtilization: Float = 0.68
     public let controlState = ControlStateStore()
 
+    private var switchRects: [String: CGRect] = [:]
+    private var activeToggle: ToggleBehavior?
+
     public init() {}
 
     @discardableResult
@@ -34,7 +37,7 @@ public final class NativeInspectorFormBlueprint {
         hoveredID: String?,
         focusedID: String?
     ) {
-        controlState.clearSwitchGeometry()
+        switchRects.removeAll(keepingCapacity: true)
         let layout = FlexLayout.compute(
             LayoutBox(
                 id: "root",
@@ -115,11 +118,14 @@ public final class NativeInspectorFormBlueprint {
                 let rowTextY = ctx.centeredTextOriginY(text: title, centerYPt: rect.midY, role: .medium, sizePt: 13, applyTextScale: false)
                 ctx.drawText(title, xPt: Float(rect.minX), yPt: rowTextY, role: .medium, sizePt: 13, color: ctx.palette.textPrimary, maxWidthPt: max(40, rect.width - 66))
                 let swR = CGRect(x: rect.maxX - 54, y: rect.midY - 12, width: 54, height: 24)
-                _ = MacOSControls.drawSwitch(
+                let pressed = activeToggle.flatMap { $0.id == hitID ? $0 : nil }
+                switchRects[hitID] = MacOSControls.drawSwitch(
                     into: ctx,
                     id: hitID,
                     rectPt: swR,
                     isOn: isOn,
+                    dragProgress: pressed?.dragProgress,
+                    isPressed: pressed != nil,
                     isFocused: focusedID == hitID,
                     state: controlState,
                     layer: .baseChrome,
@@ -173,6 +179,34 @@ public final class NativeInspectorFormBlueprint {
             return true
         default:
             return false
+        }
+    }
+
+    /// Optional: forward pointer events to drag the switches. Hosts that don't still toggle them via `handleAction(id:)`.
+    @discardableResult
+    public func handlePointerDown(at pointPt: CGPoint) -> Bool {
+        for (id, rect) in switchRects {
+            var toggle = ToggleBehavior(id: id, isOn: id == "inspector.motion" ? enableHardwareMotion : enableEDRHeadroom)
+            if toggle.handlePointerDown(at: pointPt, hitRect: rect) {
+                activeToggle = toggle
+                return true
+            }
+        }
+        return false
+    }
+
+    public func handlePointerDrag(to pointPt: CGPoint) {
+        activeToggle?.handlePointerDrag(to: pointPt, travelPt: MacOSControls.switchThumbTravelPt)
+    }
+
+    public func handlePointerUp(cancelled: Bool = false) {
+        guard var toggle = activeToggle else { return }
+        activeToggle = nil
+        guard toggle.handlePointerUp(cancelled: cancelled).isCommitted else { return }
+        if toggle.id == "inspector.motion" {
+            enableHardwareMotion = toggle.isOn
+        } else {
+            enableEDRHeadroom = toggle.isOn
         }
     }
 }

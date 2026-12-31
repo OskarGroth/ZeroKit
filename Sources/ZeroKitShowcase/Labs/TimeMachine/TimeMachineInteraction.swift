@@ -57,11 +57,13 @@ extension Lab12TimeMachineDesktop {
         }
 
         // 2. Settings slider direct drag (only if Settings isn't covered by another window)
-        if settingsVisible && !isWindowCoveredAt(pt, above: "settings") && settingsSliderRect.insetBy(dx: -8, dy: -8).contains(pt) {
-            focusWindow("settings")
-            dragMode = .settingsSlider
-            updateSliderFromX(pt.x)
-            return true
+        if settingsVisible && !isWindowCoveredAt(pt, above: "settings") {
+            settingsSliderBehavior.knobWidthPt = settingsSliderKnobWidthPt
+            if settingsSliderBehavior.handlePointerDown(at: pt, trackRect: settingsSliderRect) {
+                focusWindow("settings")
+                dragMode = .settingsSlider
+                return true
+            }
         }
 
         // 2.5. Era-authentic window resize (Finder grow-box in 1984-2007, all edges/corners in 2014-2026; Settings in 2026)
@@ -149,7 +151,7 @@ extension Lab12TimeMachineDesktop {
             updateEraFromX(pt.x)
             return true
         case .settingsSlider:
-            updateSliderFromX(pt.x)
+            settingsSliderBehavior.handlePointerDrag(to: pt, trackRect: settingsSliderRect)
             return true
         case .finderWindow(let off):
             let maxX = max(12, desktopRect.width - lastFinderRect.width - 12)
@@ -243,6 +245,7 @@ extension Lab12TimeMachineDesktop {
             }
             return true
         }
+        settingsSliderBehavior.handlePointerUp()
         let wasDragging: Bool
         switch dragMode {
         case .none: wasDragging = false
@@ -569,9 +572,15 @@ extension Lab12TimeMachineDesktop {
         eraProgress = AppleUIEra.snappedProgress(frac * AppleUIEra.maxProgress)
     }
 
-    func updateSliderFromX(_ x: CGFloat) {
-        guard settingsSliderRect.width > 10 else { return }
-        settingsSlider = Float(max(0, min(1, (x - settingsSliderRect.minX) / settingsSliderRect.width)))
+    /// Rolls back a live Settings slider drag or releases a pressed push button; the eventual pointer-up then
+    /// commits nothing.
+    @discardableResult
+    func cancelLiveDrag() -> Bool {
+        let wasPressed = trackingControlID != nil
+        guard settingsSliderBehavior.handlePointerUp(cancelled: true).handled || wasPressed else { return false }
+        trackingControlID = nil
+        isTrackingPointerInside = false
+        dragMode = .none
+        return true
     }
-
 }

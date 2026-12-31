@@ -499,6 +499,48 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertEqual(lab.windowToolbar.selectedTabID, "sound", "Embedded WindowToolbar tab click must select Sound")
     }
 
+    @MainActor
+    func testShowcaseControlsSwitchAndSliderDragCommitAndCancel() throws {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal GPU available")
+        }
+        let comp = try Compositor(device: dev, symbolRasterizer: MacSymbolRasterizer.rasterizer)
+        let ctx = RenderContext(atlas: comp.atlas)
+        let lab = MacOSControlsLab()
+        ctx.beginFrame(viewportPt: CGSize(width: 960, height: 1000), scale: 2.0, isLightMode: true, time: 0)
+        lab.buildScene(ctx: ctx, rect: CGRect(x: 0, y: 56, width: 960, height: 944), hoveredID: nil, focusedID: nil, showCaret: false, isWindowActive: true, isSplitWithSwiftUI: true)
+        let scene = ctx.finishScene()
+        let sw = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_sw_on" }).rectPt
+        let track = try XCTUnwrap(scene.hitRegions.first { $0.id == "ctrl_slider_cont" }).rectPt
+
+        // Switch: cancel keeps the value, a drag past the midpoint commits, release outside without a drag does not toggle.
+        let down = CGPoint(x: sw.maxX - 12, y: sw.midY)
+        let left = CGPoint(x: down.x - 18, y: down.y)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: down, scene: scene))
+        lab.handlePointerDrag(pointPt: left, scene: scene)
+        lab.cancelTracking()
+        lab.handlePointerUp(pointPt: left, scene: scene)
+        XCTAssertTrue(lab.switchOn)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: down, scene: scene))
+        lab.handlePointerUp(pointPt: CGPoint(x: down.x, y: sw.minY - 200), scene: scene)
+        XCTAssertTrue(lab.switchOn)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: down, scene: scene))
+        lab.handlePointerDrag(pointPt: left, scene: scene)
+        lab.handlePointerUp(pointPt: left, scene: scene)
+        XCTAssertFalse(lab.switchOn)
+
+        // Slider: cancel restores the pre-drag value, release commits.
+        let start = lab.sliderContinuous
+        let end = CGPoint(x: track.maxX, y: track.midY)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: end, scene: scene))
+        XCTAssertEqual(lab.sliderContinuous, 1, accuracy: 1e-4)
+        lab.cancelTracking()
+        XCTAssertEqual(lab.sliderContinuous, start, accuracy: 1e-4)
+        XCTAssertTrue(lab.handlePointerDown(pointPt: end, scene: scene))
+        lab.handlePointerUp(pointPt: end, scene: scene)
+        XCTAssertEqual(lab.sliderContinuous, 1, accuracy: 1e-4)
+    }
+
     func testWindowToolbarExactAppleXDRGlassClampAndParity() throws {
         guard let dev = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("No Metal GPU available")

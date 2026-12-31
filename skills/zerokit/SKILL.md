@@ -26,13 +26,13 @@ ZeroKit = **Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui for Metal`)**
 **Source of truth:** When ZeroKit is present in the workspace, **read the canonical source files directly** instead of relying on prose summaries:
 - macOS host view, resize lock, events, IME (`ZeroKitTextInputDelegate`), drag-and-drop, automatic XDR EDR (`autoEnableEDROnXDRDisplays` / `enableEDR`), live system accent & glass opacity, overlay scrollbar, `performKeyEquivalent`, and full-bleed unified-toolbar chrome (`ZeroKitWindow.enableUnifiedToolbarChrome(bandHeightPt:)`): `Sources/ZeroKitMac/ZeroKitCanvasView.swift`, `Sources/ZeroKitMac/ZeroKitCanvasView+TextAndAX.swift`, `Sources/ZeroKitMac/ZeroKitSwiftUIBridge.swift`
 - Universal first-party headless inspector (`ZeroKitAgentInspect.runIfRequested`, programmatic `inspect`, and multi-scene `runScenes(_:)` supporting `--scene <name|all>` and `--hover`): `Sources/ZeroKitMac/ZeroKitAgentInspect.swift`
-- Headless reusable macOS single-line & wrapped multiline `<textarea>` text field controller (`ZeroKitTextFieldController`, backed by `TextEditorLayout`) plus cross-platform multi-field `TextFieldGroup` (macOS `ZeroKitTextFieldGroupMac.swift` + iOS `ZeroKitIOSTextFieldGroupDelegate`, supporting `isSecure` and inspector-only `redactInInspector`): `Sources/ZeroKitCore/Input/TextFieldGroup.swift`, `Sources/ZeroKitMac/ZeroKitTextFieldController.swift`, `Sources/ZeroKitMac/ZeroKitTextFieldGroupMac.swift`, `Sources/ZeroKitIOS/ZeroKitTextFieldGroupIOS.swift`
+- Headless reusable macOS single-line & wrapped multiline `<textarea>` text field controller (`ZeroKitTextFieldController`, backed by `TextEditorLayout`) plus cross-platform multi-field `TextFieldGroup` (macOS `ZeroKitTextFieldGroupMac.swift` + iOS `ZeroKitIOSTextFieldGroupDelegate`, supporting `isSecure` and inspector-only `redactInInspector`): `Sources/ZeroKitCore/Behaviors/TextFieldGroup.swift`, `Sources/ZeroKitMac/ZeroKitTextFieldController.swift`, `Sources/ZeroKitMac/ZeroKitTextFieldGroupMac.swift`, `Sources/ZeroKitIOS/ZeroKitTextFieldGroupIOS.swift`
 - Cross-canvas GPU Liquid Glass backdrop hub (`ZeroKitBackdropShare`): `Sources/ZeroKitMac/ZeroKitBackdropShare.swift`
 - Pure-Metal Liquid Glass context & anchored menus (`ZeroKitContextMenuOverlay`, `openAnchoredGlassMenu`): `Sources/ZeroKitMac/ZeroKitContextMenu.swift`
 - Unified cross-platform scene controller (`ZeroKitSceneController`, `ZeroKitFrameInput`, bridged across macOS & iOS via `setSceneController(_:)`): `Sources/ZeroKitCore/Input/ZeroKitController.swift`
-- Shared interaction kernel (`FocusCoordinator` roving focus groups & typeahead shared identically across Mac, iOS, TestKit, and AgentInspect; pure-value headless `SliderBehavior`, `ToggleBehavior`, `ChoiceGroupBehavior`, `DisclosureBehavior`, `ComboboxBehavior`, `CheckState`, `ControlOrientation`; `OverlayManager` with `PopoverAlignment` + `availableSizePt` shrink): `Sources/ZeroKitCore/Input/FocusCoordinator.swift`, `ControlBehaviors.swift`, `ZeroKitOverlayManager.swift`
+- Shared interaction kernel (`FocusCoordinator` roving focus groups & typeahead shared identically across Mac, iOS, TestKit, and AgentInspect; pure-value headless `SliderBehavior`, `ToggleBehavior`, `ChoiceGroupBehavior`, `DisclosureBehavior`, `ComboboxBehavior`, `CheckState`, `ControlOrientation`; `OverlayManager` with `PopoverAlignment` + `availableSizePt` shrink): `Sources/ZeroKitCore/Behaviors/FocusCoordinator.swift`, `ControlBehaviors.swift`, `DragSession.swift`, `InteractionResult.swift`, `ZeroKitOverlayManager.swift`
 - Zero-copy biplanar 420v NV12 hardware video bridge (seamless `AVPlayerLooper` slots + caller-owned `attachExternal` & non-looping `start(..., loop: false)`): `Sources/ZeroKitCore/Media/VideoTextureProvider.swift`
-- Declarative keyboard shortcut router (`ShortcutRouter` / `KeyChord`), multi-select & marquee lasso engine (`SelectionModel`), and coalesced undo/redo history (`UndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `ZeroKitSelectionModel.swift`, `ZeroKitUndoStack.swift`
+- Declarative keyboard shortcut router (`ShortcutRouter` / `KeyChord`), multi-select & marquee lasso engine (`SelectionModel`), and coalesced undo/redo history (`UndoStack`): `Sources/ZeroKitCore/Input/ZeroKitShortcutRouter.swift`, `Sources/ZeroKitCore/Behaviors/ZeroKitSelectionModel.swift`, `Sources/ZeroKitCore/Input/ZeroKitUndoStack.swift`
 - Headless resizable/collapsible split pane (`SplitLayout`), infinite-canvas camera (`CanvasCamera`), & magnetic alignment/smart-guide solver (`SnapEngine`): `Sources/ZeroKitCore/Layout/ZeroKitSplitLayout.swift`, `ZeroKitCanvasCamera.swift`, `ZeroKitSnapEngine.swift`
 - First-class typography (`FontDescriptor`, custom `.ttf`/`.otf` `FontRegistry`, real SF Mono / New York / SF Pro Rounded, `tnum` tabular digits, `AttributedText` rich spans & clickable links, `CanvasSymbolRenderingMode` multi-tone RGBA SF Symbols) & `O(log P)` indexed UTF-16 piece-table (`TextBuffer`): `Sources/ZeroKitCore/Typography/ZeroKitTypography.swift`, `Sources/ZeroKitCore/Typography/GlyphAtlas.swift`, `Sources/ZeroKitCore/Typography/ZeroKitTextBuffer.swift`
 - Production iOS host view (1-`UIView` ProMotion, full `UITextInput` CJK IME + `UIEditMenuInteraction`, `.rgba16Float` EDR, iPadOS hover & hardware keyboard, background GPU-submission halt + memory-warning reclaim, haptics, Dynamic Type, persistent container-ordered VoiceOver): `Sources/ZeroKitIOS/ZeroKitIOSCanvasView.swift`, `Sources/ZeroKitIOS/ZeroKitIOSCanvasView+InputAndAX.swift`
@@ -73,7 +73,8 @@ import simd
 final class MyScene: ZeroKitSceneController {
     let controls = ControlStateStore()
     var count = 0
-    var enabled = true
+    var enabled = ToggleBehavior(id: "sw_en", isOn: true)
+    var switchTrack: CGRect = .zero
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
         controls.step(dt: dt)
@@ -90,14 +91,25 @@ final class MyScene: ZeroKitSceneController {
         ])
         let ui = LayoutScope(ctx: ctx, root: root, in: CGRect(origin: .zero, size: input.viewportPt))
         ctx.addRect(ui.rect("card"), radiusPt: ctx.themeRadius(14), fill: ctx.palette.surfaceElevated, border: ctx.palette.border, borderWidthPt: 0.75, layer: .baseChrome)
-        let swP = controls.resolveSwitchProgress(id: "sw_en", isOn: enabled, reduceMotion: ctx.reduceMotion)
-        ToggleAtom.drawSwitch(into: ctx, behavior: ToggleBehavior(id: "sw_en", state: enabled ? .on : .off), label: "Enabled", rectPt: ui.rect("sw"), springProgress: swP, isFocused: input.focusedID == "sw_en", layer: .baseChrome)
-        ButtonAtom.draw(into: ctx, id: "btn_inc", title: "Clicks: \(count)", symbol: "bolt.fill", variant: .primary, rectPt: ui.rect("btn"), isHovered: input.hoveredID == "btn_inc", isFocused: input.focusedID == "btn_inc", isDisabled: !enabled, layer: .baseChrome)
+        // Drawing only reads behaviors; `state:` adds presentation springs. Store the returned track for hit-testing.
+        switchTrack = ToggleAtom.drawSwitch(into: ctx, behavior: enabled, label: "Enabled", rectPt: ui.rect("sw"), state: controls, isFocused: input.focusedID == enabled.id, layer: .baseChrome)
+        ButtonAtom.draw(into: ctx, id: "btn_inc", title: "Clicks: \(count)", symbol: "bolt.fill", variant: .primary, rectPt: ui.rect("btn"), isHovered: input.hoveredID == "btn_inc", isFocused: input.focusedID == "btn_inc", isDisabled: !enabled.isOn, layer: .baseChrome)
     }
 
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
-        if id == "sw_en" { enabled.toggle() }
-        if id == "btn_inc", enabled { count += 1 }
+        if id == enabled.id { enabled.toggle() } // Row click, keyboard, VoiceOver
+        if id == "btn_inc", enabled.isOn { count += 1 }
+    }
+
+    // Returning `true` claims the pointer on macOS and iOS: `handleAction` will not also fire.
+    func handlePointerDown(pointPt: CGPoint, clickCount: Int, modifiers: KeyModifiers) -> Bool {
+        enabled.handlePointerDown(at: pointPt, hitRect: switchTrack)
+    }
+    func handlePointerDrag(pointPt: CGPoint) {
+        enabled.handlePointerDrag(to: pointPt, travelPt: MacOSControls.switchThumbTravelPt)
+    }
+    func handlePointerUp(pointPt: CGPoint, cancelled: Bool) {
+        enabled.handlePointerUp(cancelled: cancelled) // `.isCommitted` → persist or record undo
     }
 }
 // Host on macOS: canvasView.setSceneController(MyScene())

@@ -9,6 +9,7 @@ import simd
 /// (single source of truth for 54×24pt continuous squircle track, 32×20pt thumb, and 50×31pt `LiftLayer` glass lens).
 public enum ToggleAtom {
     /// Draws a macOS 27 toggle switch row backed by `ToggleBehavior` + `MacOSControls.drawSwitch`.
+    /// Returns the switch track rect: store it and pass it to `ToggleBehavior.handlePointerDown(at:hitRect:clipRect:)`.
     @discardableResult
     public static func drawSwitch(
         into ctx: RenderContext,
@@ -27,7 +28,7 @@ public enum ToggleAtom {
         let targetLayer = layer ?? ctx.activeLayer
         let alphaMul: Float = behavior.isDisabled ? 0.45 : 1.0
 
-        let switchW: CGFloat = 54
+        let switchW = MacOSControls.switchTrackSizePt.width
         let labelMaxW = max(0, rectPt.width - switchW - 12)
         let primaryCol = SIMD4<Float>(pal.textPrimary.x, pal.textPrimary.y, pal.textPrimary.z, pal.textPrimary.w * alphaMul)
 
@@ -43,15 +44,14 @@ public enum ToggleAtom {
             }
         }
 
-        let isDragging = state?.isDraggingSwitch(id: behavior.id) == true
-        let resolvedProgress = isDragging ? nil : springProgress
         let trackRect = MacOSControls.drawSwitch(
             into: ctx,
             id: behavior.id,
             rectPt: rectPt,
             isOn: behavior.isOn,
-            progress: resolvedProgress,
-            isPressed: ctx.pressedElementID == behavior.id || isDragging,
+            progress: springProgress,
+            dragProgress: behavior.dragProgress,
+            isPressed: behavior.isPressed,
             isFocused: isFocused,
             isEnabled: !behavior.isDisabled,
             state: state,

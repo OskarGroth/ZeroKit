@@ -778,6 +778,10 @@ private final class MaterialStudioTestHost: ZeroKitPageController {
         studio.handlePointerUp()
     }
 
+    func cancelActiveGestures() {
+        studio.handlePointerUp(cancelled: true)
+    }
+
     func handleSliderStep(actionID: String, delta: Int) {
         _ = studio.handleSliderStep(actionID: actionID, delta: delta)
     }
