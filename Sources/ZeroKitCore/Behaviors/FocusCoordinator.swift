@@ -1,6 +1,13 @@
 import CoreGraphics
 import Foundation
 
+/// Where a key moves focus inside a roving group, and whether the host should also activate that item.
+public struct FocusKeyResolution: Sendable {
+    public let region: HitRegion
+    /// `true` for tabs and radio buttons, whose selection follows focus.
+    public let activates: Bool
+}
+
 /// Single canonical keyboard-focus, roving-group, and typeahead resolver shared identically across
 /// `ZeroKitMac` (`ZeroKitCanvasView`), `ZeroKitIOS` (`ZeroKitIOSCanvasView`), `ZeroKitTestKit`
 /// (`TestHarness`), and `ZeroKitAgentInspect`.
@@ -10,10 +17,8 @@ import Foundation
 /// - Canonical focusable `AXRole` + clipped-geometry eligibility
 /// - Roving focus groups (`HitRegion.focusGroupID`): Tab enters a group at its selected/active item
 ///   and leaves to the next control; Arrow keys rove inside the group while skipping disabled items
-/// - Case-insensitive prefix typeahead inside focus groups and menus
+/// - Right-to-left arrow flipping and buffered prefix typeahead inside focus groups (`resolveKey`)
 /// - Modal Z-order trapping (`minZOrder`)
-/// Compatibility alias for `FocusCoordinator`.
-
 public enum FocusCoordinator {
     /// Canonical interactive roles eligible for keyboard Tab focus.
     public static func isFocusableRole(_ role: AXRole) -> Bool {
@@ -116,6 +121,58 @@ public enum FocusCoordinator {
         return (backward ? stops.last : stops.first)?.id
     }
 
+    /// Members of the multi-item roving group containing `id`, and the index of `id` among them.
+    private static func focusGroup(
+        containing id: String,
+        in scene: RenderScene,
+        minZOrder: Int?,
+        requireVisibleGeometry: Bool
+    ) -> (id: String, members: [HitRegion], index: Int)? {
+        guard let group = scene.hitRegions.first(where: {
+            $0.id == id && isFocusable($0, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
+        })?.focusGroupID, !group.isEmpty else { return nil }
+        let members = scene.hitRegions.filter {
+            $0.focusGroupID == group && isFocusable($0, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
+        }
+        guard members.count > 1, let index = members.firstIndex(where: { $0.id == id }) else { return nil }
+        return (group, members, index)
+    }
+
+    /// Resolves a key pressed while `focusedID` sits in a roving `focusGroupID`: arrows loop (Left/Right flip when
+    /// `isRTL`), Home/End jump to the ends, and printable keys feed `typeahead` using the caller's clock.
+    ///
+    /// Returns `nil` when the key is not for the group, so the host can keep dispatching it.
+    public static func resolveKey(
+        _ event: KeyEvent,
+        in scene: RenderScene,
+        focusedID: String,
+        typeahead: inout TypeaheadState,
+        now: Double,
+        isRTL: Bool = false,
+        minZOrder: Int? = nil,
+        requireVisibleGeometry: Bool = true
+    ) -> FocusKeyResolution? {
+        guard let group = focusGroup(
+            containing: focusedID, in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry
+        ) else { return nil }
+        let members = group.members
+        let target: Int?
+        if let direction = CollectionNavigation.direction(forKeyCode: event.keyCode, isRTL: isRTL) {
+            guard !direction.isPage else { return nil }
+            typeahead.reset()
+            target = CollectionNavigation.listIndex(from: group.index, moving: direction, count: members.count, loop: true)
+        } else {
+            target = typeahead.handleKey(
+                event, now: now, scope: group.id, count: members.count, currentIndex: group.index,
+                labelAt: { members[$0].label }
+            )
+        }
+        guard let target else { return nil }
+        let region = members[target]
+        let selectionFollowsFocus = region.role == .radioButton || region.role == .tab
+        return FocusKeyResolution(region: region, activates: selectionFollowsFocus && target != group.index)
+    }
+
     /// Moves focus by `delta` (`-1` or `+1`) inside the roving `focusGroupID` owning `currentID`.
     /// Returns `nil` when `currentID` is not inside a multi-item focus group.
     public static func moveWithinFocusGroup(
@@ -126,15 +183,9 @@ public enum FocusCoordinator {
         minZOrder: Int? = nil,
         requireVisibleGeometry: Bool = true
     ) -> HitRegion? {
-        let eligible = focusableRegions(in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
-        guard let cur = eligible.first(where: { $0.id == currentID }),
-              let fg = cur.focusGroupID, !fg.isEmpty else {
-            return nil
-        }
-        let members = eligible.filter { $0.focusGroupID == fg }
-        guard members.count > 1, let idx = members.firstIndex(where: { $0.id == currentID }) else {
-            return nil
-        }
+        guard let (_, members, idx) = focusGroup(
+            containing: currentID, in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry
+        ) else { return nil }
         let nextIdx: Int
         if loop {
             nextIdx = ((idx + delta) % members.count + members.count) % members.count
@@ -152,13 +203,9 @@ public enum FocusCoordinator {
         minZOrder: Int? = nil,
         requireVisibleGeometry: Bool = true
     ) -> HitRegion? {
-        let eligible = focusableRegions(in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
-        guard let cur = eligible.first(where: { $0.id == currentID }),
-              let fg = cur.focusGroupID, !fg.isEmpty else {
-            return nil
-        }
-        let members = eligible.filter { $0.focusGroupID == fg }
-        guard members.count > 1 else { return nil }
+        guard let (_, members, _) = focusGroup(
+            containing: currentID, in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry
+        ) else { return nil }
         return toEnd ? members.last : members.first
     }
 
@@ -171,23 +218,12 @@ public enum FocusCoordinator {
         minZOrder: Int? = nil,
         requireVisibleGeometry: Bool = true
     ) -> HitRegion? {
-        let needle = prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return nil }
-        let eligible = focusableRegions(in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
-        let members = eligible.filter { $0.focusGroupID == focusGroupID }
-        guard !members.isEmpty else { return nil }
-        let startIdx: Int
-        if let afterID, let idx = members.firstIndex(where: { $0.id == afterID }) {
-            startIdx = (idx + 1) % members.count
-        } else {
-            startIdx = 0
-        }
-        for offset in 0..<members.count {
-            let candidate = members[(startIdx + offset) % members.count]
-            if candidate.label.lowercased().hasPrefix(needle) {
-                return candidate
-            }
-        }
-        return nil
+        let members = focusableRegions(in: scene, minZOrder: minZOrder, requireVisibleGeometry: requireVisibleGeometry)
+            .filter { $0.focusGroupID == focusGroupID }
+        let start = afterID.flatMap { id in members.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        return TypeaheadState.firstIndex(
+            withPrefix: prefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            count: members.count, from: start, labelAt: { members[$0].label }
+        ).map { members[$0] }
     }
 }

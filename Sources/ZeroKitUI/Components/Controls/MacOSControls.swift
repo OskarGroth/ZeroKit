@@ -968,7 +968,8 @@ public extension RenderContext {
         var segOffsets: [CGFloat] = []
         var curX = rect.minX
         for w in segWidths {
-            segOffsets.append(curX)
+            // Mirrored in RTL like `NSSegmentedControl`, so Left/Right always rove toward the segment on that side.
+            segOffsets.append(isRTL ? rect.minX + rect.maxX - curX - w : curX)
             curX += w
         }
 
@@ -978,7 +979,7 @@ public extension RenderContext {
         for i in 1..<n {
             let touchesSelected = (i == selectedIndex || i - 1 == selectedIndex)
             if !touchesSelected {
-                let divX = round(segOffsets[i])
+                let divX = round(segOffsets[isRTL ? i - 1 : i])
                 addRect(CGRect(x: divX, y: rect.minY + 5.0, width: 1.0, height: 14.0), radiusPt: 0.5, fill: m.divider, clipPt: clipPt, layer: layer)
             }
         }
@@ -1032,7 +1033,8 @@ public extension RenderContext {
                     groupID: idPrefix,
                     isSelected: isSel,
                     isFocused: focusedID == segID,
-                    isEnabled: isEnabled
+                    isEnabled: isEnabled,
+                    focusGroupID: idPrefix
                 ))
             }
         }

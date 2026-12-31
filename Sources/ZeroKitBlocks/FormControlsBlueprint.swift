@@ -688,7 +688,8 @@ public final class FormControlsBlueprint {
         return true
     }
 
-    /// Keyboard arrow/Home/End support for focused sliders and segmented controls.
+    /// Keyboard arrow/Home/End support for the focused slider. Segmented controls rove through the host's `focusGroupID`
+    /// handling, which moves focus along with the selection.
     /// Space/Return activation is intentionally delegated to `ZeroKitCanvasView`'s live-validated focus dispatcher
     /// so collapsed or off-screen controls can never be invoked via stale focus IDs.
     public func handleKeyDown(_ event: KeyEvent, focusedID: String?) -> Bool {
@@ -698,22 +699,6 @@ public final class FormControlsBlueprint {
             guard blurSlider.handleKeyDown(event, isFocused: true) else { return false }
             setBlurIntensity(blurSlider.value)
             return true
-        }
-        if fid.hasPrefix("form.seg.appearance.") {
-            guard !appearanceOptions.isEmpty else { return false }
-            let cur = normalizedAppearanceIndex
-            switch event.keyCode {
-            case 123:
-                appearanceIndex = max(0, cur - 1)
-                statusMessage = "Appearance: \(appearanceOptions[appearanceIndex])"
-                return true
-            case 124:
-                appearanceIndex = min(appearanceOptions.count - 1, cur + 1)
-                statusMessage = "Appearance: \(appearanceOptions[appearanceIndex])"
-                return true
-            default:
-                return false
-            }
         }
         return false
     }

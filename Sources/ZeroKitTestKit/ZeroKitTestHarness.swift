@@ -303,9 +303,12 @@ public final class TestHarness {
     }
 
     /// Synthesizes a smooth pointer drag from `start` to `end` over `steps` increments.
-    public func drag(from start: CGPoint, to end: CGPoint, steps: Int = 10, modifiers: KeyModifiers = []) {
-        guard let ctrl = controller else { return }
-        _ = ctrl.handlePointerDown(pointPt: start, clickCount: 1, modifiers: modifiers)
+    /// Returns `false`, sending no drag or release, when the controller does not claim the pointer-down.
+    @discardableResult
+    public func drag(from start: CGPoint, to end: CGPoint, steps: Int = 10, modifiers: KeyModifiers = []) -> Bool {
+        guard let ctrl = controller else { return false }
+        sceneStale = true
+        guard ctrl.handlePointerDown(pointPt: start, clickCount: 1, modifiers: modifiers) else { return false }
         let count = max(1, steps)
         for i in 1...count {
             let t = CGFloat(i) / CGFloat(count)
@@ -315,6 +318,7 @@ public final class TestHarness {
         }
         ctrl.handlePointerUp(pointPt: end)
         sceneStale = true
+        return true
     }
 
     /// Synthesizes a phase-accurate macOS trackpad vertical scroll gesture + momentum decay,
@@ -400,7 +404,9 @@ public final class TestHarness {
 
     /// Dispatches a synthetic `KeyEvent` matching `ZeroKitCanvasView.keyDown` IME-first Escape precedence:
     /// Escape during active IME composition cancels marked text first (restoring pre-composition text)
-    /// before invoking `controller.handleKeyDown`.
+    /// before invoking `controller.handleKeyDown`. A key the controller ignores then roves inside the focused
+    /// `focusGroupID` (arrows, Home/End, typeahead timed by simulated seconds), and otherwise Space or Return
+    /// activates the keyboard-focused control (`pressTab()` or `setKeyboardFocus(to:)`, not one focused by a click).
     @discardableResult
     public func pressKey(
         keyCode: UInt16,
@@ -424,8 +430,11 @@ public final class TestHarness {
             charactersIgnoringModifiers: characters,
             modifiers: modifiers
         )
-        let handled = controller?.handleKeyDown(ev) ?? false
-        if handled {
+        var handled = controller?.handleKeyDown(ev) ?? false
+        if !handled, activeTextBefore == nil, !hasTextDelegate, canvasView.focusedElementID != nil,
+           let scene = sceneStale ? try? renderFrame().scene : lastScene {
+            handled = canvasView.roveFocus(with: ev, in: scene, now: simTime) || canvasView.activateFocus(with: ev, in: scene)
+        } else if handled {
             if let activeID = controller?.activeTextInputContext?.id {
                 canvasView.focusedElementID = activeID
             } else if activeTextBefore != nil {

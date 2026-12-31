@@ -8,13 +8,12 @@ import Foundation
 /// - `⌘`-click: toggle item membership
 /// - `⇧`-click: contiguous range selection from `anchorID` (`⇧⌘` unions the range)
 /// - Arrow keys (1D list or 2D grid): clamped navigation + `⇧`-Arrow range extension
+/// - Indexed overloads (`idAt` / `indexOf`) navigate 100,000-row collections without building an `[ID]`
 /// - Marquee / lasso drag: live rectangular intersection (including 1D drags) with `.replace`, `.union` (`⇧`), or `.toggle` (`⌘`) modes and rollback via `cancelMarquee()`
 /// Compatibility alias for `SelectionModel`.
 
 public struct SelectionModel<ID: Hashable & Sendable>: Sendable {
-    public enum MoveDirection: Sendable {
-        case left, right, up, down, home, end
-    }
+    public typealias MoveDirection = CollectionMoveDirection
 
     public enum MarqueeMode: Equatable, Sendable {
         case replace
@@ -60,26 +59,38 @@ public struct SelectionModel<ID: Hashable & Sendable>: Sendable {
         orderedIDs: [ID],
         modifiers: KeyModifiers = []
     ) {
-        let isShift = modifiers.contains(.shift)
-        let isCmd = modifiers.contains(.command)
+        click(id, count: orderedIDs.count, modifiers: modifiers, idAt: { orderedIDs[$0] }, indexOf: { orderedIDs.firstIndex(of: $0) })
+    }
 
-        if isShift {
-            let startID = anchorID ?? focusID ?? id
-            if let aIdx = orderedIDs.firstIndex(of: startID),
-               let bIdx = orderedIDs.firstIndex(of: id) {
-                let lo = min(aIdx, bIdx)
-                let hi = max(aIdx, bIdx)
-                let rangeSet = Set(orderedIDs[lo...hi])
-                if isCmd {
-                    selectedIDs.formUnion(rangeSet)
-                } else {
-                    selectedIDs = rangeSet
-                }
+    /// Handles a pointer click on the item at `index`, reading only the IDs a `⇧`-range covers.
+    public mutating func handleClick(
+        index: Int,
+        count: Int,
+        modifiers: KeyModifiers = [],
+        idAt: (Int) -> ID,
+        indexOf: (ID) -> Int?
+    ) {
+        guard index >= 0, index < count else { return }
+        click(idAt(index), count: count, modifiers: modifiers, idAt: idAt, indexOf: indexOf)
+    }
+
+    private mutating func click(
+        _ id: ID,
+        count: Int,
+        modifiers: KeyModifiers,
+        idAt: (Int) -> ID,
+        indexOf: (ID) -> Int?
+    ) {
+        let isCmd = modifiers.contains(.command)
+        if modifiers.contains(.shift) {
+            let valid = 0..<count
+            if let start = indexOf(anchorID ?? focusID ?? id), let end = indexOf(id), valid ~= start, valid ~= end {
+                selectRange(from: start, through: end, idAt: idAt, additive: isCmd)
             } else {
                 selectedIDs.insert(id)
+                if anchorID == nil { anchorID = focusID ?? id }
+                focusID = id
             }
-            if anchorID == nil { anchorID = startID }
-            focusID = id
             return
         }
 
@@ -94,9 +105,22 @@ public struct SelectionModel<ID: Hashable & Sendable>: Sendable {
             return
         }
 
-        selectedIDs = [id]
-        anchorID = id
-        focusID = id
+        select(id)
+    }
+
+    /// Selects every item between `start` and `end` in either order, anchoring at `start` and focusing `end`.
+    /// `additive` keeps the existing selection. Both indices must be valid for `idAt`.
+    public mutating func selectRange(
+        from start: Int,
+        through end: Int,
+        idAt: (Int) -> ID,
+        additive: Bool = false
+    ) {
+        let range = min(start, end)...max(start, end)
+        if !additive { selectedIDs = Set(minimumCapacity: range.count) }
+        for index in range { selectedIDs.insert(idAt(index)) }
+        anchorID = idAt(start)
+        focusID = idAt(end)
     }
 
     public mutating func select(_ id: ID) {
@@ -140,53 +164,39 @@ public struct SelectionModel<ID: Hashable & Sendable>: Sendable {
         columns: Int = 1,
         extendSelection: Bool = false
     ) -> ID? {
-        guard !orderedIDs.isEmpty else { return nil }
-        let cols = max(1, columns)
-        let currentIdx = focusID.flatMap { orderedIDs.firstIndex(of: $0) }
-        let targetIdx: Int
+        moveFocus(
+            direction, count: orderedIDs.count, columns: columns, extendSelection: extendSelection,
+            idAt: { orderedIDs[$0] }, indexOf: { orderedIDs.firstIndex(of: $0) }
+        )
+    }
 
-        if let idx = currentIdx {
-            switch direction {
-            case .left:
-                targetIdx = max(0, idx - 1)
-            case .right:
-                targetIdx = min(orderedIDs.count - 1, idx + 1)
-            case .up:
-                targetIdx = (idx - cols >= 0) ? (idx - cols) : idx
-            case .down:
-                targetIdx = (idx + cols < orderedIDs.count) ? (idx + cols) : idx
-            case .home:
-                targetIdx = 0
-            case .end:
-                targetIdx = orderedIDs.count - 1
-            }
-        } else {
-            switch direction {
-            case .end, .left, .up:
-                targetIdx = orderedIDs.count - 1
-            case .home, .right, .down:
-                targetIdx = 0
-            }
-        }
-
-        let nextID = orderedIDs[targetIdx]
+    /// Indexed form of `moveFocus(_:orderedIDs:columns:extendSelection:)` for large collections.
+    ///
+    /// `isDisabled` items are never landed on, but a `⇧`-extended range still spans them. Returns the focused ID, or
+    /// `nil` when the collection has no enabled item.
+    @discardableResult
+    public mutating func moveFocus(
+        _ direction: MoveDirection,
+        count: Int,
+        columns: Int = 1,
+        pageRows: Int = 10,
+        extendSelection: Bool = false,
+        wrapRow: Bool = true,
+        isDisabled: ((Int) -> Bool)? = nil,
+        idAt: (Int) -> ID,
+        indexOf: (ID) -> Int?
+    ) -> ID? {
+        guard let target = CollectionNavigation.gridIndex(
+            from: focusID.flatMap(indexOf), moving: direction, count: count, columns: columns,
+            pageRows: pageRows, wrapRow: wrapRow, isDisabled: isDisabled
+        ) else { return nil }
         if extendSelection {
-            let startID = anchorID ?? focusID ?? nextID
-            if let aIdx = orderedIDs.firstIndex(of: startID) {
-                let lo = min(aIdx, targetIdx)
-                let hi = max(aIdx, targetIdx)
-                selectedIDs = Set(orderedIDs[lo...hi])
-            } else {
-                selectedIDs = [nextID]
-            }
-            if anchorID == nil { anchorID = startID }
-            focusID = nextID
+            let anchor = (anchorID ?? focusID).flatMap(indexOf) ?? target
+            selectRange(from: (0..<count).contains(anchor) ? anchor : target, through: target, idAt: idAt)
         } else {
-            selectedIDs = [nextID]
-            anchorID = nextID
-            focusID = nextID
+            select(idAt(target))
         }
-        return nextID
+        return focusID
     }
 
     // MARK: - Live Lasso / Marquee Drag Selection

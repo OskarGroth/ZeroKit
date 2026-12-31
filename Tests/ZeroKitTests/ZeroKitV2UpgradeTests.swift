@@ -543,6 +543,30 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         sel.moveFocus(.right, orderedIDs: ids, columns: 4, extendSelection: true)
         XCTAssertEqual(sel.selectedIDs, Set(["i6", "i7"]))
 
+        // Indexed form over 100k rows: same semantics, reading only the IDs it lands on or selects
+        var reads = 0
+        var big = SelectionModel<Int>()
+        func moveBig(_ direction: CollectionMoveDirection, extend: Bool = false) -> Int? {
+            big.moveFocus(direction, count: 100_000, pageRows: 25, extendSelection: extend, isDisabled: { $0 == 26 },
+                          idAt: { reads += 1; return $0 * 10 }, indexOf: { $0 / 10 })
+        }
+        XCTAssertEqual(moveBig(.end), 999_990)
+        XCTAssertEqual(moveBig(.pageUp), 999_740)
+        XCTAssertEqual(moveBig(.home), 0)
+        XCTAssertEqual(moveBig(.pageDown), 250)
+        XCTAssertEqual(moveBig(.down), 270, "Disabled rows are skipped")
+        XCTAssertEqual(moveBig(.pageDown, extend: true), 520)
+        XCTAssertEqual(big.count, 26)
+        XCTAssertEqual(moveBig(.pageUp, extend: true), 270)
+        XCTAssertEqual(big.selectedIDs, [270], "A shrinking range drops rows past the new focus")
+        big.handleClick(index: 40, count: 100_000, modifiers: [.shift], idAt: { reads += 1; return $0 * 10 }, indexOf: { $0 / 10 })
+        XCTAssertEqual(big.count, 14)
+        big.handleClick(index: 90_000, count: 100_000, modifiers: [.command], idAt: { reads += 1; return $0 * 10 }, indexOf: { $0 / 10 })
+        XCTAssertEqual(big.count, 15)
+        big.handleClick(index: 100_000, count: 100_000, idAt: { $0 * 10 }, indexOf: { $0 / 10 })
+        XCTAssertEqual(big.count, 15, "Out-of-range clicks are ignored")
+        XCTAssertLessThan(reads, 100)
+
         let frames = ids.enumerated().map { (i, id) in (id: id, rectPt: CGRect(x: CGFloat((i % 4) * 100), y: CGFloat((i / 4) * 100), width: 80, height: 80)) }
         // 1D strictly horizontal marquee drag (height == 0) must still intersect tiles cleanly
         sel.beginMarquee(at: CGPoint(x: 10, y: 40))
@@ -590,6 +614,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertFalse(splitBP.state.sidebarCollapsed)
         XCTAssertTrue(gridBP.handleKeyDown(KeyEvent(keyCode: 0, characters: "a", charactersIgnoringModifiers: "a", modifiers: [.command])))
         XCTAssertEqual(gridBP.selection.count, gridBP.tiles.count)
+        gridBP.selection.clearSelection()
+        XCTAssertTrue(gridBP.handleKeyDown(KeyEvent(keyCode: 124)))
+        XCTAssertTrue(gridBP.handleKeyDown(KeyEvent(keyCode: 125, modifiers: [.shift])))
+        XCTAssertEqual(gridBP.selection.count, gridBP.lastColumns + 1)
+        XCTAssertFalse(gridBP.handleKeyDown(KeyEvent(keyCode: 125, modifiers: [.command])), "Command+arrow stays available to the host")
 
         // 120 slider drag updates with omitted timestamps must coalesce to 1 undo checkpoint!
         var sliderCtx: RenderContext?
@@ -1424,6 +1453,24 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(table.handleAction(id: "dt_row_\(row0ID)", modifiers: []))
         XCTAssertTrue(table.handleAction(id: "dt_row_\(row50ID)", modifiers: [.shift]))
         XCTAssertEqual(table.selection.count, 51, "Shift-click across scrolled gap must select all 51 rows")
+
+        // PageDown and Shift+PageDown step by the rows that fit, keep focus visible, and leave Left/Right to the host
+        XCTAssertTrue(table.handleAction(id: "dt_row_\(row0ID)", modifiers: []))
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 121)))
+        let page = try XCTUnwrap(table.filteredIndices.prefix(60).firstIndex { table.rows[$0].id == table.selection.focusID })
+        XCTAssertGreaterThan(page, 5)
+        XCTAssertEqual(table.selection.count, 1)
+        XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 121, modifiers: [.shift])))
+        XCTAssertEqual(table.selection.count, page + 1)
+        XCTAssertEqual(table.selection.focusID, table.rows[table.filteredIndices[page * 2]].id)
+        XCTAssertGreaterThan(table.scrollY.offset, 0)
+        XCTAssertFalse(table.handleKeyDown(KeyEvent(keyCode: 124)))
+        for modifiers in [KeyModifiers(), .shift] {
+            table.selection.clearSelection()
+            XCTAssertTrue(table.handleKeyDown(KeyEvent(keyCode: 121, modifiers: modifiers)))
+            XCTAssertEqual(table.selection.selectedIDs, [table.rows[table.filteredIndices[page]].id], "PageDown without focus lands one page down")
+        }
+        XCTAssertTrue(table.handleAction(id: "dt_row_\(row0ID)", modifiers: []))
 
         // Filtering invalidates stale visible range and prunes hidden rows without trapping
         table.statusFilter = .healthy
@@ -2332,8 +2379,11 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(form.blurIntensity, 0.05, accuracy: 0.001)
 
         form.appearanceIndex = Int.max
-        XCTAssertTrue(form.handleKeyDown(KeyEvent(keyCode: 123, characters: "", modifiers: []), focusedID: "form.seg.appearance.0"))
-        XCTAssertEqual(form.appearanceIndex, 1)
+        let appearanceCount = try harness.renderFrame().scene.hitRegions.filter { $0.focusGroupID == "form.seg.appearance" }.count
+        harness.canvasView.setKeyboardFocus(to: "form.seg.appearance.\(appearanceCount - 1)")
+        XCTAssertTrue(harness.pressKey(keyCode: 123))
+        XCTAssertEqual(form.appearanceIndex, appearanceCount - 2)
+        XCTAssertEqual(harness.canvasView.focusedElementID, "form.seg.appearance.\(appearanceCount - 2)", "Focus must move along with the selection")
         form.selectedProfileIndex = -2
         form.onOpenPopUpMenu = nil
         XCTAssertTrue(form.handleAction(id: "form.popup.profile"))
@@ -3591,6 +3641,10 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertEqual(secCtrl.secureEditor.text, "TopSecret99")
         let fullJSONText = String(decoding: secFull.jsonData, as: UTF8.self)
         XCTAssertFalse(fullJSONText.contains("TopSecret99"), "AgentInspect JSON must never leak plaintext for isSecure fields")
+        let secLog = try XCTUnwrap(secFull.report["actionLog"] as? [[String: Any]])
+        let pinChange = try XCTUnwrap((secLog[1]["changes"] as? [[String: Any]])?.first { ($0["id"] as? String) == "pin_field" })
+        XCTAssertEqual(pinChange["value"] as? [String: String], ["from": "", "to": String(repeating: "•", count: 11)])
+        XCTAssertEqual(pinChange["redacted"] as? Bool, true)
         XCTAssertFalse(fullJSONText.contains("4242"), "AgentInspect JSON must not emit numericValue for isSecure fields")
         XCTAssertFalse(secFull.finalSnapshot.scene.dumpSceneJSON().contains("TopSecret99"), "dumpSceneJSON must mask isSecure values")
 

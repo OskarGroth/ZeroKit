@@ -295,6 +295,7 @@ public final class ZeroKitIOSCanvasView: UIView, UIGestureRecognizerDelegate, UI
     internal var editMenuInteraction: UIEditMenuInteraction?
     internal var hoveredElementID: String?
     public internal(set) var focusedElementID: String?
+    internal var focusTypeahead = TypeaheadState()
     internal var lastHoverPt: CGPoint?
     internal var cachedAXElementsByID: [String: UIAccessibilityElement] = [:]
     /// Per-view slow-motion / time-scale debugging multiplier (`1.0` = real-time, `1.0 / 3.0` = 3× slow-mo).

@@ -22,6 +22,9 @@ import ZeroKitCore
 /// - `--screenshot /path/to/out.png`: Saves the final 2x Retina Display P3 PNG screenshot.
 /// - `--actions '<json>'`: Executes a deterministic sequence of UI actions (`step`, `click`, `diagnose_click`,
 ///   `hover`, `drag`, `scroll`, `key`, `type`, `resize`, `record`, plus app-specific custom actions).
+///   `drag` starts at `id` or `fromX`/`fromY` and ends at `toX`/`toY` or `dx`/`dy`; it reports `"accepted": false` and
+///   fails when the controller does not claim the pointer-down. Every `actionLog` entry whose action altered a region's
+///   `value`, `isSelected` or `isFocused` lists them under `changes`, with secure values masked.
 /// - `--view full|reading|navigation`: Selects report verbosity (`full` default; `navigation` emits compact
 ///   interactive elements only; `reading` adds visible text/heading nodes, omitting raw hit/AX trees).
 /// - `--assert-invariants`: Exits with status `1` if any invariant check fails (blank framebuffer, empty
@@ -349,6 +352,27 @@ public enum ZeroKitAgentInspect {
                 knownSensitiveRegionIDs.insert(r.id)
                 knownSensitiveRegionIDs.insert(r.actionID)
             }
+            // An editor can be secure through its input context alone, with an unflagged hit region.
+            if let input = controller.activeTextInputContext, input.isSecure || input.redactInInspector {
+                knownSensitiveRegionIDs.insert(input.id)
+            }
+            if let delegate = controller.textInputDelegate, delegate.isSecure {
+                if let id = delegate.activeTextRegionID {
+                    knownSensitiveRegionIDs.insert(id)
+                } else {
+                    // Fail closed when a secure delegate does not declare its region ID: mask active/focused + text-input regions.
+                    if let activeID = controller.activeTextInputContext?.id {
+                        knownSensitiveRegionIDs.insert(activeID)
+                    }
+                    if let focusedID = canvas.focusedElementID {
+                        knownSensitiveRegionIDs.insert(focusedID)
+                    }
+                    for r in scene.hitRegions where r.isFocused || r.role == .textField || r.role == .textArea || r.role == .searchField {
+                        knownSensitiveRegionIDs.insert(r.id)
+                        knownSensitiveRegionIDs.insert(r.actionID)
+                    }
+                }
+            }
         }
         func captureAndRecord(scale: Float, time: Float) throws -> HeadlessSnapshot {
             let s = try canvas.captureHeadlessSnapshot(scaleOverride: scale, timeOverride: time)
@@ -363,6 +387,11 @@ public enum ZeroKitAgentInspect {
                 return true
             }
             return knownSensitiveRegionIDs.contains(candidateID)
+        }
+
+        /// Whether `r` must be masked: flagged itself, or known by id or actionID to have held a secret earlier in the run.
+        func isSensitive(_ r: HitRegion) -> Bool {
+            r.isSecure || r.redactInInspector || knownSensitiveRegionIDs.contains(r.id) || knownSensitiveRegionIDs.contains(r.actionID)
         }
 
         func isActiveInputSecure(scene: RenderScene) -> Bool {
@@ -409,13 +438,13 @@ public enum ZeroKitAgentInspect {
         }
 
         func compactElementRow(for r: HitRegion) -> String {
-            let redacted = r.isSecure || r.redactInInspector
+            let redacted = isSensitive(r)
             let safeVal = maskedSecureValue(r.value ?? "", isSecure: redacted)
             var flags: [String] = []
             if !r.isEnabled { flags.append("disabled") }
             if r.isSelected { flags.append("selected") }
             if r.isSecure { flags.append("secure") }
-            if r.redactInInspector { flags.append("redacted") }
+            if r.redactInInspector || (redacted && !r.isSecure) { flags.append("redacted") }
             if r.isInvalid { flags.append("invalid") }
             if let exp = r.isExpanded { flags.append(exp ? "expanded" : "collapsed") }
             if !redacted, let nv = r.numericValue { flags.append(String(format: "num=%.2f", nv)) }
@@ -428,12 +457,83 @@ public enum ZeroKitAgentInspect {
             return RenderScene.visibleClickPoint(for: r, in: scene.viewportPt) != nil
         }
 
+        /// Visible, unoccluded point for `hover` or `drag` on a region ID, or `nil` after logging why it was refused.
+        func resolvePointerTarget(op: String, id: String) -> (region: HitRegion, point: CGPoint)? {
+            let scene = actionCtx.snapshot.scene
+            let candidates = canvas.activeModalMinZOrder.map { minZ in scene.hitRegions.filter { $0.zOrder >= minZ } } ?? scene.hitRegions
+            func refuse(_ reason: String, _ code: RenderScene.AgentRefusalCode, extra: [String: Any] = [:]) {
+                let rec: [String: Any] = ["op": op, "target": id, "ok": false, "reason": reason, "errorCode": code.rawValue]
+                    .merging(extra) { current, _ in current }
+                actionLog.append(rec)
+                failedActions.append(rec)
+            }
+            switch RenderScene.resolveTarget(in: candidates, id: id) {
+            case .resolved(let region, let index):
+                guard let point = RenderScene.visibleClickPoint(for: region, in: scene.viewportPt) else {
+                    refuse("clippedOutOfViewport", .elementNotHittable)
+                    return nil
+                }
+                let diag = RenderScene.diagnoseClick(in: candidates, at: point, intendedTargetIndex: index)
+                guard diag.reachable else {
+                    refuse(diag.reason, diag.refusalCode ?? .elementNotHittable)
+                    return nil
+                }
+                return (region, point)
+            case .ambiguous(let count, let matchedIDs):
+                refuse("ambiguousElement", .ambiguousElement, extra: ["matchCount": count, "matchedIDs": matchedIDs])
+            case .notFound:
+                refuse(op == "hover" ? "invalidHoverTarget" : "targetNotInScene", .elementNotFound)
+            }
+            return nil
+        }
+
+        /// Per-region `value` / `isSelected` / `isFocused` differences between two scenes.
+        ///
+        /// `from` and `to` are both masked when the region is sensitive in either scene, and for every region when
+        /// `inputWasSecure`, since a secret being edited can also be mirrored into an unflagged region.
+        func semanticChanges(from before: RenderScene, to after: RenderScene, inputWasSecure: Bool) -> [[String: Any]] {
+            let previous = Dictionary(before.hitRegions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var seen = Set<String>()
+            return after.hitRegions.compactMap { new in
+                guard seen.insert(new.id).inserted, let old = previous[new.id] else { return nil }
+                var change: [String: Any] = [:]
+                if old.value != new.value {
+                    let redacted = inputWasSecure || [before, after].contains { scene in
+                        [new.id, old.actionID, new.actionID].contains { isRegionIDSecure($0, in: scene) }
+                    }
+                    change["value"] = [
+                        "from": maskedSecureValue(old.value ?? "", isSecure: redacted),
+                        "to": maskedSecureValue(new.value ?? "", isSecure: redacted)
+                    ]
+                    if redacted { change["redacted"] = true }
+                }
+                if old.isSelected != new.isSelected { change["isSelected"] = ["from": old.isSelected, "to": new.isSelected] }
+                if old.isFocused != new.isFocused { change["isFocused"] = ["from": old.isFocused, "to": new.isFocused] }
+                guard !change.isEmpty else { return nil }
+                change["id"] = new.id
+                return change
+            }
+        }
+
         // Guard against typing secrets into a stale previously-focused non-secure editor after a refused secure-field click.
         var lastClickRefusedSecureTarget = false
 
         if !parsedActions.isEmpty {
             for act in parsedActions {
                 let op = (act["op"] as? String ?? "").lowercased()
+                let sceneBefore = actionCtx.snapshot.scene
+                let inputSecureBefore = isActiveInputSecure(scene: sceneBefore)
+                let logCountBefore = actionLog.count
+                defer {
+                    if actionLog.count > logCountBefore, actionLog[actionLog.count - 1]["changes"] == nil {
+                        let sceneAfter = actionCtx.snapshot.scene
+                        let changes = semanticChanges(
+                            from: sceneBefore, to: sceneAfter,
+                            inputWasSecure: inputSecureBefore || isActiveInputSecure(scene: sceneAfter)
+                        )
+                        if !changes.isEmpty { actionLog[actionLog.count - 1]["changes"] = changes }
+                    }
+                }
                 if let customAction, let customResult = try customAction(op, act, &actionCtx) {
                     recordSensitiveRegions(from: actionCtx.snapshot.scene)
                     actionLog.append(customResult)
@@ -484,62 +584,9 @@ public enum ZeroKitAgentInspect {
                         canvas.setSyntheticPointer(pt, hoveredID: hit?.actionID)
                         controller.handleHover(id: hit?.actionID, pointerPt: pt)
                     } else if let targetID = act["id"] as? String {
-                        let minZ = canvas.activeModalMinZOrder
-                        let candidates = minZ.map { mz in actionCtx.snapshot.scene.hitRegions.filter { $0.zOrder >= mz } } ?? actionCtx.snapshot.scene.hitRegions
-                        switch RenderScene.resolveTarget(in: candidates, id: targetID) {
-                        case .resolved(let hit, let hitIdx):
-                            guard let pt = RenderScene.visibleClickPoint(for: hit, in: actionCtx.snapshot.scene.viewportPt) else {
-                                let rec: [String: Any] = [
-                                    "op": "hover",
-                                    "target": targetID,
-                                    "ok": false,
-                                    "reason": "clippedOutOfViewport",
-                                    "errorCode": RenderScene.AgentRefusalCode.elementNotHittable.rawValue
-                                ]
-                                actionLog.append(rec)
-                                failedActions.append(rec)
-                                continue
-                            }
-                            let diag = RenderScene.diagnoseClick(in: candidates, at: pt, intendedTargetIndex: hitIdx)
-                            guard diag.reachable else {
-                                let rec: [String: Any] = [
-                                    "op": "hover",
-                                    "target": targetID,
-                                    "ok": false,
-                                    "reason": diag.reason,
-                                    "errorCode": (diag.refusalCode ?? .elementNotHittable).rawValue
-                                ]
-                                actionLog.append(rec)
-                                failedActions.append(rec)
-                                continue
-                            }
-                            canvas.setSyntheticPointer(pt, hoveredID: hit.actionID)
-                            controller.handleHover(id: hit.actionID, pointerPt: pt)
-                        case .ambiguous(let count, let matchedIDs):
-                            let rec: [String: Any] = [
-                                "op": "hover",
-                                "target": targetID,
-                                "ok": false,
-                                "reason": "ambiguousElement",
-                                "errorCode": RenderScene.AgentRefusalCode.ambiguousElement.rawValue,
-                                "matchCount": count,
-                                "matchedIDs": matchedIDs
-                            ]
-                            actionLog.append(rec)
-                            failedActions.append(rec)
-                            continue
-                        case .notFound:
-                            let rec: [String: Any] = [
-                                "op": "hover",
-                                "target": targetID,
-                                "ok": false,
-                                "reason": "invalidHoverTarget",
-                                "errorCode": RenderScene.AgentRefusalCode.elementNotFound.rawValue
-                            ]
-                            actionLog.append(rec)
-                            failedActions.append(rec)
-                            continue
-                        }
+                        guard let target = resolvePointerTarget(op: op, id: targetID) else { continue }
+                        canvas.setSyntheticPointer(target.point, hoveredID: target.region.actionID)
+                        controller.handleHover(id: target.region.actionID, pointerPt: target.point)
                     } else {
                         let rec: [String: Any] = [
                             "op": "hover",
@@ -555,8 +602,20 @@ public enum ZeroKitAgentInspect {
                     actionLog.append(["op": "hover", "ok": true])
 
                 case "drag":
-                    guard let fx = finiteDouble(act["fromX"]), let fy = finiteDouble(act["fromY"]),
-                          let tx = finiteDouble(act["toX"]), let ty = finiteDouble(act["toY"]) else {
+                    var startPt: CGPoint?
+                    if let targetID = act["id"] as? String {
+                        guard let target = resolvePointerTarget(op: op, id: targetID) else { continue }
+                        startPt = target.point
+                    } else if let fx = finiteDouble(act["fromX"]), let fy = finiteDouble(act["fromY"]) {
+                        startPt = CGPoint(x: fx, y: fy)
+                    }
+                    var endPt: CGPoint?
+                    if let tx = finiteDouble(act["toX"]), let ty = finiteDouble(act["toY"]) {
+                        endPt = CGPoint(x: tx, y: ty)
+                    } else if let startPt, act["dx"] != nil || act["dy"] != nil {
+                        endPt = CGPoint(x: startPt.x + (finiteDouble(act["dx"]) ?? 0), y: startPt.y + (finiteDouble(act["dy"]) ?? 0))
+                    }
+                    guard let startPt, let endPt else {
                         let rec: [String: Any] = ["op": "drag", "ok": false, "reason": "missingOrInvalidCoords", "errorCode": RenderScene.AgentRefusalCode.invalidArguments.rawValue]
                         actionLog.append(rec)
                         failedActions.append(rec)
@@ -566,13 +625,24 @@ public enum ZeroKitAgentInspect {
                     let dt = Float(finiteDouble(act["dt"], min: 1e-4, max: 1.0) ?? (1.0 / 30.0))
                     let dir = act["dir"] as? String
                     let recScale = Float(finiteDouble(act["scale"], min: 1.0, max: 3.0) ?? Double(captureScale))
-                    let startPt = CGPoint(x: fx, y: fy)
                     canvas.setSyntheticPointer(startPt, hoveredID: nil)
-                    _ = controller.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: [])
+                    guard controller.handlePointerDown(pointPt: startPt, clickCount: 1, modifiers: []) else {
+                        actionCtx.snapshot = try captureAndRecord(scale: captureScale, time: Float(actionCtx.simTime))
+                        let rec: [String: Any] = [
+                            "op": "drag",
+                            "ok": false,
+                            "accepted": false,
+                            "reason": "pointerDownNotAccepted",
+                            "errorCode": RenderScene.AgentRefusalCode.elementNotHittable.rawValue
+                        ]
+                        actionLog.append(rec)
+                        failedActions.append(rec)
+                        continue
+                    }
                     for f in 0..<frames {
                         let u = Double(f) / Double(frames - 1)
                         let smooth = u * u * (3.0 - 2.0 * u)
-                        let pt = CGPoint(x: fx + (tx - fx) * smooth, y: fy + (ty - fy) * smooth)
+                        let pt = CGPoint(x: startPt.x + (endPt.x - startPt.x) * smooth, y: startPt.y + (endPt.y - startPt.y) * smooth)
                         canvas.setSyntheticPointer(pt, hoveredID: nil)
                         controller.handlePointerDrag(pointPt: pt)
                         actionCtx.simTime += Double(dt)
@@ -582,10 +652,9 @@ public enum ZeroKitAgentInspect {
                             try actionCtx.writeFramePNG(actionCtx.snapshot.image, to: dir)
                         }
                     }
-                    let endPt = CGPoint(x: tx, y: ty)
                     controller.handlePointerUp(pointPt: endPt)
                     actionCtx.snapshot = try captureAndRecord(scale: recScale, time: Float(actionCtx.simTime))
-                    actionLog.append(["op": "drag", "frames": frames, "ok": true])
+                    actionLog.append(["op": "drag", "frames": frames, "ok": true, "accepted": true])
 
                 case "step":
                     let frames = max(1, min(600, act["frames"] as? Int ?? 1))
@@ -691,6 +760,7 @@ public enum ZeroKitAgentInspect {
                         failedActions.append(rec)
                         continue
                     }
+                    let keyEvent = KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods)
                     let activeTextBefore = controller.activeTextInputContext
                     let hasTextDelegate = (controller.textInputDelegate != nil)
                     var handled: Bool
@@ -702,7 +772,7 @@ public enum ZeroKitAgentInspect {
                         )
                         handled = true
                     } else {
-                        handled = controller.handleKeyDown(KeyEvent(keyCode: keyCode, characters: chars, charactersIgnoringModifiers: chars, modifiers: mods))
+                        handled = controller.handleKeyDown(keyEvent)
                     }
                     if !handled && keyCode == 48 {
                         let backward = mods.contains(.shift)
@@ -718,24 +788,8 @@ public enum ZeroKitAgentInspect {
                             handled = true
                         }
                     }
-                    if !handled, let fid = canvas.focusedElementID,
-                       (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 || keyCode == 115 || keyCode == 119) {
-                        let target: HitRegion? = switch keyCode {
-                        case 123: FocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: -1, minZOrder: canvas.activeModalMinZOrder)
-                        case 124: FocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: 1, minZOrder: canvas.activeModalMinZOrder)
-                        case 126: FocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: -1, minZOrder: canvas.activeModalMinZOrder)
-                        case 125: FocusCoordinator.moveWithinFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, delta: 1, minZOrder: canvas.activeModalMinZOrder)
-                        case 115: FocusCoordinator.edgeOfFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, toEnd: false, minZOrder: canvas.activeModalMinZOrder)
-                        case 119: FocusCoordinator.edgeOfFocusGroup(in: actionCtx.snapshot.scene, currentID: fid, toEnd: true, minZOrder: canvas.activeModalMinZOrder)
-                        default: nil
-                        }
-                        if let nextRegion = target {
-                            canvas.setKeyboardFocus(to: nextRegion.id)
-                            if nextRegion.role == .radioButton || nextRegion.role == .tab {
-                                controller.handleAction(id: nextRegion.actionID, pointPt: nextRegion.screenCenterPt, modifiers: [], clickCount: 1)
-                            }
-                            handled = true
-                        }
+                    if !handled, activeTextBefore == nil, !hasTextDelegate {
+                        handled = canvas.roveFocus(with: keyEvent, in: actionCtx.snapshot.scene, now: actionCtx.simTime)
                     }
                     if !handled && (keyName == "return" || keyName == "enter" || keyName == "space"),
                        controller.activeTextInputContext == nil,
@@ -962,8 +1016,9 @@ public enum ZeroKitAgentInspect {
                 "enabled": el.isAccessibilityEnabled(),
                 "childCount": subSerialized.count
             ]
-            let resolvedAXRegion = !nodeID.isEmpty ? axBridge.currentRegion(for: nodeID) : nil
-            let isRedacted = (resolvedAXRegion?.isSecure == true || resolvedAXRegion?.redactInInspector == true)
+            let resolvedAXRegion = (el as? ZeroKitAXElement).flatMap { axBridge.currentRegion(for: $0.regionID) }
+                ?? (!nodeID.isEmpty ? axBridge.currentRegion(for: nodeID) : nil)
+            let isRedacted = (resolvedAXRegion.map(isSensitive) ?? false)
                 || (!nodeID.isEmpty && isRegionIDSecure(nodeID, in: snap.scene))
             if let val = el.accessibilityValue() as? String, !val.isEmpty {
                 node["value"] = maskedSecureValue(val, isSecure: isRedacted)
@@ -978,7 +1033,7 @@ public enum ZeroKitAgentInspect {
         let axTreeDTO = axChildren.compactMap { serializeAX($0) }
 
         let hitRegionsDTO: [[String: Any]] = snap.scene.hitRegions.map { r in
-            let redacted = r.isSecure || r.redactInInspector
+            let redacted = isSensitive(r)
             let safeValue = maskedSecureValue(r.value ?? "", isSecure: redacted)
             var dict: [String: Any] = [
                 "id": r.id,
@@ -1320,21 +1375,15 @@ public enum ZeroKitAgentInspect {
         case "end": return (119, "")
         case "pageup": return (116, "")
         case "pagedown": return (121, "")
-        case "a": return (0, "a")
-        case "c": return (8, "c")
-        case "e": return (14, "e")
-        case "f": return (3, "f")
-        case "i": return (34, "i")
-        case "k": return (40, "k")
-        case "n": return (45, "n")
-        case "r": return (15, "r")
-        case "s": return (1, "s")
-        case "v": return (9, "v")
-        case "w": return (13, "w")
-        case "x": return (7, "x")
-        case "z": return (6, "z")
-        default: return nil
+        default: return ansiKeyCodes[keyName].map { ($0, keyName) }
         }
     }
+
+    /// US-ANSI virtual key codes, so every letter and digit reaches shortcuts and typeahead.
+    private static let ansiKeyCodes: [String: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+        "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29
+    ]
 }
 #endif

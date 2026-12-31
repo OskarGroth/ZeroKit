@@ -423,6 +423,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             }
         }
     }
+    private var focusTypeahead = TypeaheadState()
     /// Minimum zOrder of any open modal overlay (pure-Metal context menu or controller modal popover).
     public var activeModalMinZOrder: Int? {
         if activeContextMenu != nil { return 9100 }
@@ -3616,6 +3617,39 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return true
     }
 
+    /// Moves focus inside the focused control's roving `focusGroupID` for an arrow, Home/End or typed letter, activating
+    /// tabs and radio buttons. The one path behind live `keyDown`, `ZeroKitAgentInspect` and `TestHarness`.
+    package func roveFocus(with event: KeyEvent, in scene: RenderScene, now: Double) -> Bool {
+        guard let focusedElementID, let next = FocusCoordinator.resolveKey(
+            event,
+            in: scene,
+            focusedID: focusedElementID,
+            typeahead: &focusTypeahead,
+            now: now,
+            isRTL: userInterfaceLayoutDirection == .rightToLeft,
+            minZOrder: activeModalMinZOrder
+        ) else { return false }
+        setKeyboardFocus(to: next.region.id)
+        _ = scrollElementToVisible(id: next.region.id)
+        if next.activates {
+            controller?.handleAction(id: next.region.actionID, pointPt: next.region.screenCenterPt, modifiers: [], clickCount: 1)
+        }
+        return true
+    }
+
+    /// Presses the keyboard-focused control for Space or Return. Shared by live `keyDown` and `TestHarness`, which call
+    /// it only after `roveFocus` declines the key, so a Space that extends a typeahead query never activates.
+    package func activateFocus(with event: KeyEvent, in scene: RenderScene) -> Bool {
+        guard focusIsKeyboardDriven, event.keyCode == 36 || event.keyCode == 49, let focusedElementID,
+              let region = scene.hitRegions.first(where: { r in
+                  guard r.id == focusedElementID && r.isEnabled else { return false }
+                  if let minZ = activeModalMinZOrder, r.zOrder < minZ { return false }
+                  return true
+              }) else { return false }
+        performAccessibilityPress(regionID: region.id, actionID: region.actionID, centerPt: region.screenCenterPt)
+        return true
+    }
+
     public override func resignFirstResponder() -> Bool {
         dismissContextMenu(animated: false)
         cancelActivePointerAndScrollTracking()
@@ -3751,45 +3785,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
                 }
             }
         }
-        // Roving focus-group arrow / Home / End navigation (Base UI / WAI-ARIA composite widget contract)
-        if activeText == nil, let scene = lastScene, let fid = focusedElementID {
-            let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
-            let target: HitRegion?
-            switch event.keyCode {
-            case 123: // Left
-                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: activeModalMinZOrder)
-            case 124: // Right
-                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: activeModalMinZOrder)
-            case 126: // Up
-                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: activeModalMinZOrder)
-            case 125: // Down
-                target = FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: activeModalMinZOrder)
-            case 115: // Home
-                target = FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: activeModalMinZOrder)
-            case 119: // End
-                target = FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: activeModalMinZOrder)
-            default:
-                target = nil
-            }
-            if let nextRegion = target {
-                setKeyboardFocus(to: nextRegion.id)
-                _ = scrollElementToVisible(id: nextRegion.id)
-                if nextRegion.role == .radioButton || nextRegion.role == .tab {
-                    controller?.handleAction(id: nextRegion.actionID, pointPt: nextRegion.screenCenterPt, modifiers: [], clickCount: 1)
-                }
-                requestRender(immediateWake: true)
-                return
-            }
+        // Roving focus-group arrow / Home / End / typeahead navigation (Base UI / WAI-ARIA composite widget contract)
+        if activeText == nil, let scene = lastScene, roveFocus(with: keyEv, in: scene, now: event.timestamp) {
+            requestRender(immediateWake: true)
+            return
         }
         // Space or Return activates the keyboard-focused button/tab/toggle when not editing text
-        if activeText == nil, focusIsKeyboardDriven, (event.keyCode == 36 || event.keyCode == 49),
-           let fid = focusedElementID,
-           let region = lastScene?.hitRegions.first(where: { r in
-               guard r.id == fid && r.isEnabled else { return false }
-               if let minZ = activeModalMinZOrder, r.zOrder < minZ { return false }
-               return true
-           }) {
-            performAccessibilityPress(regionID: region.id, actionID: region.actionID, centerPt: region.screenCenterPt)
+        if activeText == nil, let scene = lastScene, activateFocus(with: keyEv, in: scene) {
             return
         }
         if activeText != nil {

@@ -8,6 +8,7 @@ import simd
 /// Pure `ZeroKitCore` skin backed directly by headless `ChoiceGroupBehavior`.
 /// Registers a single roving `focusGroupID` so Tab enters the group once and Arrow/Home/End/Typeahead
 /// navigate across enabled items cleanly on macOS, iOS, and headless verification.
+/// Items and the indicator mirror when `ctx.isRTL`, so Left/Right always rove toward the item on that side.
 public enum ChoiceGroupAtom {
     public enum Style: String, Sendable {
         case segmented
@@ -54,12 +55,15 @@ public enum ChoiceGroupAtom {
         }
 
         let segW = max(1, (rectPt.width - pad * 2) / CGFloat(count))
-        let pillRect = CGRect(
-            x: rectPt.minX + pad + segW * CGFloat(indicatorPos),
-            y: rectPt.minY + pad,
-            width: segW,
-            height: max(1, rectPt.height - pad * 2)
-        )
+        func segmentRect(at position: CGFloat) -> CGRect {
+            ctx.rtlRect(CGRect(
+                x: rectPt.minX + pad + segW * position,
+                y: rectPt.minY + pad,
+                width: segW,
+                height: max(1, rectPt.height - pad * 2)
+            ), in: rectPt)
+        }
+        let pillRect = segmentRect(at: CGFloat(indicatorPos))
         ctx.addSoftShadow(pillRect, radiusPt: innerR, sigmaPt: 3, offsetYPt: 1, color: SIMD4(0, 0, 0, 0.14), clipPt: clipPt, layer: targetLayer)
         ctx.addRect(pillRect, radiusPt: innerR, fill: pal.surfaceElevated, border: pal.border, borderWidthPt: 0.5, clipPt: clipPt, layer: targetLayer)
 
@@ -70,7 +74,7 @@ public enum ChoiceGroupAtom {
         let gSec = ctx.glassInk(.secondary)
         for (i, item) in behavior.items.enumerated() {
             let hitID = behavior.hitID(forItemID: item.id)
-            let segRect = CGRect(x: rectPt.minX + pad + segW * CGFloat(i), y: rectPt.minY + pad, width: segW, height: pillRect.height)
+            let segRect = segmentRect(at: CGFloat(i))
             let isSel = (item.id == behavior.selectedID)
             let isHov = (hoveredID == hitID)
             let isFoc = (focusedID == hitID)

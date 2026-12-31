@@ -571,27 +571,21 @@ public extension ZeroKitIOSCanvasView {
                 } else {
                     unhandled.insert(press)
                 }
-            } else if let scene = lastScene, let fid = focusedElementID,
-                      (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 || keyCode == 115 || keyCode == 119) {
-                let isRTL = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
-                let target: HitRegion? = switch keyCode {
-                case 123: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? 1 : -1, minZOrder: controller?.modalMinZOrder)
-                case 124: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: isRTL ? -1 : 1, minZOrder: controller?.modalMinZOrder)
-                case 126: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: -1, minZOrder: controller?.modalMinZOrder)
-                case 125: FocusCoordinator.moveWithinFocusGroup(in: scene, currentID: fid, delta: 1, minZOrder: controller?.modalMinZOrder)
-                case 115: FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: false, minZOrder: controller?.modalMinZOrder)
-                case 119: FocusCoordinator.edgeOfFocusGroup(in: scene, currentID: fid, toEnd: true, minZOrder: controller?.modalMinZOrder)
-                default: nil
+            } else if controller?.textInputDelegate == nil, let scene = lastScene, let fid = focusedElementID,
+                      let next = FocusCoordinator.resolveKey(
+                          keyEvent,
+                          in: scene,
+                          focusedID: fid,
+                          typeahead: &focusTypeahead,
+                          now: press.timestamp,
+                          isRTL: effectiveUserInterfaceLayoutDirection == .rightToLeft,
+                          minZOrder: controller?.modalMinZOrder
+                      ) {
+                focusedElementID = next.region.id
+                if next.activates {
+                    controller?.handleTap(id: next.region.actionID, pointPt: next.region.screenCenterPt)
                 }
-                if let nextRegion = target {
-                    focusedElementID = nextRegion.id
-                    if nextRegion.role == .radioButton || nextRegion.role == .tab {
-                        controller?.handleTap(id: nextRegion.actionID, pointPt: nextRegion.screenCenterPt)
-                    }
-                    handledAny = true
-                } else {
-                    unhandled.insert(press)
-                }
+                handledAny = true
             } else if (keyCode == 36 || keyCode == 49),
                       controller?.textInputDelegate == nil,
                       let scene = lastScene,

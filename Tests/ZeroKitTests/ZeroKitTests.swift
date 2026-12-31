@@ -610,9 +610,9 @@ final class ZeroKitTests: XCTestCase {
         combo.highlightedIndex = 6
         let ctx2 = RenderContext(atlas: comp.atlas)
         ctx2.beginFrame(viewportPt: compactVP, scale: 2.0, isLightMode: true)
-        let geom = ComboboxAtom.draw(into: ctx2, behavior: combo, overlays: &overlays, overlayID: "combo", viewportPt: compactVP)
+        let geom: (CGRect, CGRect)? = ComboboxAtom.draw(into: ctx2, behavior: combo, overlays: &overlays, overlayID: "combo", viewportPt: compactVP)
         let comboScene = ctx2.finishScene()
-        let panelRect = try XCTUnwrap(geom?.panelRectPt)
+        let panelRect = try XCTUnwrap(geom?.0)
         XCTAssertLessThanOrEqual(panelRect.maxY, compactVP.height, "ComboboxAtom panel must stay inside compact viewport")
         XCTAssertTrue(comboScene.hitRegions.contains(where: { $0.id == "combo.opt_6" }), "Highlighted row must scroll into compact visible slice")
 
