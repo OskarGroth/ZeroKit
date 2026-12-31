@@ -504,9 +504,26 @@ public final class VideoTextureProvider: @unchecked Sendable {
         slots[slotKey]?.attachedOutputCount() ?? 0
     }
 
+    /// Returns the underlying `AVPlayer` for `slotKey` (for volume/mute/time observation or seeking).
+    /// To pause or resume owned slots deterministically across window-visibility and offscreen suspension cycles,
+    /// prefer `pause(slotKey:)` and `resume(slotKey:)`.
     @MainActor
     public func player(for slotKey: String) -> AVPlayer? {
         slots[slotKey]?.player
+    }
+
+    /// Explicitly pauses an owned slot and clears its saved playback intent, even if the slot is currently
+    /// suspended by window visibility or offscreen state.
+    @MainActor
+    public func pause(slotKey: String) {
+        slots[slotKey]?.pause(clearPlaybackIntent: true)
+    }
+
+    /// Explicitly marks an owned slot as intending to play, resuming immediately when visible & onscreen
+    /// or automatically once host suspension clears.
+    @MainActor
+    public func resume(slotKey: String) {
+        slots[slotKey]?.play()
     }
 
     @MainActor

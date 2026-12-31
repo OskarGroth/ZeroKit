@@ -236,7 +236,7 @@ public final class Compositor {
         )
         blit.endEncoding()
         let resPool = resources
-        beginInFlightSubmission()
+        beginInFlightSubmission(cancelsPendingIdleReclaim: false)
         cmdBuf.addCompletedHandler { [weak self] cb in
             resPool.clearCommittedCommandBuffer(cb)
             self?.endInFlightSubmission()
@@ -378,11 +378,13 @@ public final class Compositor {
         return dst
     }
 
-    private func beginInFlightSubmission() {
+    private func beginInFlightSubmission(cancelsPendingIdleReclaim: Bool = true) {
         metricsLock.lock()
         activeInFlightSubmissions += 1
-        pendingIdleReclaim = false
-        idleReclaimGeneration &+= 1
+        if cancelsPendingIdleReclaim {
+            pendingIdleReclaim = false
+            idleReclaimGeneration &+= 1
+        }
         metricsLock.unlock()
     }
 

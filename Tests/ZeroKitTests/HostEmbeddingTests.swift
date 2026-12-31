@@ -774,6 +774,19 @@ final class HostEmbeddingTests: XCTestCase {
         provider.setWindowVisible(true)
         XCTAssertTrue(provider.hasActivePlayingVideo, "Reconciled direct player.play() must resume after subsequent hide/show")
 
+        // Explicit provider.pause(slotKey:) while already suspended must clear playback intent so resuming visibility stays paused
+        provider.setWindowVisible(false)
+        provider.pause(slotKey: "hls")
+        provider.setWindowVisible(true)
+        XCTAssertFalse(provider.hasActivePlayingVideo, "pause(slotKey:) while suspended must keep slot paused when visibility returns")
+
+        // Explicit provider.resume(slotKey:) while suspended must restore playback once visibility returns
+        provider.setWindowVisible(false)
+        provider.resume(slotKey: "hls")
+        XCTAssertFalse(provider.hasActivePlayingVideo, "resume(slotKey:) while hidden must wait for visibility")
+        provider.setWindowVisible(true)
+        XCTAssertTrue(provider.hasActivePlayingVideo, "resume(slotKey:) while hidden must start playback when visibility returns")
+
         // Remote non-looping URL uses actionAtItemEnd = .pause and waits to minimize stalling
         provider.start(slotKey: "hls_once", mediaID: "hls_2", url: hlsURL, loop: false, isMuted: true)
         let oncePlayer = try XCTUnwrap(provider.player(for: "hls_once"))
@@ -783,6 +796,28 @@ final class HostEmbeddingTests: XCTestCase {
         provider.stopAll()
         XCTAssertNil(provider.player(for: "hls"))
         XCTAssertNil(provider.player(for: "hls_once"))
+    }
+
+    // 10. ZeroKitPopoverViewController preserves canvasFactory customizations unless explicitly overridden
+    func testPopoverWrapperPreservesCanvasFactorySettings() throws {
+        let dev = try requireMetalDevice()
+        let ctrl = MinimalTextController()
+        let popVC = ZeroKitPopoverViewController(
+            controller: ctrl,
+            initialSize: NSSize(width: 240, height: 160),
+            canvasFactory: { frame in
+                let cv = try ZeroKitCanvasView(frame: frame, device: dev)
+                cv.managesWindowAppearance = false
+                cv.isKeyboardFocusable = false
+                return cv
+            }
+        )
+        popVC.loadView()
+        let cv = try XCTUnwrap(popVC.canvasView)
+        XCTAssertFalse(cv.managesWindowAppearance, "ZeroKitPopoverViewController default must not overwrite canvasFactory managesWindowAppearance")
+        XCTAssertFalse(cv.isKeyboardFocusable, "ZeroKitPopoverViewController default must not overwrite canvasFactory isKeyboardFocusable")
+        XCTAssertFalse(popVC.managesWindowAppearance)
+        XCTAssertFalse(popVC.isKeyboardFocusable)
     }
 }
 #endif

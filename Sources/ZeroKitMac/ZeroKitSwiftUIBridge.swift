@@ -8,15 +8,20 @@ import ZeroKitCore
 public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
     public let controller: ZeroKitPageController
     public var isLightMode: Bool
-    public var managesWindowAppearance: Bool
-    public var isKeyboardFocusable: Bool
+    /// Optional explicit override for `ZeroKitCanvasView.managesWindowAppearance`.
+    /// When `nil` (default), initializes the canvas to `false` (non-mutating for embedded SwiftUI views)
+    /// and preserves any customization made inside `onCanvasReady` across subsequent SwiftUI updates.
+    public var managesWindowAppearance: Bool?
+    /// Optional explicit override for `ZeroKitCanvasView.isKeyboardFocusable`.
+    /// When `nil` (default), preserves the canvas default (`true`) and any customization made inside `onCanvasReady`.
+    public var isKeyboardFocusable: Bool?
     public var onCanvasReady: ((ZeroKitCanvasView) -> Void)?
 
     public init(
         controller: ZeroKitPageController,
         isLightMode: Bool = false,
-        managesWindowAppearance: Bool = false,
-        isKeyboardFocusable: Bool = true,
+        managesWindowAppearance: Bool? = nil,
+        isKeyboardFocusable: Bool? = nil,
         onCanvasReady: ((ZeroKitCanvasView) -> Void)? = nil
     ) {
         self.controller = controller
@@ -30,8 +35,10 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
         do {
             let view = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
             // Embedded SwiftUI views should not mutate the hosting SwiftUI NSWindow by default.
-            view.managesWindowAppearance = managesWindowAppearance
-            view.isKeyboardFocusable = isKeyboardFocusable
+            view.managesWindowAppearance = managesWindowAppearance ?? false
+            if let focusable = isKeyboardFocusable {
+                view.isKeyboardFocusable = focusable
+            }
             view.controller = controller
             view.isLightMode = isLightMode
             onCanvasReady?(view)
@@ -49,11 +56,11 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
         if canvas.controller !== controller {
             canvas.controller = controller
         }
-        if canvas.managesWindowAppearance != managesWindowAppearance {
-            canvas.managesWindowAppearance = managesWindowAppearance
+        if let manages = managesWindowAppearance, canvas.managesWindowAppearance != manages {
+            canvas.managesWindowAppearance = manages
         }
-        if canvas.isKeyboardFocusable != isKeyboardFocusable {
-            canvas.isKeyboardFocusable = isKeyboardFocusable
+        if let focusable = isKeyboardFocusable, canvas.isKeyboardFocusable != focusable {
+            canvas.isKeyboardFocusable = focusable
         }
         canvas.isLightMode = isLightMode
         canvas.requestRender()

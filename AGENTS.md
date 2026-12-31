@@ -12,11 +12,11 @@ Concise rules for coding agents contributing to the ZeroKit repository. Keep the
   git fetch origin main
   git worktree add /Volumes/M2/ZeroKit-wt-<topic> -b wt/<topic> origin/main
   ```
-- **Clean up after merge:** Merge via `gh pr merge --squash --delete-branch` (which deletes the remote branch), then pull `main` in the primary checkout, remove the worktree, and prune the local branch if still present:
+- **Clean up after merge:** Merge via `gh pr merge --squash --delete-branch` (which deletes the remote branch), pull `main` in the primary checkout, verify the worktree is clean and its `HEAD` matches the merged PR head before removing it, then delete the local branch:
   ```bash
   git -C /Volumes/M2/ZeroKit pull --ff-only origin main
   git -C /Volumes/M2/ZeroKit worktree remove /Volumes/M2/ZeroKit-wt-<topic>
-  git -C /Volumes/M2/ZeroKit branch -D wt/<topic> 2>/dev/null || true
+  git -C /Volumes/M2/ZeroKit branch -D wt/<topic>   # only after confirming zero unmerged local commits
   ```
 
 ---

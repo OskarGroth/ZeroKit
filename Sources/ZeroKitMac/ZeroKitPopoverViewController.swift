@@ -20,16 +20,23 @@ open class ZeroKitPopoverViewController: NSViewController {
     /// When `true` (default), promotes `canvasView` to first responder in `viewDidAppear()` if `isKeyboardFocusable` is `true`.
     public var autoBecomeFirstResponder: Bool = true
 
+    private var hasExplicitManagesWindowAppearance: Bool = false
+    private var hasExplicitIsKeyboardFocusable: Bool = false
+
     /// Controls whether the hosted `ZeroKitCanvasView` updates its owning window's opacity/background (defaults to `true` for standalone popovers).
+    /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
     public var managesWindowAppearance: Bool = true {
         didSet {
+            hasExplicitManagesWindowAppearance = true
             canvasView?.managesWindowAppearance = managesWindowAppearance
         }
     }
 
     /// Controls whether the hosted `ZeroKitCanvasView` accepts first responder / Tab focus (defaults to `true`).
+    /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
     public var isKeyboardFocusable: Bool = true {
         didSet {
+            hasExplicitIsKeyboardFocusable = true
             canvasView?.isKeyboardFocusable = isKeyboardFocusable
         }
     }
@@ -116,8 +123,17 @@ open class ZeroKitPopoverViewController: NSViewController {
             self.view = fallback
             return
         }
-        cv.managesWindowAppearance = managesWindowAppearance
-        cv.isKeyboardFocusable = isKeyboardFocusable
+        let usedFactory = (canvasFactory != nil)
+        if !usedFactory || hasExplicitManagesWindowAppearance {
+            cv.managesWindowAppearance = managesWindowAppearance
+        } else {
+            managesWindowAppearance = cv.managesWindowAppearance
+        }
+        if !usedFactory || hasExplicitIsKeyboardFocusable {
+            cv.isKeyboardFocusable = isKeyboardFocusable
+        } else {
+            isKeyboardFocusable = cv.isKeyboardFocusable
+        }
         cv.behindWindowMode = behindWindowMode
         cv.frame = frame
         cv.autoresizingMask = [.width, .height]
