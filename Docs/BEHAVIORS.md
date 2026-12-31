@@ -178,7 +178,7 @@ Everything in `Sources/ZeroKitCore/Behaviors/`. All types are values except `Tex
 
 In [`ZeroKitInteractionContractsTests.swift`](../Tests/ZeroKitTests/ZeroKitInteractionContractsTests.swift):
 
-- `testBehaviorsSkinProofParity` runs the slider geometry, slider, switch and focus group contracts on all three skins in Light and Dark, and checks that the same gestures give the same state.
+- `testBehaviorsSkinProofParity` runs the slider geometry, slider, switch and focus group contracts on all four skins in Light and Dark, and checks that the same gestures give the same state.
 - `testSplitDividerAndTableColumnResizeContracts` runs `verifyResizeContract` on the `SplitView` divider (`SplitLayout`) and a `DataTableVirtualBlueprint` column edge.
 - `testResizeBehaviorLimitsCancelAndKeyboard` covers `ResizeBehavior` and `SplitLayout` without rendering.
 - `testRenderedSliderThumbMatchesBehaviorGeometry` runs the slider geometry contract on the built-in sliders.

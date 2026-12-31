@@ -1010,7 +1010,6 @@ public extension RenderContext {
             let segRect = CGRect(x: segOffsets[i], y: rect.minY, width: segWidths[i], height: rect.height)
             let isSel = (i == clampedSel)
             let role: FontRole = (isSel && isWindowActive && isEnabled) ? .medium : .regular
-            let textW = Float(measureWidth(title, role: role, sizePt: 13.0))
             let col: SIMD4<Float>
             let selFg = m.foregroundColor(on: selFill)
             if !isEnabled {
@@ -1018,8 +1017,17 @@ public extension RenderContext {
             } else {
                 col = (isSel && isWindowActive) ? selFg : m.labelPrimary
             }
-            let segTextY = centeredTextOriginY(centerYPt: segRect.midY, role: role, sizePt: 13.0)
-            drawText(title, xPt: Float(segRect.midX) - textW * 0.5, yPt: segTextY, role: role, sizePt: 13.0, color: col, clipPt: clipPt, layer: layer)
+            drawLabel(
+                title,
+                in: CGRect(x: segRect.minX, y: segRect.minY - 8, width: segRect.width, height: segRect.height + 16),
+                role: role,
+                sizePt: 13.0,
+                ink: .solid(col),
+                alignment: .center,
+                horizontalInsetPt: 3,
+                clipPt: clipPt,
+                layer: layer
+            )
 
             if registerHit {
                 let segID = "\(idPrefix)\(idSeparator)\(i)"

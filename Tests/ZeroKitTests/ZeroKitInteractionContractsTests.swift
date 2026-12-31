@@ -777,7 +777,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         }
     }
 
-    /// Three skins with different thumbs, travel and layout must be indistinguishable to the state they share.
+    /// Four skins with different thumbs, travel and layout must be indistinguishable to the state they share.
     @MainActor
     func testBehaviorsSkinProofParity() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { return }
@@ -787,6 +787,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
         for isLight in [true, false] {
             let host = BehaviorsProofHost()
             let harness = try TestHarness(controller: host, viewportPt: CGSize(width: 1000, height: 700), isLightMode: isLight)
+            harness.canvasView.textScaleOverride = 1.0
             host.canvasView = harness.canvasView
             addTeardownBlock { [weak harness] in XCTAssertNil(harness, "The proof's focus callback must not retain its harness") }
             var proof: Proof { host.proof }
@@ -804,7 +805,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
             }
 
             var outcomes: [[Domain]] = []
-            for (skin, knob, thumbHeight) in [(Proof.Skin.glass, 20, 16), (.editorial, 12, 12), (.studio, 28, 24)] as [(Proof.Skin, CGFloat, CGFloat)] {
+            for (skin, knob, thumbHeight) in [(Proof.Skin.glass, 20, 16), (.editorial, 12, 12), (.studio, 28, 24), (.crt, 16, 20)] as [(Proof.Skin, CGFloat, CGFloat)] {
                 try reset()
                 let name = "\(skin.rawValue), light: \(isLight)"
                 XCTAssertEqual(skin.knobWidthPt, knob)
@@ -848,7 +849,7 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
                 host.handlePointerDrag(pointPt: level(0.5))
                 XCTAssertEqual(proof.level.value, -30, accuracy: 1e-3, name)
                 let values = try harness.renderFrame().scene.hitRegions.filter { $0.role == .slider }.map(\.value)
-                XCTAssertEqual(values, Array(repeating: "\u{2212}30.0 dB", count: 3), "All columns show the live drag")
+                XCTAssertEqual(values, Array(repeating: "\u{2212}30.0 dB", count: Proof.Skin.allCases.count), "All columns show the live drag")
                 XCTAssertTrue(harness.pressKey(keyCode: 53))
                 host.handlePointerUp(pointPt: level(0.5))
                 XCTAssertEqual(domain, start, name)
@@ -901,13 +902,14 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
             }
             XCTAssertEqual(outcomes[0], outcomes[1])
             XCTAssertEqual(outcomes[0], outcomes[2])
+            XCTAssertEqual(outcomes[0], outcomes[3])
 
             // A control scrolled out of view offers nothing to press, and hiding it mid-drag cancels the drag for good
             let ctx = RenderContext(atlas: harness.canvasView.compositor.atlas)
-            func draw(width: CGFloat = 1000, height: CGFloat = 700, textScale: Float = 1, isRTL: Bool = false) -> RenderScene {
-                ctx.beginFrame(viewportPt: CGSize(width: 1000, height: 700), scale: 2, isLightMode: isLight, time: 0, isRTL: isRTL)
+            func draw(width: CGFloat = 1000, height: CGFloat = 700, textScale: Float = 1, isRTL: Bool = false, focusedID: String? = nil) -> RenderScene {
+                ctx.beginFrame(viewportPt: CGSize(width: max(1000, width), height: max(700, height)), scale: 2, isLightMode: isLight, time: 0, isRTL: isRTL)
                 ctx.textScale = textScale
-                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: width, height: height))
+                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: width, height: height), focusedID: focusedID)
                 return ctx.finishScene()
             }
             for skin in Proof.Skin.allCases {
@@ -974,6 +976,297 @@ final class ZeroKitInteractionContractsTests: XCTestCase {
                 proof.width.select(index: 1)
                 XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 123), focusedID: Proof.hitID(skin, .width, 1)))
                 XCTAssertEqual(proof.width.selectedID, "2")
+            }
+
+            // Glass segmented hit regions match proportional rendered selected-capsule geometry (Stereo > Mono/Wide), both LTR and RTL
+            try reset()
+            for rtl in [false, true] {
+                for selIdx in 0..<3 {
+                    proof.width.select(index: selIdx)
+                    let segScene = draw(isRTL: rtl)
+                    let segRects = try (0..<3).map { index in
+                        try XCTUnwrap(segScene.hitRegions.first { $0.id == Proof.hitID(.glass, .width, index) }).rectPt
+                    }
+                    let selHit = segRects[selIdx]
+                    let renderedCapsules = segScene.layerUI[RenderLayer.baseChrome.rawValue].filter { q in
+                        abs(q.rect.y - Float(selHit.minY) * 2) < 1.5
+                            && abs(q.rect.w - Float(selHit.height) * 2) < 1.5
+                            && q.fillColor.w > 0.8
+                            && q.fillColor.z > 0.7
+                            && q.fillColor.x < 0.3
+                    }
+                    XCTAssertEqual(renderedCapsules.count, 1, "Glass selected segment \(selIdx) must render exactly one opaque accent capsule (rtl=\(rtl))")
+                    let cap = try XCTUnwrap(renderedCapsules.first)
+                    XCTAssertEqual(CGFloat(cap.rect.x) / 2, selHit.minX, accuracy: 0.5, "Rendered segment minX must match hit rect")
+                    XCTAssertEqual(CGFloat(cap.rect.z) / 2, selHit.width, accuracy: 0.5, "Rendered segment width must match hit rect")
+                    if selIdx == 1 {
+                        XCTAssertGreaterThan(segRects[1].width, segRects[0].width + 2, "Stereo segment must be proportionally wider than Mono (rtl=\(rtl))")
+                        XCTAssertGreaterThan(segRects[1].width, segRects[2].width + 2, "Stereo segment must be proportionally wider than Wide (rtl=\(rtl))")
+                        if rtl {
+                            XCTAssertEqual(segRects[0].minX, segRects[1].maxX, accuracy: 0.5)
+                            XCTAssertEqual(segRects[1].minX, segRects[2].maxX, accuracy: 0.5)
+                        } else {
+                            XCTAssertEqual(segRects[0].maxX, segRects[1].minX, accuracy: 0.5)
+                            XCTAssertEqual(segRects[1].maxX, segRects[2].minX, accuracy: 0.5)
+                        }
+                    }
+                }
+            }
+
+            // Hiding a dragged skin cancels BEFORE drawing, so remaining visible skins immediately show rolled-back values
+            try reset()
+            _ = draw(width: 1100, height: 700)
+            let crtTrack = try XCTUnwrap(proof.tracks[.crt]).level
+            XCTAssertFalse(crtTrack.isEmpty)
+            let crtGeom = SliderGeometry(trackRect: crtTrack, knobWidthPt: Proof.Skin.crt.knobWidthPt)
+            XCTAssertTrue(proof.handlePointerDown(at: CGPoint(x: crtGeom.knobCenterX(normalized: 0.25), y: crtTrack.midY)))
+            proof.handlePointerDrag(to: CGPoint(x: crtGeom.knobCenterX(normalized: 0.5), y: crtTrack.midY))
+            XCTAssertEqual(proof.level.value, -30, accuracy: 1e-3)
+            // Resize down to 2x2 with short viewport so CRT (row 1) is clipped out while Glass/Editorial (row 0) stay visible
+            let clippedScene = draw(width: 720, height: 420)
+            XCTAssertFalse(proof.level.isDragging, "CRT drag must cancel when CRT clips out")
+            let remainingSliders = clippedScene.hitRegions.filter { $0.role == .slider }
+            XCTAssertFalse(remainingSliders.isEmpty)
+            for sliderRegion in remainingSliders {
+                XCTAssertEqual(sliderRegion.value, "\u{2212}12.0 dB", "Visible skin \(sliderRegion.id) must not emit stale dragged value")
+            }
+
+            // Keyboard navigation into a truly hidden list row scrolls it into view — including Tab reconciliation, orthogonal Left no-op, and true reverse scroll on rapid End -> Home before redraw
+            try reset()
+            _ = draw(width: 720, height: 140)
+            proof.scrollY.snapTo(211) // Cathedral y=111..139 (visible), Concert Hall y=195..223 (completely hidden below 140 pt!)
+            let shortScene = draw(width: 720, height: 140)
+            let row0 = Proof.hitID(.glass, .space, 0)
+            let row3 = Proof.hitID(.glass, .space, 3)
+            let row5 = Proof.hitID(.glass, .space, 5)
+            XCTAssertTrue(shortScene.hitRegions.contains { $0.id == row0 }, "Cathedral must start visible at offset 211 in 140 pt viewport")
+            XCTAssertFalse(shortScene.hitRegions.contains { $0.id == row3 }, "Concert Hall must start completely hidden below 140 pt")
+            XCTAssertFalse(shortScene.hitRegions.contains { $0.id == row5 }, "Spring must start completely below the 140 pt viewport")
+            // Obtain actual Tab entry via FocusCoordinator from Glass width tabs into the clipped list (confirming top-to-bottom Tab order)
+            let tabEntry = FocusCoordinator.nextTabFocus(
+                in: shortScene,
+                currentID: Proof.hitID(.glass, .width, 1),
+                backward: false
+            )
+            XCTAssertEqual(tabEntry, row0, "FocusCoordinator must advance from Glass width tabs into clipped list at first visible row Cathedral")
+            var currentFocus = try XCTUnwrap(tabEntry)
+            proof.onMoveFocus = { currentFocus = $0 }
+            // Orthogonal Left arrow must be consumed without scrolling to hidden Concert Hall or changing host focus
+            let offsetBeforeLeft = proof.scrollY.offset
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 123), focusedID: currentFocus))
+            XCTAssertEqual(currentFocus, row0, "Left arrow in vertical list must preserve Tab-entered host focus")
+            XCTAssertEqual(proof.scrollY.offset, offsetBeforeLeft, accuracy: 0.5)
+            // Down from Tab-focused Cathedral advances to Chamber (reconciling hidden Concert Hall)
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 125), focusedID: currentFocus))
+            XCTAssertEqual(proof.selection.focusID, "Chamber", "Down from Tab-focused Cathedral must advance to Chamber, not from hidden Concert Hall")
+            XCTAssertEqual(currentFocus, Proof.hitID(.glass, .space, 1))
+            let offsetBeforeEnd = proof.scrollY.offset
+            // Rapid End -> Home before redraw must scroll down for Spring and then genuinely scroll BACK UP for Cathedral
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 119), focusedID: currentFocus)) // End -> Spring
+            XCTAssertEqual(currentFocus, row5)
+            let offsetAfterEnd = proof.scrollY.offset
+            XCTAssertGreaterThan(offsetAfterEnd, offsetBeforeEnd + 40, "Navigating to hidden Spring must scroll viewport down")
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 115), focusedID: currentFocus)) // Home -> Cathedral (before redraw)
+            XCTAssertEqual(currentFocus, row0)
+            let offsetAfterHome = proof.scrollY.offset
+            XCTAssertLessThan(offsetAfterHome, offsetAfterEnd - 40, "Rapid Home must genuinely reverse-scroll Cathedral back into the 140 pt viewport")
+            let homeScene = draw(width: 720, height: 140)
+            let homeHit = try XCTUnwrap(homeScene.hitRegions.first { $0.id == row0 })
+            XCTAssertGreaterThanOrEqual(homeHit.rectPt.minY, 0, "Cathedral must be scrolled back inside the viewport")
+            XCTAssertLessThanOrEqual(homeHit.rectPt.maxY, 140)
+
+            // Without onMoveFocus, End -> PageUp -> Down keeps list ownership AND rendered focus in sync
+            proof.onMoveFocus = nil
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 119), focusedID: row0)) // End -> Spring (scrolls row0 offscreen)
+            XCTAssertEqual(proof.selection.focusID, "Spring")
+            let springScene = draw(width: 720, height: 140, focusedID: row0)
+            XCTAssertEqual(springScene.hitRegions.first { $0.id == row5 }?.isFocused, true, "Rendered focus must follow Spring without onMoveFocus")
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 116), focusedID: row0)) // PageUp must navigate list up, not scroll outer viewport
+            XCTAssertEqual(proof.selection.focusID, "Cathedral", "PageUp after End without onMoveFocus must navigate back up the list")
+            let catScene = draw(width: 720, height: 140, focusedID: row0)
+            XCTAssertEqual(catScene.hitRegions.first { $0.id == row0 }?.isFocused, true, "Rendered focus must return to Cathedral after PageUp")
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 125), focusedID: row0)) // Down -> Chamber still accepted
+            XCTAssertEqual(proof.selection.focusID, "Chamber", "Arrow navigation after PageUp without onMoveFocus must remain active")
+            let chamberScene = draw(width: 720, height: 140, focusedID: row0)
+            XCTAssertEqual(chamberScene.hitRegions.first { $0.id == Proof.hitID(.glass, .space, 1) }?.isFocused, true, "Rendered focus must follow Chamber")
+
+            // Removing Mono then appending Surround while Stereo is focused keeps Stereo's stable hit ID and Space activation intact
+            try reset()
+            proof.onMoveFocus = nil
+            proof.width.select(index: 1) // Stereo (id: "1")
+            _ = draw()
+            let stereoHitID = Proof.hitID(.glass, .width, 1)
+            proof.width.items.remove(at: 0) // Remove Mono -> [Stereo("1"), Wide("2")]
+            let afterRemoveScene = draw(focusedID: stereoHitID)
+            XCTAssertEqual(afterRemoveScene.hitRegions.first { $0.id == stereoHitID }?.label, "Stereo", "Stereo must retain its stable hit ID after removing Mono")
+            XCTAssertEqual(afterRemoveScene.hitRegions.first { $0.id == stereoHitID }?.isFocused, true, "Focus must stay on Stereo after removing Mono")
+            proof.width.items.append(.init(id: "3", label: "Surround")) // Second mutation -> [Stereo("1"), Wide("2"), Surround("3")]
+            let afterAppendScene = draw(focusedID: stereoHitID)
+            XCTAssertEqual(afterAppendScene.hitRegions.first { $0.id == stereoHitID }?.isFocused, true, "Focus must stay on Stereo after repeated width mutations")
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 49, characters: " "), focusedID: stereoHitID))
+            XCTAssertEqual(proof.width.selectedID, "1", "Space must still activate Stereo, not redirect to Wide")
+
+            // Animated release continuity + 0 Hz idle settle + bypass & empty-selection silence across Studio VU & CRT vectorscope
+            try reset()
+            func drawAnimated() -> RenderScene {
+                ctx.beginFrame(viewportPt: CGSize(width: 1100, height: 700), scale: 2, isLightMode: isLight, time: 0, reduceMotion: false)
+                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 1100, height: 700))
+                return ctx.finishScene()
+            }
+            func studioVUBars(in scene: RenderScene) -> (total: Int, lit: Int) {
+                let studioX = proof.tracks[.studio]?.level ?? .zero
+                let minX = Float(studioX.minX * 2), maxX = Float(studioX.maxX * 2)
+                let bars = scene.layerUI[RenderLayer.baseChrome.rawValue].filter { q in
+                    abs(q.rect.w - 18.0) < 0.5 && q.rect.z > 8 && q.rect.z < 30 && q.rect.y < 160 * 2 && q.rect.x >= minX && q.rect.x <= maxX
+                }
+                let lit = bars.filter { $0.fillColor.x > 0.30 || $0.fillColor.y > 0.30 }.count
+                return (bars.count, lit)
+            }
+            func crtBeamSegments(in scene: RenderScene) -> [UIInstanceGPU] {
+                let crtX = proof.tracks[.crt]?.level ?? .zero
+                let minX = Float(crtX.minX * 2) - 4, maxX = Float(crtX.maxX * 2) + 4
+                return scene.layerUI[RenderLayer.baseChrome.rawValue].filter { q in
+                    abs(q.params0.z - 11.0) < 0.1 && q.params2.x >= minX && q.params2.x <= maxX && q.params2.y < 160 * 2 && q.fillColor.y > 0.40
+                }
+            }
+            let initialScene = drawAnimated()
+            let initialVU = studioVUBars(in: initialScene)
+            XCTAssertEqual(initialVU.total, 40, "Studio VU meter must emit all 40 L/R segments")
+            XCTAssertGreaterThanOrEqual(initialVU.lit, 24, "Active -12 dB state must illuminate VU bars")
+            let initialBeam = crtBeamSegments(in: initialScene)
+            XCTAssertEqual(initialBeam.count, 48, "Active CRT vectorscope must emit 48 Lissajous line segments")
+            let headerFloorPx: Float = (64 + 19) * 2 - 1
+            for seg in initialBeam {
+                XCTAssertGreaterThanOrEqual(min(seg.params2.y, seg.params2.w), headerFloorPx, "CRT vector beam must clear the header label band")
+            }
+
+            let glassTrack = try XCTUnwrap(proof.tracks[.glass]).level
+            let glassGeom = SliderGeometry(trackRect: glassTrack, knobWidthPt: Proof.Skin.glass.knobWidthPt)
+            XCTAssertTrue(proof.handlePointerDown(at: CGPoint(x: glassGeom.knobCenterX(normalized: 0.25), y: glassTrack.midY)))
+            proof.handlePointerDrag(to: CGPoint(x: glassGeom.knobCenterX(normalized: 0.5), y: glassTrack.midY))
+            let midDragVU = studioVUBars(in: drawAnimated())
+            XCTAssertEqual(midDragVU.total, 40)
+            XCTAssertLessThan(midDragVU.lit, initialVU.lit - 6, "Dragging to -30 dB must drop VU illumination live")
+            proof.handlePointerUp()
+            _ = proof.step(dt: 1.0 / 120.0, reduceMotion: false)
+            let postReleaseVU = studioVUBars(in: drawAnimated())
+            XCTAssertEqual(postReleaseVU.lit, midDragVU.lit, "Rendered visualizer must not jump backward on slider release")
+
+            // Empty selection clears acoustic energy across Studio VU & CRT vectorscope
+            proof.selection.clearSelection()
+            let emptyScene = drawAnimated()
+            XCTAssertEqual(studioVUBars(in: emptyScene).lit, 0, "Empty selection must extinguish Studio VU bars")
+            XCTAssertTrue(crtBeamSegments(in: emptyScene).isEmpty, "Empty selection must collapse CRT vector beam to dormant spot")
+            proof.selection.select("Cathedral")
+
+            // Bypass toggle and step until settled -> must reach 0 Hz idle and extinguish Studio VU & CRT beam
+            proof.reverb.toggle()
+            proof.width.select(index: 2)
+            var settled = false
+            for _ in 0..<240 {
+                _ = drawAnimated()
+                if !proof.step(dt: 1.0 / 60.0, reduceMotion: false) {
+                    settled = true
+                    break
+                }
+            }
+            XCTAssertTrue(settled, "All presentation springs must settle to 0 Hz idle")
+            let bypassScene = drawAnimated()
+            let bypassVU = studioVUBars(in: bypassScene)
+            XCTAssertEqual(bypassVU.total, 40, "Bypassed Studio VU meter must still emit all 40 unlit segments")
+            XCTAssertEqual(bypassVU.lit, 0, "Studio VU meter must illuminate zero bars when reverb is bypassed")
+            XCTAssertTrue(crtBeamSegments(in: bypassScene).isEmpty, "Bypassed CRT vectorscope must emit zero active beam lines")
+
+            // Non-glass width tab hit rects preserve per-skin gaps, pointer acceptance matches registered slider/toggle hit rects, and mutating choices stays within column bounds
+            try reset()
+            let gapScene = draw(width: 1100, height: 700)
+            for (skin, expectedGap) in [(Proof.Skin.editorial, 8.0), (.studio, 5.0), (.crt, 5.0)] as [(Proof.Skin, CGFloat)] {
+                let r0 = try XCTUnwrap(gapScene.hitRegions.first { $0.id == Proof.hitID(skin, .width, 0) }).rectPt
+                let r1 = try XCTUnwrap(gapScene.hitRegions.first { $0.id == Proof.hitID(skin, .width, 1) }).rectPt
+                XCTAssertEqual(r1.minX - r0.maxX, expectedGap, accuracy: 0.5, "\(skin.rawValue) width tab gap must match rendered spacing")
+            }
+            for skin in Proof.Skin.allCases {
+                let sliderHit = try XCTUnwrap(gapScene.hitRegions.first { $0.id == Proof.hitID(skin, .level) }).rectPt
+                XCTAssertFalse(proof.handlePointerDown(at: CGPoint(x: sliderHit.maxX + 2, y: sliderHit.midY)), "\(skin.rawValue) press outside slider hit rect must not start drag")
+                let toggleHit = try XCTUnwrap(gapScene.hitRegions.first { $0.id == Proof.hitID(skin, .reverb) }).rectPt
+                XCTAssertFalse(proof.handlePointerDown(at: CGPoint(x: toggleHit.minX - 2, y: toggleHit.midY)), "\(skin.rawValue) press outside toggle hit rect must not start drag")
+            }
+            // Appending a 4th choice item must divide cleanly inside every skin's column without overflowing
+            proof.width.items.append(.init(id: "3", label: "Surround"))
+            proof.width.select(id: "3")
+            let fourChoiceScene = draw(width: 1100, height: 700)
+            for skin in Proof.Skin.allCases {
+                let listRow = try XCTUnwrap(fourChoiceScene.hitRegions.first { $0.id == Proof.hitID(skin, .space, 0) }).rectPt
+                let tab3 = try XCTUnwrap(fourChoiceScene.hitRegions.first { $0.id == Proof.hitID(skin, .width, 3) }).rectPt
+                XCTAssertLessThanOrEqual(tab3.maxX, listRow.maxX + 1, "\(skin.rawValue) 4th width tab must stay inside column bounds")
+                XCTAssertGreaterThanOrEqual(tab3.minX, listRow.minX - 1, "\(skin.rawValue) 4th width tab must stay inside column bounds")
+            }
+
+            // Removing the selected choice item reconciles selection across all 4 skins, and disabled items propagate isEnabled=false
+            proof.width.items.remove(at: 1) // removes Stereo while Surround ("3") was selected, then remove Surround
+            proof.width.items.removeLast()
+            proof.width.items[1].isDisabled = true // Wide disabled
+            let reconciledScene = draw(width: 1100, height: 700)
+            XCTAssertEqual(proof.width.selectedID, "0", "Removing selected item must reconcile to first enabled choice")
+            for skin in Proof.Skin.allCases {
+                let disabledTab = try XCTUnwrap(reconciledScene.hitRegions.first { $0.id == Proof.hitID(skin, .width, 2) })
+                XCTAssertFalse(disabledTab.isEnabled, "\(skin.rawValue) must propagate disabled choice item state")
+            }
+
+            // Disjoint parent clip preserves existing scroll offset without resetting maxOffset via CGRect.null
+            try reset()
+            _ = draw(width: 720, height: 140)
+            proof.scrollY.snapTo(180)
+            ctx.beginFrame(viewportPt: CGSize(width: 1000, height: 700), scale: 2, isLightMode: isLight, time: 0)
+            ctx.withClip(CGRect(x: 0, y: 500, width: 720, height: 100)) {
+                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 720, height: 140))
+            }
+            _ = ctx.finishScene()
+            XCTAssertEqual(proof.scrollY.offset, 180, accuracy: 0.5, "Disjoint parent clip must not clobber existing scroll position")
+
+            // Partial parent clip where Home cannot scroll row 0 into clip preserves BOTH scroll offset and selection
+            try reset()
+            _ = draw(width: 720, height: 700)
+            proof.scrollY.snapTo(34)
+            ctx.beginFrame(viewportPt: CGSize(width: 1000, height: 700), scale: 2, isLightMode: isLight, time: 0)
+            ctx.withClip(CGRect(x: 0, y: 376, width: 720, height: 30)) {
+                proof.draw(into: ctx, boundsPt: CGRect(x: 0, y: 0, width: 720, height: 700))
+            }
+            _ = ctx.finishScene()
+            let chID = Proof.hitID(.glass, .space, 3)
+            var movedID: String?
+            proof.onMoveFocus = { movedID = $0 }
+            XCTAssertTrue(proof.handleKeyDown(KeyEvent(keyCode: 115), focusedID: chID)) // Home -> Cathedral at y=336..364 (unreachable above clip y=390)
+            XCTAssertEqual(proof.selection.focusID, "Concert Hall", "Unreachable Home target under parent clip must roll back selection")
+            XCTAssertEqual(proof.scrollY.offset, 34, accuracy: 0.5, "Failed reveal must not disturb current scroll offset")
+            XCTAssertNil(movedID, "Host focus must not transfer to an unreachable clipped row")
+
+            // Disabled toggle & slider propagate isEnabled=false across all 4 skins
+            try reset()
+            proof.reverb.isDisabled = true
+            proof.level.isDisabled = true
+            let disabledScene = draw(width: 1100, height: 700)
+            for skin in Proof.Skin.allCases {
+                XCTAssertFalse(try XCTUnwrap(disabledScene.hitRegions.first { $0.id == Proof.hitID(skin, .reverb) }).isEnabled)
+                XCTAssertFalse(try XCTUnwrap(disabledScene.hitRegions.first { $0.id == Proof.hitID(skin, .level) }).isEnabled)
+            }
+
+            // Narrow RTL CRT header (140 pt width) keeps ACTIVE and CRT·P31 separated with a positive gap
+            try reset()
+            proof.scrollY.snapTo(0)
+            _ = draw(width: 140, height: 700, isRTL: true)
+            proof.scrollY.snapTo(proof.scrollY.maxOffset)
+            let narrowRTL = draw(width: 140, height: 700, isRTL: true)
+            let crtTopHit = try XCTUnwrap(narrowRTL.hitRegions.first { $0.id == Proof.hitID(.crt, .reverb) }).rectPt
+            let crtHeaderBand = CGRect(x: 0, y: crtTopHit.minY - 92, width: 140, height: 22)
+            let headerGlyphs = narrowRTL.layerGlyphs.joined().joined()
+                .map { CGRect(x: CGFloat($0.rect.x) / 2, y: CGFloat($0.rect.y) / 2, width: CGFloat($0.rect.z) / 2, height: CGFloat($0.rect.w) / 2) }
+                .filter { crtHeaderBand.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+                .sorted { $0.midX < $1.midX }
+            XCTAssertEqual(headerGlyphs.count, "ACTIVE".count + "CRT·P31".count, "Both CRT header labels must render cleanly at 140 pt RTL")
+            let headerSplit = "ACTIVE".count
+            if headerGlyphs.count > headerSplit {
+                XCTAssertGreaterThan(headerGlyphs[headerSplit].minX - headerGlyphs[headerSplit - 1].maxX, 4, "Narrow RTL CRT header labels must stay cleanly separated")
             }
         }
     }

@@ -75,7 +75,7 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 15 | **Living Diff Viewer** | `diff-viewer` | `Sources/ZeroKitBlocks/DiffViewerBlueprint.swift` | Split/Unified code diff viewer with Mode 5 GPU analytical cubic Bezier ribbons, multi-language zero-regex syntax highlighting (`DiffSyntaxHighlighter`), draggable Liquid Glass zipper handle, and per-hunk Accept/Reject undo stack. |
 | 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 | 17 | **Wet-Ink & Foil Stamp Studio** | `stamp-studio` | `Sources/ZeroKitBlocks/StampStudioBlueprint.swift` | Custom Metal `ShaderEffect` stamp book with 6 Apple-inspired commemorative stamps, wet-ink capillary bleed & drying gloss, Washi/Obsidian paper stocks, and gyro-reactive Champagne, Rose Gold, Silver & Holo Prism foil shimmer. |
-| 18 | **Behaviors & Skins Proof** | `behaviors-proof` | `Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift` | One toggle, slider, choice group and list driving three synchronized skins (native Liquid Glass, Swiss editorial, studio hardware) with 20/12/28 pt thumbs, Escape rollback, roving focus and typeahead. |
+| 18 | **Behaviors & Skins Proof** | `behaviors-proof` | `Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift` | One toggle, slider, choice group and list driving four live-reactive Metal skins (native Liquid Glass, Swiss editorial, studio rack hardware, phosphor CRT oscilloscope) with 20/12/28/16 pt thumbs, Escape rollback, roving focus and typeahead. |
 
 ## Streaming Utilities
 
