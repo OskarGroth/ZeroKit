@@ -942,9 +942,9 @@ public final class LargeEditorTextInputBridge: ZeroKitTextInputDelegate {
             return NSPasteboard.general.string(forType: .string)?.isEmpty == false
         case #selector(NSText.selectAll(_:)):
             return editor.buffer.utf16Length > 0
-        case #selector(ZeroKitCanvasView.undo(_:)):
+        case #selector(ZeroKitCanvasView.undo(_:)), #selector(UndoManager.undo):
             return editor.buffer.canUndo
-        case #selector(ZeroKitCanvasView.redo(_:)):
+        case #selector(ZeroKitCanvasView.redo(_:)), #selector(UndoManager.redo):
             return editor.buffer.canRedo
         default:
             return false
@@ -971,9 +971,9 @@ public final class LargeEditorTextInputBridge: ZeroKitTextInputDelegate {
         case #selector(NSText.selectAll(_:)):
             editor.selectAll()
             return true
-        case #selector(ZeroKitCanvasView.undo(_:)):
+        case #selector(ZeroKitCanvasView.undo(_:)), #selector(UndoManager.undo):
             return editor.undo()
-        case #selector(ZeroKitCanvasView.redo(_:)):
+        case #selector(ZeroKitCanvasView.redo(_:)), #selector(UndoManager.redo):
             return editor.redo()
         default:
             return false

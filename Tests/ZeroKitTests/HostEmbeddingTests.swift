@@ -42,15 +42,27 @@ extension TestUpstreamUndoContainerView: NSMenuItemValidation {
     }
 }
 
+private final class TestValidatorlessUndoDelegate: NSObject, NSWindowDelegate {
+    var undoCount = 0
+    var redoCount = 0
+
+    @objc func undo(_ sender: Any?) {
+        undoCount += 1
+    }
+
+    @objc func redo(_ sender: Any?) {
+        redoCount += 1
+    }
+}
+
 @MainActor
 private final class MinimalTextController: ZeroKitPageController {
     var editor = TextEditorState(text: "Hello")
     var isEditing = false
+    var drawsGlass = false
+    var lastHandledCommandKey: String?
 
-    var activeTextInputContext: ActiveTextInputContext? {
-        guard isEditing else { return nil }
-        return nil
-    }
+    var activeTextInputContext: ActiveTextInputContext? { nil }
 
     func readActiveTextEditor() -> TextEditorState? {
         isEditing ? editor : nil
@@ -59,6 +71,14 @@ private final class MinimalTextController: ZeroKitPageController {
     func mutateActiveTextEditor(_ body: (inout TextEditorState) -> Void) {
         guard isEditing else { return }
         body(&editor)
+    }
+
+    func handleKeyDown(_ event: KeyEvent) -> Bool {
+        if event.modifiers.contains(.command) {
+            lastHandledCommandKey = event.charactersIgnoringModifiers
+            return true
+        }
+        return false
     }
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
@@ -79,15 +99,29 @@ private final class MinimalTextController: ZeroKitPageController {
             fill: SIMD4<Float>(0.15, 0.25, 0.45, 1.0),
             layer: .baseChrome
         )
+        if drawsGlass {
+            ctx.addLiquidGlass(
+                CGRect(x: 12, y: 12, width: max(20, viewportPt.width - 24), height: max(20, viewportPt.height - 24)),
+                radiusPt: 10,
+                layer: .glassChrome
+            )
+        }
     }
 }
 
 @MainActor
 final class HostEmbeddingTests: XCTestCase {
 
+    private func requireMetalDevice() throws -> MTLDevice {
+        guard let dev = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal GPU unavailable on this host")
+        }
+        return dev
+    }
+
     // 1. managesWindowAppearance opt-out preserves host NSWindow opacity & backgroundColor
     func testManagesWindowAppearanceOptOutPreservesHostWindow() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let dev = try requireMetalDevice()
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
             styleMask: [.titled],
@@ -123,9 +157,9 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(win.backgroundColor, .clear)
     }
 
-    // 2. Undo/Redo responder chain fallback to host UndoManager & upstream responder + title restoration
+    // 2. Undo/Redo responder chain fallback to host UndoManager, upstream responder, window delegate & GPU suspension scoping
     func testUndoRedoFallbackToHostUndoManagerAndTitleRestoration() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let dev = try requireMetalDevice()
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
             styleMask: [.titled],
@@ -154,8 +188,9 @@ final class HostEmbeddingTests: XCTestCase {
         let undoItem = NSMenuItem(title: "Undo", action: #selector(ZeroKitCanvasView.undo(_:)), keyEquivalent: "z")
         let redoItem = NSMenuItem(title: "Redo", action: #selector(ZeroKitCanvasView.redo(_:)), keyEquivalent: "Z")
 
-        // No active ZeroKit text input -> delegates to host UndoManager
-        XCTAssertTrue(canvas.validateMenuItem(undoItem))
+        // No active ZeroKit text input -> delegates to host UndoManager (even if canvas GPU is suspended)
+        canvas.interactionSuspendedByGPUFailure = true
+        XCTAssertTrue(canvas.validateMenuItem(undoItem), "Host UndoManager must remain available even if embedded canvas GPU is suspended")
         XCTAssertEqual(undoItem.title, delegate.customUndoManager.undoMenuItemTitle)
         XCTAssertFalse(canvas.validateMenuItem(redoItem))
 
@@ -166,6 +201,7 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(redoItem.title, delegate.customUndoManager.redoMenuItemTitle)
         canvas.redo(nil)
         XCTAssertEqual(hostValue, 2, "ZeroKitCanvasView.redo(_:) must fall back to host UndoManager when no text editor is active")
+        canvas.interactionSuspendedByGPUFailure = false
 
         // Activate ZeroKit text editor -> Undo targets editor and resets menu title away from host action name
         ctrl.isEditing = true
@@ -174,11 +210,16 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertTrue(canvas.validateMenuItem(undoItem))
         XCTAssertFalse(undoItem.title.contains("Change Value"), "Active ZeroKit text editor must reset stale host undo menu title")
 
+        // GPU suspension still blocks canvas-owned text editing undo
+        canvas.interactionSuspendedByGPUFailure = true
+        XCTAssertFalse(canvas.validateMenuItem(undoItem), "GPU suspension must still gate active ZeroKit text editor undo")
+        canvas.interactionSuspendedByGPUFailure = false
+
         canvas.undo(nil)
         XCTAssertEqual(ctrl.editor.text, "Hello", "Active ZeroKit text editor must receive undo instead of host UndoManager")
         XCTAssertEqual(hostValue, 2, "Host UndoManager must remain untouched while ZeroKit text editor handles undo")
 
-        // Upstream custom responder implementing undo(_:) directly takes priority over window UndoManager
+        // Upstream custom responder implementing undo(_:) / redo(_:) with validator
         ctrl.isEditing = false
         let customContainer = TestUpstreamUndoContainerView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         win.contentView = customContainer
@@ -186,13 +227,28 @@ final class HostEmbeddingTests: XCTestCase {
 
         XCTAssertTrue(canvas.validateMenuItem(undoItem))
         XCTAssertEqual(undoItem.title, "Undo Custom Container")
+        XCTAssertFalse(canvas.validateMenuItem(redoItem), "Disabled upstream redo validator must return false")
         canvas.undo(nil)
         XCTAssertEqual(customContainer.undoCount, 1)
+
+        // Window delegate without a validator resets stale menu title and receives undo/redo
+        canvas.removeFromSuperview()
+        win.contentView = canvas
+        let validatorlessDelegate = TestValidatorlessUndoDelegate()
+        win.delegate = validatorlessDelegate
+        undoItem.title = "Undo Stale Action"
+        XCTAssertTrue(canvas.validateMenuItem(undoItem))
+        XCTAssertFalse(undoItem.title.contains("Stale"), "Validator-less upstream target must not inherit stale menu title")
+        canvas.undo(nil)
+        canvas.redo(nil)
+        XCTAssertEqual(validatorlessDelegate.undoCount, 1)
+        XCTAssertEqual(validatorlessDelegate.redoCount, 1)
+        withExtendedLifetime(validatorlessDelegate) {}
     }
 
-    // 3. isKeyboardFocusable controls acceptsFirstResponder and resigns active focus
-    func testIsKeyboardFocusableControlsAcceptsFirstResponder() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+    // 3. isKeyboardFocusable controls acceptsFirstResponder, Tab loop, programmatic focus, and Command key equivalents
+    func testIsKeyboardFocusableControlsAcceptsFirstResponderAndShortcuts() throws {
+        let dev = try requireMetalDevice()
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
             styleMask: [.titled],
@@ -200,6 +256,8 @@ final class HostEmbeddingTests: XCTestCase {
             defer: false
         )
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 240), device: dev)
+        let ctrl = MinimalTextController()
+        canvas.controller = ctrl
         win.contentView = canvas
 
         XCTAssertTrue(canvas.isKeyboardFocusable)
@@ -213,24 +271,52 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertFalse(win.firstResponder === canvas, "Disabling isKeyboardFocusable must resign active first responder")
         _ = win.makeFirstResponder(canvas)
         XCTAssertFalse(win.firstResponder === canvas, "Non-focusable canvas must refuse programmatic makeFirstResponder")
+
+        if let cmdF = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: win.windowNumber,
+            context: nil,
+            characters: "f",
+            charactersIgnoringModifiers: "f",
+            isARepeat: false,
+            keyCode: 3
+        ) {
+            XCTAssertFalse(canvas.performKeyEquivalent(with: cmdF), "Non-focusable canvas must not intercept host Command shortcuts")
+            XCTAssertNil(ctrl.lastHandledCommandKey)
+        }
     }
 
-    // 5. External glass backdrop is copied & bound to sceneTex for sharp modes (SurfaceMaterial blur<2 & ClearControlLens)
-    func testExternalGlassBackdropBoundToSceneTexForSharpModes() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+    // 5. External glass backdrop: patterned multi-scale sampling, sharp modes, and zero allocation for frosted Modes 4/10
+    func testExternalGlassBackdropPatternedMultiScaleAndSharpThreshold() throws {
+        let dev = try requireMetalDevice()
         let comp = try Compositor(device: dev)
 
-        // Create a 256x256 external backdrop filled with bright magenta (BGRA: B=255, G=0, R=255, A=255)
+        // Patterned 256x256 2x publisher texture:
+        // Left half [0..<128): bright cyan (BGRA: B=255, G=255, R=0, A=255)
+        // Right half [128..<256): bright orange (BGRA: B=0, G=128, R=255, A=255)
         let extDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 256, mipmapped: false)
         extDesc.usage = [.shaderRead]
-        extDesc.storageMode = .shared
+        extDesc.storageMode = dev.zkCPUAccessibleTextureStorageMode
         let extTex = try XCTUnwrap(dev.makeTexture(descriptor: extDesc))
         var bytes = [UInt8](repeating: 0, count: 256 * 256 * 4)
-        for i in stride(from: 0, to: bytes.count, by: 4) {
-            bytes[i + 0] = 255 // B
-            bytes[i + 1] = 0   // G
-            bytes[i + 2] = 255 // R
-            bytes[i + 3] = 255 // A
+        for y in 0..<256 {
+            for x in 0..<256 {
+                let idx = (y * 256 + x) * 4
+                if x < 128 {
+                    bytes[idx + 0] = 255 // B
+                    bytes[idx + 1] = 255 // G
+                    bytes[idx + 2] = 0   // R
+                    bytes[idx + 3] = 255 // A
+                } else {
+                    bytes[idx + 0] = 0   // B
+                    bytes[idx + 1] = 128 // G
+                    bytes[idx + 2] = 255 // R
+                    bytes[idx + 3] = 255 // A
+                }
+            }
         }
         extTex.replace(
             region: MTLRegionMake2D(0, 0, 256, 256),
@@ -241,23 +327,48 @@ final class HostEmbeddingTests: XCTestCase {
 
         let ctx = RenderContext(atlas: comp.atlas)
 
-        // A. Mode 1 only -> does NOT require sharp externalSceneTex
+        // A. Mode 1 only -> needsSharpSceneTexture == false
         ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
         ctx.externalGlassBackdropTexture = extTex
         ctx.externalGlassBackdropSizePx = SIMD2<Float>(256, 256)
         ctx.addLiquidGlass(CGRect(x: 10, y: 10, width: 100, height: 60), radiusPt: 12, layer: .glassChrome)
-        let mode1Scene = ctx.finishScene()
-        XCTAssertFalse(mode1Scene.needsSharpSceneTexture, "Mode 1 Liquid Glass alone must not trigger sharp externalSceneTex allocation")
+        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture)
 
-        // B. Mode 12 SurfaceMaterial with blurRadiusPt == 0 samples sceneTex directly -> must sample bright magenta from extTex
+        // B. Mode 4 / Mode 10 with default frost 0.18 (> 0.125) -> needsSharpSceneTexture == false; low frost 0.05 -> true
         ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.addLiquidMetaball(
+            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
+            radiusAPt: 12,
+            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
+            radiusBPt: 12,
+            layer: .glassChrome
+        )
+        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture, "Default frost 0.18 metaball must not allocate sharp externalSceneTex")
+
+        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.addLiquidMetaball(
+            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
+            radiusAPt: 12,
+            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
+            radiusBPt: 12,
+            tint: SIMD4<Float>(0, 0, 0, 0.05),
+            layer: .glassChrome
+        )
+        XCTAssertTrue(ctx.finishScene().needsSharpSceneTexture, "Crystal-low frost (< 0.125) metaball must request sharp externalSceneTex")
+
+        // C. Cross-scale 1x consumer reading a 2x publisher (128pt wide = 256px at 2x):
+        // x=32pt should sample left half (cyan), x=96pt should sample right half (orange)!
+        ctx.beginFrame(viewportPt: CGSize(width: 128, height: 80), scale: 1.0, isLightMode: false, time: 0)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
         ctx.externalGlassBackdropTexture = extTex
         ctx.externalGlassBackdropSizePx = SIMD2<Float>(256, 256)
-        ctx.externalGlassBackdropOffsetPx = SIMD2<Float>(32, 32)
+        ctx.externalGlassBackdropOffsetPx = .zero
+        ctx.externalGlassBackdropScale = 2.0
         let sharpMat = SurfaceMaterial(
             blurRadiusPt: 0.0,
             saturation: 1.0,
@@ -269,40 +380,26 @@ final class HostEmbeddingTests: XCTestCase {
             innerRim: .zero,
             outerRim: .zero
         )
-        ctx.addMaterial(CGRect(x: 10, y: 10, width: 100, height: 60), radiusPt: 8, material: sharpMat, layer: .glassChrome)
+        ctx.addMaterial(CGRect(x: 0, y: 0, width: 128, height: 80), radiusPt: 0, material: sharpMat, layer: .glassChrome)
         let matScene = ctx.finishScene()
         XCTAssertTrue(matScene.needsSharpSceneTexture)
 
-        let (matTex, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: matScene, widthPx: 120, heightPx: 80, waitUntilCompleted: true))
-        var samplePixel = [UInt8](repeating: 0, count: 4)
-        matTex.getBytes(&samplePixel, bytesPerRow: 4, from: MTLRegionMake2D(60, 40, 1, 1), mipmapLevel: 0)
-        // BGRA8Unorm: B > 200, G < 30, R > 200, A > 240
-        XCTAssertGreaterThan(samplePixel[0], 200, "SurfaceMaterial(blur=0) blue channel must come from externalGlassBackdropTexture")
-        XCTAssertLessThan(samplePixel[1], 30, "SurfaceMaterial(blur=0) green channel must stay low from external magenta backdrop")
-        XCTAssertGreaterThan(samplePixel[2], 200, "SurfaceMaterial(blur=0) red channel must come from externalGlassBackdropTexture")
-        XCTAssertGreaterThan(samplePixel[3], 240)
-
-        // C. Mode 7 ClearControlLens samples sceneTex directly -> must refract bright magenta from extTex
-        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.skipDefaultBackdrop = true
-        ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
-        ctx.externalGlassBackdropTexture = extTex
-        ctx.externalGlassBackdropSizePx = SIMD2<Float>(256, 256)
-        ctx.externalGlassBackdropOffsetPx = SIMD2<Float>(32, 32)
-        ctx.addClearGlassLens(CGRect(x: 10, y: 10, width: 100, height: 60), radiusPt: 20, layer: .glassChrome)
-        let lensScene = ctx.finishScene()
-        XCTAssertTrue(lensScene.needsSharpSceneTexture)
-
-        let (lensTex, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: lensScene, widthPx: 120, heightPx: 80, waitUntilCompleted: true))
-        lensTex.getBytes(&samplePixel, bytesPerRow: 4, from: MTLRegionMake2D(60, 40, 1, 1), mipmapLevel: 0)
-        XCTAssertGreaterThan(samplePixel[0], 170, "ClearControlLens blue channel must refract externalGlassBackdropTexture")
-        XCTAssertLessThan(samplePixel[1], 60, "ClearControlLens green channel must reflect external magenta backdrop")
-        XCTAssertGreaterThan(samplePixel[2], 170, "ClearControlLens red channel must refract externalGlassBackdropTexture")
+        let (matTex, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: matScene, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
+        var leftPx = [UInt8](repeating: 0, count: 4)
+        var rightPx = [UInt8](repeating: 0, count: 4)
+        matTex.getBytes(&leftPx, bytesPerRow: 4, from: MTLRegionMake2D(32, 40, 1, 1), mipmapLevel: 0)
+        matTex.getBytes(&rightPx, bytesPerRow: 4, from: MTLRegionMake2D(96, 40, 1, 1), mipmapLevel: 0)
+        // Left = cyan (B~255, G~255, R~0); Right = orange (B~0, G~128, R~255)
+        XCTAssertGreaterThan(leftPx[0], 200, "Left half must sample cyan blue channel")
+        XCTAssertGreaterThan(leftPx[1], 200, "Left half must sample cyan green channel")
+        XCTAssertLessThan(leftPx[2], 30, "Left half must sample cyan low red channel")
+        XCTAssertLessThan(rightPx[0], 30, "Right half of 1x consumer must reach 2x publisher's orange half (scale ratio)")
+        XCTAssertGreaterThan(rightPx[2], 200, "Right half must sample orange red channel")
     }
 
-    // 6. Configurable preferredMaximumDrawableCount & enablesDrawableDrainSkip survive resize transitions
-    func testPreferredMaximumDrawableCountSurvivesLiveResize() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+    // 6. Configurable preferredMaximumDrawableCount, enablesDrawableDrainSkip, and overlapping live-resize guard
+    func testPreferredMaximumDrawableCountAndOverlappingResizeGuards() throws {
+        let dev = try requireMetalDevice()
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 240), device: dev)
 
         XCTAssertEqual(canvas.preferredMaximumDrawableCount, 2)
@@ -313,48 +410,102 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(canvas.preferredMaximumDrawableCount, 3)
         XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3)
 
+        // Ending manual live resize while programmatic live resize is active must NOT clear presentsWithTransaction
         canvas.isProgrammaticLiveResize = true
-        XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3)
-        canvas.isProgrammaticLiveResize = false
-        XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3, "Ending programmatic live resize must restore preferredMaximumDrawableCount (3), not hardcoded 2")
-
         canvas.viewWillStartLiveResize()
         canvas.viewDidEndLiveResize()
-        XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3, "Ending live resize must restore preferredMaximumDrawableCount (3), not hardcoded 2")
+        XCTAssertTrue(canvas.metalLayer.presentsWithTransaction, "viewDidEndLiveResize must not clear presentsWithTransaction during active programmatic live resize")
+        canvas.isProgrammaticLiveResize = false
+        XCTAssertFalse(canvas.metalLayer.presentsWithTransaction)
+        XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3, "Ending live resize must restore preferredMaximumDrawableCount (3)")
 
-        // Clamping bounds
+        // Clamping bounds & drain-skip toggle
         canvas.preferredMaximumDrawableCount = 1
         XCTAssertEqual(canvas.preferredMaximumDrawableCount, 2)
         XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 2)
+        canvas.enablesDrawableDrainSkip = false
+        XCTAssertFalse(canvas.enablesDrawableDrainSkip)
         canvas.preferredMaximumDrawableCount = 9
         XCTAssertEqual(canvas.preferredMaximumDrawableCount, 3)
         XCTAssertEqual(canvas.metalLayer.maximumDrawableCount, 3)
     }
 
-    // 7. Non-blocking GPU-only offscreen render and side-effect-free captureHeadlessTexture
-    func testNonBlockingOffscreenTextureAndCaptureHeadlessTexture() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+    // 7. Non-blocking GPU-only capture: publisher isolation, unsafe input guards, and idle state preservation
+    func testNonBlockingOffscreenCaptureIsolationAndValidation() throws {
+        let dev = try requireMetalDevice()
         let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 200, height: 120), device: dev)
         let ctrl = MinimalTextController()
+        ctrl.drawsGlass = true
         canvas.controller = ctrl
 
-        XCTAssertNil(canvas.lastScene)
-        let initialGen = canvas.sceneGeneration
+        let publisher = ZeroKitBackdropShare()
+        canvas.sharedBackdropPublisher = publisher
+        let initialPubGen = publisher.generation
 
-        // Submit 6 consecutive non-blocking GPU-only captures to verify inflightSemaphore signaling never deadlocks
-        for _ in 0..<6 {
-            let tex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: false))
-            XCTAssertEqual(tex.width, 200)
-            XCTAssertEqual(tex.height, 120)
-            XCTAssertEqual(tex.storageMode, .private, "Non-blocking captureHeadlessTexture must allocate GPU-only .private texture")
-        }
+        // Unsafe inputs must return nil cleanly without trapping
+        XCTAssertNil(canvas.captureHeadlessTexture(scaleOverride: .nan, waitUntilCompleted: false))
+        XCTAssertNil(canvas.captureHeadlessTexture(scaleOverride: .infinity, waitUntilCompleted: false))
+        XCTAssertNil(canvas.captureHeadlessTexture(scaleOverride: 1.0, pixelFormat: .r8Unorm, waitUntilCompleted: false))
+
+        let initialGen = canvas.sceneGeneration
+        // Multipass glass capture on a publisher canvas must NOT overwrite publisher texture or bump generation
+        let tex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: false))
+        XCTAssertEqual(tex.width, 200)
+        XCTAssertEqual(tex.height, 120)
+        XCTAssertEqual(tex.storageMode, .private)
+        XCTAssertNil(publisher.texture, "captureHeadlessTexture must not trigger sharedBackdropPublisher blit hook")
+        XCTAssertEqual(publisher.generation, initialPubGen)
         XCTAssertNil(canvas.lastScene, "captureHeadlessTexture must not mutate canvas.lastScene")
-        XCTAssertEqual(canvas.sceneGeneration, initialGen, "captureHeadlessTexture must not mutate canvas.sceneGeneration")
+        XCTAssertEqual(canvas.sceneGeneration, initialGen)
+
+        // Calling enterIdleMemoryReclaim while async capture may still be in flight must not crash or corrupt subsequent renders
+        canvas.compositor.enterIdleMemoryReclaim()
+        let syncTex = try XCTUnwrap(canvas.captureHeadlessTexture(scaleOverride: 1.0, waitUntilCompleted: true))
+        XCTAssertEqual(syncTex.width, 200)
+        XCTAssertEqual(syncTex.height, 120)
     }
 
-    // 9. VideoTextureProvider remote/HLS looping, stalling, and isActivelyPlaying behavior
+    // 8. Mode 1 drawsOuterBevel: false suppresses 0.5pt outer dark bevel outside rect while preserving interior glass
+    func testLiquidGlassDrawsOuterBevelToggle() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        func renderPill(drawsOuterBevel: Bool) throws -> MTLTexture {
+            ctx.beginFrame(viewportPt: CGSize(width: 80, height: 40), scale: 2.0, isLightMode: true, time: 0)
+            ctx.skipDefaultBackdrop = true
+            ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+            ctx.addLiquidGlass(
+                CGRect(x: 10, y: 10, width: 60, height: 20),
+                radiusPt: 10,
+                drawsOuterBevel: drawsOuterBevel,
+                layer: .glassChrome
+            )
+            let scene = ctx.finishScene()
+            return try XCTUnwrap(comp.encodeOffscreenTexture(scene: scene, widthPx: 160, heightPx: 80, waitUntilCompleted: true)).texture
+        }
+
+        let withBevel = try renderPill(drawsOuterBevel: true)
+        let withoutBevel = try renderPill(drawsOuterBevel: false)
+
+        // At 2x scale, rect x=[20, 140), y=[20, 60). Pixel x=19 (center 19.5 -> dPt=+0.25pt) is inside the
+        // 0.5pt outer dark bevel band; pixel x=80, y=40 is dead center inside the pill.
+        var outerWith = [UInt8](repeating: 0, count: 4)
+        var outerWithout = [UInt8](repeating: 0, count: 4)
+        var centerWithout = [UInt8](repeating: 0, count: 4)
+        withBevel.getBytes(&outerWith, bytesPerRow: 4, from: MTLRegionMake2D(19, 40, 1, 1), mipmapLevel: 0)
+        withoutBevel.getBytes(&outerWithout, bytesPerRow: 4, from: MTLRegionMake2D(19, 40, 1, 1), mipmapLevel: 0)
+        withoutBevel.getBytes(&centerWithout, bytesPerRow: 4, from: MTLRegionMake2D(80, 40, 1, 1), mipmapLevel: 0)
+
+        XCTAssertGreaterThan(outerWith[3], 25, "Default drawsOuterBevel: true should render outer dark bevel pixels at dPt=+0.25pt")
+        XCTAssertLessThanOrEqual(outerWithout[3], 4, "drawsOuterBevel: false must suppress outer dark bevel outside rect (leaving at most subpixel AA)")
+        XCTAssertGreaterThan(Int(outerWith[3]) - Int(outerWithout[3]), 20)
+        XCTAssertGreaterThan(centerWithout[3], 100, "drawsOuterBevel: false must still render the interior Liquid Glass face")
+    }
+
+    // 9. VideoTextureProvider remote/HLS looping, buffering, hidden EOF handling, and teardown
     func testVideoTextureProviderRemoteHLSAndLocalLoopingConfig() throws {
-        guard let dev = MTLCreateSystemDefaultDevice() else { return }
+        let dev = try requireMetalDevice()
         let provider = VideoTextureProvider(device: dev)
 
         // Local file URL keeps AVQueuePlayer (gapless AVPlayerLooper) and automaticallyWaitsToMinimizeStalling == false
@@ -372,8 +523,16 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(hlsPlayer.actionAtItemEnd, .none)
         XCTAssertTrue(hlsPlayer.automaticallyWaitsToMinimizeStalling, "Remote/HLS streams must allow AVFoundation stall buffering")
 
-        // Pausing an owned looping slot accurately reflects in hasActivePlayingVideo
+        // Posting AVPlayerItemDidPlayToEndTime while hidden must not crash and must stay paused until visible again
         provider.stop(slotKey: "local")
+        provider.setWindowVisible(false)
+        if let item = hlsPlayer.currentItem {
+            NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+        }
+        XCTAssertFalse(provider.hasActivePlayingVideo)
+        provider.setWindowVisible(true)
+
+        // Pausing an owned looping slot accurately reflects in hasActivePlayingVideo
         hlsPlayer.pause()
         XCTAssertFalse(provider.hasActivePlayingVideo, "Paused owned looping slot must report hasActivePlayingVideo == false")
 

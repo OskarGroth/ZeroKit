@@ -36,14 +36,18 @@ Run these inside your worktree before pushing:
 
 ## 3. Pull Requests & Landing on `main`
 
-- **All changes land via Pull Request** (`gh pr create --base main --head wt/<topic>`). Direct pushes and force-pushes to `main` remain blocked.
-- **Local Mac Studio verification is the merge gate (non-blocking GitHub CI):**
+- **All changes happen on dedicated worktree branches and land via Pull Request** (`gh pr create --base main --head wt/<topic>`). Direct pushes and force-pushes to `main` remain blocked.
+- **Mandatory Blind Astra Merge Gate (Hard Requirement):**
+  - **Every PR must pass an independent, blind, read-only Codex Astra (`gpt-6.3-astra`, `model_reasoning_effort="high"`, `-s read-only`) review returning `Verdict: Approved` before it may be merged to `main`.**
+  - Run Astra against the exact PR diff / branch head (never feed Astra leading conclusions). If Astra returns `Verdict: Changes Required`, fix all `P0`/`P1` and valid `P2` findings on the PR branch, re-run all Section 2 verification gates, and re-run a blind Pass-2 Astra audit until `Verdict: Approved`.
+  - Include both the local verification results and the Astra `Verdict: Approved` summary in the PR description / comment before merging.
+- **Local Mac Studio verification is the build/test gate (non-blocking GitHub CI):**
   - GitHub's hosted `macos-26` runners are frequently queued for 15+ minutes and lack a real Metal GPU, so GitHub Actions CI runs **asynchronously** as a clean-machine / `x86_64` safety net rather than blocking day-to-day PR merges.
-  - Before merging any code PR, all Section 2 local verification gates (`swift test` with live Metal GPU, `./Scripts/build-ios-sim.sh --no-launch` when applicable, `swift run zerokit doctor`, and independent code review) **must pass with 0 failures**.
+  - Before merging any code PR, all Section 2 local verification gates (`swift run zerokit lint`, `swift test` with live Metal GPU, `./Scripts/build-ios-sim.sh --no-launch` when applicable, `swift run zerokit doctor`) **and** the mandatory blind Codex Astra `Verdict: Approved` review **must pass**.
 - **Standard / additive PRs (bug fixes, tests, internal perf, new components/blocks, docs):**
-  - Open the PR with a brief summary + local verification results, then squash-merge (`gh pr merge --squash --delete-branch`) once local gates pass — no need to wait on GitHub's `macos-26` runner queue.
+  - Open the PR with a brief summary + local verification results + Astra `Verdict: Approved`, then squash-merge (`gh pr merge --squash --delete-branch`) — no need to wait on GitHub's `macos-26` runner queue.
   - If async CI on `main` ever reports a red check (e.g. `x86_64` or clean-checkout issue), treat fixing it as immediate top priority.
-- **Human-gated PRs (wait for explicit user approval before merging):**
+- **Human-gated PRs (wait for explicit user approval before merging, in addition to Astra approval):**
   - Breaking public API changes in `ZeroKitCore`, `ZeroKitMac`, or `ZeroKitIOS`
   - Major architectural changes or dependency additions
   - Release / version-bump / `CHANGELOG.md` PRs (ensure GitHub CI is green on `main` before tagging a release)

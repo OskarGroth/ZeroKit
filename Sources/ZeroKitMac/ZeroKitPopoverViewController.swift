@@ -17,8 +17,22 @@ open class ZeroKitPopoverViewController: NSViewController {
     public let pageController: any ZeroKitPageController
     public private(set) var canvasView: ZeroKitCanvasView?
 
-    /// When `true` (default), promotes `canvasView` to first responder in `viewDidAppear()`.
+    /// When `true` (default), promotes `canvasView` to first responder in `viewDidAppear()` if `isKeyboardFocusable` is `true`.
     public var autoBecomeFirstResponder: Bool = true
+
+    /// Controls whether the hosted `ZeroKitCanvasView` updates its owning window's opacity/background (defaults to `true` for standalone popovers).
+    public var managesWindowAppearance: Bool = true {
+        didSet {
+            canvasView?.managesWindowAppearance = managesWindowAppearance
+        }
+    }
+
+    /// Controls whether the hosted `ZeroKitCanvasView` accepts first responder / Tab focus (defaults to `true`).
+    public var isKeyboardFocusable: Bool = true {
+        didSet {
+            canvasView?.isKeyboardFocusable = isKeyboardFocusable
+        }
+    }
 
     /// Behind-window translucency mode applied to the hosted `ZeroKitCanvasView` (defaults to `.transparentOverlay`).
     public var behindWindowMode: ZeroKitBehindWindowMode
@@ -102,6 +116,8 @@ open class ZeroKitPopoverViewController: NSViewController {
             self.view = fallback
             return
         }
+        cv.managesWindowAppearance = managesWindowAppearance
+        cv.isKeyboardFocusable = isKeyboardFocusable
         cv.behindWindowMode = behindWindowMode
         cv.frame = frame
         cv.autoresizingMask = [.width, .height]
@@ -140,7 +156,7 @@ open class ZeroKitPopoverViewController: NSViewController {
     open override func viewDidAppear() {
         super.viewDidAppear()
         if let cv = canvasView {
-            if autoBecomeFirstResponder {
+            if autoBecomeFirstResponder && cv.isKeyboardFocusable {
                 view.window?.makeFirstResponder(cv)
             }
             cv.requestRender(immediateWake: true)

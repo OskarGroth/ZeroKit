@@ -8,15 +8,21 @@ import ZeroKitCore
 public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
     public let controller: ZeroKitPageController
     public var isLightMode: Bool
+    public var managesWindowAppearance: Bool
+    public var isKeyboardFocusable: Bool
     public var onCanvasReady: ((ZeroKitCanvasView) -> Void)?
 
     public init(
         controller: ZeroKitPageController,
         isLightMode: Bool = false,
+        managesWindowAppearance: Bool = false,
+        isKeyboardFocusable: Bool = true,
         onCanvasReady: ((ZeroKitCanvasView) -> Void)? = nil
     ) {
         self.controller = controller
         self.isLightMode = isLightMode
+        self.managesWindowAppearance = managesWindowAppearance
+        self.isKeyboardFocusable = isKeyboardFocusable
         self.onCanvasReady = onCanvasReady
     }
 
@@ -24,7 +30,8 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
         do {
             let view = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
             // Embedded SwiftUI views should not mutate the hosting SwiftUI NSWindow by default.
-            view.managesWindowAppearance = false
+            view.managesWindowAppearance = managesWindowAppearance
+            view.isKeyboardFocusable = isKeyboardFocusable
             view.controller = controller
             view.isLightMode = isLightMode
             onCanvasReady?(view)
@@ -41,6 +48,12 @@ public struct ZeroKitCanvasRepresentable: NSViewRepresentable {
         guard let canvas = nsView as? ZeroKitCanvasView else { return }
         if canvas.controller !== controller {
             canvas.controller = controller
+        }
+        if canvas.managesWindowAppearance != managesWindowAppearance {
+            canvas.managesWindowAppearance = managesWindowAppearance
+        }
+        if canvas.isKeyboardFocusable != isKeyboardFocusable {
+            canvas.isKeyboardFocusable = isKeyboardFocusable
         }
         canvas.isLightMode = isLightMode
         canvas.requestRender()

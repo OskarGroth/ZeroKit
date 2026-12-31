@@ -80,6 +80,9 @@ public final class Compositor {
         }
     }
     private var lastObservedAtlasUploadCount: Int = 0
+    private var activeInFlightSubmissions: Int = 0
+    private var pendingIdleReclaim: Bool = false
+    private var idleReclaimGeneration: UInt64 = 0
 
     // 256px-bucketed offscreen targets: crisp sceneTex + 6-level rgba16Float 13-tap variable-blur mip pyramid
     private var bucketSizePx: (Int, Int) = (0, 0)
@@ -226,10 +229,13 @@ public final class Compositor {
         )
         blit.endEncoding()
         let resPool = resources
-        cmdBuf.addCompletedHandler { cb in
+        beginInFlightSubmission()
+        cmdBuf.addCompletedHandler { [weak self] cb in
             resPool.clearCommittedCommandBuffer(cb)
+            self?.endInFlightSubmission()
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
+            endInFlightSubmission()
             return nil
         }
         cmdBuf.waitUntilScheduled()
@@ -340,13 +346,16 @@ public final class Compositor {
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
-        cmdBuf.addCompletedHandler { cb in
+        beginInFlightSubmission()
+        cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
             sem.signal()
+            self?.endInFlightSubmission()
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
             sem.signal()
+            endInFlightSubmission()
             return nil
         }
         ringSlot = (ringSlot + 1) % 3
@@ -354,11 +363,41 @@ public final class Compositor {
         return dst
     }
 
-    /// Reclaims idle GPU & allocator memory ~1.5s after display-link pause:
-    /// marks transient offscreen blur targets and glyph atlas pages `.volatile` so macOS
-    /// can reclaim VRAM under pressure without losing live state or forcing 17 MiB reallocations
-    /// on brief reading pauses, and nudges `malloc_zone_pressure_relief`.
-    public func enterIdleMemoryReclaim() {
+    private func beginInFlightSubmission() {
+        metricsLock.lock()
+        activeInFlightSubmissions += 1
+        pendingIdleReclaim = false
+        idleReclaimGeneration &+= 1
+        metricsLock.unlock()
+    }
+
+    private func endInFlightSubmission() {
+        metricsLock.lock()
+        activeInFlightSubmissions = max(0, activeInFlightSubmissions - 1)
+        let shouldRunDeferred = (activeInFlightSubmissions == 0 && pendingIdleReclaim)
+        let expectedGen = idleReclaimGeneration
+        if shouldRunDeferred {
+            pendingIdleReclaim = false
+        }
+        metricsLock.unlock()
+        if shouldRunDeferred {
+            DispatchQueue.main.async { [weak self] in
+                self?.applyDeferredIdleMemoryReclaim(expectedGeneration: expectedGen)
+            }
+        }
+    }
+
+    private func applyDeferredIdleMemoryReclaim(expectedGeneration: UInt64) {
+        metricsLock.lock()
+        guard activeInFlightSubmissions == 0, idleReclaimGeneration == expectedGeneration else {
+            metricsLock.unlock()
+            return
+        }
+        metricsLock.unlock()
+        performIdleMemoryReclaimNow()
+    }
+
+    private func performIdleMemoryReclaimNow() {
         if !offscreenTargetsVolatile {
             _ = sceneTex?.setPurgeableState(.volatile)
             _ = externalSceneTex?.setPurgeableState(.volatile)
@@ -373,10 +412,32 @@ public final class Compositor {
         }
     }
 
+    /// Reclaims idle GPU & allocator memory ~1.5s after display-link pause:
+    /// marks transient offscreen blur targets and glyph atlas pages `.volatile` so macOS
+    /// can reclaim VRAM under pressure without losing live state or forcing 17 MiB reallocations
+    /// on brief reading pauses, and nudges `malloc_zone_pressure_relief`.
+    /// Safely defers reclamation if async GPU command buffers are still in flight.
+    public func enterIdleMemoryReclaim() {
+        metricsLock.lock()
+        if activeInFlightSubmissions > 0 {
+            pendingIdleReclaim = true
+            metricsLock.unlock()
+            return
+        }
+        pendingIdleReclaim = false
+        idleReclaimGeneration &+= 1
+        metricsLock.unlock()
+        performIdleMemoryReclaimNow()
+    }
+
     /// Restores offscreen targets & atlas pages to `.nonVolatile` before encoding; automatically recovers if purged.
     /// Returns `true` when offscreen targets had been purged by the OS and were released for fresh reallocation.
     @discardableResult
     public func wakeFromIdleMemoryReclaim() -> Bool {
+        metricsLock.lock()
+        pendingIdleReclaim = false
+        idleReclaimGeneration &+= 1
+        metricsLock.unlock()
         var targetsPurged = false
         if offscreenTargetsVolatile {
             offscreenTargetsVolatile = false
@@ -565,6 +626,9 @@ public final class Compositor {
         let prevSceneTexPopulated = _sceneTexPopulatedInLastFrame
         _lastMetrics.submissionID = timingSlot.generation
         _sceneTexPopulatedInLastFrame = graph.populatedSceneTex
+        activeInFlightSubmissions += 1
+        pendingIdleReclaim = false
+        idleReclaimGeneration &+= 1
         metricsLock.unlock()
 
         cmdBuf.addCompletedHandler { [weak self] cb in
@@ -572,6 +636,7 @@ public final class Compositor {
             resPool.clearCommittedCommandBuffer(cb)
             sem.signal()
             guard let self else { return }
+            defer { self.endInFlightSubmission() }
             if cb.status == .error {
                 let err = cb.error
                 os_log(.error, "ZeroKit Compositor command buffer #%llu failed: %{public}@", timingSlot.generation, String(describing: err))
@@ -632,6 +697,7 @@ public final class Compositor {
             }
             metricsLock.unlock()
             sem.signal()
+            endInFlightSubmission()
             return PerfMetrics(
                 submissionID: prevSubmissionID,
                 cpuEncodeMs: (CACurrentMediaTime() - t0) * 1000.0,
@@ -690,8 +756,9 @@ public final class Compositor {
 
     /// Headless deterministic offscreen render returning an `MTLTexture` + GPU timing.
     /// When `waitUntilCompleted` is `true` (default), allocates CPU-accessible storage and blocks until GPU completion
-    /// (reporting exact `gpuExecMs`). When `false`, allocates a GPU-only `.private` texture, schedules the command buffer
-    /// on this compositor's FIFO `commandQueue` without blocking the CPU, and signals `inflightSemaphore` on GPU completion.
+    /// (reporting exact `gpuExecMs`). When `false`, tries an immediate non-blocking semaphore acquire before allocating
+    /// a GPU-only `.private` texture, commits without waiting, and signals `inflightSemaphore` on GPU completion.
+    /// Supported `pixelFormat` values are `.bgra8Unorm` and `.rgba16Float`.
     public func encodeOffscreenTexture(
         scene: RenderScene,
         widthPx: Int,
@@ -700,8 +767,15 @@ public final class Compositor {
         waitUntilCompleted: Bool = true
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
         guard !resources.isGPUWorkSuspended else { return nil }
+        guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
+        guard widthPx >= 1, heightPx >= 1, widthPx <= 16384, heightPx <= 16384 else { return nil }
         _ = wakeFromIdleMemoryReclaim()
         guard scene.hasRetainedGeometry, scene.atlasGeneration == atlas.generation else { return nil }
+        let waitResult = waitUntilCompleted
+            ? inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
+            : inflightSemaphore.wait(timeout: .now())
+        guard waitResult == .success else { return nil }
+
         let pxW = max(4, widthPx)
         let pxH = max(4, heightPx)
         let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -712,17 +786,31 @@ public final class Compositor {
         )
         desc.usage = [.renderTarget, .shaderRead]
         desc.storageMode = waitUntilCompleted ? device.zkCPUAccessibleTextureStorageMode : .private
-        guard let dstTex = device.makeTexture(descriptor: desc) else { return nil }
-        guard let cmdBuf = commandQueue.makeCommandBuffer() else { return nil }
-        let waitResult = inflightSemaphore.wait(timeout: .now() + .milliseconds(500))
-        guard waitResult == .success else { return nil }
-
-        let slot = ringSlot
-        sceneTexPopulatedInLastFrame = false
-        let graph = encodeFrameGraph(scene: scene, dstTex: dstTex, cmdBuf: cmdBuf, slot: slot)
-        guard graph.succeeded else {
+        guard let dstTex = device.makeTexture(descriptor: desc),
+              let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
             return nil
+        }
+
+        let slot = ringSlot
+        let graph = encodeFrameGraph(
+            scene: scene,
+            dstTex: dstTex,
+            cmdBuf: cmdBuf,
+            slot: slot,
+            suppressSceneReadyHook: true
+        )
+        guard graph.succeeded else {
+            if graph.populatedSceneTex {
+                sceneTexPopulatedInLastFrame = false
+            }
+            inflightSemaphore.signal()
+            return nil
+        }
+        // An offscreen multipass render overwrites `sceneTex` at the capture's size/scale, so invalidate
+        // `sceneTexPopulatedInLastFrame` so `snapshotSceneTexture()` cleanly falls back instead of blitting it.
+        if graph.populatedSceneTex {
+            sceneTexPopulatedInLastFrame = false
         }
         #if os(macOS)
         if waitUntilCompleted && dstTex.storageMode == .managed, let blit = cmdBuf.makeBlitCommandEncoder() {
@@ -733,21 +821,22 @@ public final class Compositor {
         let sem = inflightSemaphore
         let retainedRefs = collectRetainedRefs(scene)
         let resPool = resources
-        cmdBuf.addCompletedHandler { cb in
+        beginInFlightSubmission()
+        cmdBuf.addCompletedHandler { [weak self] cb in
             _ = retainedRefs
             resPool.clearCommittedCommandBuffer(cb)
             if !waitUntilCompleted {
                 sem.signal()
             }
+            self?.endInFlightSubmission()
         }
         guard resPool.commitCommandBufferIfActive(cmdBuf) else {
             sem.signal()
+            endInFlightSubmission()
             return nil
         }
         ringSlot = (ringSlot + 1) % 3
         if !waitUntilCompleted {
-            cmdBuf.waitUntilScheduled()
-            sceneTexPopulatedInLastFrame = graph.populatedSceneTex
             lastObservedAtlasUploadCount = atlas.uploadCount
             return (dstTex, 0.0)
         }
@@ -757,7 +846,6 @@ public final class Compositor {
         guard cmdBuf.status == .completed, cmdBuf.error == nil else {
             return nil
         }
-        sceneTexPopulatedInLastFrame = graph.populatedSceneTex
 
         let validGPU = (cmdBuf.gpuEndTime > cmdBuf.gpuStartTime)
         let gpuMs = validGPU ? (cmdBuf.gpuEndTime - cmdBuf.gpuStartTime) * 1000.0 : 0.0
@@ -1171,7 +1259,8 @@ public final class Compositor {
         scene: RenderScene,
         dstTex: MTLTexture,
         cmdBuf: MTLCommandBuffer,
-        slot: Int
+        slot: Int,
+        suppressSceneReadyHook: Bool = false
     ) -> (drawCalls: Int, blurPyramidPasses: Int, populatedSceneTex: Bool, succeeded: Bool) {
         let pxW = dstTex.width
         let pxH = dstTex.height
@@ -1390,7 +1479,7 @@ public final class Compositor {
             ))
         }
 
-        if let onSceneReady = onSceneTextureReady {
+        if !suppressSceneReadyHook, let onSceneReady = onSceneTextureReady {
             onSceneReady(cmdBuf, sTex, SIMD2<Int>(pxW, pxH))
         }
 
@@ -1407,8 +1496,12 @@ public final class Compositor {
                 let extH = max(1.0, Float(ext.height))
                 glassUVOrigin = SIMD2<Float>(scene.externalGlassBackdropOffsetPx.x / extW, scene.externalGlassBackdropOffsetPx.y / extH)
                 // `uiSurfaceVertex` multiplies `screenUV * uvScale`, so the active viewport sits in `[0..uvScale]` of `gMip`.
-                // Scaling by `bucketSize / extSize` maps `in.uv = uvScale` cleanly to `uvOrigin + (pxW/extW, pxH/extH)`.
-                glassUVScale = SIMD2<Float>(Float(sTex.width) / extW, Float(sTex.height) / extH)
+                // Incorporating the publisher-to-consumer scale ratio ensures 1× captures of 2× publishers (or vice versa)
+                // advance across the exact corresponding publisher region.
+                let scaleRatio: Float = (scene.externalGlassBackdropScale > 0.01 && scene.scale > 0.01)
+                    ? (scene.externalGlassBackdropScale / scene.scale)
+                    : 1.0
+                glassUVScale = SIMD2<Float>((Float(sTex.width) * scaleRatio) / extW, (Float(sTex.height) * scaleRatio) / extH)
                 let validW = scene.externalGlassBackdropSizePx.x > 0 ? scene.externalGlassBackdropSizePx.x : extW
                 let validH = scene.externalGlassBackdropSizePx.y > 0 ? scene.externalGlassBackdropSizePx.y : extH
                 glassSrcMaxUV = SIMD2<Float>(min(1.0, validW / extW), min(1.0, validH / extH))

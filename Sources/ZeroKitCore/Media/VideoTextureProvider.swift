@@ -70,6 +70,9 @@ public final class VideoTextureProvider: @unchecked Sendable {
         var firstFrameAt: CFAbsoluteTime?
         var isPausedByVisibility: Bool = false
         var isPausedByOffscreen: Bool = false
+        private var wantsPlayback: Bool = false
+        private var needsRewindOnResume: Bool = false
+        private var seekGeneration: UInt64 = 0
 
         var isFailed: Bool {
             if let looper, looper.status == .failed { return true }
@@ -130,19 +133,52 @@ public final class VideoTextureProvider: @unchecked Sendable {
                         queue: .main
                     ) { [weak self] _ in
                         MainActor.assumeIsolated {
-                            guard let self,
-                                  self.ownsPlayback,
-                                  !self.isPausedByVisibility,
-                                  !self.isPausedByOffscreen,
-                                  !self.isFailed else { return }
-                            self.player.seek(to: .zero) { [weak self] finished in
-                                guard finished else { return }
-                                DispatchQueue.main.async { [weak self] in
-                                    self?.play()
-                                }
-                            }
+                            self?.handleRemoteItemDidPlayToEnd()
                         }
                     }
+                }
+            }
+        }
+
+        private func isItemSeekable(_ item: AVPlayerItem?) -> Bool {
+            guard let item else { return false }
+            if !item.seekableTimeRanges.isEmpty {
+                return true
+            }
+            let duration = item.duration
+            return duration.isValid && !duration.isIndefinite && CMTimeGetSeconds(duration) > 0
+        }
+
+        private func handleRemoteItemDidPlayToEnd() {
+            guard ownsPlayback, isLooping, !isFailed else { return }
+            if isPausedByVisibility || isPausedByOffscreen {
+                needsRewindOnResume = true
+                return
+            }
+            guard wantsPlayback, player.timeControlStatus != .paused else {
+                needsRewindOnResume = true
+                return
+            }
+            guard isItemSeekable(player.currentItem) else { return }
+            rewindAndResumeIfIntended()
+        }
+
+        private func rewindAndResumeIfIntended() {
+            needsRewindOnResume = false
+            seekGeneration &+= 1
+            let expectedGen = seekGeneration
+            player.seek(to: .zero) { [weak self] finished in
+                guard finished else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.seekGeneration == expectedGen,
+                          self.ownsPlayback,
+                          self.wantsPlayback,
+                          !self.isPausedByVisibility,
+                          !self.isPausedByOffscreen,
+                          !self.isFailed,
+                          self.player.timeControlStatus != .paused else { return }
+                    self.player.play()
                 }
             }
         }
@@ -206,16 +242,48 @@ public final class VideoTextureProvider: @unchecked Sendable {
         }
 
         func play() {
-            guard ownsPlayback, !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
+            guard ownsPlayback else { return }
+            wantsPlayback = true
+            guard !isPausedByVisibility, !isPausedByOffscreen, !isFailed else { return }
+            if needsRewindOnResume {
+                needsRewindOnResume = false
+                if isItemSeekable(player.currentItem) {
+                    seekGeneration &+= 1
+                    let expectedGen = seekGeneration
+                    player.play()
+                    player.seek(to: .zero) { [weak self] finished in
+                        guard finished else { return }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self,
+                                  self.seekGeneration == expectedGen,
+                                  self.ownsPlayback,
+                                  self.wantsPlayback,
+                                  !self.isPausedByVisibility,
+                                  !self.isPausedByOffscreen,
+                                  !self.isFailed,
+                                  self.player.timeControlStatus != .paused else { return }
+                            self.player.play()
+                        }
+                    }
+                    return
+                }
+            }
             player.play()
         }
 
-        func pause() {
+        func pause(clearPlaybackIntent: Bool = true) {
             guard ownsPlayback else { return }
+            if clearPlaybackIntent {
+                wantsPlayback = false
+            }
+            seekGeneration &+= 1
             player.pause()
         }
 
         func stop() {
+            wantsPlayback = false
+            needsRewindOnResume = false
+            seekGeneration &+= 1
             if let obs = endObserver {
                 NotificationCenter.default.removeObserver(obs)
                 endObserver = nil
@@ -326,7 +394,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
     public func setSlotOffscreenPaused(_ slotKey: String, paused: Bool) {
         guard let slot = slots[slotKey], slot.isPausedByOffscreen != paused else { return }
         slot.isPausedByOffscreen = paused
-        if !paused { slot.play() } else { slot.pause() }
+        if !paused { slot.play() } else { slot.pause(clearPlaybackIntent: false) }
     }
 
     /// Returns `true` only when at least one active video slot has a newly decoded frame ready
@@ -334,7 +402,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
     @MainActor
     public func hasNewVideoFrame(at hostTime: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard isWindowVisible else { return false }
-        for slot in slots.values where slot.isActivelyPlaying || (!slot.ownsPlayback && !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed) {
+        for slot in slots.values where !slot.isPausedByVisibility && !slot.isPausedByOffscreen && !slot.isFailed && (slot.isActivelyPlaying || !slot.ownsPlayback || slot.latestY == nil) {
             guard let output = slot.activeOutput() else { continue }
             let itemTime = output.itemTime(forHostTime: hostTime)
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
@@ -357,7 +425,7 @@ public final class VideoTextureProvider: @unchecked Sendable {
         isWindowVisible = visible
         for slot in slots.values {
             slot.isPausedByVisibility = !visible
-            if visible { slot.play() } else { slot.pause() }
+            if visible { slot.play() } else { slot.pause(clearPlaybackIntent: false) }
         }
     }
 
@@ -454,9 +522,10 @@ public final class VideoTextureProvider: @unchecked Sendable {
             var fetchedBuffer: CVPixelBuffer? = nil
             if itemTime.isValid && !itemTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: itemTime) {
                 fetchedBuffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
-            } else {
-                // Fallback for prerolled/buffering owned players and paused external players (exact seek,
-                // frame-step) where `itemTime(forHostTime:)` may lag while `player.currentTime()` has a frame.
+            }
+            if fetchedBuffer == nil {
+                // Fallback for prerolled/buffering owned players, paused external players (exact seek,
+                // frame-step), or when `copyPixelBuffer(forItemTime: itemTime)` returns nil.
                 let curTime = slot.player.currentTime()
                 if curTime.isValid && !curTime.isIndefinite && output.hasNewPixelBuffer(forItemTime: curTime) {
                     fetchedBuffer = output.copyPixelBuffer(forItemTime: curTime, itemTimeForDisplay: nil)

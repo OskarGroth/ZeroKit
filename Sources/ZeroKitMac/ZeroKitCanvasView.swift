@@ -558,6 +558,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             if preferredMaximumDrawableCount != clamped {
                 preferredMaximumDrawableCount = clamped
             }
+            if clamped >= 3 {
+                pendingDrawableDrainSkip = false
+            }
             if !effectiveLiveResize {
                 metalLayer.maximumDrawableCount = clamped
             } else {
@@ -573,7 +576,13 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Enables the 2-drawable queue drain recovery heuristic (skipping 1 display-link tick when
     /// `nextDrawable()` stalls > 0.5× vsync while frame work is fast). Automatically inactive when
     /// `metalLayer.maximumDrawableCount >= 3`. Set to `false` to never drop ticks on 2-drawable rings.
-    public var enablesDrawableDrainSkip: Bool = true
+    public var enablesDrawableDrainSkip: Bool = true {
+        didSet {
+            if !enablesDrawableDrainSkip {
+                pendingDrawableDrainSkip = false
+            }
+        }
+    }
 
     /// Set `true` during a programmatic window-resize sweep so `CAMetalLayer.presentsWithTransaction`
     /// stays latched continuously (matching manual `inLiveResize`) instead of toggling per frame.
@@ -1121,10 +1130,11 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     private func invalidateInputCharacterCoordinatesIfNeeded() {
-        guard hasMarkedText()
-            || controller?.activeTextInputContext != nil
+        // Check cheap O(1) editor/delegate properties first to avoid triggering layout-producing
+        // `activeTextInputContext` getters on scroll/move when no text input is active.
+        guard controller?.readActiveTextEditor() != nil
             || controller?.textInputDelegate != nil
-            || controller?.readActiveTextEditor() != nil else {
+            || controller?.activeTextInputContext != nil else {
             return
         }
         inputContext?.invalidateCharacterCoordinates()
@@ -1545,12 +1555,14 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        metalLayer.presentsWithTransaction = false
-        metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
-        let scale = currentBackingScale()
-        let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
-        let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
-        compositor.trimOversizedTargets(currentPxW: pxW, currentPxH: pxH)
+        if !isProgrammaticLiveResize {
+            metalLayer.presentsWithTransaction = false
+            metalLayer.maximumDrawableCount = clampedPreferredDrawableCount
+            let scale = currentBackingScale()
+            let pxW = max(4, Int((bounds.width * CGFloat(scale)).rounded()))
+            let pxH = max(4, Int((bounds.height * CGFloat(scale)).rounded()))
+            compositor.trimOversizedTargets(currentPxW: pxW, currentPxH: pxH)
+        }
         invalidateInputCharacterCoordinatesIfNeeded()
         requestRender(immediateWake: true)
     }
@@ -1972,7 +1984,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
 
         if pendingDrawableDrainSkip {
             pendingDrawableDrainSkip = false
-            return
+            if enablesDrawableDrainSkip && metalLayer.maximumDrawableCount <= 2 {
+                return
+            }
         }
 
         if onBeforeFrameRender?(now) == true {
@@ -2091,6 +2105,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             renderContext.externalGlassBackdropTexture = tex
             renderContext.externalGlassBackdropSizePx = src.validSizePx
             renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            renderContext.externalGlassBackdropScale = src.scale
         }
         ctrl.buildScene(
             ctx: renderContext,
@@ -2278,6 +2293,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             renderContext.externalGlassBackdropTexture = tex
             renderContext.externalGlassBackdropSizePx = src.validSizePx
             renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            renderContext.externalGlassBackdropScale = src.scale
         }
         controller?.buildScene(
             ctx: renderContext,
@@ -2325,10 +2341,19 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         waitUntilCompleted: Bool = false
     ) -> MTLTexture? {
         guard let ctrl = controller else { return nil }
-        let scale = scaleOverride ?? currentBackingScale()
+        let rawScale = scaleOverride ?? currentBackingScale()
+        guard rawScale.isFinite, rawScale > 0 else { return nil }
+        let scale = max(1.0, min(8.0, rawScale))
         let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
-        let pxW = max(4, Int((Float(size.width) * scale).rounded()))
-        let pxH = max(4, Int((Float(size.height) * scale).rounded()))
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let rawPxW = (Float(size.width) * scale).rounded()
+        let rawPxH = (Float(size.height) * scale).rounded()
+        guard rawPxW.isFinite, rawPxH.isFinite, rawPxW >= 1, rawPxH >= 1, rawPxW <= 16384, rawPxH <= 16384 else { return nil }
+        let pxW = max(4, Int(rawPxW))
+        let pxH = max(4, Int(rawPxH))
+        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
+        guard fmt == .bgra8Unorm || fmt == .rgba16Float else { return nil }
+        let wasIdle = isIdleSuspended
         let now = CACurrentMediaTime()
         _ = compositor.wakeFromIdleMemoryReclaim()
         compositor.atlas.beginFrame(now: now)
@@ -2369,6 +2394,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
             tempCtx.externalGlassBackdropTexture = tex
             tempCtx.externalGlassBackdropSizePx = src.validSizePx
             tempCtx.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            tempCtx.externalGlassBackdropScale = src.scale
         }
         ctrl.buildScene(
             ctx: tempCtx,
@@ -2395,14 +2421,17 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         }
         let scene = tempCtx.finishScene()
         tempCtx.releaseFrameResources()
-        let fmt = pixelFormat ?? (enableEDR ? .rgba16Float : .bgra8Unorm)
-        return compositor.encodeOffscreenTexture(
+        let result = compositor.encodeOffscreenTexture(
             scene: scene,
             widthPx: pxW,
             heightPx: pxH,
             pixelFormat: fmt,
             waitUntilCompleted: waitUntilCompleted
         )?.texture
+        if wasIdle && isIdleSuspended {
+            compositor.enterIdleMemoryReclaim()
+        }
+        return result
     }
 
     /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
@@ -3823,6 +3852,9 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isKeyboardFocusable else {
+            return super.performKeyEquivalent(with: event)
+        }
         guard event.type == .keyDown, event.modifierFlags.contains(.command) else {
             return super.performKeyEquivalent(with: event)
         }

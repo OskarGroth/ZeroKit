@@ -243,6 +243,8 @@ public final class RenderContext {
     public var externalGlassBackdropTexture: MTLTexture? = nil
     public var externalGlassBackdropSizePx: SIMD2<Float> = .zero
     public var externalGlassBackdropOffsetPx: SIMD2<Float> = .zero
+    /// Backing scale factor of `externalGlassBackdropTexture` (`0` = same scale as this canvas).
+    public var externalGlassBackdropScale: Float = 0.0
     public var externalGlassBackdropOpaqueFallbackRGB: SIMD4<Float> = .zero
     /// When `true`, forces Pass 0 to render into an offscreen `sceneTex` even without Liquid Glass
     /// so post-render hooks (e.g. strip capture) can blit from `sceneTex` without ever reading a `framebufferOnly` drawable.
@@ -324,8 +326,6 @@ public final class RenderContext {
     /// Active scoped opacity multiplier set by `withOpacity(_:_:)` (multiplied into every emitted UI, card, text, and symbol draw call).
     public private(set) var activeOpacity: Float = 1.0
 
-    internal private(set) var needsSharpSceneTexture: Bool = false
-
     internal func appendUI(_ inst: UIInstanceGPU, vibrancy: GlyphVibrancy = .none, layer: RenderLayer) {
         var finalInst = inst
         if activeOpacity < 0.9999 {
@@ -333,15 +333,6 @@ public final class RenderContext {
             if finalInst.params0.w <= 0.002 { return }
         }
         let idx = layer.rawValue
-        if idx >= RenderLayer.glassChrome.rawValue {
-            let mode = finalInst.params0.z
-            if (mode > 3.5 && mode < 4.5)
-                || (mode > 6.5 && mode < 7.5)
-                || (mode > 8.5 && mode < 10.5)
-                || (mode > 11.5 && finalInst.params1.x < 2.0) {
-                needsSharpSceneTexture = true
-            }
-        }
         layerUI[idx].append(finalInst)
         layerUIVibrancy[idx].append(vibrancy)
     }
@@ -536,9 +527,9 @@ public final class RenderContext {
         self.externalGlassBackdropTexture = nil
         self.externalGlassBackdropSizePx = .zero
         self.externalGlassBackdropOffsetPx = .zero
+        self.externalGlassBackdropScale = 0.0
         self.externalGlassBackdropOpaqueFallbackRGB = .zero
         self.requiresOffscreenSceneTexture = false
-        self.needsSharpSceneTexture = false
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
         let resolvedPalette = theme.resolvePalette(
@@ -1268,6 +1259,24 @@ public final class RenderContext {
         let totalUI = outLayerUI.reduce(0) { $0 + $1.count }
         let totalCardCount = layerCards.reduce(0) { $0 + $1.count }
         let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
+        // Derive sharp `sceneTex` demand strictly from surviving post-blur instances using each mode's
+        // exact shader sampling threshold (Modes 4 & 10 only sample `sceneTex` when `effBlurR < 0.25`,
+        // i.e. `userFrost < 0.125`, avoiding 33–67 MiB allocations for default frosted `0.18` fields/metaballs).
+        var resolvedNeedsSharpSceneTex = false
+        if externalGlassBackdropTexture != nil {
+            outerSharpCheck: for l in RenderLayer.glassChrome.rawValue..<outLayerUI.count {
+                for inst in outLayerUI[l] {
+                    let mode = inst.params0.z
+                    if (mode > 6.5 && mode < 7.5)
+                        || (mode > 8.5 && mode < 9.5)
+                        || (mode > 11.5 && inst.params1.x < 2.0)
+                        || (((mode > 3.5 && mode < 4.5) || (mode > 9.5 && mode < 10.5)) && inst.fillColor.w < 0.125) {
+                        resolvedNeedsSharpSceneTex = true
+                        break outerSharpCheck
+                    }
+                }
+            }
+        }
         let redactedRects: [CGRect] = inspectorRedactedRegions.compactMap { r in
             let bounds = r.screenBoundingRectPt
             // For rotated regions, fail closed by redacting the full transformed bounding rect
@@ -1332,9 +1341,10 @@ public final class RenderContext {
             externalGlassBackdropTexture: externalGlassBackdropTexture,
             externalGlassBackdropSizePx: externalGlassBackdropSizePx,
             externalGlassBackdropOffsetPx: externalGlassBackdropOffsetPx,
+            externalGlassBackdropScale: externalGlassBackdropScale,
             externalGlassBackdropOpaqueFallbackRGB: externalGlassBackdropOpaqueFallbackRGB,
             requiresOffscreenSceneTexture: requiresOffscreenSceneTexture,
-            needsSharpSceneTexture: needsSharpSceneTexture,
+            needsSharpSceneTexture: resolvedNeedsSharpSceneTex,
             atlasGeneration: atlas.generation,
             userPayload: userPayload,
             retainedFrameRefs: retainedFrameRefs,
@@ -2278,6 +2288,7 @@ public final class RenderContext {
         isNested: Bool = false,
         frostedOnly: Bool = false,
         isFloatingSidebar: Bool = false,
+        drawsOuterBevel: Bool = true,
         edrSpecularBoost: Float? = nil,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
@@ -2362,7 +2373,7 @@ public final class RenderContext {
             params1: SIMD4<Float>(lightModeOverride ?? (defaultLight ? 1.0 : 0.0), frostedOnly ? -1.0 : strength, time, scale),
             params2: SIMD4<Float>(isNested ? 1.0 : 0.0, isFloatingSidebar ? 1.0 : 0.0, styleTransformSuspended ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0),
             params3: SIMD4<Float>(glassTintAmount, 1.0, safeEDRBoost, xdrFactor),
-            params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, 0.0, 0.0, 0.0)
+            params4: SIMD4<Float>(isWindowKey ? 0.0 : 1.0, drawsOuterBevel ? 0.0 : 1.0, 0.0, 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }
