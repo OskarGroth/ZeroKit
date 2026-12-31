@@ -674,6 +674,23 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(buildSceneCount, 1, "Reentrant captureHeadlessTexture from buildScene must not recurse")
         XCTAssertFalse(buildSceneReentrantSucceeded)
         XCTAssertEqual(buildGuardedTex.width, 200)
+
+        // Deallocating a compositor with an outstanding async GPU submission must safely serialize shared atlas reclaim on the main thread
+        let isolatedPool = try CompositorSharedResources.makeIsolated(for: dev)
+        do {
+            let tempComp = try Compositor(resources: isolatedPool)
+            let tempCtx = RenderContext(atlas: tempComp.atlas)
+            tempCtx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
+            tempCtx.drawText("Teardown", xPt: 8, yPt: 8, sizePt: 13, color: SIMD4<Float>(1, 1, 1, 1), layer: .baseChrome)
+            let tempScene = tempCtx.finishScene()
+            XCTAssertNotNil(tempComp.encodeOffscreenTexture(scene: tempScene, widthPx: 120, heightPx: 80, waitUntilCompleted: false))
+        }
+        // Pump main runloop briefly so GPU completion + main-thread idle atlas reclaim execute cleanly
+        let deadline = Date(timeIntervalSinceNow: 0.5)
+        while !isolatedPool.poolStats().isAtlasVolatile && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertTrue(isolatedPool.poolStats().isAtlasVolatile, "Shared pool must reclaim atlas on the main thread once final compositor's GPU work finishes")
     }
 
     // 8. Mode 1 drawsOuterBevel: false suppresses 0.5pt outer dark bevel outside rect while preserving interior glass

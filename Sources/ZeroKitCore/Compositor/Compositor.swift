@@ -393,9 +393,6 @@ public final class Compositor {
         activeInFlightSubmissions = max(0, activeInFlightSubmissions - 1)
         let shouldRunDeferred = (activeInFlightSubmissions == 0 && pendingIdleReclaim)
         let expectedGen = idleReclaimGeneration
-        if shouldRunDeferred {
-            pendingIdleReclaim = false
-        }
         metricsLock.unlock()
         if shouldRunDeferred {
             DispatchQueue.main.async { [weak self] in
@@ -406,10 +403,11 @@ public final class Compositor {
 
     private func applyDeferredIdleMemoryReclaim(expectedGeneration: UInt64) {
         metricsLock.lock()
-        guard activeInFlightSubmissions == 0, idleReclaimGeneration == expectedGeneration else {
+        guard activeInFlightSubmissions == 0, pendingIdleReclaim, idleReclaimGeneration == expectedGeneration else {
             metricsLock.unlock()
             return
         }
+        pendingIdleReclaim = false
         markOffscreenTargetsVolatileLocked()
         resources.markCompositorIdle(self)
         metricsLock.unlock()

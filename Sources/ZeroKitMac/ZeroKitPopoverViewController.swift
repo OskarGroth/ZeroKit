@@ -22,12 +22,15 @@ open class ZeroKitPopoverViewController: NSViewController {
 
     private var hasExplicitManagesWindowAppearance: Bool = false
     private var hasExplicitIsKeyboardFocusable: Bool = false
+    private var isSyncingFromCanvasFactory: Bool = false
 
     /// Controls whether the hosted `ZeroKitCanvasView` updates its owning window's opacity/background (defaults to `true` for standalone popovers).
     /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
     public var managesWindowAppearance: Bool = true {
         didSet {
-            hasExplicitManagesWindowAppearance = true
+            if !isSyncingFromCanvasFactory {
+                hasExplicitManagesWindowAppearance = true
+            }
             canvasView?.managesWindowAppearance = managesWindowAppearance
         }
     }
@@ -36,7 +39,9 @@ open class ZeroKitPopoverViewController: NSViewController {
     /// When using a custom `canvasFactory`, the factory's setting is preserved unless this property is explicitly set.
     public var isKeyboardFocusable: Bool = true {
         didSet {
-            hasExplicitIsKeyboardFocusable = true
+            if !isSyncingFromCanvasFactory {
+                hasExplicitIsKeyboardFocusable = true
+            }
             canvasView?.isKeyboardFocusable = isKeyboardFocusable
         }
     }
@@ -124,6 +129,7 @@ open class ZeroKitPopoverViewController: NSViewController {
             return
         }
         let usedFactory = (canvasFactory != nil)
+        isSyncingFromCanvasFactory = true
         if !usedFactory || hasExplicitManagesWindowAppearance {
             cv.managesWindowAppearance = managesWindowAppearance
         } else {
@@ -134,6 +140,7 @@ open class ZeroKitPopoverViewController: NSViewController {
         } else {
             isKeyboardFocusable = cv.isKeyboardFocusable
         }
+        isSyncingFromCanvasFactory = false
         cv.behindWindowMode = behindWindowMode
         cv.frame = frame
         cv.autoresizingMask = [.width, .height]

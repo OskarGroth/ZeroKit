@@ -724,6 +724,25 @@ public final class CompositorSharedResources {
     internal func clearCommittedCommandBuffer(_ cb: MTLCommandBuffer) {
         psoLock.lock()
         _inFlightBuffers.removeAll { $0 === cb }
+        let shouldScheduleReclaim = activeCompositorIDs.isEmpty && _inFlightBuffers.isEmpty && !_isAtlasVolatile
+        psoLock.unlock()
+        if shouldScheduleReclaim {
+            scheduleIdleAtlasReclaimOnMain()
+        }
+    }
+
+    private func scheduleIdleAtlasReclaimOnMain() {
+        if Thread.isMainThread {
+            reclaimIdleAtlasOnMain()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.reclaimIdleAtlasOnMain()
+            }
+        }
+    }
+
+    private func reclaimIdleAtlasOnMain() {
+        psoLock.lock()
         let allIdle = activeCompositorIDs.isEmpty && _inFlightBuffers.isEmpty
         if allIdle && !_isAtlasVolatile {
             _isAtlasVolatile = true
@@ -799,14 +818,11 @@ public final class CompositorSharedResources {
         let id = ObjectIdentifier(compositor)
         registeredCompositorIDs.remove(id)
         activeCompositorIDs.remove(id)
-        let allIdle = activeCompositorIDs.isEmpty && _inFlightBuffers.isEmpty
-        if allIdle && !_isAtlasVolatile {
-            _isAtlasVolatile = true
-            atlas.setIdlePurgeable(true)
-        }
-        let texPool = allIdle ? _sharedTexturePool : nil
+        let shouldReclaim = activeCompositorIDs.isEmpty && _inFlightBuffers.isEmpty && !_isAtlasVolatile
         psoLock.unlock()
-        texPool?.trim(toFraction: 0.5)
+        if shouldReclaim {
+            scheduleIdleAtlasReclaimOnMain()
+        }
     }
 
     public func markCompositorActive(_ compositor: Compositor) {
