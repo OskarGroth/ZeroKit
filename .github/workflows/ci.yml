@@ -21,12 +21,13 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   detect-changes:
     name: Detect docs-only PR
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.check.outputs.docs_only }}
       runner: ${{ steps.check.outputs.runner }}
@@ -88,6 +89,7 @@ jobs:
     name: macOS arm64 + x86_64 + iOS Simulator + CLI Smoke
     needs: detect-changes
     runs-on: ${{ needs.detect-changes.outputs.runner }}
+    timeout-minutes: 25
 
     steps:
       - name: Docs-only fast-path
@@ -148,12 +150,13 @@ jobs:
 
       - name: Run SwiftPM tests (full GPU suite when Metal GPU present; CPU/AppKit suite on GPU-less VMs)
         if: needs.detect-changes.outputs.docs_only != 'true'
+        timeout-minutes: 12
         run: |
           HAS_GPU=$(python3 -c 'import json; r=json.load(open("/tmp/zerokit-doctor.json")); cs=r if isinstance(r,list) else r.get("checks",[]); print("1" if any(c.get("name")=="metal_gpu" and c.get("status")=="PASS" for c in cs) else "0")')
           if [ "$HAS_GPU" = "1" ]; then
-            swift test
+            script -q -F /dev/null swift test </dev/null
           else
-            swift test --filter "testZeroKitCoreHasZeroAppKitOrSwiftUIImports|testZeroKitCoreHasZeroShowcaseLeakage|testZeroKitUIPurity|testZeroKitCoreTypographyHasZeroPrivateCoreTextAttributeStrings|testZeroKitLintPassesCleanlyOnRepository|testZeroKitLintPositiveAndNegativeFixtures|testRenderSceneAuditDetectsPolarityAndOpaqueVibrancyViolations|testSliderBehaviorInverseGeometryDragCancelAndKeyboard|testToggleChoiceGroupDisclosureAndComboboxBehaviorsCPU|testOverlayManagerAnchoredPopoverShrinkAndAlignment|testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries"
+            script -q -F /dev/null swift test --filter "testZeroKitCoreHasZeroAppKitOrSwiftUIImports|testZeroKitCoreHasZeroShowcaseLeakage|testZeroKitUIPurity|testZeroKitCoreTypographyHasZeroPrivateCoreTextAttributeStrings|testZeroKitLintPassesCleanlyOnRepository|testZeroKitLintPositiveAndNegativeFixtures|testRenderSceneAuditDetectsPolarityAndOpaqueVibrancyViolations|testSliderBehaviorInverseGeometryDragCancelAndKeyboard|testToggleChoiceGroupDisclosureAndComboboxBehaviorsCPU|testOverlayManagerAnchoredPopoverShrinkAndAlignment|testWave12BackdropUpstreamPrimitivesAndHosts|testWave13TracksLumaCrossCompositionVibrancy|testWave13GoldenVisualDiffSyntheticCPU|testWave15FlexLayoutV2WrapIntrinsicTextAndRTL|testMarkdown100MBReadOnlyFilePreserved|testLargeTextEditorGraphemeClusterBoundaries" </dev/null
           fi
 
       - name: Build iOS Simulator target (ZeroKitCore + ZeroKitIOS + ZeroKitUI + Showcase)

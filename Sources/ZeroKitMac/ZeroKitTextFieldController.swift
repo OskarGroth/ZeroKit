@@ -39,7 +39,15 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     public weak var canvasView: ZeroKitCanvasView?
     private weak var cachedAtlas: GlyphAtlas?
+    /// Most recent `RenderContext.textScale` observed during `drawTextContents(into:)`, used to keep
+    /// caret/selection/hit-test/IME geometry and rendered glyphs locked at the exact same scaled font size
+    /// without double-scaling when `ctx.textScale != 1.0`.
+    private var cachedTextScale: CGFloat = 1.0
     public var onTextChanged: ((String) -> Void)?
+
+    private var effectiveFontSizePt: CGFloat {
+        max(1.0, fontSizePt * cachedTextScale)
+    }
     public var onEditingChanged: ((Bool) -> Void)?
     public var onSubmit: ((String) -> Void)?
     public var onCancel: (() -> Void)?
@@ -137,15 +145,16 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
 
     /// Computes wrapped CoreText layout height for `widthPt` (useful for auto-growing multiline composers).
     public func contentHeightPt(forWidth widthPt: CGFloat, atlas: GlyphAtlas? = nil) -> CGFloat {
+        let effSize = effectiveFontSizePt
         guard let resolvedAtlas = atlas ?? cachedAtlas ?? canvasView?.compositor.atlas else {
-            return ceil(fontSizePt * lineHeightMultiplier)
+            return ceil(effSize * lineHeightMultiplier)
         }
-        let lh = resolvedAtlas.lineHeight(role: fontRole, sizePt: fontSizePt, multiplier: lineHeightMultiplier)
+        let lh = resolvedAtlas.lineHeight(role: fontRole, sizePt: effSize, multiplier: lineHeightMultiplier)
         let layout = TextEditorLayout.compute(
             text: displayString,
             atlas: resolvedAtlas,
             role: fontRole,
-            fontSizePt: fontSizePt,
+            fontSizePt: effSize,
             lineHeightPt: lh,
             maxWidthPt: Float(max(24, widthPt)),
             multiline: isMultiline
@@ -213,12 +222,13 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         case .heavy: .heavy
         case .regular, .italic, .mono, .serifRegular: .regular
         }
+        let effSize = effectiveFontSizePt
         let font: NSFont
         switch fontRole {
         case .mono, .monoMedium:
-            font = NSFont.monospacedSystemFont(ofSize: fontSizePt, weight: weight)
+            font = NSFont.monospacedSystemFont(ofSize: effSize, weight: weight)
         default:
-            font = NSFont.systemFont(ofSize: fontSizePt, weight: weight)
+            font = NSFont.systemFont(ofSize: effSize, weight: weight)
         }
         let attr = NSAttributedString(string: displayString, attributes: [.font: font])
         return CTLineCreateWithAttributedString(attr)
@@ -232,12 +242,13 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         guard let atlas = resolvedAtlas() else { return nil }
         let w = max(24, Float(widthPt ?? (lastTextAreaRectPt.width > 12 ? lastTextAreaRectPt.width : 320)))
         let shown = displayString
-        let lh = atlas.lineHeight(role: fontRole, sizePt: fontSizePt, multiplier: lineHeightMultiplier)
+        let effSize = effectiveFontSizePt
+        let lh = atlas.lineHeight(role: fontRole, sizePt: effSize, multiplier: lineHeightMultiplier)
         if let cached = lastLayout,
            cached.sourceText.utf16.elementsEqual(shown.utf16),
            abs(cached.maxWidthPt - w) < 0.5,
            cached.role == fontRole,
-           abs(cached.fontSizePt - fontSizePt) < 0.01,
+           abs(cached.fontSizePt - effSize) < 0.01,
            abs(cached.lineHeightPt - lh) < 0.01 {
             return cached
         }
@@ -245,7 +256,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             text: shown,
             atlas: atlas,
             role: fontRole,
-            fontSizePt: fontSizePt,
+            fontSizePt: effSize,
             lineHeightPt: lh,
             maxWidthPt: w,
             multiline: isMultiline
@@ -263,7 +274,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             if isMultiline, let layout = currentLayout() {
                 return CGFloat(layout.caretPoint(forUTF16: clamped, atlas: atlas).xPt)
             }
-            return atlas.xOffset(in: disp, utf16Index: clamped, role: fontRole, sizePt: fontSizePt)
+            return atlas.xOffset(in: disp, utf16Index: clamped, role: fontRole, sizePt: effectiveFontSizePt)
         }
         let line = makeCTLine()
         return CTLineGetOffsetForStringIndex(line, clamped, nil)
@@ -282,7 +293,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         let disp = displayString
         let rawDisp: Int
         if let atlas = resolvedAtlas() {
-            rawDisp = atlas.characterIndex(in: disp, atXPt: localX, role: fontRole, sizePt: fontSizePt)
+            rawDisp = atlas.characterIndex(in: disp, atXPt: localX, role: fontRole, sizePt: effectiveFontSizePt)
         } else {
             let line = makeCTLine()
             let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: localX, y: 0))
@@ -656,8 +667,9 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             let endOnLine = max(startIdx, min(plainR.upperBound, line.utf16Range.upperBound))
             actualRange?.pointee = externalNSRange(forPlainRange: startIdx..<endOnLine)
             let localEnd = max(localStart, min((line.text as NSString).length, endOnLine - line.utf16Range.lowerBound))
-            let rawX0 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localStart, role: fontRole, sizePt: fontSizePt) - horizontalScrollPt
-            let rawX1 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localEnd, role: fontRole, sizePt: fontSizePt) - horizontalScrollPt
+            let effSize = effectiveFontSizePt
+            let rawX0 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localStart, role: fontRole, sizePt: effSize) - horizontalScrollPt
+            let rawX1 = lastTextAreaRectPt.minX + atlas.xOffset(in: line.text, utf16Index: localEnd, role: fontRole, sizePt: effSize) - horizontalScrollPt
             let minBoundX = lastTextAreaRectPt.minX
             let maxBoundX = max(minBoundX, lastTextAreaRectPt.maxX)
             let x0 = max(minBoundX, min(maxBoundX, rawX0))
@@ -903,7 +915,11 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         layer: RenderLayer = .glassChrome
     ) {
         cachedAtlas = ctx.atlas
-        let sizeChanged = abs(textRect.width - lastTextAreaRectPt.width) > 0.5 || abs(textRect.height - lastTextAreaRectPt.height) > 0.5
+        let newScale = CGFloat(max(0.75, ctx.textScale))
+        let scaleChanged = abs(newScale - cachedTextScale) > 0.001
+        cachedTextScale = newScale
+        let effSize = effectiveFontSizePt
+        let sizeChanged = scaleChanged || abs(textRect.width - lastTextAreaRectPt.width) > 0.5 || abs(textRect.height - lastTextAreaRectPt.height) > 0.5
         lastFieldRectPt = fieldRect
         lastTextAreaRectPt = textRect
         let clip = textRect
@@ -920,7 +936,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
             let shown = displayString
             if shown.isEmpty {
                 if !placeholder.isEmpty {
-                    ctx.drawText(placeholder, xPt: Float(textRect.minX), yPt: Float(textRect.minY), role: fontRole, sizePt: fontSizePt, color: placeholderColor, maxWidthPt: textRect.width, clipPt: clip, layer: layer)
+                    ctx.drawText(placeholder, xPt: Float(textRect.minX), yPt: Float(textRect.minY), role: fontRole, sizePt: effSize, color: placeholderColor, maxWidthPt: textRect.width, clipPt: clip, layer: layer, applyTextScale: false)
                 }
             } else {
                 // Multi-rect selection highlight across wrapped visual lines
@@ -931,8 +947,8 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
                         let crossesLineEnd = editorState.selectionUTF16.upperBound > line.utf16Range.upperBound
                             && editorState.selectionUTF16.lowerBound <= line.utf16Range.upperBound
                         guard hi > lo || crossesLineEnd else { continue }
-                        let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, lo - line.utf16Range.lowerBound), role: fontRole, sizePt: fontSizePt)
-                        let rawX1 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, hi - line.utf16Range.lowerBound), role: fontRole, sizePt: fontSizePt)
+                        let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, lo - line.utf16Range.lowerBound), role: fontRole, sizePt: effSize)
+                        let rawX1 = ctx.atlas.xOffset(in: line.text, utf16Index: max(0, hi - line.utf16Range.lowerBound), role: fontRole, sizePt: effSize)
                         let x1 = crossesLineEnd ? max(rawX1, x0 + 6) : rawX1
                         let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt
                         if y + CGFloat(line.heightPt) < textRect.minY - 4 || y > textRect.maxY + 4 { continue }
@@ -953,8 +969,8 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
                             let lo = max(line.utf16Range.lowerBound, clause.range.lowerBound)
                             let hi = min(line.utf16Range.upperBound, clause.range.upperBound)
                             guard hi > lo else { continue }
-                            let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: fontRole, sizePt: fontSizePt)
-                            let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: fontRole, sizePt: fontSizePt)
+                            let x0 = ctx.atlas.xOffset(in: line.text, utf16Index: lo - line.utf16Range.lowerBound, role: fontRole, sizePt: effSize)
+                            let x1 = ctx.atlas.xOffset(in: line.text, utf16Index: hi - line.utf16Range.lowerBound, role: fontRole, sizePt: effSize)
                             let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt + CGFloat(line.heightPt) - h - 1
                             if y + h < textRect.minY - 4 || y > textRect.maxY + 4 { continue }
                             ctx.addRect(CGRect(x: textRect.minX + x0, y: y, width: max(2, x1 - x0), height: h), fill: col, clipPt: clip, layer: layer)
@@ -967,7 +983,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
                     let y = textRect.minY + CGFloat(line.yPt) - verticalScrollPt
                     if y + CGFloat(line.heightPt) < textRect.minY - 8 || y > textRect.maxY + 8 { continue }
                     if !line.text.isEmpty {
-                        ctx.drawText(line.text, xPt: Float(textRect.minX), yPt: Float(y), role: fontRole, sizePt: fontSizePt, color: textColor, clipPt: clip, layer: layer)
+                        ctx.drawText(line.text, xPt: Float(textRect.minX), yPt: Float(y), role: fontRole, sizePt: effSize, color: textColor, clipPt: clip, layer: layer, applyTextScale: false)
                     }
                 }
             }
@@ -986,7 +1002,7 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         if sizeChanged {
             ensureCaretVisible()
         }
-        let textY = Float(textRect.midY - fontSizePt * 0.58)
+        let textY = Float(textRect.midY - effSize * 0.58)
         let originX = textRect.minX - horizontalScrollPt
 
         // Selection highlight
@@ -1020,10 +1036,10 @@ public final class ZeroKitTextFieldController: ZeroKitTextInputDelegate {
         let shown = displayString
         if shown.isEmpty {
             if !placeholder.isEmpty {
-                ctx.drawText(placeholder, xPt: Float(textRect.minX), yPt: textY, role: fontRole, sizePt: fontSizePt, color: placeholderColor, clipPt: clip, layer: layer)
+                ctx.drawText(placeholder, xPt: Float(textRect.minX), yPt: textY, role: fontRole, sizePt: effSize, color: placeholderColor, clipPt: clip, layer: layer, applyTextScale: false)
             }
         } else {
-            ctx.drawText(shown, xPt: Float(originX), yPt: textY, role: fontRole, sizePt: fontSizePt, color: textColor, clipPt: clip, layer: layer)
+            ctx.drawText(shown, xPt: Float(originX), yPt: textY, role: fontRole, sizePt: effSize, color: textColor, clipPt: clip, layer: layer, applyTextScale: false)
         }
 
         // Caret
