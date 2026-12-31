@@ -47,7 +47,7 @@ Use it either way:
 | 10 | **Window Toolbar** | `window-toolbar`, `toolbar` | `Components/Chrome/WindowToolbar.swift` | 3-zone unified macOS 26/27 Liquid Glass window toolbar (auto traffic-light clearance, circular/grouped glass buttons, 120 Hz gliding tab bar or title, inactive-window flattening, `isWindowDragRegion`, and scroll-edge pocket). |
 | 11 | **Liquid Glass Tab Bar** | `tab-bar`, `glass-tab-bar` | `Components/Chrome/LiquidGlassTabBar.swift` | Standalone 1:1 macOS 27 floating Liquid Glass tab bar with 120 Hz spring-gliding borderless selection pill, keyboard focus halo, and inactive-window flattening. |
 | 12 | **Floating Sidebar** | `sidebar`, `floating-sidebar` | `Components/Chrome/FloatingSidebar.swift` | Authentic macOS 27 `sidebarGlass` floating panel, 120 Hz collapsible spring width, gliding active pill (`MorphGroup`), and content clearance rect. |
-| 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration. |
+| 13 | **Command Palette** | `command-palette` | `Components/Chrome/CommandPalette.swift` | `OverlayManager`-backed `⌘K` command palette + viewport-clamped auto-flipping Liquid Glass popover with fuzzy search and focus restoration (list drawn by `ComboboxAtom`, copied along by `zerokit add`). |
 | 14 | **Split View** | `split-view`, `split-inspector` | `Components/Chrome/SplitView.swift` | Resizable multi-pane workspace (`SplitLayout`) with collapsible inspector rail, live divider drag, double-click reset, and coalesced undo/redo. |
 
 ## 17 Pure-`ZeroKitCore` Copy-and-Own Blocks (`Sources/ZeroKitBlocks/`)

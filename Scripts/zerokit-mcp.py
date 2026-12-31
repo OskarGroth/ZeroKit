@@ -6,7 +6,7 @@ ZeroKit Thin MCP Stdio Server Wrapper (zero external dependencies).
 Exposes ZeroKit's headless `--agent-inspect` semantic UI & Metal compositor inspector
 to any MCP-compatible coding agent (Claude Code, Codex, Antigravity) over JSON-RPC 2.0 stdio:
   - `zerokit_inspect`: render offscreen Retina frame, dump HitRegions + real NSAccessibility
-    hierarchy, execute ordered actions by semantic ID (click, scroll, step, resize, type, key),
+    hierarchy, execute ordered actions by semantic ID (click, hover, drag, scroll, step, resize, type, key, record),
     optionally return a base64 PNG image block, and assert 120 Hz + zero-occlusion invariants.
   - `zerokit_diagnose_click`: run Z-order / clip-rect ghost-click occlusion diagnosis on any target ID.
 
@@ -104,6 +104,21 @@ def resolve_binary(override_binary: str | None = None) -> tuple[list[str], int]:
     return ["swift", "run", "--package-path", REPO_ROOT, "ZeroKitShowcase"], 180
 
 
+def _normalize_action(action: object) -> object:
+    """Expand `from` / `to` points ([x, y] or {"x", "y"}) into the inspector's fromX/fromY/toX/toY."""
+    if not isinstance(action, dict):
+        return action
+    out = {k: v for k, v in action.items() if k not in ("from", "to")}
+    for name in ("from", "to"):
+        point = action.get(name)
+        if isinstance(point, dict):
+            point = [point.get("x"), point.get("y")]
+        if isinstance(point, (list, tuple)) and len(point) == 2:
+            out.setdefault(f"{name}X", point[0])
+            out.setdefault(f"{name}Y", point[1])
+    return out
+
+
 def run_inspect(arguments: dict) -> dict:
     try:
         cmd, timeout_s = resolve_binary(arguments.get("binary"))
@@ -134,7 +149,10 @@ def run_inspect(arguments: dict) -> dict:
     if screenshot_path:
         cmd += ["--screenshot", str(screenshot_path)]
     if arguments.get("actions"):
-        cmd += ["--actions", json.dumps(arguments["actions"])]
+        actions = arguments["actions"]
+        if isinstance(actions, list):
+            actions = [_normalize_action(a) for a in actions]
+        cmd += ["--actions", json.dumps(actions)]
     if arguments.get("assert_invariants"):
         cmd.append("--assert-invariants")
 
@@ -193,8 +211,8 @@ TOOLS = [
         "name": "zerokit_inspect",
         "description": (
             "Render any ZeroKit app or tab offscreen at 2x Retina, inspect its semantic HitRegion & "
-            "NSAccessibility tree, run deterministic interaction steps (click/scroll/step/resize/type/key), "
-            "and verify 120 Hz encode & ghost-click invariants."
+            "NSAccessibility tree, run deterministic interaction steps (click/hover/drag/scroll/step/resize/type/key/record), "
+            "report the semantic changes each step caused, and verify 120 Hz encode & ghost-click invariants."
         ),
         "inputSchema": {
             "type": "object",
@@ -236,19 +254,57 @@ TOOLS = [
                         "properties": {
                             "op": {
                                 "type": "string",
-                                "enum": ["step", "click", "diagnose_click", "scroll", "resize", "type", "key"],
+                                "enum": [
+                                    "step", "click", "diagnose_click", "hover", "drag", "scroll",
+                                    "resize", "type", "key", "record",
+                                ],
                             },
-                            "id": {"type": "string", "description": "Semantic HitRegion ID (for click/diagnose_click)"},
-                            "x": {"type": "number", "description": "Fallback point X in pt"},
-                            "y": {"type": "number", "description": "Fallback point Y in pt"},
-                            "dy": {"type": "number", "description": "Vertical scroll delta in pt (for scroll)"},
-                            "frames": {"type": "integer", "description": "Frame count 1..600 (for step)"},
-                            "dt": {"type": "number", "description": "Timestep in seconds (for step, default 1/120)"},
+                            "id": {
+                                "type": "string",
+                                "description": "Semantic HitRegion ID (for click/diagnose_click/hover; for drag, starts at the region's center)",
+                            },
+                            "x": {"type": "number", "description": "Fallback point X in pt (for click/hover)"},
+                            "y": {"type": "number", "description": "Fallback point Y in pt (for click/hover)"},
+                            "clear": {"type": "boolean", "description": "Move the pointer off the canvas (for hover)"},
+                            "from": {
+                                "description": "Start point in pt (for drag without `id`, or a record pointer sweep)",
+                                "oneOf": [
+                                    {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                                    {
+                                        "type": "object",
+                                        "properties": {"x": {"type": "number"}, "y": {"type": "number"}},
+                                        "required": ["x", "y"],
+                                    },
+                                ],
+                            },
+                            "to": {
+                                "description": "End point in pt (for drag, or a record pointer sweep)",
+                                "oneOf": [
+                                    {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                                    {
+                                        "type": "object",
+                                        "properties": {"x": {"type": "number"}, "y": {"type": "number"}},
+                                        "required": ["x", "y"],
+                                    },
+                                ],
+                            },
+                            "dx": {"type": "number", "description": "Horizontal delta in pt (for scroll, or drag without `to`)"},
+                            "dy": {"type": "number", "description": "Vertical delta in pt (for scroll, or drag without `to`)"},
+                            "frames": {"type": "integer", "description": "Frame count (step 1..600, drag 2..600, record 1..1800)"},
+                            "dt": {"type": "number", "description": "Timestep in seconds (step default 1/120; drag and record 1/30)"},
+                            "dir": {"type": "string", "description": "Output directory for PNG frames (required for record, optional for drag)"},
+                            "scale": {"type": "number", "description": "Capture scale 1..3 (for drag/record)"},
                             "width": {"type": "number", "description": "New viewport width in pt (for resize)"},
                             "height": {"type": "number", "description": "New viewport height in pt (for resize)"},
                             "text": {"type": "string", "description": "Text to insert into active editor (for type)"},
-                            "key": {"type": "string", "description": "Key name e.g. return/escape/tab/backspace (for key)"},
+                            "key": {
+                                "type": "string",
+                                "description": "Key name e.g. return/escape/tab/left/home, or a single letter or digit (for key)",
+                            },
                             "cmd": {"type": "boolean", "description": "Hold Command modifier (for key)"},
+                            "shift": {"type": "boolean", "description": "Hold Shift modifier (for key)"},
+                            "option": {"type": "boolean", "description": "Hold Option modifier (for key)"},
+                            "control": {"type": "boolean", "description": "Hold Control modifier (for key)"},
                         },
                         "required": ["op"],
                     },

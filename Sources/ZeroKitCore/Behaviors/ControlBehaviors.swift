@@ -377,6 +377,7 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
     public var orientation: ControlOrientation
     public var loop: Bool
     public var activateOnFocus: Bool
+    private var typeahead = TypeaheadState()
 
     public init(
         groupID: String,
@@ -429,77 +430,58 @@ public struct ChoiceGroupBehavior: Equatable, Sendable {
 
     /// Moves focus/selection by `delta` skipping disabled items. Returns the newly targeted hit ID.
     public mutating func move(fromHitID currentHitID: String, delta: Int) -> String? {
-        let enabled = items.filter { !$0.isDisabled }
-        guard enabled.count > 1 else { return nil }
-        let curItemID = itemID(forHitID: currentHitID) ?? selectedID
-        guard let idx = enabled.firstIndex(where: { $0.id == curItemID }) else { return nil }
-        let nextIdx: Int
-        if loop {
-            nextIdx = ((idx + delta) % enabled.count + enabled.count) % enabled.count
-        } else {
-            nextIdx = max(0, min(enabled.count - 1, idx + delta))
+        let currentID = itemID(forHitID: currentHitID) ?? selectedID
+        guard items.lazy.filter({ !$0.isDisabled }).prefix(2).count == 2,
+              var index = items.firstIndex(where: { $0.id == currentID }) else { return nil }
+        let direction: CollectionMoveDirection = delta < 0 ? .left : .right
+        for _ in 0..<abs(delta) {
+            index = listIndex(from: index, moving: direction, orientation: nil) ?? index
         }
-        let target = enabled[nextIdx]
-        if activateOnFocus {
-            selectedID = target.id
-        }
-        return hitID(forItemID: target.id)
+        return focus(index)
     }
 
-    /// Handles roving arrow keys (`←/→` or `↑/↓`), `Home`/`End`, `Space`/`Return`, and single-char prefix typeahead.
-    /// Returns the new focused hit ID if handled.
+    private func listIndex(from index: Int, moving direction: CollectionMoveDirection, orientation: ControlOrientation?) -> Int? {
+        let items = items
+        return CollectionNavigation.listIndex(
+            from: index, moving: direction, count: items.count, orientation: orientation, loop: loop,
+            isDisabled: { items[$0].isDisabled }
+        )
+    }
+
+    private mutating func focus(_ index: Int) -> String {
+        if activateOnFocus { select(index: index) }
+        return hitID(forItemID: items[index].id)
+    }
+
+    /// Handles roving arrow keys (`←/→` or `↑/↓`), `Home`/`End`, `Space`/`Return`, and buffered prefix typeahead
+    /// timed by `now`. Returns the new focused hit ID if handled.
     public mutating func handleKeyDown(
         _ event: KeyEvent,
         focusedHitID: String?,
-        isRTL: Bool = false
+        isRTL: Bool = false,
+        now: Double = ProcessInfo.processInfo.systemUptime
     ) -> (handled: Bool, newFocusedHitID: String?) {
-        guard let curHit = focusedHitID, let curItemID = itemID(forHitID: curHit) else {
+        guard let focusedItemID = focusedHitID.flatMap({ itemID(forHitID: $0) }),
+              let current = items.firstIndex(where: { $0.id == focusedItemID }) else {
             return (false, nil)
         }
-        let prevKey: UInt16 = (orientation == .horizontal) ? (isRTL ? 124 : 123) : 126
-        let nextKey: UInt16 = (orientation == .horizontal) ? (isRTL ? 123 : 124) : 125
-
-        if event.keyCode == prevKey {
-            if let next = move(fromHitID: curHit, delta: -1) {
-                return (true, next)
+        if let direction = CollectionNavigation.direction(forKeyCode: event.keyCode, isRTL: isRTL) {
+            guard !direction.isPage, let target = listIndex(from: current, moving: direction, orientation: orientation) else {
+                return (false, nil)
             }
-            return (true, curHit)
+            typeahead.reset()
+            return (true, focus(target))
         }
-        if event.keyCode == nextKey {
-            if let next = move(fromHitID: curHit, delta: 1) {
-                return (true, next)
-            }
-            return (true, curHit)
-        }
-        if event.keyCode == 115 { // Home
-            if let first = items.first(where: { !$0.isDisabled }) {
-                if activateOnFocus { selectedID = first.id }
-                return (true, hitID(forItemID: first.id))
-            }
-        }
-        if event.keyCode == 119 { // End
-            if let last = items.last(where: { !$0.isDisabled }) {
-                if activateOnFocus { selectedID = last.id }
-                return (true, hitID(forItemID: last.id))
-            }
+        let items = items
+        if let target = typeahead.handleKey(
+            event, now: now, count: items.count, currentIndex: current,
+            labelAt: { items[$0].label }, isDisabled: { items[$0].isDisabled }
+        ) {
+            return (true, focus(target))
         }
         if event.keyCode == 49 || event.keyCode == 36 { // Space / Return
-            _ = select(id: curItemID)
-            return (true, curHit)
-        }
-        // Single-character prefix typeahead (no Command/Control modifier)
-        let ch = event.charactersIgnoringModifiers.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if ch.count == 1, !event.modifiers.contains(.command), !event.modifiers.contains(.control) {
-            let enabled = items.filter { !$0.isDisabled }
-            if let start = enabled.firstIndex(where: { $0.id == curItemID }) {
-                for offset in 1...enabled.count {
-                    let cand = enabled[(start + offset) % enabled.count]
-                    if cand.label.lowercased().hasPrefix(ch) {
-                        if activateOnFocus { selectedID = cand.id }
-                        return (true, hitID(forItemID: cand.id))
-                    }
-                }
-            }
+            select(index: current)
+            return (true, focusedHitID)
         }
         return (false, nil)
     }
@@ -564,12 +546,38 @@ public struct DisclosureBehavior: Sendable {
 
 // MARK: - ComboboxBehavior (Searchable Select & Command Palette)
 
+/// What `ComboboxBehavior.handleKeyDown` did with a key.
+public enum ComboboxKeyResult: Equatable, Sendable {
+    case ignored
+    case handled
+    /// Return was pressed on `items[itemIndex]`.
+    case submit(itemIndex: Int)
+}
+
 /// Pure-`ZeroKitCore` headless searchable list/combobox state machine backed by `TextEditorState`
 /// (full IME composition, caret editing, scored fuzzy+substring search, scrollable window, and keyboard nav).
+///
+/// Matches are scored once per change to the query, `items` or `titleKey`; drawing reads the cached `matchedIndices`.
 public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where Item.ID == String {
-    public var editor: TextEditorState
-    public var items: [Item]
-    public var titleKey: @Sendable (Item) -> String
+    /// Editing the text re-filters and moves the highlight back to the best match.
+    public var editor: TextEditorState {
+        didSet {
+            guard editor.text != matchedText else { return }
+            rebuildMatches()
+            highlightedIndex = 0
+            scrollTopIndex = 0
+        }
+    }
+    public var items: [Item] {
+        didSet { rebuildMatches() }
+    }
+    public var titleKey: @Sendable (Item) -> String {
+        didSet { rebuildMatches() }
+    }
+    /// Indices into `items` matching the query, best first (every item, in order, for an empty query).
+    public private(set) var matchedIndices: [Int] = []
+    private var matchedText = ""
+    /// Position within `matchedIndices`.
     public var highlightedIndex: Int = 0
     public var scrollTopIndex: Int = 0
     public var maxVisibleRows: Int {
@@ -587,27 +595,38 @@ public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where It
         self.items = items
         self.maxVisibleRows = max(1, maxVisibleRows)
         self.titleKey = title
+        rebuildMatches()
     }
 
     public var query: String { editor.text }
 
+    /// Items matching the query, best first. Builds an array; draw from `visibleRange(maxRows:)` and `match(at:)`.
+    public var filteredItems: [Item] { matchedIndices.map { items[$0] } }
+
+    /// The item at `position` within `matchedIndices`.
+    public func match(at position: Int) -> Item { items[matchedIndices[position]] }
+
     /// Scored fuzzy + substring filter (prefix match > word-boundary match > substring > ordered subsequence).
-    public var filteredItems: [Item] {
-        let q = editor.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return items }
-        var scored: [(item: Item, score: Int, order: Int)] = []
-        for (idx, item) in items.enumerated() {
-            let title = titleKey(item).lowercased()
-            let id = item.id.lowercased()
-            if let s = Self.matchScore(query: q, candidate: title) ?? Self.matchScore(query: q, candidate: id) {
-                scored.append((item, s, idx))
+    /// Clamps the highlight, so fewer results never leave it past the last match.
+    private mutating func rebuildMatches() {
+        defer { clampHighlightAndScroll() }
+        matchedText = editor.text
+        let q = matchedText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else {
+            matchedIndices = Array(items.indices)
+            return
+        }
+        var scored: [(index: Int, score: Int)] = []
+        for (index, item) in items.enumerated() {
+            if let score = Self.matchScore(query: q, candidate: titleKey(item).lowercased())
+                ?? Self.matchScore(query: q, candidate: item.id.lowercased()) {
+                scored.append((index, score))
             }
         }
         scored.sort { a, b in
-            if a.score != b.score { return a.score > b.score }
-            return a.order < b.order
+            a.score != b.score ? a.score > b.score : a.index < b.index
         }
-        return scored.map(\.item)
+        matchedIndices = scored.map(\.index)
     }
 
     private static func matchScore(query: String, candidate: String) -> Int? {
@@ -636,6 +655,18 @@ public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where It
         return nil
     }
 
+    /// Positions within `matchedIndices` to draw: at most `maxRows` (and `maxVisibleRows`), always including the highlight.
+    public func visibleRange(maxRows: Int) -> Range<Int> {
+        let total = matchedIndices.count
+        guard total > 0 else { return 0..<0 }
+        let rows = min(total, max(1, min(maxVisibleRows, maxRows)))
+        let highlight = max(0, min(total - 1, highlightedIndex))
+        var top = max(0, min(total - rows, scrollTopIndex))
+        if highlight < top { top = highlight }
+        if highlight >= top + rows { top = highlight - rows + 1 }
+        return top..<(top + rows)
+    }
+
     /// Visible slice of `filteredItems` starting at `scrollTopIndex` (so lists > `maxVisibleRows` scroll cleanly).
     public var visibleSlice: (items: [Item], startIndex: Int, totalCount: Int) {
         visibleSlice(maxRows: maxVisibleRows)
@@ -643,17 +674,8 @@ public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where It
 
     /// Visible slice bounded to at most `maxRows` (e.g. clamped to compact viewport height).
     public func visibleSlice(maxRows: Int) -> (items: [Item], startIndex: Int, totalCount: Int) {
-        let all = filteredItems
-        let total = all.count
-        guard total > 0 else { return ([], 0, 0) }
-        let safeRows = max(1, min(maxVisibleRows, maxRows))
-        let clampedHighlight = max(0, min(total - 1, highlightedIndex))
-        let maxTop = max(0, total - safeRows)
-        var top = max(0, min(maxTop, scrollTopIndex))
-        if clampedHighlight < top { top = clampedHighlight }
-        if clampedHighlight >= top + safeRows { top = min(maxTop, clampedHighlight - safeRows + 1) }
-        let end = min(total, top + safeRows)
-        return (Array(all[top..<end]), top, total)
+        let range = visibleRange(maxRows: maxRows)
+        return (range.map(match(at:)), range.lowerBound, matchedIndices.count)
     }
 
     public mutating func reset() {
@@ -663,33 +685,42 @@ public struct ComboboxBehavior<Item: Identifiable & Sendable>: Sendable where It
     }
 
     public mutating func clampHighlightAndScroll() {
-        let count = filteredItems.count
-        if count == 0 {
-            highlightedIndex = 0
-            scrollTopIndex = 0
-            return
-        }
-        let safeRows = max(1, maxVisibleRows)
-        highlightedIndex = max(0, min(count - 1, highlightedIndex))
-        let maxTop = max(0, count - safeRows)
-        scrollTopIndex = max(0, min(maxTop, scrollTopIndex))
-        if highlightedIndex < scrollTopIndex {
-            scrollTopIndex = highlightedIndex
-        } else if highlightedIndex >= scrollTopIndex + safeRows {
-            scrollTopIndex = min(maxTop, highlightedIndex - safeRows + 1)
-        }
+        highlightedIndex = max(0, min(matchedIndices.count - 1, highlightedIndex))
+        scrollTopIndex = visibleRange(maxRows: maxVisibleRows).lowerBound
     }
 
     public mutating func moveHighlight(by delta: Int) {
-        let count = filteredItems.count
+        let count = matchedIndices.count
         guard count > 0 else { return }
         highlightedIndex = ((highlightedIndex + delta) % count + count) % count
         clampHighlightAndScroll()
     }
 
     public func highlightedItem() -> Item? {
-        let list = filteredItems
-        guard list.indices.contains(highlightedIndex) else { return nil }
-        return list[highlightedIndex]
+        matchedIndices.indices.contains(highlightedIndex) ? match(at: highlightedIndex) : nil
+    }
+
+    /// Handles list keys: Up/Down loop, Home/End and PageUp/PageDown clamp, and Return submits the highlighted item.
+    ///
+    /// Return first commits an active IME composition without submitting. Escape, Left/Right and typing are
+    /// `.ignored`, since dismissal and text editing belong to the caller.
+    public mutating func handleKeyDown(_ event: KeyEvent) -> ComboboxKeyResult {
+        if event.keyCode == 36 {
+            if editor.hasMarkedText {
+                editor.unmarkText()
+                return .handled
+            }
+            guard matchedIndices.indices.contains(highlightedIndex) else { return .ignored }
+            return .submit(itemIndex: matchedIndices[highlightedIndex])
+        }
+        guard let direction = CollectionNavigation.direction(forKeyCode: event.keyCode),
+              direction != .left, direction != .right else { return .ignored }
+        if let target = CollectionNavigation.listIndex(
+            from: highlightedIndex, moving: direction, count: matchedIndices.count, loop: true, pageRows: maxVisibleRows
+        ) {
+            highlightedIndex = target
+            clampHighlightAndScroll()
+        }
+        return .handled
     }
 }

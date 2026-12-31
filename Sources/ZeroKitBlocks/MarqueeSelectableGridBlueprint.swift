@@ -8,7 +8,7 @@ import simd
 /// Demonstrates `SelectionModel<String>` + `FlexLayout.computeAutoGrid` + GPU marquee glass selection box:
 /// - Click, `⌘`-click toggle, `⇧`-click contiguous range, `⇧⌘`-click union range
 /// - Drag on background to draw a live Liquid Glass / accent marquee lasso (supports plain, `⇧` union, `⌘` toggle)
-/// - Full 2D arrow-key traversal (`←/→/↑/↓` + `⇧`-Arrow range extension) & `⌘A` Select All / `⎋` Clear
+/// - Full 2D arrow-key traversal (`←/→/↑/↓`, `Home`/`End` + `⇧` range extension) & `⌘A` Select All / `⎋` Clear
 public final class MarqueeSelectableGridBlueprint {
     public struct Tile: Identifiable, Sendable {
         public let id: String
@@ -55,13 +55,18 @@ public final class MarqueeSelectableGridBlueprint {
 
     public var orderedIDs: [String] { tiles.map(\.id) }
 
+    private func tileIndex(forID id: String) -> Int? { tiles.firstIndex { $0.id == id } }
+
     /// Handles pointer-down inside the grid: clicks on a tile update selection with `⌘`/`⇧` rules;
     /// drags starting on empty grid space begin a live marquee lasso!
     @discardableResult
     public func handlePointerDown(at pointPt: CGPoint, modifiers: KeyModifiers = []) -> Bool {
         guard lastGridRectPt.contains(pointPt) else { return false }
-        if let hit = lastItemFrames.first(where: { $0.rectPt.contains(pointPt) }) {
-            selection.handleClick(id: hit.id, orderedIDs: orderedIDs, modifiers: modifiers)
+        if let hit = lastItemFrames.first(where: { $0.rectPt.contains(pointPt) }), let index = tileIndex(forID: hit.id) {
+            selection.handleClick(
+                index: index, count: tiles.count, modifiers: modifiers,
+                idAt: { tiles[$0].id }, indexOf: { tileIndex(forID: $0) }
+            )
             return true
         }
         selection.beginMarquee(at: pointPt, modifiers: modifiers)
@@ -96,31 +101,17 @@ public final class MarqueeSelectableGridBlueprint {
             selection.clearSelection()
             return true
         }
-        if KeyChord.leftArrow.matches(event) {
-            return selection.moveFocus(.left, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
-        }
-        if KeyChord(trigger: .keyCode(123), modifiers: [.shift]).matches(event) {
-            return selection.moveFocus(.left, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
-        }
-        if KeyChord.rightArrow.matches(event) {
-            return selection.moveFocus(.right, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
-        }
-        if KeyChord(trigger: .keyCode(124), modifiers: [.shift]).matches(event) {
-            return selection.moveFocus(.right, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
-        }
-        if KeyChord.upArrow.matches(event) {
-            return selection.moveFocus(.up, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
-        }
-        if KeyChord(trigger: .keyCode(126), modifiers: [.shift]).matches(event) {
-            return selection.moveFocus(.up, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
-        }
-        if KeyChord.downArrow.matches(event) {
-            return selection.moveFocus(.down, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: false) != nil
-        }
-        if KeyChord(trigger: .keyCode(125), modifiers: [.shift]).matches(event) {
-            return selection.moveFocus(.down, orderedIDs: orderedIDs, columns: lastColumns, extendSelection: true) != nil
-        }
-        return false
+        guard event.modifiers.isSubset(of: .shift),
+              let direction = CollectionNavigation.direction(forKeyCode: event.keyCode),
+              direction != .pageUp, direction != .pageDown else { return false }
+        return selection.moveFocus(
+            direction,
+            count: tiles.count,
+            columns: lastColumns,
+            extendSelection: event.modifiers.contains(.shift),
+            idAt: { tiles[$0].id },
+            indexOf: { tileIndex(forID: $0) }
+        ) != nil
     }
 
     public func draw(into ctx: RenderContext, boundsPt: CGRect, hoveredID: String?) {
@@ -129,25 +120,35 @@ public final class MarqueeSelectableGridBlueprint {
         let inner = boundsPt.insetBy(dx: pad, dy: pad)
         guard inner.width > 40, inner.height > 40 else { return }
 
-        let grid = FlexLayout.computeAutoGrid(
-            itemCount: tiles.count,
+        // Lay out the first row only; every other row repeats it `rowPitch` lower, so cost follows the visible tiles.
+        let maxColumns = 6
+        let gapY: Float = 12
+        let firstRow = FlexLayout.computeAutoGrid(
+            itemCount: min(tiles.count, maxColumns),
             minColumnWidth: 132,
-            maxColumns: 6,
+            maxColumns: maxColumns,
             gapX: 12,
-            gapY: 12,
+            gapY: gapY,
             aspectRatio: 1.32,
             in: inner
         )
-        lastColumns = max(1, grid.columns)
+        lastColumns = max(1, firstRow.columns)
+        var visibleTiles = 0..<0
+        var rowPitch: CGFloat = 0
+        if let first = firstRow.rects.first {
+            rowPitch = first.height + CGFloat(gapY)
+            let visibleRows = ((boundsPt.maxY - first.minY) / rowPitch).rounded(.up)
+            visibleTiles = 0..<Int(min(CGFloat(tiles.count), visibleRows * CGFloat(lastColumns)))
+        }
         var frames: [(id: String, rectPt: CGRect)] = []
-        frames.reserveCapacity(tiles.count)
+        frames.reserveCapacity(visibleTiles.count)
 
-        for (idx, tile) in tiles.enumerated() where idx < grid.rects.count {
-            let rect = grid.rects[idx]
+        for idx in visibleTiles {
+            let tile = tiles[idx]
+            let rect = firstRow.rects[idx % lastColumns].offsetBy(dx: 0, dy: CGFloat(idx / lastColumns) * rowPitch)
             let visibleRect = rect.intersection(boundsPt)
-            if !visibleRect.isEmpty {
-                frames.append((tile.id, visibleRect))
-            }
+            guard !visibleRect.isEmpty else { continue }
+            frames.append((tile.id, visibleRect))
             let isSel = selection.isSelected(tile.id)
             let isFocus = selection.focusID == tile.id
             let isHover = hoveredID == tile.id

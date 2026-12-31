@@ -11,7 +11,8 @@ import simd
 /// Built from ZeroKit's headless `ZeroKitCore` primitives with zero AppKit/UIKit/SwiftUI dependencies:
 /// - `ScrollAxisState`: 120 Hz Apple-calibrated trackpad scroll + rubber-band physics
 /// - `SelectionModel<String>`: single, ⌘-toggle, ⇧-range & `⌘A` row selection
-/// - `ShortcutRouter`: `↑`/`↓`/`Home`/`End`/`⌘A`/`Esc` keyboard navigation
+/// - `CollectionNavigation`: `↑`/`↓`/`Home`/`End`/`PageUp`/`PageDown` by index, never materializing row IDs
+/// - `ShortcutRouter`: `⌘A`/`Esc`
 /// - `Theme`: respects `ctx.theme`, `ctx.themeRadius(_:)`, and `Theme.accessibleForeground(on:)`
 /// - Sticky glass header, clickable column sort, draggable column-width dividers, live search/status filter,
 ///   and strictly O(visible rows) GPU rendering across 100,000+ rows.
@@ -292,15 +293,10 @@ public final class DataTableVirtualBlueprint {
         if id.hasPrefix("dt_row_") {
             let rowID = String(id.dropFirst("dt_row_".count))
             guard let targetPos = filteredIDToPos[rowID] else { return false }
-            if modifiers.contains(.shift) {
-                let startPos = (selection.anchorID ?? selection.focusID).flatMap { filteredIDToPos[$0] } ?? targetPos
-                let lo = min(startPos, targetPos)
-                let hi = max(startPos, targetPos)
-                let rangeIDs = (lo...hi).map { rows[filteredIndices[$0]].id }
-                selection.handleClick(id: rowID, orderedIDs: rangeIDs, modifiers: modifiers)
-            } else {
-                selection.handleClick(id: rowID, orderedIDs: [rowID], modifiers: modifiers)
-            }
+            selection.handleClick(
+                index: targetPos, count: filteredIndices.count, modifiers: modifiers,
+                idAt: { rows[filteredIndices[$0]].id }, indexOf: { filteredIDToPos[$0] }
+            )
             return true
         }
         return false
@@ -340,57 +336,27 @@ public final class DataTableVirtualBlueprint {
         if shortcuts.dispatch(event, activeScopes: ["global"]) != nil {
             return true
         }
-        guard !filteredIndices.isEmpty else { return false }
+        guard let direction = CollectionNavigation.direction(forKeyCode: event.keyCode),
+              direction != .left, direction != .right else { return false }
+        let count = filteredIndices.count
+        let pageRows = max(1, Int(lastBodyRectPt.height / rowHeightPt))
         let extend = event.modifiers.contains(.shift)
-        let currentPos: Int = {
-            if let anchor = selection.focusID ?? selection.anchorID,
-               let idx = filteredIDToPos[anchor] {
-                return idx
-            }
-            return 0
-        }()
-
-        switch event.keyCode {
-        case 125: // Down
-            let next = min(filteredIndices.count - 1, selection.isEmpty ? 0 : currentPos + 1)
-            selectPosition(next, extend: extend)
-            return true
-        case 126: // Up
-            let next = max(0, selection.isEmpty ? 0 : currentPos - 1)
-            selectPosition(next, extend: extend)
-            return true
-        case 115: // Home
-            selectPosition(0, extend: extend)
-            return true
-        case 119: // End
-            selectPosition(filteredIndices.count - 1, extend: extend)
-            return true
-        case 116: // PageUp
-            let pageRows = max(1, Int(lastBodyRectPt.height / rowHeightPt))
-            selectPosition(max(0, currentPos - pageRows), extend: extend)
-            return true
-        case 121: // PageDown
-            let pageRows = max(1, Int(lastBodyRectPt.height / rowHeightPt))
-            selectPosition(min(filteredIndices.count - 1, currentPos + pageRows), extend: extend)
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func selectPosition(_ pos: Int, extend: Bool) {
-        guard pos >= 0 && pos < filteredIndices.count else { return }
-        let id = rows[filteredIndices[pos]].id
-        if extend && !selection.isEmpty {
-            let anchorPos = (selection.anchorID ?? selection.focusID).flatMap { filteredIDToPos[$0] } ?? pos
-            let lo = min(anchorPos, pos)
-            let hi = max(anchorPos, pos)
-            let sliceIDs = (lo...hi).map { rows[filteredIndices[$0]].id }
-            selection.handleClick(id: id, orderedIDs: sliceIDs, modifiers: [.shift])
+        let idAt = { [rows, filteredIndices] (position: Int) in rows[filteredIndices[position]].id }
+        let indexOf = { [filteredIDToPos] (id: String) in filteredIDToPos[id] }
+        // Without a focused row, PageDown lands one page down and every other key but End on the first row.
+        if selection.focusID == nil, direction == .pageDown {
+            selection.handleClick(
+                index: min(count - 1, pageRows), count: count, modifiers: extend ? .shift : [], idAt: idAt, indexOf: indexOf
+            )
         } else {
-            selection.select(id)
+            selection.moveFocus(
+                selection.focusID == nil && direction != .end ? .home : direction,
+                count: count, pageRows: pageRows, extendSelection: extend, idAt: idAt, indexOf: indexOf
+            )
         }
-        ensureVisible(filteredPosition: pos)
+        guard let position = selection.focusID.flatMap(indexOf) else { return false }
+        ensureVisible(filteredPosition: position)
+        return true
     }
 
     public func draw(

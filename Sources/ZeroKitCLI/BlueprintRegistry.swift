@@ -566,6 +566,8 @@ extension ZeroKitCLI {
                 "Sources/ZeroKitUI/Components/Controls/MacOSControls.swift",
                 "Sources/ZeroKitUI/Components/Chrome/FloatingSidebar.swift"
             ].map { root.appendingPathComponent($0) }
+        case "CommandPalette":
+            return [repoRootURL().appendingPathComponent("Sources/ZeroKitUI/Components/Controls/ComboboxAtom.swift")]
         case "DataTableVirtualBlueprint", "DiffViewerBlueprint", "TerminalBlueprint", "TradingChartBlueprint":
             let root = repoRootURL()
             return [

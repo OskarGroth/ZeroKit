@@ -23,6 +23,8 @@ public enum ComboboxAtom {
         }
     }
 
+    /// Draws the open overlay and returns its geometry, or `nil` when `overlayID` is not presented.
+    /// Each visible option registers one hit region; ignore Return when none do, so nothing unseen is submitted.
     @discardableResult
     public static func draw(
         into ctx: RenderContext,
@@ -48,9 +50,9 @@ public enum ComboboxAtom {
         let maxPanelH: CGFloat = max(0, viewportPt.height - vMargin * 2)
         let availRowsH: CGFloat = max(0, maxPanelH - headerH - rowTopGap - bottomPad)
         let maxFitRows: Int = Int(floor(availRowsH / rowH))
-        let slice: (items: [Option], startIndex: Int, totalCount: Int) = maxFitRows > 0 ? behavior.visibleSlice(maxRows: maxFitRows) : ([], 0, 0)
+        let visible = maxFitRows > 0 ? behavior.visibleRange(maxRows: maxFitRows) : 0..<0
         let desiredH: CGFloat = maxFitRows > 0
-            ? headerH + rowTopGap + CGFloat(max(1, slice.items.count)) * rowH + bottomPad
+            ? headerH + rowTopGap + CGFloat(max(1, visible.count)) * rowH + bottomPad
             : headerH + bottomPad
         let h: CGFloat = min(maxPanelH, desiredH)
         let topY: CGFloat = max(vMargin, min(round(viewportPt.height * (isUltraCompact ? 0.06 : 0.16)), viewportPt.height - vMargin - h))
@@ -92,13 +94,14 @@ public enum ComboboxAtom {
                 }
 
                 if maxFitRows > 0 {
-                    if slice.items.isEmpty {
+                    if visible.isEmpty {
                         if rect.minY + headerH + 24 <= rect.maxY {
                             ctx.drawText("No matching items", xPt: Float(rect.minX + 18), yPt: Float(rect.minY + headerH + (isUltraCompact ? 6 : 14)), role: .regular, sizePt: 13, ink: gSec, clipPt: rect, applyTextScale: false)
                         }
                     } else {
-                        for (localIdx, opt) in slice.items.enumerated() {
-                            let globalIdx = slice.startIndex + localIdx
+                        for globalIdx in visible {
+                            let opt = behavior.match(at: globalIdx)
+                            let localIdx = globalIdx - visible.lowerBound
                             let rowR = CGRect(x: rect.minX + 8, y: rect.minY + headerH + rowTopGap + CGFloat(localIdx) * rowH, width: max(0, rect.width - 16), height: rowH - 2)
                             guard rowR.width > 0 && rowR.maxY <= rect.maxY else { break }
                             let hitID = "\(overlayID).\(opt.id)"
