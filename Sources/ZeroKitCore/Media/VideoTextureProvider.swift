@@ -269,8 +269,9 @@ public final class VideoTextureProvider: @unchecked Sendable {
 
         func suspendForHostState() {
             guard ownsPlayback else { return }
-            // Preserve an explicit caller `player.pause()` across visibility/offscreen suspend + resume.
-            if player.timeControlStatus == .paused {
+            // Only infer an explicit caller `player.pause()` when neither host suspension is already active;
+            // otherwise an overlapping offscreen+visibility suspend would misread the first suspend's pause.
+            if !isPausedByVisibility && !isPausedByOffscreen && player.timeControlStatus == .paused {
                 wantsPlayback = false
             }
             seekGeneration &+= 1

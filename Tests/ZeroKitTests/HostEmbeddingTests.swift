@@ -441,6 +441,27 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertLessThan(leftPx[2], 30, "Left half must sample cyan low red channel")
         XCTAssertLessThan(rightPx[0], 30, "Right half of 1x consumer must reach 2x publisher's orange half (scale ratio)")
         XCTAssertGreaterThan(rightPx[2], 200, "Right half must sample orange red channel")
+
+        // D. Mode 7 ClearGlassLens samples sceneTex directly across cross-scale external backdrop
+        ctx.beginFrame(viewportPt: CGSize(width: 128, height: 80), scale: 1.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+        ctx.externalGlassBackdropTexture = extTex
+        ctx.externalGlassBackdropSizePx = SIMD2<Float>(256, 256)
+        ctx.externalGlassBackdropOffsetPx = .zero
+        ctx.externalGlassBackdropScale = 2.0
+        ctx.addClearGlassLens(CGRect(x: 4, y: 10, width: 120, height: 60), radiusPt: 20, layer: .glassChrome)
+        let lensScene = ctx.finishScene()
+        XCTAssertTrue(lensScene.needsSharpSceneTexture)
+
+        let (lensTex, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: lensScene, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
+        lensTex.getBytes(&leftPx, bytesPerRow: 4, from: MTLRegionMake2D(36, 40, 1, 1), mipmapLevel: 0)
+        lensTex.getBytes(&rightPx, bytesPerRow: 4, from: MTLRegionMake2D(92, 40, 1, 1), mipmapLevel: 0)
+        XCTAssertGreaterThan(leftPx[0], 170, "ClearGlassLens left half must refract cyan blue channel from external backdrop")
+        XCTAssertGreaterThan(leftPx[1], 170, "ClearGlassLens left half must refract cyan green channel from external backdrop")
+        XCTAssertLessThan(leftPx[2], 70, "ClearGlassLens left half must keep low red channel from cyan backdrop")
+        XCTAssertLessThan(rightPx[0], 70, "ClearGlassLens right half must refract orange low blue channel from external backdrop")
+        XCTAssertGreaterThan(rightPx[2], 170, "ClearGlassLens right half must refract orange red channel from external backdrop")
     }
 
     // 6. Configurable preferredMaximumDrawableCount, enablesDrawableDrainSkip, and overlapping live-resize guard
@@ -577,6 +598,22 @@ final class HostEmbeddingTests: XCTestCase {
         }
         XCTAssertFalse(provider.hasActivePlayingVideo)
         provider.setWindowVisible(true)
+
+        // Overlapping offscreen + visibility suspensions in BOTH orders must preserve playback intent
+        provider.setSlotOffscreenPaused("hls", paused: true)
+        provider.setWindowVisible(false)
+        XCTAssertFalse(provider.hasActivePlayingVideo)
+        provider.setWindowVisible(true)
+        XCTAssertFalse(provider.hasActivePlayingVideo, "Must remain paused while still offscreen")
+        provider.setSlotOffscreenPaused("hls", paused: false)
+        XCTAssertTrue(provider.hasActivePlayingVideo, "Clearing offscreen+visibility suspensions must resume playback")
+
+        provider.setWindowVisible(false)
+        provider.setSlotOffscreenPaused("hls", paused: true)
+        provider.setSlotOffscreenPaused("hls", paused: false)
+        XCTAssertFalse(provider.hasActivePlayingVideo, "Must remain paused while window is still hidden")
+        provider.setWindowVisible(true)
+        XCTAssertTrue(provider.hasActivePlayingVideo, "Clearing visibility+offscreen suspensions in reverse order must resume playback")
 
         // Pausing an owned looping slot accurately reflects in hasActivePlayingVideo AND stays paused across hide/show
         hlsPlayer.pause()
