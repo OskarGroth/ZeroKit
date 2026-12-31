@@ -795,8 +795,15 @@ final class WindowToolbarTests: XCTestCase {
         XCTAssertFalse(shouldIntercept, "Modern mode close stoplight must not be intercepted by titlebar routing")
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: ptWin, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: win.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+        // Native AppKit close button enters NSButtonCell's synchronous modal event-tracking loop inside mouseDown;
+        // enqueue the matching leftMouseUp on NSApplication BEFORE win.sendEvent(down) so headless CI runners
+        // never deadlock waiting for a hardware mouse-up event.
+        let app = NSApplication.shared
+        app.postEvent(up, atStart: false)
         win.sendEvent(down)
-        win.sendEvent(up)
+        if let leftoverUp = app.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) {
+            win.sendEvent(leftoverUp)
+        }
         XCTAssertEqual(spy.closeAttempts, 1, "Modern mode close stoplight click must trigger windowShouldClose (intercept=\(shouldIntercept), sceneHit=\(sceneHit?.id ?? "nil"))")
 
         // Now test Historical era (1997 Platinum, era=1.0)
