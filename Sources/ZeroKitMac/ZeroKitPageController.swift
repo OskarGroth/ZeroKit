@@ -650,6 +650,10 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
         )
     }
 
+    internal func setPointerLocationForPinch(_ pointPt: CGPoint) {
+        lastPointerPt = pointPt
+    }
+
     public func handlePinch(magnificationDelta: Float, phase: NSEvent.Phase, timestamp: Double) {
         sceneController.handlePinch(
             magnificationDelta: magnificationDelta,

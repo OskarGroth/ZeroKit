@@ -328,18 +328,27 @@ public struct ShaderLibraryOverride: Sendable {
     public let precompiledDataProvider: @Sendable (UInt64) -> DispatchData?
     public let cardVertexFunction: String
     public let cardFragmentFunction: String
+    /// Optional explicit card shader ABI version override:
+    /// - `nil` (default): automatically detected from compiled Metal pipeline reflection (works for built-in,
+    ///   extended built-in shaders, and genuine legacy v1 overrides without fragile source heuristics).
+    /// - `1`: legacy single-texture 176-byte `CardInstanceGPU` (`rgba` at 0, `videoY` at 1, `videoCbCr` at 2).
+    /// - `2`: 8-slot multi-texture 192-byte `CardInstanceGPU` (`rgba[0..7]` at 0..7, `videoY` at 8, `videoCbCr` at 9).
+    public let cardShaderInterfaceVersion: Int?
 
     public init(
         source: String,
         sourceHash: UInt64? = nil,
         cardVertexFunction: String = "cardSurfaceVertex",
         cardFragmentFunction: String = "cardSurfaceFragment",
+        cardShaderInterfaceVersion: Int? = nil,
         precompiledDataProvider: @escaping @Sendable (UInt64) -> DispatchData? = { _ in nil }
     ) {
+        let resolvedHash = sourceHash ?? CompositorSharedResources.fnv64(source)
         self.source = source
-        self.sourceHash = sourceHash ?? CompositorSharedResources.fnv64(source)
+        self.sourceHash = resolvedHash
         self.cardVertexFunction = cardVertexFunction
         self.cardFragmentFunction = cardFragmentFunction
+        self.cardShaderInterfaceVersion = cardShaderInterfaceVersion
         self.precompiledDataProvider = precompiledDataProvider
     }
 }
@@ -630,6 +639,7 @@ public final class CompositorSharedResources {
         let shaderHash: UInt64
         let cardVertexFunction: String
         let cardFragmentFunction: String
+        let cardShaderInterfaceVersion: Int
     }
 
     private static let lock = NSLock()
@@ -685,6 +695,7 @@ public final class CompositorSharedResources {
     public let hasUISolidFragment: Bool
     private let cardVertexFunctionName: String
     private let cardFragmentFunctionName: String
+    internal let cardShaderInterfaceVersion: Int
     private let psoLock = NSLock()
     private let archiveSaveQueue = DispatchQueue(label: "dev.zerokit.pso-archive", qos: .utility)
     private var loadedArchive: MTLBinaryArchive?
@@ -1057,13 +1068,25 @@ public final class CompositorSharedResources {
         let srcHash = activeOverride?.sourceHash ?? Self.shaderSourceFNV64()
         let cardVF = activeOverride?.cardVertexFunction ?? "cardSurfaceVertex"
         let cardFF = activeOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
+        // Validate explicit ABI range up front before cache lookup.
+        if let explicitABI = activeOverride?.cardShaderInterfaceVersion, explicitABI != 1 && explicitABI != 2 {
+            throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 1 or 2)")
+        }
+        // Key by compiled shader identity (not requested ABI), then validate any explicit ABI request
+        // against the cached compiled reflection ABI so cache order can never bypass mismatch detection.
         let key = CacheKey(
             registryID: device.registryID,
             shaderHash: srcHash,
             cardVertexFunction: cardVF,
-            cardFragmentFunction: cardFF
+            cardFragmentFunction: cardFF,
+            cardShaderInterfaceVersion: 0
         )
         if let existing = cache[key] {
+            if let explicitABI = activeOverride?.cardShaderInterfaceVersion, explicitABI != existing.cardShaderInterfaceVersion {
+                throw CompositorError.failedToCompileShaders(
+                    "Explicit cardShaderInterfaceVersion \(explicitABI) does not match compiled shader reflection (detected v\(existing.cardShaderInterfaceVersion))"
+                )
+            }
             if let r = symbolRasterizer {
                 existing.atlas.installSymbolRasterizerIfAbsent(r)
             }
@@ -1109,6 +1132,11 @@ public final class CompositorSharedResources {
         sourceHash srcHash: UInt64
     ) throws {
         self.device = device
+        if let explicitABI = shaderOverride?.cardShaderInterfaceVersion {
+            guard explicitABI == 1 || explicitABI == 2 else {
+                throw CompositorError.failedToCompileShaders("Unsupported cardShaderInterfaceVersion \(explicitABI) (expected 1 or 2)")
+            }
+        }
         self.cardVertexFunctionName = shaderOverride?.cardVertexFunction ?? "cardSurfaceVertex"
         self.cardFragmentFunctionName = shaderOverride?.cardFragmentFunction ?? "cardSurfaceFragment"
         guard let queue = device.makeCommandQueue() else {
@@ -1169,6 +1197,17 @@ public final class CompositorSharedResources {
             }
         }
         self.library = library
+        if let override = shaderOverride {
+            self.cardShaderInterfaceVersion = try Self.detectAndValidateCardABI(
+                device: device,
+                library: library,
+                vertexName: self.cardVertexFunctionName,
+                fragmentName: self.cardFragmentFunctionName,
+                explicitVersion: override.cardShaderInterfaceVersion
+            )
+        } else {
+            self.cardShaderInterfaceVersion = 2
+        }
         self.hasUISolidFragment = (library.makeFunction(name: "uiSolidFragment") != nil)
         self.precompiledMetallibLoaded = usedPrecompiled
         if shaderOverride == nil && usedPrecompiled {
@@ -1336,7 +1375,191 @@ public final class CompositorSharedResources {
         }
     }
 
-    private static func shaderSourceFNV64() -> UInt64 {
+    private static func detectAndValidateCardABI(
+        device: MTLDevice,
+        library: MTLLibrary,
+        vertexName: String,
+        fragmentName: String,
+        explicitVersion: Int?
+    ) throws -> Int {
+        guard let vfn = library.makeFunction(name: vertexName),
+              let ffn = library.makeFunction(name: fragmentName) else {
+            throw CompositorError.failedToCompileShaders("Missing card shader function '\(vertexName)' or '\(fragmentName)'")
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vfn
+        desc.fragmentFunction = ffn
+        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        var reflection: MTLRenderPipelineReflection? = nil
+        do {
+            _ = try device.makeRenderPipelineState(
+                descriptor: desc,
+                options: [.bindingInfo, .bufferTypeInfo],
+                reflection: &reflection
+            )
+        } catch {
+            throw CompositorError.failedToCompileShaders("Failed to reflect card shader ABI: \(error)")
+        }
+        guard let refl = reflection else {
+            throw CompositorError.failedToCompileShaders("Metal returned nil pipeline reflection for '\(fragmentName)'")
+        }
+        // Authoritative fail-closed ABI inspection from compiled Metal reflection:
+        // Fragment encoder contract:
+        //   - ONLY read-only float texture2d bindings (no unbound fragment buffers/samplers/etc.).
+        //   - v2: exact `array<texture2d<float>, 8> [[texture(0)]]` + optional scalar `texture2d<float>` videoY(8) / videoCbCr(9).
+        //   - v1: exact scalar `texture2d<float> [[texture(0)]]` + optional scalar `texture2d<float>` videoY(1) / videoCbCr(2).
+        // Vertex encoder contract:
+        //   - ONLY read-only buffers at index 0 (instance array) and optional index 1 (`UIFrameUniformsGPU`).
+        //   - buffer(0) stride & struct member layout must match CardInstanceGPU (192B, 11x float4 + uint4) for v2
+        //     or CardInstanceGPUv1 (176B, 11x float4) for v1.
+        var texBindings: [MTLTextureBinding] = []
+        for binding in refl.fragmentBindings {
+            guard let tb = binding as? MTLTextureBinding else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card fragment shader '\(fragmentName)' requires unsupported non-texture binding '\(binding.name)' (type \(binding.type.rawValue), index \(binding.index))"
+                )
+            }
+            guard tb.textureType == .type2D && tb.textureDataType == .float && tb.access == .readOnly && !tb.isDepthTexture else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card fragment shader '\(fragmentName)' texture(\(tb.index)) must be read-only non-depth texture2d<float> (got type \(tb.textureType.rawValue), dataType \(tb.textureDataType.rawValue), access \(tb.access.rawValue), depth \(tb.isDepthTexture))"
+                )
+            }
+            texBindings.append(tb)
+        }
+        guard let tex0 = texBindings.first(where: { $0.index == 0 }) else {
+            throw CompositorError.failedToCompileShaders("Card fragment shader '\(fragmentName)' missing required texture(0) binding")
+        }
+        let tex0ArrayLen = tex0.arrayLength
+        let detectedFragABI: Int
+        if tex0ArrayLen == 8 {
+            detectedFragABI = 2
+            for tb in texBindings where tb.index != 0 {
+                guard tb.index == 8 || tb.index == 9 else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Card shader '\(fragmentName)' has unsupported v2 texture(\(tb.index)) binding (v2 binds rgbaTextures[0..7] at 0 and videoY/videoCbCr at 8/9)"
+                    )
+                }
+                guard tb.arrayLength == 1 else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Card shader '\(fragmentName)' video texture(\(tb.index)) must be scalar (got arrayLength \(tb.arrayLength))"
+                    )
+                }
+            }
+        } else if tex0ArrayLen == 1 {
+            detectedFragABI = 1
+            for tb in texBindings where tb.index != 0 {
+                guard tb.index == 1 || tb.index == 2 else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Legacy v1 card shader '\(fragmentName)' has unsupported texture(\(tb.index)) binding (v1 binds rgba at 0 and videoY/videoCbCr at 1/2)"
+                    )
+                }
+                guard tb.arrayLength == 1 else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Legacy v1 card shader '\(fragmentName)' video texture(\(tb.index)) must be scalar (got arrayLength \(tb.arrayLength))"
+                    )
+                }
+            }
+        } else {
+            throw CompositorError.failedToCompileShaders("Unsupported card texture(0) array length \(tex0ArrayLen) in '\(fragmentName)' (expected exactly 1 or 8)")
+        }
+
+        var vBuf0: MTLBufferBinding? = nil
+        for binding in refl.vertexBindings {
+            guard let bb = binding as? MTLBufferBinding else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card vertex shader '\(vertexName)' requires unsupported non-buffer binding '\(binding.name)' (type \(binding.type.rawValue), index \(binding.index))"
+                )
+            }
+            guard bb.access == .readOnly else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card vertex shader '\(vertexName)' buffer(\(bb.index)) must be read-only"
+                )
+            }
+            if bb.index == 0 {
+                vBuf0 = bb
+            } else if bb.index == 1 {
+                let uSize = bb.bufferPointerType?.dataSize ?? bb.bufferDataSize
+                let expectedUSize = MemoryLayout<UIFrameUniformsGPU>.stride
+                guard uSize == expectedUSize else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Card vertex shader '\(vertexName)' buffer(1) size \(uSize)B does not match UIFrameUniformsGPU (\(expectedUSize)B)"
+                    )
+                }
+                guard let uStruct = bb.bufferStructType ?? bb.bufferPointerType?.elementStructType() else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Card vertex shader '\(vertexName)' buffer(1) missing reflected struct layout for UIFrameUniformsGPU"
+                    )
+                }
+                let expectedUniformMembers: [(offset: Int, type: MTLDataType)] = [
+                    (0, .float2), (8, .float2), (16, .float4), (32, .float4), (48, .float4), (64, .float4)
+                ]
+                guard uStruct.members.count == expectedUniformMembers.count else {
+                    throw CompositorError.failedToCompileShaders(
+                        "Card vertex shader '\(vertexName)' buffer(1) struct has \(uStruct.members.count) members (expected \(expectedUniformMembers.count))"
+                    )
+                }
+                for (idx, exp) in expectedUniformMembers.enumerated() {
+                    let m = uStruct.members[idx]
+                    guard m.offset == exp.offset && m.dataType == exp.type else {
+                        throw CompositorError.failedToCompileShaders(
+                            "Card vertex shader '\(vertexName)' buffer(1) member \(idx) ('\(m.name)') does not match UIFrameUniformsGPU layout"
+                        )
+                    }
+                }
+            } else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card vertex shader '\(vertexName)' requires unsupported vertex buffer(\(bb.index)) binding (only buffer(0) and buffer(1) are bound)"
+                )
+            }
+        }
+        guard let vBuf0 else {
+            throw CompositorError.failedToCompileShaders("Card vertex shader '\(vertexName)' missing required instance buffer(0) binding")
+        }
+        let elemSize = vBuf0.bufferPointerType?.dataSize ?? vBuf0.bufferDataSize
+        let expectedStride = (detectedFragABI == 2)
+            ? MemoryLayout<CardInstanceGPU>.stride
+            : (MemoryLayout<CardInstanceGPU>.stride - MemoryLayout<SIMD4<UInt32>>.stride)
+        guard elemSize == expectedStride else {
+            throw CompositorError.failedToCompileShaders(
+                "Card shader ABI mismatch between '\(vertexName)' (buffer(0) stride \(elemSize)B) and '\(fragmentName)' (v\(detectedFragABI) expects \(expectedStride)B)"
+            )
+        }
+        guard let elemStruct = vBuf0.bufferPointerType?.elementStructType() else {
+            throw CompositorError.failedToCompileShaders(
+                "Card vertex shader '\(vertexName)' buffer(0) missing reflected struct layout for CardInstance"
+            )
+        }
+        let expectedMembers = (detectedFragABI == 2) ? 12 : 11
+        guard elemStruct.members.count == expectedMembers else {
+            throw CompositorError.failedToCompileShaders(
+                "Card vertex shader '\(vertexName)' buffer(0) struct has \(elemStruct.members.count) members (v\(detectedFragABI) expects \(expectedMembers))"
+            )
+        }
+        for idx in 0..<11 {
+            let m = elemStruct.members[idx]
+            guard m.offset == idx * 16 && m.dataType == .float4 else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card vertex shader '\(vertexName)' buffer(0) member \(idx) ('\(m.name)') must be float4 at offset \(idx * 16)"
+                )
+            }
+        }
+        if detectedFragABI == 2 {
+            let m11 = elemStruct.members[11]
+            guard m11.offset == 176 && m11.dataType == .uint4 else {
+                throw CompositorError.failedToCompileShaders(
+                    "Card vertex shader '\(vertexName)' buffer(0) member 11 ('\(m11.name)') must be uint4 at offset 176 for v2 ABI"
+                )
+            }
+        }
+        if let explicit = explicitVersion, explicit != detectedFragABI {
+            throw CompositorError.failedToCompileShaders(
+                "Explicit cardShaderInterfaceVersion \(explicit) does not match compiled shader reflection (detected v\(detectedFragABI))"
+            )
+        }
+        return detectedFragABI
+    }
+
+    fileprivate static func shaderSourceFNV64() -> UInt64 {
         fnv64(ZeroKitShaderSource.source)
     }
 

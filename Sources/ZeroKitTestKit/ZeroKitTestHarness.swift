@@ -145,6 +145,7 @@ public final class TestHarness {
         self.lastScene = snap.scene
         self.lastMetrics = snap.metrics
         self.sceneStale = false
+        self.headlessRenderCount += 1
         return snap
     }
 
@@ -284,42 +285,63 @@ public final class TestHarness {
         clickCount: Int,
         modifiers: KeyModifiers
     ) -> Bool {
-        guard let ctrl = controller else { return false }
-        // Mouse clicks clear keyboard-driven focus rings (matching real ZeroKitCanvasView.mouseDown)
-        canvasView.setKeyboardFocus(to: nil)
-        if ctrl.handlePointerDown(pointPt: pt, clickCount: clickCount, modifiers: modifiers) {
-            ctrl.handlePointerUp(pointPt: pt)
-            if let activeTextID = ctrl.activeTextInputContext?.id {
-                canvasView.focusedElementID = activeTextID
-            }
-            return true
-        }
-        guard let hit = scene.hitTest(pointPt: pt, minZOrder: canvasView.activeModalMinZOrder) else {
-            return false
-        }
-        canvasView.focusedElementID = hit.id
-        ctrl.handleAction(id: hit.actionID, pointPt: pt, modifiers: modifiers, clickCount: clickCount)
-        return true
+        guard controller != nil else { return false }
+        return canvasView.dispatchUnifiedClick(at: pt, clickCount: clickCount, modifiers: modifiers)
     }
 
-    /// Synthesizes a smooth pointer drag from `start` to `end` over `steps` increments.
-    /// Returns `false`, sending no drag or release, when the controller does not claim the pointer-down.
+    /// Synthesizes a smooth pointer drag from `start` to `end` over `steps` increments through the
+    /// unified `ZeroKitPointerTracker`. Returns `false`, sending no drag or release, when the
+    /// controller does not claim the pointer-down.
     @discardableResult
     public func drag(from start: CGPoint, to end: CGPoint, steps: Int = 10, modifiers: KeyModifiers = []) -> Bool {
-        guard let ctrl = controller else { return false }
+        guard controller != nil else { return false }
         sceneStale = true
-        guard ctrl.handlePointerDown(pointPt: start, clickCount: 1, modifiers: modifiers) else { return false }
-        let count = max(1, steps)
-        for i in 1...count {
-            let t = CGFloat(i) / CGFloat(count)
-            let pt = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            ctrl.handlePointerDrag(pointPt: pt)
-            _ = step(frames: 1)
+        let ok = canvasView.dispatchUnifiedDrag(from: start, to: end, steps: steps, modifiers: modifiers) { [weak self] _, _, _ in
+            _ = self?.step(frames: 1)
         }
-        ctrl.handlePointerUp(pointPt: end)
         sceneStale = true
-        return true
+        return ok
     }
+
+    /// Synthesizes a smooth trackpad pinch gesture around `centerPt` (or viewport center if omitted).
+    /// Sends all `steps` magnification increments (`.began` then `.changed`) before a separate zero-delta
+    /// `.ended` event using the harness simulation clock so single-step pinches never lose their delta.
+    public func pinch(magnificationDelta: Float, at centerPt: CGPoint? = nil, steps: Int = 8, dt: Float = 1.0 / 60.0) {
+        let center = centerPt ?? CGPoint(x: canvasView.bounds.midX, y: canvasView.bounds.midY)
+        let count = max(1, steps)
+        let perStep = magnificationDelta / Float(count)
+        for i in 0..<count {
+            let phase: NSEvent.Phase = (i == 0) ? .began : .changed
+            canvasView.dispatchPinch(magnificationDelta: perStep, centerPt: center, phase: phase, timestamp: simTime)
+            _ = step(frames: 1, dt: dt)
+        }
+        canvasView.dispatchPinch(magnificationDelta: 0, centerPt: center, phase: .ended, timestamp: simTime)
+        _ = step(frames: 1, dt: dt)
+        sceneStale = true
+    }
+
+    /// Advances simulation frames until the controller reports settled (`step(...) == false`) or `maxFrames` is reached.
+    /// Returns the number of frames stepped.
+    @discardableResult
+    public func settle(maxFrames: Int = 120, dt: Float = 1.0 / 60.0) -> Int {
+        guard let ctrl = controller else { return 0 }
+        let cap = max(1, min(600, maxFrames))
+        var count = 0
+        for _ in 0..<cap {
+            count += 1
+            simTime += Double(dt)
+            let alive = ctrl.step(dt: dt, viewportPt: canvasView.bounds.size, now: simTime)
+            if !alive { break }
+        }
+        sceneStale = true
+        return count
+    }
+
+    /// Headless frames captured via `renderFrame()` during this test harness session.
+    public private(set) var headlessRenderCount: Int = 0
+
+    /// Total frames drawn across live canvas rendering and headless `renderFrame()` calls.
+    public var framesDrawn: Int { canvasView.renderedFrameCount + headlessRenderCount }
 
     /// Synthesizes a phase-accurate macOS trackpad vertical scroll gesture + momentum decay,
     /// returning an optional sampled offset trace for monotonicity / rubber-band parity verification.

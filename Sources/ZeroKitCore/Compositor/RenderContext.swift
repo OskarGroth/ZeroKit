@@ -284,6 +284,7 @@ public final class RenderContext {
     private var scrollEdgePocket: ScrollEdgePocketConfig?
     public private(set) var hitRegions: [HitRegion] = []
     private var inspectorRedactedRegions: [HitRegion] = []
+    private var suppressedHitRegions: [HitRegion] = []
     private var sensitiveRegionIDs: Set<String> = []
     public private(set) var axContainers: [AXContainer] = []
     private var scrollZones: [ScrollZone] = []
@@ -575,6 +576,7 @@ public final class RenderContext {
         liquidField = .empty
         hitRegions.removeAll(keepingCapacity: true)
         inspectorRedactedRegions.removeAll(keepingCapacity: true)
+        suppressedHitRegions.removeAll(keepingCapacity: true)
         sensitiveRegionIDs.removeAll(keepingCapacity: true)
         axContainers.removeAll(keepingCapacity: true)
         scrollZones.removeAll(keepingCapacity: true)
@@ -1279,17 +1281,23 @@ public final class RenderContext {
                 }
             }
         }
+        // Finalize degenerate rigid-body scales ONLY after all nested `withRigidBody` blocks complete
+        // so intermediate scales (e.g. 0.02 * 0.02 * 2500 == 1.0) compose identically to GPU transforms,
+        // while truly collapsed final scales (<= 0.001) normalize cleanly to 0.0.
+        for i in hitRegions.indices where hitRegions[i].bodyScale <= 0.001 {
+            hitRegions[i].bodyScale = 0.0
+        }
+        for i in suppressedHitRegions.indices where suppressedHitRegions[i].bodyScale <= 0.001 {
+            suppressedHitRegions[i].bodyScale = 0.0
+        }
+        for i in inspectorRedactedRegions.indices where inspectorRedactedRegions[i].bodyScale <= 0.001 {
+            inspectorRedactedRegions[i].bodyScale = 0.0
+        }
         let redactedRects: [CGRect] = inspectorRedactedRegions.compactMap { r in
-            let bounds = r.screenBoundingRectPt
-            // For rotated regions, fail closed by redacting the full transformed bounding rect
-            // since GPU glyphs under rotated rigid bodies only apply local clip and may extend past outer screen clip.
-            let target: CGRect
-            if abs(r.bodyAngleRad) > 1e-5 {
-                target = bounds
-            } else {
-                target = r.clipRectPt.map { bounds.intersection($0) } ?? bounds
-            }
-            guard !target.isNull, target.width > 0.5, target.height > 0.5 else { return nil }
+            let target = r.conservativeRedactionRectPt
+            guard !target.isNull, !target.isEmpty,
+                  target.minX.isFinite, target.minY.isFinite, target.width.isFinite, target.height.isFinite,
+                  target.width > 0, target.height > 0 else { return nil }
             return target
         }
         var backdropGPU = BackdropUniformsGPU()
@@ -1351,7 +1359,8 @@ public final class RenderContext {
             userPayload: userPayload,
             retainedFrameRefs: retainedFrameRefs,
             inspectorRedactedRectsPt: redactedRects,
-            inspectorRedactedRegionIDs: sensitiveRegionIDs
+            inspectorRedactedRegionIDs: sensitiveRegionIDs,
+            suppressedHitRegions: suppressedHitRegions
         )
     }
 
@@ -1376,6 +1385,8 @@ public final class RenderContext {
     public var currentHitRegions: [HitRegion] { hitRegions }
 
     private var suppressHitsDepth: Int = 0
+
+    internal var isHitsSuppressed: Bool { suppressHitsDepth > 0 }
 
     /// Executes `body` while suppressing all `registerHit` emissions (e.g. during modal/popover exit fades
     /// so dismissing overlays can animate visually at 120 Hz without intercepting pointer clicks or focus).
@@ -1451,10 +1462,15 @@ public final class RenderContext {
             sensitiveRegionIDs.insert(resolvedRegion.id)
             sensitiveRegionIDs.insert(resolvedRegion.actionID)
         }
-        if resolvedRegion.redactInInspector && activeOpacity > 0.002 {
+        if (resolvedRegion.isSecure || resolvedRegion.redactInInspector) && activeOpacity > 0.002 {
             inspectorRedactedRegions.append(resolvedRegion)
         }
-        guard suppressHitsDepth == 0 else { return }
+        guard suppressHitsDepth == 0 else {
+            if activeOpacity > 0.002 {
+                suppressedHitRegions.append(resolvedRegion)
+            }
+            return
+        }
         hitRegions.append(resolvedRegion)
     }
 
@@ -1667,6 +1683,7 @@ public final class RenderContext {
         let cutoutStart = cutouts.count
         let hitStart = hitRegions.count
         let redactedStart = inspectorRedactedRegions.count
+        let suppressedStart = suppressedHitRegions.count
 
         // Preserve any outer scoped clip in screen space so `withClip { withRigidBody(...) { ... } }`
         // clips the transformed result accurately without rotating/scaling the outer clip box.
@@ -1737,8 +1754,9 @@ public final class RenderContext {
             y: pivotPt.y + offsetPt.y + subCanvasOffsetPt.y
         )
         let pivPx = SIMD2<Float>(Float(newPivotScreenPt.x) * scale, Float(newPivotScreenPt.y) * scale)
-        let sinA = hasAngle ? sinf(angleRad) : 0
-        let cosA = hasAngle ? cosf(angleRad) : 1
+        let effectiveAngleRad: Float = hasAngle ? angleRad : 0
+        let sinA = hasAngle ? sinf(effectiveAngleRad) : 0
+        let cosA = hasAngle ? cosf(effectiveAngleRad) : 1
         let mSin = sinA * safeScale
         let mCos = cosA * safeScale
         let xf = SIMD4<Float>(pivPx.x, pivPx.y, mSin, mCos)
@@ -1967,10 +1985,12 @@ public final class RenderContext {
             }
         }
 
-        if hitStart < hitRegions.count || redactedStart < inspectorRedactedRegions.count {
+        if hitStart < hitRegions.count || redactedStart < inspectorRedactedRegions.count || suppressedStart < suppressedHitRegions.count {
             let scaleCG = CGFloat(safeScale)
             func transformRegion(_ h: HitRegion) -> HitRegion {
-                let innerHasLinear = abs(h.bodyAngleRad) > 1e-5 || abs(h.bodyScale - 1.0) > 1e-4
+                let innerMSin = sinf(h.bodyAngleRad) * h.bodyScale
+                let innerMCos = cosf(h.bodyAngleRad) * h.bodyScale
+                let innerHasLinear = abs(innerMSin) > 1e-5 || abs(innerMCos - 1.0) > 1e-5
                 let shiftedRectPt: CGRect
                 let finalPivotPt: CGPoint
                 let finalAngleRad: Float
@@ -1978,7 +1998,7 @@ public final class RenderContext {
                 if !innerHasLinear {
                     shiftedRectPt = h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y)
                     finalPivotPt = hasLinearTransform ? newPivotScreenPt : h.bodyPivotPt
-                    finalAngleRad = hasAngle ? angleRad : 0
+                    finalAngleRad = effectiveAngleRad
                     finalScale = safeScale
                 } else if !hasLinearTransform {
                     shiftedRectPt = h.rectPt.offsetBy(dx: offsetPt.x, dy: offsetPt.y)
@@ -1994,13 +2014,15 @@ public final class RenderContext {
                     )
                     shiftedRectPt = h.rectPt.offsetBy(dx: pNew.x - h.bodyPivotPt.x, dy: pNew.y - h.bodyPivotPt.y)
                     finalPivotPt = pNew
-                    finalAngleRad = h.bodyAngleRad + angleRad
+                    finalAngleRad = h.bodyAngleRad + effectiveAngleRad
                     finalScale = h.bodyScale * safeScale
                 }
 
                 let rectShiftX = shiftedRectPt.origin.x - h.rectPt.origin.x
                 let rectShiftY = shiftedRectPt.origin.y - h.rectPt.origin.y
-                let collapsedScale: Float = (finalScale <= 0.001) ? 0.0 : finalScale
+                // Preserve non-zero intermediate scales (e.g. 0.02 * 0.02 * 2500 == 1.0) so nested rigid bodies
+                // match GPU matrix composition; degenerate <= 0.001 scales are filtered at final bounds/hit resolution.
+                let preservedScale: Float = (finalScale.isFinite && finalScale > 0) ? finalScale : 0.0
 
                 var finalLocalClipPt: CGRect? = h.localClipRectPt.map { lc in
                     (lc.isNull || lc.isEmpty) ? .null : lc.offsetBy(dx: rectShiftX, dy: rectShiftY)
@@ -2076,7 +2098,7 @@ public final class RenderContext {
                     roleDescription: h.roleDescription,
                     bodyPivotPt: finalPivotPt,
                     bodyAngleRad: finalAngleRad,
-                    bodyScale: collapsedScale,
+                    bodyScale: preservedScale,
                     localClipRectPt: finalLocalClipPt,
                     focusRingCornerRadiusPt: h.focusRingCornerRadiusPt,
                     suppressDefaultFocusRing: h.suppressDefaultFocusRing,
@@ -2095,6 +2117,9 @@ public final class RenderContext {
             }
             for i in redactedStart..<inspectorRedactedRegions.count {
                 inspectorRedactedRegions[i] = transformRegion(inspectorRedactedRegions[i])
+            }
+            for i in suppressedStart..<suppressedHitRegions.count {
+                suppressedHitRegions[i] = transformRegion(suppressedHitRegions[i])
             }
         }
     }
