@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #14: Drag-and-Drop Multi-Column Kanban Board.

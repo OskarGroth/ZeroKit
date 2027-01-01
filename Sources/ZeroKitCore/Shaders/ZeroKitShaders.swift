@@ -2819,37 +2819,6 @@ inline float4 evaluateUISurfaceCore(
         return float4(saturate(outRGB), outA * opacity);
     }
 
-    // Mode 6: Native macOS 8-spoke NSProgressIndicator indeterminate spinner (crisp Retina SDF capsules)
-    if (mode > 5.5) {
-        float backing = max(in.params1.w, 1.0);
-        float2 p = in.localPos / backing;
-        float rOuter = max(4.0, min(halfSize.x, halfSize.y) / backing);
-        float rInner = rOuter * 0.44;
-        float spokeW = max(0.75, rOuter * 0.13);
-        float aa = max(0.6 / backing, 0.25);
-        float phase = in.params1.z * 8.0; // 1 full rotation per second (8 discrete macOS steps/sec)
-        float stepHead = floor(phase);
-        float maxAlpha = 0.0;
-        for (int i = 0; i < 8; i++) {
-            float ang = float(i) * 0.7853981634; // pi / 4
-            float2 dir = float2(cos(ang), sin(ang));
-            float2 a = dir * (rInner + spokeW);
-            float2 b = dir * (rOuter - spokeW);
-            float2 pa = p - a;
-            float2 ba = b - a;
-            float t = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-5));
-            float d = length(pa - ba * t) - spokeW;
-            float mask = saturate(0.5 - d / aa);
-            if (mask > 0.001) {
-                float age = fmod(stepHead - float(i) + 8000.0, 8.0);
-                float spokeFade = mix(1.0, 0.16, age / 7.0);
-                maxAlpha = max(maxAlpha, mask * spokeFade);
-            }
-        }
-        if (maxAlpha <= 0.002) discard_fragment();
-        return float4(in.fillColor.rgb, in.fillColor.a * maxAlpha * opacity);
-    }
-
     // Mode 5: GPU Analytical Cubic Bezier Ribbon (Zipper Living Diff connector — zero CPU tessellation)
     if (mode > 4.5) {
         float2 uv = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), float2(0.0), float2(1.0));

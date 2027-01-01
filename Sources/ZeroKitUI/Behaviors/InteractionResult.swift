@@ -1,3 +1,4 @@
+import ZeroKitCore
 /// Lifecycle phase of a continuous interaction (slider scrub, switch drag, divider resize).
 public enum InteractionPhase: UInt8, Equatable, Hashable, Sendable {
     case began

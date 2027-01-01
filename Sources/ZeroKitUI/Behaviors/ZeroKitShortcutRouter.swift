@@ -1,4 +1,5 @@
 import Foundation
+import ZeroKitCore
 
 /// Identifies the physical or character key trigger for a `KeyChord`.
 

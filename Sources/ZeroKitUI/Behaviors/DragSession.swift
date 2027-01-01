@@ -1,4 +1,5 @@
 import CoreGraphics
+import ZeroKitCore
 
 /// Allocation-free pointer drag lifecycle shared by continuous controls: origin, movement, and tap-vs-drag threshold.
 /// Values, clamping, and rollback stay with the owning behavior.

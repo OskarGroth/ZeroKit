@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import simd
+@_spi(ZeroKitGPU) import ZeroKitCore
 
 /// Live 120 Hz morphed geometry snapshot produced by `MorphGroup`.
 

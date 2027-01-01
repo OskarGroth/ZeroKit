@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import simd
+import ZeroKitCore
 
 /// Platform-pure 2D infinite-canvas camera (world↔screen projection, cursor-anchored zoom,
 /// inertia panning, 120 Hz spring fit-to-rect transitions, viewport culling & adaptive LOD grid spacing).

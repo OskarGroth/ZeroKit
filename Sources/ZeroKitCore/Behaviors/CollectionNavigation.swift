@@ -1,11 +1,17 @@
 import Foundation
 
+/// Orientation for roving keyboard controls and navigation axes.
+public enum ControlOrientation: Equatable, Hashable, Codable, Sendable {
+    case horizontal
+    case vertical
+}
+
 /// One keyboard step through a list or grid.
 public enum CollectionMoveDirection: UInt8, Equatable, Hashable, Sendable {
     case left, right, up, down, home, end, pageUp, pageDown
 
     /// Page keys stay with the enclosing scroll view when a small roving group is focused.
-    var isPage: Bool { self == .pageUp || self == .pageDown }
+    public var isPage: Bool { self == .pageUp || self == .pageDown }
 }
 
 /// Index movement shared by `SelectionModel`, `FocusCoordinator`, `ChoiceGroupBehavior` and `ComboboxBehavior`.

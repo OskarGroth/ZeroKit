@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-
+import ZeroKitCore
 
 /// Canonical tri-state toggle/checkbox value (headless Base UI contract).
 public enum CheckState: Int, Equatable, Hashable, Codable, Sendable {
@@ -12,12 +12,6 @@ public enum CheckState: Int, Equatable, Hashable, Codable, Sendable {
 
     /// Standard AX numeric string (`"0"`, `"1"`, `"2"`).
     public var axValueString: String { String(rawValue) }
-}
-
-/// Orientation for roving keyboard controls (`SliderBehavior`, `ChoiceGroupBehavior`).
-public enum ControlOrientation: Equatable, Hashable, Codable, Sendable {
-    case horizontal
-    case vertical
 }
 
 // MARK: - SliderGeometry

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
 
 /// Pure-`ZeroKitCore` magnetic alignment & smart-guide solver (Figma / tldraw style).
 ///

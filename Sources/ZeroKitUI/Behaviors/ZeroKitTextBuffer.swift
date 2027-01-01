@@ -1,4 +1,5 @@
 import Foundation
+import ZeroKitCore
 
 /// High-performance, platform-pure UTF-16 Piece-Table text buffer for editing multi-megabyte
 /// documents (10 MB+ / 100,000+ lines) at 120 Hz with zero full-document string copies.

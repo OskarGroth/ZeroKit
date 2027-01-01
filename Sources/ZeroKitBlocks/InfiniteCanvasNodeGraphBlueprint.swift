@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ZeroKitCore
+import ZeroKitUI
 import simd
 
 /// Copy-and-own pure-`ZeroKitCore` Blueprint #9: Infinite-Canvas Node Graph.

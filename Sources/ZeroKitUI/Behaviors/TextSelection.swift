@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
 
 /// Exact styled glyph run inside a `SelectableLine` (supports mixed bold/italic/padded inline code chips).
 public struct SelectableRun: Sendable {

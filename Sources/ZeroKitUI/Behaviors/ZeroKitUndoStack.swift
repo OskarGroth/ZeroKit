@@ -1,4 +1,5 @@
 import Foundation
+import ZeroKitCore
 
 /// Single snapshot entry in a `UndoStack`.
 

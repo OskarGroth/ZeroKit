@@ -76,6 +76,7 @@ let package = Package(
             name: "ZeroKitAutomation",
             dependencies: [
                 "ZeroKitCore",
+                "ZeroKitUI",
                 .target(name: "ZeroKitMac", condition: .when(platforms: [.macOS]))
             ],
             path: "Sources/ZeroKitAutomation",
@@ -93,6 +94,7 @@ let package = Package(
             name: "ZeroKitTestKit",
             dependencies: [
                 "ZeroKitCore",
+                "ZeroKitUI",
                 "ZeroKitAutomation",
                 .target(name: "ZeroKitMac", condition: .when(platforms: [.macOS]))
             ],

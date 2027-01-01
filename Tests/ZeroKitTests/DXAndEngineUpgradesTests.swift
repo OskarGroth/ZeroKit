@@ -6,6 +6,7 @@ import Metal
 import XCTest
 @_spi(ZeroKitGPU) @testable import ZeroKitCore
 @_spi(ZeroKitAutomation) @testable import ZeroKitMac
+import ZeroKitUI
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd

@@ -1516,77 +1516,6 @@ public final class RenderContext {
         ))
     }
 
-    /// Draggable macOS-style overlay scrollbar knob handle rendered directly on GPU.
-    /// When `id` is supplied, registers `ScrollbarGeometry` on `RenderScene.scrollbars` for 1:1 drag scrubbing.
-    public func scrollbar(
-        id: String? = nil,
-        trackRect: CGRect,
-        contentExtent: Float,
-        viewportExtent: Float,
-        scrollOffset: Float,
-        isHorizontal: Bool = false,
-        isHovered: Bool = false,
-        isDragging: Bool = false,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer = .overlay
-    ) {
-        let maxOff = contentExtent - viewportExtent
-        guard maxOff > 1, contentExtent > 1 else { return }
-        let ratio = max(0.05, min(1.0, viewportExtent / contentExtent))
-        let frac = max(0, min(1, scrollOffset / maxOff))
-        let active = isHovered || isDragging
-        let trackFill = palette.isLight
-            ? SIMD4<Float>(0.08, 0.10, 0.14, active ? 0.10 : 0.04)
-            : SIMD4<Float>(1.0, 1.0, 1.0, active ? 0.10 : 0.04)
-        let thumbColor: SIMD4<Float>
-        if isDragging {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.72)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.72)
-        } else if isHovered {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.18, 0.54)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.52)
-        } else {
-            thumbColor = palette.isLight
-                ? SIMD4<Float>(0.10, 0.12, 0.16, 0.36)
-                : SIMD4<Float>(1.0, 1.0, 1.0, 0.34)
-        }
-
-        let thick: CGFloat = active ? 9.0 : 7.0
-        let thumbRect: CGRect
-        let visualTrack: CGRect
-        let hitRect: CGRect
-        if isHorizontal {
-            visualTrack = CGRect(x: trackRect.minX, y: trackRect.maxY - thick, width: trackRect.width, height: thick)
-            let thumbW = max(34, Float(visualTrack.width) * ratio)
-            let travel = max(0, Float(visualTrack.width) - thumbW)
-            thumbRect = CGRect(x: visualTrack.minX + CGFloat(travel * frac), y: visualTrack.minY, width: CGFloat(thumbW), height: thick)
-            hitRect = CGRect(x: visualTrack.minX - 2, y: visualTrack.maxY - 16, width: visualTrack.width + 4, height: 18)
-        } else {
-            visualTrack = CGRect(x: trackRect.maxX - thick, y: trackRect.minY, width: thick, height: trackRect.height)
-            let thumbH = max(34, Float(visualTrack.height) * ratio)
-            let travel = max(0, Float(visualTrack.height) - thumbH)
-            thumbRect = CGRect(x: visualTrack.minX, y: visualTrack.minY + CGFloat(travel * frac), width: thick, height: CGFloat(thumbH))
-            hitRect = CGRect(x: visualTrack.maxX - 16, y: visualTrack.minY - 2, width: 18, height: visualTrack.height + 4)
-        }
-
-        addRect(visualTrack, radiusPt: Float(thick * 0.5), fill: trackFill, clipPt: clipPt, layer: layer)
-        addRect(thumbRect, radiusPt: Float(thick * 0.5), fill: thumbColor, border: SIMD4<Float>(1, 1, 1, active ? 0.25 : 0.10), borderWidthPt: 0.5, clipPt: clipPt, layer: layer)
-
-        if let id {
-            registerScrollbar(ScrollbarGeometry(
-                id: id,
-                trackRectPt: visualTrack,
-                thumbRectPt: thumbRect,
-                hitRectPt: hitRect,
-                maxOffset: maxOff,
-                isHorizontal: isHorizontal
-            ))
-            registerHit(HitRegion(id: id, rectPt: hitRect, clipRectPt: clipPt, zOrder: 160, role: .button, label: isHorizontal ? "Horizontal Scrollbar" : "Vertical Scrollbar"))
-        }
-    }
-
     @inline(__always)
     public func toPx(_ r: CGRect) -> SIMD4<Float> {
         SIMD4<Float>(
@@ -3060,28 +2989,6 @@ public final class RenderContext {
     /// Read-only view of cards emitted into `layer` during the current frame.
     @_spi(ZeroKitGPU) public func cards(in layer: RenderLayer) -> [CardDrawCommand] {
         layerCards[layer.rawValue]
-    }
-
-    /// Emits a native macOS 8-spoke indeterminate activity spinner (mode 6 GPU SDF).
-    public func addActivitySpinner(
-        _ rectPt: CGRect,
-        phaseSeconds: Float,
-        color: SIMD4<Float>? = nil,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        let col = color ?? (palette.isLight
-            ? SIMD4<Float>(0.15, 0.15, 0.16, increaseContrast ? 0.80 : 0.48)
-            : SIMD4<Float>(0.85, 0.85, 0.88, increaseContrast ? 0.90 : 0.62))
-        let inst = UIInstanceGPU(
-            rect: toPx(rectPt),
-            clipRect: toClipPx(clipPt),
-            fillColor: col,
-            params0: SIMD4<Float>(0, 0, 6.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, phaseSeconds, scale)
-        )
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
     }
 
     /// Appends a custom pre-built `UIInstanceGPU` directly into a render layer (used by extended control primitives).

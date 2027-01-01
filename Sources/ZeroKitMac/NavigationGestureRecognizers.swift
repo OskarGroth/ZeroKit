@@ -1,4 +1,6 @@
+#if os(macOS)
 import Foundation
+import ZeroKitCore
 
 /// Phase abstraction for precise trackpad scroll events (strictly AppKit/UIKit-free).
 public enum TrackpadScrollGesturePhase: Equatable, Sendable {
@@ -192,3 +194,5 @@ public struct TrackpadSwipeBackRecognizer: Equatable, Sendable {
         return false
     }
 }
+
+#endif

@@ -1,4 +1,5 @@
 import CoreGraphics
+import ZeroKitCore
 
 /// Allocation-free one-axis resize shared by split dividers and table column edges.
 ///

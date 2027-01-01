@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 @_spi(ZeroKitGPU) import ZeroKitCore
+#if os(macOS)
+import ZeroKitMac
+#endif
 import simd
 
 /// Pure-`ZeroKitCore` live Metal DevTools HUD (`InspectorOverlay`).
@@ -92,7 +95,11 @@ public final class InspectorOverlay {
 
     /// Maps semantic `AXRole` to the exported macOS/VoiceOver accessibility role name.
     public static func axRoleName(for role: AXRole) -> String {
-        role.axRoleName
+        #if os(macOS)
+        return role.axRoleName
+        #else
+        return "AX" + role.rawValue.prefix(1).uppercased() + role.rawValue.dropFirst()
+        #endif
     }
 
     private func roleColor(_ role: AXRole) -> SIMD4<Float> {

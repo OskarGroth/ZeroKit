@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
 
 /// Platform-pure multi-selection & lasso/marquee selection engine for grids, lists, calendars, and creative canvases.
 ///

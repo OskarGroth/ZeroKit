@@ -25,9 +25,9 @@ public final class MacOSControlsLab {
     public var buttonClicks: Int = 0
     public var switchOn: Bool = true
     public var switchOff: Bool = false
-    public var checkboxA: MacCheckboxState = .on
-    public var checkboxB: MacCheckboxState = .off
-    public var checkboxMixed: MacCheckboxState = .mixed
+    public var checkboxA: CheckState = .on
+    public var checkboxB: CheckState = .off
+    public var checkboxMixed: CheckState = .mixed
     public var radioSelected: Int = 1
     public var segmentedSelected: Int = 1
     public var sliderContinuous: Float = 0.62
@@ -1204,7 +1204,7 @@ public final class MacOSControlsLab {
         case "ctrl_cb_b":
             checkboxB = (checkboxB == .on) ? .off : .on
         case "ctrl_cb_mixed":
-            checkboxMixed = MacCheckboxState(rawValue: (checkboxMixed.rawValue + 1) % 3) ?? .off
+            checkboxMixed = CheckState(rawValue: (checkboxMixed.rawValue + 1) % 3) ?? .off
         case "ctrl_radio_0": radioSelected = 0
         case "ctrl_radio_1": radioSelected = 1
         case "ctrl_radio_2": radioSelected = 2
