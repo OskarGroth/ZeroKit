@@ -24,7 +24,6 @@ public struct LayoutInsets: Equatable, Sendable {
     public var vertical: Float { top + bottom }
 }
 
-/// Compatibility alias for `LayoutInsets`.
 
 public struct SafeAreaInsets: Equatable, Sendable {
     public var top: Float

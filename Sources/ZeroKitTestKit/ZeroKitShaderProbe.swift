@@ -95,7 +95,7 @@ public final class ShaderProbe {
 
         var fullSource = ""
         if includeZeroKitCoreHelpers {
-            fullSource += ZeroKitShaderSource.source
+            fullSource += ZeroKitShaderSource.sharedHeaderAndMath
             fullSource += "\n\n"
         } else {
             fullSource += "#include <metal_stdlib>\nusing namespace metal;\n\n"

@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 
 /// Orientation of a `SplitLayout`.
-/// Compatibility aliases for split layout types.
 
 public enum SplitAxis: Equatable, Sendable {
     case horizontal // leading (left) | trailing (right)

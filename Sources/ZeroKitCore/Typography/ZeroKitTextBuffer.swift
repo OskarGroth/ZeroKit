@@ -10,7 +10,6 @@ import Foundation
 ///   own newline (`\n`) count for fast line navigation and viewport-only text extraction.
 /// - Undo / redo snapshots store only the compact `[Piece]` table (`O(pieces)` bytes) rather than
 ///   duplicating multi-megabyte document text.
-/// Compatibility alias for `TextBuffer`.
 
 public final class TextBuffer {
     public enum BufferSource: Sendable, Equatable {

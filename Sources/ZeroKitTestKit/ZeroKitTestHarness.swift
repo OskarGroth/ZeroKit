@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
+import ZeroKitAutomation
 import ZeroKitCore
 import ZeroKitMac
 import simd

@@ -26,7 +26,9 @@ public extension TextFieldGroup {
                 multiline: desc.multiline,
                 trailingInsetPt: geom.trailingInsetPt,
                 isSecure: desc.isSecure,
-                redactInInspector: desc.redactInInspector
+                redactInInspector: desc.redactInInspector,
+                textPadXPt: geom.textPadXPt,
+                textPadYPt: geom.textPadYPt
             )
         }
         guard desc.isSecure || desc.redactInInspector else { return nil }
@@ -58,7 +60,9 @@ public extension TextFieldGroup {
             multiline: desc.multiline,
             trailingInsetPt: geom.trailingInsetPt,
             isSecure: desc.isSecure,
-            redactInInspector: desc.redactInInspector
+            redactInInspector: desc.redactInInspector,
+            textPadXPt: geom.textPadXPt,
+            textPadYPt: geom.textPadYPt
         )
         return (state, ctx)
     }

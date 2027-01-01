@@ -47,6 +47,9 @@ public extension RenderContext {
             params4: .zero
         )
         appendUIInstance(inst, layer: resolvedLayer(layer, defaultLayer: .glassChrome))
+        if !reduceTransparency {
+            requestSharpSceneTexture()
+        }
     }
 
     /// Showcase-only Time Machine borderless top menu bar progressive blur & tonal scrim (Mode 8 variant 3 in `ShowcaseShaders.swift`).
@@ -196,7 +199,7 @@ public extension RenderContext {
                 base += c14 * sw.w14
                 base += c26 * sw.w26
                 let deltaL: Float = isPressed ? -0.10 : (isHovered ? 0.05 : 0)
-                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+                let fill = deltaL != 0 ? OKLab.shiftLightness(base, deltaL: deltaL) : base
                 let effR = AppleUIEra.morphRadius(radius, rectPt: rect, eraProgress: eraProgress, timeline: eraTimeline)
                 let mat: Float = sw.w97 > 0.45 ? 6.0 : (sw.w07 > 0.45 ? 7.0 : 0.0)
                 addRect(rect, radiusPt: effR, fill: fill, border: isFocused ? focusRing : .zero, borderWidthPt: isFocused ? 2.0 : 0, opacity: isEnabled ? 1 : 0.45, clipPt: clipPt, layer: layer, materialTag: mat, bypassStyleTransform: sw.w01 < 0.45)
@@ -206,7 +209,7 @@ public extension RenderContext {
                 let effLight = palette.isLight
                 let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
                 let deltaL: Float = isPressed ? (effLight ? 0.13 : -0.14) : (isHovered ? (effLight ? 0.06 : -0.06) : 0)
-                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(base, deltaL: deltaL) : base
+                let fill = deltaL != 0 ? OKLab.shiftLightness(base, deltaL: deltaL) : base
                 if layer.rawValue >= RenderLayer.glassChrome.rawValue {
                     addLiquidGlass(
                         rect,
@@ -245,7 +248,7 @@ public extension RenderContext {
                 textColor = isPressed ? SIMD4<Float>(0.0, 0.0, 0.0, 1.0) : SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
             } else {
                 let deltaL: Float = isPressed ? (palette.isLight ? -0.10 : 0.10) : (isHovered ? 0.05 : 0)
-                let fill = deltaL != 0 ? ColorPalette.shiftOKLabLightness(palette.accent, deltaL: deltaL) : palette.accent
+                let fill = deltaL != 0 ? OKLab.shiftLightness(palette.accent, deltaL: deltaL) : palette.accent
                 if !isHistorical && layer.rawValue >= RenderLayer.glassChrome.rawValue {
                     addLiquidGlass(
                         rect,

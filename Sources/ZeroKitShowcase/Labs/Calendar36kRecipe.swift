@@ -2350,11 +2350,11 @@ public final class Calendar36kLab {
         case .primary:
             let effLight = ctx.palette.isLight
             let base = effLight ? SIMD4<Float>(0.09, 0.10, 0.12, 0.96) : SIMD4<Float>(0.96, 0.97, 0.99, 0.96)
-            let fill = isHovered ? ColorPalette.shiftOKLabLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
+            let fill = isHovered ? OKLab.shiftLightness(base, deltaL: effLight ? 0.06 : -0.06) : base
             ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
             textColor = effLight ? SIMD4<Float>(0.98, 0.98, 0.99, 1) : SIMD4<Float>(0.05, 0.06, 0.08, 1)
         case .accent:
-            let fill = isHovered ? ColorPalette.shiftOKLabLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
+            let fill = isHovered ? OKLab.shiftLightness(ctx.palette.accent, deltaL: 0.05) : ctx.palette.accent
             ctx.addRect(rect, radiusPt: radius, fill: fill, clipPt: clipPt, layer: layer)
             textColor = SIMD4<Float>(1, 1, 1, 0.98)
         case .glass:

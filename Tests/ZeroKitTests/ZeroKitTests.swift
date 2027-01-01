@@ -5,6 +5,7 @@ import Metal
 import SwiftUI
 import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks
@@ -1470,11 +1471,12 @@ final class ZeroKitTests: XCTestCase {
             layer: .baseChrome
         )
         // Two overlapping/bridging Liquid Glass pills fused by smoothK=40
-        ctx.addLiquidMetaball(
-            rectA: CGRect(x: 160, y: 110, width: 140, height: 80),
-            radiusAPt: 40,
-            rectB: CGRect(x: 270, y: 115, width: 90, height: 90),
-            radiusBPt: 45,
+        ctx.addLiquidField(
+            boundsPt: CGRect(x: 140, y: 90, width: 240, height: 140),
+            shapes: [
+                (centerPt: SIMD2<Float>(230, 150), halfSizePt: SIMD2<Float>(70, 40), radiusPt: 40, angleRad: 0),
+                (centerPt: SIMD2<Float>(315, 160), halfSizePt: SIMD2<Float>(45, 45), radiusPt: 45, angleRad: 0)
+            ],
             smoothKPt: 40,
             layer: .glassChrome
         )

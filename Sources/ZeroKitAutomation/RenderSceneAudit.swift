@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 // MARK: - Canonical RenderScene Structural & Design Polarity Auditor

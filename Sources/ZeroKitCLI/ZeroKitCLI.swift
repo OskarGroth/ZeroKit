@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Metal
 import ZeroKitCore
+import ZeroKitLintCore
 
 /// Agent-first offline CLI bundled directly inside the ZeroKit SwiftPM package.
 /// Run `swift run zerokit` to discover doctor checks, offline docs, pre-ship checklist, and copy-and-own blueprints.

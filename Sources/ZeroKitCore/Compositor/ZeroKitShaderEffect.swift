@@ -4,7 +4,6 @@ import Metal
 import simd
 
 /// Errors thrown when compiling or running a `ShaderEffect`.
-/// Compatibility aliases for `ShaderEffectError` and `ShaderEffect`.
 
 public enum ShaderEffectError: Error, CustomStringConvertible {
     case libraryCompilationFailed(String)
@@ -112,7 +111,9 @@ public final class ShaderEffect {
 
         var fullSource = ""
         if includeZeroKitCoreHelpers {
-            fullSource += ZeroKitShaderSource.source
+            fullSource += ZeroKitShaderSource.sharedHeaderAndMath
+            fullSource += "\n\n"
+            fullSource += Self.effectVertexMSL
             fullSource += "\n\n"
         } else {
             fullSource += "#include <metal_stdlib>\nusing namespace metal;\n\n"

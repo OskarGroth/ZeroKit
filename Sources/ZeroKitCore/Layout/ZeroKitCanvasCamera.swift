@@ -8,7 +8,6 @@ import simd
 /// Coordinate convention (top-left origin):
 /// `screenPt = (worldPt - originWorldPt) * zoom`
 /// `worldPt  = originWorldPt + screenPt / zoom`
-/// Compatibility alias for `CanvasCamera`.
 
 public struct CanvasCamera: Sendable {
     public var originWorldPt: CGPoint

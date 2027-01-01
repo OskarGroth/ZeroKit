@@ -415,31 +415,7 @@ final class HostEmbeddingTests: XCTestCase {
         ctx.addLiquidGlass(CGRect(x: 10, y: 10, width: 100, height: 60), radiusPt: 12, layer: .glassChrome)
         XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture)
 
-        // B. Mode 4 / Mode 10 with default frost 0.18 (> 0.125) -> needsSharpSceneTexture == false; low frost 0.05 -> true
-        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.externalGlassBackdropTexture = extTex
-        ctx.addLiquidMetaball(
-            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
-            radiusAPt: 12,
-            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
-            radiusBPt: 12,
-            layer: .glassChrome
-        )
-        XCTAssertFalse(ctx.finishScene().needsSharpSceneTexture, "Default frost 0.18 metaball must not allocate sharp externalSceneTex")
-
-        ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
-        ctx.externalGlassBackdropTexture = extTex
-        ctx.addLiquidMetaball(
-            rectA: CGRect(x: 10, y: 10, width: 40, height: 40),
-            radiusAPt: 12,
-            rectB: CGRect(x: 40, y: 10, width: 40, height: 40),
-            radiusBPt: 12,
-            tint: SIMD4<Float>(0, 0, 0, 0.05),
-            layer: .glassChrome
-        )
-        XCTAssertTrue(ctx.finishScene().needsSharpSceneTexture, "Crystal-low frost (< 0.125) metaball must request sharp externalSceneTex")
-
-        // Mode 10 LiquidField frost boundary: default 0.18 -> false; crystal 0.05 -> true
+        // B. Mode 10 LiquidField frost boundary: default 0.18 -> false; crystal 0.05 -> true
         ctx.beginFrame(viewportPt: CGSize(width: 120, height: 80), scale: 1.0, isLightMode: false, time: 0)
         ctx.externalGlassBackdropTexture = extTex
         ctx.addLiquidField(

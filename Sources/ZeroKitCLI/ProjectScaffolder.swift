@@ -442,7 +442,8 @@ extension ZeroKitCLI {
                             name: \(swiftStringLiteral(appName)),
                             dependencies: [
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
-                                .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity)))
+                                .product(name: "ZeroKitMac", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
                 """)
@@ -480,6 +481,7 @@ extension ZeroKitCLI {
                             dependencies: [
                                 \(swiftStringLiteral(appName)),
                 \(coreDep)                .product(name: "ZeroKitCore", package: \(swiftStringLiteral(zkPackageIdentity))),
+                                .product(name: "ZeroKitAutomation", package: \(swiftStringLiteral(zkPackageIdentity))),
                                 .product(name: "ZeroKitTestKit", package: \(swiftStringLiteral(zkPackageIdentity)))
                             ]
                         )
@@ -1197,6 +1199,7 @@ extension ZeroKitCLI {
                 import AppKit
                 \(coreImport)import ZeroKitCore
                 import ZeroKitMac
+                import ZeroKitAutomation
                 import simd
 
                 \(menubarControllerBody)
@@ -1277,6 +1280,7 @@ extension ZeroKitCLI {
             import AppKit
             \(coreImport)import ZeroKitCore
             import ZeroKitMac
+            import ZeroKitAutomation
             import simd
 
             \(controllerSnippet)

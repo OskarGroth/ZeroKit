@@ -408,7 +408,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     /// Hardware input-to-presentation latency ring (`NSEvent.timestamp` -> `MTLDrawable.presentedTime`).
     public let inputLatencyTracker = ZeroKitInputLatencyTracker()
     /// Persistent fail-closed sensitivity registry carried across scene transitions for inspector/screenshot redaction.
-    internal var sensitivityRegistry = ZeroKitSensitivityRegistry()
+    @_spi(ZeroKitAutomation) public var sensitivityRegistry = ZeroKitSensitivityRegistry()
     /// Semantic ID of the button/control currently pressed while the pointer remains inside its bounds.
     public var pressedElementID: String? { pointerTracker.pressedElementID }
     /// True while a mouseDown-to-mouseUp button press tracking session is active.
@@ -3302,7 +3302,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
     }
 
     @discardableResult
-    internal func recordSceneSensitivity(_ scene: RenderScene) -> RenderScene {
+    @_spi(ZeroKitAutomation) public func recordSceneSensitivity(_ scene: RenderScene) -> RenderScene {
         let activeText = controller?.activeTextInputContext
         let delegate = controller?.textInputDelegate
         sensitivityRegistry.record(

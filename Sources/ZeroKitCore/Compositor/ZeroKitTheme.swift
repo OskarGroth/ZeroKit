@@ -85,8 +85,6 @@ public enum OKLab {
     }
 }
 
-/// Compatibility alias for `OKLab`.
-/// Compatibility alias for `Theme`.
 
 /// Optional fine-grained surface, track, border, and foreground overrides for native control
 /// primitives. Leave any field `nil` to inherit from the active `Theme`'s resolved `ColorPalette`

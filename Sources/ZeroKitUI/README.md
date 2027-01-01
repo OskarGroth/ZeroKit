@@ -11,7 +11,7 @@ Interaction flows **Input → Behaviors → Skins (`ZeroKitUI`) → Blocks**: ho
 
 Use it either way:
 
-1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 14 reusable components, `ControlStateStore`, `LayoutScope`, `MacOSControls`, and `MarkdownStreamingSplitter` directly.
+1. **Import as a SwiftPM library** — add `"ZeroKitUI"` to your target's dependencies and `import ZeroKitUI` to use the 14 reusable components, `ControlStateStore`, `LayoutScope`, and `MacOSControls` directly.
 2. **Copy-and-own (`shadcn/ui` style)** — run `swift run zerokit add <slug> <DestDir>` (e.g. `swift run zerokit add button window-toolbar sidebar diff-viewer <DestDir>`) to copy any standalone `.swift` file directly into your app and customize every pixel, transition, and shader. Companions declared in `BlueprintRegistry` (`ControlStateStore.swift`, `MacOSControls.swift`, `ButtonAtom.swift`) are copied automatically so every copied component compiles standalone against `ZeroKitCore` alone.
 
 ### Component Usage Rules
@@ -76,12 +76,6 @@ Full-feature screen modules you can copy into an app (`swift run zerokit add <sl
 | 16 | **Pure-Metal VT100 Terminal** | `terminal` | `Sources/ZeroKitBlocks/TerminalBlueprint.swift` | VT100 / xterm-256color / 24-bit TrueColor terminal emulator (`ZeroKitTerminalEmulator`) with bounded ring scrollback, coalesced GPU cell runs, `OSC 133` command blocks, and interactive command simulator. |
 | 17 | **Wet-Ink & Foil Stamp Studio** | `stamp-studio` | `Sources/ZeroKitBlocks/StampStudioBlueprint.swift` | Custom Metal `ShaderEffect` stamp book with 6 Apple-inspired commemorative stamps, wet-ink capillary bleed & drying gloss, Washi/Obsidian paper stocks, and gyro-reactive Champagne, Rose Gold, Silver & Holo Prism foil shimmer. |
 | 18 | **Behaviors & Skins Proof** | `behaviors-proof` | `Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift` | One toggle, slider, choice group and list driving four live-reactive Metal skins (native Liquid Glass, Swiss editorial, studio rack hardware, phosphor CRT oscilloscope) with 20/12/28/16 pt thumbs, Escape rollback, roving focus and typeahead. |
-
-## Streaming Utilities
-
-| Utility | Path | What It Gives You |
-|---|---|---|
-| **Streaming Markdown Splitter** | `StreamingTranscript/MarkdownStreamingSplitter.swift` | Zero-flicker incremental streaming Markdown block splitter (fences, tables, CRLF fallback). |
 
 ## CLI Commands
 

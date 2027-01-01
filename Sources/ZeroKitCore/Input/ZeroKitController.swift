@@ -27,7 +27,6 @@ public struct DirectionalInsets: Equatable, Sendable {
     }
 }
 
-/// Compatibility alias for `DirectionalInsets`.
 
 /// Platform-neutral per-frame input state passed to `ZeroKitSceneController.buildScene(ctx:input:)`.
 public struct ZeroKitFrameInput: Sendable {

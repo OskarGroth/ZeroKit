@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import Metal
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitUI
 import ZeroKitBlocks
 import ZeroKitMac

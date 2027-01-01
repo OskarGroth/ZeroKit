@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "ZeroKitMac", targets: ["ZeroKitMac"]),
         .library(name: "ZeroKitIOS", targets: ["ZeroKitIOS"]),
         .library(name: "ZeroKitUI", targets: ["ZeroKitUI"]),
+        .library(name: "ZeroKitAutomation", targets: ["ZeroKitAutomation"]),
         .library(name: "ZeroKitTestKit", targets: ["ZeroKitTestKit"]),
         // Internal showcase/benchmark support library (required by Benchmarks/MarkdownBench; not public framework API).
         .library(name: "ZeroKitShowcaseKit", targets: ["ZeroKitShowcaseKit"]),
@@ -72,16 +73,34 @@ let package = Package(
             path: "Sources/ZeroKitBlocks"
         ),
         .target(
+            name: "ZeroKitAutomation",
+            dependencies: [
+                "ZeroKitCore",
+                .target(name: "ZeroKitMac", condition: .when(platforms: [.macOS]))
+            ],
+            path: "Sources/ZeroKitAutomation",
+            linkerSettings: [
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("Metal")
+            ]
+        ),
+        .target(
+            name: "ZeroKitLintCore",
+            path: "Sources/ZeroKitLintCore"
+        ),
+        .target(
             name: "ZeroKitTestKit",
             dependencies: [
                 "ZeroKitCore",
+                "ZeroKitAutomation",
                 .target(name: "ZeroKitMac", condition: .when(platforms: [.macOS]))
             ],
             path: "Sources/ZeroKitTestKit"
         ),
         .target(
             name: "ZeroKitShowcaseKit",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitAutomation"],
             path: "Sources/ZeroKitShowcase",
             exclude: [
                 "Resources/AppIcon.icns"
@@ -104,7 +123,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "ZeroKitShowcase",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitAutomation", "ZeroKitShowcaseKit"],
             path: "Sources/ZeroKitShowcaseApp",
             linkerSettings: [
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -116,7 +135,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "ZeroKitCLI",
-            dependencies: ["ZeroKitCore"],
+            dependencies: ["ZeroKitCore", "ZeroKitLintCore"],
             path: "Sources/ZeroKitCLI",
             linkerSettings: [
                 .linkedFramework("Metal")
@@ -124,7 +143,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ZeroKitTests",
-            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
+            dependencies: ["ZeroKitCore", "ZeroKitMac", "ZeroKitUI", "ZeroKitBlocks", "ZeroKitAutomation", "ZeroKitLintCore", "ZeroKitTestKit", "ZeroKitShowcaseKit"],
             path: "Tests/ZeroKitTests"
         ),
         .testTarget(

@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Compatibility aliases for control behavior enums.
 
 /// Canonical tri-state toggle/checkbox value (headless Base UI contract).
 public enum CheckState: Int, Equatable, Hashable, Codable, Sendable {

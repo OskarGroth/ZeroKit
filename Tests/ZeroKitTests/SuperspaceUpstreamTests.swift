@@ -4,6 +4,8 @@ import CoreGraphics
 import Foundation
 import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
+import ZeroKitShowcaseKit
 import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks

@@ -2,7 +2,6 @@ import Foundation
 import Metal
 
 /// Errors thrown when compiling or executing a `ComputeKernel` or allocating a `StorageBuffer`.
-/// Compatibility aliases for `ComputeError`, `StorageBuffer`, and `ComputeKernel`.
 
 public enum ComputeError: Error, CustomStringConvertible {
     case allocationFailed(String)
@@ -137,7 +136,7 @@ public final class ComputeKernel {
 
         var fullSource = ""
         if includeZeroKitCoreHelpers {
-            fullSource += ZeroKitShaderSource.source
+            fullSource += ZeroKitShaderSource.sharedHeaderAndMath
             fullSource += "\n\n"
         } else {
             fullSource += "#include <metal_stdlib>\nusing namespace metal;\n\n"

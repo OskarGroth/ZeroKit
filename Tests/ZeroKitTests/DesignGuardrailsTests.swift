@@ -3,6 +3,8 @@ import Foundation
 import Metal
 import XCTest
 @testable import ZeroKitCore
+import ZeroKitAutomation
+import ZeroKitLintCore
 import ZeroKitMac
 import ZeroKitTestKit
 import ZeroKitUI

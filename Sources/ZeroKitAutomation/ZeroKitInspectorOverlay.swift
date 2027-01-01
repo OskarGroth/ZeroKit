@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+@_spi(ZeroKitGPU) import ZeroKitCore
 import simd
 
 /// Pure-`ZeroKitCore` live Metal DevTools HUD (`InspectorOverlay`).
@@ -14,7 +15,6 @@ import simd
 /// ```swift
 /// inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
 /// ```
-/// Compatibility alias for `InspectorOverlay`.
 
 public final class InspectorOverlay {
     public var isEnabled: Bool

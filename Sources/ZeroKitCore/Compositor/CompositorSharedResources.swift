@@ -629,7 +629,6 @@ public struct CompositorPoolStats: Sendable, Equatable {
     public let isAtlasVolatile: Bool
 }
 
-/// Compatibility alias for `CompositorPoolStats`.
 
 /// Device-keyed singleton sharing compiled `MTLRenderPipelineState`s, command queue,
 /// fallback dummy textures, shared `TexturePool`, and the multi-page `GlyphAtlas` across any number of windows/canvases.

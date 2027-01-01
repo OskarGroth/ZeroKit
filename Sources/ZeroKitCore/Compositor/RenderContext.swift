@@ -250,6 +250,7 @@ public final class RenderContext {
     /// When `true`, forces Pass 0 to render into an offscreen `sceneTex` even without Liquid Glass
     /// so post-render hooks (e.g. strip capture) can blit from `sceneTex` without ever reading a `framebufferOnly` drawable.
     public var requiresOffscreenSceneTexture: Bool = false
+    private var explicitSharpSceneTextureRequested: Bool = false
     /// Optional immutable host-owned frame payload captured onto `RenderScene` by `finishScene()`.
     public var userPayload: AnyObject? = nil
     /// Additional objects (e.g. live CVMetalTexture / IOSurface refs) kept alive until GPU command buffer completion.
@@ -569,6 +570,7 @@ public final class RenderContext {
             orderedGroupBoundaryStacks[i].removeAll(keepingCapacity: true)
         }
         rawGlassRectsPx.removeAll(keepingCapacity: true)
+        explicitSharpSceneTextureRequested = false
         cutouts.removeAll(keepingCapacity: true)
         scrollEdgePocket = nil
         didConfigureScrollEdgeEffect = false
@@ -1214,6 +1216,12 @@ public final class RenderContext {
     /// Optional host callback invoked immediately before `finishScene()` finalizes the immutable `RenderScene`.
     public var onBeforeFinishScene: ((RenderContext) -> Void)?
 
+    /// Marks the current frame as requiring a sharp (unblurred) `sceneTex` copy when an external glass backdrop is active
+    /// (used by custom shader extensions that sample `sceneTex` directly).
+    @_spi(ZeroKitGPU) public func requestSharpSceneTexture() {
+        explicitSharpSceneTextureRequested = true
+    }
+
     public func finishScene() -> RenderScene {
         onBeforeFinishScene?(self)
         var outLayerUI = layerUI
@@ -1264,19 +1272,22 @@ public final class RenderContext {
         let totalCardCount = layerCards.reduce(0) { $0 + $1.count }
         let totalGlyphs = sumPages(layerGlyphs) + sumPages(layerVibrantLighterGlyphs) + sumPages(layerVibrantDarkerGlyphs)
         // Derive sharp `sceneTex` demand strictly from surviving post-blur instances using each mode's
-        // exact shader sampling threshold (Modes 4 & 10 only sample `sceneTex` when `effBlurR < 0.25`,
-        // i.e. `userFrost < 0.125`, avoiding 33–67 MiB allocations for default frosted `0.18` fields/metaballs).
+        // exact shader sampling threshold (Mode 10 only samples `sceneTex` when `effBlurR < 0.25`,
+        // i.e. `userFrost < 0.125`, avoiding 33–67 MiB allocations for default frosted `0.18` fields).
         var resolvedNeedsSharpSceneTex = false
         if externalGlassBackdropTexture != nil {
-            outerSharpCheck: for l in RenderLayer.glassChrome.rawValue..<outLayerUI.count {
-                for inst in outLayerUI[l] {
-                    let mode = inst.params0.z
-                    if (mode > 6.5 && mode < 7.5)
-                        || (mode > 8.5 && mode < 9.5)
-                        || (mode > 11.5 && inst.params1.x < 2.0)
-                        || (((mode > 3.5 && mode < 4.5) || (mode > 9.5 && mode < 10.5)) && inst.fillColor.w < 0.125) {
-                        resolvedNeedsSharpSceneTex = true
-                        break outerSharpCheck
+            if explicitSharpSceneTextureRequested {
+                resolvedNeedsSharpSceneTex = true
+            } else {
+                outerSharpCheck: for l in RenderLayer.glassChrome.rawValue..<outLayerUI.count {
+                    for inst in outLayerUI[l] {
+                        let mode = inst.params0.z
+                        if (mode > 6.5 && mode < 7.5)
+                            || (mode > 11.5 && inst.params1.x < 2.0)
+                            || (mode > 9.5 && mode < 10.5 && inst.fillColor.w < 0.125) {
+                            resolvedNeedsSharpSceneTex = true
+                            break outerSharpCheck
+                        }
                     }
                 }
             }
@@ -1619,7 +1630,7 @@ public final class RenderContext {
         return toPx(c)
     }
 
-    // MARK: - Primitives: Solid, Gradient, Liquid Glass, Sky Smoke, Analytical Shadow
+    // MARK: - Primitives: Solid, Gradient, Liquid Glass, Analytical Shadow
 
     /// Temporarily overrides `increaseContrast` & `reduceTransparency` (and resolved `palette`) for a scoped sub-pass.
     public func withAccessibilityOverrides(increaseContrast: Bool, reduceTransparency: Bool, _ body: () -> Void) {
@@ -1864,12 +1875,6 @@ public final class RenderContext {
                             layerUI[l][i].params3.y += composed.dy
                             layerUI[l][i].params3.z += composed.dy
                         }
-                    } else if modeVal > 3.5 && modeVal < 4.5 {
-                        // Mode 4 metaball evaluates SDF in local pixel space (rect.xy + localTopLeft)
-                        layerUI[l][i].params2.x += composed.dx
-                        layerUI[l][i].params2.y += composed.dy
-                        layerUI[l][i].params3.x += composed.dx
-                        layerUI[l][i].params3.y += composed.dy
                     } else if modeVal > 9.5 && modeVal < 10.5 {
                         // Mode 10 liquid field evaluates SDF in local point space ((rect.xy + localTopLeft) / backing)
                         let fieldIdx = Int(layerUI[l][i].params2.y.rounded())
@@ -2617,65 +2622,6 @@ public final class RenderContext {
             params4: .zero
         )
         appendUI(inst, layer: resolvedPostBlurLayer(layer))
-    }
-
-    /// Mode 4: Real-time SDF Liquid Glass Metaball Fusion (Core Animation cannot do this!).
-    /// Smoothly melts two rounded-rect/pill shapes together with optical meniscus refraction.
-    public func addLiquidMetaball(
-        rectA: CGRect,
-        radiusAPt: Float,
-        rectB: CGRect,
-        radiusBPt: Float,
-        smoothKPt: Float = 38.0,
-        tint: SIMD4<Float>? = nil,
-        strength: Float = 1.0,
-        opacity: Float = 1.0,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard (opacity * activeOpacity) > 0.002 else { return }
-        let targetLayer = resolvedPostBlurLayer(layer)
-        if reduceTransparency {
-            let fill = palette.surfaceElevated
-            let border = increaseContrast ? palette.borderStrong : palette.border
-            let bw: Float = increaseContrast ? 1.25 : 0.75
-            addRect(rectA, radiusPt: radiusAPt, fill: fill, border: border, borderWidthPt: bw, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
-            addRect(rectB, radiusPt: radiusBPt, fill: fill, border: border, borderWidthPt: bw, opacity: opacity, continuous: true, clipPt: clipPt, layer: targetLayer)
-            return
-        }
-        let unionRect = rectA.union(rectB).insetBy(dx: CGFloat(-smoothKPt * 0.85), dy: CGFloat(-smoothKPt * 0.85))
-        let bboxPx = toPx(unionRect)
-        let clipPx = toClipPx(clipPt)
-        guard appendClippedGlassBandPx(bboxPx, clipPx: clipPx) else { return }
-
-        let pA = SIMD4<Float>(
-            Float(rectA.midX + subCanvasOffsetPt.x) * scale,
-            Float(rectA.midY + subCanvasOffsetPt.y) * scale,
-            Float(rectA.width * 0.5) * scale,
-            Float(rectA.height * 0.5) * scale
-        )
-        let pB = SIMD4<Float>(
-            Float(rectB.midX + subCanvasOffsetPt.x) * scale,
-            Float(rectB.midY + subCanvasOffsetPt.y) * scale,
-            Float(rectB.width * 0.5) * scale,
-            Float(rectB.height * 0.5) * scale
-        )
-        let p4 = SIMD4<Float>(radiusAPt * scale, radiusBPt * scale, smoothKPt * scale, 0)
-        // Mode 4 uses `fillColor.a` as optical frost amount (`0` = crystal lens, `1` = frosted regular glass);
-        // default to a theme-independent `0.18` crystal frost instead of `palette.glassTint.a`.
-        let metaballFrostFill = tint ?? SIMD4<Float>(0, 0, 0, 0.18)
-        let inst = UIInstanceGPU(
-            rect: bboxPx,
-            clipRect: clipPx,
-            fillColor: metaballFrostFill,
-            borderColor: .zero,
-            params0: SIMD4<Float>(0, 0, 4.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, strength, time, scale),
-            params2: pA,
-            params3: pB,
-            params4: p4
-        )
-        appendUI(inst, layer: targetLayer)
     }
 
     /// Mode 5: Analytical GPU Cubic Bezier Ribbon connecting `(leftY0..leftY1)` to `(rightY0..rightY1)`

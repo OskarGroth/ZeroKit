@@ -4,7 +4,6 @@ import Foundation
 import simd
 
 /// Apple system font design families resolved natively via CoreText (zero AppKit / UIKit imports).
-/// Compatibility aliases for typography and attributed text types.
 
 public enum FontDesign: Int, Hashable, Sendable, CaseIterable {
     case `default` = 0      // SF Pro

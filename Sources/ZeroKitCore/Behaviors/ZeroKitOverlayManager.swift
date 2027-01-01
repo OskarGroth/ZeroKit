@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 
 /// Preferred anchor edge for `OverlayManager.anchoredPopoverRect(...)`.
-/// Compatibility aliases for overlay types.
 
 public enum PopoverEdge: Equatable, Sendable {
     case bottom

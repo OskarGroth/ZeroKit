@@ -2,6 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+@_spi(ZeroKitGPU) import ZeroKitAutomation
 @_spi(ZeroKitGPU) import ZeroKitCore
 import ZeroKitMac
 

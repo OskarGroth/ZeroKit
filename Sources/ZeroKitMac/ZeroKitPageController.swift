@@ -14,6 +14,8 @@ public struct ActiveTextInputContext {
     public let trailingInsetPt: CGFloat
     public let isSecure: Bool
     public let redactInInspector: Bool
+    public let textPadXPt: CGFloat
+    public let textPadYPt: CGFloat?
 
     public init(
         id: String,
@@ -22,7 +24,9 @@ public struct ActiveTextInputContext {
         multiline: Bool,
         trailingInsetPt: CGFloat = 0,
         isSecure: Bool = false,
-        redactInInspector: Bool = false
+        redactInInspector: Bool = false,
+        textPadXPt: CGFloat = 12,
+        textPadYPt: CGFloat? = nil
     ) {
         self.id = id
         self.rectPt = rectPt
@@ -31,6 +35,8 @@ public struct ActiveTextInputContext {
         self.trailingInsetPt = trailingInsetPt
         self.isSecure = isSecure
         self.redactInInspector = redactInInspector
+        self.textPadXPt = textPadXPt
+        self.textPadYPt = textPadYPt
     }
 }
 

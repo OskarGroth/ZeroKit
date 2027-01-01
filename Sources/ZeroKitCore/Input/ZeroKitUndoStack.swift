@@ -1,7 +1,6 @@
 import Foundation
 
 /// Single snapshot entry in a `UndoStack`.
-/// Compatibility aliases for undo stack types.
 
 public struct UndoEntry<State: Equatable & Sendable>: Equatable, Sendable {
     public var state: State

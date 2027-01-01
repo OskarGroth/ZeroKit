@@ -636,11 +636,24 @@ public extension ZeroKitIOSCanvasView {
 @MainActor
 public final class ZeroKitIOSSceneControllerAdapter: ZeroKitIOSPageController {
     public let sceneController: ZeroKitSceneController
-    internal weak var hostView: ZeroKitIOSCanvasView?
+    internal weak var hostView: ZeroKitIOSCanvasView? {
+        didSet { textFieldGroupDelegate?.canvasView = hostView }
+    }
     private var activeTouchID: ObjectIdentifier?
+    private var textFieldGroupDelegate: ZeroKitIOSTextFieldGroupDelegate?
 
     public init(_ sceneController: ZeroKitSceneController) {
         self.sceneController = sceneController
+    }
+
+    public var textInputDelegate: ZeroKitIOSTextInputDelegate? {
+        guard let group = sceneController.textFieldGroup, group.focusedFieldID != nil else { return nil }
+        if textFieldGroupDelegate?.group !== group {
+            textFieldGroupDelegate = ZeroKitIOSTextFieldGroupDelegate(group: group, canvasView: hostView)
+        } else {
+            textFieldGroupDelegate?.canvasView = hostView
+        }
+        return textFieldGroupDelegate
     }
 
     public func step(dt: Float, viewportPt: CGSize, safeArea: UIEdgeInsets, now: CFTimeInterval) -> Bool {

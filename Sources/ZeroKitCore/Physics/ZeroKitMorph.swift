@@ -4,7 +4,6 @@ import Metal
 import simd
 
 /// Live 120 Hz morphed geometry snapshot produced by `MorphGroup`.
-/// Compatibility aliases for morph and hero transition types.
 
 public struct MorphedFrame: Equatable, Sendable {
     public let rect: CGRect

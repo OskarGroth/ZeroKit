@@ -1,10 +1,11 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+@testable import ZeroKitAutomation
 import Metal
 import XCTest
 @_spi(ZeroKitGPU) @testable import ZeroKitCore
-@testable import ZeroKitMac
+@_spi(ZeroKitAutomation) @testable import ZeroKitMac
 import ZeroKitShowcaseKit
 import ZeroKitTestKit
 import simd

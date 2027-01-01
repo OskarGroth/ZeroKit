@@ -8,7 +8,7 @@ import simd
 
 /// Multi-pass 120Hz Metal compositor with:
 /// - 256px-bucketed `.private` offscreen targets (zero VRAM reallocs inside resize buckets)
-/// - Lazy offscreen skip when no Liquid Glass / Sky Smoke is visible
+/// - Lazy offscreen skip when no Liquid Glass is visible
 /// - Triple-buffered dynamically-growing + post-burst hysteresis-shrinking ring buffers
 /// - 6-level 13-tap Gaussian mip pyramid at 0.25× Retina for optical Liquid Glass blur & EdgeBleed
 /// - Headless `encodeOffscreen` for deterministic 10ms agent snapshots & XCTest pixel verification
@@ -1692,7 +1692,7 @@ public final class Compositor {
 
             // Pass 1b (external backdrop + sharp `sceneTex` consumer): populate a canvas-aligned
             // full-res copy of the overlapping external backdrop region so Modes 4/7/10/12
-            // (`ClearControlLens`, low-blur `SurfaceMaterial`, crystal `LiquidField`/metaballs)
+            // (`ClearControlLens`, low-blur `SurfaceMaterial`, crystal `LiquidField`)
             // sample the external backdrop cleanly regardless of pixel format, offset, or fallback RGB.
             if let ext = scene.externalGlassBackdropTexture,
                scene.needsSharpSceneTexture,

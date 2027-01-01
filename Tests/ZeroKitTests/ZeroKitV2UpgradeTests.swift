@@ -3,6 +3,7 @@ import Foundation
 import Metal
 import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 @testable import ZeroKitMac
 import ZeroKitUI
 import ZeroKitBlocks
@@ -3092,22 +3093,23 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertGreaterThan(rotVisiblePx.z, 0.8, "Unclipped rotated half must render cyan on GPU")
         XCTAssertLessThan(rotClippedPx.z, 0.1, "Clipped rotated half must be discarded by local-space fragment clip")
 
-        // P1.5: addLiquidMetaball must include subCanvasOffsetPt + withRigidBody shift
+        // P1.5: addLiquidField must include subCanvasOffsetPt + withRigidBody shift
         ctx.beginFrame(viewportPt: vp, scale: 1.0, isLightMode: false)
         ctx.withSubCanvas(offsetPt: CGPoint(x: 50, y: 20)) {
             ctx.withRigidBody(offsetPt: CGPoint(x: 10, y: 5), pivotPt: .zero) {
-                ctx.addLiquidMetaball(
-                    rectA: CGRect(x: 0, y: 0, width: 40, height: 40),
-                    radiusAPt: 10,
-                    rectB: CGRect(x: 50, y: 0, width: 40, height: 40),
-                    radiusBPt: 10
+                ctx.addLiquidField(
+                    boundsPt: CGRect(x: 0, y: 0, width: 120, height: 60),
+                    shapes: [
+                        (centerPt: SIMD2<Float>(20, 20), halfSizePt: SIMD2<Float>(20, 20), radiusPt: 10, angleRad: 0),
+                        (centerPt: SIMD2<Float>(70, 20), halfSizePt: SIMD2<Float>(20, 20), radiusPt: 10, angleRad: 0)
+                    ]
                 )
             }
         }
         let metaScene = ctx.finishScene()
-        let metaInst = try XCTUnwrap(metaScene.layerUI[RenderLayer.glassChrome.rawValue].first)
-        XCTAssertEqual(metaInst.params2.x, 80, accuracy: 0.5, "Metaball shapeA center must include subCanvasOffset + rigidBody offset (20+50+10=80)")
-        XCTAssertEqual(metaInst.params2.y, 45, accuracy: 0.5, "Metaball shapeA center Y must include subCanvasOffset + rigidBody offset (20+20+5=45)")
+        let lf = try XCTUnwrap(metaScene.liquidFields.first)
+        XCTAssertEqual(lf.shapes0.x, 80, accuracy: 0.5, "LiquidField shape0 center must include subCanvasOffset + rigidBody offset (20+50+10=80)")
+        XCTAssertEqual(lf.shapes0.y, 45, accuracy: 0.5, "LiquidField shape0 center Y must include subCanvasOffset + rigidBody offset (20+20+5=45)")
 
         // P2.8: Timestamp 0.0 validity + clearInteractiveControlClick resets guard
         cv.recordInteractiveControlClick(at: CGPoint(x: 30, y: 15), timestamp: 0.0)

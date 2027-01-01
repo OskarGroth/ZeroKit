@@ -1,7 +1,6 @@
 import Foundation
 
 /// Identifies the physical or character key trigger for a `KeyChord`.
-/// Compatibility aliases for shortcut router types.
 
 public enum KeyTrigger: Hashable, Sendable {
     /// Lowercased `charactersIgnoringModifiers` match (e.g. `"k"`, `"z"`, `"1"`, `","`).

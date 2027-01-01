@@ -3,6 +3,7 @@ import Foundation
 import Metal
 import XCTest
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitAutomation
 import ZeroKitMac
 import ZeroKitUI
 import simd
