@@ -3,7 +3,7 @@ import AppKit
 import AVFoundation
 import Metal
 import XCTest
-@testable import ZeroKitCore
+@_spi(ZeroKitGPU) @testable import ZeroKitCore
 @testable import ZeroKitMac
 
 private final class TestHostWindowUndoDelegate: NSObject, NSWindowDelegate {
@@ -835,6 +835,98 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertFalse(cv.isKeyboardFocusable, "ZeroKitPopoverViewController default must not overwrite canvasFactory isKeyboardFocusable")
         XCTAssertFalse(popVC.managesWindowAppearance)
         XCTAssertFalse(popVC.isKeyboardFocusable)
+    }
+
+    // 11. Issue #86: 1:1 icon sprites snap to whole backing pixels and use nearest sampling outside transforms
+    func testIconSprite1To1PixelSnappingAndNearestSampling() throws {
+        let dev = try requireMetalDevice()
+        let comp = try Compositor(device: dev)
+        let ctx = RenderContext(atlas: comp.atlas)
+
+        // 16x16 premultiplied BGRA icon texture: 1px solid white vertical stroke at x=4,
+        // plus a single cyan marker pixel at (x=10, y=1) to verify flipY accuracy.
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 16, height: 16, mipmapped: false)
+        desc.usage = [.shaderRead]
+        desc.storageMode = dev.zkCPUAccessibleTextureStorageMode
+        let iconTex = try XCTUnwrap(dev.makeTexture(descriptor: desc))
+        var bytes = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        for y in 0..<16 {
+            let idx = (y * 16 + 4) * 4
+            bytes[idx + 0] = 255
+            bytes[idx + 1] = 255
+            bytes[idx + 2] = 255
+            bytes[idx + 3] = 255
+        }
+        let markerIdx = (1 * 16 + 10) * 4
+        bytes[markerIdx + 0] = 255 // B
+        bytes[markerIdx + 1] = 255 // G
+        bytes[markerIdx + 2] = 0   // R
+        bytes[markerIdx + 3] = 255 // A
+        iconTex.replace(region: MTLRegionMake2D(0, 0, 16, 16), mipmapLevel: 0, withBytes: bytes, bytesPerRow: 16 * 4)
+
+        // A. Native 1:1 sprite on fractional backing pixels (12.75pt = 25.5px, 10.25pt = 20.5px at 2x)
+        // must snap to (26, 21, 16, 16), use nearest sampling, and render a razor-sharp 1px stroke.
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+        ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
+        let sceneA = ctx.finishScene()
+        let cmdA = try XCTUnwrap(sceneA.layerCards[RenderLayer.overlay.rawValue].first)
+        XCTAssertEqual(cmdA.instance.rect, SIMD4<Float>(26, 21, 16, 16))
+        XCTAssertEqual(cmdA.instance.params3.z, 1.0, "Native 1:1 icon sprite must automatically enable nearest sampling")
+
+        let (texA, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: sceneA, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
+        var leftNeighbor = [UInt8](repeating: 0, count: 4)
+        var strokePx = [UInt8](repeating: 0, count: 4)
+        var rightNeighbor = [UInt8](repeating: 0, count: 4)
+        texA.getBytes(&leftNeighbor, bytesPerRow: 4, from: MTLRegionMake2D(29, 28, 1, 1), mipmapLevel: 0)
+        texA.getBytes(&strokePx, bytesPerRow: 4, from: MTLRegionMake2D(30, 28, 1, 1), mipmapLevel: 0)
+        texA.getBytes(&rightNeighbor, bytesPerRow: 4, from: MTLRegionMake2D(31, 28, 1, 1), mipmapLevel: 0)
+        XCTAssertEqual(leftNeighbor[3], 0, "1:1 snapped sprite must not bleed bilinear alpha left of stroke")
+        XCTAssertEqual(strokePx[3], 255, "1:1 snapped sprite stroke pixel must remain 100% opaque")
+        XCTAssertEqual(strokePx[0], 255)
+        XCTAssertEqual(rightNeighbor[3], 0, "1:1 snapped sprite must not bleed bilinear alpha right of stroke")
+
+        // B. flipY: true on snapped 1:1 sprite maps row y=1 to row y=14 (21 + 14 = 35)
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
+        ctx.skipDefaultBackdrop = true
+        ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
+        ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 7.75, height: 7.75), texture: iconTex, flipY: true, layer: .overlay)
+        let sceneFlip = ctx.finishScene()
+        let cmdFlip = try XCTUnwrap(sceneFlip.layerCards[RenderLayer.overlay.rawValue].first)
+        XCTAssertEqual(cmdFlip.instance.rect.z, 16, "Sub-pixel width mismatch (< 0.75px) must snap to native texture width")
+        XCTAssertEqual(cmdFlip.instance.rect.w, 16, "Sub-pixel height mismatch (< 0.75px) must snap to native texture height")
+        XCTAssertEqual(cmdFlip.instance.params3.z, 1.0)
+        let (texFlip, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: sceneFlip, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
+        var flippedMarker = [UInt8](repeating: 0, count: 4)
+        let mx = Int(cmdFlip.instance.rect.x) + 10
+        let my = Int(cmdFlip.instance.rect.y) + 14
+        texFlip.getBytes(&flippedMarker, bytesPerRow: 4, from: MTLRegionMake2D(mx, my, 1, 1), mipmapLevel: 0)
+        XCTAssertEqual(flippedMarker[0], 255)
+        XCTAssertEqual(flippedMarker[1], 255)
+        XCTAssertEqual(flippedMarker[2], 0)
+        XCTAssertEqual(flippedMarker[3], 255)
+
+        // C. Scaled sprites, rigid-body transforms, 3D card transforms, and snapToPixels: false stay bilinear & unsnapped
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
+        ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 12.0, height: 12.0), texture: iconTex, layer: .overlay)
+        ctx.withRigidBody(offsetPt: CGPoint(x: 0.25, y: 0), pivotPt: CGPoint(x: 16, y: 14), angleRad: 0.1, scale: 1.0) {
+            ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
+        }
+        ctx.withCardTransform(inCardRect: CGRect(x: 0, y: 0, width: 64, height: 40), hoverAmount: 1.0, tiltNorm: SIMD2<Float>(0.5, 0)) {
+            ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
+        }
+        ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 8.0, height: 8.0), texture: iconTex, snapToPixels: false, layer: .overlay)
+        let sceneB = ctx.finishScene()
+        let cmdsB = sceneB.layerCards[RenderLayer.overlay.rawValue]
+        XCTAssertEqual(cmdsB.count, 4)
+        XCTAssertEqual(cmdsB[0].instance.params3.z, 0.0, "Scaled icon sprite must stay on bilinear filtering")
+        XCTAssertEqual(cmdsB[0].instance.rect.x, 25.5, accuracy: 0.001)
+        XCTAssertEqual(cmdsB[1].instance.params3.z, 0.0, "Icon sprite inside withRigidBody must stay on bilinear filtering")
+        XCTAssertEqual(cmdsB[2].instance.params3.z, 0.0, "Icon sprite inside withCardTransform must stay on bilinear filtering")
+        XCTAssertEqual(cmdsB[2].instance.rect.x, 25.5, accuracy: 0.001)
+        XCTAssertEqual(cmdsB[3].instance.params3.z, 0.0, "snapToPixels: false must opt out of auto nearest sampling")
+        XCTAssertEqual(cmdsB[3].instance.rect.x, 25.5, accuracy: 0.001)
     }
 }
 #endif
