@@ -940,5 +940,122 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(cmdsB[3].instance.params3.z, 0.0, "snapToPixels: false must opt out of auto nearest sampling")
         XCTAssertEqual(cmdsB[3].instance.rect.x, 25.5, accuracy: 0.001)
     }
+
+    // 12. Issue #93 (item 3): ScrollIndicatorState.trailingInsetPt shifts overlay scrollbar track, knob, and hit area cleanly
+    func testOverlayScrollerTrailingInsetGeometryRenderAndHitTesting() throws {
+        @MainActor
+        final class ScrollIndicatorTestController: ZeroKitPageController {
+            var scrollState: ScrollIndicatorState?
+            var draggedOffsets: [Float] = []
+            var verticalScrollIndicatorState: ScrollIndicatorState? { scrollState }
+            func handleVerticalScrollIndicatorDrag(toOffset offset: Float, viewportPt: CGSize) {
+                draggedOffsets.append(offset)
+                scrollState?.offset = offset
+            }
+            func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool { false }
+            func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {}
+            func buildScene(
+                ctx: RenderContext,
+                viewportPt: CGSize,
+                scale: Float,
+                isLightMode: Bool,
+                hoveredID: String?,
+                focusedID: String?,
+                pointerPt: CGPoint?
+            ) {}
+        }
+
+        // Preserve unapplied 5-argument initializer function references for both Float and CGFloat overloads
+        let float5Ref: (Float, Float, Float, CGFloat, CGFloat) -> ScrollIndicatorState = ScrollIndicatorState.init(offset:contentExtent:viewportExtent:topInsetPt:bottomInsetPt:)
+        let cgFloat5Ref: (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) -> ScrollIndicatorState = ScrollIndicatorState.init(offset:contentExtent:viewportExtent:topInsetPt:bottomInsetPt:)
+        let defaultFloatState = float5Ref(0, 1200, 400, 0, 0)
+        let defaultCGFloatState = cgFloat5Ref(0, 1200, 400, 0, 0)
+        XCTAssertEqual(defaultFloatState.trailingInsetPt, 0)
+        XCTAssertEqual(defaultCGFloatState.trailingInsetPt, 0)
+        XCTAssertEqual(defaultFloatState, defaultCGFloatState)
+
+        let dev = try requireMetalDevice()
+        let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 400), device: dev)
+        let ctrl = ScrollIndicatorTestController()
+        canvas.controller = ctrl
+
+        // Baseline (trailingInsetPt == 0) in LTR & RTL
+        ctrl.scrollState = ScrollIndicatorState(offset: Float(0), contentExtent: Float(1200), viewportExtent: Float(400))
+        let baseLTR = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: false))
+        let baseRTL = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: true))
+        XCTAssertEqual(baseLTR.hit.maxX, 800, accuracy: 0.001)
+        XCTAssertEqual(baseLTR.bgTrack.maxX, 799, accuracy: 0.001)
+        XCTAssertEqual(baseLTR.knob.maxX, 797, accuracy: 0.001)
+        XCTAssertEqual(baseRTL.hit.minX, 0, accuracy: 0.001)
+        XCTAssertEqual(baseRTL.bgTrack.minX, 1, accuracy: 0.001)
+        XCTAssertEqual(baseRTL.knob.minX, 3, accuracy: 0.001)
+
+        // Positive trailingInsetPt = 260 shifts knob, hover background track, and hit rect inward by 260 pt
+        let inset: CGFloat = 260
+        ctrl.scrollState = ScrollIndicatorState(offset: CGFloat(0), contentExtent: CGFloat(1200), viewportExtent: CGFloat(400), trailingInsetPt: inset)
+        let insetLTR = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: false))
+        let insetRTL = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: true))
+        XCTAssertEqual(insetLTR.hit.minX, baseLTR.hit.minX - inset, accuracy: 0.001)
+        XCTAssertEqual(insetLTR.bgTrack.minX, baseLTR.bgTrack.minX - inset, accuracy: 0.001)
+        XCTAssertEqual(insetLTR.knob.minX, baseLTR.knob.minX - inset, accuracy: 0.001)
+        XCTAssertEqual(insetRTL.hit.minX, baseRTL.hit.minX + inset, accuracy: 0.001)
+        XCTAssertEqual(insetRTL.bgTrack.minX, baseRTL.bgTrack.minX + inset, accuracy: 0.001)
+        XCTAssertEqual(insetRTL.knob.minX, baseRTL.knob.minX + inset, accuracy: 0.001)
+
+        // Negative, NaN, and non-finite insets fall back safely to 0; oversized finite insets clamp inside bounds
+        for invalid in [CGFloat(-40), .nan, .infinity, -.infinity] {
+            ctrl.scrollState = ScrollIndicatorState(offset: Float(0), contentExtent: Float(1200), viewportExtent: Float(400), trailingInsetPt: invalid)
+            let gLTR = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: false))
+            XCTAssertEqual(gLTR.hit.minX, baseLTR.hit.minX, accuracy: 0.001, "Invalid trailingInsetPt \(invalid) must fall back to 0")
+        }
+        ctrl.scrollState = ScrollIndicatorState(offset: Float(0), contentExtent: Float(1200), viewportExtent: Float(400), trailingInsetPt: 2000)
+        let clampedLTR = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: false))
+        let clampedRTL = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: true))
+        XCTAssertGreaterThanOrEqual(clampedLTR.hit.minX, 0)
+        XCTAssertLessThanOrEqual(clampedLTR.hit.maxX, 800)
+        XCTAssertGreaterThanOrEqual(clampedLTR.bgTrack.minX, clampedLTR.hit.minX)
+        XCTAssertLessThanOrEqual(clampedLTR.bgTrack.maxX, clampedLTR.hit.maxX)
+        XCTAssertGreaterThanOrEqual(clampedLTR.knob.minX, clampedLTR.bgTrack.minX)
+        XCTAssertLessThanOrEqual(clampedLTR.knob.maxX, clampedLTR.bgTrack.maxX)
+        XCTAssertGreaterThanOrEqual(clampedRTL.hit.minX, 0)
+        XCTAssertLessThanOrEqual(clampedRTL.hit.maxX, 800)
+        XCTAssertGreaterThanOrEqual(clampedRTL.bgTrack.minX, clampedRTL.hit.minX)
+        XCTAssertLessThanOrEqual(clampedRTL.bgTrack.maxX, clampedRTL.hit.maxX)
+
+        // Hover, click-to-scrub, and pure-Metal overlay rendering honor trailingInsetPt in LTR and RTL
+        ctrl.scrollState = ScrollIndicatorState(offset: Float(0), contentExtent: Float(1200), viewportExtent: Float(400), trailingInsetPt: inset)
+        canvas.userInterfaceLayoutDirection = .leftToRight
+        canvas.syncOverlayScroller(flash: true)
+        for _ in 0..<20 { canvas.stepAnimationsForTesting(dt: 1.0 / 60.0) }
+
+        // Outer right edge (inside 260pt trailing sidebar) must NOT hover or capture clicks
+        let outerRightPt = CGPoint(x: 792, y: 200)
+        XCTAssertFalse(canvas.updateOverlayScrollerHover(at: outerRightPt), "Outer trailing chrome region must not trigger scrollbar hover")
+        XCTAssertFalse(canvas.handleOverlayScrollerMouseDown(at: outerRightPt), "Outer trailing chrome region must not capture scrollbar clicks")
+        XCTAssertTrue(ctrl.draggedOffsets.isEmpty)
+
+        // Inset 17pt hit rect must hover, emit both bgTrack + knob rects at inset coordinates, and scrub on click
+        let insetLTRPt = CGPoint(x: insetLTR.hit.midX, y: 260)
+        XCTAssertTrue(canvas.updateOverlayScrollerHover(at: insetLTRPt), "Inset hit rect must trigger scrollbar hover")
+        for _ in 0..<20 { canvas.stepAnimationsForTesting(dt: 1.0 / 60.0) }
+        let hoveredLTR = try XCTUnwrap(canvas.computeOverlayScrollerGeometry(isRTL: false))
+        let ctx = RenderContext(atlas: canvas.compositor.atlas)
+        ctx.beginFrame(viewportPt: canvas.bounds.size, scale: 1.0, isLightMode: false, time: 0)
+        canvas.drawPureMetalOverlayScroller(into: ctx, isLightMode: false, isRTL: false)
+        let scrollerScene = ctx.finishScene()
+        let overlayRects = scrollerScene.layerUI[RenderLayer.overlay.rawValue]
+        XCTAssertEqual(overlayRects.count, 2, "Hovered overlay scroller must emit both bgTrack and knob rects")
+        XCTAssertEqual(CGFloat(overlayRects[0].rect.x), hoveredLTR.bgTrack.minX, accuracy: 0.01, "Rendered hover track X must honor trailingInsetPt")
+        XCTAssertEqual(CGFloat(overlayRects[1].rect.x), hoveredLTR.knob.minX, accuracy: 0.01, "Rendered knob X must honor trailingInsetPt")
+
+        XCTAssertTrue(canvas.handleOverlayScrollerMouseDown(at: insetLTRPt), "Click inside inset hit rect must begin scrollbar drag/scrub")
+        XCTAssertFalse(ctrl.draggedOffsets.isEmpty, "Clicking inset track outside knob must scrub controller offset")
+        XCTAssertGreaterThan(ctrl.draggedOffsets[0], 0)
+
+        // RTL: outer left edge must not hit, inset left-side hit rect must hit
+        canvas.userInterfaceLayoutDirection = .rightToLeft
+        XCTAssertFalse(canvas.handleOverlayScrollerMouseDown(at: CGPoint(x: 8, y: 260)), "RTL outer trailing edge must not capture scrollbar clicks")
+        XCTAssertTrue(canvas.handleOverlayScrollerMouseDown(at: CGPoint(x: insetRTL.hit.midX, y: 260)), "RTL inset hit rect must capture scrollbar clicks")
+    }
 }
 #endif
