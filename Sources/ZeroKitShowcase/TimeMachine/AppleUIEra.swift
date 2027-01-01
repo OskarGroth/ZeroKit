@@ -874,14 +874,12 @@ internal extension RenderContext {
                             layerGlyphs[l][p].append(demoted)
                             return
                         }
-                        // Ensure every ordered slice and cursor array covers page `p`
+                        // Ensure every ordered slice covers page `p`. Because `layerGlyphs[l]` page counts
+                        // only grow during a frame, any slice with `glyphRanges.count <= p` closed before
+                        // page `p` existed, so its pre-splice range on every missing page is always `0..<0`.
                         for k in 0..<layerOrderedGroups[l].count {
                             while layerOrderedGroups[l][k].glyphRanges.count <= p {
-                                let cur = layerOrderedGroups[l][k].glyphRanges.last?.upperBound ?? 0
-                                let pos = (k > 0 && p < layerOrderedGroups[l][k - 1].glyphRanges.count)
-                                    ? layerOrderedGroups[l][k - 1].glyphRanges[p].upperBound
-                                    : min(cur, layerGlyphs[l][p].count)
-                                layerOrderedGroups[l][k].glyphRanges.append(pos..<pos)
+                                layerOrderedGroups[l][k].glyphRanges.append(0..<0)
                             }
                         }
                         let insertPos = min(layerOrderedGroups[l][sIdx].glyphRanges[p].upperBound, layerGlyphs[l][p].count)
