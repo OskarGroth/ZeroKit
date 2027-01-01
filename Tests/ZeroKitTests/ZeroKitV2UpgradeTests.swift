@@ -3904,6 +3904,9 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         XCTAssertTrue(ShowcaseShaderSource.source.hasPrefix(ZeroKitShaderSource.sharedHeaderAndMath))
         XCTAssertTrue(ShowcaseShaderSource.source.contains(ZeroKitShaderSource.sharedCorePasses))
         XCTAssertTrue(ShowcaseShaderSource.source.contains(ZeroKitShaderSource.uiSolidFragmentSource))
+        XCTAssertEqual(CompositorSharedResources.fnv64(ZeroKitShaderSource.source), ZeroKitCompiledShaders.sourceHash, "ZeroKitCore precompiled .metallib must match live shader source")
+        XCTAssertEqual(ZeroKitUIShaderSource.sourceHash, ZeroKitUICompiledShaders.sourceHash, "ZeroKitUI precompiled .metallib must match live shader source")
+        XCTAssertEqual(ShowcaseShaderSource.sourceHash, ShowcaseCompiledShaders.sourceHash, "ZeroKitShowcase precompiled .metallib must match live shader source")
 
         // 2. Specialized uiSolidPipeline renders Mode 0 solid + gradient + border quads with exact parity
         MacFontResolver.installIfNeeded()

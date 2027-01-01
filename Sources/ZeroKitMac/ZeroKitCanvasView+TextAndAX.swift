@@ -659,8 +659,8 @@ extension ZeroKitCanvasView {
         return presentContextMenuOrNative(menu, at: pt)
     }
 
-    public func performCarouselStep(sectionID: String, delta: Int) {
-        controller?.handleCarouselStep(sectionID: sectionID, delta: delta)
+    public func performAdjustableStep(groupID: String, delta: Int) {
+        controller?.handleAdjustableStep(groupID: groupID, delta: delta)
         requestRender()
     }
 

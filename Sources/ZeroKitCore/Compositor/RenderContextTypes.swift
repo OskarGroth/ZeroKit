@@ -467,7 +467,7 @@ public struct HitRegion: Sendable {
     public let supportsContextMenu: Bool
     public let supportsHoverPromotion: Bool
     public let cursor: CursorStyle
-    public let carouselSectionID: String?
+    public let adjustableGroupID: String?
     public let roleDescription: String?
     public let bodyPivotPt: CGPoint
     public let bodyAngleRad: Float
@@ -519,7 +519,7 @@ public struct HitRegion: Sendable {
         supportsContextMenu: Bool = false,
         supportsHoverPromotion: Bool = false,
         cursor: CursorStyle = .arrow,
-        carouselSectionID: String? = nil,
+        adjustableGroupID: String? = nil,
         roleDescription: String? = nil,
         bodyPivotPt: CGPoint = .zero,
         bodyAngleRad: Float = 0,
@@ -553,7 +553,7 @@ public struct HitRegion: Sendable {
         self.supportsContextMenu = supportsContextMenu
         self.supportsHoverPromotion = supportsHoverPromotion
         self.cursor = cursor
-        self.carouselSectionID = carouselSectionID
+        self.adjustableGroupID = adjustableGroupID
         self.roleDescription = roleDescription
         self.bodyPivotPt = bodyPivotPt
         self.bodyAngleRad = bodyAngleRad

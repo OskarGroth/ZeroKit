@@ -40,7 +40,7 @@ Use it either way:
 | 8 | **Combobox** | `combobox`, `select` | `Components/Controls/ComboboxAtom.swift` | Searchable Liquid Glass combobox with fuzzy search, scrollable results, and IME (`ComboboxBehavior`). |
 | 9 | **Programmable Material** | `material`, `materials`, `vibrancy` | `Components/Controls/MaterialAtom.swift` | Programmable optical `SurfaceMaterial` recipes (`NSVisualEffectView`, Control Center dual-rim nested tiles, Liquid Glass) with 120 Hz morphing. |
 
-*(Shared helpers in `Components/Controls/`: unified `ControlStateStore` + `LayoutScope` in `ControlStateStore.swift`, stateless immediate-mode `MacOSControls.draw*` with popover-safe `LiftLayer` lenses in `MacOSControls.swift`, and `ctx.textEditor` / `ctx.badge` in `UIPrimitives.swift`.)*
+*(Shared `ZeroKitUI` modules: `DesignSystem/` (`Theme`, 13 presets, `ColorPalette`, `Ink`, `TextStyle`, focus rings), `Behaviors/` (`ControlBehaviors`, `OverlayManager`, `SelectionModel`, `ResizeBehavior`, `DragSession`, `SnapEngine`, `CanvasCamera`, `SplitLayout`, `ShortcutRouter`, `UndoStack`, `TextBuffer`, `MorphGroup`, `HoverAnimator`), `Components/Media/MediaCard.swift` (`addCard`), `Components/Effects/ZeroKitUIEffects.swift` (`addBezierRibbon`, `addLiquidField`, `addAuroraBackdrop`), `Components/Controls/` (`ControlStateStore`, `MacOSControls`, `DataWidgets`, `SurfaceMaterialPresets`, `TextEditorHelper`, `BadgeHelper`), and precompiled `Shaders/ZeroKitUIShaders.swift`.)*
 
 ### Window & Navigation Chrome (`Components/Chrome/`)
 

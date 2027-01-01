@@ -4864,7 +4864,7 @@ final class ZeroKitTests: XCTestCase {
                     zOrder: 10,
                     role: .carousel,
                     label: "Featured",
-                    carouselSectionID: "featured"
+                    adjustableGroupID: "featured"
                 ))
             }
             func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
@@ -4873,8 +4873,8 @@ final class ZeroKitTests: XCTestCase {
             func handleSliderStep(actionID: String, delta: Int) {
                 if actionID == "vol_slider" { sliderValue += delta * 5 }
             }
-            func handleCarouselStep(sectionID: String, delta: Int) {
-                if sectionID == "featured" { carouselIndex += delta }
+            func handleAdjustableStep(groupID: String, delta: Int) {
+                if groupID == "featured" { carouselIndex += delta }
             }
         }
 

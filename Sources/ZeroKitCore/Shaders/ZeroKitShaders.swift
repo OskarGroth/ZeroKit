@@ -1286,72 +1286,11 @@ fragment float4 livingBackdropFragment(
     FullscreenOut in [[stage_in]],
     constant BackdropUniforms& u [[buffer(0)]]
 ) {
-    float2 px = in.uv * u.resolution;
-    float3 dither = tpdfDither3(px);
-    float3 base = u.baseColor.rgb;
     float outAlpha = saturate(u.baseColor.a);
     if (outAlpha <= 0.001) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-
-    float3 modernCol;
-    if (u.style < 0.5) {
-        modernCol = base;
-    } else {
-        float aspect = u.resolution.x / max(u.resolution.y, 1.0);
-        float2 p = (in.uv - 0.5) * float2(aspect, 1.0);
-        if (u.style > 2.5) {
-            if (u.lightMode > 0.5) {
-                float3 bgBase = float3(0.925, 0.935, 0.960);
-                float3 washA = float3(0.80, 0.87, 0.98);
-                float3 washB = float3(0.86, 0.85, 0.96);
-                float w1 = exp(-dot(p - float2(-0.46, -0.28), p - float2(-0.46, -0.28)) * 1.65);
-                float w2 = exp(-dot(p - float2( 0.48,  0.30), p - float2( 0.48,  0.30)) * 1.55);
-                modernCol = mix(bgBase, washA, w1 * 0.55);
-                modernCol = mix(modernCol, washB, w2 * 0.42);
-                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
-                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
-                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
-                float grid = max(lineX, lineY);
-                float cross = lineX * lineY;
-                float arc = 1.0 - smoothstep(0.0, 0.018, abs(length(p - float2(0.0, 0.72)) - 0.96));
-                modernCol = mix(modernCol, float3(0.24, 0.30, 0.44), grid * 0.11 + cross * 0.12 + arc * 0.08);
-            } else {
-                float3 bgBase = float3(0.042, 0.049, 0.072);
-                float3 cobalt = float3(0.095, 0.215, 0.440);
-                float3 arctic = float3(0.055, 0.245, 0.320);
-                float3 indigo = float3(0.165, 0.125, 0.340);
-                float w1 = exp(-dot(p - float2(-0.52, -0.32), p - float2(-0.52, -0.32)) * 1.65);
-                float w2 = exp(-dot(p - float2( 0.50,  0.26), p - float2( 0.50,  0.26)) * 1.55);
-                float w3 = exp(-dot(p - float2( 0.08, -0.45), p - float2( 0.08, -0.45)) * 2.10);
-                modernCol = mix(bgBase, cobalt, w1 * 0.72 * u.intensity);
-                modernCol = mix(modernCol, arctic, w2 * 0.55 * u.intensity);
-                modernCol = mix(modernCol, indigo, w3 * 0.44 * u.intensity);
-                float2 cell = abs(fract(px / 128.0) - 0.5) * 128.0;
-                float lineX = 1.0 - smoothstep(0.4, 1.35, cell.x);
-                float lineY = 1.0 - smoothstep(0.4, 1.35, cell.y);
-                float grid = max(lineX, lineY);
-                float cross = lineX * lineY;
-                float arc1 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 0.96));
-                float arc2 = 1.0 - smoothstep(0.0, 0.014, abs(length(p - float2(0.0, 0.72)) - 1.24));
-                modernCol = mix(modernCol, float3(0.66, 0.78, 0.98), grid * 0.10 + cross * 0.14 + (arc1 + arc2) * 0.085);
-            }
-        } else if (u.style > 1.5) {
-            float a1 = exp(-dot(p - float2(-0.42, -0.24), p - float2(-0.42, -0.24)) * 1.7);
-            float a2 = exp(-dot(p - float2( 0.44,  0.22), p - float2( 0.44,  0.22)) * 1.6);
-            modernCol = base;
-            modernCol = mix(modernCol, u.accentA.rgb, a1 * 0.24 * u.intensity);
-            modernCol = mix(modernCol, u.accentB.rgb, a2 * 0.20 * u.intensity);
-        } else {
-            float field = sin(p.x * 2.1) * cos(p.y * 1.8) + 0.45 * sin(p.x * 3.2 - p.y * 2.5);
-            float band = 1.0 - smoothstep(0.0, 0.055, abs(fract(field * 1.5) - 0.5));
-            float wash = smoothstep(-0.9, 1.1, field);
-            modernCol = mix(base, mix(base, u.accentA.rgb, 0.14 * u.intensity), wash);
-            modernCol = mix(modernCol, mix(base, u.accentB.rgb, 0.18 * u.intensity), band * 0.14 * u.intensity);
-        }
-    }
-
-    float3 c = saturate(modernCol + dither);
+    float3 c = saturate(u.baseColor.rgb + tpdfDither3(in.uv * u.resolution));
     return float4(c * outAlpha, outAlpha);
 }
 """#

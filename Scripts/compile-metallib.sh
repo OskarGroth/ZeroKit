@@ -28,12 +28,14 @@ def extract_named(text, name, path):
 
 shared_header = extract_named(core_text, "sharedHeaderAndMath", core_path)
 shared_passes = extract_named(core_text, "sharedCorePasses", core_path)
+textured_quad = extract_named(core_text, "texturedQuadSource", core_path)
 ui_solid = extract_named(core_text, "uiSolidFragmentSource", core_path)
 ui_glass = extract_named(core_text, "uiGlassFragmentSource", core_path)
 
 if ext_path == "":
     body = extract_named(core_text, "coreBody", core_path)
-    msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
+    ui_body = extract_named(core_text, "coreUIBody", core_path)
+    msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body + "\n" + textured_quad + "\n" + ui_body
     src_label = core_path.split("/")[-1]
 elif ext_path.endswith("ZeroKitUIShaders.swift"):
     ext_text = open(ext_path, "r", encoding="utf-8").read()
@@ -43,7 +45,7 @@ elif ext_path.endswith("ZeroKitUIShaders.swift"):
 else:
     ext_text = open(ext_path, "r", encoding="utf-8").read()
     body = extract_named(ext_text, "extensionSource", ext_path)
-    msl = shared_header + "\n" + shared_passes + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
+    msl = shared_header + "\n" + shared_passes + "\n" + textured_quad + "\n" + ui_solid + "\n" + ui_glass + "\n" + body
     src_label = ext_path.split("/")[-1]
 
 h = 14695981039346656037

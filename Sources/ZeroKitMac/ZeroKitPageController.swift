@@ -364,7 +364,7 @@ public protocol ZeroKitAccessibilityHosting: AnyObject {
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)]
     var accessibilityCustomRotors: [ZeroKitAXRotorKind] { get }
     func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]?
-    func handleCarouselStep(sectionID: String, delta: Int)
+    func handleAdjustableStep(groupID: String, delta: Int)
     func handleSliderStep(actionID: String, delta: Int)
     func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool)
 }
@@ -380,7 +380,7 @@ public extension ZeroKitAccessibilityHosting {
     func accessibilityCustomActions(for actionID: String) -> [(name: String, handler: () -> Bool)] { [] }
     var accessibilityCustomRotors: [ZeroKitAXRotorKind] { [.headings, .links, .textFields] }
     func accessibilityRotorTargetIDs(for kind: ZeroKitAXRotorKind) -> [String]? { nil }
-    func handleCarouselStep(sectionID: String, delta: Int) {}
+    func handleAdjustableStep(groupID: String, delta: Int) {}
     func handleSliderStep(actionID: String, delta: Int) {}
     func handleSystemPreferencesChanged(reduceMotion: Bool, reduceTransparency: Bool, increaseContrast: Bool) {}
 }
@@ -684,14 +684,14 @@ public final class ZeroKitMacSceneControllerAdapter: ZeroKitPageController {
         }
     }
 
-    public func handleCarouselStep(sectionID: String, delta: Int) {
+    public func handleAdjustableStep(groupID: String, delta: Int) {
         guard delta != 0 else { return }
         let steps = (delta == Int.min) ? 32 : min(32, abs(delta))
         for _ in 0..<steps {
             if delta > 0 {
-                sceneController.handleAccessibilityIncrement(id: sectionID)
+                sceneController.handleAccessibilityIncrement(id: groupID)
             } else {
-                sceneController.handleAccessibilityDecrement(id: sectionID)
+                sceneController.handleAccessibilityDecrement(id: groupID)
             }
         }
     }

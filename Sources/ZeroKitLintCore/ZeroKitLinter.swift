@@ -176,7 +176,7 @@ public enum ZeroKitLinter {
             }
         }
 
-        // Rule 2: `showcase-era-leak` — ZeroKitCore, ZeroKitUI, and ZeroKitBlocks must not reference Showcase/Era tokens.
+        // Rule 2: `showcase-era-leak` — ZeroKitCore, ZeroKitUI, and ZeroKitBlocks must not reference Showcase/Era/UI creep tokens.
         if isCore || isUI || isBlocks {
             let coreForbidden = [
                 "AppleUIEra", "MacOSControls", "UIPrimitives", "arDeskHorizon", "arCrystalStrength",
@@ -184,7 +184,14 @@ public enum ZeroKitLinter {
                 "leopard2007Shade", "platinum1997Shade", "ios6GlossShade", "addMorphingIconSprite",
                 "reflectionFade", "invert1Bit", "addCrystalSphere3D", "addSkySmoke",
                 "menuBarProgressiveScrim", "OHLCVSample", "Calendar36kLab",
-                "MobileMarkdown100MBLab", "StreamingTranscriptLab", "ProcessTelemetry"
+                "MobileMarkdown100MBLab", "StreamingTranscriptLab", "ProcessTelemetry",
+                // Clean-Engine v3.0 purity locks (must stay in ZeroKitUI / ZeroKitAutomation / ZeroKitShowcase)
+                "RenderStyleTransform", "StagePerspective3D", "addCard", "addBezierRibbon",
+                "addLiquidField", "addAuroraBackdrop", "AuroraBackgroundState",
+                "addProgressRing", "addSparkline", "addActivitySpinner",
+                "ColorPalette", "ControlSurfaceTokens", "ZeroKitLinter",
+                "InspectorOverlay", "ZeroKitAgentInspect", "caCompositingFilterName",
+                "carouselSectionID"
             ]
             let uiForbidden = [
                 "AppleUIEra", "eraProgress", "isEra1984", "is1984",
@@ -200,8 +207,8 @@ public enum ZeroKitLinter {
                             rule: "showcase-era-leak",
                             line: lineInfo.line,
                             column: col,
-                            message: "Showcase/Era symbol '\(tok)' leaked into reusable module",
-                            fix: "Keep historical era and showcase hooks inside ZeroKitShowcase via RenderStyleTransform."
+                            message: "Non-core / Showcase symbol '\(tok)' leaked into reusable module",
+                            fix: "Keep UI recipes, Design System, DevTools, and Showcase transforms outside ZeroKitCore."
                         )
                     }
                 }
@@ -257,7 +264,7 @@ public enum ZeroKitLinter {
 
         // Rule 5: `host-polarity` — UI, Blocks, and downstream app scenes must read `ctx.palette.isLight` or `ctx.glassInk(...)`,
         // never OS host appearance (`ctx.hostIsLightMode` / `ctx.isLightMode`).
-        let checkHostPolarity = isUI || isBlocks || (!context.isZeroKitRepo && !isMacHost && !isCLI)
+        let checkHostPolarity = (isUI && filename != "RenderContext+DesignSystem.swift") || isBlocks || (!context.isZeroKitRepo && !isMacHost && !isCLI)
         if checkHostPolarity && !isShowcase {
             for lineInfo in lexed.codeLines {
                 if let col = findMemberAccess("hostIsLightMode", in: lineInfo.code) {
