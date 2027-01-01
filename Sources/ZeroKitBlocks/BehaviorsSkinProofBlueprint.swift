@@ -814,7 +814,10 @@ public final class BehaviorsSkinProofBlueprint {
         let title = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: half)
         let detail = CGRect(x: rect.minX, y: title.maxY, width: rect.width, height: half)
         ctx.drawLabel("One Behavior Engine. Four Metal Skins.", in: title, role: .semibold, sizePt: 16.5, ink: ctx.ink(.primary))
-        ctx.drawLabel("Drag any control, press Escape to roll back, rove with arrows, or type to jump — all four skins share one state.", in: detail, role: .regular, sizePt: 12.0, ink: ctx.ink(.secondary))
+        let subtitle = rect.width < 520
+            ? "Drag any control — all four skins share one state at 120 Hz."
+            : "Drag any control, press Escape to roll back, rove with arrows, or type to jump — all four skins share one state."
+        ctx.drawLabel(subtitle, in: detail, role: .regular, sizePt: 12.0, ink: ctx.ink(.secondary))
     }
 
     /// Registers one interactive hit region if it intersects `visibleClip`, tracking it in `visibleHitIDs`.

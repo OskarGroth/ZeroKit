@@ -77,6 +77,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case grid = 1
         case glass = 2
         case reflow = 3
+        case skins = 4
 
         var title: String {
             switch self {
@@ -84,6 +85,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
             case .grid: return "Grid"
             case .glass: return "Glass"
             case .reflow: return "Reflow"
+            case .skins: return "Skins"
             }
         }
 
@@ -93,6 +95,7 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
             case .grid: return "square.grid.2x2.fill"
             case .glass: return "sparkles"
             case .reflow: return "text.justify.left"
+            case .skins: return "slider.horizontal.3"
             }
         }
     }
@@ -191,6 +194,8 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
         case stampStage
         case kanbanCard
         case kanbanBoardScroll
+        case behaviorsControl
+        case behaviorsScroll
     }
 
     weak var canvasView: ZeroKitIOSCanvasView?
@@ -204,6 +209,8 @@ final class IOSShowcaseController: ZeroKitIOSPageController {
     private let iosStampSound = StampThudSound()
     let iosKanban = KanbanBoardBlueprint()
     private var iosKanbanStageRect: CGRect = .zero
+    let iosBehaviors = BehaviorsSkinProofBlueprint()
+    private var iosBehaviorsStageRect: CGRect = .zero
     var reflowMode: ReflowMode = .flat2D
     private var tabIndicatorSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.82, initial: 0)
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
@@ -1106,6 +1113,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         if activeTab == .lists && listsSubmode == .markdown100MB {
             markdownLab.isAutoScrubbing = false
         }
+        if activeTab == .skins {
+            iosBehaviors.cancelLiveDrag()
+        }
         activeTab = tab
         tabIndicatorSpring.animate(to: Float(tab.rawValue))
         hapticSelection.selectionChanged()
@@ -1326,6 +1336,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             } else if !reflowAutoDrift && !dragging && length(reflowOrbVel) <= 5.0 {
                 reflowOrbVel = .zero
             }
+        case .skins:
+            if iosBehaviors.step(dt: dt, reduceMotion: canvasView?.reduceMotion ?? false) { active = true }
         }
         return active
     }
@@ -1757,6 +1769,8 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             buildGlassTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
         case .reflow:
             buildReflowTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
+        case .skins:
+            buildSkinsTab(ctx: ctx, rect: contentRect, viewport: viewportPt, pressedID: pressedID)
         }
 
         let m = canvasView?.compositor.lastMetrics ?? PerfMetrics()
@@ -3167,6 +3181,19 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         iosKanban.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID)
     }
 
+    private func buildSkinsTab(ctx: RenderContext, rect: CGRect, viewport: CGSize, pressedID: String?) {
+        let padL: CGFloat = max(14, lastSafeArea.left + 8)
+        let padR: CGFloat = max(14, lastSafeArea.right + 8)
+        let stageR = CGRect(
+            x: padL,
+            y: rect.minY + 2,
+            width: max(80, viewport.width - padL - padR),
+            height: max(80, rect.height - 4)
+        )
+        iosBehaviorsStageRect = stageR
+        iosBehaviors.draw(into: ctx, boundsPt: stageR, hoveredID: pressedID, focusedID: canvasView?.focusedElementID)
+    }
+
     private func buildVectorMorphSubmode(ctx: RenderContext, stage: CGRect) {
         guard let comp = canvasView?.compositor else { return }
         let isWide = stage.width >= 560
@@ -4301,10 +4328,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
     func claimedTouchAllowsTap(id: ObjectIdentifier, pointPt: CGPoint) -> Bool {
         if id == eraTouchID { return true } // Tapping an era tick snaps exactly onto that era
         switch touchAxis {
-        case .mdScrubber, .frostSlider, .vectorBezier, .canvasInteract, .chartPan, .materialSlider, .stampStage, .kanbanCard:
+        case .mdScrubber, .frostSlider, .vectorBezier, .canvasInteract, .chartPan, .materialSlider, .stampStage, .kanbanCard, .behaviorsControl:
             return false
         case .undecided, .vertical, .horizontalRow, .streamScroll, .mdScroll, .calFilterScroll, .calPan2D,
-             .orbDrag, .reflowOrbit, .shatterSwirl, .kanbanBoardScroll:
+             .orbDrag, .reflowOrbit, .shatterSwirl, .kanbanBoardScroll, .behaviorsScroll:
             return true
         }
     }
@@ -4324,7 +4351,40 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             }
         case .lists where listsSubmode == .kanban:
             return iosKanban.handleKeyDown(event)
+        case .skins:
+            return iosBehaviors.handleKeyDown(event, focusedID: focusedID)
         case .lists, .grid, .reflow:
+            return false
+        }
+    }
+
+    func handleScroll(deltaX: Float, deltaY: Float, isGestureActive: Bool, isGestureEnded: Bool, isMomentum: Bool, isDiscrete: Bool, viewportPt: CGSize) {
+        _ = deltaX
+        _ = viewportPt
+        guard activeTab == .skins else { return }
+        iosBehaviors.scrollY.applyScrollInput(
+            delta: deltaY,
+            isTouchActive: isGestureActive,
+            isTouchEnded: isGestureEnded,
+            isMomentum: isMomentum,
+            isMomentumEnded: false,
+            isDiscrete: isDiscrete,
+            allowBounce: iosBehaviors.scrollY.maxOffset > 0,
+            now: CACurrentMediaTime()
+        )
+    }
+
+    func handleAccessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard activeTab == .skins, iosBehaviors.scrollY.maxOffset > 0 else { return false }
+        let page = Float(max(120, iosBehaviorsStageRect.height * 0.8))
+        switch direction {
+        case .down:
+            iosBehaviors.scrollY.snapToTarget(iosBehaviors.scrollY.offset + page)
+            return true
+        case .up:
+            iosBehaviors.scrollY.snapToTarget(iosBehaviors.scrollY.offset - page)
+            return true
+        default:
             return false
         }
     }
@@ -4619,6 +4679,17 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 return true
             }
             return false
+        case .skins:
+            guard iosBehaviorsStageRect.contains(pointPt) else { return false }
+            if iosBehaviors.handlePointerDown(at: pointPt) {
+                touchAxis = .behaviorsControl
+                hapticLight.impactOccurred()
+                return true
+            }
+            touchAxis = .behaviorsScroll
+            iosBehaviors.scrollY.velocity = 0
+            iosBehaviors.scrollY.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: true, isGestureEnded: false)
+            return true
         }
     }
 
@@ -4769,6 +4840,12 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 reflowOrbitYawSpring.animate(to: targetYaw)
                 reflowOrbitPitchSpring.animate(to: targetPitch)
             }
+        case .skins:
+            if case .behaviorsControl = touchAxis {
+                iosBehaviors.handlePointerDrag(to: pointPt)
+            } else if case .behaviorsScroll = touchAxis {
+                iosBehaviors.scrollY.applyDelta(-dy, isPreciseTrackpad: true, isGestureBegan: false, isGestureEnded: false)
+            }
         }
     }
 
@@ -4842,6 +4919,17 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             iosKanban.scrollX.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
             if !allowBounce { iosKanban.scrollX.velocity = 0 }
             else if !cancelled && abs(relVelX) > 60 { iosKanban.scrollX.velocity = max(-12_000, min(12_000, -relVelX)) }
+        case .behaviorsControl:
+            let wasOn = iosBehaviors.reverb.isOn
+            iosBehaviors.handlePointerUp(cancelled: cancelled)
+            if !cancelled && iosBehaviors.reverb.isOn != wasOn {
+                hapticSelection.selectionChanged()
+            }
+        case .behaviorsScroll:
+            let allowBounce = iosBehaviors.scrollY.maxOffset > 0
+            iosBehaviors.scrollY.applyScrollInput(delta: 0, isTouchActive: false, isTouchEnded: true, isMomentum: false, isMomentumEnded: false, isDiscrete: false, allowBounce: allowBounce, now: time)
+            if !allowBounce { iosBehaviors.scrollY.velocity = 0 }
+            else if !cancelled && abs(relVelY) > 60 { iosBehaviors.scrollY.velocity = max(-12_000, min(12_000, -relVelY)) }
         case .reflowOrbit:
             break
         case .calFilterScroll:
@@ -4880,6 +4968,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             eraTour.isRunning = false
             let nextIdx = min(AppleUIEra.allCases.count - 1, Int(eraProgress.rounded()) + 1)
             eraProgress = AppleUIEra.allCases[nextIdx].progress
+            return
+        }
+        if activeTab == .skins && iosBehaviors.handleSliderStep(id: id, delta: 1) {
+            hapticSelection.selectionChanged()
         }
     }
 
@@ -4888,6 +4980,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             eraTour.isRunning = false
             let prevIdx = max(0, Int(eraProgress.rounded()) - 1)
             eraProgress = AppleUIEra.allCases[prevIdx].progress
+            return
+        }
+        if activeTab == .skins && iosBehaviors.handleSliderStep(id: id, delta: -1) {
+            hapticSelection.selectionChanged()
         }
     }
 
@@ -5059,6 +5155,10 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         }
         if activeTab == .grid && gridSubmode == .charts && iosTradingChart.handleAction(id: id) {
             hapticLight.impactOccurred()
+            return
+        }
+        if activeTab == .skins && iosBehaviors.handleAction(id: id) {
+            hapticSelection.selectionChanged()
             return
         }
         if id.hasPrefix("stream_") {
@@ -5268,6 +5368,8 @@ final class ShowcaseViewController: UIViewController {
             case "reflow-ar":
                 controller.setInitialTab(.reflow)
                 controller.setReflowMode(.ar3D, snap: true)
+            case "skins", "behaviors", "behaviors-proof":
+                controller.setInitialTab(.skins)
             default:
                 controller.setInitialTab(.lists)
                 controller.listsSubmode = .stream

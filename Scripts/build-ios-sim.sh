@@ -45,6 +45,7 @@ SDKROOT="$SDK" swiftc -O -sdk "$SDK" -target "$TARGET" -I "$OUT_DIR" \
     "$ROOT/Sources/ZeroKitBlocks/InfiniteCanvasWhiteboardBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/MaterialStudioBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/StampStudioBlueprint.swift" \
+    "$ROOT/Sources/ZeroKitBlocks/BehaviorsSkinProofBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/KanbanBoardBlueprint.swift" \
     "$ROOT/Sources/ZeroKitBlocks/TradingChartBlueprint.swift" \
     "$ROOT/Examples/iOSShowcase/ZeroKitIOSShowcaseApp.swift" \
