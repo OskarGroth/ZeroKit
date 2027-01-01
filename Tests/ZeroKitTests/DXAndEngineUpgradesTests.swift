@@ -734,12 +734,12 @@ final class DXAndEngineUpgradesTests: XCTestCase {
             expectedSubstring: "ABI mismatch"
         )
 
-        // 8. Compilable negative fixture: same 80B buffer(1) size, incompatible uniform struct member layout!
+        // 8. Compilable negative fixture: same 32B buffer(1) size, incompatible uniform struct member layout!
         assertReflectionRejection(
             override: ShaderLibraryOverride(
                 source: ZeroKitShaderSource.source + """
                 \nstruct BadFrameUniforms {
-                    uint4 a; uint4 b; uint4 c; uint4 d; uint4 e;
+                    uint4 a; uint4 b;
                 };
                 vertex TexturedQuadVertexOut badUniformCardVertex(
                     uint vid [[vertex_id]],
@@ -756,7 +756,7 @@ final class DXAndEngineUpgradesTests: XCTestCase {
                 cardVertexFunction: "badUniformCardVertex",
                 cardFragmentFunction: "texturedQuadFragment"
             ),
-            expectedSubstring: "buffer(1) struct has 5 members"
+            expectedSubstring: "buffer(1) struct has 2 members"
         )
 
         // 9. Compilable negative fixture: sampled depth2d<float> at texture(0) rejected!

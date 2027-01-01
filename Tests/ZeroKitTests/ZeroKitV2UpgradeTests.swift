@@ -3917,7 +3917,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
         ctx.addRect(CGRect(x: 20, y: 20, width: 100, height: 60), radiusPt: 12, fill: SIMD4(0.2, 0.6, 0.9, 1), border: SIMD4(1, 1, 1, 0.8), borderWidthPt: 1.5, layer: .baseChrome)
         ctx.addRect(CGRect(x: 130, y: 20, width: 80, height: 1), radiusPt: 0, fill: SIMD4(0.9, 0.2, 0.2, 1), layer: .baseChrome)
         let solidScene = ctx.finishScene()
-        XCTAssertTrue(solidScene.allowFastSolidUIPath)
+        XCTAssertFalse(solidScene.disableFastUIPaths)
         let (solidImg, solidMetrics) = try comp.encodeOffscreen(scene: solidScene)
         XCTAssertGreaterThan(solidMetrics.drawCalls, 0)
         let centerPx = try XCTUnwrap(PixelOracle.samplePixel(in: solidImg, x: 140, y: 100))
@@ -3925,7 +3925,7 @@ final class ZeroKitV2UpgradeTests: XCTestCase {
 
         // Verify exact framebuffer parity between specialized uiSolidFragment and general uiSurfaceFragment
         var generalScene = solidScene
-        generalScene.allowFastSolidUIPath = false
+        generalScene.disableFastUIPaths = true
         let (generalImg, _) = try comp.encodeOffscreen(scene: generalScene)
         let parity = PixelOracle.diffImages(
             reference: solidImg,

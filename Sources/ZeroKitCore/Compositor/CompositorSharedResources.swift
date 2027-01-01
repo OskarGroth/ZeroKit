@@ -691,6 +691,7 @@ public final class CompositorSharedResources {
     public let atlas: GlyphAtlas
     public let fallbackTexture: MTLTexture
     public let library: MTLLibrary
+    public let hasShaderOverride: Bool
     public let hasUISolidFragment: Bool
     public let hasUILiquidGlassFragment: Bool
     private let cardVertexFunctionName: String
@@ -875,7 +876,6 @@ public final class CompositorSharedResources {
         texPool?.trim(toFraction: 0.5)
     }
 
-    private var _glyphDepthStencilWrite: MTLDepthStencilState?
     private var formatPipelines: [String: MTLRenderPipelineState] = [:]
 
     public func backdropPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
@@ -915,11 +915,6 @@ public final class CompositorSharedResources {
             }
         }
         return cachedFormatPipeline(key: "uiSolid-\(vibrancy.rawValue)", vertex: "uiSurfaceVertex", fragment: "uiSolidFragment", blending: true, vibrantBlend: vibrancy, pixelFormat: pixelFormat)
-    }
-    public func glyphDepthPipeline(for pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState? {
-        pixelFormat == .bgra8Unorm
-            ? glyphDepthPipeline
-            : cachedFormatPipeline(key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, pixelFormat: pixelFormat, depthFormat: .depth32Float)
     }
     public func glyphPipeline(for pixelFormat: MTLPixelFormat, vibrancy: GlyphVibrancy = .none) -> MTLRenderPipelineState? {
         if pixelFormat == .bgra8Unorm {
@@ -1029,20 +1024,6 @@ public final class CompositorSharedResources {
     }
     public var glyphPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "glyph", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true)
-    }
-    public var glyphDepthPipeline: MTLRenderPipelineState? {
-        cachedFormatPipeline(key: "glyphDepth", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, depthFormat: .depth32Float)
-    }
-    public var glyphDepthStencilWrite: MTLDepthStencilState? {
-        psoLock.lock()
-        defer { psoLock.unlock() }
-        if let existing = _glyphDepthStencilWrite { return existing }
-        let d = MTLDepthStencilDescriptor()
-        d.depthCompareFunction = .lessEqual
-        d.isDepthWriteEnabled = true
-        guard let state = device.makeDepthStencilState(descriptor: d) else { return nil }
-        _glyphDepthStencilWrite = state
-        return state
     }
     public var glyphVibrantLighterPipeline: MTLRenderPipelineState? {
         cachedFormatPipeline(key: "glyphVibrantLighter", vertex: "glyphQuadVertex", fragment: "glyphQuadFragment", blending: true, vibrantBlend: .plusLighter)
@@ -1194,6 +1175,7 @@ public final class CompositorSharedResources {
             }
         }
         self.library = library
+        self.hasShaderOverride = (shaderOverride != nil)
         if let override = shaderOverride {
             self.cardShaderInterfaceVersion = try Self.detectAndValidateCardABI(
                 device: device,
@@ -1471,7 +1453,7 @@ public final class CompositorSharedResources {
                     )
                 }
                 let expectedUniformMembers: [(offset: Int, type: MTLDataType)] = [
-                    (0, .float2), (8, .float2), (16, .float4), (32, .float4), (48, .float4), (64, .float4)
+                    (0, .float2), (8, .float2), (16, .float4)
                 ]
                 guard uStruct.members.count == expectedUniformMembers.count else {
                     throw CompositorError.failedToCompileShaders(

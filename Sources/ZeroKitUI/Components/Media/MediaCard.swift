@@ -151,16 +151,13 @@ public extension RenderContext {
             resolvedMediaFade = 1.0
         }
 
-        let effRadius = styleTransform?.transformRadius(radiusPt, rectPt: rectPt) ?? radiusPt
-        let cardBorder = styleTransform?.transformCardBorder(border, borderWidthPt: borderWidthPt)
-            ?? (border: border, borderWidthPt: borderWidthPt)
         addCustomQuad(
             pipeline: ZeroKitUIPipelines.mediaCard,
             rectPt: rectPt,
             uvRect: uvRect,
-            border: cardBorder.border,
+            border: border,
             tint: tint,
-            params0: SIMD4<Float>(effRadius * scale, cardBorder.borderWidthPt * scale, hoverAmount, opacity),
+            params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, hoverAmount, opacity),
             params1: SIMD4<Float>(tiltNorm.x, tiltNorm.y, liftScale, shadowStrength),
             params2: SIMD4<Float>(mediaMode, resolvedMediaFade, proceduralSeed ?? 0, time),
             params3: SIMD4<Float>(captionBlurHeightPt * scale, scrimStrength, 0.0, scale),

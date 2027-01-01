@@ -48,52 +48,8 @@ struct BlitUniforms {
 struct UIFrameUniforms {
     float2 resolution;
     float2 uvScale;
-    float4 aux;
-    float4 stage3D0;            // centerPx.xy, perspDistPx, scaleFactor
-    float4 stage3D1;            // pitchRad, yawRad, foldRad, amount
-    float4 stage3D2;            // extrudeLiftPx, sliceMode, auxX, auxY
+    float4 flags;               // x = isLightMode (0/1), y = backingScale, z = time, w = reserved
 };
-
-inline float4 projectStage3DClip(float2 px, float liftZPx, float2 resolution, constant UIFrameUniforms& frame, thread float2& outScreenPx) {
-    if (frame.stage3D1.w <= 0.0001) {
-        outScreenPx = px;
-        float2 ndc = (px / resolution) * 2.0 - 1.0;
-        ndc.y = -ndc.y;
-        return float4(ndc, 0.0, 1.0);
-    }
-    float2 center = frame.stage3D0.xy;
-    float perspDist = max(200.0, frame.stage3D0.z);
-    float scaleF = frame.stage3D0.w;
-    float pitch = frame.stage3D1.x;
-    float yaw = frame.stage3D1.y;
-    float fold = frame.stage3D1.z;
-
-    float2 d = px - center;
-    float cf = cos(fold), sf = sin(fold);
-    float side = (d.x >= 0.0) ? 1.0 : -1.0;
-    float bx = d.x * cf - side * sf * liftZPx;
-    float by = d.y;
-    float bz = -abs(d.x) * sf - cf * liftZPx;
-
-    float cp = cos(pitch), sp = sin(pitch);
-    float y1 = by * cp + bz * sp;
-    float z1 = -by * sp + bz * cp;
-
-    float cy = cos(yaw), sy = sin(yaw);
-    float x2 = bx * cy + z1 * sy;
-    float y2 = y1;
-    float z2 = -bx * sy + z1 * cy;
-
-    float w = max(0.28, 1.0 + z2 / perspDist);
-    float2 spx = center + (float2(x2, y2) * scaleF) / w;
-    outScreenPx = spx;
-    float2 ndc = (spx / resolution) * 2.0 - 1.0;
-    ndc.y = -ndc.y;
-    // True homogeneous clip-space position (ndc * w, zNdc * w, w) gives exact 1/w perspective-correct interpolation
-    // AND monotonic camera-space depth (closer to camera -> smaller z2 -> smaller zNdc) for hardware Z-buffering!
-    float zNdc = saturate(0.5 + z2 / (2.0 * perspDist));
-    return float4(ndc * w, zNdc * w, w);
-}
 
 struct CutoutUniforms {
     float4 rect;                // x, y, w, h in px (top-left origin)
@@ -164,7 +120,6 @@ struct TexturedQuadVertexOut {
     float4 params2;
     float4 params3;
     float4 params4;
-    float2 styleAux;
     uint texSlot [[flat]];
 };
 
@@ -201,7 +156,6 @@ struct UIVertexOut {
     float4 params2;
     float4 params3;
     float4 params4;
-    float2 styleAux;
 };
 
 struct GlyphInstance {
@@ -223,7 +177,6 @@ struct GlyphVertexOut {
     float isColorGlyph;
     float isR8Mono;
     float vibrancyMode;
-    float4 styleAux;
 };
 
 // ============================================================================
@@ -1401,7 +1354,9 @@ fragment float4 livingBackdropFragment(
     float3 c = saturate(modernCol + dither);
     return float4(c * outAlpha, outAlpha);
 }
+"""#
 
+    public static let texturedQuadSource: String = #"""
 // ============================================================================
 // Pass 1/2: Lean Textured Rounded-Rect Quad, Biplanar YCbCr Video & 1:1 Sprite Renderer
 // ============================================================================
@@ -1451,7 +1406,6 @@ vertex TexturedQuadVertexOut texturedQuadVertex(
     out.params2 = inst.params2;
     out.params3 = inst.params3;
     out.params4 = inst.params4;
-    out.styleAux = float2(0.0);
     out.texSlot = inst.texMeta.x;
     return out;
 }
@@ -1563,7 +1517,9 @@ fragment float4 texturedQuadFragment(
     if (finalA <= 0.001) discard_fragment();
     return float4(outRGB, finalA);
 }
+"""#
 
+    public static let coreUIBody: String = #"""
 // ============================================================================
 // Pass 3: Unified UI Surface, 1:1 Apple Liquid Glass & Analytical Shadows
 // ============================================================================
@@ -1596,17 +1552,17 @@ vertex UIVertexOut uiSurfaceVertex(
         px = inst.xform.xy + float2(rd.x * inst.xform.w - rd.y * inst.xform.z,
                                     rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
-    float2 screenPx;
-    float4 clipPos = projectStage3DClip(px, 0.0, resolution, frame, screenPx);
+    float2 ndc = (px / resolution) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
 
     UIVertexOut out;
-    out.position = clipPos;
+    out.position = float4(ndc, 0.0, 1.0);
     out.localPos = localTL - inst.rect.zw * 0.5;
     out.localTopLeft = localTL;
-    out.screenUV = screenPx / resolution;
+    out.screenUV = px / resolution;
     out.sampleUV = out.screenUV * frame.uvScale;
     out.uvScale = frame.uvScale;
-    out.pixelPos = screenPx;
+    out.pixelPos = px;
     out.invRes = frame.uvScale / resolution;
     out.rect = inst.rect;
     out.clipRect = inst.clipRect;
@@ -1618,7 +1574,6 @@ vertex UIVertexOut uiSurfaceVertex(
     out.params2 = inst.params2;
     out.params3 = inst.params3;
     out.params4 = inst.params4;
-    out.styleAux = float2(frame.aux.x, frame.aux.w);
     return out;
 }
 
@@ -2460,57 +2415,18 @@ vertex GlyphVertexOut glyphQuadVertex(
     }
     float2 uv = mix(g.uvRect.xy, g.uvRect.zw, c);
     float2 resolution = max(frame.resolution, float2(1.0));
-    float liftZPx = frame.stage3D2.x;
-    float sliceMode = frame.stage3D2.y;
-    float4 outColor = g.color;
-
-    if (sliceMode < -0.5) {
-        // Generic 3D cast shadow pass on z = 0
-        pos += frame.stage3D2.zw;
-        liftZPx = 0.0;
-        float isLight = frame.aux.y;
-        float t3D = frame.stage3D1.w;
-        outColor = float4(0.0, 0.0, 0.0, g.color.a * mix(0.40, 0.15, isLight) * t3D);
-    } else if (sliceMode > 0.001 && sliceMode < 0.999) {
-        // Generic 3D letterpress side-wall slice
-        float h = sliceMode;
-        float isLight = frame.aux.y;
-        float side = (pos.x >= frame.stage3D0.x) ? 1.0 : -1.0;
-        float yaw = frame.stage3D1.y;
-        float pageLight = clamp(1.0 + (-side) * 0.11 + sin(yaw) * 0.10, 0.84, 1.16);
-        float chroma = max(max(g.color.r, g.color.g), g.color.b) - min(min(g.color.r, g.color.g), g.color.b);
-        float3 wallRGB;
-        if (chroma > 0.18) {
-            wallRGB = g.color.rgb * (0.30 + 0.52 * h) * pageLight;
-        } else if (isLight > 0.5) {
-            wallRGB = mix(float3(0.44, 0.46, 0.52), float3(0.24, 0.26, 0.33), h) * pageLight;
-        } else {
-            float3 baseWall = mix(g.color.rgb * 0.18, float3(0.18, 0.22, 0.34), 0.62);
-            float3 topWall = mix(g.color.rgb * 0.60, float3(0.56, 0.66, 0.86), 0.42);
-            wallRGB = mix(baseWall, topWall, pow(h, 0.85)) * pageLight;
-        }
-        outColor = float4(saturate(wallRGB), g.color.a);
-    } else if (liftZPx > 0.5) {
-        // Illuminated top front face of extruded 3D letter
-        float isLight = frame.aux.y;
-        float t3D = frame.stage3D1.w;
-        if (isLight < 0.5) {
-            outColor.rgb = saturate(outColor.rgb + float3(0.04, 0.045, 0.055) * t3D);
-        }
-    }
-    float2 screenPx;
-    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
+    float2 ndc = (pos / resolution) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
     GlyphVertexOut out;
-    out.position = clipPos;
+    out.position = float4(ndc, 0.0, 1.0);
     out.uv = uv;
-    out.color = outColor;
-    out.pixelPos = screenPx;
+    out.color = g.color;
+    out.pixelPos = pos;
     out.localPixelPos = localPos;
     out.clipRect = g.clipRect;
     out.isColorGlyph = g.flags.x;
     out.isR8Mono = g.flags.y;
     out.vibrancyMode = g.flags.z;
-    out.styleAux = float4(0.0);
     return out;
 }
 
@@ -2581,6 +2497,12 @@ fragment float4 glyphQuadFragmentPlusDarker(
 
     /// Canonical complete `ZeroKitCore` MSL shader source composed from modular shared sections.
     public static let source: String =
-        sharedHeaderAndMath + "\n" + sharedCorePasses + "\n" + uiSolidFragmentSource + "\n" + uiGlassFragmentSource + "\n" + coreBody
+        sharedHeaderAndMath + "\n"
+        + sharedCorePasses + "\n"
+        + uiSolidFragmentSource + "\n"
+        + uiGlassFragmentSource + "\n"
+        + coreBody + "\n"
+        + texturedQuadSource + "\n"
+        + coreUIBody
 
 }

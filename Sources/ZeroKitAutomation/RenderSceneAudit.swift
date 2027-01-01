@@ -134,7 +134,7 @@ public extension RenderScene {
     /// Skips scenes with an active `RenderStyleTransform` (e.g. historical era morphs) and regions
     /// overlapping behind-window cutouts (where desktop luminance drives `adaptiveGlassIsLight`).
     func auditDesignPolarity() -> [DesignViolation] {
-        guard hasRetainedGeometry, !hasStyleTransform else { return [] }
+        guard hasRetainedGeometry, !auditSkipContrastCheck else { return [] }
         let s = max(1.0, scale)
         var out: [DesignViolation] = []
         var seenKeys: Set<String> = []

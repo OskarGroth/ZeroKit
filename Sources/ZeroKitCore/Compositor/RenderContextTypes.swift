@@ -46,168 +46,16 @@ import simd
 @_spi(ZeroKitGPU) public struct UIFrameUniformsGPU {
     public var resolution: SIMD2<Float>
     public var uvScale: SIMD2<Float>
-    public var aux: SIMD4<Float> = .zero
-    public var stage3D0: SIMD4<Float> = .zero // (centerPx.x, centerPx.y, perspDistPx, scaleFactor)
-    public var stage3D1: SIMD4<Float> = .zero // (pitchRad, yawRad, foldRad, amount)
-    public var stage3D2: SIMD4<Float> = .zero // (extrudeLiftPx, sliceMode, auxX, auxY)
+    public var flags: SIMD4<Float> = .zero // x: isLightMode (0/1), y: backingScale, z: time, w: reserved
 
     public init(
         resolution: SIMD2<Float>,
         uvScale: SIMD2<Float>,
-        aux: SIMD4<Float> = .zero,
-        stage3D0: SIMD4<Float> = .zero,
-        stage3D1: SIMD4<Float> = .zero,
-        stage3D2: SIMD4<Float> = .zero
+        flags: SIMD4<Float> = .zero
     ) {
         self.resolution = resolution
         self.uvScale = uvScale
-        self.aux = aux
-        self.stage3D0 = stage3D0
-        self.stage3D1 = stage3D1
-        self.stage3D2 = stage3D2
-    }
-}
-
-
-/// Optional homogeneous `1/w` 3D perspective & open-book V-fold camera transform applied on the GPU
-/// to selected render layers (e.g. `.baseChrome`), paired with exact closed-form CPU ray–plane
-/// `project` / `unproject` so live text editing, selection, and orb dragging remain 1:1 in 3D.
-@_spi(ZeroKitGPU) public struct StagePerspective3D: Equatable, Sendable {
-    public var amount: Float          // 0 = flat 2D, 1 = full 3D
-    public var centerPt: SIMD2<Float> // Spread center in pt (spine lies at x = centerPt.x)
-    public var pitchRad: Float        // X tilt (+ tilts top away from viewer, bottom toward viewer)
-    public var yawRad: Float          // Y orbit/parallax rotation
-    public var foldRad: Float         // Open-book V-fold angle per side around spine x = centerPt.x
-    public var scaleFactor: Float     // Gentle camera pull-back (e.g. 0.90 at full 3D)
-    public var perspDistPt: Float     // Focal distance in pt (e.g. 1350.0)
-    public var glyphExtrudeDepthPt: Float // 3D extruded glyph thickness along page normal (0 = flat 2D ink)
-    public var effectStrength: Float      // Optional generic 0..1 custom 3D effect strength (consumed by host render hooks / shaders)
-    public var reflectionPlaneYPt: Float  // Optional generic Y plane (pt) for host-driven planar reflections (> 0 enables)
-    public var suppressDefaultGlyphPass: Bool // When true, host renderHooks own glyph rendering for layers in layerMask
-    public var layerMask: UInt16          // Bitmask of affected RenderLayers (up to 16 layers)
-
-    public static let flat = StagePerspective3D(
-        amount: 0,
-        centerPt: .zero,
-        pitchRad: 0,
-        yawRad: 0,
-        foldRad: 0,
-        scaleFactor: 1.0,
-        perspDistPt: 1350.0,
-        glyphExtrudeDepthPt: 0.0,
-        effectStrength: 0.0,
-        reflectionPlaneYPt: 0.0,
-        suppressDefaultGlyphPass: false,
-        layerMask: 0
-    )
-
-    public init(
-        amount: Float,
-        centerPt: SIMD2<Float>,
-        pitchRad: Float,
-        yawRad: Float,
-        foldRad: Float,
-        scaleFactor: Float = 1.0,
-        perspDistPt: Float = 1350.0,
-        glyphExtrudeDepthPt: Float = 0.0,
-        effectStrength: Float = 0.0,
-        reflectionPlaneYPt: Float = 0.0,
-        suppressDefaultGlyphPass: Bool = false,
-        layerMask: UInt16 = 1 << UInt16(RenderLayer.baseChrome.rawValue)
-    ) {
-        self.amount = amount
-        self.centerPt = centerPt
-        self.pitchRad = pitchRad
-        self.yawRad = yawRad
-        self.foldRad = foldRad
-        self.scaleFactor = scaleFactor
-        self.perspDistPt = max(200.0, perspDistPt)
-        self.glyphExtrudeDepthPt = max(0.0, glyphExtrudeDepthPt)
-        self.effectStrength = max(0.0, min(1.0, effectStrength))
-        self.reflectionPlaneYPt = max(0.0, reflectionPlaneYPt)
-        self.suppressDefaultGlyphPass = suppressDefaultGlyphPass
-        self.layerMask = layerMask
-    }
-
-    public func isActive(forLayer layerIndex: Int) -> Bool {
-        layerIndex >= 0 && layerIndex < 16 && amount > 0.0001 && ((layerMask & (1 << UInt16(layerIndex))) != 0)
-    }
-
-    /// Exact CPU mirror of the GPU vertex shader's 3D open-book projection with page-normal Z-lift.
-    /// Returns projected screen point in pt AND homogeneous `w` (for perspective radius scaling).
-    public func project(pagePt: CGPoint, liftZPt: Float = 0) -> (screenPt: CGPoint, w: Float) {
-        guard amount > 0.0001 else { return (pagePt, 1.0) }
-        let dx = Float(pagePt.x) - centerPt.x
-        let dy = Float(pagePt.y) - centerPt.y
-
-        let cf = cosf(foldRad), sf = sinf(foldRad)
-        let side: Float = dx >= 0 ? 1.0 : -1.0
-        let bx = dx * cf - side * sf * liftZPt
-        let by = dy
-        let bz = -abs(dx) * sf - cf * liftZPt
-
-        let cp = cosf(pitchRad), sp = sinf(pitchRad)
-        let y1 = by * cp + bz * sp
-        let z1 = -by * sp + bz * cp
-
-        let cy = cosf(yawRad), sy = sinf(yawRad)
-        let x2 = bx * cy + z1 * sy
-        let y2 = y1
-        let z2 = -bx * sy + z1 * cy
-
-        let w = max(0.28, 1.0 + z2 / perspDistPt)
-        let screenX = centerPt.x + (x2 * scaleFactor) / w
-        let screenY = centerPt.y + (y2 * scaleFactor) / w
-        return (CGPoint(x: CGFloat(screenX), y: CGFloat(screenY)), w)
-    }
-
-    /// Exact closed-form ray–plane inverse of `project(pagePt:liftZPt:)` across both hinged book pages.
-    public func unproject(screenPt: CGPoint, liftZPt: Float = 0) -> CGPoint {
-        guard amount > 0.0001 else { return screenPt }
-        let sfInv = 1.0 / max(0.05, scaleFactor)
-        let u = (Float(screenPt.x) - centerPt.x) * sfInv
-        let v = (Float(screenPt.y) - centerPt.y) * sfInv
-
-        let cp = cosf(pitchRad), sp = sinf(pitchRad)
-        let cy = cosf(yawRad), sy = sinf(yawRad)
-
-        func inverseRotate(_ p: SIMD3<Float>) -> SIMD3<Float> {
-            // Undo yaw (-yaw), then undo pitch (-pitch)
-            let rx = p.x * cy - p.z * sy
-            let ry = p.y
-            let rz = p.x * sy + p.z * cy
-            return SIMD3<Float>(rx, ry * cp - rz * sp, ry * sp + rz * cp)
-        }
-
-        let ob = inverseRotate(SIMD3<Float>(0, 0, -perspDistPt))
-        let db = inverseRotate(SIMD3<Float>(u, v, perspDistPt))
-
-        let cf = max(0.1, cosf(foldRad)), sf = sinf(foldRad)
-
-        // Right page plane (dx >= 0): bx*sin(fold) + bz*cos(fold) = -liftZ
-        let numR = -liftZPt - (ob.x * sf + ob.z * cf)
-        let denR = db.x * sf + db.z * cf
-        if abs(denR) > 1e-5 {
-            let wR = numR / denR
-            let bxR = ob.x + wR * db.x
-            let dxR = (bxR + sf * liftZPt) / cf
-            if dxR >= -0.01 {
-                let dyR = ob.y + wR * db.y
-                return CGPoint(x: CGFloat(centerPt.x + dxR), y: CGFloat(centerPt.y + dyR))
-            }
-        }
-
-        // Left page plane (dx <= 0): -bx*sin(fold) + bz*cos(fold) = -liftZ
-        let numL = -liftZPt - (-ob.x * sf + ob.z * cf)
-        let denL = -db.x * sf + db.z * cf
-        if abs(denL) > 1e-5 {
-            let wL = numL / denL
-            let bxL = ob.x + wL * db.x
-            let dxL = (bxL - sf * liftZPt) / cf
-            let dyL = ob.y + wL * db.y
-            return CGPoint(x: CGFloat(centerPt.x + dxL), y: CGFloat(centerPt.y + dyL))
-        }
-        return screenPt
+        self.flags = flags
     }
 }
 
@@ -585,14 +433,14 @@ public enum LabelAlignment: Sendable, Equatable {
         isColorGlyph: Float,
         isR8Mono: Float,
         vibrancyMode: Float = 0,
-        glyphHint: Float = 0,
+        aux: Float = 0,
         xform: SIMD4<Float> = SIMD4<Float>(0, 0, 0, 1)
     ) {
         self.rect = rect
         self.uvRect = uvRect
         self.color = color
         self.clipRect = clipRect
-        self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, glyphHint)
+        self.flags = SIMD4<Float>(isColorGlyph, isR8Mono, vibrancyMode, aux)
         self.xform = xform
     }
 }
@@ -1092,8 +940,8 @@ public enum TextureAlphaMode: Sendable, Equatable {
     public let videoYTexture: MTLTexture?
     public let videoCbCrTexture: MTLTexture?
     public let retainedRefs: [AnyObject]
-    public let customPipeline: CustomQuadPipeline?
-    public let fragmentUniforms: [UInt8]?
+    public var customPipeline: CustomQuadPipeline?
+    public var fragmentUniforms: [UInt8]?
 
     public init(
         instance: TexturedQuadInstanceGPU,
@@ -1154,129 +1002,6 @@ public struct BehindWindowCutout: Sendable {
     }
 }
 
-// MARK: - Optional Host Style Transform Protocol
-
-/// Optional host-provided style transform hook for custom theming, visual filters,
-/// or app-specific shader uniforms. Defaults to `nil` (zero overhead, pure modern Liquid Glass).
-@_spi(ZeroKitGPU) public protocol RenderStyleTransform: Sendable {
-    /// Two custom floats forwarded into GPU frame uniforms (`UIFrameUniformsGPU.aux.x` / `.w`
-    /// and `BackdropUniformsGPU.pad0` / `.pad1`). Defaults to `.zero`.
-    var shaderAuxParams: SIMD2<Float> { get }
-
-    /// When `true`, suppresses macOS 26/27 Liquid Glass `LiftLayer` press-inflation bubbles on controls
-    /// (e.g. historical UI eras prior to macOS 26). Defaults to `false`.
-    var disablesGlassLiftLens: Bool { get }
-
-    func resolvePalette(
-        isLight: Bool,
-        reduceTransparency: Bool,
-        increaseContrast: Bool
-    ) -> ColorPalette
-
-    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float
-
-    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float>
-
-    func transformRectBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float,
-        fill: SIMD4<Float>,
-        rectPt: CGRect
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
-
-    func transformCardBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float)
-
-    func transformShadow(
-        radiusPt: Float,
-        sigmaPt: Float,
-        offsetYPt: Float,
-        color: SIMD4<Float>,
-        opacity: Float,
-        rectPt: CGRect
-    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float)
-
-    func transformGlyph(
-        color: SIMD4<Float>,
-        vibrancy: GlyphVibrancy,
-        isLightMode: Bool,
-        sizePt: CGFloat
-    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float)
-
-    func textSelectionStyle(
-        palette: ColorPalette,
-        isLightMode: Bool,
-        isOverlay: Bool
-    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool)
-}
-
-public extension RenderStyleTransform {
-    var shaderAuxParams: SIMD2<Float> { .zero }
-    var disablesGlassLiftLens: Bool { false }
-
-    func resolvePalette(
-        isLight: Bool,
-        reduceTransparency: Bool,
-        increaseContrast: Bool
-    ) -> ColorPalette {
-        ColorPalette.resolved(
-            isLight: isLight,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
-    }
-
-    func transformRadius(_ radiusPt: Float, rectPt: CGRect) -> Float { radiusPt }
-
-    func transformFill(_ color: SIMD4<Float>, isLightMode: Bool, rectPt: CGRect?) -> SIMD4<Float> { color }
-
-    func transformRectBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float,
-        fill: SIMD4<Float>,
-        rectPt: CGRect
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        (border, borderWidthPt)
-    }
-
-    func transformCardBorder(
-        _ border: SIMD4<Float>,
-        borderWidthPt: Float
-    ) -> (border: SIMD4<Float>, borderWidthPt: Float) {
-        (border, borderWidthPt)
-    }
-
-    func transformShadow(
-        radiusPt: Float,
-        sigmaPt: Float,
-        offsetYPt: Float,
-        color: SIMD4<Float>,
-        opacity: Float,
-        rectPt: CGRect
-    ) -> (radiusPt: Float, sigmaPt: Float, offsetXPt: Float, offsetYPt: Float, color: SIMD4<Float>, opacity: Float) {
-        (radiusPt, sigmaPt, 0, offsetYPt, color, opacity)
-    }
-
-    func transformGlyph(
-        color: SIMD4<Float>,
-        vibrancy: GlyphVibrancy,
-        isLightMode: Bool,
-        sizePt: CGFloat
-    ) -> (color: SIMD4<Float>, vibrancy: GlyphVibrancy, glyphHint: Float) {
-        (color, vibrancy, -Float(sizePt))
-    }
-
-    func textSelectionStyle(
-        palette: ColorPalette,
-        isLightMode: Bool,
-        isOverlay: Bool
-    ) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
-        (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, isLightMode ? 0.24 : 0.34), 3.0, false)
-    }
-}
-
 // MARK: - Immutable RenderScene + Agent JSON Introspection
 
 public struct RenderScene {
@@ -1286,10 +1011,18 @@ public struct RenderScene {
     public let isLightMode: Bool
     /// Host OS window appearance polarity (`ctx.hostIsLightMode`).
     public let hostIsLightMode: Bool
-    /// `true` when an active `RenderStyleTransform` (e.g. historical era morph) was active during scene construction.
-    public let hasStyleTransform: Bool
-    public let styleAuxParams: SIMD2<Float>
-    public var allowFastSolidUIPath: Bool
+    /// Optional raw bytes bound at `buffer(3)` for custom `ShaderLibraryOverride` extensions.
+    @_spi(ZeroKitGPU) public let shaderExtensionUniforms: [UInt8]
+    /// Optional per-`RenderLayer.rawValue` override bytes bound at `buffer(3)` for custom shader extensions.
+    @_spi(ZeroKitGPU) public let layerShaderExtensionUniforms: [Int: [UInt8]]
+    /// When `true`, routes all UI modes through the general `uiSurfaceFragment` instead of specialized fast-path PSOs.
+    @_spi(ZeroKitGPU) public var disableFastUIPaths: Bool
+    /// When `true`, forces `ScrollEdgePocket` to refresh the blur pyramid for transformed upper layers.
+    @_spi(ZeroKitGPU) public let forcesScrollPocketBlurRefresh: Bool
+    /// Bitmask of `RenderLayer.rawValue` layers whose default glyph pass is owned by custom `CompositorRenderHooks`.
+    @_spi(ZeroKitGPU) public let suppressedGlyphLayerMask: UInt16
+    /// When `true`, automated contrast audits skip this frame (e.g. stylized non-standard shader overlays).
+    public let auditSkipContrastCheck: Bool
     public let backdropConfig: BackdropConfig
     @_spi(ZeroKitGPU) public let backdrop: BackdropUniformsGPU
     public let clearColor: SIMD4<Float>
@@ -1306,7 +1039,6 @@ public struct RenderScene {
     public let glassBandsPx: [SIMD4<Float>]
     public let cutouts: [BehindWindowCutout]
     public let scrollEdgePocket: ScrollEdgePocketConfig?
-    @_spi(ZeroKitGPU) public let stage3D: StagePerspective3D
     public let hitRegions: [HitRegion]
     public let axContainers: [AXContainer]
     public let scrollZones: [ScrollZone]

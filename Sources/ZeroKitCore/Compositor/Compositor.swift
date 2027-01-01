@@ -1294,21 +1294,23 @@ public final class Compositor {
         return Float(bitPattern: sign | f32Exp | f32Mant)
     }
 
-    /// Encodes all staged glyph batches for `layer` with custom per-slice `stage3D2` uniforms
-    /// into `targetTexture`, optionally using a lazily-allocated `.depth32Float` depth buffer for 3D extrusion passes.
+    /// Encodes all staged glyph batches for `layer` across one or more custom shader passes
+    /// with per-pass extension uniform bytes bound at `buffer(3)` (both vertex and fragment).
     /// Call from inside `CompositorRenderHooks` (`preGlass`, `postGlass`, or `overlay`).
     @discardableResult
-    @_spi(ZeroKitGPU) public func encodeGlyphSlicePasses(
+    @_spi(ZeroKitGPU) public func encodeCustomGlyphPasses(
         commandBuffer: MTLCommandBuffer,
         targetTexture: MTLTexture,
         layer: RenderLayer,
         viewportPx: SIMD2<Int>,
         uvScale: SIMD2<Float>,
         scene: RenderScene,
-        slices: [(stage3D2: SIMD4<Float>, vibrancy: GlyphVibrancy?)],
-        useDepthBuffer: Bool = false
+        pipeline: MTLRenderPipelineState? = nil,
+        depthStencilState: MTLDepthStencilState? = nil,
+        useDepthBuffer: Bool = false,
+        passes: [(extensionBytes: [UInt8], vibrancy: GlyphVibrancy?)]
     ) -> Int {
-        guard !slices.isEmpty,
+        guard !passes.isEmpty,
               let staging = activeStaging else {
             return 0
         }
@@ -1351,50 +1353,49 @@ public final class Compositor {
             zfar: 1
         ))
 
-        let s3d = scene.stage3D
-        let layerUses3D = s3d.isActive(forLayer: layerIdx)
-        let s3d0 = layerUses3D
-            ? SIMD4<Float>(s3d.centerPt.x * scene.scale, s3d.centerPt.y * scene.scale, s3d.perspDistPt * scene.scale, s3d.scaleFactor)
-            : .zero
-        let s3d1 = layerUses3D
-            ? SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount)
-            : .zero
-        let baseFrameU = UIFrameUniformsGPU(
+        var baseFrameU = UIFrameUniformsGPU(
             resolution: SIMD2<Float>(Float(viewportPx.x), Float(viewportPx.y)),
             uvScale: uvScale,
-            aux: SIMD4<Float>(scene.styleAuxParams.x, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.styleAuxParams.y),
-            stage3D0: s3d0,
-            stage3D1: s3d1
+            flags: SIMD4<Float>(scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.backdrop.time, 0)
         )
+        enc.setVertexBytes(&baseFrameU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
 
         var draws = 0
-        if useDepthBuffer {
-            if let depthPSO = resources.glyphDepthPipeline(for: targetTexture.pixelFormat) {
-                enc.setRenderPipelineState(depthPSO)
-                if let depthState = resources.glyphDepthStencilWrite {
-                    enc.setDepthStencilState(depthState)
-                }
-                for slice in slices {
-                    var passU = baseFrameU
-                    passU.stage3D2 = slice.stage3D2
-                    enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
-                    for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                        let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
-                        enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
-                        enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
-                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
-                        draws += 1
+        if let fixedPSO = pipeline {
+            enc.setRenderPipelineState(fixedPSO)
+            if let depthStencilState {
+                enc.setDepthStencilState(depthStencilState)
+            }
+            for pass in passes {
+                if !pass.extensionBytes.isEmpty {
+                    pass.extensionBytes.withUnsafeBytes { raw in
+                        if let base = raw.baseAddress {
+                            enc.setVertexBytes(base, length: raw.count, index: 3)
+                            enc.setFragmentBytes(base, length: raw.count, index: 3)
+                        }
                     }
+                }
+                for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
+                    let byteOffset = batch.start * MemoryLayout<GlyphInstanceGPU>.stride
+                    enc.setVertexBuffer(staging.glyphBuffer, offset: byteOffset, index: 0)
+                    enc.setFragmentTexture(atlas.pages[batch.pageIndex], index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: batch.count)
+                    draws += 1
                 }
             }
         } else {
             var activeVibrancy: GlyphVibrancy? = nil
-            for slice in slices {
-                var passU = baseFrameU
-                passU.stage3D2 = slice.stage3D2
-                enc.setVertexBytes(&passU, length: MemoryLayout<UIFrameUniformsGPU>.stride, index: 1)
+            for pass in passes {
+                if !pass.extensionBytes.isEmpty {
+                    pass.extensionBytes.withUnsafeBytes { raw in
+                        if let base = raw.baseAddress {
+                            enc.setVertexBytes(base, length: raw.count, index: 3)
+                            enc.setFragmentBytes(base, length: raw.count, index: 3)
+                        }
+                    }
+                }
                 for batch in batches where batch.count > 0 && batch.pageIndex < atlas.pages.count {
-                    let targetVib: GlyphVibrancy = slice.vibrancy ?? batch.vibrancy
+                    let targetVib: GlyphVibrancy = pass.vibrancy ?? batch.vibrancy
                     if activeVibrancy != targetVib {
                         guard let glyphPSO = resources.glyphPipeline(for: targetTexture.pixelFormat, vibrancy: targetVib) else { continue }
                         enc.setRenderPipelineState(glyphPSO)
@@ -1790,8 +1791,7 @@ public final class Compositor {
                 // Account for full pixel-space mip-5 Gaussian support (~486px + bilinear) and active Stage-3D projection
                 // so nearby or 3D-projected glass never samples stale pre-pocket texels.
                 let blurHaloPx: Float = 512.0
-                let hasActiveStage3D = scene.stage3D.amount > 0.0001
-                let hasGlassOverlappingPocket = hasActiveStage3D
+                let hasGlassOverlappingPocket = scene.forcesScrollPocketBlurRefresh
                     || scene.glassBandsPx.contains { band in
                         band.y < (Float(bounds.bandH) + blurHaloPx)
                             && band.x < (Float(bounds.maxX) + blurHaloPx)
@@ -1906,7 +1906,7 @@ public final class Compositor {
         if let pocket = scene.scrollEdgePocket, pocket.intensity > 0.002 {
             let shouldRefreshBlurForUpperGlass: Bool
             if pocket.placement == .afterGlassChrome {
-                shouldRefreshBlurForUpperGlass = scene.stage3D.amount > 0.0001
+                shouldRefreshBlurForUpperGlass = scene.forcesScrollPocketBlurRefresh
                     || layerHasUpperGlass(RenderLayer.promotedCard.rawValue)
                     || layerHasUpperGlass(RenderLayer.overlay.rawValue)
                     || layerHasUpperGlass(RenderLayer.menuOverlay.rawValue)
@@ -2180,31 +2180,41 @@ public final class Compositor {
               layerIdx < scene.layerQuads.count else { return 0 }
         var draws = 0
 
-        let s3d = scene.stage3D
-        let layerUses3D = s3d.isActive(forLayer: layerIdx)
-        let s3d0 = layerUses3D
-            ? SIMD4<Float>(s3d.centerPt.x * scene.scale, s3d.centerPt.y * scene.scale, s3d.perspDistPt * scene.scale, s3d.scaleFactor)
-            : .zero
-        let s3d1 = layerUses3D
-            ? SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount)
-            : .zero
         var layerFrameU = UIFrameUniformsGPU(
             resolution: res,
             uvScale: uvScale,
-            aux: SIMD4<Float>(scene.styleAuxParams.x, scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.styleAuxParams.y),
-            stage3D0: s3d0,
-            stage3D1: s3d1
+            flags: SIMD4<Float>(scene.isLightMode ? 1.0 : 0.0, scene.scale, scene.backdrop.time, 0)
         )
+        let extBytes: [UInt8]? = {
+            if let perLayer = scene.layerShaderExtensionUniforms[layerIdx], !perLayer.isEmpty {
+                return perLayer
+            }
+            if !scene.shaderExtensionUniforms.isEmpty {
+                return scene.shaderExtensionUniforms
+            }
+            if resources.hasShaderOverride {
+                return [UInt8](repeating: 0, count: 64)
+            }
+            return nil
+        }()
+        if let extBytes {
+            extBytes.withUnsafeBytes { raw in
+                if let base = raw.baseAddress {
+                    enc.setVertexBytes(base, length: raw.count, index: 3)
+                    enc.setFragmentBytes(base, length: raw.count, index: 3)
+                }
+            }
+        }
 
         // 1. UI Surfaces helper (dispatches focused low-register PSOs: solid, calibrated liquid glass, and general UI)
         let uiRange = staging.uiRanges[layerIdx]
         let vibs = layerIdx < scene.layerUIVibrancy.count ? scene.layerUIVibrancy[layerIdx] : []
         let uiItems = layerIdx < scene.layerUI.count ? scene.layerUI[layerIdx] : []
         let hasVibrancyRuns = vibs.count == uiRange.count && vibs.contains(where: { $0 != .none })
-        let canUseSolidFastPath = scene.allowFastSolidUIPath
+        let canUseSolidFastPath = !scene.disableFastUIPaths
             && uiItems.count == uiRange.count
             && resources.hasUISolidFragment
-        let canUseGlassFastPath = !scene.hasStyleTransform
+        let canUseGlassFastPath = !scene.disableFastUIPaths
             && uiItems.count == uiRange.count
             && resources.hasUILiquidGlassFragment
 
@@ -2354,9 +2364,9 @@ public final class Compositor {
         }
 
         // 3. Retina Glyphs & SF Symbols helper (1 instanced draw call per active atlas page + vibrancy blend mode)
-        //    When `suppressDefaultGlyphPass` is true on a 3D layer, the host owns glyph rendering via `renderHooks`.
+        //    When a layer bit is set in `suppressedGlyphLayerMask`, the host owns glyph rendering via `renderHooks`.
         let pageBatches = staging.glyphRanges[layerIdx]
-        let allowDefaultGlyphs = !(layerUses3D && s3d.suppressDefaultGlyphPass)
+        let allowDefaultGlyphs = (layerIdx >= 16) || ((scene.suppressedGlyphLayerMask & (1 << UInt16(layerIdx))) == 0)
         func encodeGlyphBatches(_ batches: [GlyphBatchRange]) {
             guard allowDefaultGlyphs && !batches.isEmpty else { return }
 

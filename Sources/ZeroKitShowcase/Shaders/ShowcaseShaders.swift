@@ -24,7 +24,66 @@ public enum ShowcaseShaderSource {
 
     public static let extensionSource: String = #"""
 // Showcase-only extensions composed directly on top of `ZeroKitShaderSource.sharedHeaderAndMath`,
-// `ZeroKitShaderSource.sharedCorePasses`, and `ZeroKitShaderSource.uiSolidFragmentSource`.
+// `ZeroKitShaderSource.sharedCorePasses`, `ZeroKitShaderSource.texturedQuadSource`, and `ZeroKitShaderSource.uiSolidFragmentSource`.
+
+struct ShowcaseFrameUniforms {
+    float4 eraAux;              // x = retro (5 - eraProgress), y = timeline.rawValue, z = eraProgress, w = 0
+    float4 stage3D0;            // centerPx.xy, perspDistPx, scaleFactor
+    float4 stage3D1;            // pitchRad, yawRad, foldRad, amount
+    float4 stage3D2;            // extrudeLiftPx, sliceMode, auxX, auxY
+};
+
+struct ShowcaseGlyphVertexOut {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+    float2 pixelPos;
+    float2 localPixelPos;
+    float4 clipRect;
+    float isColorGlyph;
+    float isR8Mono;
+    float vibrancyMode;
+    float4 styleAux;
+};
+
+inline float4 projectStage3DClip(float2 px, float liftZPx, float2 resolution, constant ShowcaseFrameUniforms& ext, thread float2& outScreenPx) {
+    if (ext.stage3D1.w <= 0.0001) {
+        outScreenPx = px;
+        float2 ndc = (px / resolution) * 2.0 - 1.0;
+        ndc.y = -ndc.y;
+        return float4(ndc, 0.0, 1.0);
+    }
+    float2 center = ext.stage3D0.xy;
+    float perspDist = max(200.0, ext.stage3D0.z);
+    float scaleF = ext.stage3D0.w;
+    float pitch = ext.stage3D1.x;
+    float yaw = ext.stage3D1.y;
+    float fold = ext.stage3D1.z;
+
+    float2 d = px - center;
+    float cf = cos(fold), sf = sin(fold);
+    float side = (d.x >= 0.0) ? 1.0 : -1.0;
+    float bx = d.x * cf - side * sf * liftZPx;
+    float by = d.y;
+    float bz = -abs(d.x) * sf - cf * liftZPx;
+
+    float cp = cos(pitch), sp = sin(pitch);
+    float y1 = by * cp + bz * sp;
+    float z1 = -by * sp + bz * cp;
+
+    float cy = cos(yaw), sy = sin(yaw);
+    float x2 = bx * cy + z1 * sy;
+    float y2 = y1;
+    float z2 = -bx * sy + z1 * cy;
+
+    float w = max(0.28, 1.0 + z2 / perspDist);
+    float2 spx = center + (float2(x2, y2) * scaleF) / w;
+    outScreenPx = spx;
+    float2 ndc = (spx / resolution) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    float zNdc = saturate(0.5 + z2 / (2.0 * perspDist));
+    return float4(ndc * w, zNdc * w, w);
+}
 
 inline void appleEraWeights(
     float era,
@@ -488,7 +547,7 @@ fragment float4 livingBackdropFragment(
 // Pass 1/2: Homogeneous Perspective-Correct 3D Card & Media Renderer
 // ============================================================================
 
-vertex TexturedQuadVertexOut texturedQuadVertex(
+vertex TexturedQuadVertexOut eraMediaCardVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
     const device TexturedQuadInstance* instances [[buffer(0)]],
@@ -559,14 +618,13 @@ vertex TexturedQuadVertexOut texturedQuadVertex(
     out.params2 = inst.params2;
     out.params3 = inst.params3;
     out.params4 = inst.params4;
-    out.styleAux.x = clamp(5.0 - frame.aux.x, 0.0, 5.0);
-    out.styleAux.y = frame.aux.w;
     out.texSlot = inst.texMeta.x;
     return out;
 }
 
-fragment float4 texturedQuadFragment(
+fragment float4 eraMediaCardFragment(
     TexturedQuadVertexOut in [[stage_in]],
+    constant float4& eraParams [[buffer(0)]],
     array<texture2d<float>, 8> rgbaTextures [[texture(0)]],
     texture2d<float> videoYTex [[texture(8)]],
     texture2d<float> videoCbCrTex [[texture(9)]]
@@ -899,9 +957,9 @@ fragment float4 texturedQuadFragment(
     }
 
     // 4B. 40-Year Apple UI Era Media Transformation (1984 1-bit Bayer stipple art, 2001 Aqua glass glint, 2007/2012 bevel)
-    if (in.styleAux.x < 4.999) {
+    if (eraParams.x < 4.999) {
         float w84, w97, w01, w07, w12, w14, w26;
-        appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+        appleEraWeights(eraParams.x, eraParams.y, w84, w97, w01, w07, w12, w14, w26);
         if (w84 > 0.001) {
             float luma = dot(baseRGB, float3(0.2126, 0.7152, 0.0722));
             float thresh = mac1984Bayer(in.pixelPos, backingScale);
@@ -949,7 +1007,8 @@ vertex UIVertexOut uiSurfaceVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
     const device UIInstance* instances [[buffer(0)]],
-    constant UIFrameUniforms& frame [[buffer(1)]]
+    constant UIFrameUniforms& frame [[buffer(1)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]]
 ) {
     UIInstance inst = instances[iid];
     float2 resolution = max(frame.resolution, float2(1.0));
@@ -974,7 +1033,7 @@ vertex UIVertexOut uiSurfaceVertex(
                                     rd.x * inst.xform.z + rd.y * inst.xform.w);
     }
     float2 screenPx;
-    float4 clipPos = projectStage3DClip(px, 0.0, resolution, frame, screenPx);
+    float4 clipPos = projectStage3DClip(px, 0.0, resolution, ext, screenPx);
 
     UIVertexOut out;
     out.position = clipPos;
@@ -995,8 +1054,6 @@ vertex UIVertexOut uiSurfaceVertex(
     out.params2 = inst.params2;
     out.params3 = inst.params3;
     out.params4 = inst.params4;
-    out.styleAux.x = clamp(5.0 - frame.aux.x, 0.0, 5.0);
-    out.styleAux.y = frame.aux.w;
     return out;
 }
 
@@ -1111,7 +1168,8 @@ inline float4 applyEraToVector(
 inline float4 evaluateShowcaseUISurface(
     UIVertexOut in,
     texture2d<float> glassMipTex,
-    texture2d<float> sceneTex
+    texture2d<float> sceneTex,
+    float2 styleAux
 ) {
     if (isClippedDual(in.position.xy, in.rect.xy + in.localTopLeft, in.clipRect)) {
         discard_fragment();
@@ -1230,9 +1288,9 @@ inline float4 evaluateShowcaseUISurface(
         }
         float3 finalRGB = (col * effInnerA + in.params3.rgb * outRimA) / max(totalA, 1e-4);
         float outA = totalA * opacity;
-        if (in.styleAux.x < 4.999) {
+        if (styleAux.x < 4.999) {
             float w84, w97, w01, w07, w12, w14, w26;
-            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
             float2 uv12 = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
             float3 col97 = platinum1997Shade(float3(0.865, 0.865, 0.872), uv12, in.pixelPos, in.rect.zw, backing, 0.0);
             float rim97 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
@@ -1240,7 +1298,7 @@ inline float4 evaluateShowcaseUISurface(
             float3 col01 = aquaGelShade(float3(0.92, 0.94, 0.98), uv12, halfPt, 0.22);
             float rim01 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
             col01 = mix(col01, float3(0.46, 0.54, 0.66), rim01 * 0.62);
-            float3 col07 = leopard2007Shade(float3(0.90, 0.91, 0.93), uv12, in.pixelPos, in.styleAux.y, 0.12);
+            float3 col07 = leopard2007Shade(float3(0.90, 0.91, 0.93), uv12, in.pixelPos, styleAux.y, 0.12);
             float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
             col07 = mix(col07, float3(0.48, 0.49, 0.52), rim07 * 0.68);
             float3 col12 = ios6GlossShade(in.params4.w > 0.5 ? float3(0.93, 0.94, 0.96) : float3(0.20, 0.22, 0.26), uv12, in.pixelPos, in.params4.w, 0.25);
@@ -1348,7 +1406,7 @@ inline float4 evaluateShowcaseUISurface(
                 ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42
                 : 0.0;
             float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, t) : in.fillColor;
-            float4 outV = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+            float4 outV = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), styleAux.x, styleAux.y, opacity, false);
             if (outV.a <= 0.002) discard_fragment();
             return outV;
         }
@@ -1433,7 +1491,7 @@ inline float4 evaluateShowcaseUISurface(
                     : col.rgb;
                 col = float4(outRGB, outA);
             }
-            float4 outTri = applyEraToVector(col, cov, 0.0, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+            float4 outTri = applyEraToVector(col, cov, 0.0, in.pixelPos, max(in.params1.w, 1.0), styleAux.x, styleAux.y, opacity, false);
             if (outTri.a <= 0.002) {
                 discard_fragment();
             }
@@ -1471,7 +1529,7 @@ inline float4 evaluateShowcaseUISurface(
             if (mask <= 0.002) discard_fragment();
             float vT = saturate((evalPos.y - gradMinY) / (gradMaxY - gradMinY));
             float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, vT) : in.fillColor;
-            float4 outArea = applyEraToVector(col, mask, 0.0, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, true);
+            float4 outArea = applyEraToVector(col, mask, 0.0, in.pixelPos, max(in.params1.w, 1.0), styleAux.x, styleAux.y, opacity, true);
             if (outArea.a <= 0.002) discard_fragment();
             return outArea;
         }
@@ -1588,7 +1646,7 @@ inline float4 evaluateShowcaseUISurface(
             ? exp(-dPx * dPx / max(glowPx * glowPx * 0.45, 1.0)) * 0.42 * dashMask
             : 0.0;
         float4 col = (in.fillColorBottom.a >= 0.0) ? mix(in.fillColor, in.fillColorBottom, gradT) : in.fillColor;
-        float4 outVec = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), in.styleAux.x, in.styleAux.y, opacity, false);
+        float4 outVec = applyEraToVector(col, coreAlpha, glowAlpha, in.pixelPos, max(in.params1.w, 1.0), styleAux.x, styleAux.y, opacity, false);
         if (outVec.a <= 0.002) discard_fragment();
         return outVec;
     }
@@ -1703,9 +1761,9 @@ inline float4 evaluateShowcaseUISurface(
         col = mix(col, float3(1.0, 1.0, 1.0), rimLine * (0.28 + 0.18 * morph));
 
         // 40-Year Apple Wait Cursor ("Beach Ball") Era Morph (1984 -> 1997 -> 2001 -> 2009 -> 2014 -> 2026 Liquid Glass!)
-        if (in.params3.y > 0.5 && in.styleAux.x < 4.999) {
+        if (in.params3.y > 0.5 && styleAux.x < 4.999) {
             float w84, w97, w01, w07, w12, w14, w26;
-            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
             float eraWeight = saturate(1.0 - w26);
             if (eraWeight > 0.001) {
                 float backing = max(in.params1.w, 1.0);
@@ -1951,9 +2009,9 @@ inline float4 evaluateShowcaseUISurface(
         }
 
         // Historical Apple UI Era Adaptation for Mode 8 Sidebar / Window Materials (1984..2014)
-        if (in.styleAux.x < 4.999) {
+        if (styleAux.x < 4.999) {
             float w84, w97, w01, w07, w12, w14, w26;
-            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
             float2 uv8 = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
 
             // 1984 System 1: Stark white paper + 1.5pt solid black outline
@@ -2134,11 +2192,11 @@ inline float4 evaluateShowcaseUISurface(
     }
 
     // Mode 1: Calibrated macOS 27 Liquid Glass Shader (shared verbatim with ZeroKitCore via `evaluateMode1LiquidGlass`
-    // + 40-Year Apple UI Era morph when `in.styleAux.x < 4.999 && in.params2.z < 0.5`)
+    // + 40-Year Apple UI Era morph when `styleAux.x < 4.999 && in.params2.z < 0.5`)
     if (mode > 0.5 && mode < 1.5) {
-        bool isModernGlass = (in.styleAux.x >= 4.999 || in.params2.z >= 0.5 || glassStrength < -0.5);
+        bool isModernGlass = (styleAux.x >= 4.999 || in.params2.z >= 0.5 || glassStrength < -0.5);
         if (isModernGlass) {
-            return evaluateMode1LiquidGlass(in, glassMipTex, true, in.styleAux.x >= 4.999);
+            return evaluateMode1LiquidGlass(in, glassMipTex, true, styleAux.x >= 4.999);
         }
 
         // Historical Era Morph (1984..2014 blended with canonical modern Liquid Glass substrate)
@@ -2155,7 +2213,7 @@ inline float4 evaluateShowcaseUISurface(
         float2 minUV = float2(0.0005);
         float2 maxUV = max(in.uvScale - float2(0.0005), float2(0.002));
         float w84, w97, w01, w07, w12, w14, w26;
-        appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+        appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
         float2 uvL = clamp(in.localTopLeft / max(in.rect.zw, float2(1.0)), 0.0, 1.0);
         float isAccentTint = smoothstep(0.12, 0.35, max(in.fillColor.r, max(in.fillColor.g, in.fillColor.b)) - min(in.fillColor.r, min(in.fillColor.g, in.fillColor.b))) * step(0.15, in.fillColor.a);
         float fillLuma = dot(in.fillColor.rgb, float3(0.2126, 0.7152, 0.0722));
@@ -2166,34 +2224,34 @@ inline float4 evaluateShowcaseUISurface(
         float4 flatBlurRaw = glassMipTex.sample(sMip, clamp(in.sampleUV, minUV, maxUV), level(2.8));
         float3 flatBlur = flatBlurRaw.rgb / max(flatBlurRaw.a, 1e-6);
         float yosLight14 = lightMode;
-        float isMac14 = step(0.5, in.styleAux.y);
+        float isMac14 = step(0.5, styleAux.y);
         float3 darkVeil14 = mix(float3(0.13, 0.135, 0.150), float3(0.115, 0.122, 0.140), isMac14);
         float3 ios7Veil = mix(darkVeil14, float3(0.945, 0.950, 0.965), yosLight14);
         float veilMix14 = mix(mix(0.72, 0.56, isMac14), 0.72, yosLight14);
         float3 col14 = mix(flatBlur, ios7Veil, veilMix14);
         if (in.fillColor.a > 0.05) {
-            float3 t14 = (in.styleAux.y > 0.5 && yosLight14 > 0.5) ? lightSafeTint : in.fillColor.rgb;
+            float3 t14 = (styleAux.y > 0.5 && yosLight14 > 0.5) ? lightSafeTint : in.fillColor.rgb;
             col14 = mix(col14, t14, saturate(in.fillColor.a * (isMac14 > 0.5 && yosLight14 < 0.5 ? 0.55 : 0.75)));
         }
         float hair14 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.45, 0.95, -dPt));
-        float hair14Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.18;
+        float hair14Strength = (styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.18;
         col14 = mix(col14, mix(float3(1.0), float3(0.0), yosLight14), hair14 * hair14Strength);
 
         // 2012 iOS 6: Skeuomorphic curved top-half gloss + steel/silver/accent chrome + 1px bevel
         float3 ios6Base = (in.fillColor.a > 0.25) ? in.fillColor.rgb : mix(float3(0.20, 0.225, 0.270), float3(0.76, 0.81, 0.87), lightMode);
         float3 col12 = ios6GlossShade(ios6Base, uvL, in.pixelPos, lightMode, isAccentTint);
         float rim12 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
-        float rim12Strength = (in.styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.75;
+        float rim12Strength = (styleAux.y < 0.5 && borderW <= 0.05 && in.borderColor.a <= 0.001) ? 0.0 : 0.75;
         col12 = mix(col12, mix(float3(0.05, 0.06, 0.08), float3(0.32, 0.37, 0.45), lightMode), rim12 * rim12Strength);
 
         // 2009 OS X Snow Leopard: Clean Unified Satin-Silver Bar / 2007 iPhone OS 1 Glossy Steel-Blue Bar!
         float3 base07 = (in.fillColor.a > 0.25)
-            ? ((in.styleAux.y > 0.5) ? lightSafeTint : in.fillColor.rgb)
-            : ((in.styleAux.y > 0.5) ? float3(0.845, 0.848, 0.858) : float3(0.45, 0.54, 0.66));
-        float3 col07 = leopard2007Shade(base07, uvL, in.pixelPos, in.styleAux.y, isAccentTint);
+            ? ((styleAux.y > 0.5) ? lightSafeTint : in.fillColor.rgb)
+            : ((styleAux.y > 0.5) ? float3(0.845, 0.848, 0.858) : float3(0.45, 0.54, 0.66));
+        float3 col07 = leopard2007Shade(base07, uvL, in.pixelPos, styleAux.y, isAccentTint);
         float rim07 = saturate((-dPt) / aaPt + 0.5) * (1.0 - smoothstep(0.8, 1.4, -dPt));
-        float3 rimCol07 = (in.styleAux.y > 0.5) ? float3(0.46, 0.47, 0.50) : float3(0.32, 0.32, 0.35);
-        col07 = mix(col07, rimCol07, rim07 * ((in.styleAux.y > 0.5) ? 0.72 : 0.82));
+        float3 rimCol07 = (styleAux.y > 0.5) ? float3(0.46, 0.47, 0.50) : float3(0.32, 0.32, 0.35);
+        col07 = mix(col07, rimCol07, rim07 * ((styleAux.y > 0.5) ? 0.72 : 0.82));
 
         // 2001 Mac OS X Aqua: Classic bright Cheetah pinstripes / lickable glowing Aqua gel pill!
         float3 aquaBase = (in.fillColor.a > 0.25) ? lightSafeTint : float3(0.86, 0.90, 0.96);
@@ -2310,12 +2368,12 @@ inline float4 evaluateShowcaseUISurface(
             // Special Material 7: 2007 OS X Leopard sculpted metallic/sapphire surface
             float chroma07 = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
             float isAcc07 = smoothstep(0.14, 0.36, chroma07);
-            float3 leo = leopard2007Shade(rgb, uvLocal, in.pixelPos, in.styleAux.y, isAcc07);
+            float3 leo = leopard2007Shade(rgb, uvLocal, in.pixelPos, styleAux.y, isAcc07);
             rgb = mix(rgb, leo, saturate(in.params2.w > 0.01 ? in.params2.w : 1.0));
         } else if (matTag < 8.5) {
             // Special Material 8: Interactive Time Machine 6-Era macOS Desktop Wallpaper Shader!
             float w84, w97, w01, w07, w12, w14, w26;
-            appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+            appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
             float2 uvW = uvLocal;
             float t = in.params1.z;
 
@@ -2457,10 +2515,10 @@ inline float4 evaluateShowcaseUISurface(
 
             alpha = dockMask * baseA;
         }
-    } else if (bypassAutoEra < 0.5 && in.styleAux.x < 4.999 && alpha > 0.35 && in.rect.z >= 14.0 * backing0 && in.rect.w >= 12.0 * backing0) {
+    } else if (bypassAutoEra < 0.5 && styleAux.x < 4.999 && alpha > 0.35 && in.rect.z >= 14.0 * backing0 && in.rect.w >= 12.0 * backing0) {
         // 40-Year Apple UI Era Morph on Solid Buttons, Pills, Switches, and Cards (exact identity at eraProgress >= 4.999)
         float w84, w97, w01, w07, w12, w14, w26;
-        appleEraWeights(in.styleAux.x, in.styleAux.y, w84, w97, w01, w07, w12, w14, w26);
+        appleEraWeights(styleAux.x, styleAux.y, w84, w97, w01, w07, w12, w14, w26);
         float chroma = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
         float isAccent = smoothstep(0.14, 0.36, chroma);
         if (w97 > 0.001) {
@@ -2475,16 +2533,16 @@ inline float4 evaluateShowcaseUISurface(
             float lum07 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
             if (isAccent < 0.25 && lum07 > 0.88) {
                 // Keep bright white cards & grouped cells crisp paper-white in Snow Leopard & iPhone OS 1 (never muddy metal!)
-                float3 crisp07 = (in.styleAux.y > 0.5) ? mix(float3(1.0), rgb * 0.96, uvLocal.y) : float3(1.0, 1.0, 1.0);
-                rgb = mix(rgb, crisp07, w07 * ((in.styleAux.y > 0.5) ? 0.42 : 0.75));
+                float3 crisp07 = (styleAux.y > 0.5) ? mix(float3(1.0), rgb * 0.96, uvLocal.y) : float3(1.0, 1.0, 1.0);
+                rgb = mix(rgb, crisp07, w07 * ((styleAux.y > 0.5) ? 0.42 : 0.75));
             } else {
-                float3 leoC = leopard2007Shade(rgb, uvLocal, in.pixelPos, in.styleAux.y, isAccent);
+                float3 leoC = leopard2007Shade(rgb, uvLocal, in.pixelPos, styleAux.y, isAccent);
                 rgb = mix(rgb, leoC, w07 * mix(0.75, 0.95, isAccent));
             }
         }
         if (w12 > 0.001) {
             float lum12 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-            if (in.styleAux.y < 0.5 && isAccent < 0.25 && lum12 > 0.88) {
+            if (styleAux.y < 0.5 && isAccent < 0.25 && lum12 > 0.88) {
                 rgb = mix(rgb, float3(1.0, 1.0, 1.0), w12 * 0.70);
             } else {
                 float3 ios6C = ios6GlossShade(rgb, uvLocal, in.pixelPos, lightMode, isAccent);
@@ -2511,38 +2569,45 @@ inline float4 evaluateShowcaseUISurface(
 fragment float4 uiSurfaceFragment(
     UIVertexOut in [[stage_in]],
     texture2d<float> glassMipTex [[texture(0)]],
-    texture2d<float> sceneTex [[texture(1)]]
+    texture2d<float> sceneTex [[texture(1)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]]
 ) {
-    return evaluateShowcaseUISurface(in, glassMipTex, sceneTex);
+    float2 styleAux = float2(clamp(5.0 - ext.eraAux.x, 0.0, 5.0), ext.eraAux.y);
+    return evaluateShowcaseUISurface(in, glassMipTex, sceneTex, styleAux);
 }
 
 fragment float4 uiSurfaceFragmentPlusLighter(
     UIVertexOut in [[stage_in]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]],
     float4 dst [[color(0)]]
 ) {
-    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, glassMipTex, sceneTex), dst, false);
+    float2 styleAux = float2(clamp(5.0 - ext.eraAux.x, 0.0, 5.0), ext.eraAux.y);
+    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, glassMipTex, sceneTex, styleAux), dst, false);
 }
 
 fragment float4 uiSurfaceFragmentPlusDarker(
     UIVertexOut in [[stage_in]],
     texture2d<float> glassMipTex [[texture(0)]],
     texture2d<float> sceneTex [[texture(1)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]],
     float4 dst [[color(0)]]
 ) {
-    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, glassMipTex, sceneTex), dst, true);
+    float2 styleAux = float2(clamp(5.0 - ext.eraAux.x, 0.0, 5.0), ext.eraAux.y);
+    return zkClampedVibrantBlend(evaluateShowcaseUISurface(in, glassMipTex, sceneTex, styleAux), dst, true);
 }
 
 // ============================================================================
 // Pass 3C: Retina CoreText, SF Symbols & Full-Color Emoji Atlas Renderer
 // ============================================================================
 
-vertex GlyphVertexOut glyphQuadVertex(
+vertex ShowcaseGlyphVertexOut glyphQuadVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
     const device GlyphInstance* instances [[buffer(0)]],
-    constant UIFrameUniforms& frame [[buffer(1)]]
+    constant UIFrameUniforms& frame [[buffer(1)]],
+    constant ShowcaseFrameUniforms& ext [[buffer(3)]]
 ) {
     constexpr float2 kCorners[6] = {
         float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0),
@@ -2560,12 +2625,10 @@ vertex GlyphVertexOut glyphQuadVertex(
     }
     float2 uv = mix(g.uvRect.xy, g.uvRect.zw, c);
     float2 resolution = max(frame.resolution, float2(1.0));
-    float backing = max(frame.aux.z, 1.0);
-    float liftZPx = frame.stage3D2.x;
-    float sliceMode = frame.stage3D2.y;
+    float backing = max(frame.flags.y, 1.0);
+    float liftZPx = ext.stage3D2.x;
+    float sliceMode = ext.stage3D2.y;
     float4 outColor = g.color;
-    // Scale 3D crystal extrusion uniformly by RUN font size (NOT per-glyph bbox height!), so every letter in a word
-    // ("L", "i", "v", "i", "n", "g", "T", "y", "p", "o"...) shares an exact razor-flat front & back 3D plane!
     float runFontPt = (g.flags.w < -0.5) ? (-g.flags.w) : 16.0;
     float depthScale = clamp(runFontPt / 24.0, 0.42, 1.55);
     float roomX = clamp(pos.x / resolution.x, 0.0, 1.0);
@@ -2576,17 +2639,15 @@ vertex GlyphVertexOut glyphQuadVertex(
     float outSliceH = -1.0;
 
     if (sliceMode < -2.5) {
-        // 3D AR Spatial Ambient Bloom Halo behind floating crystal glyphs
-        float bloomOff = frame.stage3D2.z;
-        float arStr = frame.stage3D2.w;
+        float bloomOff = ext.stage3D2.z;
+        float arStr = ext.stage3D2.w;
         pos += float2(bloomOff, bloomOff * 0.55);
         liftZPx *= depthScale;
         outColor = float4(roomTint, g.color.a * 0.075 * arStr);
     } else if (sliceMode < -1.5) {
-        // 3D AR Live Mirrored Wooden Desk Reflection (foreshortened onto horizontal tabletop with silky wood-grain blur!)
-        float deskYPx = frame.stage3D2.x;
-        float shimmerX = frame.stage3D2.z;
-        float arStr = frame.stage3D2.w;
+        float deskYPx = ext.stage3D2.x;
+        float shimmerX = ext.stage3D2.z;
+        float arStr = ext.stage3D2.w;
         float distAbove = max(0.0, deskYPx - pos.y);
         float aboveMask = smoothstep(0.0, 12.0 * backing, distAbove);
         pos.x += shimmerX;
@@ -2596,26 +2657,23 @@ vertex GlyphVertexOut glyphQuadVertex(
         float3 deskTint = mix(coolWin * 0.94, warmLamp * 1.08, smoothstep(0.18, 0.82, roomX));
         outColor = float4(deskTint, g.color.a * 0.044 * distFade * arStr);
     } else if (sliceMode < -0.5) {
-        // Standard 3D Paper Cast Shadow pass on z = 0 shifted tightly by studio light direction
-        pos += frame.stage3D2.zw;
+        pos += ext.stage3D2.zw;
         liftZPx = 0.0;
-        float isLight = frame.aux.y;
-        float t3D = frame.stage3D1.w;
+        float isLight = frame.flags.x;
+        float t3D = ext.stage3D1.w;
         outColor = float4(0.0, 0.0, 0.0, g.color.a * mix(0.40, 0.15, isLight) * t3D);
     } else if (sliceMode > 0.001 && sliceMode < 0.999) {
         float h = sliceMode;
-        float arStr = frame.stage3D2.z;
+        float arStr = ext.stage3D2.z;
         if (arStr > 0.01) {
-            // 3D AR Continuous Solid/Crystal Extrusion Slice (smooth dissolve to 0 before arStr=0.01 -> zero exit flash!)
             liftZPx *= depthScale;
             outSliceH = h;
             float wallFade = smoothstep(0.04, 0.28, arStr);
             outColor = float4(roomTint, g.color.a * mix(0.92, 0.98, smoothstep(0.0, 0.25, h)) * wallFade);
         } else {
-            // Solid 3D Extruded Letterpress Side-Wall slice (non-AR fallback)
-            float isLight = frame.aux.y;
-            float side = (pos.x >= frame.stage3D0.x) ? 1.0 : -1.0;
-            float yaw = frame.stage3D1.y;
+            float isLight = frame.flags.x;
+            float side = (pos.x >= ext.stage3D0.x) ? 1.0 : -1.0;
+            float yaw = ext.stage3D1.y;
             float pageLight = clamp(1.0 + (-side) * 0.11 + sin(yaw) * 0.10, 0.84, 1.16);
             float chroma = max(max(g.color.r, g.color.g), g.color.b) - min(min(g.color.r, g.color.g), g.color.b);
             float3 wallRGB;
@@ -2631,23 +2689,21 @@ vertex GlyphVertexOut glyphQuadVertex(
             outColor = float4(saturate(wallRGB), g.color.a);
         }
     } else if (sliceMode >= 0.999) {
-        // 3D AR Luminous Frosted Pearlescent Crystal Front Face (capped identically at extrudePx * depthScale!)
-        float arStr = frame.stage3D2.z;
+        float arStr = ext.stage3D2.z;
         liftZPx *= depthScale;
         outSliceH = 1.0;
         float3 pearlFace = mix(float3(0.94, 0.975, 1.00), float3(1.00, 0.965, 0.91), smoothstep(0.22, 0.82, roomX));
         outColor = float4(saturate(mix(g.color.rgb, pearlFace, arStr * 0.94)), g.color.a);
     } else if (liftZPx > 0.5) {
-        // Illuminated top front face of standard extruded 3D letter
-        float isLight = frame.aux.y;
-        float t3D = frame.stage3D1.w;
+        float isLight = frame.flags.x;
+        float t3D = ext.stage3D1.w;
         if (isLight < 0.5) {
             outColor.rgb = saturate(outColor.rgb + float3(0.04, 0.045, 0.055) * t3D);
         }
     }
     float2 screenPx;
-    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, frame, screenPx);
-    GlyphVertexOut out;
+    float4 clipPos = projectStage3DClip(pos, liftZPx, resolution, ext, screenPx);
+    ShowcaseGlyphVertexOut out;
     out.position = clipPos;
     out.uv = uv;
     out.color = outColor;
@@ -2662,7 +2718,7 @@ vertex GlyphVertexOut glyphQuadVertex(
 }
 
 inline float4 evaluateShowcaseGlyphQuad(
-    GlyphVertexOut in,
+    ShowcaseGlyphVertexOut in,
     texture2d<float> atlasTex
 ) {
     if (isClippedDual(in.position.xy, in.localPixelPos, in.clipRect)) {
@@ -2748,14 +2804,14 @@ inline float4 evaluateShowcaseGlyphQuad(
 }
 
 fragment float4 glyphQuadFragment(
-    GlyphVertexOut in [[stage_in]],
+    ShowcaseGlyphVertexOut in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]]
 ) {
     return evaluateShowcaseGlyphQuad(in, atlasTex);
 }
 
 fragment float4 glyphQuadFragmentPlusLighter(
-    GlyphVertexOut in [[stage_in]],
+    ShowcaseGlyphVertexOut in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
     float4 dst [[color(0)]]
 ) {
@@ -2763,7 +2819,7 @@ fragment float4 glyphQuadFragmentPlusLighter(
 }
 
 fragment float4 glyphQuadFragmentPlusDarker(
-    GlyphVertexOut in [[stage_in]],
+    ShowcaseGlyphVertexOut in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
     float4 dst [[color(0)]]
 ) {
@@ -2772,79 +2828,157 @@ fragment float4 glyphQuadFragmentPlusDarker(
 """#
 
     /// Composed Showcase MSL library inheriting canonical `ZeroKitCore` structs, SDF math,
-    /// blur pyramid, scroll-edge pocket, aurora, cutout, and lean `uiSolidFragment` shaders.
+    /// blur pyramid, scroll-edge pocket, cutout, lean textured quad, and `uiSolidFragment` shaders.
     public static let source: String =
         ZeroKitShaderSource.sharedHeaderAndMath + "\n"
         + ZeroKitShaderSource.sharedCorePasses + "\n"
+        + ZeroKitShaderSource.texturedQuadSource + "\n"
         + ZeroKitShaderSource.uiSolidFragmentSource + "\n"
         + ZeroKitShaderSource.uiGlassFragmentSource + "\n"
         + extensionSource
 
+    public static let sourceHash: UInt64 = CompositorSharedResources.fnv64(source)
+
+    /// Loads Showcase's precompiled `.metallib` (falling back to runtime compilation if edited).
+    public static func makeLibrary(device: MTLDevice) -> MTLLibrary? {
+        if let data = ShowcaseCompiledShaders.makeDispatchDataIfCurrent(expectedSourceHash: sourceHash),
+           let lib = try? device.makeLibrary(data: data) {
+            return lib
+        }
+        let opts = MTLCompileOptions()
+        opts.fastMathEnabled = false
+        return try? device.makeLibrary(source: source, options: opts)
+    }
+
+}
+
+/// Shared precompiled `CustomQuadPipeline` instances for Showcase-only effects (e.g. Time Machine era cards).
+public enum ShowcasePipelines {
+    public static let eraMediaCard = CustomQuadPipeline(
+        label: "ZeroKitShowcase.EraMediaCard",
+        vertexFunction: "eraMediaCardVertex",
+        fragmentFunction: "eraMediaCardFragment",
+        libraryProvider: { ShowcaseShaderSource.makeLibrary(device: $0) }
+    )
 }
 
 /// Showcase-owned `CompositorRenderHooks` driving the 3D AR Crystal Typography pass
 /// (mirrored wooden-desk reflection + ambient bloom + hardware Z-buffered extruded crystal slices)
 /// completely outside `ZeroKitCore`.
 public enum ShowcaseRenderHooks {
+    private static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var depthPSOs: [String: MTLRenderPipelineState] = [:]
+    private nonisolated(unsafe) static var depthStates: [UInt64: MTLDepthStencilState] = [:]
+
+    private static func depthPipelineAndState(
+        device: MTLDevice,
+        library: MTLLibrary,
+        pixelFormat: MTLPixelFormat
+    ) -> (MTLRenderPipelineState, MTLDepthStencilState)? {
+        let key = "\(device.registryID)-\(pixelFormat.rawValue)"
+        cacheLock.lock()
+        let cachedPSO = depthPSOs[key]
+        let cachedState = depthStates[device.registryID]
+        cacheLock.unlock()
+        if let cachedPSO, let cachedState {
+            return (cachedPSO, cachedState)
+        }
+        guard let vf = library.makeFunction(name: "glyphQuadVertex"),
+              let ff = library.makeFunction(name: "glyphQuadFragment") else {
+            return nil
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vf
+        desc.fragmentFunction = ff
+        desc.depthAttachmentPixelFormat = .depth32Float
+        desc.colorAttachments[0].pixelFormat = pixelFormat
+        desc.colorAttachments[0].isBlendingEnabled = true
+        desc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        desc.colorAttachments[0].sourceAlphaBlendFactor = .one
+        desc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        guard let pso = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
+
+        let dsDesc = MTLDepthStencilDescriptor()
+        dsDesc.depthCompareFunction = .lessEqual
+        dsDesc.isDepthWriteEnabled = true
+        guard let dsState = device.makeDepthStencilState(descriptor: dsDesc) else { return nil }
+
+        cacheLock.lock()
+        depthPSOs[key] = pso
+        depthStates[device.registryID] = dsState
+        cacheLock.unlock()
+        return (pso, dsState)
+    }
+
     public static func makeARExtrusionHooks() -> CompositorRenderHooks {
         CompositorRenderHooks(preGlass: { ctx in
-            let s3d = ctx.scene.stage3D
+            guard let payload = ctx.scene.userPayload as? ShowcaseScenePayload else { return 0 }
+            let s3d = payload.stage3D
             let arStr = s3d.effectStrength
             let extrudePx = (s3d.isActive(forLayer: RenderLayer.cardOverlays.rawValue) && arStr > 0.01 && s3d.glyphExtrudeDepthPt > 0.05)
                 ? (s3d.glyphExtrudeDepthPt * ctx.scale)
                 : 0.0
             guard extrudePx > 0.1 else { return 0 }
             let target = ctx.sceneTexture ?? ctx.targetTexture
+            let s3d0 = SIMD4<Float>(s3d.centerPt.x * ctx.scale, s3d.centerPt.y * ctx.scale, s3d.perspDistPt * ctx.scale, s3d.scaleFactor)
+            let s3d1 = SIMD4<Float>(s3d.pitchRad, s3d.yawRad, s3d.foldRad, s3d.amount)
+            func makeExt(_ s3d2: SIMD4<Float>) -> [UInt8] {
+                ShowcaseFrameUniformsGPU(eraAux: payload.eraAux, stage3D0: s3d0, stage3D1: s3d1, stage3D2: s3d2).toBytes()
+            }
             var draws = 0
 
-            // 1. Live mirrored wooden-desk reflection (5 blurred wood-grain shimmer taps) + 2 ambient bloom taps
-            var glowSlices: [(stage3D2: SIMD4<Float>, vibrancy: GlyphVibrancy?)] = []
+            var glowPasses: [(extensionBytes: [UInt8], vibrancy: GlyphVibrancy?)] = []
             if s3d.reflectionPlaneYPt > 1.0 {
                 let deskYPx = s3d.reflectionPlaneYPt * ctx.scale
                 for shimmer in [-12.0, -6.0, 0.0, 6.0, 12.0] as [Float] {
-                    glowSlices.append((SIMD4<Float>(deskYPx, -2.0, shimmer * ctx.scale, arStr), .plusLighter))
+                    glowPasses.append((makeExt(SIMD4<Float>(deskYPx, -2.0, shimmer * ctx.scale, arStr)), .plusLighter))
                 }
             }
             for bloomOff in [-1.8, 1.8] as [Float] {
-                glowSlices.append((SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * ctx.scale, arStr), .plusLighter))
+                glowPasses.append((makeExt(SIMD4<Float>(extrudePx * 0.55, -3.0, bloomOff * ctx.scale, arStr)), .plusLighter))
             }
-            if !glowSlices.isEmpty {
-                draws += ctx.compositor.encodeGlyphSlicePasses(
+            if !glowPasses.isEmpty {
+                draws += ctx.compositor.encodeCustomGlyphPasses(
                     commandBuffer: ctx.commandBuffer,
                     targetTexture: target,
                     layer: .cardOverlays,
                     viewportPx: ctx.viewportPx,
                     uvScale: ctx.uvScale,
                     scene: ctx.scene,
-                    slices: glowSlices,
-                    useDepthBuffer: false
+                    useDepthBuffer: false,
+                    passes: glowPasses
                 )
             }
 
-            // 2. Hardware Z-buffered 3D extruded crystal walls + pearlescent front face
-            // Scale slice density to actual projected screen-space extrusion (~1 slice per Retina pixel)
-            // and emit solid crystal wall slices FRONT-TO-BACK so Apple Silicon Early-Z culls occluded rear slices,
-            // then draw the anti-aliased pearlescent front face last on top.
-            let tiltSin = hypot(sinf(s3d.yawRad), sinf(s3d.pitchRad))
-            let maxScreenDispPx = extrudePx * (tiltSin + 0.42)
-            let sliceCount = min(36, max(16, Int(ceilf(maxScreenDispPx * 1.1))))
-            var depthSlices: [(stage3D2: SIMD4<Float>, vibrancy: GlyphVibrancy?)] = []
-            depthSlices.reserveCapacity(sliceCount + 1)
-            for sIdx in stride(from: sliceCount - 1, through: 0, by: -1) {
-                let h = Float(sIdx) / Float(max(1, sliceCount))
-                depthSlices.append((SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx), nil))
+            if let (depthPSO, depthState) = depthPipelineAndState(
+                device: ctx.compositor.device,
+                library: ctx.compositor.resources.library,
+                pixelFormat: target.pixelFormat
+            ) {
+                let tiltSin = hypot(sinf(s3d.yawRad), sinf(s3d.pitchRad))
+                let maxScreenDispPx = extrudePx * (tiltSin + 0.42)
+                let sliceCount = min(36, max(16, Int(ceilf(maxScreenDispPx * 1.1))))
+                var depthPasses: [(extensionBytes: [UInt8], vibrancy: GlyphVibrancy?)] = []
+                depthPasses.reserveCapacity(sliceCount + 1)
+                for sIdx in stride(from: sliceCount - 1, through: 0, by: -1) {
+                    let h = Float(sIdx) / Float(max(1, sliceCount))
+                    depthPasses.append((makeExt(SIMD4<Float>(h * extrudePx, max(0.002, min(0.996, h)), arStr, extrudePx)), nil))
+                }
+                depthPasses.append((makeExt(SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx)), nil))
+                draws += ctx.compositor.encodeCustomGlyphPasses(
+                    commandBuffer: ctx.commandBuffer,
+                    targetTexture: target,
+                    layer: .cardOverlays,
+                    viewportPx: ctx.viewportPx,
+                    uvScale: ctx.uvScale,
+                    scene: ctx.scene,
+                    pipeline: depthPSO,
+                    depthStencilState: depthState,
+                    useDepthBuffer: true,
+                    passes: depthPasses
+                )
             }
-            depthSlices.append((SIMD4<Float>(extrudePx, 1.0, arStr, extrudePx), nil))
-            draws += ctx.compositor.encodeGlyphSlicePasses(
-                commandBuffer: ctx.commandBuffer,
-                targetTexture: target,
-                layer: .cardOverlays,
-                viewportPx: ctx.viewportPx,
-                uvScale: ctx.uvScale,
-                scene: ctx.scene,
-                slices: depthSlices,
-                useDepthBuffer: true
-            )
             return draws
         })
     }

@@ -498,6 +498,16 @@ public enum MacPushButtonStyle: Sendable {
     case destructiveProminent
 }
 
+private enum SuppressGlassLiftLensKey {}
+
+public extension RenderContext {
+    /// When `true`, suppresses macOS 26/27 Liquid Glass `LiftLayer` press-inflation bubbles on controls.
+    var suppressesGlassLiftLens: Bool {
+        get { (extensionStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] as? Bool) ?? false }
+        set { extensionStorage[ObjectIdentifier(SuppressGlassLiftLensKey.self)] = newValue }
+    }
+}
+
 public extension RenderContext {
 
     /// Emits a native macOS 8-spoke indeterminate `NSProgressIndicator` spinner (mode 6 GPU SDF).
