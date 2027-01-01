@@ -1,7 +1,7 @@
 [![ZeroKit — Direct-to-Metal UI for macOS & iOS](Docs/Media/og-cover.jpg)](https://oskargroth.com/blog/zerokit-metal-ui)
 
 [![ZeroKit CI](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml/badge.svg)](https://github.com/OskarGroth/ZeroKit/actions/workflows/ci.yml)
-[![Release v2.0.1](https://img.shields.io/badge/release-v2.0.1-blue)](CHANGELOG.md)
+[![Release v2.1.0](https://img.shields.io/badge/release-v2.1.0-blue)](CHANGELOG.md)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20%7C%20iOS%2017%2B-lightgrey)](Package.swift)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/550066bb-12ec-4f20-a69f-3d07d5acdcdf
 </details>
 
 > **Full writeup & 60 FPS demo videos:** [ZeroKit: Direct-to-Metal UI for the Agentic Era →](https://oskargroth.com/blog/zerokit-metal-ui)  
-> **Try it now (no Xcode required):** [Download notarized macOS `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases) · [Join iOS TestFlight Beta →](https://testflight.apple.com/join/KbfQB9hA) · [`v2.0.1` Changelog →](CHANGELOG.md)
+> **Try it now (no Xcode required):** [Download notarized macOS `ZeroKitShowcase.app` →](https://github.com/OskarGroth/ZeroKit/releases) · [Join iOS TestFlight Beta →](https://testflight.apple.com/join/KbfQB9hA) · [`v2.1.0` Changelog →](CHANGELOG.md)
 
 **ZeroKit is Direct-to-Metal UI for macOS & iOS (`Radix + shadcn/ui` for Metal).**  
 Own every pixel of your app, from full-window chrome to 120 Hz canvases, while plugging cleanly into native OS services (IME, VoiceOver, menus, file panels) and AI-verifiable testing.
@@ -32,7 +32,7 @@ For the past few years, the trend has been moving *up* the abstraction stack, wi
 
 1. **You own the pixels.** No fighting a black-box layout engine like SwiftUI, no cell-recycling or bitmap-caching hacks just to hold 120 Hz, and no wall between everyday controls and custom optics, physics, or 3D. That opens up a level of creative freedom you simply can't reach inside standard framework boxes.
 2. **You stop waiting on OS releases and official APIs.** Want Liquid Glass on macOS 14 and iOS 17, custom full-window chrome, or a 120 Hz canvas tuned to your exact data model? Own the pixels directly while still delegating to native OS services (IME, VoiceOver, file panels, Dictionary Look Up, Share sheets) and embedding inside SwiftUI or AppKit/UIKit views wherever hybrid hosting makes sense.
-3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs fell apart because you couldn't inspect hit targets in CI or tell when an invisible layer quietly swallowed a click. ZeroKit builds verification and design guardrails directly into the renderer: every app ships with a headless agent inspector (`--agent-inspect` and MCP), live Metal DevTools (`⌥⌘I`), `zerokit lint` polarity/contrast guardrails, Retina pixel diffing, real macOS accessibility checks, and `177` automated tests covering clicks, layout, optics, IME, and shaders. Coding agents can scaffold components, inspect their own output, and keep the UI healthy without guessing from screenshots.
+3. **Custom GPU UI stops rotting.** Historically, custom GPU UIs fell apart because you couldn't inspect hit targets in CI or tell when an invisible layer quietly swallowed a click. ZeroKit builds verification and design guardrails directly into the renderer: every app ships with a headless agent inspector (`--agent-inspect` and MCP), live Metal DevTools (`⌥⌘I`), `zerokit lint` polarity/contrast guardrails, Retina pixel diffing, real macOS accessibility checks, and `188` automated tests covering clicks, layout, optics, IME, and shaders. Coding agents can scaffold components, inspect their own output, and keep the UI healthy without guessing from screenshots.
 
 ### Not a Black-Box Framework — A Copy-and-Own Metal Stack
 

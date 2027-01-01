@@ -2,6 +2,30 @@
 
 All notable changes to **ZeroKit** are documented in this file.
 
+## [2.1.0] — 2027-01-01
+
+ZeroKit `v2.1.0` introduces the **Headless Behaviors** architecture (`ZeroKitCore/Behaviors` — separating interaction logic from rendering so one state drives any Metal skin), the **4-skin live-reactive Behaviors Proof** across macOS & iOS, batched `TexturePool` burst uploads, `.afterGlassChrome` scroll pockets, AppKit host embedding upgrades, `OSSignposter` telemetry, and pixel-snapped 1:1 icon sprites across **188** macOS tests + live iOS Simulator `ZeroKitIOSTests`.
+
+- **Headless Behaviors Architecture (`ZeroKitCore/Behaviors` + `Docs/BEHAVIORS.md`):**
+  - Established the four-layer **Input → Behaviors → Skins (`ZeroKitUI`) → Blocks** boundary across `SliderBehavior`, `ToggleBehavior`, `ChoiceGroupBehavior`, `DisclosureBehavior`, `ComboboxBehavior`, `ResizeBehavior`, `DragSession`, `InteractionResult`, `CollectionNavigation`, `TypeaheadState`, `SelectionModel`, `FocusCoordinator`, `OverlayManager`, `TextEditorState`, and `TextFieldGroup`.
+  - Unified continuous macOS/iOS control rollback, collection navigation, timed prefix typeahead, indexed selection, cached combobox filtering, SplitView slider keyboard/VoiceOver wiring, RTL tabs, and Dynamic Type centering.
+  - Added copy-and-own **`BehaviorsSkinProofBlueprint`** (`swift run zerokit add behaviors-proof`, 18th block) driving **4 live-reactive Metal skins** (**Liquid Glass**, **Swiss Editorial**, **Analog Studio Rack**, and **Tektronix CRT P31**) from one shared behavior state — live in both macOS `ZeroKitShowcase` (**UI Kit → Behaviors & Skins**) and iOS Showcase (**Skins** tab).
+- **Compositor, GPU Uploads, Embedding & Telemetry:**
+  - **Batched `TexturePool` Burst Uploads:** Batches ready texture uploads into a single `MTLCommandBuffer` + `MTLBlitCommandEncoder` (scaling concurrent decode on Apple Silicon) to eliminate sequential GPU round-trip stalls during burst gallery loads.
+  - **`.afterGlassChrome` Scroll Pocket:** Renders Layer 3 (`.glassChrome`) into `sceneTex` and refreshes the blur pyramid before applying `.afterGlassChrome` scroll edge pockets so glass controls blur cleanly under scrolled chrome.
+  - **AppKit Host Embedding & External Media:** Improved AppKit host embedding, external backdrop `sceneTex` support, async offscreen rendering, remote/HLS video textures, and fail-closed `.managed` discrete-GPU readback blit synchronization with abort-safe backdrop invalidation.
+  - **Pixel-Snapped 1:1 Sprites & `OSSignposter` Telemetry:** Snaps 1:1 icon sprites to backing pixels with nearest sampling (`#91`) and adds low-overhead `OSSignposter` frame & upload telemetry across `ZeroKitCore`, `ZeroKitMac`, and `ZeroKitIOS` (`#90`).
+- **Showcase, Stamp Studio & CI Stability:**
+  - Optimized 3D AR extrusion GPU path, added Stamp Studio over-hold bleed & calm cursor tilt, isolated ZeroKit and SwiftUI 5s Grid tests in split mode, fixed `ZeroKitTextFieldController` `textScale` double-scaling, fixed headless CI modal close-button tracking & SwiftPM module discovery, and established the mandatory blind Codex Astra PR merge gate.
+- **Clean-Cut API Changes (from `v2.0.1`):**
+  - Removed legacy switch-drag methods on `ControlStateStore` (`registerSwitchGeometry`, `clearSwitchGeometry`, `isDraggingSwitch`, `handleSwitchPointerDown`/`Drag`/`Up`) — replaced by `ToggleBehavior` (pass `ToggleBehavior.dragProgress` to draw calls or `resolveSwitchProgress`; `resolveLift` no longer lifts automatically during a drag).
+  - Changed `SliderBehavior.handlePointerUp(cancelled:)` return type from `Bool` to `InteractionResult` (the old `Bool` is equivalent to `result.isCancelled && result.valueChanged`; to detect a committed change, use `result.isCommitted && result.valueChanged`). Default `SliderBehavior.knobWidthPt` changed from `24` to `20`.
+  - `MacOSControls.drawSlider` (and the underlying `RenderContext` slider helper) now returns the exact 6 pt visual track rect rather than the enlarged hit rect — pass that rect to `SliderBehavior` and use its `hitPadding*` parameters for hit testing.
+  - `SelectionModel.MoveDirection` is now a typealias for `CollectionMoveDirection`, adding `.pageUp` and `.pageDown` cases.
+  - Made `ToggleBehavior.isPressed` setter `private(set)` (driven exclusively through `ToggleBehavior` pointer/key handlers).
+  - `ZeroKitIOSPageController`: a touch claimed by `handleTouchBegan` no longer also fires `handleTap` on release. Handle activation in `handleTouchEnded`, or return `true` from the new `claimedTouchAllowsTap(id:pointPt:)` for passive claims such as scroll arrest.
+  - `ZeroKitCanvasRepresentable` no longer changes the host window's opacity, background, or shadow by default. Pass `managesWindowAppearance: true` to restore the `v2.0.1` behavior (directly created `ZeroKitCanvasView`s are unchanged).
+
 ## [2.0.1] — 2026-12-30
 
 ZeroKit `v2.0.1` ships **Stamp Studio** (wet-ink + metallic/holo eki stamps with live MacBook lid-angle & iPhone gyro tilt sheen), atomic `Ink` + `zerokit lint` design guardrails, comprehensive macOS/iOS/Metal/CLI reliability hardening across **160** macOS tests + live iOS Simulator `ZeroKitIOSTests`, and cleaner single-view documentation.
