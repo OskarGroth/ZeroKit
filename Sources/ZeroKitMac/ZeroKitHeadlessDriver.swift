@@ -373,27 +373,17 @@ public final class ZeroKitHeadlessDriver {
 
     /// Runs a deterministic stdin/stdout NDJSON headless driver loop around a real `ZeroKitCanvasView`.
     ///
-    /// Protocol commands (one JSON object per line on `stdin`):
-    /// - `{"op":"init","widthPt":1180,"heightPt":760,"scale":2,"light":false,"shmPath":"...","bytesPerRow":9472}`
-    ///   (optional `"backdropShmPath"`, `"backdropWidthPx"`, `"backdropHeightPx"`, `"backdropBytesPerRow"` for live behind-window glass)
-    /// - `{"op":"waitMainRunLoop","seconds":0.5}`
-    /// - `{"op":"step","dt":0.0416667,"backdropOffsetX":0,"backdropOffsetY":0}`
-    /// - `{"op":"pointer","x":400,"y":300}` / `{"op":"pointer","id":"..."}` / `{"op":"pointer","clear":true}`
-    /// - `{"op":"click","x":400,"y":300,"count":1}` / `{"op":"click","id":"..."}`
-    /// - `{"op":"scroll","dx":0,"dy":-24,"phase":"changed","momentum":"none","precise":true}`
-    /// - `{"op":"key","key":"escape","modifiers":[]}`
-    /// - `{"op":"queryRegions"}`
-    /// - `{"op":"custom","name":"...","payload":{...}}`
-    /// - `{"op":"quit"}`
+    /// Reads commands on a dedicated background thread and executes each command asynchronously on
+    /// `@MainActor` so `NSApplication.shared.run()` stays continuously alive to pump `DispatchQueue.main`,
+    /// Swift Concurrency `@MainActor` tasks, Combine publishers, CoreData, and async image/media loaders.
     public static func runServer(
         makeCanvas: @escaping @MainActor (CGSize, MTLDevice) throws -> ZeroKitCanvasView,
         customAction: (@MainActor (String, [String: Any], ZeroKitHeadlessDriver) -> [String: Any])? = nil
-    ) -> Never {
-        // Redirect accidental stdout prints from app frameworks to stderr? Keep a dedicated dup of stdout for protocol replies!
+    ) {
         let protoFD = dup(STDOUT_FILENO)
         dup2(STDERR_FILENO, STDOUT_FILENO)
 
-        func sendReply(_ dict: [String: Any]) {
+        @Sendable func sendReply(_ dict: [String: Any]) {
             guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []) else { return }
             var line = data
             line.append(0x0A)
@@ -413,9 +403,12 @@ public final class ZeroKitHeadlessDriver {
             exit(1)
         }
 
-        var driver: ZeroKitHeadlessDriver?
-        var frameSHM: MappedUMABuffer?
-        var backdropSHM: MappedUMABuffer?
+        @MainActor final class ServerState {
+            var driver: ZeroKitHeadlessDriver?
+            var frameSHM: MappedUMABuffer?
+            var backdropSHM: MappedUMABuffer?
+        }
+        let state = ServerState()
 
         func parsePhase(_ str: String?) -> NSEvent.Phase {
             switch str?.lowercased() {
@@ -443,30 +436,11 @@ public final class ZeroKitHeadlessDriver {
             return mods
         }
 
-        // Read lines from stdin using FileHandle.standardInput asynchronously on a background reader thread
-        // while executing all commands deterministically on @MainActor.
-        let stdinFile = fdopen(STDIN_FILENO, "r")
-        guard stdinFile != nil else {
-            sendReply(["ok": false, "error": "Failed to open stdin"])
-            exit(1)
-        }
-
-        sendReply(["ok": true, "ready": true, "protocol": "zerokit-headless-driver-v1"])
-
-        var lineBuf: UnsafeMutablePointer<CChar>? = nil
-        var lineCap: Int = 0
-        while true {
-            let len = getline(&lineBuf, &lineCap, stdinFile)
-            if len <= 0 { break }
-            let rawStr = String(cString: lineBuf!).trimmingCharacters(in: .whitespacesAndNewlines)
-            if rawStr.isEmpty { continue }
-            guard let jsonData = rawStr.data(using: .utf8),
-                  let cmd = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any],
-                  let op = cmd["op"] as? String else {
-                sendReply(["ok": false, "error": "Invalid JSON command"])
-                continue
+        @MainActor func handleCommand(_ cmd: [String: Any]) async {
+            guard let op = cmd["op"] as? String else {
+                sendReply(["ok": false, "error": "Missing op"])
+                return
             }
-
             switch op {
             case "init":
                 let wPt = (cmd["widthPt"] as? NSNumber)?.doubleValue ?? 1180
@@ -479,13 +453,13 @@ public final class ZeroKitHeadlessDriver {
                 do {
                     let canvas = try makeCanvas(sizePt, device)
                     let drv = ZeroKitHeadlessDriver(canvas: canvas, sizePt: sizePt, scale: scale, isLightMode: light)
-                    driver = drv
+                    state.driver = drv
                     ZeroKitHeadlessDriver.current = drv
-                    frameSHM = nil
-                    backdropSHM = nil
+                    state.frameSHM = nil
+                    state.backdropSHM = nil
                     if let shmPath = cmd["shmPath"] as? String,
                        let bpr = (cmd["bytesPerRow"] as? NSNumber)?.intValue, bpr > 0 {
-                        frameSHM = MappedUMABuffer(
+                        state.frameSHM = MappedUMABuffer(
                             device: device,
                             path: shmPath,
                             widthPx: pxW,
@@ -493,9 +467,9 @@ public final class ZeroKitHeadlessDriver {
                             bytesPerRow: bpr,
                             createTexture: false
                         )
-                        if frameSHM == nil {
+                        if state.frameSHM == nil {
                             sendReply(["ok": false, "error": "Failed to map frame UMA shm at \(shmPath)"])
-                            continue
+                            return
                         }
                     }
                     if let bgPath = cmd["backdropShmPath"] as? String,
@@ -503,7 +477,7 @@ public final class ZeroKitHeadlessDriver {
                        let bgH = (cmd["backdropHeightPx"] as? NSNumber)?.intValue,
                        let bgBPR = (cmd["backdropBytesPerRow"] as? NSNumber)?.intValue,
                        bgW > 1, bgH > 1, bgBPR > 0 {
-                        backdropSHM = MappedUMABuffer(
+                        state.backdropSHM = MappedUMABuffer(
                             device: device,
                             path: bgPath,
                             widthPx: bgW,
@@ -512,20 +486,20 @@ public final class ZeroKitHeadlessDriver {
                             createTexture: true
                         )
                     }
-                    // Warm up one frame so CoreText/Metal caches & initial hitRegions are populated.
+                    try? await Task.sleep(nanoseconds: 25_000_000)
                     _ = drv.stepAndRender(
                         dt: 0,
-                        externalBackdrop: backdropSHM?.texture,
-                        destinationBuffer: frameSHM?.buffer,
-                        destinationBytesPerRow: frameSHM?.bytesPerRow ?? 0
+                        externalBackdrop: state.backdropSHM?.texture,
+                        destinationBuffer: state.frameSHM?.buffer,
+                        destinationBytesPerRow: state.frameSHM?.bytesPerRow ?? 0
                     )
                     sendReply([
                         "ok": true,
                         "widthPx": pxW,
                         "heightPx": pxH,
                         "scale": Double(scale),
-                        "hasSHM": frameSHM != nil,
-                        "hasBackdropSHM": backdropSHM?.texture != nil
+                        "hasSHM": state.frameSHM != nil,
+                        "hasBackdropSHM": state.backdropSHM?.texture != nil
                     ])
                 } catch {
                     sendReply(["ok": false, "error": "Canvas init failed: \(error)"])
@@ -533,33 +507,28 @@ public final class ZeroKitHeadlessDriver {
 
             case "waitMainRunLoop":
                 let seconds = max(0.0, min(30.0, (cmd["seconds"] as? NSNumber)?.doubleValue ?? 0.25))
-                let deadline = Date().addingTimeInterval(seconds)
-                while Date() < deadline {
-                    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.015))
-                }
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 sendReply(["ok": true, "waited": seconds])
 
             case "step":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
-                // Let any queued main-actor Combine/async UI updates settle before building the scene.
-                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.001))
                 let dt = Float((cmd["dt"] as? NSNumber)?.doubleValue ?? (1.0 / 24.0))
                 let bgOffX = Float((cmd["backdropOffsetX"] as? NSNumber)?.doubleValue ?? 0)
                 let bgOffY = Float((cmd["backdropOffsetY"] as? NSNumber)?.doubleValue ?? 0)
                 let bgScale = (cmd["backdropScale"] as? NSNumber).map { Float($0.doubleValue) }
                 guard let (_, st) = drv.stepAndRender(
                     dt: dt,
-                    externalBackdrop: backdropSHM?.texture,
+                    externalBackdrop: state.backdropSHM?.texture,
                     externalBackdropOffsetPx: SIMD2<Float>(bgOffX, bgOffY),
                     externalBackdropScale: bgScale,
-                    destinationBuffer: frameSHM?.buffer,
-                    destinationBytesPerRow: frameSHM?.bytesPerRow ?? 0
+                    destinationBuffer: state.frameSHM?.buffer,
+                    destinationBytesPerRow: state.frameSHM?.bytesPerRow ?? 0
                 ) else {
                     sendReply(["ok": false, "error": "Render failed"])
-                    continue
+                    return
                 }
                 var cursorDict: [String: Any] = ["kind": st.cursorKind]
                 if let cx = st.cursorX, let cy = st.cursorY {
@@ -579,9 +548,9 @@ public final class ZeroKitHeadlessDriver {
                 ])
 
             case "pointer":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 if (cmd["clear"] as? Bool) == true {
                     _ = drv.setPointer(nil)
@@ -604,9 +573,9 @@ public final class ZeroKitHeadlessDriver {
                 }
 
             case "click":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 let count = (cmd["count"] as? NSNumber)?.intValue ?? 1
                 let mods = parseModifiers(cmd["modifiers"] as? [String])
@@ -620,7 +589,7 @@ public final class ZeroKitHeadlessDriver {
                 }
                 if let p = pt {
                     let target = drv.click(at: p, clickCount: count, modifiers: mods)
-                    RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                    try? await Task.sleep(nanoseconds: 25_000_000)
                     sendReply([
                         "ok": true,
                         "x": Double(p.x),
@@ -632,9 +601,9 @@ public final class ZeroKitHeadlessDriver {
                 }
 
             case "scroll":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 let dx = Float((cmd["dx"] as? NSNumber)?.doubleValue ?? 0)
                 let dy = Float((cmd["dy"] as? NSNumber)?.doubleValue ?? 0)
@@ -646,9 +615,9 @@ public final class ZeroKitHeadlessDriver {
                 sendReply(["ok": true])
 
             case "key":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 let key = (cmd["key"] as? String) ?? ""
                 let mods = parseModifiers(cmd["modifiers"] as? [String])
@@ -656,21 +625,22 @@ public final class ZeroKitHeadlessDriver {
                 sendReply(["ok": true, "handled": handled])
 
             case "queryRegions":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 sendReply(["ok": true, "regions": drv.queryRegions()])
 
             case "custom":
-                guard let drv = driver else {
+                guard let drv = state.driver else {
                     sendReply(["ok": false, "error": "Not initialized"])
-                    continue
+                    return
                 }
                 let name = (cmd["name"] as? String) ?? ""
                 let payload = (cmd["payload"] as? [String: Any]) ?? [:]
                 if let customAction {
                     let res = customAction(name, payload, drv)
+                    try? await Task.sleep(nanoseconds: 50_000_000)
                     sendReply(res)
                 } else {
                     sendReply(["ok": false, "error": "No customAction handler registered"])
@@ -678,15 +648,43 @@ public final class ZeroKitHeadlessDriver {
 
             case "quit":
                 sendReply(["ok": true, "bye": true])
-                free(lineBuf)
                 exit(0)
 
             default:
                 sendReply(["ok": false, "error": "Unknown op: \(op)"])
             }
         }
-        free(lineBuf)
-        exit(0)
+
+        // Start non-blocking stdin reader thread so `NSApplication.shared.run()` stays alive on the main thread!
+        Thread.detachNewThread {
+            guard let stdinFile = fdopen(STDIN_FILENO, "r") else {
+                sendReply(["ok": false, "error": "Failed to open stdin"])
+                exit(1)
+            }
+            sendReply(["ok": true, "ready": true, "protocol": "zerokit-headless-driver-v1"])
+            var lineBuf: UnsafeMutablePointer<CChar>? = nil
+            var lineCap: Int = 0
+            while true {
+                let len = getline(&lineBuf, &lineCap, stdinFile)
+                if len <= 0 { break }
+                let rawStr = String(cString: lineBuf!).trimmingCharacters(in: .whitespacesAndNewlines)
+                if rawStr.isEmpty { continue }
+                guard let jsonData = rawStr.data(using: .utf8),
+                      let cmd = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
+                    sendReply(["ok": false, "error": "Invalid JSON command"])
+                    continue
+                }
+                let sem = DispatchSemaphore(value: 0)
+                nonisolated(unsafe) let boxedCmd = cmd
+                Task { @MainActor in
+                    await handleCommand(boxedCmd)
+                    sem.signal()
+                }
+                sem.wait()
+            }
+            free(lineBuf)
+            exit(0)
+        }
     }
 }
 #endif
