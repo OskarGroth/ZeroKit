@@ -42,3 +42,9 @@ Use this file only when the ZeroKit repository is not cloned locally. When ZeroK
 - Guard `range.location != NSNotFound && range.location >= 0` before any `range.location + range.length` arithmetic.
 - Always return a clamped valid `NSRange(location: ..., length: ...)` from `selectedRange()` — returning `NSNotFound` breaks CJK IME candidate positioning.
 - Cancel IME composition on Escape with `setMarkedText("", selectedRangeRelative: 0..<0)` so pre-composition text is restored intact.
+
+## 6. Host Composition (One Unified Canvas vs. Mixing AppKit/UIKit)
+- Own each window or surface in **one unified `ZeroKitCanvasView` (macOS) / `ZeroKitIOSCanvasView` (iOS)** — avoid stacking transparent ZeroKit overlays over `NSView` / `UIView` / `CALayer` / `AVPlayerLayer` hierarchies or bridging compositors via `CALayer.render(in:)` CPU readbacks. If a surface relies heavily on AppKit/UIKit↔ZeroKit bridges, migrate that surface cleanly to ZeroKit.
+- **Live video + Liquid Glass HUD:** Stream zero-copy `420v` NV12 frames via `VideoTextureProvider.attachExternal(slotKey:mediaID:player:item:)` + `ctx.addCard(..., videoFrame:)` in Pass 0, then draw Liquid Glass overlays in the same frame via `ctx.withSubCanvas` / `OverlayManager`.
+- **Cross-canvas or behind-window glass (macOS):** Use `ZeroKitBackdropShare` for ZeroKit-over-ZeroKit panels, and `ZeroKitBackdropBlurView` / `ZeroKitBehindWindowMode.material(_:)` when non-ZeroKit AppKit or desktop content sits underneath.
+- **Blurred media backdrops:** Live `CVMetalTextureCache` video textures have `mipmapLevelCount == 1`; use `ctx.aurora` + `TexturePool.Entry.ambientPrimary`/`ambientSecondary`, `ctx.addMaterial(...)`, or `CompositorRenderHooks.preGlass` / `ZeroKitShaderEffect` rather than single-pass mip blurs in card shaders.
