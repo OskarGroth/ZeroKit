@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 @_spi(ZeroKitGPU) import ZeroKitCore
+import ZeroKitUI
 #if os(macOS)
 import ZeroKitMac
 #endif

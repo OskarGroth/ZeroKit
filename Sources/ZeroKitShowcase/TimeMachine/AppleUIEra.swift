@@ -679,6 +679,7 @@ private final class AppleEraFrameState {
     var timeline: AppleUIEraTimeline
     var suspendDepth: Int = 0
     var excluded = EraExcludedSpans()
+    var postEmitApplied: Bool = false
 
     init(frameGeneration: UInt64, eraProgress: Float, timeline: AppleUIEraTimeline) {
         self.frameGeneration = frameGeneration
@@ -733,7 +734,8 @@ internal extension RenderContext {
         let hasStage3D = s3d.amount > 0.0001
 
         // 1. Purist post-emit Time Machine geometry morph (zero hooks in ZeroKitCore!)
-        if isHistorical, let state {
+        if isHistorical, let state, !state.postEmitApplied {
+            state.postEmitApplied = true
             let scale = max(1.0, self.scale)
             let invScale = 1.0 / scale
             let isLight = self.hostIsLightMode

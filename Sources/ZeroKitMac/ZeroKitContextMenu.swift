@@ -484,7 +484,7 @@ public final class ZeroKitContextMenuOverlay {
         transparentOverlayBackdrop: Bool
     ) {
         guard revealProgress > 0.01 else { return }
-        let isLight = ctx.palette.isLight
+        let isLight = ctx.isLightMode
         let isRTL = ctx.isRTL
         let scaleFactor = CGFloat(0.955 + 0.045 * revealProgress)
         let alpha = revealProgress

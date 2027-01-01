@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ZeroKitCore
 import simd
 
 // MARK: - Atomic Ink & Measured Label Ergonomics
@@ -32,6 +33,39 @@ public extension RenderContext {
             color: ink.color,
             opacity: opacity,
             maxWidthPt: maxWidthPt,
+            isRTL: isRTL,
+            clipPt: clipPt,
+            layer: layer,
+            vibrancy: ink.vibrancy,
+            applyTextScale: applyTextScale
+        )
+    }
+
+    /// Draws a single line using a `FontDescriptor` and an atomic `Ink` value.
+    @discardableResult
+    func drawText(
+        _ text: String,
+        xPt: Float,
+        yPt: Float,
+        font descriptor: FontDescriptor,
+        sizePt: CGFloat = 13,
+        trackingPt: Float = 0,
+        ink: Ink,
+        opacity: Float = 1.0,
+        isRTL: Bool? = nil,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil,
+        applyTextScale: Bool = true
+    ) -> Float {
+        drawText(
+            text,
+            xPt: xPt,
+            yPt: yPt,
+            font: descriptor,
+            sizePt: sizePt,
+            trackingPt: trackingPt,
+            color: ink.color,
+            opacity: opacity,
             isRTL: isRTL,
             clipPt: clipPt,
             layer: layer,

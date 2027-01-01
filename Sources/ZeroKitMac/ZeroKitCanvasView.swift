@@ -703,7 +703,7 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         let textScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
         let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
         let tempCtx = RenderContext(atlas: compositor.atlas)
-        tempCtx.theme = renderContext.theme
+        tempCtx.copyExtensionStorage(from: renderContext)
         tempCtx.followSystemAccent = followSystemAccent
         tempCtx.beginFrame(
             viewportPt: bounds.size,

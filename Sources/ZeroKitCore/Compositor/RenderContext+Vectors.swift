@@ -73,7 +73,7 @@ extension RenderContext {
             fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(Float(p0.x) * scale, Float(p0.y) * scale, Float(p1.x) * scale, Float(p1.y) * scale),
             params3: SIMD4<Float>(halfWPx, dashLenPx, dashGapPx, dashPhasePx),
             params4: SIMD4<Float>(0.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, 0.0)
@@ -176,7 +176,7 @@ extension RenderContext {
             fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: .zero,
             params0: SIMD4<Float>(halfWPx, 0, 11.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(sx0, sy0, sx1, sy1),
             params3: SIMD4<Float>(sx2, sy2, sx3, sy3),
             params4: SIMD4<Float>(4.0, 0.0, glowPx, 0.0)
@@ -222,7 +222,7 @@ extension RenderContext {
             fillColorBottom: endColor ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: .zero,
             params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(Float(cx) * scale, Float(cy) * scale, radiusPt * scale, widthPt * 0.5 * scale),
             params3: SIMD4<Float>(startAngleRad, sweepAngleRad, dashLenPx, dashGapPx),
             params4: SIMD4<Float>(1.0, cap == .butt ? 1.0 : 0.0, glowRadiusPt * scale, dashPhasePx)
@@ -275,7 +275,7 @@ extension RenderContext {
             fillColorBottom: fillBottom ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: border,
             params0: SIMD4<Float>(0, 0, 11.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 0, time, scale),
             params2: SIMD4<Float>(x0, y0, x1, y1),
             params3: SIMD4<Float>(x2, y2, max(0, borderWidthPt) * scale, Float(internalEdgeMask)),
             params4: SIMD4<Float>(3.0, 0, 0, 0)
@@ -374,7 +374,7 @@ extension RenderContext {
         let basePx = Float(baselineYPt + oy) * scale
         let targetLayer = resolvedLayer(layer, defaultLayer: .baseChrome)
         let clipPx = toClipPx(clipPt)
-        let lightF: Float = palette.isLight ? 1.0 : 0.0
+        let lightF: Float = isLightMode ? 1.0 : 0.0
         for i in 0..<(pointsPt.count - 1) {
             let a = pointsPt[i]
             let b = pointsPt[i + 1]

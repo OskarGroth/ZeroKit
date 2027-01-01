@@ -176,7 +176,7 @@ extension ZeroKitCanvasView {
         compositor.atlas.beginFrame(now: now)
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let tempCtx = RenderContext(atlas: compositor.atlas)
-        tempCtx.theme = renderContext.theme
+        tempCtx.copyExtensionStorage(from: renderContext)
         populateRenderContext(
             tempCtx,
             controller: ctrl,

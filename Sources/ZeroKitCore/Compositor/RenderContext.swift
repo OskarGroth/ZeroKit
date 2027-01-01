@@ -32,6 +32,16 @@ public final class RenderContext {
     public var activeModalMinZOrder: Int? = nil
     /// Global macOS Liquid Glass opacity / tint amount (`NSGlassTintAmount`, `0.0` = Clear, `0.5` = Default, `1.0` = Max Tinted).
     public var glassTintAmount: Float = 0.5
+    /// Resolved scene surface polarity (`true` = Light Mode, `false` = Dark Mode).
+    /// Initialized from `beginFrame(isLightMode:)` and updated automatically by `ZeroKitUI`'s `Theme` / `paletteOverride`.
+    public var isLightMode: Bool = false
+    /// Updates both `isLightMode` and (when behind-window luminance is absent) `adaptiveGlassIsLight`.
+    public func syncResolvedSurfacePolarity(_ isLight: Bool) {
+        self.isLightMode = isLight
+        if behindWindowLuma == nil && !hasExplicitAdaptiveGlassPolarity {
+            self.adaptiveGlassIsLight = isLight
+        }
+    }
     /// Semantic ID of the control currently pressed with the pointer inside its bounds (set by host view).
     public var pressedElementID: String? = nil
     /// Type-safe per-context extension storage allowing higher-level modules (`ZeroKitUI`, Showcase, apps)
@@ -40,104 +50,17 @@ public final class RenderContext {
     /// Copies all `extensionStorage` entries from `other` into this context (useful for headless/offscreen snapshot contexts).
     public func copyExtensionStorage(from other: RenderContext) {
         self.extensionStorage = other.extensionStorage
+        self.beginFrameHooks = other.beginFrameHooks
     }
-    /// Optional per-frame palette override (set by higher-level styling/era layers; cleared on `beginFrame`).
-    public var paletteOverride: ColorPalette? = nil {
-        didSet { refreshResolvedPalette(updateBackdropAndClear: false) }
+    private var beginFrameHooks: [(RenderContext) -> Void] = []
+    /// Registers a persistent per-context callback invoked at the end of every `beginFrame(...)`.
+    public func registerBeginFrameHook(_ hook: @escaping (RenderContext) -> Void) {
+        beginFrameHooks.append(hook)
     }
-    /// Optional per-frame text selection style resolver (cleared on `beginFrame`).
-    public var textSelectionStyleOverride: ((ColorPalette, Bool, Bool) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool))? = nil
     private var preFinishHooks: [(RenderContext) -> Void] = []
     /// Registers a per-frame callback invoked at the start of `finishScene()` (cleared automatically on `beginFrame`).
     public func registerPreFinishHook(_ hook: @escaping (RenderContext) -> Void) {
         preFinishHooks.append(hook)
-    }
-    /// When `true`, `finishScene()` automatically renders a macOS/iOS-calibrated keyboard focus ring on
-    /// `defaultFocusRingLayer` around every focused, enabled, interactive `HitRegion` (unless `suppressDefaultFocusRing == true`).
-    /// Reset to `false` at the start of every frame so controllers opt in explicitly without boilerplate.
-    public var drawsDefaultFocusRing: Bool = false
-    /// Optional color override for `drawsDefaultFocusRing` and `drawFocusRing(...)` (`nil` = live system accent).
-    public var focusRingColor: SIMD4<Float>? = nil
-    /// Render layer used by the automatic focus-ring pass (defaults to `.overlay`).
-    public var defaultFocusRingLayer: RenderLayer = .overlay
-    public private(set) var palette: ColorPalette = .resolved(isLight: false)
-
-    /// Live semantic system accent color (respects macOS/iOS System Accent, Key Window state, and active `Theme`).
-    @inline(__always)
-    public var accentColor: SIMD4<Float> { palette.accent }
-
-    /// Live semantic primary text color (respects Dark/Light mode, Increase Contrast, and active `Theme`).
-    @inline(__always)
-    public var primaryTextColor: SIMD4<Float> { palette.textPrimary }
-
-    /// Live semantic secondary text color.
-    @inline(__always)
-    public var secondaryTextColor: SIMD4<Float> { palette.textSecondary }
-
-    /// Live semantic muted/tertiary text color.
-    @inline(__always)
-    public var mutedTextColor: SIMD4<Float> { palette.textMuted }
-
-    /// Resolved keyboard focus ring color (`focusRingColor` override or live system accent).
-    @inline(__always)
-    public var defaultFocusRingColor: SIMD4<Float> {
-        focusRingColor ?? SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, palette.isLight ? 0.85 : 0.92)
-    }
-
-    /// Resolves an atomic foreground `Ink` (color + vibrancy paired inseparably) for `role` over `surface`.
-    /// Automatically honors `palette.isLight`, `adaptiveGlassIsLight`, `reduceTransparency`, and `increaseContrast`.
-    @inline(__always)
-    public func ink(_ role: InkRole = .primary, on surface: InkSurface = .palette) -> Ink {
-        switch surface {
-        case .palette:
-            switch role {
-            case .primary: return .solid(palette.textPrimary)
-            case .secondary: return .solid(palette.textSecondary)
-            case .muted: return .solid(palette.textMuted)
-            case .accent: return .solid(palette.accent)
-            case .good: return .solid(palette.good)
-            case .warn: return .solid(palette.warn)
-            case .danger: return .solid(palette.danger)
-            }
-        case .glass:
-            if reduceTransparency {
-                return ink(role, on: .palette)
-            }
-            switch role {
-            case .primary: return .glassPrimary(isLight: palette.isLight)
-            case .secondary, .muted: return .glassSecondary(isLight: palette.isLight)
-            case .accent: return .solid(palette.accent)
-            case .good: return .solid(palette.good)
-            case .warn: return .solid(palette.warn)
-            case .danger: return .solid(palette.danger)
-            }
-        case .adaptiveGlass:
-            if reduceTransparency {
-                return ink(role, on: .palette)
-            }
-            switch role {
-            case .primary: return .glassPrimary(isLight: adaptiveGlassIsLight)
-            case .secondary, .muted: return .glassSecondary(isLight: adaptiveGlassIsLight)
-            case .accent: return .solid(palette.accent)
-            case .good: return .solid(palette.good)
-            case .warn: return .solid(palette.warn)
-            case .danger: return .solid(palette.danger)
-            }
-        case .filled(let bg):
-            return .solid(Theme.filledForeground(on: bg, increaseContrast: increaseContrast))
-        }
-    }
-
-    /// Convenience shorthand for `ctx.ink(role, on: .glass)`.
-    @inline(__always)
-    public func glassInk(_ role: InkRole = .primary) -> Ink {
-        ink(role, on: .glass)
-    }
-
-    /// Convenience shorthand for `ctx.ink(role, on: .adaptiveGlass)`.
-    @inline(__always)
-    public func adaptiveGlassInk(_ role: InkRole = .primary) -> Ink {
-        ink(role, on: .adaptiveGlass)
     }
 
     /// Smooth `[0...1]` mid-tone danger-zone boost derived from `behindWindowLuma` (`0` near pure black/white,
@@ -158,53 +81,11 @@ public final class RenderContext {
         lightTint: SIMD4<Float> = SIMD4<Float>(0.96, 0.97, 0.99, 0.28),
         midtoneAlphaBoost: Float = 0.12
     ) -> SIMD4<Float> {
-        let t = behindWindowLuma ?? (palette.isLight ? 0.85 : 0.15)
+        let t = behindWindowLuma ?? (isLightMode ? 0.85 : 0.15)
         var out = OKLab.lerpRGBA(darkTint, lightTint, t: t)
         let boost = (midtoneAlphaBoost.isFinite ? max(0, min(0.5, midtoneAlphaBoost)) : 0) * adaptiveMidtoneContrastBoost
         out.w = min(0.95, out.w + boost)
         return out
-    }
-    /// Active composable design token theme (defaults to `.apple` — macOS 26 / iOS 26 calibrated Liquid Glass).
-    /// Setting `ctx.theme` inside `buildScene(...)` refreshes `palette`, `backdrop.baseColor`, and `clearColor`
-    /// immediately for the active frame.
-    public var theme: Theme = .apple {
-        didSet {
-            if theme != oldValue {
-                refreshResolvedPalette(updateBackdropAndClear: true)
-            }
-        }
-    }
-
-    /// Scales `basePt` corner radius by `theme.radiusScale` (for consistent shadcn-style radius theming).
-    @inline(__always)
-    public func themeRadius(_ basePt: Float) -> Float {
-        theme.radius(basePt)
-    }
-
-    /// Scales a nominal Liquid Glass strength by `theme.glassStrength`, clamped to `[0, 2]`.
-    @inline(__always)
-    public func themeGlassStrength(_ base: Float = 1.0) -> Float {
-        guard base.isFinite, base > 0 else { return 0 }
-        return max(0, min(2.0, base * theme.glassStrength))
-    }
-
-    /// Temporarily applies `temporaryTheme` for enclosed draw calls (e.g., live theme swatch previews)
-    /// without permanently altering the frame's `theme`, `palette`, `backdrop`, or `clearColor`.
-    public func withTheme(_ temporaryTheme: Theme, _ body: () -> Void) {
-        let prevTheme = self.theme
-        let prevPalette = self.palette
-        let prevBackdrop = self.backdrop
-        let prevClear = self.clearColor
-        self.theme = temporaryTheme
-        self.backdrop = prevBackdrop
-        self.clearColor = prevClear
-        defer {
-            self.theme = prevTheme
-            self.palette = prevPalette
-            self.backdrop = prevBackdrop
-            self.clearColor = prevClear
-        }
-        body()
     }
 
     /// Current active layer for calls that omit an explicit `layer:` override.
@@ -410,7 +291,7 @@ public final class RenderContext {
         didConfigureScrollEdgeEffect = true
         let clamped = max(0, min(1, intensity))
         guard clamped > 0.002 else { return }
-        let effectiveLight = isLightModeOverride ?? palette.isLight
+        let effectiveLight = isLightModeOverride ?? isLightMode
         // Calibrated to live macOS 27.2 `NSScrollPocket` (`66pt` total height on a `52pt` unified toolbar,
         // `ThinFilmBackgroundReplay` opacity `0.50`, crisp ~14-16pt fade below the toolbar).
         let defaultTint = effectiveLight
@@ -534,8 +415,7 @@ public final class RenderContext {
         self.activeModalMinZOrder = nil
         self.glassTintAmount = max(0.0, min(1.0, glassTintAmount))
         self.systemAccentColor = systemAccentColor
-        self.paletteOverride = nil
-        self.textSelectionStyleOverride = nil
+        self.isLightMode = isLightMode
         self.preFinishHooks.removeAll(keepingCapacity: true)
         self.shaderExtensionUniforms.removeAll(keepingCapacity: true)
         self.layerShaderExtensionUniforms.removeAll(keepingCapacity: true)
@@ -561,15 +441,8 @@ public final class RenderContext {
         self.requiresOffscreenSceneTexture = false
         self.userPayload = nil
         self.retainedFrameRefs.removeAll(keepingCapacity: true)
-        let resolvedPalette = theme.resolvePalette(
-            isLight: hostIsLightMode,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
-        let shouldApplySysAccent = theme.respectsSystemAccent
-        self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: resolvedPalette) : resolvedPalette
         if clampedLuma == nil && !hasExplicitAdaptiveGlassPolarity {
-            self.adaptiveGlassIsLight = self.palette.isLight
+            self.adaptiveGlassIsLight = isLightMode
         }
 
         for i in 0..<layerUI.count {
@@ -611,25 +484,28 @@ public final class RenderContext {
         self.time = time
         self.frameGeneration &+= 1
         backdropAuxParams = .zero
+        let defaultCanvasBg = isLightMode
+            ? SIMD4<Float>(0.961, 0.961, 0.969, 1.0)
+            : SIMD4<Float>(0.118, 0.118, 0.122, 1.0)
         backdrop = BackdropConfig(
             style: .contours,
             intensity: 1.0,
-            baseColor: palette.canvasBg,
-            accentA: palette.isLight
+            baseColor: defaultCanvasBg,
+            accentA: isLightMode
                 ? SIMD4<Float>(0.84, 0.89, 0.96, 1.0)
                 : SIMD4<Float>(0.10, 0.22, 0.38, 1.0),
-            accentB: palette.isLight
+            accentB: isLightMode
                 ? SIMD4<Float>(0.90, 0.90, 0.92, 1.0)
                 : SIMD4<Float>(0.16, 0.17, 0.20, 1.0)
         )
-        clearColor = palette.canvasBg
-        drawsDefaultFocusRing = false
-        focusRingColor = nil
-        defaultFocusRingLayer = .overlay
+        clearColor = defaultCanvasBg
         activeClipPt = nil
         activeOpacity = 1.0
         attributedLinkCounter = 0
         isAnimating = false
+        for hook in beginFrameHooks {
+            hook(self)
+        }
     }
 
     /// Temporarily switches `activeLayer` for enclosed draw calls that do not specify an explicit `layer:`.
@@ -1016,52 +892,6 @@ public final class RenderContext {
         }
     }
 
-    /// Builds a focus-ring `UIInstanceGPU` for `rectPt` without mutating `RenderContext` (used by both `drawFocusRing` and idempotent `finishScene()`).
-    private func makeFocusRingInstance(
-        around rectPt: CGRect,
-        cornerRadiusPt: Float?,
-        color: SIMD4<Float>?,
-        clipPt: CGRect?,
-        applySubCanvasOffset: Bool
-    ) -> UIInstanceGPU? {
-        guard rectPt.width.isFinite, rectPt.height.isFinite, rectPt.width > 1, rectPt.height > 1 else { return nil }
-        let maxR = Float(min(rectPt.width, rectPt.height)) * 0.5
-        let rawBase = cornerRadiusPt ?? min(maxR, themeRadius(8))
-        let baseR = min(maxR, max(0, rawBase.isFinite ? rawBase : 0))
-        let ringColor = color ?? defaultFocusRingColor
-        let expanded = rectPt.insetBy(dx: -2.5, dy: -2.5)
-        let effRect = applySubCanvasOffset ? expanded : expanded.offsetBy(dx: -subCanvasOffsetPt.x, dy: -subCanvasOffsetPt.y)
-        let effClip = applySubCanvasOffset ? clipPt : clipPt.map { $0.isNull || $0.isEmpty ? $0 : $0.offsetBy(dx: -subCanvasOffsetPt.x, dy: -subCanvasOffsetPt.y) }
-        return UIInstanceGPU(
-            rect: toPx(effRect),
-            clipRect: toClipPx(effClip),
-            fillColor: .zero,
-            fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
-            borderColor: ringColor,
-            params0: SIMD4<Float>((baseR + 2.5) * scale, 2.5 * scale, 0.0, 1.0),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 0.0, time, scale),
-            params2: SIMD4<Float>(1.0, 0.0, 0.0, 1.0)
-        )
-    }
-
-    /// Emits a calibrated continuous-corner keyboard focus ring outside `rectPt`.
-    public func drawFocusRing(
-        around rectPt: CGRect,
-        cornerRadiusPt: Float? = nil,
-        color: SIMD4<Float>? = nil,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil
-    ) {
-        guard let inst = makeFocusRingInstance(
-            around: rectPt,
-            cornerRadiusPt: cornerRadiusPt,
-            color: color,
-            clipPt: clipPt,
-            applySubCanvasOffset: true
-        ) else { return }
-        appendUI(inst, layer: resolvedLayer(layer, defaultLayer: defaultFocusRingLayer))
-    }
-
     /// Convenience wrapper over `setScrollEdgePocket` with Apple's smoothstep engagement ramp over `rampDistancePt`.
     /// Set `floatingSidebar: true` on macOS 26 Tahoe floating-sidebar windows so the pocket spans edge-to-edge
     /// cleanly behind the inset floating sidebar without a vertical seam unless `leadingInsetPt` is passed explicitly.
@@ -1099,73 +929,6 @@ public final class RenderContext {
         )
     }
 
-    private func applySystemAccentIfNeeded(to base: ColorPalette) -> ColorPalette {
-        guard followSystemAccent, let sysAcc = systemAccentColor else { return base }
-        var out = base
-        let finalAccent: SIMD4<Float>
-        if isWindowKey {
-            finalAccent = sysAcc
-        } else {
-            let luma = 0.2126 * sysAcc.x + 0.7152 * sysAcc.y + 0.0722 * sysAcc.z
-            let g = max(0.32, min(0.62, luma))
-            finalAccent = SIMD4<Float>(g, g, g + 0.02, sysAcc.w)
-        }
-        out.accent = finalAccent
-        out.accentSoft = SIMD4<Float>(finalAccent.x, finalAccent.y, finalAccent.z, base.accentSoft.w)
-        return out
-    }
-
-    private func refreshResolvedPalette(updateBackdropAndClear: Bool) {
-        if let override = paletteOverride {
-            self.palette = override
-        } else {
-            let base = theme.resolvePalette(
-                isLight: hostIsLightMode,
-                reduceTransparency: reduceTransparency,
-                increaseContrast: increaseContrast
-            )
-            self.palette = theme.respectsSystemAccent ? applySystemAccentIfNeeded(to: base) : base
-        }
-        if behindWindowLuma == nil && !hasExplicitAdaptiveGlassPolarity {
-            self.adaptiveGlassIsLight = self.palette.isLight
-        }
-        if updateBackdropAndClear {
-            backdrop.baseColor = palette.canvasBg
-            if paletteOverride == nil, theme.accentOverride != nil {
-                let acc = palette.accent
-                let bg = palette.canvasBg
-                if palette.isLight {
-                    backdrop.accentA = SIMD4<Float>(
-                        bg.x * 0.74 + acc.x * 0.26,
-                        bg.y * 0.74 + acc.y * 0.26,
-                        bg.z * 0.74 + acc.z * 0.26,
-                        1.0
-                    )
-                    backdrop.accentB = SIMD4<Float>(
-                        bg.x * 0.86 + acc.x * 0.14,
-                        bg.y * 0.86 + acc.y * 0.14,
-                        bg.z * 0.86 + acc.z * 0.14,
-                        1.0
-                    )
-                } else {
-                    backdrop.accentA = SIMD4<Float>(
-                        bg.x * 0.62 + acc.x * 0.38,
-                        bg.y * 0.62 + acc.y * 0.38,
-                        bg.z * 0.62 + acc.z * 0.38,
-                        1.0
-                    )
-                    backdrop.accentB = SIMD4<Float>(
-                        bg.x * 0.80 + acc.x * 0.20,
-                        bg.y * 0.80 + acc.y * 0.20,
-                        bg.z * 0.80 + acc.z * 0.20,
-                        1.0
-                    )
-                }
-            }
-            clearColor = palette.canvasBg
-        }
-    }
-
     /// Snapshots current emitted instance counts across all layers (useful for post-emit custom passes).
     @_spi(ZeroKitGPU) public func pendingGeometryCounts() -> (ui: [Int], quads: [Int], glyphs: [[Int]], vl: [[Int]], vd: [[Int]]) {
         (
@@ -1190,14 +953,6 @@ public final class RenderContext {
         body(&layerUI, &layerQuads, &layerGlyphs, &layerVibrantLighterGlyphs, &layerVibrantDarkerGlyphs)
     }
 
-    /// Resolves text selection highlight styling.
-    public func textSelectionStyle(isOverlay: Bool = false) -> (fill: SIMD4<Float>, radiusPt: Float, invertSelectedText: Bool) {
-        if let provider = textSelectionStyleOverride {
-            return provider(palette, hostIsLightMode, isOverlay)
-        }
-        return (SIMD4<Float>(palette.accent.x, palette.accent.y, palette.accent.z, palette.isLight ? 0.24 : 0.34), 3.0, false)
-    }
-
     /// Optional host callback invoked immediately before `finishScene()` finalizes the immutable `RenderScene`.
     public var onBeforeFinishScene: ((RenderContext) -> Void)?
 
@@ -1213,31 +968,8 @@ public final class RenderContext {
             hook(self)
         }
         onBeforeFinishScene?(self)
-        var outLayerUI = layerUI
-        var outLayerUIVibrancy = layerUIVibrancy
-        if drawsDefaultFocusRing {
-            let minModalZ = activeModalMinZOrder
-            for r in hitRegions where r.isFocused && r.isEnabled && r.isInteractive && !r.suppressDefaultFocusRing && r.bodyScale > 0.001 {
-                if let minModalZ, r.zOrder < minModalZ { continue }
-                let targetRect = (abs(r.bodyAngleRad) > 1e-5 || abs(r.bodyScale - 1.0) > 1e-4 || r.localClipRectPt != nil) ? r.screenBoundingRectPt : r.rectPt
-                guard targetRect.width > 1 && targetRect.height > 1 else { continue }
-                if let clip = r.clipRectPt {
-                    let visible = targetRect.intersection(clip)
-                    if visible.isNull || visible.width <= 1 || visible.height <= 1 { continue }
-                }
-                if let inst = makeFocusRingInstance(
-                    around: targetRect,
-                    cornerRadiusPt: r.focusRingCornerRadiusPt,
-                    color: focusRingColor,
-                    clipPt: r.clipRectPt,
-                    applySubCanvasOffset: false
-                ) {
-                    let layerIdx = (r.focusRingLayer ?? defaultFocusRingLayer).rawValue
-                    outLayerUI[layerIdx].append(inst)
-                    outLayerUIVibrancy[layerIdx].append(.none)
-                }
-            }
-        }
+        let outLayerUI = layerUI
+        let outLayerUIVibrancy = layerUIVibrancy
         var outLayerOrderedGroups = layerOrderedGroups
         for l in 0..<outLayerUI.count where layerHasOrderedGroups[l] {
             if let trailing = makeOrderedSlice(
@@ -1302,7 +1034,7 @@ public final class RenderContext {
         var backdropGPU = BackdropUniformsGPU()
         backdropGPU.resolution = SIMD2<Float>(Float(viewportPt.width) * scale, Float(viewportPt.height) * scale)
         backdropGPU.time = time
-        backdropGPU.lightMode = palette.isLight ? 1.0 : 0.0
+        backdropGPU.lightMode = isLightMode ? 1.0 : 0.0
         backdropGPU.style = backdrop.style.rawValue
         backdropGPU.intensity = backdrop.intensity
         backdropGPU.pad0 = backdropAuxParams.x
@@ -1313,7 +1045,7 @@ public final class RenderContext {
         return RenderScene(
             viewportPt: viewportPt,
             scale: scale,
-            isLightMode: palette.isLight,
+            isLightMode: isLightMode,
             hostIsLightMode: hostIsLightMode,
             shaderExtensionUniforms: shaderExtensionUniforms,
             layerShaderExtensionUniforms: layerShaderExtensionUniforms,
@@ -1405,8 +1137,8 @@ public final class RenderContext {
         } else {
             effectiveClip = region.clipRectPt
         }
-        let capturedFocusLayer: RenderLayer? = region.focusRingLayer.map { resolvedLayer($0, defaultLayer: defaultFocusRingLayer) }
-            ?? (subCanvasRemapToShell ? resolvedLayer(defaultFocusRingLayer, defaultLayer: defaultFocusRingLayer) : nil)
+        let capturedFocusLayer: RenderLayer? = region.focusRingLayer.map { resolvedLayer($0, defaultLayer: .overlay) }
+            ?? (subCanvasRemapToShell ? resolvedLayer(.overlay, defaultLayer: .overlay) : nil)
         let suppressRing = region.suppressDefaultFocusRing || activeOpacity <= 0.002
         let resolvedRegion: HitRegion
         if subCanvasOffsetPt == .zero && subCanvasZOrderOffset == 0 && subCanvasActionPrefix == nil && capturedFocusLayer == region.focusRingLayer && effectiveClip == region.clipRectPt && suppressRing == region.suppressDefaultFocusRing {
@@ -1548,24 +1280,15 @@ public final class RenderContext {
 
     // MARK: - Primitives: Solid, Gradient, Liquid Glass, Analytical Shadow
 
-    /// Temporarily overrides `increaseContrast` & `reduceTransparency` (and resolved `palette`) for a scoped sub-pass.
+    /// Temporarily overrides `increaseContrast` & `reduceTransparency` for a scoped sub-pass.
     public func withAccessibilityOverrides(increaseContrast: Bool, reduceTransparency: Bool, _ body: () -> Void) {
         let prevC = self.increaseContrast
         let prevT = self.reduceTransparency
-        let prevP = self.palette
         self.increaseContrast = increaseContrast
         self.reduceTransparency = reduceTransparency
-        let basePalette = paletteOverride ?? theme.resolvePalette(
-            isLight: hostIsLightMode,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
-        let shouldApplySysAccent = (paletteOverride == nil && theme.respectsSystemAccent)
-        self.palette = shouldApplySysAccent ? applySystemAccentIfNeeded(to: basePalette) : basePalette
         defer {
             self.increaseContrast = prevC
             self.reduceTransparency = prevT
-            self.palette = prevP
         }
         body()
     }
@@ -2106,7 +1829,7 @@ public final class RenderContext {
             fillColorBottom: fillBottom ?? SIMD4<Float>(0, 0, 0, -1),
             borderColor: border,
             params0: SIMD4<Float>(radiusPt * scale, borderWidthPt * scale, 0.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, gradientAxis, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, gradientAxis, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, materialTag, 0.0, materialStrength),
             params3: SIMD4<Float>(0, 0, 0, Float(vibrancy.rawValue))
         )
@@ -2126,7 +1849,7 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
-        let isLight = palette.isLight
+        let isLight = isLightMode
         if reduceTransparency {
             let opaqueFill = isLight
                 ? SIMD4<Float>(1.0, 1.0, 1.0, 0.96)
@@ -2171,8 +1894,11 @@ public final class RenderContext {
     ) {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
-        let defaultLight = palette.isLight
+        let defaultLight = isLightMode
         let effectiveLight = (lightModeOverride ?? (defaultLight ? 1.0 : 0.0)) > 0.5
+        let neutralBorderStrong = effectiveLight
+            ? SIMD4<Float>(0, 0, 0, increaseContrast ? 0.34 : 0.16)
+            : SIMD4<Float>(1, 1, 1, increaseContrast ? 0.34 : 0.16)
         if reduceTransparency {
             // System Reduce Transparency accessibility preference: crisp opaque surface + clear border
             let baseFill: SIMD4<Float> = effectiveLight
@@ -2188,13 +1914,15 @@ public final class RenderContext {
                     max(baseFill.w, a)
                 )
             } else {
-                resolvedFill = (effectiveLight == defaultLight) ? palette.surfaceElevated : baseFill
+                resolvedFill = effectiveLight
+                    ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                    : SIMD4<Float>(0.184, 0.184, 0.192, 1.0)
             }
             addRect(
                 rectPt,
                 radiusPt: radiusPt,
                 fill: resolvedFill,
-                border: border ?? palette.borderStrong,
+                border: border ?? neutralBorderStrong,
                 borderWidthPt: max(1.0, borderWidthPt),
                 opacity: opacity,
                 clipPt: clipPt,
@@ -2231,7 +1959,7 @@ public final class RenderContext {
             resolvedBorderColor = explicitBorder
             resolvedBorderWidthPt = borderWidthPt
         } else if increaseContrast {
-            resolvedBorderColor = palette.borderStrong
+            resolvedBorderColor = neutralBorderStrong
             resolvedBorderWidthPt = max(1.0, borderWidthPt)
         } else {
             // Pure macOS 27 Liquid Glass uses the analytical directional specular + outer dark bevel
@@ -2284,8 +2012,15 @@ public final class RenderContext {
         let targetLayer = resolvedPostBlurLayer(layer)
         let effRadius = radiusPt
 
+        let neutralBorder = isLightMode
+            ? SIMD4<Float>(0, 0, 0, increaseContrast ? 0.21 : 0.10)
+            : SIMD4<Float>(1, 1, 1, increaseContrast ? 0.21 : 0.10)
+        let neutralBorderStrong = isLightMode
+            ? SIMD4<Float>(0, 0, 0, increaseContrast ? 0.34 : 0.16)
+            : SIMD4<Float>(1, 1, 1, increaseContrast ? 0.34 : 0.16)
+
         if reduceTransparency {
-            let borderCol = increaseContrast ? palette.borderStrong : (material.innerRim.w > 0.01 ? material.innerRim : palette.border)
+            let borderCol = increaseContrast ? neutralBorderStrong : (material.innerRim.w > 0.01 ? material.innerRim : neutralBorder)
             let rt = material.reduceTransparencyFill
             let opaqueRT = SIMD4<Float>(rt.x, rt.y, rt.z, 1.0)
             addRect(
@@ -2303,7 +2038,7 @@ public final class RenderContext {
         }
 
         if respectsInactiveWindow && !isWindowKey {
-            let borderCol = increaseContrast ? palette.borderStrong : (material.outerRim.w > 0.01 ? material.outerRim : palette.border)
+            let borderCol = increaseContrast ? neutralBorderStrong : (material.outerRim.w > 0.01 ? material.outerRim : neutralBorder)
             addRect(
                 rectPt,
                 radiusPt: effRadius,
@@ -2332,7 +2067,7 @@ public final class RenderContext {
             params1: SIMD4<Float>(material.blurRadiusPt, material.saturation, material.brightness, scale),
             params2: SIMD4<Float>(material.refraction, material.noiseGrain, material.luminosityBlend.shaderValue, material.tintBlend.shaderValue),
             params3: material.outerRim,
-            params4: SIMD4<Float>(material.outerRimWidthPt, material.continuousCorners ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0, palette.isLight ? 1.0 : 0.0)
+            params4: SIMD4<Float>(material.outerRimWidthPt, material.continuousCorners ? 1.0 : 0.0, increaseContrast ? 1.0 : 0.0, isLightMode ? 1.0 : 0.0)
         )
         appendUI(inst, layer: targetLayer)
     }
@@ -2353,17 +2088,25 @@ public final class RenderContext {
         guard rectPt.width > 0.5, rectPt.height > 0.5, (opacity * activeOpacity) > 0.002 else { return }
         let targetLayer = resolvedPostBlurLayer(layer)
         let effRadius = radiusPt
+        let neutralBorder = isLightMode
+            ? SIMD4<Float>(0, 0, 0, increaseContrast ? 0.21 : 0.10)
+            : SIMD4<Float>(1, 1, 1, increaseContrast ? 0.21 : 0.10)
+        let neutralBorderStrong = isLightMode
+            ? SIMD4<Float>(0, 0, 0, increaseContrast ? 0.34 : 0.16)
+            : SIMD4<Float>(1, 1, 1, increaseContrast ? 0.34 : 0.16)
         if reduceTransparency || !isWindowKey {
             let baseFill: SIMD4<Float>
             switch variant {
             case .sidebarGlass:
-                baseFill = palette.isLight
+                baseFill = isLightMode
                     ? SIMD4<Float>(0.945, 0.948, 0.955, 0.98)
                     : SIMD4<Float>(0.155, 0.158, 0.170, 0.98)
             case .windowBackground, .underWindowBackground:
-                baseFill = palette.surface
+                baseFill = isLightMode
+                    ? SIMD4<Float>(1.0, 1.0, 1.0, 1.0)
+                    : SIMD4<Float>(0.149, 0.149, 0.157, 1.0)
             }
-            let resolvedBorder = increaseContrast ? palette.borderStrong : (border ?? palette.border)
+            let resolvedBorder = increaseContrast ? neutralBorderStrong : (border ?? neutralBorder)
             let resolvedBorderW = increaseContrast ? max(1.0, borderWidthPt) : max(0.5, borderWidthPt)
             addRect(
                 rectPt,
@@ -2381,7 +2124,7 @@ public final class RenderContext {
         let rectPx = toPx(rectPt)
         let clipPx = toClipPx(clipPt)
         guard appendClippedGlassBandPx(rectPx, clipPx: clipPx) else { return }
-        let resolvedBorder = border ?? (increaseContrast ? palette.borderStrong : .zero)
+        let resolvedBorder = border ?? (increaseContrast ? neutralBorderStrong : .zero)
         let resolvedBorderW = increaseContrast ? max(1.0, borderWidthPt) : borderWidthPt
         let inst = UIInstanceGPU(
             rect: rectPx,
@@ -2390,7 +2133,7 @@ public final class RenderContext {
             fillColorBottom: SIMD4<Float>(0, 0, 0, -1),
             borderColor: resolvedBorder,
             params0: SIMD4<Float>(effRadius * scale, resolvedBorderW * scale, 8.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, 1.0, time, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, 1.0, time, scale),
             params2: SIMD4<Float>(continuous ? 1.0 : 0.0, variant.rawValue, 1.0, 0)
         )
         appendUI(inst, layer: targetLayer)
@@ -2424,7 +2167,7 @@ public final class RenderContext {
             clipRect: toClipPx(clipPt),
             fillColor: color,
             params0: SIMD4<Float>(radiusPt * scale, 0, 3.0, opacity),
-            params1: SIMD4<Float>(palette.isLight ? 1.0 : 0.0, sigmaPt * scale, 0, scale),
+            params1: SIMD4<Float>(isLightMode ? 1.0 : 0.0, sigmaPt * scale, 0, scale),
             params2: SIMD4<Float>(padPt * scale, occluderOpaque ? 1.0 : 0.0, effectiveOccOffsetY * scale, 0)
         )
         appendUI(inst, layer: resolvedLayer(layer, defaultLayer: .baseChrome))
@@ -2989,39 +2732,6 @@ public final class RenderContext {
 
     /// Draws a single line using an arbitrary `FontDescriptor` (custom `.ttf`/`.otf` family,
     /// real SF Mono / New York / SF Pro Rounded, tabular numerals, or variable-font axes).
-    /// Draws text using a `FontDescriptor` and an atomic `Ink` value.
-    @discardableResult
-    public func drawText(
-        _ text: String,
-        xPt: Float,
-        yPt: Float,
-        font descriptor: FontDescriptor,
-        sizePt: CGFloat = 13,
-        trackingPt: Float = 0,
-        ink: Ink,
-        opacity: Float = 1.0,
-        isRTL: Bool? = nil,
-        clipPt: CGRect? = nil,
-        layer: RenderLayer? = nil,
-        applyTextScale: Bool = true
-    ) -> Float {
-        drawText(
-            text,
-            xPt: xPt,
-            yPt: yPt,
-            font: descriptor,
-            sizePt: sizePt,
-            trackingPt: trackingPt,
-            color: ink.color,
-            opacity: opacity,
-            isRTL: isRTL,
-            clipPt: clipPt,
-            layer: layer,
-            vibrancy: ink.vibrancy,
-            applyTextScale: applyTextScale
-        )
-    }
-
     @discardableResult
     public func drawText(
         _ text: String,
