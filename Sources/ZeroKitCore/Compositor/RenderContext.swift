@@ -207,6 +207,7 @@ public final class RenderContext {
         public let focalPx: Float
     }
     public private(set) var activeCardTransform: Card3DTransform? = nil
+    private var activeRigidBodyTransformDepth: Int = 0
     private var attributedLinkCounter: Int = 0
 
     public private(set) var time: Float = 0
@@ -520,6 +521,7 @@ public final class RenderContext {
         self.subCanvasRemapToShell = false
         self.subCanvasActionPrefix = nil
         self.activeCardTransform = nil
+        self.activeRigidBodyTransformDepth = 0
         self.aurora = AuroraBackgroundState()
         self.compositePromotedCardIntoBlurPyramid = false
         self.hasInFlightTextureLoads = false
@@ -1675,8 +1677,12 @@ public final class RenderContext {
             return (subCanvasOffsetPt == .zero) ? c : c.offsetBy(dx: subCanvasOffsetPt.x, dy: subCanvasOffsetPt.y)
         }
         activeClipPt = nil
+        activeRigidBodyTransformDepth += 1
         do {
-            defer { activeClipPt = outerClipPt }
+            defer {
+                activeRigidBodyTransformDepth -= 1
+                activeClipPt = outerClipPt
+            }
             body()
         }
 
@@ -2964,6 +2970,9 @@ public final class RenderContext {
 
     /// Draws a transparent RGBA icon sprite with crisp alpha, optional vertical flip,
     /// and optional nearest-neighbor sampling.
+    /// Outside 3D card/rigid-body transforms, when the destination backing-pixel size matches
+    /// `texture` 1:1 (within 0.75 px per axis), automatically center-snaps to whole backing pixels
+    /// at exact native dimensions and samples via nearest-neighbor for lossless Retina stroke crispness.
     public func addIconSprite(
         _ rectPt: CGRect,
         texture: MTLTexture,
@@ -2973,11 +2982,52 @@ public final class RenderContext {
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {
+        addIconSprite(
+            rectPt,
+            texture: texture,
+            opacity: opacity,
+            flipY: flipY,
+            nearestSampling: nearestSampling,
+            snapToPixels: true,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    /// Draws a transparent RGBA icon sprite with explicit control over automatic 1:1 backing-pixel
+    /// snapping (`snapToPixels: false` opts out for subpixel-animated translation outside `withRigidBody`).
+    public func addIconSprite(
+        _ rectPt: CGRect,
+        texture: MTLTexture,
+        opacity: Float = 1.0,
+        flipY: Bool = false,
+        nearestSampling: Bool = false,
+        snapToPixels: Bool,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
         let effOpacity = opacity * activeOpacity
         guard rectPt.width > 1, rectPt.height > 1, effOpacity > 0.002 else { return }
+        var pxRect = toPx(rectPt)
+        let texW = Float(texture.width)
+        let texH = Float(texture.height)
+        let isNative1To1 = snapToPixels
+            && activeCardTransform == nil
+            && activeRigidBodyTransformDepth == 0
+            && texture.width > 0
+            && texture.height > 0
+            && abs(pxRect.z - texW) < 0.75
+            && abs(pxRect.w - texH) < 0.75
+        if isNative1To1 {
+            pxRect.x = floorf(pxRect.x + (pxRect.z - texW) * 0.5 + 0.5)
+            pxRect.y = floorf(pxRect.y + (pxRect.w - texH) * 0.5 + 0.5)
+            pxRect.z = texW
+            pxRect.w = texH
+        }
+        let useNearest = nearestSampling || isNative1To1
         let uvRect = flipY ? SIMD4<Float>(0, 1, 1, 0) : SIMD4<Float>(0, 0, 1, 1)
         let inst = CardInstanceGPU(
-            rect: toPx(rectPt),
+            rect: pxRect,
             clipRect: toClipPx(clipPt),
             uvRect: uvRect,
             borderColor: .zero,
@@ -2985,7 +3035,7 @@ public final class RenderContext {
             params0: SIMD4<Float>(0, 0, 0, effOpacity),
             params1: SIMD4<Float>(0, 0, 1.0, 0),
             params2: SIMD4<Float>(4.0, 1.0, 0, time),
-            params3: SIMD4<Float>(0, 0, nearestSampling ? 1.0 : 0.0, scale),
+            params3: SIMD4<Float>(0, 0, useNearest ? 1.0 : 0.0, scale),
             params4: .zero
         )
         let cmd = CardDrawCommand(
