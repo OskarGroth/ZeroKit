@@ -2508,6 +2508,127 @@ public final class ZeroKitCanvasView: NSView, @preconcurrency NSTextInputClient,
         return result
     }
 
+    /// Headless full-scene GPU frame render for deterministic headless drivers (`ZeroKitHeadlessDriver`).
+    /// Updates `lastScene` and `sceneGeneration` so semantic hit-testing and pointer hover/click stay live,
+    /// renders purely on Metal GPU into an `MTLTexture` (and optionally GPU-blits directly into a caller-owned
+    /// Apple Silicon UMA `MTLBuffer` with zero CPU readback), and accepts an optional external behind-window
+    /// backdrop `MTLTexture` so Liquid Glass chrome refracts external content natively.
+    public func renderHeadlessFrame(
+        scaleOverride: Float? = nil,
+        timeOverride: Float? = nil,
+        pixelFormat: MTLPixelFormat = .bgra8Unorm,
+        externalBackdrop: MTLTexture? = nil,
+        externalBackdropOffsetPx: SIMD2<Float> = .zero,
+        externalBackdropScale: Float? = nil,
+        destinationBuffer: MTLBuffer? = nil,
+        destinationBytesPerRow: Int = 0,
+        waitUntilCompleted: Bool = true
+    ) -> (texture: MTLTexture, scene: RenderScene, gpuExecMs: Double)? {
+        guard let ctrl = controller, !isRenderingFrame, !compositor.isEncodingFrameGraph else { return nil }
+        isRenderingFrame = true
+        defer { isRenderingFrame = false }
+        let rawScale = scaleOverride ?? currentBackingScale()
+        guard rawScale.isFinite, rawScale > 0 else { return nil }
+        let scale = max(1.0, min(8.0, rawScale))
+        let size = bounds.width > 10 ? bounds.size : CGSize(width: 1280, height: 820)
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let rawPxW = (Float(size.width) * scale).rounded()
+        let rawPxH = (Float(size.height) * scale).rounded()
+        guard rawPxW.isFinite, rawPxH.isFinite, rawPxW >= 1, rawPxH >= 1, rawPxW <= 16384, rawPxH <= 16384 else { return nil }
+        let pxW = max(4, Int(rawPxW))
+        let pxH = max(4, Int(rawPxH))
+        guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
+
+        let now = CACurrentMediaTime()
+        _ = compositor.wakeFromIdleMemoryReclaim()
+        compositor.atlas.beginFrame(now: now)
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let topSafe = max(safeAreaInsets.top, ctrl.minimumTopSafeAreaPt)
+        let systemTextScale = Float(max(0.85, min(1.85, NSFont.preferredFont(forTextStyle: .body).pointSize / 13.0)))
+        let textScale = textScaleOverride.map { max(0.5, min(2.5, $0)) } ?? systemTextScale
+        let sysAccent: SIMD4<Float>? = followSystemAccent ? readSystemAccentColor() : nil
+        renderContext.followSystemAccent = followSystemAccent
+        renderContext.beginFrame(
+            viewportPt: size,
+            scale: scale,
+            isLightMode: isLightMode,
+            time: timeOverride ?? Float(now - startTime),
+            isRTL: isRTL,
+            leadingSafeAreaPt: effectiveLeadingSafeAreaPt,
+            trailingSafeAreaPt: effectiveTrailingSafeAreaPt,
+            topSafeAreaPt: topSafe,
+            isWindowKey: window?.isKeyWindow ?? true,
+            textScale: textScale,
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast,
+            reduceMotion: reduceMotion,
+            glassTintAmount: glassTintAmount,
+            behindWindowLuma: resolvedBehindWindowLumaState().luma,
+            adaptiveGlassIsLight: resolvedBehindWindowLumaState().isLight,
+            systemAccentColor: sysAccent,
+            pressedElementID: pressedElementID,
+            edrHeadroom: resolvedDisplayEDRHeadroom()
+        )
+        renderContext.activeModalMinZOrder = activeModalMinZOrder
+        if let extTex = externalBackdrop, extTex.width > 1, extTex.height > 1 {
+            renderContext.externalGlassBackdropTexture = extTex
+            renderContext.externalGlassBackdropSizePx = SIMD2<Float>(Float(extTex.width), Float(extTex.height))
+            renderContext.externalGlassBackdropOffsetPx = externalBackdropOffsetPx
+            renderContext.externalGlassBackdropScale = externalBackdropScale ?? scale
+        } else if let src = sharedBackdropSource,
+                  src !== sharedBackdropPublisher,
+                  let tex = src.texture,
+                  src.deviceRegistryID == compositor.device.registryID,
+                  src.validSizePx.x > 1, src.validSizePx.y > 1 {
+            renderContext.externalGlassBackdropTexture = tex
+            renderContext.externalGlassBackdropSizePx = src.validSizePx
+            renderContext.externalGlassBackdropOffsetPx = src.consumerOffsetPx(consumerFrameInWindowPt: convert(bounds, to: nil))
+            renderContext.externalGlassBackdropScale = src.scale
+        }
+        ctrl.buildScene(
+            ctx: renderContext,
+            viewportPt: size,
+            scale: scale,
+            isLightMode: isLightMode,
+            hoveredID: hoveredElementID,
+            focusedID: visibleFocusedElementID,
+            pointerPt: pointerPt
+        )
+        if !renderContext.didConfigureScrollEdgeEffect, let scrollY = ctrl.topScrollEdgeScrollOffsetY {
+            renderContext.configureTopScrollEdgeEffect(
+                scrollOffsetY: scrollY,
+                barHeightPt: ctrl.topScrollEdgeBarHeightPt
+            )
+        }
+        drawPureMetalOverlayScroller(into: renderContext, isLightMode: isLightMode, isRTL: isRTL)
+        if let menu = activeContextMenu {
+            menu.draw(
+                into: renderContext,
+                viewportPt: size,
+                transparentOverlayBackdrop: behindWindowMode == .transparentOverlay
+            )
+        }
+        let scene = renderContext.finishScene()
+        renderContext.releaseFrameResources()
+        lastScene = scene
+        sceneGeneration &+= 1
+        syncCaretBlinkTimer()
+        guard let encoded = compositor.encodeOffscreenTexture(
+            scene: scene,
+            widthPx: pxW,
+            heightPx: pxH,
+            pixelFormat: pixelFormat,
+            waitUntilCompleted: waitUntilCompleted,
+            isolateFromLiveCanvas: false,
+            destinationBuffer: destinationBuffer,
+            destinationBytesPerRow: destinationBytesPerRow,
+            reuseRenderTarget: true
+        ) else {
+            return nil
+        }
+        return (encoded.texture, scene, encoded.gpuExecMs)
+    }
+
     /// Testable helper to inject a synthesized scene for Accessibility / hit-test verification.
     public func installSceneForTesting(_ scene: RenderScene) {
         lastScene = scene

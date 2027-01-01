@@ -94,6 +94,7 @@ public final class Compositor {
     private var glassMipTex: MTLTexture?
     private var glassMipViews: [MTLTexture] = []
     private var cachedOffscreenDstTex: MTLTexture?
+    private var cachedDriverDstTex: MTLTexture?
     private var activeStaging: StagingLayout?
 
     public var hasAllocatedOffscreenTargets: Bool { sceneTex != nil || glassMipTex != nil }
@@ -118,6 +119,7 @@ public final class Compositor {
             + (depthTex?.allocatedSize ?? 0)
             + (glassMipTex?.allocatedSize ?? 0)
             + (cachedOffscreenDstTex?.allocatedSize ?? 0)
+            + (cachedDriverDstTex?.allocatedSize ?? 0)
     }
 
     public init(
@@ -183,6 +185,7 @@ public final class Compositor {
         glassMipTex = nil
         glassMipViews.removeAll(keepingCapacity: false)
         cachedOffscreenDstTex = nil
+        cachedDriverDstTex = nil
         bucketSizePx = (0, 0)
         activeOffscreenPx = (0, 0)
         offscreenTargetsVolatile = false
@@ -857,7 +860,10 @@ public final class Compositor {
         heightPx: Int,
         pixelFormat: MTLPixelFormat = .bgra8Unorm,
         waitUntilCompleted: Bool = true,
-        isolateFromLiveCanvas: Bool = false
+        isolateFromLiveCanvas: Bool = false,
+        destinationBuffer: MTLBuffer? = nil,
+        destinationBytesPerRow: Int = 0,
+        reuseRenderTarget: Bool = false
     ) -> (texture: MTLTexture, gpuExecMs: Double)? {
         guard !resources.isGPUWorkSuspended, !isEncodingFrameGraph else { return nil }
         guard pixelFormat == .bgra8Unorm || pixelFormat == .rgba16Float else { return nil }
@@ -873,16 +879,34 @@ public final class Compositor {
 
         let pxW = max(4, widthPx)
         let pxH = max(4, heightPx)
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: pixelFormat,
-            width: pxW,
-            height: pxH,
-            mipmapped: false
-        )
-        desc.usage = [.renderTarget, .shaderRead]
-        desc.storageMode = waitUntilCompleted ? device.zkCPUAccessibleTextureStorageMode : .private
-        guard let dstTex = device.makeTexture(descriptor: desc),
-              let cmdBuf = commandQueue.makeCommandBuffer() else {
+        let dstTex: MTLTexture
+        if reuseRenderTarget,
+           let existing = cachedDriverDstTex,
+           existing.width == pxW,
+           existing.height == pxH,
+           existing.pixelFormat == pixelFormat {
+            dstTex = existing
+        } else {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: pixelFormat,
+                width: pxW,
+                height: pxH,
+                mipmapped: false
+            )
+            desc.usage = [.renderTarget, .shaderRead]
+            desc.storageMode = (destinationBuffer != nil || !waitUntilCompleted)
+                ? .private
+                : device.zkCPUAccessibleTextureStorageMode
+            guard let created = device.makeTexture(descriptor: desc) else {
+                inflightSemaphore.signal()
+                return nil
+            }
+            if reuseRenderTarget {
+                cachedDriverDstTex = created
+            }
+            dstTex = created
+        }
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else {
             inflightSemaphore.signal()
             return nil
         }
@@ -910,6 +934,25 @@ public final class Compositor {
         guard graph.succeeded else {
             inflightSemaphore.signal()
             return nil
+        }
+        if let dstBuf = destinationBuffer, destinationBytesPerRow > 0 {
+            let requiredBytes = destinationBytesPerRow * pxH
+            guard dstBuf.length >= requiredBytes, let blit = cmdBuf.makeBlitCommandEncoder() else {
+                inflightSemaphore.signal()
+                return nil
+            }
+            blit.copy(
+                from: dstTex,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: pxW, height: pxH, depth: 1),
+                to: dstBuf,
+                destinationOffset: 0,
+                destinationBytesPerRow: destinationBytesPerRow,
+                destinationBytesPerImage: requiredBytes
+            )
+            blit.endEncoding()
         }
         #if os(macOS)
         if waitUntilCompleted && dstTex.storageMode == .managed {
