@@ -4379,11 +4379,9 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let page = Float(max(120, iosBehaviorsStageRect.height * 0.8))
         switch direction {
         case .down:
-            iosBehaviors.scrollY.snapToTarget(iosBehaviors.scrollY.offset + page)
-            return true
+            return iosBehaviors.scrollY.applyAccessibilityPageScroll(deltaPt: page)
         case .up:
-            iosBehaviors.scrollY.snapToTarget(iosBehaviors.scrollY.offset - page)
-            return true
+            return iosBehaviors.scrollY.applyAccessibilityPageScroll(deltaPt: -page)
         default:
             return false
         }
@@ -4681,13 +4679,13 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
             return false
         case .skins:
             guard iosBehaviorsStageRect.contains(pointPt) else { return false }
+            iosBehaviors.scrollY.velocity = 0
             if iosBehaviors.handlePointerDown(at: pointPt) {
                 touchAxis = .behaviorsControl
                 hapticLight.impactOccurred()
                 return true
             }
             touchAxis = .behaviorsScroll
-            iosBehaviors.scrollY.velocity = 0
             iosBehaviors.scrollY.applyDelta(0, isPreciseTrackpad: true, isGestureBegan: true, isGestureEnded: false)
             return true
         }
