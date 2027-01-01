@@ -3326,12 +3326,17 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
         let pillR = Float(gm.pillH * 0.5)
         ctx.addSoftShadow(anchorPill, radiusPt: pillR, sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), clipPt: fullStage, layer: .baseChrome)
         ctx.addSoftShadow(orbRect, radiusPt: Float(orbR), sigmaPt: 22, offsetYPt: 10, color: SIMD4(0, 0, 0, 0.34), clipPt: fullStage, layer: .baseChrome)
-        ctx.addLiquidMetaball(
-            rectA: anchorPill, radiusAPt: pillR,
-            rectB: orbRect, radiusBPt: Float(orbR),
-            smoothKPt: min(52, Float(orbR * 0.90)),
-            tint: ctx.hostIsLightMode ? SIMD4(0.96, 0.97, 0.99, glassFrost) : SIMD4(0.30, 0.33, 0.38, glassFrost),
-            strength: 1.0,
+        let smoothK = min(52, Float(orbR * 0.90))
+        let pad = CGFloat(max(40.0, smoothK * 1.25 + 16.0))
+        let metaballBounds = anchorPill.union(orbRect).insetBy(dx: -pad, dy: -pad)
+        ctx.addLiquidField(
+            boundsPt: metaballBounds,
+            shapes: [
+                (centerPt: SIMD2<Float>(Float(anchorPill.midX), Float(anchorPill.midY)), halfSizePt: SIMD2<Float>(Float(anchorPill.width * 0.5), Float(anchorPill.height * 0.5)), radiusPt: pillR, angleRad: 0),
+                (centerPt: SIMD2<Float>(Float(orbRect.midX), Float(orbRect.midY)), halfSizePt: SIMD2<Float>(Float(orbRect.width * 0.5), Float(orbRect.height * 0.5)), radiusPt: Float(orbR), angleRad: 0)
+            ],
+            smoothKPt: smoothK,
+            frost: glassFrost,
             clipPt: fullStage,
             layer: .glassChrome
         )
@@ -3528,7 +3533,7 @@ On a 120 Hz Metal canvas, these Retina serif glyphs lift off the page into hardw
                 let pivot = CGPoint(x: r.midX, y: r.midY)
                 let u0 = fullUV.x + Float(s.col) * du
                 let v0 = fullUV.y + Float(s.row) * dv
-                ctx.withRigidBody(offsetPt: .zero, pivotPt: pivot, angleRad: s.angle) {
+                ctx.withTransform(offsetPt: .zero, pivotPt: pivot, angleRad: s.angle) {
                     if let tex = photoTex {
                         ctx.addCard(
                             r,
