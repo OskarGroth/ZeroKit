@@ -2970,17 +2970,39 @@ public final class RenderContext {
 
     /// Draws a transparent RGBA icon sprite with crisp alpha, optional vertical flip,
     /// and optional nearest-neighbor sampling.
-    /// When `snapToPixels` is `true` (default), outside 3D card/rigid-body transforms, and the
-    /// destination backing-pixel size matches `texture` 1:1 (within 0.75 px per axis), automatically
-    /// snaps to whole backing pixels at exact native dimensions and samples via nearest-neighbor for
-    /// lossless Retina stroke crispness.
+    /// Outside 3D card/rigid-body transforms, when the destination backing-pixel size matches
+    /// `texture` 1:1 (within 0.75 px per axis), automatically center-snaps to whole backing pixels
+    /// at exact native dimensions and samples via nearest-neighbor for lossless Retina stroke crispness.
     public func addIconSprite(
         _ rectPt: CGRect,
         texture: MTLTexture,
         opacity: Float = 1.0,
         flipY: Bool = false,
         nearestSampling: Bool = false,
-        snapToPixels: Bool = true,
+        clipPt: CGRect? = nil,
+        layer: RenderLayer? = nil
+    ) {
+        addIconSprite(
+            rectPt,
+            texture: texture,
+            opacity: opacity,
+            flipY: flipY,
+            nearestSampling: nearestSampling,
+            snapToPixels: true,
+            clipPt: clipPt,
+            layer: layer
+        )
+    }
+
+    /// Draws a transparent RGBA icon sprite with explicit control over automatic 1:1 backing-pixel
+    /// snapping (`snapToPixels: false` opts out for subpixel-animated translation outside `withRigidBody`).
+    public func addIconSprite(
+        _ rectPt: CGRect,
+        texture: MTLTexture,
+        opacity: Float = 1.0,
+        flipY: Bool = false,
+        nearestSampling: Bool = false,
+        snapToPixels: Bool,
         clipPt: CGRect? = nil,
         layer: RenderLayer? = nil
     ) {

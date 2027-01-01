@@ -887,25 +887,37 @@ final class HostEmbeddingTests: XCTestCase {
         XCTAssertEqual(strokePx[0], 255)
         XCTAssertEqual(rightNeighbor[3], 0, "1:1 snapped sprite must not bleed bilinear alpha right of stroke")
 
-        // B. flipY: true on snapped 1:1 sprite maps row y=1 to row y=14 (21 + 14 = 35)
+        // B. flipY: true on snapped 1:1 sprite with sub-pixel size mismatch (15.5px -> 16px)
+        // center-snaps (25.5 - 0.25 = 25.25 -> 25, 20.5 - 0.25 = 20.25 -> 20) and maps row y=1 to row y=14 (20 + 14 = 34)
         ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
         ctx.skipDefaultBackdrop = true
         ctx.clearColor = SIMD4<Float>(0, 0, 0, 0)
         ctx.addIconSprite(CGRect(x: 12.75, y: 10.25, width: 7.75, height: 7.75), texture: iconTex, flipY: true, layer: .overlay)
         let sceneFlip = ctx.finishScene()
         let cmdFlip = try XCTUnwrap(sceneFlip.layerCards[RenderLayer.overlay.rawValue].first)
-        XCTAssertEqual(cmdFlip.instance.rect.z, 16, "Sub-pixel width mismatch (< 0.75px) must snap to native texture width")
-        XCTAssertEqual(cmdFlip.instance.rect.w, 16, "Sub-pixel height mismatch (< 0.75px) must snap to native texture height")
+        XCTAssertEqual(cmdFlip.instance.rect, SIMD4<Float>(25, 20, 16, 16), "Sub-pixel size mismatch (< 0.75px) must center-snap to whole backing pixels at native texture size")
         XCTAssertEqual(cmdFlip.instance.params3.z, 1.0)
         let (texFlip, _) = try XCTUnwrap(comp.encodeOffscreenTexture(scene: sceneFlip, widthPx: 128, heightPx: 80, waitUntilCompleted: true))
         var flippedMarker = [UInt8](repeating: 0, count: 4)
-        let mx = Int(cmdFlip.instance.rect.x) + 10
-        let my = Int(cmdFlip.instance.rect.y) + 14
-        texFlip.getBytes(&flippedMarker, bytesPerRow: 4, from: MTLRegionMake2D(mx, my, 1, 1), mipmapLevel: 0)
+        texFlip.getBytes(&flippedMarker, bytesPerRow: 4, from: MTLRegionMake2D(25 + 10, 20 + 14, 1, 1), mipmapLevel: 0)
         XCTAssertEqual(flippedMarker[0], 255)
         XCTAssertEqual(flippedMarker[1], 255)
         XCTAssertEqual(flippedMarker[2], 0)
         XCTAssertEqual(flippedMarker[3], 255)
+
+        // Fractional sub-canvas offset also snaps the combined backing-pixel origin cleanly
+        ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
+        ctx.withSubCanvas(offsetPt: CGPoint(x: 2.25, y: 1.75)) {
+            ctx.addIconSprite(CGRect(x: 5.5, y: 3.5, width: 8.0, height: 8.0), texture: iconTex, layer: .overlay)
+        }
+        let sceneSub = ctx.finishScene()
+        let cmdSub = try XCTUnwrap(sceneSub.layerCards[RenderLayer.overlay.rawValue].first)
+        XCTAssertEqual(cmdSub.instance.rect, SIMD4<Float>(16, 11, 16, 16))
+        XCTAssertEqual(cmdSub.instance.params3.z, 1.0)
+
+        // Preserve original 7-arg function reference source compatibility
+        let origRef: (CGRect, MTLTexture, Float, Bool, Bool, CGRect?, RenderLayer?) -> Void = ctx.addIconSprite
+        _ = origRef
 
         // C. Scaled sprites, rigid-body transforms, 3D card transforms, and snapToPixels: false stay bilinear & unsnapped
         ctx.beginFrame(viewportPt: CGSize(width: 64, height: 40), scale: 2.0, isLightMode: false, time: 0)
